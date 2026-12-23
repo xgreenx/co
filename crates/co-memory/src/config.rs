@@ -24,7 +24,7 @@ pub struct MemoryToml {
 #[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct IntakeToml {
-    /// Whether `co memory propose`, `co memory flag`, `co lessons`, `co decision add` and memory-file writes send
+    /// Whether `co memory propose`, `co memory flag`, `co decision add` and memory-file writes send
     /// their candidates; it waits for the owner's word.
     live: bool,
     /// Whether `co hook write` refuses a write into a Claude project's memory folder.

@@ -10,7 +10,7 @@ use indexmap::IndexMap;
 use super::files::OnDisk;
 use super::fold::Fold;
 use super::{CURRENT, MESSAGES, STATUS, Store, StoreError};
-use crate::task::{Task, Tasks};
+use crate::task::Task;
 
 /// One write in progress, under the store lock. Each method that adds to the store takes it, so nothing writes
 /// outside a write, and reads through it see what it added.
@@ -85,25 +85,6 @@ impl<'s> Write<'s> {
         self.add(&format!("{folder}/{CURRENT}"), &text)?;
         self.kinds.push(format!("{folder}: {kind}"));
         Ok(())
-    }
-
-    /// Appends `text` to a hand-written file of a task, on a line of its own; `kind` names the part in the commit.
-    pub fn note(&mut self, task_id: &str, name: &str, text: &str, kind: &str) -> Result<(), StoreError> {
-        self.annotate(task_id, name, text)?;
-        self.kinds.push(format!("{task_id}: {kind}"));
-        Ok(())
-    }
-
-    /// Appends `text` to a hand-written file of a task, as part of another part of the write.
-    pub fn annotate(&mut self, task_id: &str, name: &str, text: &str) -> Result<(), StoreError> {
-        self.task_exists(task_id)?;
-        let before = self.text(task_id, name)?;
-        let parted = if before.is_empty() || before.ends_with('\n') {
-            ""
-        } else {
-            "\n"
-        };
-        self.add(&format!("{task_id}/{name}"), &format!("{parted}{text}"))
     }
 
     /// Writes a hand-written file of a task whole, as `change` makes it from its text as this write left it; both

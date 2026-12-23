@@ -1,5 +1,5 @@
-//! `take`, `unassign`, `handover`, `plan`, `route`, `step`, `verdict`, `pr`, `block`, `resolve`, `lessons` and
-//! `curate`: task actions on a task's members, plan rows, route, steps, verdicts, PRs, blockers and lessons.
+//! `take`, `unassign`, `handover`, `plan`, `route`, `step`, `verdict`, `pr`, `block` and `resolve`: task
+//! actions on a task's members, plan rows, route, steps, verdicts, PRs and blockers.
 
 use std::collections::BTreeSet;
 use std::convert::Infallible;
@@ -41,21 +41,17 @@ use co_watch::ring::Processes;
 use jiff::tz::TimeZone;
 use jiff::{SignedDuration, Timestamp};
 
-use crate::cmd::memory::intake::Intake;
 use crate::cmd::msg::ring::Machine;
 use crate::cmd::msg::{ANSWER, BodyFile, Print, Sent};
 use crate::{Checked, Command, Context};
 
-/// `assign`, `take`, `unassign`, `handover`, `plan`, `route`, `step`, `verdict`, `pr`, `block`, `resolve`, `lessons`
-/// and `curate`: task actions, each variant a command of its own level.
+/// `assign`, `take`, `unassign`, `handover`, `plan`, `route`, `step`, `verdict`, `pr`, `block` and `resolve`:
+/// task actions, each variant a command of its own level.
 #[derive(Debug, Subcommand)]
 pub enum CompanyArgs {
-    /// `assign`, `take`, `unassign`, `handover`, `plan`, `curate`, `route` and `step`: forward steps on a task.
+    /// `assign`, `take`, `unassign`, `handover`, `plan`, `route` and `step`: forward steps on a task.
     #[command(flatten)]
     Forward(ForwardArgs),
-    /// Record a task's lessons at its close: one `trigger | lesson | evidence` row each, a note's id, or `none`.
-    /// Lessons go to lessons.md and to memory.
-    Lessons(LessonsArgs),
     /// Record this session's role verdict, which answers the PR author's open ask for that review.
     Verdict(VerdictArgs),
     /// A PR of a task.
@@ -67,7 +63,7 @@ pub enum CompanyArgs {
     Resolve(ResolveArgs),
 }
 
-/// `assign`, `take`, `unassign`, `handover`, `plan`, `curate`, `route` and `step`: forward steps on a task.
+/// `assign`, `take`, `unassign`, `handover`, `plan`, `route` and `step`: forward steps on a task.
 #[derive(Debug, Subcommand)]
 pub enum ForwardArgs {
     /// Give a session a role on a task (manager).
@@ -124,14 +120,6 @@ pub enum ForwardArgs {
         #[arg(long)]
         base_file: BaseFile,
     },
-    /// Mark rows of a task's lessons.md (its manager or team lead).
-    Curate {
-        /// The task.
-        id: String,
-        /// The marks, `<row> <mark>` per line; - reads standard input.
-        #[arg(long)]
-        body_file: BodyFile,
-    },
     /// Record the triage answers (manager).
     Route {
         /// The task.
@@ -146,28 +134,11 @@ pub enum ForwardArgs {
         id: String,
         /// The step it moves to.
         step: Step,
-        /// With done: closes a stopped or finished task from any step; `stopped: …` writes `none` lessons for
-        /// members who left.
+        /// With done: closes a stopped or finished task from any step; after `stopped: …` nobody is
+        /// asked what they learned.
         #[arg(long, default_value = "")]
         note: String,
     },
-}
-
-/// `co lessons`: this session's rows of a task's lessons.md. It resolves the queue item a closed task's owed row
-/// opens, so the item never refuses it.
-#[derive(Debug, Args)]
-pub struct LessonsArgs {
-    /// The task.
-    id: String,
-    /// The rows, one `trigger | lesson | evidence`, a note's id or `none` per line; - reads standard input.
-    #[arg(long)]
-    body_file: BodyFile,
-    /// Manager only: the position of a subagent it ran.
-    #[arg(long = "for")]
-    on_behalf: Option<String>,
-    /// With --for: the subagent's name, shown in its rows.
-    #[arg(long, default_value = "")]
-    name: String,
 }
 
 /// `co block`: a blocker of a task.
@@ -203,7 +174,6 @@ impl Command for CompanyArgs {
     fn queue(&self) -> QueueCheck {
         match self {
             CompanyArgs::Forward(args) => args.queue(),
-            CompanyArgs::Lessons(args) => args.queue(),
             CompanyArgs::Verdict(args) => args.queue(),
             CompanyArgs::Pr(args) => args.queue(),
             CompanyArgs::Block(args) => args.queue(),
@@ -221,7 +191,6 @@ impl Command for CompanyArgs {
     fn run(self, ctx: &mut Context<'_>, checked: Checked<Self>) -> Result<ExitCode, Refusal> {
         match self {
             CompanyArgs::Forward(args) => checked.hand(ctx, args),
-            CompanyArgs::Lessons(args) => checked.hand(ctx, args),
             CompanyArgs::Verdict(args) => checked.hand(ctx, args),
             CompanyArgs::Pr(args) => checked.hand(ctx, args),
             CompanyArgs::Block(args) => checked.hand(ctx, args),
@@ -340,10 +309,6 @@ impl Command for ForwardArgs {
                     Post::landed(ended, format!("the messages that rows of {id} are done"));
                 }
             }
-            ForwardArgs::Curate { id, body_file } => {
-                let marked = co.curate(&id, &body_file.read()?)?;
-                out.print(marked.iter().map(|row| format!("{id} {row}\n")).collect::<String>())?;
-            }
             ForwardArgs::Route { id, yes } => {
                 let task = co.route(&id, &yes.set())?;
                 let route = task
@@ -357,47 +322,8 @@ impl Command for ForwardArgs {
                 out.print(format_args!("{}: {}{agree}\n", task.id, route.name))?;
             }
             ForwardArgs::Step { id, step, note } => {
-                let ready = co.to_curate(&id)?.is_some();
                 co.step(&id, step, &note)?;
-                if !ready {
-                    let what = format!("the message to the curator that {id}'s lessons are in");
-                    Post::landed(Post { place }.lessons_in(&co, &id, out), what);
-                }
             }
-        }
-        Ok(ExitCode::SUCCESS)
-    }
-}
-
-impl Command for LessonsArgs {
-    fn queue(&self) -> QueueCheck {
-        QueueCheck::Resolve
-    }
-
-    fn run(self, ctx: &mut Context<'_>, checked: Checked<Self>) -> Result<ExitCode, Refusal> {
-        let place = &ctx.company;
-        let store = place.store(&checked)?;
-        let co = place.acting(store)?;
-        let out: &mut dyn Write = &mut *ctx.out;
-        let id = &self.id;
-        let added = co.lessons(id, &self.body_file.read()?, self.on_behalf.as_deref(), &self.name)?;
-        let file = store.root().join(id).join("lessons.md");
-        out.print(format_args!(
-            "{id}: {} lessons rows written to {}\n",
-            added.len(),
-            file.display()
-        ))?;
-        if !added.is_empty() {
-            let what = format!("the message to the curator that {id}'s lessons are in");
-            Post::landed(Post { place }.lessons_in(&co, id, out), what);
-            let sent = Intake::live(place).and_then(|live| {
-                live.map(|intake| {
-                    let text = store.text(id, "lessons.md").map_err(|e| Refusal::new(e.to_string()))?;
-                    intake.lessons(id, &text, &added)
-                })
-                .transpose()
-            });
-            Intake::said("lessons", sent);
         }
         Ok(ExitCode::SUCCESS)
     }
@@ -995,7 +921,7 @@ impl crate::Company<'_> {
     /// The company co-review acts on: this call's config, build and session over `store`. It carries no earlier
     /// verdicts, which only a verdict and a PR's commands read; the status.md each other write leaves asks the carry
     /// about none.
-    fn acting<'s>(&'s self, store: &'s Store) -> Result<Company<'s>, Refusal> {
+    pub(crate) fn acting<'s>(&'s self, store: &'s Store) -> Result<Company<'s>, Refusal> {
         Ok(Company {
             config: self.config()?,
             build: self.build(),
@@ -1214,23 +1140,6 @@ impl Post<'_, '_> {
             );
         }
         Ok(())
-    }
-
-    /// Tells who marks the lessons of the task `id` that they are in, once nobody owes a row: in a line of its own
-    /// output when the writer marks them.
-    fn lessons_in(&self, co: &Company<'_>, id: &str, out: &mut dyn Write) -> Result<(), Refusal> {
-        let Some(found) = co.to_curate(id)? else {
-            return Ok(());
-        };
-        let text = format!(
-            "{id}: its lessons are in, {} to mark: `co roles lessons --task {id}`, then `co curate {id} --body-file -`.",
-            found.waiting
-        );
-        let task = co.store.load(id).map_err(|e| Refusal::new(e.to_string()))?;
-        match task.member_of(&co.session) == Some(found.curator.as_str()) {
-            true => out.print(format_args!("{text}\n")),
-            false => self.tell(&found.curator, text, Kind::Notice, out),
-        }
     }
 
     /// A message `what` sent after its write landed: one that fails is only said, so the member does not rerun the

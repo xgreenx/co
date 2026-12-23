@@ -23,13 +23,14 @@ use co_cli::cmd::update::{
     CommandPath, CommandsArgs, Failed, FailedRoute, Job, Step, Tell, Told, Tree, Update, UpdateArgs,
 };
 use co_cli::{Cli, Company, Context};
+use co_core::company::PROGRAM_REPOSITORY;
 use co_core::daemon::{Route, Socket, Unanswered, ask};
 use co_core::{At, Build, Env, Home, PullRequestRef, Refusal, SystemClock, Unwound, WATCHER};
 use co_fixtures::github::{FakeGitHub, Repo};
 use co_fixtures::store::GitStore;
 use co_fixtures::tasks::{AT, Stopped};
 use co_fixtures::{Prepared, Program};
-use co_github::{ActionsRun, Conclusion};
+use co_github::{ActionsRun, Conclusion, JobAttempt, Merged};
 use co_messages::messages::mailroom::{History, Mailroom};
 use co_messages::messages::record::Sent;
 use co_messages::messages::room::Room;
@@ -281,9 +282,11 @@ impl Checkout {
         self.merged();
     }
 
-    /// Pins `rev` of the repository o/co.
+    /// Pins `rev` of the company's `program`.
     fn pin(&self, rev: &str) {
-        self.depend(&format!(r#"{{ git = "https://github.com/o/co", rev = "{rev}" }}"#));
+        self.depend(&format!(
+            r#"{{ git = "https://github.com/{PROGRAM_REPOSITORY}", rev = "{rev}" }}"#
+        ));
     }
 
     /// The name of the binary of `rev` with HEAD's settings.
@@ -302,10 +305,17 @@ impl Checkout {
         self.update_by(&self.env, &heard, 0, github)
     }
 
-    /// GitHub, whose o/co has this checkout's history and the checks `runs` of `rev`.
+    /// GitHub, whose `program` repository has this checkout's history and the checks `runs` of `rev`.
     fn github(&self, rev: &str, runs: Vec<ActionsRun>) -> FakeGitHub {
         let mut github = FakeGitHub::cloned(&self.root);
-        github.head_runs_at.insert(("o/co".to_owned(), rev.to_owned()), runs);
+        for run in &runs {
+            github
+                .attempts
+                .insert((PROGRAM_REPOSITORY.to_owned(), run.id), jobs(run));
+        }
+        github
+            .head_runs_at
+            .insert((PROGRAM_REPOSITORY.to_owned(), rev.to_owned()), runs);
         github
     }
 
@@ -451,11 +461,11 @@ impl Fails for Tree {
     }
 }
 
-/// A run of the checks of `rev` on o/co's main that ended in success.
+/// A run of the checks of `rev` on its repository's main that ended in success.
 fn checked(rev: &str) -> ActionsRun {
     ActionsRun {
         path: ".github/workflows/ci.yml".to_owned(),
-        head_repo: "o/co".to_owned(),
+        head_repo: PROGRAM_REPOSITORY.to_owned(),
         head_branch: "main".to_owned(),
         head_sha: rev.to_owned(),
         status: "completed".to_owned(),
@@ -464,6 +474,18 @@ fn checked(rev: &str) -> ActionsRun {
         id: 7,
         attempt: 1,
     }
+}
+
+/// The jobs of `run`, which end as it did: one of its tests, and `ci` after it.
+fn jobs(run: &ActionsRun) -> Vec<JobAttempt> {
+    ["Tests on Linux", "ci"]
+        .map(|name| JobAttempt {
+            name: name.to_owned(),
+            attempt: run.attempt,
+            machine: true,
+            conclusion: run.conclusion.clone(),
+        })
+        .into()
 }
 
 /// The way there and back: a revert of the pin serves the kept binary of build/rust, and the pin again its own, with
@@ -494,7 +516,7 @@ fn builds_the_pinned_commit_and_goes_back_with_the_pin() {
         .expect("a call");
     assert_eq!(
         argv,
-        format!("install --git https://github.com/o/co --rev {rev} --locked --force co-cli")
+        format!("install --git https://github.com/{PROGRAM_REPOSITORY} --rev {rev} --locked --force co-cli")
     );
     assert!(Path::new(&folder).ends_with("main/build/co"), "{folder}");
     assert!(
@@ -553,7 +575,7 @@ fn a_commit_without_main_s_passed_checks_is_not_built() {
     unanswered.fail_after = Some(0);
     let cases = [
         (&rev, vec![], "the newest: none"),
-        (&rev, vec![red.clone(), passed.clone()], "the newest: failure"),
+        (&rev, vec![red.clone(), passed.clone()], "is red on main"),
         (
             &rev,
             vec![ActionsRun {
@@ -628,6 +650,246 @@ fn a_commit_without_main_s_passed_checks_is_not_built() {
     );
 }
 
+/// A commit of main whose own run has not passed, and the pull request squashed into it, whose run has.
+struct Squashed {
+    checkout: Checkout,
+    /// The commit main had before.
+    before: String,
+    /// The commit the merge made.
+    rev: String,
+    /// The request's head, of the same tree.
+    head: String,
+    github: FakeGitHub,
+}
+
+/// The run of the checks on main.
+const ON_MAIN: u64 = 7;
+/// The pull request's.
+const REQUESTED: u64 = 5;
+
+impl Squashed {
+    fn open() -> Squashed {
+        let checkout = Checkout::open();
+        let before = checkout.git(&["rev-parse", "HEAD"]);
+        checkout.settle("two");
+        let rev = checkout.git(&["rev-parse", "HEAD"]);
+        let head = checkout.git(&["commit-tree", "-m", "head", "HEAD^{tree}", "-p", &before]);
+        let own = ActionsRun {
+            status: "queued".to_owned(),
+            conclusion: None,
+            ..checked(&rev)
+        };
+        let mut scene = Squashed {
+            github: checkout.github(&rev, vec![own]),
+            checkout,
+            before,
+            rev,
+            head: head.clone(),
+        };
+        scene.request(&head, "main");
+        scene.runs(&head).push(ActionsRun {
+            head_branch: "side".to_owned(),
+            event: "pull_request".to_owned(),
+            id: REQUESTED,
+            ..checked(&head)
+        });
+        scene.tries(
+            REQUESTED,
+            &[(1, "Tests on macOS", true, "success"), (1, "ci", true, "success")],
+        );
+        scene
+    }
+
+    /// GitHub names a request of head `head` against `base` for the commit.
+    fn request(&mut self, head: &str, base: &str) {
+        let merged = Merged {
+            commit: self.rev.clone(),
+            base: base.to_owned(),
+            head_sha: head.to_owned(),
+        };
+        self.github.merged_as.insert(self.rev.clone(), vec![merged]);
+    }
+
+    /// The runs at `sha`.
+    fn runs(&mut self, sha: &str) -> &mut Vec<ActionsRun> {
+        let at = (PROGRAM_REPOSITORY.to_owned(), sha.to_owned());
+        self.github.head_runs_at.entry(at).or_default()
+    }
+
+    /// The jobs of `run`: the attempt, the name, whether it got a machine, and how it ended, empty while it has not.
+    fn tries(&mut self, run: u64, jobs: &[(u64, &str, bool, &str)]) {
+        let jobs = jobs.iter().map(|&(attempt, name, machine, ended)| JobAttempt {
+            name: name.to_owned(),
+            attempt,
+            machine,
+            conclusion: ended.parse().ok(),
+        });
+        self.github
+            .attempts
+            .insert((PROGRAM_REPOSITORY.to_owned(), run), jobs.collect());
+    }
+
+    /// An update that pins the commit.
+    fn update(&self) -> Ran {
+        self.checkout.pin(&self.rev);
+        self.checkout.update_from(&self.github)
+    }
+}
+
+/// Break: ask main's run alone, and none of these is built.
+#[test]
+fn a_passed_request_of_the_same_files_proves_a_commit_whose_own_run_has_no_red() {
+    const MAC: &str = "Tests on macOS";
+    let cases: [&[(u64, &str, bool, &str)]; 5] = [
+        &[],
+        &[(1, "Tests on Linux", true, "success"), (1, MAC, false, "")],
+        &[(1, MAC, false, "cancelled"), (1, "ci", true, "failure")],
+        &[(1, MAC, true, "failure"), (2, MAC, true, "success")],
+        &[(1, MAC, true, "skipped"), (1, "Tests on Linux", true, "")],
+    ];
+    for tries in cases {
+        let mut scene = Squashed::open();
+        scene.tries(ON_MAIN, tries);
+        let ran = scene.update();
+        assert_eq!(ran.result, Ok(()), "{tries:?}: {}", ran.err);
+    }
+    let mut unborn = Squashed::open();
+    let rev = unborn.rev.clone();
+    unborn.runs(&rev).clear();
+    assert_eq!(unborn.update().result, Ok(()));
+}
+
+/// GitHub ends a run as cancelled where one job got no machine, though another try at it passed.
+/// Break: ask the run for its conclusion.
+#[test]
+fn a_run_on_main_passed_when_its_gate_did() {
+    let mut scene = Squashed::open();
+    scene.github.merged_as.clear();
+    let rev = scene.rev.clone();
+    let run = &mut scene.runs(&rev)[0];
+    (run.status, run.conclusion) = ("completed".to_owned(), Some(Conclusion::Cancelled));
+    let jobs = [
+        (1, "Tests on macOS", false, "cancelled"),
+        (1, "Tests on macOS, second try", true, "success"),
+        (1, "ci", true, "success"),
+    ];
+    scene.tries(ON_MAIN, &jobs);
+    let ran = scene.update();
+    assert_eq!(ran.result, Ok(()), "{}", ran.err);
+}
+
+/// Break: leave out main's red, or one of the conditions of `Pin::tested`, and its case is built.
+#[test]
+fn a_passed_request_proves_nothing_after_a_red_on_main_or_of_other_files() {
+    const MAC: &str = "Tests on macOS";
+    let red = "is red on main";
+    let unproven = "no pull request whose passed run tested the same files";
+    type Change = fn(&mut Squashed);
+    let cases: [(&str, &str, Change); 18] = [
+        ("a red test", red, |s| {
+            s.tries(ON_MAIN, &[(1, MAC, true, "failure"), (1, "ci", true, "failure")])
+        }),
+        ("a test that hung", red, |s| {
+            s.tries(ON_MAIN, &[(1, MAC, true, "timed_out")])
+        }),
+        ("a stop by a person", red, |s| {
+            s.tries(ON_MAIN, &[(1, MAC, true, "cancelled")])
+        }),
+        ("Linux red while macOS waits", red, |s| {
+            s.tries(ON_MAIN, &[(1, "Tests on Linux", true, "failure"), (1, MAC, false, "")]);
+        }),
+        ("a red before an attempt with no machine", red, |s| {
+            s.tries(ON_MAIN, &[(1, MAC, true, "failure"), (2, MAC, false, "cancelled")]);
+        }),
+        ("a red before one that runs", red, |s| {
+            s.tries(ON_MAIN, &[(1, MAC, true, "failure"), (2, MAC, true, "")]);
+        }),
+        ("a red run before one that waits", red, |s| {
+            s.tries(ON_MAIN, &[(1, MAC, true, "failure")]);
+            let rev = s.rev.clone();
+            let waits = ActionsRun {
+                event: "workflow_dispatch".to_owned(),
+                id: ON_MAIN + 1,
+                ..s.runs(&rev)[0].clone()
+            };
+            s.runs(&rev).push(waits);
+        }),
+        ("no request", unproven, |s| s.github.merged_as.clear()),
+        ("another request's merge", unproven, |s| {
+            let before = s.before.clone();
+            s.github
+                .merged_as
+                .values_mut()
+                .flatten()
+                .for_each(|m| m.commit.clone_from(&before));
+        }),
+        ("another base", unproven, |s| {
+            let head = s.head.clone();
+            s.request(&head, "side");
+        }),
+        ("another tree", unproven, |s| {
+            let head = s.before.clone();
+            s.request(&head, "main");
+            let runs = s.runs(&s.head.clone()).clone();
+            *s.runs(&head) = runs
+                .into_iter()
+                .map(|r| ActionsRun {
+                    head_sha: head.clone(),
+                    ..r
+                })
+                .collect();
+        }),
+        ("main moved under the head", unproven, |s| {
+            let head = s
+                .checkout
+                .git(&["commit-tree", "-m", "old", &format!("{}^{{tree}}", s.rev)]);
+            s.request(&head, "main");
+            let runs = s.runs(&s.head.clone()).clone();
+            *s.runs(&head) = runs
+                .into_iter()
+                .map(|r| ActionsRun {
+                    head_sha: head.clone(),
+                    ..r
+                })
+                .collect();
+        }),
+        ("a fork's run", unproven, |s| {
+            s.runs(&s.head.clone())[0].head_repo = "a/fork".to_owned();
+        }),
+        ("a run of a push", unproven, |s| {
+            s.runs(&s.head.clone())[0].event = "push".to_owned();
+        }),
+        ("another workflow's run", unproven, |s| {
+            s.runs(&s.head.clone())[0].path = ".github/workflows/other.yml".to_owned();
+        }),
+        ("a request with a red gate", unproven, |s| {
+            s.tries(REQUESTED, &[(1, MAC, false, "cancelled"), (1, "ci", true, "failure")]);
+        }),
+        ("a request whose newest attempt has not ended", unproven, |s| {
+            s.runs(&s.head.clone())[0].attempt = 2;
+        }),
+        ("a request with a job red under a passed gate", unproven, |s| {
+            s.tries(
+                REQUESTED,
+                &[
+                    (1, MAC, true, "timed_out"),
+                    (1, "macOS again", true, "success"),
+                    (1, "ci", true, "success"),
+                ],
+            );
+        }),
+    ];
+    for (case, why, change) in cases {
+        let mut scene = Squashed::open();
+        change(&mut scene);
+        let ran = scene.update();
+        let stopped = scene.checkout.pinned(&scene.rev).failed(Step::Unproven);
+        assert_eq!(ran.told(), [stopped], "{case}: {}", ran.err);
+        assert!(ran.err.contains(why), "{case}: {}", ran.err);
+        assert_eq!(scene.checkout.builds(), 0, "{case}");
+    }
+}
+
 /// Break: take a branch or a short commit for a pin, and what is built changes with no review.
 #[test]
 fn a_line_that_names_no_whole_commit_stops_the_update() {
@@ -637,7 +899,9 @@ fn a_line_that_names_no_whole_commit_stops_the_update() {
         r#"{ git = "https://github.com/o/co", branch = "main" }"#.to_owned(),
         r#"{ git = "https://github.com/o/co", rev = "0123456" }"#.to_owned(),
         format!(r#"{{ git = "https://elsewhere.example/o/co", rev = "{rev}" }}"#),
-        format!(r#"{{ git = "https://github.com/o/co", rev = "{rev}", path = "../rust/crates/co-cli" }}"#),
+        format!(
+            r#"{{ git = "https://github.com/{PROGRAM_REPOSITORY}", rev = "{rev}", path = "../rust/crates/co-cli" }}"#
+        ),
         r#""1""#.to_owned(),
     ] {
         checkout.depend(&line);
@@ -654,6 +918,34 @@ fn a_line_that_names_no_whole_commit_stops_the_update() {
         assert!(ran.err.contains("build/co/Cargo.toml"), "{line}: {}", ran.err);
     }
     assert!(!checkout.bin.join("co-current").exists());
+}
+
+/// Break: take the pin's own repository for the company's, and its passed checks let another's code be built.
+#[test]
+fn a_commit_of_another_repository_is_not_built() {
+    let checkout = Checkout::open();
+    let rev = checkout.git(&["rev-parse", "HEAD"]);
+    let other = "o/other";
+    checkout.depend(&format!(r#"{{ git = "https://github.com/{other}", rev = "{rev}" }}"#));
+    let mut github = FakeGitHub::cloned(&checkout.root);
+    let passed = ActionsRun {
+        head_repo: other.to_owned(),
+        ..checked(&rev)
+    };
+    github
+        .head_runs_at
+        .insert((other.to_owned(), rev.clone()), vec![passed.clone()]);
+    github.attempts.insert((other.to_owned(), passed.id), jobs(&passed));
+
+    let ran = checkout.update_from(&github);
+
+    let stopped = Failed {
+        tree: None,
+        step: Step::Unproven,
+    };
+    assert_eq!(ran.told(), [stopped], "{}", ran.err);
+    assert!(ran.err.contains(PROGRAM_REPOSITORY), "{}", ran.err);
+    assert_eq!(checkout.builds(), 0);
 }
 
 #[test]

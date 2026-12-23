@@ -58,7 +58,6 @@ use cmd::{
 use co_core::company::SAMPLE;
 use co_core::daemon::{self, Daemon, Socket, StoreId, StoreKind};
 use co_core::{Build, Clock, Config, Env, Home, Pid, Refusal, SessionRecords, System, SystemClock};
-use co_memory::HeldRoles;
 use co_messages::members::KeptStaff;
 use co_messages::queue::{Item, OpenRoute, QueueCheck};
 use co_store::publish::{LOG, Spawn};
@@ -295,9 +294,9 @@ impl fmt::Display for Open<'_> {
                     "\n- unread {id} from {from} at {at}: read it (co msg show {id})",
                     from = from.0
                 )?,
-                Item::Lessons { task } => write!(
+                Item::Learned { task } => write!(
                     f,
-                    "\n- lessons {task}: write yours (co lessons {task} --body-file -, rows or none)"
+                    "\n- learned {task}: say what you learned (co memory learned {task} <N-… or nothing>)"
                 )?,
             }
         }
@@ -441,16 +440,6 @@ impl<'a> Company<'a> {
             .to_owned())
     }
 
-    /// The fact roles the caller holds, as the company's directory in `store` gives its member's roles; none when it
-    /// is no member.
-    pub fn held_roles(&self, store: &Store) -> Result<HeldRoles, Refusal> {
-        let session = self.session()?;
-        let directory = Directory::load(store).map_err(|e| Refusal::new(e.to_string()))?;
-        Ok(directory
-            .member(session)
-            .map_or_else(HeldRoles::default, |member| HeldRoles::of(directory.held_by(member))))
-    }
-
     /// The home of the store's daemon, whose Claude Code records and transcripts tell each member's conversation, as
     /// Python's `process.RECORDS` reads them: `HOME`'s beside a `COMPANY_TASKS` folder, else the user database's, which a
     /// command cannot redirect by setting `HOME`.
@@ -589,7 +578,7 @@ pub enum Area {
     /// `task`, `queue` and `publish`: the task store's commands.
     #[command(flatten)]
     Task(TaskArgs),
-    /// `decision`, `needs`, `remind`, `recall`, `lessons` and `curate`.
+    /// `decision`, `needs`, `remind` and `recall`.
     #[command(flatten)]
     Ledger(LedgerArgs),
     /// `cut`: the staff-cut judge over sessions' usage stops.

@@ -1,5 +1,5 @@
-//! A member's queue: the messages it has not read, the asks it owes an answer and the closed tasks it owes a
-//! lessons row, which it resolves before a forward step, and how it resolves an ask.
+//! A member's queue: the messages it has not read, the asks it owes an answer and the closed tasks it owes its
+//! answer on what it learned, which it resolves before a forward step, and how it resolves an ask.
 
 use std::path::PathBuf;
 
@@ -39,20 +39,20 @@ pub enum Item {
         /// has not landed.
         landed: Option<PathBuf>,
     },
-    /// A closed task whose close left the member owing a row of its `lessons.md`: `co lessons`, with its lessons or
-    /// `none`, clears the item.
-    Lessons {
+    /// A closed task the member has not said yet what it learned on: `co memory learned`, with a note or `nothing`,
+    /// clears the item.
+    Learned {
         /// The task.
         task: TaskId,
     },
 }
 
 impl Item {
-    /// Whether it keeps the member's turn from ending: an ask or a lessons row it owes, or an unread message that
+    /// Whether it keeps the member's turn from ending: an ask or an answer on what it learned that it owes, or an unread message that
     /// prompts. A line that rides waits for the session's next wake.
     pub fn holds_a_turn(&self) -> bool {
         match self {
-            Item::Ask { .. } | Item::Lessons { .. } => true,
+            Item::Ask { .. } | Item::Learned { .. } => true,
             Item::Unread { wake, .. } => *wake == Wake::Now,
         }
     }
@@ -67,10 +67,10 @@ pub struct ReviewAsk {
     pub sender: String,
 }
 
-/// Where the daemon reads which closed tasks a member owes a lessons row.
+/// Where the daemon reads which closed tasks a member owes its answer on what it learned.
 pub trait Owing: Send + Sync {
-    /// The closed tasks whose close left the member with session `member` owing a lessons row it has not written.
-    fn lessons(&self, member: &str) -> Result<Vec<TaskId>, Refusal>;
+    /// The closed tasks whose close left the member with session `member` owing its answer on what it learned, not given since.
+    fn learned(&self, member: &str) -> Result<Vec<TaskId>, Refusal>;
 }
 
 /// How the caller resolves one ask of its own queue. The daemon refuses to hand on or park an ask that is not the

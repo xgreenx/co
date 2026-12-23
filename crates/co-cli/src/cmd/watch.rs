@@ -65,7 +65,6 @@ impl Company<'_> {
         let config = self.config()?;
         let reads = Reads {
             store: self.reader()?,
-            build: self.build(),
             merge: &config.approvals.merge,
             github: github.as_ref().map(|github| github as &dyn GitHub),
         };

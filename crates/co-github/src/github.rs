@@ -16,11 +16,11 @@ use std::path::Path;
 
 use co_core::PullRequestRef;
 
-use crate::github::actions::{ActionsRun, Annotation, Issue, IssueText, Job, WorkflowRun};
+use crate::github::actions::{ActionsRun, Annotation, Issue, IssueText, Job, JobAttempt, WorkflowRun};
 use crate::github::error::GitHubError;
 use crate::github::pull_request::{
-    Activity, Ci, Compare, GitHubReview, Head, LinkState, ListedPr, MergeMethod, MergeMethods, MergeState, Note,
-    PinState, PrFile, PrState, PullRequest, SearchHit, SearchKind, Settlement,
+    Activity, Ci, Compare, GitHubReview, Head, LinkState, ListedPr, MergeMethod, MergeMethods, MergeState, Merged,
+    Note, PinState, PrFile, PrState, PullRequest, SearchHit, SearchKind, Settlement,
 };
 
 /// A result of a GitHub or git read.
@@ -56,6 +56,10 @@ pub trait GitHub {
     fn pr_files(&self, pr: &PullRequestRef) -> Result<Vec<PrFile>>;
     /// A commit's parents, first parent first.
     fn parents(&self, repo: &str, sha: &str) -> Result<Vec<String>>;
+    /// The tree of a commit: two commits of one tree hold the same files.
+    fn tree(&self, repo: &str, sha: &str) -> Result<String>;
+    /// The merged PRs GitHub names for a commit.
+    fn merged_with(&self, repo: &str, sha: &str) -> Result<Vec<Merged>>;
     /// GitHub's compare of `base...head`; a file list at GitHub's cap is an error.
     fn compare(&self, repo: &str, base: &str, head: &str) -> Result<Compare>;
     /// Whether `head`'s history holds commit `ancestor`.
@@ -85,6 +89,8 @@ pub trait GitHub {
     fn head_runs(&self, repo: &str, sha: &str) -> Result<Vec<ActionsRun>>;
     /// The jobs of a run's latest attempt.
     fn run_jobs(&self, repo: &str, run: u64) -> Result<Vec<Job>>;
+    /// Every attempt at every job of a run.
+    fn job_attempts(&self, repo: &str, run: u64) -> Result<Vec<JobAttempt>>;
     /// A job's log, each line led by its timestamp.
     fn job_log(&self, repo: &str, job: u64) -> Result<String>;
     /// The newest runs of a workflow file that `event` started, on `branch` where named, newest first.

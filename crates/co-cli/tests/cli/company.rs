@@ -17,10 +17,10 @@ use co_cli::Command as _;
 use co_cli::cmd::company::CompanyArgs;
 use co_core::company::{CHECKOUT, OWNER};
 use co_core::daemon::{Reply, Request, Route, StoreId};
-use co_core::{At, Body, Build, Decision, Env, Home, MemberName, PrLinked, PrSettled, Refusal, SystemClock};
+use co_core::{At, Body, Build, Env, Home, MemberName, PrLinked, PrSettled, Refusal, SystemClock};
 use co_fixtures::github::FakeGitHub;
 use co_fixtures::name;
-use co_fixtures::tasks::{HEAD, REPO, TaskFolder, URL, session, verdict_of};
+use co_fixtures::tasks::{HEAD, REPO, TaskFolder, URL, session};
 use co_github::PrState;
 use co_messages::envelope::{Kind, MessageId, Outgoing, Recipient, SendRoute, SentTo, StandsRoute};
 use co_messages::queue::{Item, QueueCheck, Resolve, ResolveRoute, Resolved, ReviewAsk, Stop};
@@ -321,43 +321,11 @@ impl Case {
         )
     }
 
-    /// The architect's `changes` on PR 9 with a thread message, after which each member owes a lessons row.
-    fn sent_back(&self) {
-        let verdict = Body::Verdict(verdict_of("architect", Decision::Changes));
-        self.folder
-            .append(&self.task, &session("local_architect"), verdict, Some("no"))
-            .expect("the verdict");
-    }
-
-    /// `co lessons` by `local_<key>` with `text`, which must succeed.
-    fn lessons(&self, key: &str, text: &str) -> String {
-        let ran = self.co(key, &["lessons", &self.task, "--body-file", "-"], text);
-        assert_eq!(ran.code, Some(0), "{key}: {}", ran.err);
-        ran.out
-    }
-
-    /// `none` as the lessons of each of `keys`, which tells no one.
-    fn none_from(&self, keys: &[&str]) {
-        for key in keys {
-            let out = self.lessons(key, "none");
-            assert!(!out.contains("sent M-"), "{key}: {out}");
-        }
-    }
-
     /// The manager closes the task with `note`: what it printed.
     fn step_done(&self, note: &str) -> String {
         let ran = self.co("manager", &["step", &self.task, "done", "--note", note], "");
         assert_eq!(ran.code, Some(0), "{}", ran.err);
         ran.out
-    }
-
-    /// What the curator hears once `waiting` rows wait for its mark.
-    fn told(&self, waiting: usize) -> String {
-        format!(
-            "{task}: its lessons are in, {waiting} to mark: `co roles lessons --task {task}`, then \
-             `co curate {task} --body-file -`.",
-            task = self.task
-        )
     }
 
     /// The task's `name` on disk.
@@ -507,117 +475,25 @@ fn a_stopped_member_takes_no_row() {
     assert_eq!(case.file("plan.md"), PLAN);
 }
 
-/// test_the_row_that_leaves_nobody_owing_messages_the_team_lead. Breaks: tell the curator on every write, and a member
-/// writing again tells it twice; tell nobody, and the lessons wait unmarked.
+/// A closed task takes `co memory learned` from a member its close left owing, with no queue asked, and prints what was
+/// recorded. Break: refuse it on a closed task, or ask the queue first, and the member can never clear its item.
 #[test]
-fn the_row_that_leaves_nobody_owing_tells_the_team_lead() {
+fn a_closed_task_takes_what_a_member_learned() {
     let case = Case::new();
-    let post = case.daemon();
-    case.sent_back();
-    let out = case.lessons("developer", "late | Audit. | link");
-    assert!(!out.contains("sent M-"), "{out}");
-    case.none_from(&["peer", "architect", "security-auditor", "team-lead"]);
-    let out = case.lessons("manager", "none");
-    assert!(
-        out.contains("sent M-0001 to local_team-lead: dry-team-lead; rang the session of dry-team-lead\n"),
-        "{out}"
-    );
-    case.none_from(&["manager"]);
-    assert_eq!(post.inbox("team-lead"), [case.told(1)]);
-    assert_eq!(post.waiting(), 0, "only the team lead hears");
-}
-
-/// A closed task takes `co lessons` from each member its close left owing, with no queue asked, and the row
-/// that leaves nobody owing tells the curator as on an open task. Break: refuse `co lessons` on a closed task, and the
-/// developer's row is refused.
-#[test]
-fn a_closed_task_takes_the_rows_owed_and_the_last_tells_the_team_lead() {
-    let case = Case::new();
-    let post = case.daemon();
-    case.sent_back();
-    let out = case.step_done("finished: PR 9 merged");
-    assert!(!out.contains("sent M-"), "{out}");
-    case.lessons("developer", "late | Audit. | link");
-    case.none_from(&["peer", "architect", "security-auditor", "team-lead"]);
-    let out = case.lessons("manager", "none");
-    assert!(out.contains("sent M-0001 to local_team-lead"), "{out}");
-    assert_eq!(post.inbox("team-lead"), [case.told(1)]);
-}
-
-/// test_a_curator_that_writes_the_last_row_reads_it_on_its_own_output. Break: message the writer too, and the lead
-/// gets a message from itself.
-#[test]
-fn a_curator_that_writes_the_last_row_reads_it_on_its_own_output() {
-    let case = Case::new();
-    let post = case.daemon();
-    case.sent_back();
-    case.lessons("developer", "late | Audit. | link");
-    case.none_from(&["peer", "architect", "security-auditor", "manager"]);
-    let out = case.lessons("team-lead", "none");
-    assert_eq!(out.lines().skip(1).collect::<Vec<_>>(), [case.told(1)]);
-    assert_eq!(post.waiting(), 0);
-}
-
-/// test_without_a_lesson_nobody_is_told.
-#[test]
-fn without_a_lesson_nobody_is_told() {
-    let case = Case::new();
-    let post = case.daemon();
-    case.sent_back();
-    case.none_from(&["developer", "peer", "architect", "security-auditor", "manager"]);
-    let out = case.lessons("team-lead", "none");
-    assert!(!out.contains("to mark"), "{out}");
-    assert_eq!(post.waiting(), 0);
-}
-
-/// test_a_task_stopped_before_every_row_is_in_tells_its_curator and test_a_task_closed_with_every_row_in_tells_nobody
-/// _again. Breaks: tell nobody on a step, and a stopped task's lessons wait unmarked; tell on every step, and a lead
-/// told once hears again.
-#[test]
-fn a_stop_tells_the_curator_once_whoever_told_it_first() {
-    let case = Case::new();
-    let post = case.daemon();
-    case.sent_back();
-    case.lessons("developer", "late | Audit. | link");
-    let out = case.step_done("stopped: the owner dropped it");
-    assert!(out.contains("sent M-0001"), "{out}");
-    assert_eq!(post.inbox("team-lead"), [case.told(1)]);
-    let case = Case::new();
-    let post = case.daemon();
-    case.sent_back();
-    case.lessons("developer", "late | Audit. | link");
-    case.none_from(&["peer", "architect", "security-auditor", "team-lead"]);
-    case.lessons("manager", "none");
-    let out = case.step_done("stopped: the owner dropped it");
-    assert!(!out.contains("sent M-"), "{out}");
-    assert_eq!(post.inbox("team-lead"), [case.told(1)]);
-}
-
-/// test_a_curators_message_that_fails_leaves_the_rows. Break: return the failed message as the command's refusal, and
-/// the member writes its rows again.
-#[test]
-fn a_curators_message_that_fails_leaves_the_rows() {
-    let case = Case::new();
-    case.post(None, Some("disk full"));
-    case.sent_back();
-    case.none_from(&["peer", "architect", "security-auditor", "team-lead", "manager"]);
-    let ran = case.co(
-        "developer",
-        &["lessons", &case.task, "--body-file", "-"],
-        "late | Audit. | link",
-    );
-    assert_eq!(ran.code, Some(0), "{}", ran.err);
+    case.daemon();
+    case.step_done("finished: PR 9 merged");
+    let ran = case.co("manager", &["memory", "learned", &case.task, "nothing"], "");
     assert_eq!(
-        ran.err,
-        format!(
-            "co: the message to the curator that {}'s lessons are in failed: disk full\n",
-            case.task
-        )
-    );
-    assert!(
-        case.file("lessons.md").contains("| Audit. |"),
+        (ran.code, ran.out),
+        (Some(0), format!("{}: learned nothing\n", case.task)),
         "{}",
-        case.file("lessons.md")
+        ran.err
+    );
+    let ran = case.co("manager", &["memory", "learned", &case.task, "none"], "");
+    assert!(
+        ran.err.contains("neither a note's id, as N-0001, nor `nothing`"),
+        "{}",
+        ran.err
     );
 }
 
@@ -1040,40 +916,6 @@ fn a_plan_write_prints_which_due_days_ring() {
         case.task
     );
     assert!(ran.out.contains(&said), "{}", ran.out);
-}
-
-/// Breaks: drop the lessons line, and a member cannot tell its rows were written; print each marked row without its
-/// task, and a curator of two tasks cannot tell them apart.
-#[test]
-fn lessons_print_the_rows_written_and_curate_each_row_it_marked() {
-    let case = Case::new();
-    case.daemon();
-    let args = ["lessons", &case.task, "--body-file", "-"];
-    let ran = case.co("developer", &args, "late | Audit every sibling site. | link\n");
-    assert_eq!(
-        ran.out,
-        format!(
-            "{}: 1 lessons rows written to {}\n",
-            case.task,
-            case.path("lessons.md").display()
-        ),
-        "{}",
-        ran.err
-    );
-    let ran = case.co(
-        "team-lead",
-        &["curate", &case.task, "--body-file", "-"],
-        "1 rejected no\n",
-    );
-    assert_eq!(
-        ran.out,
-        format!(
-            "{} row 1, developer dry-developer, Audit every sibling site.: rejected: no\n",
-            case.task
-        ),
-        "{}",
-        ran.err
-    );
 }
 
 /// Breaks: print the route without the roles that agree it, and the manager does not learn whom to ask; parse an

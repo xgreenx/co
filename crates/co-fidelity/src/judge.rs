@@ -340,7 +340,7 @@ pub struct Judge<'r> {
 }
 
 impl Judge<'_> {
-    /// The judge's system prompt: the role's composed prompt at the pin (CORE, card, THINKING, lessons), else at
+    /// The judge's system prompt: the role's composed prompt at the pin (CORE, card, THINKING), else at
     /// main's head, then the company's decisions, which say when a finding is a nit.
     pub fn rules(&self, role: &str, pin: Option<&str>) -> Result<String, JudgeError> {
         let pinned = pin.filter(|pin| !pin.is_empty()).map(|pin| self.card(role, pin));

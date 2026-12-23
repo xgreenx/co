@@ -15,7 +15,7 @@ use co_store::task::Task;
 use regex::Regex;
 
 use super::fixture::Outcome;
-use super::pinned::{CORE, Files, Pinned, approvals, merged};
+use super::pinned::{CORE, Files, Pinned, merged};
 
 /// A task that recorded `pin`.
 fn recorded(pin: &str) -> Task {
@@ -73,19 +73,18 @@ fn check_passes_on_its_first_run_with_no_export_and_still_reports_an_edited_one(
     company.commit_company("cards")?;
     let catalog = company.catalog()?;
     let personality = company.personality(&catalog);
-    let approvals = approvals()?;
     personality.remove()?;
     let roles = Roles {
         root: &company.root,
         personality: &personality,
         pin_state: &merged,
     };
-    assert_eq!(roles.check(&catalog, &approvals)?, Vec::<String>::new());
+    assert_eq!(roles.check(&catalog)?, Vec::<String>::new());
     let core = company.root.join(EXPORT).join(&company.commit).join("agents/CORE.md");
     fs::set_permissions(&core, fs::Permissions::from_mode(0o644))?;
     fs::write(&core, "# Core, edited\n")?;
     assert_eq!(
-        roles.check(&catalog, &approvals)?,
+        roles.check(&catalog)?,
         [format!(
             "{EXPORT}/{}/agents/CORE.md differs from the pin",
             company.commit
@@ -441,7 +440,7 @@ fn check_names_each_drift_once_however_many_pins_share_a_personality() -> Outcom
         personality: &personality,
         pin_state: &merged,
     };
-    let problems = roles.check(&catalog, &approvals()?)?;
+    let problems = roles.check(&catalog)?;
     let core = format!("{EXPORT}/{}/agents/CORE.md differs from the pin", company.commit);
     let prompt = format!(
         "{EXPORT}/{second}{PROMPTS}/developer.md is missing or differs from {}",

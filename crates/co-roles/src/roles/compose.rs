@@ -12,7 +12,6 @@ use indexmap::IndexMap;
 use regex::Regex;
 
 use super::catalog::{Catalog, Read, Role};
-use super::lessons::Lessons;
 use super::personality::{EXPORT, Personality, PersonalityError};
 use super::templates::{Part, Templates};
 
@@ -62,7 +61,7 @@ pub struct Reviewer<'r> {
     pub personality: &'r str,
 }
 
-/// A company checkout's catalog, templates and lessons, composing its files.
+/// A company checkout's catalog and templates, composing its files.
 #[derive(Clone, Copy, Debug)]
 pub struct Compose<'c> {
     /// The checkout.
@@ -76,15 +75,7 @@ impl Compose<'_> {
         Templates::under(self.root)
     }
 
-    fn lessons(&self, key: &str) -> Result<String, PersonalityError> {
-        let learned = Lessons(self.root).section(self.catalog, key)?;
-        Ok(match learned.is_empty() {
-            true => learned,
-            false => format!("\n---\n\n{learned}"),
-        })
-    }
-
-    /// The role's prompt: company context, the owner's text at the personality pin, then the role's lessons. A role with
+    /// The role's prompt: company context, then the owner's text at the personality pin. A role with
     /// a company brief carries that brief in place of the owner's text.
     pub fn agent(&self, role: &Role, personality: &Personality) -> Result<String, PersonalityError> {
         if !role.brief.is_empty() {
@@ -148,11 +139,11 @@ impl Compose<'_> {
                 )
             })
             .collect();
-        Ok(head + &body + &self.lessons(&role.key)?)
+        Ok(head + &body)
     }
 
-    /// The prompt of a role that is no copy of the owner: company context without the owner's text, the role's company
-    /// brief, then the lessons.
+    /// The prompt of a role that is no copy of the owner: company context without the owner's text, then the role's
+    /// company brief.
     pub fn contractor(&self, role: &Role) -> Result<String, PersonalityError> {
         let brief = self.root.join(&role.brief);
         let text = match fs::read_to_string(&brief) {
@@ -182,7 +173,7 @@ impl Compose<'_> {
             ],
         )?;
         let body = format!("\n---\n\n<!-- {}, verbatim -->\n\n{}\n", role.brief, text.trim());
-        Ok(head + &body + &self.lessons(&role.key)?)
+        Ok(head + &body)
     }
 
     /// Personality files whose text the agent files carry.

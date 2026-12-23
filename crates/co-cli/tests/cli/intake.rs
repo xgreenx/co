@@ -1,5 +1,5 @@
 //! The curator's intake from co's writers: with `build/memory.toml`'s `[intake]` live, `co memory propose`,
-//! `co memory flag`, `co lessons`, `co decision add`, a session's write of a memory file and the memory-file sweep each
+//! `co memory flag`, `co decision add`, a session's write of a memory file and the memory-file sweep each
 //! queue their candidate once, with what it came from, in the curator's queue under the home.
 
 use std::collections::BTreeMap;
@@ -384,58 +384,6 @@ fn a_flag_reaches_the_curator() {
         Memory::of(named, "Flagged: \"The bot authors commits.\"\nReason: D-116")
     );
     assert!(queued[1].context.sources.is_empty());
-}
-
-/// Each lessons row `co lessons` writes reaches the curator as its trigger, lesson and evidence, its source the row's
-/// line in the task's `lessons.md`; a `none` row and a row written before stay out. Break: a source line off by one,
-/// a `none` row queued, or a rerun queueing its rows again.
-#[test]
-fn each_lessons_row_reaches_the_curator_at_its_line() {
-    let live = Live::new();
-    let rows = live.body(
-        "rows.txt",
-        "the gate refused a push | read the queue first | M-1\nthe build broke | run cargo first | M-2\n",
-    );
-    live.co("developer", &["lessons", &live.task, "--body-file", &rows])
-        .expect("the rows are written");
-    live.co("developer", &["lessons", &live.task, "--body-file", &rows])
-        .expect("a rerun adds nothing");
-    let none = live.body("none.txt", "none\n");
-    live.co("peer", &["lessons", &live.task, "--body-file", &none])
-        .expect("the none row is written");
-
-    let file = live.folder.file(&live.task, "lessons.md");
-    let row = |lesson: &str| {
-        let at = file.lines().position(|line| line.contains(lesson)).expect("the row");
-        source(&format!("{}/lessons.md:{}", live.task, at + 1))
-    };
-    let queued = live.queued();
-    assert_eq!(queued.len(), 2);
-    for (line, (lesson, text)) in queued.iter().zip([
-        (
-            "read the queue first",
-            "Trigger: the gate refused a push\nLesson: read the queue first\nEvidence: M-1",
-        ),
-        (
-            "run cargo first",
-            "Trigger: the build broke\nLesson: run cargo first\nEvidence: M-2",
-        ),
-    ]) {
-        assert_eq!(line.memory, Memory::of(row(lesson).to_string(), text));
-        assert_eq!(
-            line.context,
-            Origin {
-                kind: OriginKind::Lesson,
-                task: Some(live.task.clone()),
-                level: None,
-                turn: None,
-                who: Some(DEVELOPER.into()),
-                said: SourceTime::from(line.at),
-                sources: vec![row(lesson)],
-                revises: None,
-            }
-        );
-    }
 }
 
 /// A decision `co decision add` records reaches the curator in the owner's words, said at the last second of the day

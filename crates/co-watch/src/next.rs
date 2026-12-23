@@ -1,12 +1,11 @@
-//! A member's next moves on open tasks, the asks it owes an answer, the closed tasks it owes a lessons row on and its
+//! A member's next moves on open tasks, the asks it owes an answer, the closed tasks it owes its answer on and its
 //! move PRs red at their head: what `co next` prints, each task read as the owner watch reads it.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
-use co_core::{Build, ConfigError, MergeTable, MergedBy, Plan, PullRequestRef, Row, TaskId};
+use co_core::{MergeTable, MergedBy, Plan, PullRequestRef, Row, TaskId};
 use co_github::{ByPr, GitHub};
-use co_ledger::lessons::Table;
 use co_messages::queue::Item;
 use co_store::roster::{Roster, RosterError};
 use co_store::store::{Snapshot, Store, StoreError};
@@ -15,8 +14,6 @@ use thiserror::Error;
 
 /// A task's plan, whose open rows its team leads close or move on at execution.
 const PLAN: &str = "plan.md";
-/// A task's lessons, a row each member writes at learning.
-const LESSONS: &str = "lessons.md";
 
 /// A move a member owes on an open task, on one of its PRs or on the task itself.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -58,7 +55,7 @@ pub struct Unread {
     pub unknown: Unknown,
 }
 
-/// A member's next moves, the asks waiting on it, the lessons rows it owes, its move PRs red at their head, and the PRs
+/// A member's next moves, the asks waiting on it, the answers it owes on what it learned, its move PRs red at their head, and the PRs
 /// GitHub did not tell.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Next {
@@ -66,8 +63,8 @@ pub struct Next {
     pub moves: Vec<Move>,
     /// The asks it owes an answer, as its queue holds them: each an [`Item::Ask`].
     pub asks: Vec<Item>,
-    /// The closed tasks it owes a lessons row on, as its queue holds them.
-    pub lessons: Vec<TaskId>,
+    /// The closed tasks it has not said yet what it learned on, as its queue holds them.
+    pub learned: Vec<TaskId>,
     /// The links of its move PRs whose CI at their head failed on a check that ran.
     pub red: Vec<String>,
     /// The PRs whose move or CI GitHub did not tell.
@@ -83,21 +80,16 @@ pub enum NextError {
     /// The staff's roster did not read.
     #[error(transparent)]
     Roster(#[from] RosterError),
-    /// The build's roles, which say who owes lessons, did not read.
-    #[error(transparent)]
-    Config(#[from] ConfigError),
     /// The session is no member.
     #[error("session {0} is neither on the staff nor a member of an open task, so nothing waits on it")]
     Stranger(String),
 }
 
-/// What `co next` reads besides the member's queue: the company's store, its build, how each repo merges, and GitHub,
+/// What `co next` reads besides the member's queue: the company's store, how each repo merges, and GitHub,
 /// none for a store whose PRs GitHub does not hold.
 pub struct Reads<'r> {
     /// The company's store.
     pub store: &'r Store,
-    /// The build, whose roles say who owes lessons.
-    pub build: &'r Build,
     /// Who merges each repo's PRs.
     pub merge: &'r MergeTable,
     /// GitHub.
@@ -106,14 +98,13 @@ pub struct Reads<'r> {
 
 impl Next {
     /// What waits on `member`, a session: its moves on each open task, as the owner watch reads them, with `carry`
-    /// counting the verdicts a merge of main carried; the asks and owed lessons rows of its `queue`; and its
+    /// counting the verdicts a merge of main carried; the asks and owed answers of its `queue`; and its
     /// move PRs whose CI at their head failed on a check that ran. A PR GitHub did not tell of is unread, never passed
     /// or nobody's move.
     pub fn of(member: &str, reads: &Reads<'_>, carry: &mut dyn Carries, queue: Vec<Item>) -> Result<Next, NextError> {
         let around = Around {
             roster: Roster::of(reads.store)?,
             snapshot: reads.store.snapshot()?,
-            build: reads.build,
         };
         let listing = around.snapshot.tasks()?;
         let open: Vec<&Task> = listing.tasks.iter().filter(|task| task.open()).collect();
@@ -126,16 +117,15 @@ impl Next {
         for item in queue {
             match item {
                 Item::Ask { .. } => next.asks.push(item),
-                Item::Lessons { task } => next.lessons.push(task),
+                Item::Learned { task } => next.learned.push(task),
                 Item::Unread { .. } => {}
             }
         }
         let staffing = around.roster.staffing();
         for task in &open {
-            let (owe, rows) = (around.owe(task)?, around.rows(task)?);
+            let rows = around.rows(task)?;
             let moves = Moves {
                 staffing: &staffing,
-                owe: &owe,
                 rows: &rows,
                 merges: &merging,
             };
@@ -192,10 +182,10 @@ impl Next {
     }
 }
 
-/// `co next`: one line a move, ask, owed lessons row, red PR or unread PR; a line saying so when there is none.
+/// `co next`: one line a move, ask, owed answer, red PR or unread PR; a line saying so when there is none.
 impl fmt::Display for Next {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let none = self.moves.is_empty() && self.asks.is_empty() && self.lessons.is_empty();
+        let none = self.moves.is_empty() && self.asks.is_empty() && self.learned.is_empty();
         if none && self.red.is_empty() && self.unread.is_empty() {
             return writeln!(f, "nothing waits on you");
         }
@@ -218,10 +208,10 @@ impl fmt::Display for Next {
                 writeln!(f, "ask: {id} from {}, unanswered", from.0)?;
             }
         }
-        for task in &self.lessons {
+        for task in &self.learned {
             writeln!(
                 f,
-                "lessons: {task}: write yours (co lessons {task} --body-file -, rows or none)"
+                "learned: {task}: say what you learned (co memory learned {task} <N-… or nothing>)"
             )?;
         }
         for url in &self.red {
@@ -239,24 +229,9 @@ impl fmt::Display for Next {
 struct Around<'s> {
     roster: Roster,
     snapshot: Snapshot<'s>,
-    build: &'s Build,
 }
 
 impl Around<'_> {
-    /// The members of a task at learning with no lessons row yet; none at any other step.
-    fn owe(&self, task: &Task) -> Result<Vec<String>, NextError> {
-        if task.step() != Step::Learning {
-            return Ok(Vec::new());
-        }
-        let exempt: Vec<&str> = self.roster.owe_none(task, self.build)?.into_iter().collect();
-        let table = Table::from(self.snapshot.text(&task.id, LESSONS)?.as_str());
-        Ok(table
-            .owing(task, &exempt)
-            .into_iter()
-            .map(|owing| owing.session.to_owned())
-            .collect())
-    }
-
     /// The open rows of a task's plan at execution; none at any other step.
     fn rows(&self, task: &Task) -> Result<Vec<Row>, NextError> {
         if task.step() != Step::Execution {

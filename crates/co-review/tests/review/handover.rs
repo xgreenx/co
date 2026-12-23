@@ -1,11 +1,11 @@
 //! test_handover.py: the old manager session leaves each open task the new one manages too, and each closed one whose
-//! lessons row it still owes, which the new one then owes; what it wrote stays its own, and the conversations the
+//! answer it still owes, which the new one then owes; what it wrote stays its own, and the conversations the
 //! owner's words to it are read from stay the task's aliases for it.
 
 use std::fs;
 
 use co_core::company::OWNER;
-use co_core::{Assigned, Body, Joined, LessonsOwed, MANAGER, SessionRecords, StepTaken};
+use co_core::{Assigned, Body, Joined, Learned, LearnedOwed, MANAGER, SessionRecords, StepTaken};
 use co_review::company::CompanyError;
 use co_store::task::{Step, Tasks};
 
@@ -117,15 +117,23 @@ fn a_closed_task_keeps_its_old_member() -> Outcome {
     Ok(())
 }
 
-/// A closed task whose close left the old manager owing a lessons row is handed over too, once the owner adds the
-/// new session's line, and the row becomes the new session's. Break: hand over open tasks alone, and the row stays
-/// owed by a session that is gone.
+/// A closed task whose close left the old manager owing its answer is handed over too, once the owner adds the
+/// new session's line, and the new session owes it, while who answered since is asked no more. Break: hand
+/// over open tasks alone, and a session that is gone stays asked; copy the whole record, and the developer owes again.
 #[test]
-fn a_closed_task_the_old_manager_owes_lessons_on_moves_the_row_to_the_new_one() -> Outcome {
+fn a_closed_task_the_old_manager_owes_an_answer_on_is_the_new_ones_to_answer() -> Outcome {
     let moved = Moved::open()?;
     let closed = moved.desk.open_task("Owed")?;
-    let owed = LessonsOwed {
-        members: vec![OLD.to_owned()],
+    let developer = Assigned {
+        role: "developer".into(),
+        member: "local_developer".into(),
+        name: "dry-developer".into(),
+        repo: None,
+        reviews: String::new(),
+    };
+    moved.desk.write_to(&closed, "manager", developer)?;
+    let owed = LearnedOwed {
+        members: vec![OLD.to_owned(), "local_developer".to_owned()],
     };
     moved.desk.write_to(&closed, "manager", owed)?;
     let done = StepTaken {
@@ -133,6 +141,7 @@ fn a_closed_task_the_old_manager_owes_lessons_on_moves_the_row_to_the_new_one() 
         note: "auto: the work is done".into(),
     };
     moved.desk.write_to(&closed, "manager", done)?;
+    moved.desk.write_to(&closed, "developer", Learned { note: None })?;
     assert_eq!(
         moved.handover(OLD, NEW, "manager").refused(),
         format!(
@@ -151,8 +160,8 @@ fn a_closed_task_the_old_manager_owes_lessons_on_moves_the_row_to_the_new_one() 
     assert_eq!(moved.handover(OLD, NEW, "manager")?.len(), 2);
     let task = moved.desk.store().load(&closed)?;
     assert_eq!(
-        (task.left_owing(OLD), task.left_owing(NEW), task.step()),
-        (false, true, Step::Done)
+        (task.learned_owed.clone(), task.step()),
+        (Some(vec![NEW.to_owned()]), Step::Done)
     );
     Ok(())
 }

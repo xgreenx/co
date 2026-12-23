@@ -170,7 +170,7 @@ impl fmt::Display for Queued<'_> {
         match self.0 {
             Item::Ask { id, from, at, .. } => write!(f, "{id} from {} at {at} waits on your answer", from.0),
             Item::Unread { id, from, at, .. } => write!(f, "{id} from {} at {at} is unread", from.0),
-            Item::Lessons { task } => write!(f, "{task} waits on your lessons row"),
+            Item::Learned { task } => write!(f, "{task} waits on what you learned"),
         }
     }
 }

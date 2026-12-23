@@ -72,6 +72,19 @@ pub struct Job {
     pub status: String,
 }
 
+/// One attempt at a job of a run.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct JobAttempt {
+    /// The job's name.
+    pub name: String,
+    /// The run's attempt it belongs to, from 1. A re-run lists a job it kept again, as it ended.
+    pub attempt: u64,
+    /// Whether GitHub gave it a machine. One that waited too long for it ends as cancelled without any.
+    pub machine: bool,
+    /// Its conclusion once it ended.
+    pub conclusion: Option<Conclusion>,
+}
+
 /// One run of a workflow file as its runs list gives it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct WorkflowRun {

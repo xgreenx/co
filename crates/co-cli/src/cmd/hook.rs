@@ -1,5 +1,5 @@
 //! `hook`: Claude Code's hooks into co. `hook stop` keeps a member's turn from ending, once, while its queue holds an
-//! unread line that prompts, an ask it owes or a closed task's lessons row it owes, and lets the turn end at once under
+//! unread line that prompts, an ask it owes or a closed task's answer it owes, and lets the turn end at once under
 //! the owner's hold or a person's stop. Its block carries the unread messages' text. A line that rides, a member's
 //! notice, waits for the next wake on its own. `hook prompt` adds the member's unread messages beside its next prompt,
 //! and `hook post` to its next tool result. `hook failed` says when a failed command's output lost its end.
@@ -54,7 +54,7 @@ pub enum HookArgs {
 #[derive(Debug, Subcommand)]
 pub enum Hook {
     /// Claude Code's Stop hook: reads its input on standard input and, while an unread line that prompts, an owed ask
-    /// or an owed lessons row holds the turn, prints a block with the unread messages and each other open item; else
+    /// or an owed answer on what it learned holds the turn, prints a block with the unread messages and each other open item; else
     /// nothing.
     Stop(StopHook),
     /// Claude Code's PostToolUse hook: reads its input on standard input and prints, as text added to the tool result,
