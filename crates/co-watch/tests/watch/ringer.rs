@@ -6,7 +6,7 @@ use std::os::unix::fs::PermissionsExt;
 use std::path::PathBuf;
 use std::process::{Child, Command};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-use std::sync::{Arc, Condvar, Mutex, MutexGuard};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, mpsc};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
@@ -1857,6 +1857,32 @@ fn a_staff_log_written_again_is_followed_again() {
     claude.kill().unwrap();
     claude.wait().unwrap();
     assert_eq!(ended, [(pid, false)], "asked to end");
+}
+
+/// A line appended to a staff log written anew, while the tick that heard the writing runs, is heard. Break: follow the
+/// files after the tick, and the line waits for the next event, up to a minute.
+#[test]
+fn a_line_appended_during_the_tick_of_a_new_staff_log_is_heard() {
+    let bench = Bench::peer();
+    let daemon = Arc::new(Appends::default());
+    let turning = Turning::start(bench.ringing(&daemon));
+    daemon.wait_for_asks(1);
+    let log = bench.staff_log();
+    // A rename is one event, so no second tick of it runs what the next one is given.
+    bench.heard(|| fs::rename(&log, bench.home.path().join("old")).unwrap());
+    let (tell, told) = mpsc::channel();
+    let append = {
+        let (staff, log) = (bench.staff.clone(), log.clone());
+        move || {
+            *staff.meanwhile.lock().unwrap() = Some(Box::new(move || tell.send(()).unwrap()));
+            let mut file = fs::OpenOptions::new().append(true).open(log).unwrap();
+            writeln!(file, "{HELD_LINE}").unwrap();
+        }
+    };
+    *bench.staff.meanwhile.lock().unwrap() = Some(Box::new(append));
+    fs::write(&log, "").unwrap();
+    told.recv_timeout(HEARD_WITHIN).expect("the line is heard");
+    turning.stop(|| bench.staff_saves());
 }
 
 /// The events heard during a tick cost one more tick, not one each: a burst of saves of a followed file
