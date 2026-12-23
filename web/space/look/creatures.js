@@ -30,7 +30,7 @@ const LARGE = new Map([
   ['shell', { far: 2.1, size: 1 }],
   ['crown', { far: 3.2, size: 0.5 }],
 ])
-/** From this half length of a large one on the screen its small ones are drawn, px; below it they are dots. */
+/** From this half length of a large one on the screen its small ones are drawn, px. */
 const SEEN = 34
 /** How fast the small ones circle, radians a second. */
 const ROUND = 0.45
