@@ -202,7 +202,8 @@ impl<'a> Company<'a> {
         if !approvers.is_empty() {
             more.push(ShownPart::new("Approved by", approvers.join(", ")));
         }
-        if let Ruling::Owner(why) = self.ruling(pr, &files, &state) {
+        let table = &self.config.approvals.merge;
+        if let Ruling::Owner(why) = state.approved.said.ruling(table, &pr.repo, &files) {
             more.push(ShownPart::new("It needs you for", Self::plain(why)));
         }
         more.extend(meaning.says().map(|says| ShownPart::new("What it does", says)));

@@ -113,3 +113,32 @@ test('on a phone the first question lies over the tasks and leads to its details
   await page.locator('#first').click()
   await expect(page.locator('#waits details[open]')).toContainText('One in five orders asks for a Sunday.')
 })
+
+test('what is put off lies closed below, in no count, and comes back by itself', async ({ company, page }, info) => {
+  await page.clock.install({ time: '2026-05-04T12:00:00Z' })
+  const waits = company.answers['page.waits']!
+  const [sundays, , paper] = waits.items
+  waits.items.splice(2, 1)
+  waits.items.shift()
+  waits.later = [
+    { ...paper, until: '2026-05-04T14:00:00Z' },
+    { ...sundays, until: '2026-05-05T09:00:00Z' },
+  ]
+  await company.open('/#waits')
+  const list = page.locator('#waits')
+  const later = list.locator('.later')
+  await expect(page.locator('#count')).toContainText('3things wait on you')
+  await expect(list.locator('.ask')).toHaveCount(2)
+  await expect(later.locator('summary')).toHaveText(/^2 put off, the next comes back at \d\d:00$/)
+  await expect(later.getByText('Order new paper')).toBeHidden()
+  await later.locator('summary').click()
+  await expect(later.locator('li strong')).toHaveText(['Order new paper', 'Offer delivery on Sundays?'])
+  await page.screenshot({ path: info.outputPath('later.png'), fullPage: true })
+
+  waits.items.push(paper)
+  waits.later.shift()
+  await page.clock.runFor(2 * 60 * 60_000)
+  await expect(page.locator('#count')).toContainText('4things wait on you')
+  await expect(later.locator('summary')).toHaveText(/^1 put off/)
+  await expect(later).toHaveAttribute('open', '')
+})

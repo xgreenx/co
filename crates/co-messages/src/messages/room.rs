@@ -38,6 +38,8 @@ pub enum Part {
     Staff,
     /// The pull requests, as GitHub tells of them.
     Prs,
+    /// Where the buttons of the owner's list stand.
+    Buttons,
     /// What the owner's page never shows.
     Unnamed,
     /// Whether this machine builds quietly.
@@ -50,6 +52,7 @@ struct Moves {
     store: AtomicU64,
     staff: AtomicU64,
     prs: AtomicU64,
+    buttons: AtomicU64,
     unnamed: AtomicU64,
     quiet: AtomicU64,
 }
@@ -60,6 +63,7 @@ impl Moves {
             Part::Store => &self.store,
             Part::Staff => &self.staff,
             Part::Prs => &self.prs,
+            Part::Buttons => &self.buttons,
             Part::Unnamed => &self.unnamed,
             Part::Quiet => &self.quiet,
         }
@@ -135,7 +139,7 @@ impl Room {
 
     /// Wakes every waiter to look at what changed outside the mailroom. Before the open nobody waits here, and the
     /// caller goes on: whoever waits for the open looks after it.
-    fn wake(&self) {
+    pub(crate) fn wake(&self) {
         let opening = self.opening.lock().unwrap_or_else(|_| Room::poisoned());
         let opened = self.mailroom.get();
         drop(opening);

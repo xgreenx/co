@@ -30,6 +30,8 @@ const DAY_MS = 60_000
 const AGAIN_MS = 5_000
 /** How long the list may take after a press without an answer. */
 const LOOK_MS = 10_000
+/** The longest a timer here waits: a browser fires one of 25 days at once. */
+const LONGEST_MS = 24 * 60 * 60_000
 
 /** @param {string} id */
 const byId = (id) => /** @type {HTMLElement} */ (document.getElementById(id))
@@ -43,6 +45,15 @@ const look = () =>
     parts = { ...parts, waits: null }
     draw()
   })
+/** When the next thing put off comes back, which moves no mark. @type {ReturnType<typeof setTimeout> | undefined} */
+let returns
+/** @param {Parts['waits']} waits */
+function awaitNext(waits) {
+  clearTimeout(returns)
+  const [next] = waits?.later ?? []
+  // No sooner than a while from now, for a clock here that is ahead of the server's.
+  if (next) returns = setTimeout(look, Math.min(Math.max(Date.parse(next.until) - Date.now(), AGAIN_MS), LONGEST_MS))
+}
 /** How many reads began, and the last of them that is too old to be drawn. */
 let began = 0
 let old = 0
@@ -279,6 +290,7 @@ async function take(part, route, signal) {
   if (part === 'waits') {
     if (mine <= old) return take(part, route, signal)
     old = mine
+    awaitNext(/** @type {Parts['waits']} */ (answer))
   }
   // An equal answer leaves the long text, and what is marked in it, as it is.
   const same = part === 'roles' && JSON.stringify(answer) === JSON.stringify(parts.roles)

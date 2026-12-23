@@ -774,7 +774,10 @@ fn a_question_reaches_the_daemon_as_the_routes_own_ask() {
     let waits = OnOwner {
         items: Vec::new(),
         blockers: Vec::new(),
+        lists: Vec::new(),
         hidden: 3,
+        later: Vec::new(),
+        later_hidden: 0,
         unread: 4,
     };
     let moves = Moves {
@@ -1082,6 +1085,8 @@ fn what_one_page_read_serves_the_others_until_something_changes() {
         page.get("/answers/press.ask?items=4");
         assert_eq!(company.asked::<ReadListRoute>().len(), 2);
         let own = format!("{}Press-Pass: {}\r\n", cookie(), "c".repeat(64));
+        page.post("/press", &cookie(), r#"{"send":"end","list":3}"#);
+        assert_eq!(reads(), 0, "a sender without a pass makes nobody read again");
         page.post("/press", &own, r#"{"send":"end","list":3}"#);
         assert_eq!(company.asked::<PressRoute>().len(), 1);
         assert_eq!(reads(), 1, "read again after the page sent something");
