@@ -223,7 +223,7 @@ fn a_manager_reads_what_is_open_and_the_decisions_in_force() -> Outcome {
     hall.block("B2", MANAGER, "which release\ntakes it")?;
     hall.block("B3", "architect", "the shape of the index")?;
     let card = CardText {
-        text: include_str!("../staff/manager.txt").replace("OWNER", OWNER),
+        text: include_str!("../staff/manager.txt").replace("OWNER", &OWNER),
         standing: false,
         role: Some(MANAGER.to_owned()),
     };

@@ -11,7 +11,7 @@ use toml::de::Error as TomlError;
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
 
-use crate::company::OWNER_WORD;
+use crate::company::{self, OWNER_WORD};
 use crate::git_dir::GitDir;
 use crate::process::{Command, CommandRunner, Env, RunError};
 use crate::realpath::Realpath;
@@ -28,6 +28,7 @@ mod merge;
 mod notes;
 mod page;
 mod projects;
+mod roles;
 mod routing;
 mod wake;
 
@@ -46,6 +47,8 @@ use notes::NotesFile;
 use page::PageFile;
 pub use page::{PageList, PageScreen, Screens, Stored, Unnamed, UnnamedError};
 pub use projects::{ProjectName, ProjectNameError, Projects};
+use roles::Roles;
+pub use roles::{Effort, RoleSettings};
 use routing::RoutingFile;
 pub use routing::{PathRule, Question, Route, Routing};
 pub use wake::WakeServers;
@@ -181,7 +184,7 @@ impl Build {
 
     /// The build folder this crate was compiled for: the main checkout's in the binary `co update` installs.
     pub fn compiled() -> Build {
-        Build::at(env!("CO_BUILD"))
+        Build::at(company::tables())
     }
 
     /// The folder itself.
@@ -348,6 +351,15 @@ impl Build {
             .role
             .into_iter()
             .filter_map(|(role, prompt)| prompt.every.map(|every| (role, every)))
+            .collect())
+    }
+
+    /// The settings of each role, the manager's too, by role.
+    pub fn role_settings(&self) -> Result<BTreeMap<String, RoleSettings>, ConfigError> {
+        let roles = self.toml::<Roles>("roles.toml")?.role;
+        Ok(roles
+            .into_iter()
+            .map(|(role, prompt)| (role, prompt.settings))
             .collect())
     }
 
@@ -526,19 +538,4 @@ pub struct FieldList {
 struct Issues {
     #[serde(default)]
     watch: Vec<IssueWatch>,
-}
-
-/// `roles.toml`'s role prompts, by role.
-#[derive(Deserialize)]
-struct Roles {
-    role: BTreeMap<String, RolePrompt>,
-}
-
-/// A role prompt: the owner's card, or a company brief, and when the role's weekly run falls due if it has one.
-#[derive(Deserialize)]
-struct RolePrompt {
-    #[serde(default)]
-    brief: Option<String>,
-    #[serde(default)]
-    every: Option<String>,
 }
