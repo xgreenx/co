@@ -15,7 +15,7 @@ use co_core::daemon::{Daemon, Reply, Route, Unanswered};
 use co_messages::button::{Sent, Stand};
 use co_messages::door::{EnterRoute, Entered, Knock, KnockRoute, Knocked, Look, LookRoute, Pass};
 use co_messages::envelope::Seq;
-use co_messages::msg::press::routes::{Became, FromBrowser, PressRoute, ReadListRoute};
+use co_messages::msg::press::routes::{Became, FromBrowser, PressRoute};
 use co_messages::traffic::{Moves, Start, TrafficRoute};
 use co_page::day::{Ask, Day, DayRoute};
 use co_page::follow::{Follow, FollowRoute, Followed, Marks};
@@ -715,28 +715,6 @@ fn a_press_brings_its_own_pass_and_the_daemon_says_whether_it_is_good() {
     }
 }
 
-/// Break: sort the numbers, or drop one that is none, and the owner reads another list than he chose.
-#[test]
-fn the_items_of_a_list_are_asked_about_in_the_order_they_were_chosen() {
-    let refused = Reply::<<ReadListRoute as Route>::Answer>::Refused("no list".to_owned());
-    let company = Company::default().replies::<ReadListRoute>(&refused);
-    let page = Page::of(company.clone());
-    page.get("/answers/press.ask?items=4%2C2,7");
-    assert_eq!(company.asked::<ReadListRoute>(), [[4, 2, 7]]);
-    for query in [
-        "",
-        "?items=",
-        "?items=4,x",
-        "?items=4,,2",
-        "?items=-1",
-        "?items=4&mark=a",
-    ] {
-        let answer = page.get(&format!("/answers/press.ask{query}"));
-        assert_eq!(answer.status, "HTTP/1.1 400 Bad Request", "{query}");
-    }
-    assert!(company.asked::<ReadListRoute>().is_empty());
-}
-
 /// Break: send the headers with the files alone, and a refusal can be framed or cached.
 #[test]
 fn every_answer_says_that_it_stands_in_no_frame_and_stays_in_no_cache() {
@@ -958,18 +936,14 @@ fn one_page_too_many_is_told_so_and_a_failed_ask_ends_the_wait_of_all() {
     });
 }
 
-/// Breaks, each in turn: keep the copies when the marks move, and a page that a change woke draws what stood before it;
-/// or copy what is read before a press, and one that was refused as changed is offered the same mark again.
+/// Break: keep the copies when the marks move, and a page that a change woke draws what stood before it.
 #[test]
 fn what_one_page_read_serves_the_others_until_something_changes() {
     let standing = Standing {
         tasks: Vec::new(),
         unread: 0,
     };
-    let refused = Reply::<<ReadListRoute as Route>::Answer>::Refused("no list".to_owned());
-    let company = Company::default()
-        .replies::<TasksRoute>(&Reply::Answer(standing))
-        .replies::<ReadListRoute>(&refused);
+    let company = Company::default().replies::<TasksRoute>(&Reply::Answer(standing));
     let (daemon, asks, reply) = Waits::new(company.clone());
     let page = Page::of(daemon);
     let reads = || {
@@ -990,9 +964,6 @@ fn what_one_page_read_serves_the_others_until_something_changes() {
         let woken = scope.spawn(|| page.get(&follows(1)));
         asks.recv().expect("the next ask");
         assert_eq!(reads(), 1);
-        page.get("/answers/press.ask?items=4");
-        page.get("/answers/press.ask?items=4");
-        assert_eq!(company.asked::<ReadListRoute>().len(), 2);
         reply.send(Reply::Answer(Followed::Marks(marks(2)))).expect("a reply");
         woken.join().expect("a page");
         assert_eq!(reads(), 1, "read again after the change");

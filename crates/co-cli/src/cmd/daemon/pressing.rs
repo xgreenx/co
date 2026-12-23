@@ -7,11 +7,13 @@ use std::time::Duration;
 use std::{env, fs, io, slice, thread};
 
 use co_command::ghapp::{App, AppConfig, Mint as _};
-use co_core::{Acts, ActsError, Approvals, Build, Config, Doer, PullRequestRef, Refusal, Repo, SystemClock, WATCHER};
+use co_core::{
+    Acts, ActsError, Approvals, Build, Buttons, Config, Doer, PullRequestRef, Refusal, Repo, SystemClock, WATCHER,
+};
 use co_github::{Act, ActError, Acting, AppSignIn, AskAgain, Before, Carry, Doers, Gh, Known, Programs, Seen};
 use co_messages::button::fixed::Look;
 use co_messages::door::Door;
-use co_messages::members::Staff as _;
+use co_messages::members::Staff;
 use co_messages::messages::room::Room;
 use co_messages::msg::press::routes::Presses;
 use co_messages::msg::press::{Busy, Looks, Pressing};
@@ -115,7 +117,12 @@ impl Looks for LiveLooks {
             holds: Box::new(RoomHolds(self)),
         };
         let carry = Carry::new(&*self.github, self.known.clone(), Carry::monotonic());
-        Ok(company.look_at(&self.github, Some(carry), &self.build.buttons()?, act)?)
+        // A sentence that can't be read is left out; the act stays what it is.
+        let buttons = self.build.buttons().unwrap_or_else(|error| {
+            tracing::error!(%error, "co daemon: the page's buttons say nothing of what they do");
+            Buttons::default()
+        });
+        Ok(company.look_at(&self.github, Some(carry), &buttons, act)?)
     }
 
     fn after_a_step(&self, act: &Act) -> Result<Look, Refusal> {
@@ -163,7 +170,7 @@ impl Daemon {
         };
         Ok(Pressing {
             room: Arc::clone(room),
-            store: Arc::clone(&self.store),
+            staff: Arc::clone(&self.store) as Arc<dyn Staff>,
             clock: Arc::new(SystemClock),
             acts: Arc::new(Acts::installed(&self.build)?),
             looks: Arc::new(looks),

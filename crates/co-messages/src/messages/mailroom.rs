@@ -603,9 +603,15 @@ impl Mailroom {
         self.index.presses.open()
     }
 
-    /// The list of buttons pressed last: until another one is pressed, or once it ended one of its items alone.
-    pub fn list(&self) -> Option<&KeptList> {
-        self.index.list.as_ref()
+    /// The lists of buttons that were pressed, in their order: each until it ended and another one is pressed, or one of
+    /// its items alone.
+    pub fn lists(&self) -> impl Iterator<Item = &KeptList> {
+        self.index.lists.values()
+    }
+
+    /// The pressed list with the number `n`, as long as [`Mailroom::lists`] has it.
+    pub(crate) fn list(&self, n: u32) -> Option<&KeptList> {
+        self.index.lists.get(&n)
     }
 
     /// The number the next pressed list gets.
@@ -1075,8 +1081,8 @@ struct Index {
     last_item: u32,
     /// The last press of each item's button.
     presses: Presses,
-    /// The list of buttons pressed last.
-    list: Option<KeptList>,
+    /// The lists of buttons that were pressed, by their numbers.
+    lists: BTreeMap<u32, KeptList>,
     /// The number of the last pressed list; 0 before the first.
     last_list: u32,
     /// How many records changed the owner's list.
@@ -1233,8 +1239,8 @@ impl Index {
                 self.list_changes += 1;
                 let by = self.items.get(&step.n).map(|item| item.by.as_str());
                 self.presses.started(step, by);
-                self.list
-                    .take_if(|kept| kept.list.is_ended() && kept.act(step.n).is_some());
+                self.lists
+                    .retain(|_, kept| !kept.list.is_ended() || kept.act(step.n).is_none());
             }
             Record::PressSeen(read) => {
                 self.list_changes += 1;
@@ -1266,8 +1272,14 @@ impl Index {
             }
             Record::PressedList(line) => {
                 self.list_changes += 1;
-                self.last_list = self.last_list.max(line.n);
-                self.list.clone_from(&line.kept);
+                if line.n > self.last_list {
+                    self.last_list = line.n;
+                    self.lists.retain(|_, kept| !kept.list.is_ended());
+                }
+                match &line.kept {
+                    Some(kept) => self.lists.insert(line.n, kept.clone()),
+                    None => self.lists.remove(&line.n),
+                };
             }
             Record::RunEnded(RunEnded { run, .. }) => {
                 self.approved_runs.remove(run);

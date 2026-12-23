@@ -90,7 +90,7 @@ fn comment(at: &str) -> Outcome<Note> {
 }
 
 /// The review `id` of one of the repo's people, in `state`.
-fn review(id: u64, state: ReviewState) -> GitHubReview {
+pub(crate) fn review(id: u64, state: ReviewState) -> GitHubReview {
     GitHubReview {
         commit: HEAD.to_owned(),
         body: String::new(),
@@ -267,9 +267,9 @@ fn every_stop_of_a_merge_is_listed_with_what_lifts_it() -> Outcome {
         .posted
         .insert(URL.to_owned(), vec![review(1, ReviewState::ChangesRequested)]);
     let all = [
-        (StopKind::ForGood, "is a draft"),
+        (StopKind::Draft, "is a draft"),
         (StopKind::Approval, "needs an approval"),
-        (StopKind::ForGood, "bo asked for changes"),
+        (StopKind::Company, "bo asked for changes"),
         (StopKind::Review, "has no approve that counts at its head"),
         (StopKind::ToRead, "failed checks: lint"),
     ];

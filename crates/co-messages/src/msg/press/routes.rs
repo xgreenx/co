@@ -7,11 +7,10 @@ use std::thread;
 use co_core::Refusal;
 use co_core::daemon::{Route, Serves};
 use serde::{Deserialize, Serialize};
-use thiserror::Error;
 
 use super::{Begun, NotPressed, Pressing};
 use crate::answer::{Answer, Asking};
-use crate::button::list::{PressedList, ReadyList};
+use crate::button::list::PressedList;
 use crate::button::{Sent, Stand};
 use crate::door::{Browser, BrowserIn, BrowserLabel, Door, DoorError, Pass, PutOutRoute};
 
@@ -25,7 +24,7 @@ pub struct FromBrowser {
     pub sent: Sent,
 }
 
-/// What a press became by the time it is answered. The two shapes share no field.
+/// What a press became by the time it is answered. The shapes share no field.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(untagged)]
 pub enum Became {
@@ -33,6 +32,11 @@ pub enum Became {
     One(Stand),
     /// How far the list came.
     List(PressedList),
+    /// It was not taken, and nothing starts.
+    Not {
+        /// Why, for the owner to read.
+        refused: String,
+    },
 }
 
 /// The owner presses a button or several, or says how a list goes on; none for a pass that no browser holds.
@@ -42,27 +46,6 @@ impl Route for PressRoute {
     const NAME: &'static str = "press.send";
     type Ask = FromBrowser;
     type Answer = Option<Became>;
-}
-
-/// What the owner reads before one press on the buttons of these items, in this order.
-pub struct ReadListRoute;
-
-impl Route for ReadListRoute {
-    const NAME: &'static str = "press.ask";
-    type Ask = Vec<u32>;
-    type Answer = ReadyList;
-    const WRITES: bool = false;
-}
-
-/// Why a press of the owner's browser is not taken.
-#[derive(Debug, Error)]
-pub enum NotTaken {
-    /// The door does not say whose the pass is.
-    #[error(transparent)]
-    Door(#[from] DoorError),
-    /// Nothing starts.
-    #[error(transparent)]
-    Press(#[from] NotPressed),
 }
 
 /// The presses of the browsers that the door let in.
@@ -75,63 +58,61 @@ pub struct Presses {
 }
 
 impl Presses {
-    /// Goes on with what was pressed: reads again what became of each press that more is to come of, then runs the list as
-    /// far as that lets it go.
+    /// Goes on with what was pressed: reads again what became of each press that more is to come of, then runs each list
+    /// as far as that lets it go, one beside the other.
     pub fn tend(&self) {
         self.pressing.read_again();
-        self.run_list();
+        for kept in self.pressing.open_lists() {
+            self.run(None, Some(kept.list.list));
+        }
     }
 
-    /// Runs the list, or ends that of a browser that was taken out since it pressed.
-    fn run_list(&self) {
-        let Some(kept) = self.pressing.list() else { return };
+    /// Runs list `list`, or ends that of a browser that was taken out since it pressed.
+    fn run_list(&self, list: u32) {
+        let Some(kept) = self.pressing.list(list) else { return };
         match self.door.holds(&kept.browser) {
             Ok(true) => {}
-            Ok(false) => self.pressing.end_list_of(|browser| *browser == kept.browser),
+            Ok(false) => self.pressing.end_lists_of(|browser| *browser == kept.browser),
             Err(error) => return tracing::error!(%error, "a list waits: nobody can tell whether its browser is let in"),
         }
-        self.pressing.run_list();
+        self.pressing.run_list(list);
     }
 
-    /// Writes down what `sent` asks for and starts it.
-    fn take(&self, FromBrowser { pass, sent }: &FromBrowser) -> Result<Option<Became>, NotTaken> {
-        let Some(browser) = self.door.press(pass)? else {
-            return Ok(None);
-        };
-        let begun = match sent {
+    /// Writes down what `sent` of `browser` asks for and starts it; none for a list that is gone by the answer.
+    fn take(&self, browser: &Browser, sent: &Sent) -> Result<Option<Became>, NotPressed> {
+        let (begun, list) = match sent {
             Sent::Press(press) => {
                 let begun = self.pressing.press(press, &browser.name.to_string())?;
                 let stand = begun.stand();
-                self.run(Some(begun));
+                self.run(Some(begun), None);
                 return Ok(Some(Became::One(stand)));
             }
-            Sent::GoOn { list, press } => Some(self.pressing.go_on(*list, press, &browser)?),
-            Sent::PressList(press) => {
-                self.pressing.press_list(press, &browser)?;
-                None
-            }
+            Sent::GoOn { list, press } => (Some(self.pressing.go_on(*list, press, browser)?), *list),
+            Sent::PressList(press) => (None, self.pressing.press_list(press, browser)?),
             Sent::Skip { list, item } => {
                 self.pressing.skip(*list, *item)?;
-                None
+                (None, *list)
             }
             Sent::End { list } => {
                 self.pressing.end_list(*list)?;
-                None
+                (None, *list)
             }
         };
-        let list = self.pressing.list().map(|kept| Became::List(kept.list));
-        self.run(begun);
-        Ok(list)
+        let became = self.pressing.list(list).map(|kept| Became::List(kept.list));
+        self.run(begun, Some(list));
+        Ok(became)
     }
 
-    /// Starts `begun`, then runs the list, on a thread of its own.
-    fn run(&self, begun: Option<Begun>) {
+    /// Starts `begun`, then runs list `list`, on a thread of its own.
+    fn run(&self, begun: Option<Begun>, list: Option<u32>) {
         let presses = self.clone();
         let run = move || {
             if let Some(begun) = begun {
                 begun.finish();
             }
-            presses.run_list();
+            if let Some(list) = list {
+                presses.run_list(list);
+            }
         };
         if let Err(error) = thread::Builder::new().name("press".to_owned()).spawn(run) {
             // The next look at what became of it says that it did not start.
@@ -143,30 +124,25 @@ impl Presses {
 /// Any peer of the socket may ask: the pass says whose press it is.
 impl Serves for Presses {
     type Route = PressRoute;
-    type Error = NotTaken;
+    type Error = DoorError;
 
-    fn serve(&self, ask: FromBrowser) -> Result<Option<Became>, NotTaken> {
-        self.take(&ask)
+    fn serve(&self, FromBrowser { pass, sent }: FromBrowser) -> Result<Option<Became>, DoorError> {
+        let Some(browser) = self.door.press(&pass)? else {
+            return Ok(None);
+        };
+        Ok(self.take(&browser, &sent).unwrap_or_else(|why| {
+            Some(Became::Not {
+                refused: self.pressing.told(&why),
+            })
+        }))
     }
 }
 
-/// [`Pressing::read_list`], for any peer of the socket: it starts nothing.
-pub struct ReadsList(pub Pressing);
-
-impl Serves for ReadsList {
-    type Route = ReadListRoute;
-    type Error = NotPressed;
-
-    fn serve(&self, items: Vec<u32>) -> Result<ReadyList, NotPressed> {
-        self.0.read_list(&items)
-    }
-}
-
-/// A browser that is taken out ends the list that it pressed.
+/// A browser that is taken out ends the lists that it pressed.
 impl Answer<PutOutRoute> for Presses {
     fn answer(&self, asking: &Asking, name: BrowserLabel) -> Result<BrowserIn, Refusal> {
         let out = self.door.put_out(asking, &name)?;
-        self.pressing.end_list_of(|browser| *browser == Browser::from(&out));
+        self.pressing.end_lists_of(|browser| *browser == Browser::from(&out));
         Ok(out)
     }
 }

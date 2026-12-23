@@ -1,4 +1,4 @@
-//! The list of buttons the owner pressed last, as the log holds it: how far it came, and what its managers are told.
+//! The lists of buttons the owner pressed, as the log holds them: how far each came, and what its managers are told.
 
 use co_core::{At, Lenient};
 use co_github::Act;
@@ -29,7 +29,7 @@ pub struct ListLine {
     pub n: u32,
     /// When.
     pub at: At,
-    /// All of it; none for one this co can't read, which a later one wrote: nothing more of that one starts.
+    /// All of it; none for one this co can't read, which another one wrote: nothing more of that one starts.
     #[serde(
         default,
         deserialize_with = "ListLine::known",
@@ -80,7 +80,7 @@ impl KeptList {
                 Stand::Pressed { link: Some(link), .. } => format!("not done yet, {link}"),
                 Stand::Pressed { link: None, .. } => "not done yet".to_owned(),
                 Stand::Listed { .. } => "not started".to_owned(),
-                Stand::Ready(_) => "not started: it has changed since the owner read it".to_owned(),
+                Stand::Ready(_) => "not started: its button does something else since the press".to_owned(),
                 Stand::Stopped { why } => format!("not started: {}", why.join(" ")),
             };
             format!("item {}, {}: {stands}", listed.item, listed.words)
