@@ -206,11 +206,15 @@ export function map(place, open) {
       none.textContent = tasks ? 'No open task.' : reading
       lay()
     },
+    tell(beat) {
+      place.classList.toggle('map-telling', !!beat)
+      for (const [id, { button }] of drawnPlanets) button.toggleAttribute('data-told', id === beat?.task)
+    },
     close() {
       off.abort()
       sized.disconnect()
       view.close()
-      place.classList.remove('map', 'map-far', 'map-farthest')
+      place.classList.remove('map', 'map-far', 'map-farthest', 'map-telling')
       place.replaceChildren()
     },
   }

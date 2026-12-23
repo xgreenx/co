@@ -87,7 +87,12 @@ export function space(place, open, lost, look = plain) {
   const sunTitle = el('a', 'space-title space-sun', count, words)
   sunTitle.href = '#waits'
   sunTitle.draggable = false
-  const layer = el('div', 'space-titles', sunTitle)
+  /** Rings the planet that a playback tells of; an ended task has none and is told at the sun. */
+  const beacon = el('i', 'space-beacon')
+  beacon.hidden = true
+  /** @type {string | undefined} */
+  let told
+  const layer = el('div', 'space-titles', beacon, sunTitle)
   const outside = arrows()
   const home = el('button', 'button space-home', 'Whole space')
   home.type = 'button'
@@ -304,7 +309,7 @@ export function space(place, open, lost, look = plain) {
       return { element: one.title, spots: seen ? spots : [], discs: others, always: seen && one.title === focused }
     }
     /** The near one's words come first, then the one the keyboard is on, then what waits. @param {Body} one */
-    const rank = (one) => (one === close ? 4 : 0) + (one.title === focused ? 2 : 0) + (one.asks ? 1 : 0)
+    const rank = (one) => (one.id === told ? 8 : 0) + (one === close ? 4 : 0) + (one.title === focused ? 2 : 0) + (one.asks ? 1 : 0)
     const under = Math.min(sun.px, h * 0.3) * 1.12 + 6
     const sunSpots = [
       { x: sun.x, y: sun.y + under, up: 0, side: 0 },
@@ -317,6 +322,9 @@ export function space(place, open, lost, look = plain) {
       ...byDepth.toSorted((a, b) => rank(b) - rank(a)).map(title),
       ...named(fliers, V),
     ]
+    const rung = order.find(({ id }) => id === told) ?? sun
+    beacon.hidden = told === undefined || !inside(rung)
+    beacon.style.translate = `${rung.x}px ${rung.y}px`
     const covered = [homeBox()]
     const written = setTitles(shown, covered)
 
@@ -530,6 +538,15 @@ export function space(place, open, lost, look = plain) {
       crew.live(life, travels() && performance.now() - touched < GONE_MS)
       // Else the next picture comes by itself, or none is wanted.
       if (still.matches) ask()
+    },
+    tell(beat) {
+      told = beat?.task
+      sky.classList.toggle('space-telling', !!beat)
+      for (const { id, title } of order) title.toggleAttribute('data-told', id === told)
+      // Its pulse begins anew.
+      beacon.replaceWith(beacon)
+      if (beat) crew.again(beat.acts)
+      ask()
     },
     close() {
       off.abort()

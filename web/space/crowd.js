@@ -45,6 +45,7 @@ export function crowd(flock, spot) {
       stand()
       if (life.day && life.moves) all.play(acts(life.day.events, life.moves.messages), seen ? Date.now() : Infinity)
     },
+    again: all.again,
     /**
      * Who is drawn, how far below its place each reaches, and whether one of them flies.
      * @param {number} dt seconds
