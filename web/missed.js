@@ -128,11 +128,18 @@ export function missed(place, open, again) {
     update({ missed, tasks, waits }, since) {
       const going = new Map(tasks?.tasks.map((task) => [task.id, called(task)]))
       const all = changes(missed?.events ?? [], new Set(waiting(waits).map(({ task }) => task)))
-      const rows = all.map((one) => ({ one, title: missed?.titles[one.task] ?? going.get(one.task) ?? one.task, opens: going.has(one.task) }))
+      const rows = all.map((one) => ({
+        one,
+        title: missed?.titles[one.task] ?? going.get(one.task) ?? one.task,
+        opens: going.has(one.task),
+      }))
       const now = JSON.stringify([since, missed === undefined ? 'reading' : missed && { ...missed, events: [] }, rows])
       if (now === says) return
       says = now
-      if (!since) return place.replaceChildren(el('p', 'none quiet', 'This is your first visit. Next time, what changed since stands here.'))
+      if (!since)
+        return place.replaceChildren(
+          el('p', 'none quiet', 'This is your first visit. Next time, what changed since stands here.'),
+        )
       if (!missed) {
         const words = missed === null ? 'What changed has no answer now.' : 'Reading what changed…'
         return place.replaceChildren(el('p', 'none quiet', words), ...(missed === null ? [anew()] : []))
@@ -143,8 +150,12 @@ export function missed(place, open, again) {
         el('h2', '', all.length ? sum(all) : 'Nothing changed'),
         el('p', 'quiet', `From ${moment(since)}, your last visit, to ${moment(missed.next ?? missed.until)}`),
         el('ul', '', ...lines.slice(0, SHOWN)),
-        ...(more > 0 ? [el('details', '', el('summary', '', `${some(more, 'more task')}`), el('ul', '', ...lines.slice(SHOWN)))] : []),
-        ...(missed.next ? [el('p', 'quiet', `What came after ${moment(missed.next)} is left out: it is too much for one list.`)] : []),
+        ...(more > 0
+          ? [el('details', '', el('summary', '', `${some(more, 'more task')}`), el('ul', '', ...lines.slice(SHOWN)))]
+          : []),
+        ...(missed.next
+          ? [el('p', 'quiet', `What came after ${moment(missed.next)} is left out: it is too much for one list.`)]
+          : []),
         ...(missed.unread ? [el('p', 'quiet', `${some(missed.unread, 'task')} not read whole`)] : []),
         anew(),
       )

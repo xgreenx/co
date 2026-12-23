@@ -93,15 +93,19 @@ test('a long absence is read on, to an end', async ({ company, page }) => {
 })
 
 /** Break: read once a visit alone, or draw the list anew with each answer. */
-test('the list is read again up to now, and an answer that changes none of it leaves it as it stands', async ({ company, page }) => {
+test('the list is read again up to now, and an answer that changes none of it leaves it as it stands', async ({
+  company,
+  page,
+}) => {
   await company.open('/#missed')
   await back(page, HOUR_MS)
   const view = page.locator('#missed')
   await expect(view.getByRole('heading')).toContainText('4 tasks changed')
   const first = await view.locator('li').first().elementHandle()
-  company.move('mail')
-  await expect.poll(() => company.reads()).toContain('msg.traffic')
-  await expect.poll(() => first!.evaluate((row) => row.isConnected)).toBe(true)
+  company.answers['page.waits']!.hidden = 2
+  company.move('waits')
+  await expect(page.locator('#count')).toContainText('2 of them not shown here')
+  expect(await first!.evaluate((row) => row.isConnected)).toBe(true)
   const later: Happened = { at: '2026-05-04T08:00:00+00:00', task: 'T-0007', by: null, kind: 'created' }
   company.answers['page.day']!.events.push(later)
   await view.getByRole('button', { name: 'Read again' }).click()
