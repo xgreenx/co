@@ -89,7 +89,7 @@ struct LiveLooks {
 
 impl Looks for LiveLooks {
     fn look(&self, act: &Act) -> Result<Look, Refusal> {
-        let company = Company {
+        let mut company = Company {
             config: &self.config,
             build: &self.build,
             store: &self.store,
