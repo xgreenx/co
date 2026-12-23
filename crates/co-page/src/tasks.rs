@@ -60,6 +60,10 @@ pub struct OpenTask {
     pub orbit: Option<Orbit>,
     /// Since when it stands on its orbit.
     pub placed: Option<At>,
+    /// Since when the owner has it paused; none while it goes on.
+    pub paused: Option<At>,
+    /// Whether its pull requests merge without the owner.
+    pub merges_without_owner: bool,
     /// The open rows of its plan, in the plan's order.
     pub rows: Vec<OpenRow>,
     /// How much of its plan is done; none for a plan without rows.
@@ -162,6 +166,8 @@ impl OpenTasks {
             step: head.step,
             orbit: head.place.map(|place| place.orbit),
             placed: head.place.map(|place| place.since),
+            paused: head.paused,
+            merges_without_owner: head.merges_without_owner,
             rows,
             filled,
             decisions: reader.decided(&head.id, held, &head.repos),
@@ -181,6 +187,8 @@ struct Head {
     repos: Vec<Repo>,
     step: Step,
     place: Option<Place>,
+    paused: Option<At>,
+    merges_without_owner: bool,
     prs: Vec<OpenPr>,
     blockers: Vec<OpenBlocker>,
     last: At,
@@ -194,6 +202,8 @@ impl Head {
             title: task.title.clone(),
             step: task.step(),
             place: task.place(),
+            paused: task.paused,
+            merges_without_owner: task.merges_without_owner(),
             prs: reader.prs(task, &repos),
             blockers: reader.blockers(task, &repos),
             last: task.events.last()?.at,

@@ -642,7 +642,8 @@ impl<'t, C: Carries + ?Sized> Turns<'t, '_, C> {
     /// for two subagents' positions both count; the last one given comes last. `until`: only the thread's entries
     /// before that index, the ballots as they stood then.
     ///
-    /// A verdict counts at its commit, and on a PR at each later commit that carries it. A `changes` on a PR
+    /// A verdict counts at its commit, and on a PR at each later commit that carries it; an approve there only where the
+    /// PR's base branch now holds the base it was given on ([`Carries::on_base`]). A `changes` on a PR
     /// counts too at each commit the thread held when it was given, so one at an older commit takes back its member's
     /// approve. A since-read counts only while its `since_base` is the head of the member's typed verdict
     /// in that position just before it. One given as the PR's author by a member another has replaced counts nowhere:
@@ -681,7 +682,9 @@ impl<'t, C: Carries + ?Sized> Turns<'t, '_, C> {
                 continue;
             }
             let late = verdict.decision == Decision::Changes && linked && !held.is_disjoint(&at);
-            if at.contains(&verdict.sha.as_deref()) || late || kept.contains(&verdict) {
+            let stands = at.contains(&verdict.sha.as_deref())
+                && (!linked || verdict.decision != Decision::Approve || self.carry.on_base(subject, verdict)?);
+            if stands || late || kept.contains(&verdict) {
                 latest.shift_remove(&key);
                 latest.insert(key, verdict);
             }

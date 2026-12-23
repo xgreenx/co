@@ -17,7 +17,7 @@ use crate::config::Group;
 use crate::details::Details;
 use crate::orbit::Orbit;
 use crate::pr_state::PrState;
-use crate::row_id::{DecisionId, NoteId};
+use crate::row_id::{DecisionId, NoteId, WordId};
 
 /// The lines of a JSON lines text. A value may hold a Unicode line break (U+2028) raw, so only `\n` splits.
 pub fn json_lines(text: &str) -> Vec<&str> {
@@ -246,6 +246,30 @@ pub struct LastRows {
 pub struct Moved {
     /// The orbit it stands on since.
     pub to: Orbit,
+}
+
+/// The owner paused the task: nothing new starts in it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Paused {
+    /// The owner's word that says so.
+    pub word: WordId,
+}
+
+/// The owner let the paused task go on.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Resumed {
+    /// The owner's word that says so.
+    pub word: WordId,
+}
+
+/// Whether a pull request of the task merges without the owner was set.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MergesWithoutOwner {
+    /// Whether it does.
+    pub on: bool,
+    /// The owner's decision that it was set on, if one was named.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub decision: Option<DecisionId>,
 }
 
 /// A Claude session joined the task.
@@ -831,6 +855,9 @@ bodies! {
     Taken => "taken",
     LastRows => "last-rows",
     Moved => "moved",
+    Paused => "paused",
+    Resumed => "resumed",
+    MergesWithoutOwner => "merges-without-owner",
 }
 
 /// One line of a task's log: when, by which session, and what.

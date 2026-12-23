@@ -25,6 +25,8 @@ pub(crate) enum Answer {
     Without(NoAnswer),
     /// 400: a request that was not read whole, or carries a body.
     BadRequest,
+    /// 403: a request to another host than the page's, or a question from another site's page.
+    Forbidden,
     /// 404: anything but a `GET` of a file or of a route on the list.
     NotFound,
 }
@@ -41,6 +43,7 @@ impl Answer {
             }
             Answer::Without(reason @ NoAnswer::Full) => ("503 Service Unavailable", "text/plain", reason.to_string()),
             Answer::BadRequest => ("400 Bad Request", "text/plain", String::new()),
+            Answer::Forbidden => ("403 Forbidden", "text/plain", String::new()),
             Answer::NotFound => ("404 Not Found", "text/plain", String::new()),
         };
         let length = text.len();
