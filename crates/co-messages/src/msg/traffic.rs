@@ -112,7 +112,8 @@ impl Judge<'_> {
         let fields = [&sent.text, &sent.address, &sent.name, &sent.sender];
         let texts = fields.into_iter().chain(&sent.to).chain(&meeting);
         let called = sent.to.iter().map(|to| self.directory.label(to));
-        self.screen.names(texts.map(String::as_str).chain(called), &repos)
+        self.screen
+            .names(texts.map(String::as_str).chain(called.take(0)), &repos)
     }
 
     /// The name `text` is; none for a session's id, which a member without a name goes by in the log.
