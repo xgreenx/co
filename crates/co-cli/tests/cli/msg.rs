@@ -5,11 +5,11 @@
 use clap::Parser;
 use co_cli::NO;
 use co_cli::cmd::msg::{
-    BodyFile, Inbox, Mail, MarkRead, Msg, Opener, Prompt, Send, Show, Since, Timeout, Unread, Wait,
+    BodyFile, EmptyPlaces, Inbox, Mail, MarkRead, Msg, Opener, Prompt, Send, Show, Since, Timeout, Unread, Wait,
 };
 use co_core::company::OWNER;
 use co_core::daemon::{Daemon, Reply, Request, Route, Socket, Stamp, StoreId, Unanswered};
-use co_core::{Build, CompanySession, Config, Home, MergeTable, PullRequestRef, Refusal};
+use co_core::{Build, CompanySession, Config, Group, Home, MergeTable, PullRequestRef, Refusal};
 use co_fixtures::github::{Batch, FakeGitHub, REPO, Repo as _, ci_at};
 use co_fixtures::store::GitStore;
 use co_fixtures::{Program, member_name};
@@ -118,6 +118,7 @@ struct Member {
     home: Home,
     session: CompanySession,
     github: Box<Opener<'static>>,
+    places: Box<EmptyPlaces<'static>>,
     /// Whether its command's output runs through a filter.
     filtered: bool,
 }
@@ -143,7 +144,19 @@ impl Member {
             github: Box::new(|| -> Result<Box<dyn GitHub>, Refusal> {
                 Err(Refusal::new("this member reads no GitHub"))
             }),
+            places: Box::new(|_, _| Ok(Some(Vec::new()))),
             filtered: false,
+        }
+    }
+
+    /// The member, with `places` telling what each pull request lacks at a head.
+    fn lacking(
+        self,
+        places: impl Fn(&PullRequestRef, &str) -> Result<Option<Vec<Group>>, Refusal> + 'static,
+    ) -> Member {
+        Member {
+            places: Box::new(places),
+            ..self
         }
     }
 
@@ -175,6 +188,7 @@ impl Member {
             daemon,
             github: &*self.github,
             merges: &merges,
+            places: &*self.places,
             home: &self.home,
             session: &self.session,
             filtered: self.filtered,
@@ -431,6 +445,117 @@ fn line_told(name: &str, text: &str, fill: impl Fn(&mut FakeGitHub, &str, &str) 
         rest.to_owned()
     };
     (after(&outgoing.text), after(&ran.out))
+}
+
+/// The review groups named, each of one role.
+fn groups(roles: &[&str]) -> Vec<Group> {
+    roles.iter().map(|role| vec![(*role).to_owned()]).collect()
+}
+
+/// Sends a merge line of [`REPO`]'s pull request 7, with 3 at a commit it holds and 4 at one it doesn't, whose text is
+/// `text` and whose missing reviews are what `places` tells: what the manager reads, and what the author reads after the
+/// checks.
+fn places_told(
+    name: &str,
+    text: &str,
+    joint: bool,
+    places: impl Fn(&PullRequestRef, &str) -> Result<Option<Vec<Group>>, Refusal> + 'static,
+) -> (String, String) {
+    let (repo, head, held) = merged_main_then_main_moved();
+    let later = repo.path().run(&["rev-parse", "refs/heads/main"]);
+    let sent = SentTo {
+        id: id(&format!("M-{}", 74013)),
+        to: vec![recipient("manager", false)],
+        unopened: Vec::new(),
+        passed_over: Vec::new(),
+    };
+    let clone = repo.path().to_owned();
+    let shown = head.clone();
+    let member = Member::with(Scripted::new().then(&sent))
+        .reading(move || {
+            let mut github = FakeGitHub::cloned(&clone);
+            for (number, head) in [(7, &shown), (3, &held), (4, &later)] {
+                let ci = ci_at(head, Some(RollupState::Success), "feature", "main");
+                github.ci.insert(part(number).to_string(), ci);
+            }
+            github.add(&part(7).to_string(), "", &[]);
+            github
+        })
+        .lacking(places);
+    let send = Send {
+        to: "manager".to_owned(),
+        body_file: body(name, text),
+        notice: false,
+        no_deadline: false,
+        re: None,
+        ask: false,
+        merge: Some(part(7)),
+        sha: Some(head[..12].to_owned()),
+        joint,
+    };
+    let ran = member.run(Msg::Send(send)).expect("the send answers");
+    assert_eq!(ran.code, ExitCode::SUCCESS);
+    let (outgoing, _) = member.daemon.asked::<SendRoute>(0);
+    let (_, author) = ran.out.split_once("checks: passed\n").expect("the checks");
+    (outgoing.text, author.to_owned())
+}
+
+/// The pull request `number` of [`REPO`].
+fn part(number: u64) -> PullRequestRef {
+    format!("https://github.com/{REPO}/pull/{number}")
+        .parse()
+        .expect("a PR")
+}
+
+/// Break: leave out the read of the places, refuse the line where one is empty or doesn't read, or ask with the
+/// shortened head as it was typed.
+#[test]
+fn a_merge_line_goes_out_and_tells_its_author_alone_which_reviews_are_missing() {
+    type Read = fn() -> Result<Option<Vec<Group>>, Refusal>;
+    let cases: [(&str, Read, &str); 4] = [
+        (
+            "places-empty",
+            || Ok(Some(groups(&["developer", "security-auditor"]))),
+            "still empty: developer, security-auditor; ask one\n",
+        ),
+        ("places-full", || Ok(Some(Vec::new())), ""),
+        (
+            "places-none",
+            || Ok(None),
+            "still empty: no approve counts at the head\n",
+        ),
+        (
+            "places-unread",
+            || Err(Refusal::new("GitHub did not answer")),
+            "cannot tell which reviews are missing: GitHub did not answer\n",
+        ),
+    ];
+    for (name, read, told) in cases {
+        let (manager, author) = places_told(name, "Reviewed.\n", false, move |pr, head| {
+            assert_eq!(*pr, part(7));
+            assert_eq!(head.len(), 40, "{head}");
+            read()
+        });
+        assert_eq!(author, told, "{name}");
+        assert!(manager.ends_with("checks: passed\nReviewed.\n"), "{manager}");
+    }
+}
+
+/// Break: ask the joint request itself, name a linked pull request whose head it doesn't hold, or name one twice.
+#[test]
+fn a_joint_line_names_what_each_request_it_holds_lacks() {
+    let text = format!("Joins {}, {} and {0}; {} waits.\n", part(3), part(7), part(4));
+    let (_, author) = places_told("places-joint", &text, true, |_, _| Ok(Some(groups(&["developer"]))));
+    assert_eq!(author, format!("still empty on {}: developer; ask one\n", part(3)));
+}
+
+/// Break: print nothing for no part, which reads as each place taken.
+#[test]
+fn a_joint_line_that_links_no_request_it_holds_says_so() {
+    let text = format!("Joins {} and {}.\n", part(7), part(4));
+    let (_, author) = places_told("places-unlinked", &text, true, |_, _| Ok(Some(Vec::new())));
+    let told = "cannot tell which reviews are missing: the text links no request this head holds\n";
+    assert_eq!(author, told);
 }
 
 /// What the manager and the author read after the checks, which passed, with GitHub listing `files` as what the pull
