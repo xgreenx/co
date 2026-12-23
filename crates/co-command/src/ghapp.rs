@@ -116,7 +116,7 @@ pub enum AppError {
         installed: Vec<String>,
     },
     /// git's credential request names no repository.
-    #[error("git named no repository: set credential.useHttpPath, `git config --global credential.useHttpPath true`")]
+    #[error("git named no repository: run `git config credential.https://github.com.useHttpPath true` in the clone")]
     NoPath,
     /// curl did not run to its end.
     #[error("{method} {url}: {source}")]

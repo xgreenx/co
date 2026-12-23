@@ -774,7 +774,7 @@ fn another_host_gets_nothing_and_a_missing_path_is_refused() {
     assert!(
         app.credential("protocol=https\nhost=github.com\n")
             .refusal()
-            .contains("set credential.useHttpPath")
+            .contains("git config credential.https://github.com.useHttpPath true")
     );
 }
 
