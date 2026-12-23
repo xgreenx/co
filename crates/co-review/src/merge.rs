@@ -367,6 +367,7 @@ impl Company<'_> {
         state: &State,
     ) -> Result<Vec<Stop>, CompanyError> {
         let MergeRequest { pr, sha, read, .. } = request;
+        self.may_merge(pr)?;
         let Standing { ci, merge, .. } = &state.standing;
         if merge.state != PrState::Open {
             return Ok(vec![Stop::for_good(format!("{pr} is {}.", merge.state))]);
@@ -403,7 +404,6 @@ impl Company<'_> {
             let why = format!("{pr} does not merge: {blocked}.");
             match blocked {
                 Blocked::Draft if ci.draft => {}                       // told above
-                Blocked::ChangesRequested if !vetoers.is_empty() => {} // told below, by name
                 Blocked::NeedsApproval => stops.push(Stop::new(StopKind::Approval, why)),
                 _ => stops.push(Stop::for_good(why)),
             }
