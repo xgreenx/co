@@ -1391,7 +1391,7 @@ fn each_setting_reads_as_the_sample_has_it_and_not_once_it_is_broken() {
     }
 }
 
-/// The daemon starts without a duty's file and not without these three.
+/// The daemon starts without a duty's file and not without the first three; a command refuses without the others.
 #[test]
 fn only_the_files_the_services_start_with_must_be_there() {
     let needed: Vec<&str> = Setting::ALL
@@ -1404,7 +1404,19 @@ fn only_the_files_the_services_start_with_must_be_there() {
         .map(Setting::file)
         .collect();
 
-    assert_eq!(needed, ["approvals.toml", "limits.toml", "routing.toml"]);
+    assert_eq!(
+        needed,
+        [
+            "approvals.toml",
+            "harness.toml",
+            "limits.toml",
+            "memory.toml",
+            "notes.toml",
+            "projects.toml",
+            "routing.toml",
+            "triggers.toml"
+        ]
+    );
 }
 
 /// Break: print the others too, and a new hint for the sessions restarts every service.

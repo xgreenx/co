@@ -1,4 +1,5 @@
-# The sample company's trigger rules: when each fires, and the line it says or the fact it delivers.
+# The sample company's trigger rules: when each fires, and the line it says in a running session. What a rule has under
+# `deliver` is printed by the replay, `co hook triggers`, alone.
 #
 # A rule can add a text file to its line: `say = { live = true, line = "The rules:", file = "~/rules/rust.md" }`. A
 # conversation gets the file whole, once, at a call or a company message that fires the rule.
@@ -76,6 +77,7 @@ say = { live = true, line = "A pull request of the site is reviewed by the manag
 [[rule]]
 name = "rust"
 when = ["rust"]
+say = { live = true, line = "Run `cargo fmt` and `cargo clippy` before you commit Rust." }
 deliver = [{ fact = "Read the Rust rules before you write Rust." }]
 
 [[rule]]
