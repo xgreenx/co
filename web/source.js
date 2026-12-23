@@ -7,7 +7,7 @@ const PRESS_MS = 65_000
 /** Where the pass stays that goes with each press. */
 const PRESS = 'press'
 
-/** @import { Marks, Moves, Press, PressedList, ReadyList, Routes, Sent, Stand } from './answers.js' */
+/** @import { AskedWord, Marks, Moves, Press, PressedList, ReadyList, Routes, SaidWord, Sent, Stand, Word, WordSent } from './answers.js' */
 
 /**
  * The answer of a route; it throws when there is none. A browser that was taken out loads the page anew, which then
@@ -74,10 +74,20 @@ export const press = (press) => send({ send: 'press', ...press })
 
 /**
  * Several at once, or how a list that stopped goes on.
- * @param {Exclude<Sent, { send: 'press' }>} sent
+ * @param {Exclude<Sent, { send: 'press' | 'ask' | 'word' }>} sent
  * @returns {Promise<PressedList>}
  */
 export const pressList = (sent) => send(sent)
 
 /** The question for several, in the order they run. @param {number[]} items @returns {Promise<ReadyList>} */
 export const askList = (items) => read('press.ask', AbortSignal.timeout(PRESS_MS), { items: items.join(',') })
+
+/**
+ * The sentence of a word. It goes as a body: an address is kept in more places than the owner's words belong in.
+ * @param {Word} word
+ * @returns {Promise<AskedWord>}
+ */
+export const askWord = (word) => send({ send: 'ask', word })
+
+/** The owner's word, with the mark of its sentence. @param {WordSent} sent @returns {Promise<SaidWord>} */
+export const say = (sent) => send({ send: 'word', ...sent })

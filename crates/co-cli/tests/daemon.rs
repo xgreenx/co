@@ -1181,6 +1181,16 @@ fn under_the_gate_an_ask_holds_its_member_s_turn_until_answered_handed_on_or_par
     .sent();
     assert_eq!(turn_end(), "");
 
+    let taken = ask("taken");
+    read(&taken);
+    held_by(&taken);
+    let mark = co("local_peer", &["msg", "taken", &taken]);
+    assert_eq!(
+        (mark.code, mark.out),
+        (Some(0), format!("taken {taken}; dev-1 finds it in co next\n"))
+    );
+    assert_eq!(turn_end(), "");
+
     let handed = ask("handed");
     read(&handed);
     held_by(&handed);

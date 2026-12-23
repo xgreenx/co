@@ -37,7 +37,7 @@ impl Reading {
         self.staff.reach()
     }
 
-    fn now(&self) -> At {
+    pub(crate) fn now(&self) -> At {
         self.clock.now().into()
     }
 
