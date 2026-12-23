@@ -46,7 +46,7 @@ fn activity(pushed_days: f64, notes: &[&Note]) -> Activity {
     Activity {
         pushed: Some(ago(pushed_days)),
         notes: notes.iter().map(|&n| n.clone()).collect(),
-        opener: Login::from(OPENER),
+        opener: Login::from(&**OPENER),
     }
 }
 
