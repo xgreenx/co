@@ -25,6 +25,8 @@ export function camera(world, drawn) {
   const reach = { x: 1, y: 1 }
   const at = { x: 0, y: 0, zoom: 1 }
   let frame = 0
+  /** Whether somebody has chosen what is seen. */
+  let chosen = false
   /** @type {((now: number) => boolean) | undefined} what moves the view; it says whether it goes on */
   let motion
 
@@ -58,6 +60,10 @@ export function camera(world, drawn) {
     draw,
     /** @param {Point} point @returns {Point} where it is seen, from the upper left corner */
     onScreen: ({ x, y }) => ({ x: half.x + (x - at.x) * at.zoom, y: half.y + (y - at.y) * at.zoom }),
+    /** The first view, until somebody chooses another. @param {number} zoom */
+    begin(zoom) {
+      if (!chosen) at.zoom = zoom
+    },
     /** Whether it is on its way somewhere. */
     moves: () => !!motion,
     stop() {
@@ -69,6 +75,7 @@ export function camera(world, drawn) {
      * @param {number} [zoom]
      */
     go({ x, y }, zoom = Math.max(at.zoom, CLOSE)) {
+      chosen = true
       const from = { ...at }
       const to = { x, y, zoom: within(zoom, least(), LARGEST) }
       if (still.matches) {
@@ -92,6 +99,7 @@ export function camera(world, drawn) {
     whole: () => view.go({ x: 0, y: 0 }, least()),
     /** @param {number} x on the screen @param {number} y */
     pan(x, y) {
+      chosen = true
       motion = undefined
       at.x -= x / at.zoom
       at.y -= y / at.zoom
@@ -111,6 +119,7 @@ export function camera(world, drawn) {
     },
     /** @param {number} factor @param {Point} [held] the point of the screen that stays where it is */
     zoom(factor, held = half) {
+      chosen = true
       motion = undefined
       const zoom = within(at.zoom * factor, least(), LARGEST)
       at.x += (held.x - half.x) * (1 / at.zoom - 1 / zoom)
