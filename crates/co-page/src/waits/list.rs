@@ -4,7 +4,6 @@ use co_core::{At, Held, Line};
 use co_messages::button::Act;
 use co_messages::button::list::{ListItem, ListStand};
 use co_messages::messages::lists::KeptList;
-use co_messages::msg::buttons::LastStand;
 use serde::{Deserialize, Serialize};
 
 use super::button::WaitingStand;
@@ -39,7 +38,7 @@ impl Reader {
     pub(super) fn pressed<'s>(
         &self,
         kept: &KeptList,
-        now: impl Fn(u32) -> Option<&'s LastStand>,
+        now: impl Fn(u32) -> Option<&'s Stand>,
     ) -> Result<WaitingList, Held> {
         let list = &kept.list;
         let turn = |(listed, act): (&ListItem, &Act)| {
@@ -47,16 +46,13 @@ impl Reader {
                 ListStand::Stopped { item, .. } if item == listed.item => now(item),
                 ListStand::Stopped { .. } | ListStand::Runs { .. } | ListStand::Ended { .. } => None,
             };
-            let stand = match anew {
-                Some(LastStand::Read(stand)) => stand,
-                Some(LastStand::Unread) | None => &listed.stand,
-            };
+            let stand = anew.unwrap_or(&listed.stand);
             let repos = [act.repo().clone()];
             self.nameless([listed.words.as_str()].into_iter().chain(stand.texts()), &repos)?;
             Ok(WaitingTurn {
                 item: listed.item,
                 words: self.shows(&listed.words, &repos)?,
-                stand: self.stand(&LastStand::Read(stand.clone()), act, &repos)?,
+                stand: self.stand(stand, act, &repos)?,
             })
         };
         let items = list.items.iter().zip(&kept.acts).map(turn);

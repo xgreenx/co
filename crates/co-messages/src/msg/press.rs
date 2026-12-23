@@ -16,7 +16,7 @@ use thiserror::Error;
 use crate::awaited::{Item, NotListed};
 use crate::button::fixed::Look;
 use crate::button::list::{NoList, NotNow};
-use crate::button::{Press, Ready, Stand};
+use crate::button::{Press, Ready, Shown, Stand};
 use crate::members::Staff;
 use crate::messages::WatcherNotice;
 use crate::messages::mailroom::{Mailroom, MailroomError};
@@ -192,8 +192,28 @@ struct Step {
 }
 
 impl Pressing {
-    /// Where the button of `item` stands; none for an item without one. A merge that a member holds can't be pressed.
+    /// Where the button of `item` stands, GitHub asked; none for an item without one. A merge that a member holds can't be
+    /// pressed.
     pub fn stand(&self, item: &Item) -> Result<Option<Stand>, NotPressed> {
+        self.stand_by(item, |act| self.look(act))
+    }
+
+    /// The same as far as the log tells it: GitHub is not asked, and a press asks it before anything starts.
+    pub fn unread(&self, item: &Item) -> Result<Option<Stand>, NotPressed> {
+        self.stand_by(item, |act| Ok(Look::Ready(Box::new(Shown::unread(act.clone())))))
+    }
+
+    /// What GitHub says of `act` now.
+    fn look(&self, act: &Act) -> Result<Look, NotPressed> {
+        self.looks.look(act).map_err(NotPressed::Unread)
+    }
+
+    /// Where the button of `item` stands, its act as `look` finds it.
+    fn stand_by(
+        &self,
+        item: &Item,
+        look: impl FnOnce(&Act) -> Result<Look, NotPressed>,
+    ) -> Result<Option<Stand>, NotPressed> {
         let listed = self
             .room
             .read(|mailroom| mailroom.lists().find_map(|kept| kept.list.waiting(item.n)));
@@ -201,7 +221,7 @@ impl Pressing {
             return Ok(Some(Stand::Listed { list }));
         }
         let held = self.room.read(|mailroom| self.held(mailroom, item))?;
-        Ok(match self.ready_or_not(item)? {
+        Ok(match self.ready_or_not(item, look)? {
             Some(Stand::Ready(_)) if !held.is_empty() => Some(Stand::Stopped { why: held }),
             Some(Stand::Stopped { why }) => Some(Stand::Stopped {
                 why: held.into_iter().chain(why).collect(),
@@ -237,7 +257,11 @@ impl Pressing {
     }
 
     /// The same without a look at the holds, and whether or not it waits for its turn in a list.
-    fn ready_or_not(&self, item: &Item) -> Result<Option<Stand>, NotPressed> {
+    fn ready_or_not(
+        &self,
+        item: &Item,
+        look: impl FnOnce(&Act) -> Result<Look, NotPressed>,
+    ) -> Result<Option<Stand>, NotPressed> {
         let press = self.room.read(|mailroom| mailroom.press(item.n).cloned());
         let Some(button) = &item.button else {
             return Ok(None);
@@ -246,8 +270,7 @@ impl Pressing {
             Some(press) if !press.is_failed() => return Ok(Some(press.stand(None))),
             Some(_) | None => {}
         }
-        let look = self.looks.look(button).map_err(NotPressed::Unread)?;
-        let ready = match look {
+        let ready = match look(button)? {
             Look::Ready(mut shown) => {
                 shown.failed = press.as_ref().and_then(PressedAct::failed);
                 let mark = shown.mark()?;

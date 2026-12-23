@@ -290,15 +290,24 @@ fn a_part_that_may_not_leave_stops_the_button_alone() {
     );
 }
 
-/// Break: leave the field out without an answer, and the page draws an item with a button like one without.
+/// Break: keep the button back until GitHub answers, and the owner has nothing to press while GitHub is silent.
 #[test]
-fn a_button_nobody_has_read_yet_says_so_and_an_item_without_one_has_none() {
+fn a_button_stands_before_github_says_anything_and_an_item_without_one_has_none() {
     let waits = Page::open().waits_with(
         vec![button().into(), item(2, "Pick a name").into()],
         Some(Told::Nothing),
     );
-    let stands: Vec<Option<WaitingStand>> = waits.items.into_iter().map(|item| item.stand).collect();
-    assert_eq!(stands, [Some(WaitingStand::Unread), None]);
+    let [Some(WaitingStand::Ready(unread)), None] = [&waits.items[0].stand, &waits.items[1].stand] else {
+        panic!("the first alone has a button: {waits:?}");
+    };
+    assert_eq!(
+        texts(&unread.shown.notes),
+        ["GitHub has not said yet how it stands. A press asks it first."]
+    );
+    let WaitingStand::Ready(read) = stand(ready(&[], &[])) else {
+        panic!("it can be pressed");
+    };
+    assert_eq!(unread.mark, read.mark);
 
     let why = |stand: WaitingStand| match stand {
         WaitingStand::Stopped { why } => texts(&why).join(" "),
@@ -306,6 +315,24 @@ fn a_button_nobody_has_read_yet_says_so_and_an_item_without_one_has_none() {
     };
     let told = Told::Stopped(vec!["A check is red.".to_owned(), "A review is owed.".to_owned()]);
     assert_eq!(why(stand(told)), "A check is red. A review is owed.");
+}
+
+/// Break: show the start of a long name alone, and the owner presses for a file he can't tell from another; stop the
+/// button for it, and he can't press at all.
+#[test]
+fn a_long_name_goes_on_in_lines_of_its_own() {
+    let name = "File ".to_owned() + &"a very long name ".repeat(60);
+    let WaitingStand::Ready(WaitingPress { shown, .. }) = stand(ready(&[(&name, "5f1c")], &[])) else {
+        panic!("it can be pressed");
+    };
+    let named = |wanted: &str| {
+        let facts = shown.facts.iter().filter(|fact| fact.name.as_str() == wanted);
+        facts.map(|fact| fact.text.to_string()).collect::<Vec<_>>()
+    };
+    let lines = named("A long name");
+    assert!(lines.len() > 1, "{lines:?}");
+    assert_eq!(lines.join(" "), name.trim_end());
+    assert_eq!(named("What has it"), ["5f1c"]);
 }
 
 /// Break: send another mark than a press or an answer is checked against, or keep the one of the words before.

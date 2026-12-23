@@ -11,7 +11,7 @@ use co_messages::button::{Mark, Stand};
 use co_messages::members::KeptStaff;
 use co_messages::messages::record::Awaited;
 use co_messages::messages::room::Room;
-use co_messages::msg::buttons::{KeptButtons, LastStand};
+use co_messages::msg::buttons::KeptButtons;
 use co_store::task::{Recorded, Task};
 use serde::{Deserialize, Serialize};
 
@@ -257,7 +257,7 @@ struct Marked {
     awaited: Awaited,
     mark: Mark,
     /// Where its button stands; none without one.
-    stand: Option<LastStand>,
+    stand: Option<Stand>,
 }
 
 impl Marked {
@@ -314,16 +314,12 @@ impl Reader {
             Link::Run(run) => run.repo.clone(),
         }));
         repos.extend(item.button.as_ref().map(|act| act.repo().clone()));
-        let read = stand.as_ref().and_then(|stand| match stand {
-            LastStand::Read(stand) => Some(stand),
-            LastStand::Unread => None,
-        });
         let texts = [item.what.as_str(), item.recommend.as_str()]
             .into_iter()
             .chain(linked.as_deref())
             .chain(by.as_ref().map(MemberName::as_str))
             .chain(item.details.iter().flat_map(Details::texts))
-            .chain(read.into_iter().flat_map(Stand::texts));
+            .chain(stand.iter().flat_map(Stand::texts));
         self.nameless(texts, &repos)?;
         let details = item.details.as_ref().map(|details| self.details(details, &repos));
         let button = stand.as_ref().zip(item.button.as_ref());

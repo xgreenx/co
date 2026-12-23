@@ -26,15 +26,6 @@ pub struct KeptButtons {
     news: AtomicU64,
 }
 
-/// Where a button stands, as far as the daemon knows.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum LastStand {
-    /// GitHub was not read yet for the item as it is now, or told nothing for [`KeptButtons::STALE`].
-    Unread,
-    /// Where it stood when it was last read.
-    Read(Stand),
-}
-
 /// What a stand was read for: another word of the item, another press of it, its turn in a pressed list or another hold
 /// of what it merges, and the stand says nothing any more.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -88,22 +79,18 @@ struct Kept {
     subject: Subject,
     /// The last stand, and when GitHub told it.
     told: Option<(Stand, Timestamp)>,
-    /// Where it stood when the room last heard of it.
-    shown: LastStand,
+    /// What GitHub had told of it when the room last heard.
+    shown: Option<Stand>,
     asked: Timestamp,
     /// When it is read again.
     due: Timestamp,
 }
 
 impl Kept {
-    /// Where the button stands at `now`.
-    fn last(&self, now: Timestamp) -> LastStand {
-        match &self.told {
-            Some((stand, at)) if now.duration_since(*at).unsigned_abs() < KeptButtons::STALE => {
-                LastStand::Read(stand.clone())
-            }
-            Some(_) | None => LastStand::Unread,
-        }
+    /// What GitHub last told of the button; none at `now` where that is too old.
+    fn last(&self, now: Timestamp) -> Option<Stand> {
+        let (stand, at) = self.told.as_ref()?;
+        (now.duration_since(*at).unsigned_abs() < KeptButtons::STALE).then(|| stand.clone())
     }
 }
 
@@ -128,19 +115,31 @@ impl KeptButtons {
         }
     }
 
-    /// Where the button of `item` stands; none for an item without one. It asks GitHub nothing.
-    pub fn stand(&self, item: &Item) -> Option<LastStand> {
+    /// Where the button of `item` stands; none for an item without one. It asks GitHub nothing: until that has told of
+    /// the item as it is now, the button stands as its act and the log have it.
+    pub fn stand(&self, item: &Item) -> Option<Stand> {
         let subject = self
             .pressing
             .room
             .read(|mailroom| Subject::of(mailroom, item.clone()))?;
         if let Some(stand) = subject.logged() {
-            return Some(LastStand::Read(stand));
+            return Some(stand);
         }
         let now = self.pressing.clock.now();
         let kept = self.kept();
-        let kept = kept.get(&item.n).filter(|kept| kept.subject == subject);
-        Some(kept.map_or(LastStand::Unread, |kept| kept.last(now)))
+        let told = kept.get(&item.n).filter(|kept| kept.subject == subject);
+        let told = told.and_then(|kept| kept.last(now));
+        drop(kept);
+        told.or_else(|| self.unread(item))
+    }
+
+    /// Where the button of `item` stands without a word from GitHub.
+    fn unread(&self, item: &Item) -> Option<Stand> {
+        self.pressing.unread(item).unwrap_or_else(|error| {
+            tracing::warn!(item = item.n, %error, "co_messages::msg::buttons::KeptButtons::unread: nobody can tell where a button stands");
+            let why = vec!["Nobody can tell now whether somebody holds it.".to_owned()];
+            Some(Stand::Stopped { why })
+        })
     }
 
     /// Takes in an event on `repo`, its pull request `number` or its commit `head`: a button it may move is read soon.
@@ -243,7 +242,7 @@ impl KeptButtons {
         let n = subject.item.n;
         let mut kept = self.kept();
         let before = kept.remove(&n).filter(|kept| kept.subject == subject);
-        let (told, shown) = before.map_or((None, LastStand::Unread), |kept| (kept.told, kept.shown));
+        let (told, shown) = before.map_or((None, None), |kept| (kept.told, kept.shown));
         let one = Kept {
             subject,
             told,
