@@ -73,7 +73,7 @@ impl Page {
     }
 
     /// Adds a note, which waits for its reader.
-    fn waits(&self, form: Form) -> NoteId {
+    fn proposes(&self, form: Form) -> NoteId {
         let approvals = Config::load(&Build::compiled()).expect("the settings").approvals;
         let checked = form.checked(&approvals).expect("a whole note");
         let (standing, line) = self.notes().add(checked, "dev-1", None, at(10)).expect("a note");
@@ -95,7 +95,7 @@ impl Page {
 
     /// Adds a note its reader let in.
     fn lives(&self, form: Form) -> NoteId {
-        let id = self.waits(form);
+        let id = self.proposes(form);
         let live = Move::Live {
             topic: None,
             found: None,
@@ -168,7 +168,7 @@ fn a_note_says_what_brings_it_up_and_how_often_it_did() {
 fn only_live_notes_are_listed_and_those_that_wait_are_counted() {
     let page = Page::open();
     page.lives(asked("It stands beside the till."));
-    page.waits(asked("It stands at the door."));
+    page.proposes(asked("It stands at the door."));
     let over = page.lives(asked("It stands in the attic."));
     page.moves(over, Move::Ended { why: Ending::Wrong });
 
@@ -199,7 +199,7 @@ fn a_note_that_names_a_held_thing_in_any_field_is_missing_whole() {
         link: "https://github.com/acme/shop/pull/70".parse().expect("a link"),
         quote: "a second page".into(),
     }));
-    page.waits(asked("T-0008 moves the price list."));
+    page.proposes(asked("T-0008 moves the price list."));
 
     let learned = page.learned();
 
