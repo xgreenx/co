@@ -508,6 +508,7 @@ fn jobs(run: &ActionsRun) -> Vec<JobAttempt> {
     };
     ["Its tests", gate]
         .map(|name| JobAttempt {
+            id: 0,
             name: name.to_owned(),
             attempt: run.attempt,
             machine: true,
@@ -716,6 +717,7 @@ impl Pushed {
     /// The jobs of `run`: the attempt, the name, whether it got a machine, and how it ended, empty while it has not.
     fn tries(&mut self, run: u64, jobs: &[(u64, &str, bool, &str)]) {
         let jobs = jobs.iter().map(|&(attempt, name, machine, ended)| JobAttempt {
+            id: 0,
             name: name.to_owned(),
             attempt,
             machine,

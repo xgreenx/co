@@ -96,6 +96,7 @@ fn started_by(event: &str) -> [String; 4] {
 /// Run `id`, ended as `conclusion` tells, or still going.
 fn run(id: u64, conclusion: Option<Conclusion>) -> WorkflowRun {
     WorkflowRun {
+        head: "a".repeat(40).parse().expect("a sha"),
         id,
         workflow: WORKFLOW.into(),
         url: page(id),

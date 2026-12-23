@@ -21,7 +21,7 @@ use crate::copies::Copies;
 use crate::follow::Follower;
 
 /// How long the daemon has for one answer.
-const DEADLINE: Duration = Duration::from_secs(10);
+pub(crate) const DEADLINE: Duration = Duration::from_secs(10);
 
 /// Why a question has no answer. No reason carries a word of the question or of the daemon's.
 #[derive(Clone, Copy, Debug, thiserror::Error)]
@@ -122,7 +122,8 @@ fn answer<R: Route>(ask: &R::Ask, daemon: &dyn Daemon) -> Result<String, NoAnswe
     json(&daemon::ask::<R>(daemon, ask, DEADLINE).map_err(|unanswered| NoAnswer::from(&unanswered))?)
 }
 
-fn json(answer: &impl Serialize) -> Result<String, NoAnswer> {
+/// What a browser reads.
+pub(crate) fn json(answer: &impl Serialize) -> Result<String, NoAnswer> {
     serde_json::to_string(answer).map_err(|_| NoAnswer::Silent)
 }
 
