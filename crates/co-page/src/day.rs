@@ -191,17 +191,26 @@ impl Reader {
     }
 
     /// `event` of `logged`; none for a kind the page draws nowhere, and for an event with any field, a verdict's note
-    /// too, that names what the page never shows.
+    /// too, or a member's name in it that names what the page never shows.
     fn happened(&self, logged: &Logged, event: &Event) -> Option<Happened> {
         let Logged { task, repos, .. } = logged;
         let (did, texts) = self.did(&event.body, repos)?;
-        if self.screen.names([task.as_str()].into_iter().chain(texts), repos) {
+        let by = self.member(&event.session);
+        let to = match &did {
+            Did::Assigned { to } => to.as_ref(),
+            _ => None,
+        };
+        let members = by.iter().chain(to).map(MemberName::as_str);
+        if self
+            .screen
+            .names([task.as_str()].into_iter().chain(texts).chain(members), repos)
+        {
             return None;
         }
         Some(Happened {
             at: event.at,
             task: task.clone(),
-            by: self.member(&event.session),
+            by,
             did,
         })
     }
