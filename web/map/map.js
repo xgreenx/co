@@ -1,0 +1,202 @@
+// The tasks as planets round what waits on the owner, on a map larger than the screen.
+
+import { el } from '../dom.js'
+import { waiting } from '../waiting.js'
+import { camera } from './camera.js'
+import { edges } from './edges.js'
+import { hands, zooms } from './hands.js'
+import { names } from './names.js'
+import { places, SUN } from './places.js'
+import { body, planet } from './planet.js'
+import { small } from './small.js'
+
+/** @import { Parts, Shape } from '../answers.js' */
+/** @import { Place, Places } from './places.js' */
+
+/** The orbits lie on a wide screen and stand on a high one. */
+const WIDE = 1.4
+const HIGH = 0.72
+/** What the first view shows beyond the innermost orbit: its planets and their signs. */
+const ROUND = 150
+const MARGIN = 60
+/** Below these zooms the small print goes, then the names. */
+const FAR = 0.62
+const FARTHEST = 0.3
+/** A focused planet comes into the middle when it stands nearer to the edge. */
+const EDGE = 80
+
+/**
+ * @param {HTMLElement} place
+ * @param {(task: string) => void} open
+ * @returns {Shape}
+ */
+export function map(place, open) {
+  const off = new AbortController()
+  const { signal } = off
+  const count = el('b', '')
+  const words = el('span', '')
+  const sun = el('a', 'map-sun', count, words)
+  sun.href = '#waits'
+  sun.draggable = false
+  sun.style.setProperty('--size', `${2 * SUN}px`)
+  const world = el('div', 'map-world', sun)
+  const sky = el('div', 'map-sky', world)
+  const none = el('p', 'none quiet')
+  const view = camera(world, drawn)
+  const orbits = names(view)
+  world.prepend(orbits.drawing)
+  sky.prepend(orbits.layer)
+  const arrows = edges(sky, view)
+  const overview = small(view)
+  const corner = el(
+    'div',
+    'map-corner',
+    el(
+      'div',
+      'buttons',
+      ...zooms(view).map(([sign, name, press]) => {
+        const button = el('button', 'button', sign)
+        button.type = 'button'
+        button.ariaLabel = name
+        button.addEventListener('click', press)
+        return button
+      }),
+    ),
+  )
+  corner.prepend(overview.drawing)
+  place.classList.add('map')
+  place.append(sky, ...arrows.buttons, corner, none)
+  hands(sky, view, signal)
+
+  /** @type {Parts} */
+  let parts = {}
+  /** @type {Places | undefined} */
+  let spread
+  /** @type {Map<string, ReturnType<typeof planet>>} */
+  const drawnPlanets = new Map()
+  /** @type {{ id: string, place: Place, asks: number }[]} */
+  let planets = []
+
+  function drawn() {
+    const { at, half } = view
+    place.classList.toggle('map-far', at.zoom < FAR)
+    place.classList.toggle('map-farthest', at.zoom < FARTHEST)
+    arrows.draw(planets)
+    overview.frame()
+    const round = [{ x: 0, y: 0, radius: SUN }, ...planets.map((one) => one.place)]
+    if (!half.x) return
+    orbits.draw(
+      round.map((one) => ({ ...view.onScreen(one), radius: one.radius * at.zoom })),
+      [covered()],
+    )
+  }
+
+  /** What the corner with its buttons covers of the sky. */
+  function covered() {
+    const width = corner.offsetWidth / 2
+    const height = corner.offsetHeight / 2
+    const { offsetLeft: x, offsetTop: y } = sky
+    return { x: corner.offsetLeft - x + width, y: corner.offsetTop - y + height, width, height }
+  }
+
+  /** Puts every planet on its place; the first time it also chooses what is seen. */
+  function lay() {
+    const { half } = view
+    if (!half.x) return
+    const { tasks, waits } = parts
+    const shown = tasks?.tasks ?? []
+    const all = waiting(waits)
+    const asks = new Map(shown.map(({ id }) => [id, all.filter((wait) => wait.task === id).length]))
+    const first = !spread
+    const bodies = shown.map((task) => body(task, asks.get(task.id) ?? 0))
+    const now = places(bodies, half.x < half.y ? HIGH : WIDE, spread)
+    planets = []
+    for (const [id, one] of drawnPlanets) {
+      if (now.at.has(id)) continue
+      one.button.remove()
+      drawnPlanets.delete(id)
+    }
+    // The keyboard goes from orbit to orbit, as the tasks come.
+    for (const task of shown) {
+      const at = now.at.get(task.id)
+      if (!at) continue
+      const one = drawnPlanets.get(task.id) ?? planet(() => open(task.id))
+      if (!drawnPlanets.has(task.id)) world.append(one.button)
+      drawnPlanets.set(task.id, one)
+      const waits = asks.get(task.id) ?? 0
+      one.update(task, waits, at)
+      one.button.dataset.task = task.id
+      planets.push({ id: task.id, place: at, asks: waits })
+    }
+    const outer = (now.rings.get(null) ?? 0) + MARGIN
+    const reach = { x: outer * now.wide, y: outer }
+    view.reaches(reach)
+    orbits.update(now)
+    overview.update(planets, reach)
+    if (first && shown.length) {
+      const inner = now.rings.get('now') ?? 0
+      view.at.zoom = Math.min(1, half.x / (inner * now.wide + ROUND), half.y / (inner + ROUND))
+    }
+    // Without a task there is no first view yet.
+    spread = shown.length ? now : undefined
+    view.draw()
+  }
+
+  // Another view hides the map, which then has no size; it keeps the one it had.
+  const sized = new ResizeObserver(() => {
+    if (!sky.clientWidth) return
+    view.half.x = sky.clientWidth / 2
+    view.half.y = sky.clientHeight / 2
+    lay()
+  })
+  sized.observe(sky)
+
+  // The browser scrolls to what it finds or focuses; here the view moves instead.
+  sky.addEventListener(
+    'scroll',
+    () => {
+      const { scrollLeft, scrollTop } = sky
+      if (!scrollLeft && !scrollTop) return
+      sky.scrollTo(0, 0)
+      if (!view.moves()) view.pan(-scrollLeft, -scrollTop)
+    },
+    { signal },
+  )
+  world.addEventListener(
+    'focusin',
+    ({ target }) => {
+      if (!(target instanceof HTMLElement) || !target.matches(':focus-visible')) return
+      const at = target === sun ? { x: 0, y: 0 } : planets.find(({ id }) => id === target.dataset.task)?.place
+      if (!at) return
+      const { x, y } = view.onScreen(at)
+      const { half } = view
+      const box = covered()
+      const outside = Math.abs(x - half.x) > half.x - EDGE || Math.abs(y - half.y) > half.y - EDGE
+      const under = Math.abs(x - box.x) < box.width + EDGE && Math.abs(y - box.y) < box.height + EDGE
+      if (outside || under) view.go(at)
+    },
+    { signal },
+  )
+
+  return {
+    update(next) {
+      parts = next
+      const { tasks, waits } = parts
+      const all = waiting(waits).length + (waits?.hidden ?? 0)
+      count.textContent = waits ? `${all}` : ''
+      const wait = all === 1 ? 'waits on you' : 'wait on you'
+      words.textContent = !waits ? '' : all ? wait : 'nothing waits on you'
+      none.hidden = !!tasks?.tasks.length
+      const reading = tasks === null ? 'The tasks have no answer now.' : 'Reading the tasks…'
+      none.textContent = tasks ? 'No open task.' : reading
+      lay()
+    },
+    close() {
+      off.abort()
+      sized.disconnect()
+      view.close()
+      place.classList.remove('map', 'map-far', 'map-farthest')
+      place.replaceChildren()
+    },
+  }
+}
