@@ -112,7 +112,7 @@ impl Case {
             .env_clear()
             .env("PATH", std::env::var_os("PATH").unwrap_or_default())
             .env("HOME", self.home.path())
-            .env("COMPANY_TASKS", self.folder.root())
+            .env("CO_STORE", self.folder.root())
             .env("CLAUDE_CODE_HOST_SESSION_ID", format!("local_{key}"))
             .env("CLAUDE_CODE_SESSION_ID", CLAUDE)
             .stdin(Stdio::piped())
@@ -236,7 +236,7 @@ fn a_hold_is_stamped_by_the_company_s_clock() {
     fs::write(&words, "stop all work\n").expect("the words");
     let env = Env(BTreeMap::from([
         ("HOME".into(), case.home.path().into()),
-        ("COMPANY_TASKS".into(), case.folder.root().into()),
+        ("CO_STORE".into(), case.folder.root().into()),
         ("CLAUDE_CODE_HOST_SESSION_ID".into(), "local_manager".into()),
         ("CLAUDE_CODE_SESSION_ID".into(), CLAUDE.into()),
     ]));
@@ -252,9 +252,9 @@ fn a_hold_is_stamped_by_the_company_s_clock() {
 }
 
 /// The hold hears what a person typed into the manager's conversation under the records home: `HOME`'s beside a
-/// `COMPANY_TASKS` copy, else the user database's, so a `HOME` a command sets on the company's store forges no words.
+/// `CO_STORE` copy, else the user database's, so a `HOME` a command sets on the company's store forges no words.
 ///
-/// Break: hear them under `HOME` whatever `COMPANY_TASKS` says, and the words under the command's `HOME` are heard.
+/// Break: hear them under `HOME` whatever `CO_STORE` says, and the words under the command's `HOME` are heard.
 #[test]
 fn the_typed_words_are_heard_under_the_records_home() {
     let case = Case::new();
@@ -276,7 +276,7 @@ fn the_typed_words_are_heard_under_the_records_home() {
     };
     let home = case.home.path();
     assert_eq!(
-        heard(&[("HOME", home), ("COMPANY_TASKS", case.folder.root())]),
+        heard(&[("HOME", home), ("CO_STORE", case.folder.root())]),
         ["stop all work"]
     );
     assert_eq!(heard(&[("HOME", home)]), Vec::<String>::new());

@@ -85,6 +85,7 @@ fn review(id: u64, state: ReviewState) -> GitHubReview {
         association: Association::Member,
         bot: false,
         id,
+        at: None,
     }
 }
 

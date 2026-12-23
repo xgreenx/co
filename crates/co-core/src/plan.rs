@@ -133,12 +133,17 @@ impl Row {
     }
 
     /// The repositories of a task's `repos` this row works in: the one repo of a single-repo task, else those its
-    /// files cell names.
+    /// files cell names, or all of them where it names none.
     pub fn repos_in(&self, repos: &[String]) -> Vec<String> {
-        if repos.len() == 1 {
-            return repos.to_vec();
+        match self.names_none_of(repos) {
+            true => repos.to_vec(),
+            false => repos.iter().filter(|repo| self.names_repo(repo)).cloned().collect(),
         }
-        repos.iter().filter(|r| self.names_repo(r)).cloned().collect()
+    }
+
+    /// Whether its files cell names none of `repos`.
+    pub fn names_none_of(&self, repos: &[String]) -> bool {
+        !repos.iter().any(|repo| self.names_repo(repo))
     }
 
     /// The name of the member whose take wrote the owner cell, while it reads as a take.

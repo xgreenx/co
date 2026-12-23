@@ -110,7 +110,7 @@ impl Desk {
         let mut child = Command::new(env!("CARGO_BIN_EXE_co"))
             .args(["hook", hook])
             .env("HOME", self.home.path())
-            .env("COMPANY_TASKS", self.tasks.path())
+            .env("CO_STORE", self.tasks.path())
             .env("CLAUDE_CODE_HOST_SESSION_ID", format!("local_{role}"))
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())

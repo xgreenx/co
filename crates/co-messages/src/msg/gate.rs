@@ -3,7 +3,7 @@
 
 use std::fmt;
 
-use co_core::{At, MANAGER, Refusal};
+use co_core::{At, Refusal};
 
 use crate::answer::{Answer, Asking};
 use crate::messages::WatcherNotice;
@@ -20,11 +20,7 @@ impl Answer<GateRoute> for Sending {
         let reach = self.staff.reach()?;
         let directory = &reach.directory;
         let member = asking.member.as_str();
-        if !directory
-            .roles
-            .get(MANAGER)
-            .is_some_and(|managers| managers.contains(member))
-        {
+        if !directory.is_manager(member) {
             return Err(Refusal::new("the ask gate is a manager's to switch"));
         }
         let staged = |mailroom: &Mailroom| match gate {

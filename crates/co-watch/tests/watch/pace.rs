@@ -45,6 +45,7 @@ impl Desk {
         let folder = tempfile::tempdir().expect("a folder");
         let duty = Pace {
             file: folder.path().join("accounts.json"),
+            counted: None,
             spending: Spent(spent),
         };
         Desk {
@@ -138,6 +139,27 @@ fn an_account_without_a_week_that_runs_is_named_and_not_counted() {
     assert_eq!(desk.pass(&rows[3..].join(","), noon() + HOUR * 48), [], "none counts");
 }
 
+/// Where a list names the accounts that count, the others are neither counted nor named, and one the accounts' file
+/// lacks is not known. A list that names nobody is an error, not a quiet week. Break: count every account, or take an
+/// absent one for unused.
+#[test]
+fn a_list_names_the_accounts_that_count() {
+    let mut desk = Desk::new(Some(Vec::new()));
+    let list = desk.folder.path().join("list");
+    desk.duty.counted = Some(list.clone());
+    fs::write(&list, "a b\ngone\n").expect("the list");
+    let rows = [week("a", 0.8, 84), week("b", 0.4, 84), week("c", 0.0, 84)].join(",");
+    let tells = desk.pass(&rows, noon());
+    let text = &tells.first().expect("a message").text;
+    assert!(text.contains("60.0% of it is used, and 50.0% of the week"), "{text}");
+    assert!(text.contains("- `gone`: not counted, its use is not known"), "{text}");
+    assert!(!text.contains("`c`"), "{text}");
+    assert_eq!(desk.duty.follows(), [desk.duty.file.clone(), list.clone()]);
+    fs::write(&list, "\n").expect("the list");
+    let error = desk.duty.pass(&mut desk.told, noon()).expect_err("nobody");
+    assert!(matches!(error, PaceError::NoneCount { .. }), "{error}");
+}
+
 /// A change of the file brings a pass. Break: follow nothing, and only the day's pass reads it.
 #[test]
 fn it_follows_the_accounts_file_and_fails_without_it() {
@@ -155,6 +177,9 @@ fn the_settings_name_the_file_or_none() {
     let desk = Desk::new(None);
     let budget = desk.budget("accounts = \"a/b.json\"").expect("the settings");
     assert_eq!(budget.accounts.as_deref(), Some(Path::new("a/b.json")));
+    assert_eq!(budget.counted, None);
+    let listed = desk.budget("accounts = \"a\"\ncounted = \"b\"").expect("the settings");
+    assert_eq!(listed.counted.as_deref(), Some(Path::new("b")));
     assert_eq!(desk.budget("# none").expect("the settings").accounts, None);
     assert!(matches!(desk.budget("file = \"a\""), Err(PaceError::Settings { .. })));
 }

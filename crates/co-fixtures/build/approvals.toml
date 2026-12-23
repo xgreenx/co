@@ -1,8 +1,8 @@
-# The sample company's positions, gated actions and the shapes of a credential.
+# The sample company's roles, gated actions and the shapes of a credential.
 # `made-up-key-…` is no program's credential: a test that needs one writes it.
 clones = "~/company-work"
 
-positions = [
+roles = [
   "manager", "team-lead", "architect", "developer", "code-owner",
   "security-auditor", "performance-engineer", "release-operator", "on-call",
 ]
@@ -29,8 +29,8 @@ checks = { "*" = ["build", "lint", "test", "fail-to-pass"], "ada/company" = ["ro
 [gate.merge]
 owners = ["team-lead", "code-owner", "manager"]
 requires = { "*" = [["team-lead"]] }
-opener = { "*" = "app", "acme-labs/Engine" = "ada" }
-retargeter = { "*" = "app", "acme/infra" = "ada" }
+opener = { "*" = "app", "acme-labs/Engine" = "owner" }
+retargeter = { "*" = "app", "acme/infra" = "owner" }
 
 [gate.merge.method]
 "*" = "rebase"
@@ -38,9 +38,9 @@ retargeter = { "*" = "app", "acme/infra" = "ada" }
 
 [gate.merge.merger]
 "*" = "company"
-"ada/personality" = "ada"
-"acme/infra" = "ada"
-"acme/site" = "ada"
+"ada/personality" = "owner"
+"acme/infra" = "owner"
+"acme/site" = "owner"
 
 # A merge line that changes these paths names this run, or a line under it says that it does not.
 [[gate.merge.tested]]

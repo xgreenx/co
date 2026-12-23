@@ -15,10 +15,12 @@
 mod notifications;
 mod process;
 mod session;
+mod space;
 mod thread;
 
 #[cfg(target_os = "macos")]
 pub use notifications::Notifications;
 pub use process::{Entry, Process};
 pub use session::NewSession;
+pub use space::OwnSpace;
 pub use thread::ThisThread;

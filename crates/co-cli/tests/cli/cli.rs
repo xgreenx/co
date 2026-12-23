@@ -13,6 +13,16 @@ fn help_prints_the_usage_and_exits_0() -> Result<(), Box<dyn Error>> {
     Ok(())
 }
 
+/// Break: read the commit in a development build too, and each commit builds the crate and its test programs again.
+#[test]
+fn the_version_of_a_development_build_names_no_commit() -> Result<(), Box<dyn Error>> {
+    let out = Command::new(env!("CARGO_BIN_EXE_co")).arg("--version").output()?;
+    assert_eq!(out.status.code(), Some(0));
+    let version = concat!("co ", env!("CARGO_PKG_VERSION"), " (dev)\n");
+    assert_eq!(String::from_utf8(out.stdout)?, version);
+    Ok(())
+}
+
 #[test]
 fn an_unknown_command_exits_2_with_its_name() -> Result<(), Box<dyn Error>> {
     let out = Command::new(env!("CARGO_BIN_EXE_co")).arg("frobnicate").output()?;

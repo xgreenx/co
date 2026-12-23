@@ -178,7 +178,7 @@ impl World {
             .env("PATH", self.path())
             .env("HOME", self.dir.path().join("home"))
             .env("CO_CHECKOUT", &self.root)
-            .env("COMPANY_TASKS", self.tasks.root())
+            .env("CO_STORE", self.tasks.root())
             .env("CLAUDE_CODE_HOST_SESSION_ID", "local_dev")
             .current_dir(folder)
             .output()?;
@@ -235,7 +235,7 @@ impl World {
             .env("PATH", self.path())
             .env("HOME", self.dir.path().join("home"))
             .env("CLAUDE_PROJECT_DIR", &self.root)
-            .env("COMPANY_TASKS", self.tasks.root())
+            .env("CO_STORE", self.tasks.root())
             .env("CLAUDE_CODE_HOST_SESSION_ID", format!("local_{key}"))
             .current_dir(&self.root)
             .output()?;
@@ -364,7 +364,7 @@ fn check_and_gen_take_the_checkout_they_are_called_in() -> Outcome {
     write(&card, &format!("{composed}<<<<<<< a conflict mark\n"))?;
 
     let drifted = world.co_in(&tree.join("docs"), &["roles", "check"])?;
-    assert_eq!(drifted.code, Some(1), "{drifted}");
+    assert_eq!(drifted.code, Some(3), "{drifted}");
     assert!(
         drifted
             .stdout

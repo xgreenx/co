@@ -39,8 +39,8 @@ pub struct Queue {
 /// The PRs one seat type holds up.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Line {
-    /// The review group: the positions any of whose members takes the seat.
-    pub group: Group,
+    /// The roles any of whose members takes the seat.
+    pub roles: Group,
     /// Each PR waiting on it, the oldest wait first.
     pub waiting: Vec<Wait>,
     /// How many of them no member holds.
@@ -99,7 +99,7 @@ impl Queue {
                         continue;
                     }
                     let line = lines.entry(seat.group.clone()).or_insert_with(|| Line {
-                        group: seat.group,
+                        roles: seat.group,
                         waiting: Vec::new(),
                         unheld: 0,
                     });
@@ -128,7 +128,7 @@ impl fmt::Display for Queue {
             return writeln!(f, "no PR waits on a review seat");
         }
         for line in &self.lines {
-            write!(f, "{}: {} waiting", line.group.join("/"), line.waiting.len())?;
+            write!(f, "{}: {} waiting", line.roles.join("/"), line.waiting.len())?;
             if let Some(oldest) = line.waiting.first() {
                 write!(f, ", the oldest since {} ({})", oldest.since, oldest.url)?;
             }
