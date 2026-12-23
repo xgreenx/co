@@ -2,7 +2,7 @@
 
 import { el, moment, onGitHub } from './dom.js'
 
-/** @import { Ready, Shown, Stand } from './answers.js' */
+/** @import { Press, Ready, Shown, Stand } from './answers.js' */
 
 /** What a press at this stand would do. @param {Stand | null | undefined} stand @returns {Ready | null} */
 export const next = (stand) => (stand?.is === 'ready' ? stand : stand?.is === 'failed' ? stand.next : null)
@@ -10,18 +10,22 @@ export const next = (stand) => (stand?.is === 'ready' ? stand : stand?.is === 'f
 /** @param {unknown} one @param {unknown} other */
 export const same = (one, other) => JSON.stringify(one) === JSON.stringify(other)
 
+/** What a press says of `again` to a daemon that asks for it. @param {Shown} shown @returns {Pick<Press, 'again'>} */
+export const agreed = ({ again }) => (again === undefined ? {} : { again: again !== null })
+
 /**
- * Every part of what a press does, then what still has to be read.
+ * Every part of what a press does, then what is good to know.
  * @param {Shown} shown
  * @param {Set<string>} [changed] the names of the parts to mark
  */
-export const parts = ({ facts, notes }, changed) => [
+export const parts = ({ facts, notes, again }, changed) => [
   el(
     'dl',
     '',
     ...facts.flatMap(({ name, text }) => [el('dt', changed?.has(name) ? 'changed' : '', name), el('dd', '', text)]),
   ),
-  ...(notes.length ? [el('h4', '', 'Read before you press'), lines(notes)] : []),
+  ...(again ? [el('p', 'changed', again)] : []),
+  ...(notes.length ? [el('h4', '', 'Good to know'), lines(notes)] : []),
 ]
 
 /** What became of a press, or why there is none. @param {Exclude<Stand, { is: 'ready' }>} stand */

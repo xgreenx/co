@@ -15,7 +15,6 @@ const stand = (company: Company, now: Stand) => {
 }
 const open = (page: Page) => page.locator('#waits details[open]')
 const button = (page: Page) => open(page).locator('.press')
-const question = (page: Page) => page.getByRole('dialog', { name: 'Second question' })
 
 test('a press sends the mark of what stands there in full, and says what became of it', async ({ company, page }, info) => {
   company.press = () => pressed
@@ -30,28 +29,26 @@ test('a press sends the mark of what stands there in full, and says what became 
   await expect(open(page).getByRole('heading', { name: /^Done, / })).toBeVisible()
 })
 
-for (const height of [500, 1400]) {
-  test(`a double press opens the second question and never answers it, ${height} pixels high`, async ({ company, page }, info) => {
-    await page.setViewportSize({ width: 800, height })
-    ready(company).shown.again = 'This puts a new version before every customer. Merge it?'
-    company.press = () => pressed
-    await company.open('/#waits/2')
-    await button(page).scrollIntoViewIfNeeded()
-    const place = (await button(page).boundingBox())!
-    await button(page).dblclick()
-    await expect(question(page)).toContainText('before every customer')
-    const over = (await question(page).boundingBox())!
-    expect(over.y + over.height <= place.y || over.y >= place.y + place.height).toBe(true)
-    await page.screenshot({ path: info.outputPath('again.png') })
-    await question(page).getByRole('button', { name: 'No' }).click()
-    await expect(question(page)).toBeHidden()
-    expect(company.sent).toEqual([])
-    await button(page).click()
-    await question(page).getByRole('button', { name: 'Yes: Merge' }).click()
-    await expect(open(page)).toContainText('It runs.')
-    expect(company.sent).toEqual([{ send: 'press', item: 2, mark: '5f1c', again: true }])
-  })
-}
+test('what customers get stands beside the button, and one press is enough', async ({ company, page }, info) => {
+  ready(company).shown.again = 'This puts a new version before every customer.'
+  company.press = () => pressed
+  await company.open('/#waits/2')
+  await expect(open(page)).toContainText('This puts a new version before every customer.')
+  await page.screenshot({ path: info.outputPath('beside.png') })
+  await button(page).dblclick()
+  await expect(open(page)).toContainText('It runs.')
+  await expect(page.getByRole('dialog')).toHaveCount(0)
+  expect(company.sent).toEqual([{ send: 'press', item: 2, mark: '5f1c', again: true }])
+})
+
+test('a daemon that tells no such words is sent none', async ({ company, page }) => {
+  delete ready(company).shown.again
+  company.press = () => pressed
+  await company.open('/#waits/2')
+  await button(page).click()
+  await expect(open(page)).toContainText('It runs.')
+  expect(company.sent).toEqual([{ send: 'press', item: 2, mark: '5f1c' }])
+})
 
 /** Another commit under the same merge. */
 function changed(company: Company) {
@@ -61,16 +58,14 @@ function changed(company: Company) {
   return { is: 'ready' as const, ...now }
 }
 
-test('what changed while it was open is read before it can be pressed', async ({ company, page }) => {
+test('what changed while it was open is marked, and a press carries what stands there now', async ({ company, page }) => {
   company.press = () => pressed
   await company.open('/#waits/2')
   await expect(button(page)).toHaveText('Merge')
   stand(company, changed(company))
   await expect(open(page)).toContainText('This changed while it was open: Commit.')
   await expect(open(page).locator('dt.changed')).toHaveText(['Commit'])
-  await button(page).dblclick()
   await expect(button(page)).toHaveText('Merge')
-  expect(company.sent).toEqual([])
   await button(page).click()
   await expect(open(page)).toContainText('It runs.')
   expect(company.sent).toEqual([{ send: 'press', item: 2, mark: 'a902', again: false }])
@@ -92,22 +87,16 @@ test('a press on its way is the only one, though its item changes meanwhile', as
   expect(company.sent).toEqual([{ send: 'press', item: 2, mark: '5f1c', again: false }])
 })
 
-test('a key held down reads what changed and presses nothing', async ({ company, page }) => {
-  company.press = () => pressed
+test('a key held down presses once', async ({ company, page }) => {
+  company.press = () => ({ is: 'failed', at: AT, why: 'The branch moved.', link: RUN, next: { ...ready(company) } })
   await company.open('/#waits/2')
-  await expect(button(page)).toHaveText('Merge')
-  stand(company, changed(company))
-  await expect(button(page)).toHaveText('I have read what changed')
   await button(page).focus()
   for (let press = 0; press < 4; press++) await page.keyboard.down('Enter')
-  await expect(button(page)).toHaveText('Merge')
-  expect(company.sent).toEqual([])
-  await page.keyboard.up('Enter')
-  await page.keyboard.press('Enter')
-  await expect(open(page)).toContainText('It runs.')
-  expect(company.sent).toEqual([{ send: 'press', item: 2, mark: 'a902', again: false }])
+  await expect(open(page)).toContainText('The branch moved.')
+  await button(page).focus()
+  for (let press = 0; press < 4; press++) await page.keyboard.down('Enter')
+  expect(company.sent).toHaveLength(1)
 })
-
 test('the space bar at a link of an item never presses its button, whatever is drawn again', async ({ company, page }) => {
   await company.open('/#waits/2')
   const link = open(page).getByRole('link', { name: 'Open it on GitHub' })
@@ -119,22 +108,11 @@ test('the space bar at a link of an item never presses its button, whatever is d
   await expect(link).toBeFocused()
   await page.keyboard.press('Space')
   stand(company, changed(company))
-  await expect(button(page)).toHaveText('I have read what changed')
+  await expect(open(page)).toContainText('This changed while it was open: Commit.')
   await expect(link).toBeFocused()
   await page.keyboard.press('Space')
   await page.keyboard.press('Space')
-  await expect(button(page)).toHaveText('I have read what changed')
-  expect(company.sent).toEqual([])
-})
-
-test('the second question goes when what it asks about has changed', async ({ company, page }) => {
-  ready(company).shown.again = 'Merge it?'
-  await company.open('/#waits/2')
-  await button(page).click()
-  await expect(question(page)).toBeVisible()
-  stand(company, changed(company))
-  await expect(question(page)).toBeHidden()
-  await expect(button(page)).toHaveText('I have read what changed')
+  await expect(button(page)).toHaveText('Merge')
   expect(company.sent).toEqual([])
 })
 

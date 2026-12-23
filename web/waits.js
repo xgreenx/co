@@ -1,6 +1,6 @@
 // The page of all that waits on the owner: each opens where it stands.
 
-import { called, el } from './dom.js'
+import { called, el, once } from './dom.js'
 import { waiting, whole } from './waiting.js'
 
 /** @import { Parts } from './answers.js' */
@@ -24,7 +24,10 @@ export function waits(view, acts, above) {
     const what = el('strong', '')
     const task = el('span', 'quiet')
     const body = el('div', '')
-    const item = el('details', 'ask', el('summary', '', what, task), body)
+    const title = el('summary', '', what, task)
+    // It takes the focus of a button that is gone, with the key still held.
+    title.addEventListener('keydown', once)
+    const item = el('details', 'ask', title, body)
     // The browser closes the one that was open.
     item.name = 'waits'
     item.id = `waits-${key}`
