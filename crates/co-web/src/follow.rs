@@ -61,6 +61,7 @@ impl Follower {
                 .ended
                 .wait_while(state, |state| state.asks == joined)
                 .unwrap_or_else(PoisonError::into_inner);
+            state.pages -= 1;
         } else {
             state.asking = true;
             let (held, moved) = (state.marks, state.moved);
@@ -68,7 +69,6 @@ impl Follower {
             Asking::of(self).ask(held, moved, daemon);
             state = self.lock();
         }
-        state.pages -= 1;
         // A page may wake after a later ask has failed: what its own ask brought still counts.
         match (state.news(known), state.failed) {
             (Some(marks), _) => Ok(marks),
@@ -77,12 +77,18 @@ impl Follower {
         }
     }
 
+    /// The marks as the daemon last gave them.
+    pub(crate) fn marks(&self) -> Option<Marks> {
+        self.lock().marks
+    }
+
     fn lock(&self) -> MutexGuard<'_, State> {
         self.state.lock().unwrap_or_else(PoisonError::into_inner)
     }
 }
 
-/// The ask that runs for all the pages. Its end keeps what came of it and wakes them, after a panic too.
+/// The ask that one page runs for all. Its end keeps what came of it, frees that page's place and wakes the others,
+/// after a panic too.
 struct Asking<'f> {
     follower: &'f Follower,
     outcome: Result<Followed, NoAnswer>,
@@ -124,6 +130,7 @@ impl Drop for Asking<'_> {
             state.moved = Some(Instant::now());
         }
         state.asking = false;
+        state.pages -= 1;
         state.asks += 1;
         self.follower.ended.notify_all();
     }

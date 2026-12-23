@@ -14,6 +14,8 @@ use crate::shlex::Lexer;
 
 /// What ends a command; the lexer hands each run of these over as a word of its own.
 const BETWEEN: &str = ";|&()\n";
+/// Stands for a `>` in quotes while a line is read: it is text, and sends nothing to a file.
+const QUOTED: char = '\u{F8FF}';
 /// The words that can stand before a command's program.
 const BEFORE: [&str; 13] = [
     "{", "!", "if", "then", "else", "elif", "while", "until", "do", "time", "nohup", "command", "exec",
@@ -37,6 +39,8 @@ static VARIABLE: LazyLock<Regex> = pattern!(r"\$\{?(\w+)\}?");
 /// One command of a line.
 #[derive(Debug, PartialEq, Eq)]
 pub struct Ran {
+    /// The variables set for it alone, as in `CI=1 cargo test`, each with its value.
+    pub set: Vec<String>,
     /// The program's name, without its folder.
     pub program: String,
     /// Its arguments.
@@ -80,7 +84,7 @@ impl Then {
 impl Ran {
     /// Each command `line` runs, in order. A line whose quotes do not close reads up to there.
     pub fn all(line: &str) -> Vec<Ran> {
-        let script = Ran::without_heredocs(line).replace("\\\n", " ");
+        let script = Ran::with_quoted(&Ran::without_heredocs(line).replace("\\\n", " "));
         let script = REDIRECT.replace_all(&script, " ");
         let script = WHOLE.replace_all(&script, ">");
         let mut words = Lexer::punctuated(&script, BETWEEN, " \t\r")
@@ -96,22 +100,51 @@ impl Ran {
         all
     }
 
+    /// `line` with [`QUOTED`] for each `>` in quotes or after a backslash.
+    fn with_quoted(line: &str) -> String {
+        let mut quote = None;
+        let mut escaped = false;
+        let mark = |c| {
+            let text = escaped || quote.is_some();
+            match c {
+                _ if escaped => escaped = false,
+                '\\' if quote != Some('\'') => escaped = true,
+                '\'' | '"' if quote.is_none() => quote = Some(c),
+                _ if quote == Some(c) => quote = None,
+                _ => {}
+            }
+            if text && c == '>' { QUOTED } else { c }
+        };
+        line.chars().map(mark).collect()
+    }
+
+    /// Whether `line` reads to its end: each quote closes.
+    pub fn reads_whole(line: &str) -> bool {
+        let script = Ran::without_heredocs(line).replace("\\\n", " ");
+        Lexer::punctuated(&script, BETWEEN, " \t\r").all(|word| word.is_ok())
+    }
+
     /// The command `words` spell, past what can stand before a program; none when nothing is left.
     fn of(words: &[String], then: Then) -> Option<Ran> {
         let into = Ran::redirected(words);
+        let words: Vec<String> = words.iter().map(|word| word.replace(QUOTED, ">")).collect();
         let mut run_by_another = false;
+        let mut set = Vec::new();
         let mut words = words.iter().skip_while(|word| {
+            let sets = SET.is_match(word);
+            if sets {
+                set.push((*word).clone());
+            }
             run_by_another |= RUNNERS.contains(&word.as_str());
             let option = word.starts_with('-') || word.bytes().all(|b| b.is_ascii_digit());
-            BEFORE.contains(&word.as_str())
-                || RUNNERS.contains(&word.as_str())
-                || SET.is_match(word)
-                || run_by_another && option
+            BEFORE.contains(&word.as_str()) || RUNNERS.contains(&word.as_str()) || sets || run_by_another && option
         });
         let program = words.next()?;
+        let args = words.cloned().collect();
         Some(Ran {
+            set,
             program: program.rsplit('/').next().unwrap_or(program).to_owned(),
-            args: words.cloned().collect(),
+            args,
             into,
             then,
         })
@@ -127,7 +160,8 @@ impl Ran {
                 Some(file.to_owned())
             }
         };
-        words.iter().enumerate().filter_map(after).collect()
+        let files = words.iter().enumerate().filter_map(after);
+        files.map(|file| file.replace(QUOTED, ">")).collect()
     }
 
     /// The files and folders the command writes to: where its output goes, each file of `tee`, and the target of `cp`
@@ -204,6 +238,12 @@ pub struct Heredoc {
 }
 
 impl Heredoc {
+    /// Whether the shell runs what `$(…)` and backticks hold in its text: its end word stands without quotes.
+    pub fn runs_inner(&self) -> bool {
+        let operator = self.line[self.at..].split_once("<<").map_or("", |(_, end)| end);
+        !operator.trim_start_matches(['-', ' ', '\t']).starts_with(['"', '\''])
+    }
+
     /// The commands that read it: the one it is opened on, and those its pipe leads to.
     pub fn readers(&self) -> Vec<Ran> {
         let opener = Ran::all(&self.line[..self.at]).len().saturating_sub(1);

@@ -227,6 +227,7 @@ fn a_refusal_prints_the_unread_message_and_marks_it_read() {
     let at: At = "2026-12-17T18:00:00+00:00".parse().expect("a moment");
     let message = Received {
         at,
+        moved_from: None,
         message: Message {
             envelope: Envelope {
                 id,
