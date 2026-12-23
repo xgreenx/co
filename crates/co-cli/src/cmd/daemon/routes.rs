@@ -31,6 +31,7 @@ use co_messages::send::Sending;
 use co_messages::server::{Limits, Server};
 use co_page::day::Days;
 use co_page::follow::Follows;
+use co_page::tasks::OpenTasks;
 use co_review::company::CompanyError;
 use co_review::decided::holding_counts;
 use co_staff::wake::COMPACT_WINDOW;
@@ -275,6 +276,11 @@ impl<'d> Routes<'d> {
             limits: StaffLimits::clone(&self.limits),
         };
         let standings = self.daemon.standings(&self.room, StaffLimits::clone(&self.limits));
+        let open = OpenTasks {
+            store: store.clone(),
+            staff: self.staff.clone(),
+            screens: self.screens.clone(),
+        };
         let days = Days {
             staff: self.staff.clone(),
             screens: self.screens.clone(),
@@ -286,6 +292,7 @@ impl<'d> Routes<'d> {
             Arc::new(standings),
             Arc::new(days),
             Arc::new(follows),
+            Arc::new(open),
         ]
     }
 }
