@@ -86,7 +86,6 @@ struct Wider<'h, 'l>(&'h Holding<'l>);
 
 impl fmt::Display for Wider<'_, '_> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "{OWNER}'s decisions for your open rows come with your next turn.")?;
         let mut parts: Vec<String> = Vec::new();
         parts.extend(self.0.wider_counts().into_iter().map(|(level, count)| {
             let of = match level {
@@ -99,9 +98,13 @@ impl fmt::Display for Wider<'_, '_> {
         if self.0.unsorted > 0 {
             parts.push(format!("{} not sorted yet (`co recall` finds them)", self.0.unsorted));
         }
-        if !parts.is_empty() {
-            write!(f, " Beside them: {}.", parts.join(", "))?;
+        if parts.is_empty() {
+            return Ok(());
         }
-        writeln!(f)
+        writeln!(
+            f,
+            "{OWNER}'s decisions for your open rows come with your next turn. Beside them: {}.",
+            parts.join(", ")
+        )
     }
 }

@@ -15,6 +15,7 @@ use co_messages::messages::mailroom::{History, Mailroom};
 use co_messages::messages::record::Record;
 use co_messages::messages::room::Room;
 use co_messages::msg::decisions::{Decisions as _, DecisionsAsk, Found, StoreDecisions, Which};
+use co_store::store::CURRENT;
 use jiff::Timestamp;
 use tempfile::TempDir;
 
@@ -90,7 +91,12 @@ impl Company {
             tasks: "9a8b7c".into(),
             log: Vec::new(),
         };
-        let room = Arc::new(Room::of(Mailroom::start(&self.messages(), &history, at)?));
+        let folder = self.messages();
+        let mailroom = match Mailroom::started(&folder) {
+            true => Mailroom::open(&folder)?,
+            false => Mailroom::start(&folder, &history, at)?,
+        };
+        let room = Arc::new(Room::of(mailroom));
         let store = Arc::clone(self.folder.shared());
         let staff = Arc::new(KeptStaff::of(Arc::clone(&store)));
         let clock = Arc::new(Now(at.into()));
@@ -186,11 +192,7 @@ fn decisions_too_long_for_the_room_are_counted_or_wait() -> Outcome {
     let found = daemon.look("developer", Which::New, none)?;
     assert_eq!((found.text, found.left), (None, true));
     let mut little = HookRoom::hook();
-    let rest = "x".repeat(300);
-    let mut after = little;
-    while after.take(&rest) {
-        little = after;
-    }
+    assert!(little.take(&"x".repeat(HookRoom::KEPT - 300)));
     let found = daemon.look("developer", Which::New, little)?;
     let counted = format!(
         "3 of {OWNER}'s decisions that hold for your open rows, not shown to you before: `co decision list {}`.",
@@ -226,7 +228,7 @@ fn the_line_names_the_member_the_log_s_length_and_its_rows() -> Outcome {
     let company = Company::open()?;
     company.decide("the page is blue", &["A"])?;
     company.daemon()?.new_for("developer")?;
-    let log = fs::read_to_string(company.messages())?;
+    let log = fs::read_to_string(company.messages().join(CURRENT))?;
     let line = log.lines().last().ok_or("no line")?;
     let kept = format!(
         r#"{{"kind":"decisions_shown","member":"local_developer","up_to":1,"rows":{{"{}":["A"]}},"at":"#,
