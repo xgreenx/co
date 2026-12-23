@@ -1,7 +1,7 @@
 //! A ledger log outside every task, `<folder>/events.jsonl` on the tasks branch: its lines, as co writes and reads
 //! them.
 
-use co_core::{PythonJson, json_lines};
+use co_core::{PythonJson, Refusal, json_lines};
 use co_store::store::{CURRENT, StoreError};
 use co_store::task::Tasks;
 use serde::de::{DeserializeOwned, Error as _};
@@ -50,6 +50,12 @@ pub enum LogError {
         /// The id.
         id: String,
     },
+}
+
+impl From<LogError> for Refusal {
+    fn from(error: LogError) -> Refusal {
+        Refusal::new(error.to_string())
+    }
 }
 
 impl Log {

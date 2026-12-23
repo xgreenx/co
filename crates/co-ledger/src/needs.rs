@@ -12,7 +12,7 @@ pub use item::{Asked, Blocked, Item, Owner, Priority};
 pub use store::{Approved, Project, Question};
 
 use co_core::company::{APP_LOGIN, BOARD_ACCOUNTS, BOARD_FIXTURES, OWNER_LOGIN};
-use co_core::{At, PullRequestRef, PythonJson, SubjectError};
+use co_core::{At, PullRequestRef, PythonJson, Refusal, SubjectError};
 use co_github::{GitHub, GitHubError, PrState, SearchKind};
 use co_store::roster::{Roster, RosterError};
 use co_store::store::{Store, StoreError};
@@ -74,6 +74,12 @@ pub enum NeedsError {
     /// A search result or task names a PR by no PR link.
     #[error(transparent)]
     Subject(#[from] SubjectError),
+}
+
+impl From<NeedsError> for Refusal {
+    fn from(error: NeedsError) -> Refusal {
+        Refusal::new(error.to_string())
+    }
 }
 
 /// What `co needs` reads: the company's store, GitHub and the accounts it searches.
