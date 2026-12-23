@@ -156,7 +156,7 @@ fn every_file_the_page_loads_is_served_as_what_it_is() {
         }
     }
     // The page names its scripts and its styles, and a script names one in a folder.
-    for path in ["/look.css", "/main.js", "/dom.js", "/shapes/bubbles.js"] {
+    for path in ["/look.css", "/main.js", "/dom.js", "/map/map.js"] {
         assert!(seen.contains(path), "{path} was not reached: {seen:?}");
     }
 }
