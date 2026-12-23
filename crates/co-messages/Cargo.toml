@@ -11,6 +11,7 @@ layer = 4
 
 [dependencies]
 co-core.workspace = true
+co-github.workspace = true
 # co-session: whether a delivered message reached its conversation's transcript.
 co-session.workspace = true
 # co-sys: a caller's pid version now, which the walk checks against its audit token's.

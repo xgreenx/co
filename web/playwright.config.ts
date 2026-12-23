@@ -6,9 +6,9 @@ export default defineConfig({
   fullyParallel: true,
   reporter: 'list',
   projects: [
-    // The laptop alone tests the space, with 3D drawn by the processor.
+    // Desktop Chrome alone tests the space, with 3D drawn by the processor.
     { name: 'laptop', use: { ...devices['Desktop Chrome'], launchOptions: { args: ['--enable-unsafe-swiftshader'] } } },
+    { name: 'safari', testIgnore: 'space.spec.ts', use: { ...devices['Desktop Safari'] } },
     { name: 'android', testIgnore: 'space.spec.ts', use: { ...devices['Pixel 7'], colorScheme: 'dark' } },
-    { name: 'iphone', testIgnore: 'space.spec.ts', use: { ...devices['iPhone 15'] } },
   ],
 })

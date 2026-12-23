@@ -422,6 +422,7 @@ dependencies = [
  "co-ledger",
  "co-memory",
  "co-messages",
+ "co-page",
  "co-reader",
  "co-review",
  "co-roles",
@@ -571,6 +572,7 @@ version = "0.1.0"
 dependencies = [
  "co-core",
  "co-fixtures",
+ "co-github",
  "co-messages",
  "co-session",
  "co-store",
@@ -586,6 +588,18 @@ dependencies = [
  "thiserror 2.0.21",
  "tracing",
  "tracing-subscriber",
+]
+
+[[package]]
+name = "co-page"
+version = "0.1.0"
+dependencies = [
+ "co-core",
+ "co-messages",
+ "co-store",
+ "serde",
+ "serde_json",
+ "tempfile",
 ]
 
 [[package]]
@@ -770,6 +784,16 @@ dependencies = [
  "tempfile",
  "thiserror 2.0.21",
  "toml",
+ "tracing",
+]
+
+[[package]]
+name = "co-web"
+version = "0.1.0"
+dependencies = [
+ "co-watch",
+ "regex",
+ "tempfile",
  "tracing",
 ]
 

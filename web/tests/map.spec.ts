@@ -101,3 +101,17 @@ test('a new answer leaves the view and the planets where they are', async ({ com
   await page.goto('http://page.test/#')
   expect(await middle(page, 'T-0001')).toEqual(before)
 })
+
+test('a task that comes to another orbit is reached there by the keyboard, and keeps the focus', async ({ company, page }) => {
+  await company.open()
+  await expect(page.locator('#read')).toContainText('Read at')
+  await planet(page, 'T-0005').focus()
+  const { tasks } = company.answers['page.tasks']!
+  const choir = tasks.pop()!
+  tasks.unshift({ ...choir, orbit: 'now' })
+  company.move('prs')
+  await expect(planet(page, 'T-0005')).toHaveAccessibleName(/on Now/)
+  await expect(planet(page, 'T-0005')).toBeFocused()
+  await page.keyboard.press('Tab')
+  await expect(planet(page, 'T-0001')).toBeFocused()
+})

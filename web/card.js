@@ -10,7 +10,7 @@ const state = ({ owners, free_for, on_hold }) =>
   [...owners, ...(on_hold ? [`on hold: ${on_hold}`] : []), ...(free_for ? [`free for a ${free_for}`] : [])].join(', ') || 'nobody'
 
 /** Who moves next on a pull request, in words. */
-const MOVES = { author: 'its author goes on', reviewers: 'under review', merge: 'ready to merge' }
+const MOVES = { author: 'its author goes on', reviewers: 'waits for its reviewers', merge: 'ready to merge' }
 
 /** What a member does, in words. */
 const STATES = {

@@ -1445,6 +1445,7 @@ fn only_the_files_the_services_read_once_restart_them() {
             "harness.toml",
             "memory.toml",
             "notes.toml",
+            "page.toml",
             "projects.toml",
             "recall.toml",
             "shell.toml",

@@ -52,6 +52,30 @@ pub enum Hint {
 }
 
 impl Details {
+    /// Each text they hold: what a member wrote, and each task, row and member they name.
+    pub fn texts(&self) -> impl Iterator<Item = &str> {
+        // Every field is named: a new one does not build before its texts are here.
+        let Details {
+            task,
+            step,
+            why,
+            act,
+            because,
+            choices,
+            takes,
+            by,
+            undo,
+            holds,
+        } = self;
+        let written = [step, why, because, takes, undo].into_iter().chain(by).chain(act);
+        let choices = choices.iter();
+        task.iter()
+            .map(TaskId::as_str)
+            .chain(written.map(String::as_str))
+            .chain(choices.flat_map(|choice| [choice.say.as_str(), &choice.then]))
+            .chain(holds.iter().flat_map(Hold::texts))
+    }
+
     /// What may make the owner ask back.
     pub fn hints(&self) -> Vec<Hint> {
         let asks = |step: &str| {
@@ -231,6 +255,16 @@ impl FromStr for Hold {
             }),
             None if text.parse::<TaskId>().is_err() => text.parse().map(Hold::Member).map_err(|_| refused()),
             _ => Err(refused()),
+        }
+    }
+}
+
+impl Hold {
+    fn texts(&self) -> Vec<&str> {
+        match self {
+            Hold::Member(name) => vec![name.as_str()],
+            Hold::Row { task, row } => vec![task.as_str(), row],
+            Hold::Wait(_) => Vec::new(),
         }
     }
 }

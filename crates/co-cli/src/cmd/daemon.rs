@@ -62,6 +62,7 @@ use co_watch::ring::RingState;
 use co_watch::runwatch::{Runs, Watched};
 use co_watch::safeguards::Safeguards;
 use co_watch::storelink::StoreLink;
+use co_watch::unnamed::{LostEntries, StoreScreens};
 use co_watch::weekly::WeeklyRuns;
 
 use super::msg::ring::Machine;
@@ -352,9 +353,10 @@ impl Daemon {
         let kept = Arc::new(KeptStaff::of(self.store.clone()));
         let (arriving, arrived) = mpsc::sync_channel(1);
         let (missing, missed) = mpsc::sync_channel(1);
-        let routes = Routes::of(self, Arc::clone(&room), Arc::clone(&kept))?;
+        let screens = self.screens(Arc::clone(&kept));
+        let routes = Routes::of(self, Arc::clone(&room), Arc::clone(&kept), Arc::clone(&screens))?;
         let server = routes.server(Arc::clone(&tally), arriving, missing)?;
-        let duties = self.duties(&room, kept, &tally)?;
+        let duties = self.duties(&room, kept, screens, &tally)?;
         let listener = self.listener()?;
         tracing::debug!("co daemon: bound {} ms after its start", began.elapsed().as_millis());
         Ok(Started {
@@ -554,8 +556,15 @@ impl Daemon {
     /// The watcher's timed duties over `room`, each on its thread, for the company's daemon alone: a test's copy of a
     /// store must reach no cluster. A message waits for the room's log to open. A duty whose settings do not read does
     /// not start, and the log says why. The safeguard stops, the due rows, the weekly runs and the approved PRs read
-    /// the members and their plans through `kept`, the store's one fold.
-    fn duties(&self, room: &Arc<Room>, kept: Arc<KeptStaff>, tally: &Arc<Tally>) -> Result<Option<Running>, Refusal> {
+    /// the members and their plans through `kept`, the store's one fold, and the lost entries come from
+    /// `screens`, the routes' own judge.
+    fn duties(
+        &self,
+        room: &Arc<Room>,
+        kept: Arc<KeptStaff>,
+        screens: Arc<StoreScreens>,
+        tally: &Arc<Tally>,
+    ) -> Result<Option<Running>, Refusal> {
         if !self.company {
             return Ok(None);
         }
@@ -619,6 +628,8 @@ impl Daemon {
             Ok(Budget { accounts: None, .. }) => {}
             Err(error) => tracing::error!(%error, "co daemon: the weekly budget's pace is not told"),
         }
+        let list = Build::at(self.main.join(BUILD)).page_file();
+        running.start(&duties, LostEntries { screens, list }).map_err(started)?;
         let staff = StoreStaffed::of(&self.home, Arc::clone(&kept), self.store.clone());
         running.start(&duties, Safeguards { staff }).map_err(started)?;
         let store = self.store.clone();
@@ -659,6 +670,13 @@ impl Daemon {
             running.start(&duties, Power { supply }).map_err(started)?;
         }
         Ok(Some(running))
+    }
+
+    /// The judge of what the owner's page shows, over the main checkout's `page.toml` as it stands at each ask.
+    fn screens(&self, staff: Arc<KeptStaff>) -> Arc<StoreScreens> {
+        let build = Build::at(self.main.join(BUILD));
+        let approvals = self.config.approvals.clone();
+        Arc::new(StoreScreens::of(build, approvals, staff, self.store.clone()))
     }
 
     /// GitHub through the main checkout's real `gh` and `git`, past the shims.
