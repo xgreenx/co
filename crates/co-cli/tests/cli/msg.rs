@@ -1243,6 +1243,31 @@ fn an_answer_that_asks_without_the_flag_is_told_to_its_writer() {
     );
 }
 
+/// Break: tell its writer of `--ask`, which an answer to the owner cannot take.
+#[test]
+fn an_answer_to_the_owner_names_no_member_and_no_flag() {
+    let sent = SentTo {
+        id: id("M-0002"),
+        to: Vec::new(),
+        unopened: Vec::new(),
+        passed_over: Vec::new(),
+    };
+    let member = Member::with(Scripted::new().then(&Resolved::Sent(sent)));
+    let send = Send {
+        to: "owner".to_owned(),
+        body_file: body("answer", "It is. Shall I clean it?"),
+        notice: false,
+        no_deadline: false,
+        re: Some(id("M-0001")),
+        ask: false,
+        merge: None,
+        sha: None,
+        joint: false,
+    };
+    let ran = member.run(Msg::Send(send)).expect("the answer goes out");
+    assert_eq!(ran.out, "sent M-0002 to owner\n");
+}
+
 #[test]
 fn an_offer_shows_that_it_asks_no_answer() {
     let member = Member::with(

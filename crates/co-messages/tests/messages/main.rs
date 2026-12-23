@@ -6,6 +6,7 @@
 mod answer;
 mod button;
 mod button_list;
+mod door;
 mod due;
 mod fixed;
 mod folds;
@@ -34,3 +35,4 @@ mod wait;
 mod whoami;
 mod wire;
 mod word;
+mod word_mail;

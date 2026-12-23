@@ -1,0 +1,277 @@
+//! The owner's words as messages: whom each reaches, and the answer that alone goes back to the owner.
+
+use std::sync::Arc;
+
+use co_core::{Build, Config, Limit, MemberName, Never, Refusal, StaffLimits, TaskId, WordId};
+use co_messages::awaited::Item;
+use co_messages::envelope::{Kind, MessageId, Outgoing, SendRoute};
+use co_messages::messages::record::Sent;
+use co_messages::queue::{Resolve, Resolved};
+use co_messages::word::{Company, Word, WordMail, Words};
+use tempfile::TempDir;
+
+use crate::resolve::{BOSS, Desk, ME};
+use crate::word::Press as _;
+
+const SAFARI: &str = "this Mac, Safari";
+
+/// A company that has every member, kind of worker and task a word names.
+struct Everybody;
+
+impl Company for Everybody {
+    fn item(&self, _: u32) -> Option<Item> {
+        None
+    }
+
+    fn member(&self, _: &MemberName) -> Result<bool, Refusal> {
+        Ok(true)
+    }
+
+    fn role(&self, _: &MemberName) -> Result<bool, Refusal> {
+        Ok(true)
+    }
+
+    fn open(&self, _: &TaskId) -> Result<bool, Refusal> {
+        Ok(true)
+    }
+}
+
+/// The desk's mailroom, and the owner's words that go into it.
+struct Post {
+    desk: Desk,
+    mail: WordMail,
+    folder: TempDir,
+}
+
+impl Post {
+    fn of(desk: Desk) -> Post {
+        let folder = tempfile::tempdir().expect("a folder");
+        let approvals = Config::load(&Build::compiled()).expect("the settings").approvals;
+        let clock = desk.sending.clock.clone();
+        let words = Words::open(folder.path(), Arc::new(Everybody), approvals, clock.clone());
+        let mail = WordMail {
+            words: Arc::new(words),
+            room: Arc::clone(&desk.room),
+            staff: Arc::clone(&desk.sending.staff),
+            limits: Arc::clone(&desk.sending.limits),
+            clock,
+        };
+        Post { desk, mail, folder }
+    }
+
+    fn new() -> Post {
+        Post::of(Desk::new())
+    }
+
+    /// Writes `word` down with the form `form`, sends what is unsent, and answers the word's messages.
+    fn say(&self, form: u8, word: Word) -> Vec<Sent> {
+        let said = self.mail.words.press(SAFARI, form, word).expect("the word is written");
+        self.mail.deliver().expect("it goes");
+        self.messages(said.id)
+    }
+
+    /// The messages of the word `word`, in the order logged.
+    fn messages(&self, word: WordId) -> Vec<Sent> {
+        let ids = self.desk.room.read(|mailroom| {
+            mailroom
+                .traffic()
+                .sent_since(&word.to_string(), crate::resolve::start().into())
+        });
+        ids.into_iter().map(|id| self.desk.logged(id)).collect()
+    }
+
+    /// `who`'s answer `text` to `item`, addressed to the owner.
+    fn answer(&self, who: &'static str, item: MessageId, text: &str, ask: bool) -> Result<Resolved, String> {
+        let answer = Resolve::Re {
+            item,
+            to: "owner".to_owned(),
+            text: text.to_owned(),
+            notice: false,
+            ask,
+        };
+        self.desk.resolve(who, answer)
+    }
+
+    /// The asks that wait for `who`'s answer.
+    fn asked(&self, who: &str) -> Vec<MessageId> {
+        let now = self.desk.sending.clock.now().into();
+        self.desk
+            .room
+            .read(|mailroom| mailroom.inbox(who).queue(now).map(|sent| sent.id).collect())
+    }
+}
+
+fn line(to: &str, text: &str) -> Word {
+    Word::Line {
+        to: to.parse().expect("a name"),
+        text: text.to_owned(),
+    }
+}
+
+fn pause() -> Word {
+    Word::Pause {
+        task: "T-0001".parse().expect("a task"),
+        on: true,
+    }
+}
+
+/// Break: leave the copy out, and no manager hears of a line to a member; or send without a look at what went, and the
+/// second call logs both again.
+#[test]
+fn a_line_asks_its_member_once_and_the_managers_get_a_copy() {
+    let post = Post::new();
+    let sent = post.say(1, line("me", "is the oven off?"));
+    let [ask, copy] = sent.as_slice() else {
+        panic!("not two messages: {sent:?}")
+    };
+    for message in [ask, copy] {
+        assert_eq!(message.sender, "W-0001");
+        assert_eq!(message.sender_name(), "owner");
+        assert_eq!(message.text, "To me: is the oven off?");
+        assert!(message.prompts());
+    }
+    assert_eq!((ask.to.as_slice(), ask.notice), ([ME.to_owned()].as_slice(), false));
+    assert_eq!((copy.to.as_slice(), copy.notice), ([BOSS.to_owned()].as_slice(), true));
+    assert_eq!(post.asked(ME), [ask.id]);
+    assert_eq!(post.asked(BOSS), []);
+    post.mail.deliver().expect("nothing is left");
+    assert_eq!(post.messages(ask.word().expect("a word")).len(), 2);
+}
+
+/// Break: send only what is said from now on, and a word written down as the daemon ended reaches nobody.
+#[test]
+fn a_word_the_last_daemon_wrote_down_goes_out_with_the_next() {
+    let post = Post::new();
+    let said = post.mail.words.press(SAFARI, 1, line("me", "hello")).expect("a word");
+    assert_eq!(post.messages(said.id), []);
+    let approvals = Config::load(&Build::compiled()).expect("the settings").approvals;
+    let clock = post.desk.sending.clock.clone();
+    let words = Words::open(post.folder.path(), Arc::new(Everybody), approvals, clock);
+    let next = WordMail {
+        words: Arc::new(words),
+        ..post.mail
+    };
+    next.deliver().expect("it goes");
+    let to = next
+        .room
+        .read(|mailroom| mailroom.inbox(ME).unread().map(|sent| sent.word()).collect::<Vec<_>>());
+    assert_eq!(to, [Some(said.id)]);
+}
+
+/// Break: make every word an ask, and a manager has to answer what the program did.
+#[test]
+fn a_word_to_nobody_goes_to_the_managers_who_answer_what_the_program_does_not_do() {
+    let post = Post::new();
+    let task = Word::Task {
+        text: "a new menu".to_owned(),
+    };
+    for (form, word, notice) in [
+        (1, task, false),
+        (2, line("manager", "good morning"), false),
+        (3, pause(), true),
+        (4, Word::Stop, true),
+    ] {
+        let sent = post.say(form, word);
+        assert_eq!(sent.len(), 1, "{sent:?}");
+        assert_eq!(sent[0].to, [BOSS], "{sent:?}");
+        assert_eq!(sent[0].notice, notice, "{sent:?}");
+    }
+}
+
+/// Break: refuse a line whose member is off, and the word stands on the page and reaches nobody.
+#[test]
+fn a_line_to_a_member_that_is_off_asks_the_managers() {
+    let limits = StaffLimits {
+        limits: vec![Limit {
+            member: "me".parse().expect("a name"),
+            never: Never::Anything,
+            reason: "on leave".to_owned(),
+        }],
+    };
+    let post = Post::of(Desk::limited(limits));
+    let sent = post.say(1, line("me", "is the oven off?"));
+    assert_eq!(sent.len(), 1, "{sent:?}");
+    assert_eq!(
+        (sent[0].to.as_slice(), sent[0].notice),
+        ([BOSS.to_owned()].as_slice(), false)
+    );
+}
+
+/// Break: keep the word's inbox as a member's, and the ringer has a message due for a session that is none.
+#[test]
+fn an_answer_goes_to_its_word_and_rings_nobody() {
+    let post = Post::new();
+    let sent = post.say(1, line("me", "is the oven off?"));
+    let Ok(Resolved::Sent(answered)) = post.answer(ME, sent[0].id, "It is.", false) else {
+        panic!("the answer did not go")
+    };
+    assert_eq!(answered.to, []);
+    let answer = post.desk.logged(answered.id);
+    assert_eq!(
+        (answer.to.as_slice(), answer.reply),
+        (["W-0001".to_owned()].as_slice(), Some(sent[0].id))
+    );
+    assert_eq!(answer.address, "owner");
+    assert_eq!(post.asked(ME), []);
+    // More to say, and the manager's word on its copy.
+    for (who, item) in [(ME, &sent[0]), (BOSS, &sent[1])] {
+        let Ok(Resolved::Sent(more)) = post.answer(who, item.id, "And it is clean.", false) else {
+            panic!("{who} may not answer")
+        };
+        let more = post.desk.logged(more.id);
+        assert_eq!(
+            (more.to.as_slice(), more.follows),
+            (["W-0001".to_owned()].as_slice(), Some(item.id))
+        );
+    }
+    let due = post.desk.room.read(|mailroom| mailroom.due());
+    assert!(due.iter().all(|(member, _)| !member.starts_with("W-")), "{due:?}");
+}
+
+/// Break: take the owner's name as any address, or an item that is no word of his to the caller, and a member writes to
+/// the owner unasked.
+#[test]
+fn nobody_writes_to_the_owner_but_as_an_answer() {
+    let post = Post::new();
+    let refused = |text: &str| Err::<Resolved, _>(text.to_owned());
+    let unasked = Outgoing {
+        address: "owner".to_owned(),
+        text: "Buy me an oven.".to_owned(),
+        kind: Kind::Ask,
+        no_deadline: false,
+        merge: None,
+    };
+    assert_eq!(
+        Desk::ask::<SendRoute, _>(post.desk.sending.clone(), ME, &unasked).map(|sent| sent.id),
+        Err("the owner reads only an answer to his word: name that message with --re, or ask the manager.".to_owned())
+    );
+    let from_boss = post.desk.send(BOSS, "me", "is the oven off?");
+    let no_word = |id| format!("{id} is no word of the owner's to you, and he reads nothing else");
+    assert_eq!(
+        post.answer(ME, from_boss, "It is.", false),
+        refused(&no_word(from_boss))
+    );
+    let to_boss = post.say(1, line("manager", "good morning"));
+    assert_eq!(
+        post.answer(ME, to_boss[0].id, "Morning.", false),
+        refused(&no_word(to_boss[0].id))
+    );
+    assert_eq!(
+        post.answer(BOSS, to_boss[0].id, "Morning. Tea?", true),
+        refused("the owner has no queue for --ask: send the answer without it, and ask in its words")
+    );
+    let elsewhere = Resolve::Re {
+        item: to_boss[0].id,
+        to: "me".to_owned(),
+        text: "Morning.".to_owned(),
+        notice: false,
+        ask: false,
+    };
+    assert_eq!(
+        post.desk.resolve(BOSS, elsewhere),
+        refused(&format!(
+            "{} came from owner, not me: answer it to its sender",
+            to_boss[0].id
+        ))
+    );
+}

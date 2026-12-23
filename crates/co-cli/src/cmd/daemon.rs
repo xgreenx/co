@@ -35,6 +35,7 @@ use co_messages::messages::room::Room;
 use co_messages::msg::notices::WatcherSends;
 use co_messages::queue::QueueCheck;
 use co_messages::server::Server;
+use co_messages::word::WordMail;
 use co_reader::{ReaderToml, ReportReader};
 use co_review::company::Company;
 use co_review::step::Seen;
@@ -61,7 +62,7 @@ use co_watch::pace::{Budget, Pace};
 use co_watch::power::{Pmset, Power};
 use co_watch::reminders::DueReminders;
 use co_watch::ring::RingState;
-use co_watch::runwatch::{Runs, Watched};
+use co_watch::runwatch::{MainRow, Runs, Watched};
 use co_watch::safeguards::Safeguards;
 use co_watch::storelink::StoreLink;
 use co_watch::unnamed::{LostEntries, StoreScreens};
@@ -183,6 +184,8 @@ pub struct Started {
     tally: Arc<Tally>,
     /// GitHub's events whose delivery failed, asked for once the log is open; the company's daemon's alone.
     missed: Option<Missed>,
+    /// What sends the owner's words that no message carries yet, once the log is open.
+    word_mail: WordMail,
 }
 
 impl Started {
@@ -203,6 +206,7 @@ impl Started {
             reads,
             tally,
             missed,
+            word_mail,
         } = self;
         let (ended, end) = mpsc::channel();
         let unopened = ended.clone();
@@ -215,6 +219,9 @@ impl Started {
                     let opening = Instant::now();
                     room.open(log.open()?);
                     tracing::debug!("co daemon: the mailroom opened in {} ms", opening.elapsed().as_millis());
+                    if let Err(error) = word_mail.deliver() {
+                        tracing::error!(%error, "co daemon: a word of the owner's did not go out as a message");
+                    }
                     if let Some(missed) = missed {
                         thread::Builder::new()
                             .name("co missed".to_owned())
@@ -383,6 +390,7 @@ impl Daemon {
             reads: self.reads(),
             tally,
             missed: self.missed(Signals { arrived, missed }),
+            word_mail: routes.word_mail(),
         })
     }
 
@@ -431,6 +439,7 @@ impl Daemon {
         let unlinked = Unlinked {
             reviews: self.reviews(),
             reports: self.reports(room, clock.clone())?,
+            mains: self.mains(),
         };
         let notify = Arc::new(RoomNotices {
             room: Arc::clone(room),
@@ -482,6 +491,18 @@ impl Daemon {
         Some(Reviews {
             task,
             owners: app.installations.into_keys().collect(),
+        })
+    }
+
+    /// The main branches `runs.toml` has watched, for the company's daemon alone. None where the file does not read; the
+    /// log says why.
+    fn mains(&self) -> Vec<MainRow> {
+        if !self.company {
+            return Vec::new();
+        }
+        MainRow::load(&self.main.join(RUNS)).unwrap_or_else(|error| {
+            tracing::error!(%error, "co daemon: no main branch is watched");
+            Vec::new()
         })
     }
 
@@ -669,7 +690,7 @@ impl Daemon {
             .map_err(started)?;
         let approved = Approved {
             staff: Arc::clone(&kept),
-            merge: self.config.approvals.merge.clone(),
+            config: self.config.clone(),
             github: self.github(),
             known: Known::home(&self.home),
         };

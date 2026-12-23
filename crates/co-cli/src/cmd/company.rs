@@ -709,8 +709,9 @@ pub enum PrArgs {
     /// one at the head you name. Each merges by its repo's method in build/approvals.toml, a joint request by a merge
     /// commit, and its merge answers its line. It stops until --read on what the repo's people wrote since the last
     /// approval, a reviewer's changes and a failed or running check; and always at a moved head, a conflict, a person's
-    /// changes request, a base that is not the default branch, or for a change build/approvals.toml leaves to the
-    /// owner. An unread message holds it, unless it is a notice.
+    /// changes request, a base that is not the default branch, a review the change needs with no approve that counts at
+    /// the head, or for a change build/approvals.toml leaves to the owner. An unread message holds it, unless it is a
+    /// notice.
     Merge(MergeArgs),
     /// Link a PR to a task as its author, from the checkout of its branch; on the task that links it already, in the
     /// place of a member who linked it wrongly. An outside author's PR links from a detached checkout at its head too.
@@ -848,7 +849,7 @@ impl MergeArgs {
 
     /// Merges each PR asked in `co`, printing where each stood and the merges through `post`; refused with why each of
     /// the others did not merge. The daemon hears of each merge at once and answers its line.
-    fn act(self, co: &Company<'_>, post: Post<'_, '_>, github: &(impl GitHub + Merger)) -> Result<(), Refusal> {
+    fn act(self, co: &mut Company<'_>, post: Post<'_, '_>, github: &(impl GitHub + Merger)) -> Result<(), Refusal> {
         if self.read && self.re.len() > 1 {
             return Err(Refusal::new(
                 "--read is for what one PR stopped on: name its merge line alone.",
