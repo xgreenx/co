@@ -15,6 +15,7 @@ publish = false
 co-adapters = { path = "crates/co-adapters" }
 co-command = { path = "crates/co-command" }
 co-core = { path = "crates/co-core" }
+co-disk = { path = "crates/co-disk" }
 co-fixtures = { path = "crates/co-fixtures" }
 co-github = { path = "crates/co-github" }
 co-ledger = { path = "crates/co-ledger" }

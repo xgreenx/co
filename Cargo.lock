@@ -423,6 +423,7 @@ dependencies = [
  "co-adapters",
  "co-command",
  "co-core",
+ "co-disk",
  "co-fixtures",
  "co-github",
  "co-ledger",
@@ -502,6 +503,18 @@ dependencies = [
  "toml",
  "tracing",
  "tracing-subscriber",
+]
+
+[[package]]
+name = "co-disk"
+version = "0.1.0"
+dependencies = [
+ "co-core",
+ "rustix",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror 2.0.21",
 ]
 
 [[package]]
