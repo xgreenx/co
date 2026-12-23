@@ -5,7 +5,7 @@ use std::collections::BTreeSet;
 
 use co_core::{Assigned, Blocker, Decision, Learned, Resolved, RouteName, Routed, StepTaken, Verdict};
 use co_fixtures::tasks::verdict_of;
-use co_store::task::Step;
+use co_store::task::{Step, Tasks};
 
 use crate::fixture::{Desk, HOLDS_TOKEN, Outcome, Refused, token};
 
