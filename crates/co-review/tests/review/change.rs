@@ -6,6 +6,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+use co_fixtures::store::command;
 use co_fixtures::{Prepared, Suite};
 use co_review::change::{ChangeError, Checkout, SinceError, SinceRead};
 
@@ -196,31 +197,12 @@ fn a_merge_of_the_base_into_the_pr_s_files_stays_in_the_diff() -> Outcome {
     let path = c.path();
     path.git(&["checkout", "-q", "-b", "side", &c.base])?;
     path.put("a.txt", "one\nfrom main\n")?;
-    path.git(&[
-        "-c",
-        "user.name=t",
-        "-c",
-        "user.email=t@t",
-        "commit",
-        "-qam",
-        "main changes a PR file",
-    ])?;
+    path.git(&["commit", "-qam", "main changes a PR file"])?;
     path.git(&["checkout", "-q", "main"])?;
     // The merge conflicts on a.txt; the commit below resolves it.
-    Command::new("git")
-        .current_dir(&path)
-        .args(["merge", "-q", "--no-edit", "side"])
-        .output()?;
+    command(&path).args(["merge", "-q", "--no-edit", "side"]).output()?;
     path.put("a.txt", "two\nfrom main\n")?;
-    path.git(&[
-        "-c",
-        "user.name=t",
-        "-c",
-        "user.email=t@t",
-        "commit",
-        "-qam",
-        "merge main, both lines kept",
-    ])?;
+    path.git(&["commit", "-qam", "merge main, both lines kept"])?;
     let merged = path.git(&["rev-parse", "HEAD"])?;
     let diff = String::from_utf8(c.checkout().tree_diff(&c.head, &merged)?)?;
     assert!(diff.contains("+from main"), "{diff}");

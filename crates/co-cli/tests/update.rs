@@ -76,7 +76,7 @@ printf '{"reason":"compiler-artifact","package_id":"path+file:///r/co-cli#0.1.0"
 printf '{"reason":"compiler-artifact","package_id":"path+file:///r/co-gen#0.1.0","manifest_path":"/r/co-gen/Cargo.toml","target":{"kind":["bin"],"crate_types":["bin"],"name":"co-gen","src_path":"/r/co-gen/src/main.rs","edition":"2024","doc":true,"doctest":false,"test":true},%s,"features":[],"filenames":["%s"],"executable":"%s","fresh":false}\n' \
   "$profile" "$out/co-gen" "$out/co-gen"
 if [ -n "$MOVE" ] && [ "$(wc -l < "$BUILDS")" -eq 1 ]; then
-  echo moved > lib.rs && git -c user.name=t -c user.email=t@t commit -qam moved &&
+  echo moved > lib.rs && git -c user.name=t -c user.email=t@t -c commit.gpgsign=false commit -qam moved &&
     git update-ref refs/remotes/origin/main HEAD
 fi
 [ -z "$FAIL" ]
@@ -227,21 +227,7 @@ impl Checkout {
     }
 
     fn git(&self, args: &[&str]) -> String {
-        let out = Command::new("git")
-            .arg("-C")
-            .arg(&self.root)
-            .args(["-c", "user.name=t", "-c", "user.email=t@t"])
-            .args(args)
-            .env_clear()
-            .envs(&self.env.0)
-            .output()
-            .expect("git runs");
-        assert!(
-            out.status.success(),
-            "git {args:?}: {}",
-            String::from_utf8_lossy(&out.stderr)
-        );
-        String::from_utf8(out.stdout).expect("git's output").trim().to_owned()
+        self.root.run(args)
     }
 
     /// Commits `text` as build/rust's one file: the tree it makes.

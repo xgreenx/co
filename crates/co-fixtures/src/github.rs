@@ -8,7 +8,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Condvar, Mutex, PoisonError};
 use std::time::Duration;
 
-use co_core::{Command, CommandRunner, Env, PullRequestRef, System};
+use co_core::PullRequestRef;
 use co_github::github::Result;
 use co_github::{
     ActionsRun, Activity, Annotation, ByPr, Ci, Compare, FileDiff, Gh, GitHub, GitHubError, GitHubReview, Head, Issue,
@@ -18,7 +18,7 @@ use co_github::{
 use tempfile::TempDir;
 
 use crate::prepared::Folder;
-use crate::{Prepared, Program, tasks};
+use crate::{Prepared, Program, store, tasks};
 
 /// The repository every fake answer names.
 pub const REPO: &str = tasks::REPO;
@@ -251,28 +251,10 @@ impl Repo for Path {
     }
 
     fn git(&self, args: &[&str]) -> Result<String> {
-        let mut env = Env::current().real().for_repo();
-        for (key, value) in [
-            ("GIT_AUTHOR_NAME", "t"),
-            ("GIT_COMMITTER_NAME", "t"),
-            ("GIT_AUTHOR_EMAIL", "t@t"),
-            ("GIT_COMMITTER_EMAIL", "t@t"),
-        ] {
-            env.0.insert(key.into(), value.into());
-        }
-        let argv = ["git", "-c", "commit.gpgsign=false", "-c", "tag.gpgsign=false"]
-            .into_iter()
-            .chain(args.iter().copied())
-            .map(str::to_owned);
-        let command = Command::new(argv, Duration::from_secs(60)).cwd(self).env(env);
-        let command_line = format!("git {}", args.join(" "));
-        let done = System::default().run(&command).map_err(|source| GitHubError::Run {
-            command: command_line.clone(),
-            source,
-        })?;
-        if !done.succeeded() {
+        let done = store::command(self).args(args).output().expect("git runs");
+        if !done.status.success() {
             return Err(GitHubError::Failed {
-                command: command_line,
+                command: format!("git {}", args.join(" ")),
                 stderr: String::from_utf8_lossy(&done.stderr).into_owned(),
             });
         }
@@ -311,12 +293,6 @@ impl FakeGitHub {
         self.prs.insert(url.to_owned(), pr);
         self.files
             .insert(url.to_owned(), files.iter().map(|f| (*f).to_owned()).collect());
-    }
-
-    /// Tags `sha` as `name`.
-    pub fn tag(&mut self, name: &str, sha: &str) {
-        self.commits.insert(name.to_owned(), sha.to_owned());
-        self.commits.insert(format!("refs/tags/{name}"), sha.to_owned());
     }
 
     /// The number of PR reads.

@@ -30,24 +30,13 @@ trait Tree {
 
 impl Tree for Path {
     fn git(&self, args: &[&str]) -> Outcome<String> {
-        // A fetch or a commit leaves git's upkeep running behind it, whose lock file would come and go between two looks
-        // at a folder.
-        let done = Command::new("git")
-            .current_dir(self)
-            .args(["-c", "maintenance.auto=false"])
-            .args(args)
-            .output()?;
-        if !done.status.success() {
-            let why = String::from_utf8_lossy(&done.stderr);
-            return Err(format!("git {args:?} in {}: {why}", self.display()).into());
-        }
-        Ok(String::from_utf8(done.stdout)?.trim().to_owned())
+        Ok(co_fixtures::github::Repo::git(self, args)?.trim().to_owned())
     }
 
     fn commit(&self, text: &str) -> Outcome<String> {
         fs::write(self.join("file"), text)?;
         self.git(&["add", "file"])?;
-        self.git(&["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", text])?;
+        self.git(&["commit", "-q", "-m", text])?;
         self.git(&["rev-parse", "HEAD"])
     }
 
@@ -206,8 +195,7 @@ impl Bench {
         tmp.git(&["clone", "-q", "--bare", "-o", remote, &self.remote().arg(), &bare.arg()])?;
         let (ran, script) = (tmp.join("ran"), tmp.join("script"));
         script.script(&format!("#!/bin/sh\ntouch {}\nexit 1\n", ran.display()))?;
-        let id = ["-c", "user.name=t", "-c", "user.email=t@t"];
-        let mine = bare.git(&[&id[..], &["commit-tree", "-m", "mine", "main^{tree}"]].concat())?;
+        let mine = bare.git(&["commit-tree", "-m", "mine", "main^{tree}"])?;
         bare.git(&["update-ref", "refs/heads/main", &mine])?;
         bare.git(&["config", &format!("remote.{remote}.uploadpack"), &script.arg()])?;
         bare.git(&["pack-refs", "--all"])?;
@@ -271,7 +259,7 @@ fn each_clone_worktree_and_submodule_with_unsaved_work_is_named_and_nothing_goes
     fs::write(b.cloned("new")?.join("notes"), "untracked")?;
     let stash = b.cloned("stashed")?;
     fs::write(stash.join("file"), "later")?;
-    stash.git(&["-c", "user.name=t", "-c", "user.email=t@t", "stash", "-q"])?;
+    stash.git(&["stash", "-q"])?;
     b.clone("deep", &["--recurse-submodules"], None)?
         .join("lib")
         .commit("in the submodule")?;
@@ -317,8 +305,7 @@ fn a_clone_nested_in_an_ignored_folder_and_a_bare_clone_are_checked() -> Outcome
     b.published(&inner, "main")?;
     let bare = b.clone("bare.git", &["--bare"], None)?;
     let tree = bare.git(&["rev-parse", "main^{tree}"])?;
-    let id = ["-c", "user.name=t", "-c", "user.email=t@t"];
-    let sha = bare.git(&[&id[..], &["commit-tree", "-m", "bare", "-p", "main", &tree]].concat())?;
+    let sha = bare.git(&["commit-tree", "-m", "bare", "-p", "main", &tree])?;
     bare.git(&["update-ref", "refs/heads/topic", &sha])?;
     b.refused(&["  bare.git: 1 unpushed"])?;
     b.published(&bare, "topic")?;
@@ -421,7 +408,7 @@ fn a_repository_outside_keeps_its_own_branches_and_stashes() -> Outcome {
         .git(&["worktree", "add", "-q", "-b", "another-members", &other.arg()])?;
     other.commit("another member's")?;
     fs::write(other.join("file"), "theirs")?;
-    other.git(&["-c", "user.name=t", "-c", "user.email=t@t", "stash", "-q"])?;
+    other.git(&["stash", "-q"])?;
     b.repo()
         .git(&["worktree", "add", "-q", "-b", "mine", &b.mine().join("wt").arg()])?;
     b.mine().join("wt").commit("stays on the branch there")?;
