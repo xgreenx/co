@@ -6,7 +6,6 @@ use co_fixtures::github::{Batch, FakeGitHub, ci_at};
 use co_fixtures::tasks::{AT, REPO, TaskFolder, URL, session};
 use co_github::{Ci, RollupState, Settlement};
 use co_messages::members::KeptStaff;
-use co_messages::messages::mailroom::{History, Mailroom};
 use co_messages::messages::room::{Part, Room};
 use co_watch::event::GitHubEvent;
 use co_watch::hook::Kind;
@@ -16,6 +15,8 @@ use std::collections::BTreeSet;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use tempfile::TempDir;
+
+use crate::moves::room;
 
 /// An open PR beside [`URL`], and a merged and a closed one no task records.
 const OPEN: &str = "https://github.com/acme-labs/engine/pull/33";
@@ -88,13 +89,7 @@ impl Board {
         let clock = Arc::new(Hands(Mutex::new(AT.parse().expect("a moment"))));
         let staff = Arc::new(KeptStaff::of(Arc::clone(folder.shared())));
         let messages = tempfile::tempdir().expect("a folder");
-        let history = History {
-            tasks: "9a8b7c".into(),
-            log: Vec::new(),
-        };
-        let at = AT.parse().expect("a moment");
-        let mailroom = Mailroom::start(messages.path(), &history, at).expect("a start");
-        let room = Arc::new(Room::of(mailroom));
+        let room = room(messages.path());
         Board {
             prs: Prs::of(staff, Arc::clone(&github), clock.clone(), Arc::clone(&room)),
             room,

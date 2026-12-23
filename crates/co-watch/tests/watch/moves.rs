@@ -2,7 +2,7 @@
 
 use std::fs::{self, OpenOptions};
 use std::io::Write as _;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::{Child, Command};
 use std::sync::{Arc, mpsc};
 use std::thread;
@@ -17,6 +17,17 @@ use tempfile::TempDir;
 /// How long a change may take to be counted.
 const COUNTED_WITHIN: Duration = Duration::from_secs(10);
 
+/// A room without a message, whose log lies in `folder`.
+pub(crate) fn room(folder: &Path) -> Arc<Room> {
+    let history = History {
+        tasks: "9a8b7c".into(),
+        log: Vec::new(),
+    };
+    let at = "2026-12-18T09:00:00+00:00".parse().expect("a moment");
+    let mailroom = Mailroom::start(folder, &history, at).expect("a start");
+    Arc::new(Room::of(mailroom))
+}
+
 /// A company's folders and the room its changes count in.
 struct Company {
     home: TempDir,
@@ -30,14 +41,8 @@ impl Company {
         for folder in ["store", "build", "sessions"] {
             fs::create_dir(home.path().join(folder)).expect("a folder");
         }
-        let history = History {
-            tasks: "9a8b7c".into(),
-            log: Vec::new(),
-        };
-        let at = "2026-12-18T09:00:00+00:00".parse().expect("a moment");
-        let mailroom = Mailroom::start(&home.path().join("messages"), &history, at).expect("a start");
         let company = Company {
-            room: Arc::new(Room::of(mailroom)),
+            room: room(&home.path().join("messages")),
             home,
         };
         company.write("T-0001");

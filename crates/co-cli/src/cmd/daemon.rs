@@ -358,7 +358,7 @@ impl Daemon {
         let kept = Arc::new(KeptStaff::of(self.store.clone()));
         let (arriving, arrived) = mpsc::sync_channel(1);
         let (missing, missed) = mpsc::sync_channel(1);
-        let screens = self.screens(Arc::clone(&kept));
+        let screens = self.screens(Arc::clone(&kept), Arc::clone(&room));
         let routes = Routes::of(self, Arc::clone(&room), Arc::clone(&kept), Arc::clone(&screens))?;
         let server = routes.server(Arc::clone(&tally), arriving, missing)?;
         let duties = self.duties(&room, kept, screens, &tally)?;
@@ -691,10 +691,10 @@ impl Daemon {
     }
 
     /// The judge of what the owner's page shows, over the main checkout's `page.toml` as it stands at each ask.
-    fn screens(&self, staff: Arc<KeptStaff>) -> Arc<StoreScreens> {
+    fn screens(&self, staff: Arc<KeptStaff>, room: Arc<Room>) -> Arc<StoreScreens> {
         let build = Build::at(self.main.join(BUILD));
         let approvals = self.config.approvals.clone();
-        Arc::new(StoreScreens::of(build, approvals, staff, self.store.clone()))
+        Arc::new(StoreScreens::of(build, approvals, staff, self.store.clone(), room))
     }
 
     /// GitHub through the main checkout's real `gh` and `git`, past the shims.
