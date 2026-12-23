@@ -73,7 +73,7 @@ test('what changed while it was open is read before it can be pressed', async ({
   expect(company.sent).toEqual([])
   await button(page).click()
   await expect(open(page)).toContainText('It runs.')
-  expect(company.sent.map(({ mark }) => mark)).toEqual(['a902'])
+  expect(company.sent).toEqual([{ send: 'press', item: 2, mark: 'a902', again: false }])
 })
 
 test('a press on its way is the only one, though its item changes meanwhile', async ({ company, page }) => {
@@ -89,7 +89,7 @@ test('a press on its way is the only one, though its item changes meanwhile', as
   answer.resolve(pressed)
   await expect(open(page)).toContainText('It runs.')
   await expect(button(page)).toHaveCount(0)
-  expect(company.sent.map(({ mark }) => mark)).toEqual(['5f1c'])
+  expect(company.sent).toEqual([{ send: 'press', item: 2, mark: '5f1c', again: false }])
 })
 
 test('a key held down reads what changed and presses nothing', async ({ company, page }) => {
@@ -105,7 +105,7 @@ test('a key held down reads what changed and presses nothing', async ({ company,
   await page.keyboard.up('Enter')
   await page.keyboard.press('Enter')
   await expect(open(page)).toContainText('It runs.')
-  expect(company.sent.map(({ mark }) => mark)).toEqual(['a902'])
+  expect(company.sent).toEqual([{ send: 'press', item: 2, mark: 'a902', again: false }])
 })
 
 test('the space bar at a link of an item never presses its button, whatever is drawn again', async ({ company, page }) => {

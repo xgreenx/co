@@ -4,6 +4,7 @@ use super::asking::asks;
 use super::asks::Unexpected;
 use super::{ANSWER, EmptyPlaces, Mail, Opener, Print as _};
 use clap::Args;
+use co_core::company::OWNER_WORD;
 use co_core::daemon::ask;
 use co_core::{AskedMethod, Group, MergeTable, PullRequestRef, Refusal, Sha};
 use co_github::{FileDiff, GitHubError, RequiredChecks};
@@ -143,7 +144,7 @@ impl Send {
         let mut told = None;
         let sent = match self.re {
             Some(item) => {
-                let unheld = !self.notice && !self.ask && asks(&text);
+                let unheld = !self.notice && !self.ask && self.to != OWNER_WORD && asks(&text);
                 let answer = Resolve::Re {
                     item,
                     to: self.to.clone(),
@@ -461,7 +462,10 @@ impl fmt::Display for Sent<'_> {
                 .collect::<Vec<_>>()
                 .join(", ")
         };
-        write!(f, "sent {} to {}: {}", self.sent.id, self.address, names(false))?;
+        write!(f, "sent {} to {}", self.sent.id, self.address)?;
+        if !self.sent.to.is_empty() {
+            write!(f, ": {}", names(false))?;
+        }
         let rang = names(true);
         if !rang.is_empty() {
             write!(f, "; rang the session of {rang}")?;
