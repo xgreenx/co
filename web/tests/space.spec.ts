@@ -151,8 +151,10 @@ test('a member has its name near by, and none from far', async ({ company, page 
   await expect(page.locator('.space-name')).toHaveCount(0)
   const words = await middle(page, '.space-title[data-task="T-0001"]')
   await page.mouse.move(words.x, words.y)
-  for (let i = 0; i < 60; i++) await page.mouse.wheel(0, -60)
-  await expect(page.locator('.space-name:not(.space-unseen)', { hasText: 'dev-1' })).toBeVisible()
+  const name = page.locator('.space-name:not(.space-unseen)', { hasText: 'dev-1' })
+  // Right at the planet a member may fly outside the window.
+  for (let i = 0; i < 60 && !(await name.isVisible()); i++) await page.mouse.wheel(0, -60)
+  await expect(name).toBeVisible()
 })
 
 test('a member flies to the task whose row it takes', async ({ company, page }) => {
