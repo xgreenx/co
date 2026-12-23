@@ -83,7 +83,7 @@ pub use role::{
 pub use row_id::{DecisionId, NoteId, ReminderId, RowId, RowIdError};
 pub use sha::{NotASha, Sha};
 pub use staff::{StaffList, StaffRoute, StaffRow};
-pub use subject::{PullRequestRef, PushRef, ReleaseRef, Repo, RepoError, Subject, SubjectError};
+pub use subject::{PullRequestRef, PushRef, ReleaseRef, Repo, RepoError, RunRef, Subject, SubjectError};
 pub use template::{Template, TemplateError};
 pub use text::{EveryLine, Fold, STOPWORDS};
 pub use verdict::VerdictText;

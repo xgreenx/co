@@ -5,7 +5,7 @@ use co_core::{Repo, Sha};
 use serde::Deserialize;
 use serde::de::IgnoredAny;
 
-use crate::github::actions::{ActionsRun, Conclusion, Issue, JobAttempt, RunEvent, RunStatus, WorkflowRun};
+use crate::github::actions::{ActionsRun, Conclusion, Issue, JobAttempt, RunEvent, RunStand, RunStatus, WorkflowRun};
 use crate::github::graphql::{Author, Post};
 use crate::github::pull_request::{Association, Compare, FileDiff, GitHubReview, MergeMethods, Note};
 use crate::github::stamp::Stamp;
@@ -243,6 +243,52 @@ impl Run {
             started: self.run_started_at.0,
             conclusion: self.conclusion,
             attempt: self.run_attempt,
+        }
+    }
+}
+
+/// A person's answer to the jobs of a run that waited for one.
+#[derive(Debug, Deserialize)]
+pub(crate) struct Approval {
+    state: ApprovalState,
+    /// None for an account since deleted.
+    user: Option<Author>,
+}
+
+/// What the person said.
+#[derive(Debug, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+enum ApprovalState {
+    Approved,
+    Rejected,
+    #[serde(other)]
+    Other,
+}
+
+impl Run {
+    /// How it ended; none while its latest attempt goes on.
+    pub(crate) fn ended(&self) -> Option<Conclusion> {
+        (self.status == RunStatus::Completed).then(|| self.conclusion.clone())?
+    }
+}
+
+impl RunStand {
+    /// The run that `ended` so, and `waits` for an approval or not, with the `answers` given.
+    pub(crate) fn of(ended: Option<Conclusion>, waits: bool, answers: Vec<Approval>) -> RunStand {
+        let (mut approved, mut rejected) = (Vec::new(), Vec::new());
+        for Approval { state, user } in answers {
+            let by = user.map(|user| user.login.to_string()).unwrap_or_default();
+            match state {
+                ApprovalState::Approved => approved.push(by),
+                ApprovalState::Rejected => rejected.push(by),
+                ApprovalState::Other => {}
+            }
+        }
+        RunStand {
+            waits,
+            approved,
+            rejected,
+            ended,
         }
     }
 }

@@ -1,11 +1,12 @@
 //! The owner's list on the wire: what waits on the owner now. A manager adds an item and takes it off; a pull request's
-//! merge, close or approval by the owner takes off the item that names it. Every member reads the list, and a manager
+//! merge, close or approval by the owner takes off the item that names it, and so does a workflow run's approval or end. Every member reads the list, and a manager
 //! follows it.
 
+use std::fmt;
 use std::time::Duration;
 
 use co_core::daemon::Route;
-use co_core::{At, PullRequestRef, Refusal};
+use co_core::{At, PullRequestRef, Refusal, RunRef};
 use serde::{Deserialize, Serialize};
 
 use crate::messages::record::Awaited;
@@ -23,11 +24,30 @@ pub struct Item {
     pub what: String,
     /// What the manager recommends.
     pub recommend: Recommend,
-    /// The pull request that ends it.
+    /// What ends it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub link: Option<PullRequestRef>,
+    pub link: Option<Link>,
     /// When it was added.
     pub since: At,
+}
+
+/// What ends an item by itself. On the wire it is its link.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(untagged)]
+pub enum Link {
+    /// A pull request: its merge, close or approval by the owner.
+    PullRequest(PullRequestRef),
+    /// A workflow run: its approval when it waits for one, else its end.
+    Run(RunRef),
+}
+
+impl fmt::Display for Link {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Link::PullRequest(pr) => pr.fmt(f),
+            Link::Run(run) => run.fmt(f),
+        }
+    }
 }
 
 impl From<&Awaited> for Item {
@@ -36,7 +56,11 @@ impl From<&Awaited> for Item {
             n: item.n,
             what: item.what.clone(),
             recommend: item.recommend,
-            link: item.link.clone(),
+            link: match (&item.link, &item.run) {
+                (Some(pr), _) => Some(Link::PullRequest(pr.clone())),
+                (None, Some(run)) => Some(Link::Run(run.link.clone())),
+                (None, None) => None,
+            },
             since: item.at,
         }
     }
@@ -83,8 +107,8 @@ pub struct Add {
     pub what: String,
     /// What the manager recommends.
     pub recommend: Recommend,
-    /// The pull request whose merge, close or approval by the owner ends it.
-    pub link: Option<PullRequestRef>,
+    /// What ends it.
+    pub link: Option<Link>,
 }
 
 /// `wait.done`: a manager takes the item with this number off the owner's list, whichever manager added it.

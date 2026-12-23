@@ -211,6 +211,14 @@ impl Settles for NoParks {
         Err(Refusal::new(format!("no item waits on {pr}")))
     }
 
+    fn runs(&self) -> BTreeSet<RunRef> {
+        BTreeSet::new()
+    }
+
+    fn run_moved(&self, run: &RunRef, _: &RunNow) -> Result<(), Refusal> {
+        Err(Refusal::new(format!("nobody waits on {run}")))
+    }
+
     fn merge_told(&self, _: &PullRequestRef) -> Vec<String> {
         Vec::new()
     }
@@ -3164,6 +3172,7 @@ fn item(n: u32, by: &str, pr: &str) -> Record {
         what: format!("Do {n}."),
         recommend: Recommend::Yes,
         link: Some(pr.parse().expect("a PR")),
+        run: None,
     })
 }
 

@@ -10,8 +10,10 @@ use std::process::{self, ExitCode};
 use clap::{Args, Subcommand, ValueEnum};
 use co_command::ghapp::AppConfig;
 use co_core::daemon::{Daemon, Unanswered, ask};
-use co_core::{Build, PullRequestRef, Refusal};
-use co_messages::awaited::{Add, AddRoute, DoneRoute, Follow, FollowRoute, Followed, Item, Line, ListRoute, Recommend};
+use co_core::{Build, PullRequestRef, Refusal, Repo, RunRef};
+use co_messages::awaited::{
+    Add, AddRoute, DoneRoute, Follow, FollowRoute, Followed, Item, Line, Link, ListRoute, Recommend,
+};
 use co_messages::queue::QueueCheck;
 
 use super::msg::{ANSWER, ANSWER_MARGIN, Print as _, Wait};
@@ -42,6 +44,10 @@ pub struct WaitAdd {
     /// The pull request it is about: its merge, its close or the owner's approval takes the item off and tells you.
     #[arg(long)]
     pub pr: Option<PullRequestRef>,
+    /// The workflow run it is about: its approval, for one that waits for it, else its end takes the item off. After an
+    /// approval you hear of the run's end too.
+    #[arg(long, conflicts_with = "pr")]
+    pub run: Option<RunRef>,
 }
 
 /// `co wait done`.
@@ -129,22 +135,26 @@ impl WaitAdd {
         let add = Add {
             what: self.what,
             recommend: self.recommend.into(),
-            link: self.pr,
+            link: self.pr.map(Link::PullRequest).or(self.run.map(Link::Run)),
         };
         let item = ask::<AddRoute>(daemon, &add, ANSWER)?;
-        let heard = |pr: &PullRequestRef| {
+        let heard = |repo: &Repo| {
             let app = AppConfig::load(build).map_err(|e| {
                 tracing::warn!(error = %e, "co wait add: whether GitHub reports this repository was not read");
             });
-            let owner = pr.repo.as_str().split('/').next().unwrap_or_default().to_owned();
             app.is_ok_and(|app| {
                 app.installations
                     .keys()
-                    .any(|account| account.eq_ignore_ascii_case(&owner))
+                    .any(|account| account.eq_ignore_ascii_case(repo.owner()))
             })
         };
         let ends = match &item.link {
-            Some(pr) if heard(pr) => "it ends with the pull request's merge, close or approval by the owner",
+            Some(Link::PullRequest(pr)) if heard(&pr.repo) => {
+                "it ends with the pull request's merge, close or approval by the owner"
+            }
+            Some(Link::Run(run)) if heard(&run.repo) => {
+                "it ends once the run waits for no approval, or with the run when it waits for none now"
+            }
             _ => "nothing tells when it is done: take it off with `co wait done`",
         };
         Ok(format!("on the owner's list: {}\n{ends}\n", Shown(&item)))

@@ -8,7 +8,7 @@ use std::fmt;
 use std::ops::Not;
 use std::str::FromStr;
 
-use co_core::{At, PullRequestRef, StoreJson};
+use co_core::{At, PullRequestRef, RunRef, StoreJson};
 use serde::{Deserialize, Deserializer, Serialize};
 use thiserror::Error;
 
@@ -401,6 +401,104 @@ pub struct Awaited {
     /// The pull request that ends the item once it merges, closes or gets the owner's approval.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub link: Option<PullRequestRef>,
+    /// The workflow run that ends the item, for one of no pull request.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub run: Option<AwaitedRun>,
+}
+
+/// A workflow run an item waits on.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AwaitedRun {
+    /// The run.
+    pub link: RunRef,
+    /// Set when the run waited for a person's approval as the item was added: how often it was rejected before. The
+    /// item then ends once the run waits no more, and any other once the run ends.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rejected: Option<usize>,
+}
+
+/// How a workflow run stands: whether it waits for a person's approval, who approved and who rejected it, by their
+/// GitHub logins, and how it ended, once it did.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct RunNow {
+    /// Whether it waits for a person's approval.
+    pub waits: bool,
+    /// Who approved one of its jobs.
+    pub approved: Vec<String>,
+    /// Who rejected one.
+    pub rejected: Vec<String>,
+    /// How it ended, in GitHub's word; none while it goes on.
+    pub ended: Option<String>,
+}
+
+impl AwaitedRun {
+    /// `link` as an item added now waits on it, while it stands as `now`.
+    pub(crate) fn of(link: RunRef, now: &RunNow) -> AwaitedRun {
+        AwaitedRun {
+            link,
+            rejected: now.waits.then_some(now.rejected.len()),
+        }
+    }
+
+    /// What ends the item that waits on the run, which stands as `now`; none while it waits on.
+    pub(crate) fn ending(&self, now: &RunNow) -> Option<RunEnding> {
+        let ended = now.ended.clone().map(RunEnding::Ended);
+        let Some(before) = self.rejected else {
+            return ended;
+        };
+        if now.waits {
+            return None;
+        }
+        let last = |by: &[String]| by.last().cloned();
+        let rejected = now.rejected.get(before..).and_then(last).map(RunEnding::Rejected);
+        rejected
+            .or_else(|| last(&now.approved).map(RunEnding::Approved))
+            .or(ended)
+    }
+}
+
+/// What took an item that waits on a workflow run off the owner's list.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum RunEnding {
+    /// This GitHub login approved the run, and it waits for no other approval.
+    Approved(String),
+    /// This GitHub login rejected it.
+    Rejected(String),
+    /// It ended, so in GitHub's word.
+    Ended(String),
+}
+
+impl fmt::Display for RunEnding {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            RunEnding::Approved(by) => write!(f, "was approved by {by}"),
+            RunEnding::Rejected(by) => write!(f, "was rejected by {by}"),
+            RunEnding::Ended(how) => write!(f, "ended: {how}"),
+        }
+    }
+}
+
+/// An item taken off the owner's list by its workflow run.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AwaitedRunDone {
+    /// The item.
+    pub n: u32,
+    /// When the daemon saw what ended it; GitHub names no time of an approval.
+    pub at: At,
+    /// What ended it.
+    pub ending: RunEnding,
+}
+
+/// The end of a workflow run whose approval took an item off the owner's list.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RunEnded {
+    /// The run.
+    pub run: RunRef,
+    /// When the daemon saw it.
+    pub at: At,
+    /// How, in GitHub's word.
+    pub how: String,
 }
 
 /// What took an item off the owner's list.
@@ -470,6 +568,12 @@ pub enum Record {
     /// An item taken off it.
     #[serde(rename = "awaited_done")]
     AwaitedDone(AwaitedDone),
+    /// An item taken off it by its workflow run.
+    #[serde(rename = "awaited_run_done")]
+    AwaitedRunDone(AwaitedRunDone),
+    /// The end of an approved run.
+    #[serde(rename = "run_ended")]
+    RunEnded(RunEnded),
     /// Where the daemon's log starts.
     Genesis(Genesis),
     /// A line Python's co wrote to the store's log, in the daemon's own file.

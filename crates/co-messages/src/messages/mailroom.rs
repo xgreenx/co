@@ -12,7 +12,7 @@ use std::os::unix::fs::{DirBuilderExt, FileExt as _};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
-use co_core::{At, PullRequestRef, WATCHER};
+use co_core::{At, PullRequestRef, RunRef, WATCHER};
 use co_store::store::CURRENT;
 use sha2::{Digest, Sha256};
 use thiserror::Error;
@@ -20,8 +20,8 @@ use thiserror::Error;
 use super::inbox::Inbox;
 use super::recent::Recent;
 use super::record::{
-    Awaited, AwaitedDone, Ending, Genesis, Imported, KindOf, Merge, MergeLine, Merged, MessageId, Parked, Read, Record,
-    Sent, Settled, Switch, Until,
+    Awaited, AwaitedDone, AwaitedRunDone, Ending, Genesis, Imported, KindOf, Merge, MergeLine, Merged, MessageId,
+    Parked, Read, Record, RunEnded, RunEnding, RunNow, Sent, Settled, Switch, Until, Wake,
 };
 use super::traffic::Traffic;
 use crate::envelope::{Prompting, Seq};
@@ -557,6 +557,84 @@ impl Mailroom {
         self.index.merge_told.get(pr).into_iter().flatten().map(String::as_str)
     }
 
+    /// Each workflow run an item on the owner's list waits on, or whose end the managers it was approved for wait to
+    /// read.
+    pub fn runs(&self) -> BTreeSet<&RunRef> {
+        let listed = self.awaited_items().filter_map(|item| Some(&item.run.as_ref()?.link));
+        listed.chain(self.index.approved_runs.keys()).collect()
+    }
+
+    /// What `run`, which stands as `now` at `at`, appends: each item it ends taken off the owner's list, and one message
+    /// to each manager who added one; then, once the run ended, one to each manager an approval was told to. An
+    /// approval's message rides, since the run goes on by itself; its end, or a rejection, wakes.
+    pub(crate) fn run_moved(&self, run: &RunRef, now: &RunNow, at: At) -> Vec<Record> {
+        let mut records = Vec::new();
+        let mut told: BTreeMap<(&str, RunEnding), Vec<&Awaited>> = BTreeMap::new();
+        let mut approved: BTreeSet<&str> = self
+            .index
+            .approved_runs
+            .get(run)
+            .into_iter()
+            .flatten()
+            .map(String::as_str)
+            .collect();
+        for item in self.awaited_items() {
+            let Some(ending) = item
+                .run
+                .as_ref()
+                .filter(|on| on.link == *run)
+                .and_then(|on| on.ending(now))
+            else {
+                continue;
+            };
+            records.push(Record::AwaitedRunDone(AwaitedRunDone {
+                n: item.n,
+                at,
+                ending: ending.clone(),
+            }));
+            if matches!(ending, RunEnding::Approved(_)) {
+                approved.insert(&item.by);
+            }
+            told.entry((&item.by, ending)).or_default().push(item);
+        }
+        let mut notices: Vec<WatcherNotice> = told
+            .iter()
+            .map(|((by, ending), items)| {
+                let wake = match ending {
+                    RunEnding::Approved(_) => Wake::Ride,
+                    RunEnding::Rejected(_) | RunEnding::Ended(_) => Wake::Now,
+                };
+                Awaited::off(by, items, format!("{run} {ending}, seen at {at}"), at, wake)
+            })
+            .collect();
+        if let Some(how) = &now.ended
+            && !approved.is_empty()
+        {
+            records.push(Record::RunEnded(RunEnded {
+                run: run.clone(),
+                at,
+                how: how.clone(),
+            }));
+            let text = format!(
+                "{run} {}, seen at {at}. The owner had approved it.",
+                RunEnding::Ended(how.clone())
+            );
+            notices.extend(approved.iter().map(|by| WatcherNotice {
+                address: (*by).to_owned(),
+                to: vec![(*by).to_owned()],
+                text: text.clone(),
+                at,
+                wake: Wake::Now,
+            }));
+        }
+        let mut id = self.next_id();
+        for notice in notices {
+            records.push(Record::Sent(notice.sent(id)));
+            id = id.next();
+        }
+        records
+    }
+
     /// What an `ending` of `pr`, which came at `at`, appends: each item waiting on it taken off the owner's list, and
     /// one message to each manager who added one; those managers. An approval ends no item added after it.
     pub(crate) fn ending(&self, pr: &PullRequestRef, ending: &Ending, at: At) -> Vec<Record> {
@@ -886,6 +964,9 @@ struct Index {
     last_item: u32,
     /// How many records changed the owner's list.
     list_changes: u64,
+    /// The runs that took an item off the owner's list as they were approved and have not ended, each with the managers
+    /// to tell of its end.
+    approved_runs: BTreeMap<RunRef, BTreeSet<String>>,
     /// Who read that a pull request merged from the end of its item on the owner's list.
     merge_told: HashMap<PullRequestRef, BTreeSet<String>>,
     /// How many messages are folded: the place in the log of the last one.
@@ -992,6 +1073,17 @@ impl Index {
                 {
                     self.merge_told.entry(pr).or_default().insert(by);
                 }
+            }
+            Record::AwaitedRunDone(AwaitedRunDone { n, ending, .. }) => {
+                self.list_changes += 1;
+                if let Some(Awaited { by, run: Some(run), .. }) = self.items.remove(n)
+                    && matches!(ending, RunEnding::Approved(_))
+                {
+                    self.approved_runs.entry(run.link).or_default().insert(by);
+                }
+            }
+            Record::RunEnded(RunEnded { run, .. }) => {
+                self.approved_runs.remove(run);
             }
             Record::Genesis(_) => self.asking = true,
             // `open` folds the record an imported line keeps; a meeting reached its members as the messages about it.

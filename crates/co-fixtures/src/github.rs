@@ -8,7 +8,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Condvar, Mutex, PoisonError};
 use std::time::Duration;
 
-use co_core::{PrState, PullRequestRef, Repo as RepoName, Sha};
+use co_core::{PrState, PullRequestRef, Repo as RepoName, RunRef, Sha};
 use co_github::github::Result;
 use co_github::{
     ActionsRun, Activity, Annotation, ByPr, Ci, Compare, FileDiff, Gh, GitHub, GitHubError, GitHubReview, GitReads,
@@ -109,6 +109,8 @@ pub struct FakeGitHub {
     pub merge_state: BTreeMap<String, MergeState>,
     /// The workflow runs Actions lists at each repository and commit, newest first.
     pub head_runs_at: BTreeMap<(String, String), Vec<ActionsRun>>,
+    /// How each run stands, by its link; one not here is not found.
+    pub run_stands: BTreeMap<String, RunStand>,
     /// Every attempt at a run's jobs, by repository and run id.
     pub attempts: BTreeMap<(String, u64), Vec<JobAttempt>>,
     /// The ids of each run's jobs by repository and run id.
@@ -728,6 +730,13 @@ impl GitHub for FakeGitHub {
             .get(&(repo.to_string(), sha.to_string()))
             .cloned()
             .unwrap_or_default())
+    }
+
+    fn run_stand(&self, run: &RunRef) -> Result<RunStand> {
+        self.run_stands
+            .get(&run.to_string())
+            .cloned()
+            .ok_or_else(|| Self::none(format!("no {run}")))
     }
 
     fn run_jobs(&self, repo: &RepoName, run: u64) -> Result<Vec<u64>> {

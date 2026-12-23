@@ -25,7 +25,7 @@ fn item(n: u32, link: Option<&str>) -> Item {
         n,
         what: "Merge the menu.".to_owned(),
         recommend: Recommend::Yes,
-        link: link.map(|link| link.parse().expect("a PR")),
+        link: link.map(|link| Link::PullRequest(link.parse().expect("a PR"))),
         since: SINCE.parse().expect("a moment"),
     }
 }
@@ -61,11 +61,12 @@ fn an_added_item_is_printed_with_what_ends_it() {
             what: "Merge the menu.".to_owned(),
             recommend: RecommendArg::Yes,
             pr: link.map(|link| link.parse().expect("a PR")),
+            run: None,
         };
         let asked = Add {
             what: add.what.clone(),
             recommend: Recommend::Yes,
-            link: add.pr.clone(),
+            link: add.pr.clone().map(Link::PullRequest),
         };
         let shown = link.map(|link| format!(" {link}")).unwrap_or_default();
         let said = format!("on the owner's list: 4. Merge the menu. Recommended: yes.{shown} Since {SINCE}.\n{ends}\n");

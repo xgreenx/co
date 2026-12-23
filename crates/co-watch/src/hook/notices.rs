@@ -25,9 +25,10 @@ use crate::hook::requests::{Requests, Reviews};
 use co_core::company::OWNER_LOGIN;
 use co_core::daemon::Serves;
 use co_core::{
-    At, Clock, Home, MANAGER, MergeTable, MergedBy, PrState, PullRequestRef, Refusal, Repo, Sha, StaffLimits, TEAM_LEAD,
+    At, Clock, Home, MANAGER, MergeTable, MergedBy, PrState, PullRequestRef, Refusal, Repo, RunRef, Sha, StaffLimits,
+    TEAM_LEAD,
 };
-use co_github::{Activity, Carry, Ci, GitHub, GitHubError, Known, Login, Outcome, ReviewState, Settlement};
+use co_github::{Activity, Carry, Ci, GitHub, GitHubError, Known, Login, Outcome, ReviewState, RunStand, Settlement};
 use co_messages::members::KeptStaff;
 use co_messages::messages::mailroom::Mailroom;
 use co_messages::messages::record::{Awaited, Ending, Merge, Record, Wake};
@@ -88,6 +89,13 @@ pub trait Settles: Send + Sync {
     /// owner's list, each manager who added one told in the same write.
     fn unlisted(&self, pr: &PullRequestRef, ending: &Ending, at: Option<At>) -> Result<(), Refusal>;
 
+    /// Each workflow run whose approval or end somebody waits to read of.
+    fn runs(&self) -> BTreeSet<RunRef>;
+
+    /// Logs what `run`, which stands as `now`, changes: the items it ends off the owner's list, and its end after an
+    /// approval, each told in the same write.
+    fn run_moved(&self, run: &RunRef, now: &RunNow) -> Result<(), Refusal>;
+
     /// The members whose items' end told them that `pr` merged.
     fn merge_told(&self, pr: &PullRequestRef) -> Vec<String>;
 }
@@ -137,6 +145,27 @@ impl<G: GitHub + Send + Sync> Settlements for GitHubSettlements<G> {
             .map_err(|e| Refusal::new(e.to_string()))?;
         Ok(read.values().find_map(Merging::ending))
     }
+
+    fn run(&self, run: &RunRef) -> Result<RunNow, Refusal> {
+        let stand = self.0.run_stand(run).map_err(|e| Refusal::new(e.to_string()))?;
+        Ok(stand.now())
+    }
+}
+
+/// A run's stand on GitHub, as the mailroom takes it.
+trait Standing {
+    fn now(self) -> RunNow;
+}
+
+impl Standing for RunStand {
+    fn now(self) -> RunNow {
+        RunNow {
+            waits: self.waits,
+            approved: self.approved,
+            rejected: self.rejected,
+            ended: self.ended.map(|conclusion| conclusion.to_string()),
+        }
+    }
 }
 
 /// The daemon's mailroom: each notice goes into its log as a message the watcher sent.
@@ -174,6 +203,17 @@ impl Settles for RoomNotices {
     fn listed_since(&self, pr: &PullRequestRef) -> Option<At> {
         self.room
             .read(|mailroom| mailroom.items_on(pr).map(|item: &Awaited| item.at).min())
+    }
+
+    fn runs(&self) -> BTreeSet<RunRef> {
+        self.room
+            .read(|mailroom| mailroom.runs().into_iter().cloned().collect())
+    }
+
+    fn run_moved(&self, run: &RunRef, now: &RunNow) -> Result<(), Refusal> {
+        self.room
+            .run_moved(run, now, self.clock.now().into())
+            .map_err(|e| Refusal::new(format!("what the run changed did not log: {e}")))
     }
 
     fn merge_told(&self, pr: &PullRequestRef) -> Vec<String> {
@@ -309,9 +349,13 @@ impl Notices {
         Ok(Notices { waiting })
     }
 
-    /// Queues the news `event` may bring: of the PR it names, else, for a workflow's run alone, of its commit's runs.
-    /// One of a kind no notice follows brings none.
+    /// Queues the news `event` may bring: of the PR it names, else, for a workflow's run alone, of its commit's runs;
+    /// and for any workflow's run, of the runs of its repository somebody waits on. One of a kind no notice follows
+    /// brings none.
     fn take(&self, event: &GitHubEvent) -> Result<(), Full> {
+        if event.kind == Kind::WorkflowRun {
+            self.queue(event, Item::Awaited(event.repo.clone()))?;
+        }
         let repo = event.repo.clone();
         let news = match (News::of(event.kind), event.number, &event.head) {
             (Some(news), Some(number), _) => Item::Pr(PullRequestRef { repo, number }, news),
@@ -322,6 +366,11 @@ impl Notices {
                 return Ok(());
             }
         };
+        self.queue(event, news)
+    }
+
+    /// Queues `news`, which `event` brought.
+    fn queue(&self, event: &GitHubEvent, news: Item) -> Result<(), Full> {
         self.waiting.add(news).inspect_err(|full| {
             tracing::warn!(delivery = %event.delivery, error = %full, "co watch.github: refused");
         })
@@ -370,6 +419,8 @@ enum Item {
     Pr(PullRequestRef, News),
     /// The runs at a commit of a repository that no one PR's head is, for a release's.
     Runs(Repo, Sha),
+    /// The runs of a repository that an item on the owner's list waits on, or that he approved.
+    Awaited(Repo),
     /// The issues of a repository, for one somebody is to be told of.
     Issues(Repo),
 }
@@ -488,11 +539,26 @@ impl<G: GitHub> Teller<G> {
         match news {
             Item::Pr(pr, news) => self.tell(pr, *news),
             Item::Runs(repo, sha) => self.released(repo, sha),
+            Item::Awaited(repo) => self.awaited(repo),
             Item::Issues(repo) => match &mut self.reports {
                 Some(reports) => reports.moved(&mut self.log, repo),
                 None => Ok(()),
             },
         }
+    }
+
+    /// Reads each run of `repo` somebody waits on, and logs what it changes: no GitHub call when there is none. One that
+    /// does not read keeps no other from being read.
+    fn awaited(&self, repo: &Repo) -> Result<(), Untold> {
+        let mut untold = Ok(());
+        for run in self.settles.runs().iter().filter(|run| run.repo == *repo) {
+            let read = self.github.run_stand(run).map_err(|e| Refusal::new(e.to_string()));
+            if let Err(e) = read.and_then(|stand| self.settles.run_moved(run, &stand.now())) {
+                tracing::warn!(url = %run, error = %e, "co watch.github: a run somebody waits on was not followed");
+                untold = Err(Untold);
+            }
+        }
+        untold
     }
 
     /// Wakes the release operator who approved a release of `repo` at `sha` once every run its tag started ended,
@@ -587,10 +653,14 @@ impl<G: GitHub> Teller<G> {
         Ok(())
     }
 
-    /// Takes as moved each pull request that merged or closed while no webhook could say so, before this daemon
-    /// started, with an ask waiting on it or its open task holding it open: one read of GitHub for them all, none when
+    /// Reads each run somebody waits on, then takes as moved each pull request that merged or closed while no webhook
+    /// could say so, before this daemon started, with an ask waiting on it or its open task holding it open: one read of GitHub for them all, none when
     /// there is no such ask or task, and one more for each that did.
     fn catch_up(&mut self) {
+        let repos: BTreeSet<Repo> = self.settles.runs().into_iter().map(|run| run.repo).collect();
+        for repo in repos {
+            self.heard(Item::Awaited(repo));
+        }
         let open = self.staff.read(|index, _| {
             let unsettled = |task: &Task| -> Vec<PullRequestRef> {
                 let urls = task.prs.keys().filter(|url| !task.settled.contains_key(*url));
@@ -612,11 +682,10 @@ impl<G: GitHub> Teller<G> {
             Ok(read) => read,
             Err(e) => {
                 tracing::warn!(prs = prs.len(), error = %e, "co watch.github: the PRs waited on or linked were not read");
-                // No event comes again for one that merged meanwhile, so each item's pull request is read at the next.
-                for pr in listed {
-                    self.kept.push_back(Item::Pr(pr.clone(), News::Moved));
-                    self.kept.push_back(Item::Pr(pr, News::Review));
-                }
+                // No event comes again for one that merged meanwhile, so each is read at the next.
+                let reviews = listed.into_iter().map(|pr| Item::Pr(pr, News::Review));
+                let moves = prs.into_iter().map(|pr| Item::Pr(pr, News::Moved));
+                self.kept.extend(moves.chain(reviews));
                 return;
             }
         };
