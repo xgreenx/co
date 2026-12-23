@@ -73,6 +73,8 @@ pub struct OpenTask {
     pub decisions: Vec<Decided>,
     /// Its open blockers, in the order raised.
     pub blockers: Vec<OpenBlocker>,
+    /// When its log last grew.
+    pub last: At,
 }
 
 /// An open row of a plan.
@@ -170,6 +172,7 @@ impl OpenTasks {
             decisions: reader.decided(&head.id, held, &head.repos),
             prs: head.prs,
             blockers: head.blockers,
+            last: head.last,
             id: head.id,
         };
         (task, whole)
@@ -187,6 +190,7 @@ struct Head {
     merges_without_owner: bool,
     prs: Vec<OpenPr>,
     blockers: Vec<OpenBlocker>,
+    last: At,
 }
 
 impl Head {
@@ -201,6 +205,7 @@ impl Head {
             merges_without_owner: task.merges_without_owner(),
             prs: reader.prs(task, &repos),
             blockers: reader.blockers(task, &repos),
+            last: task.events.last()?.at,
             repos,
         })
     }
