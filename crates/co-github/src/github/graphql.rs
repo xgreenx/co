@@ -11,7 +11,7 @@ use serde::de::DeserializeOwned;
 use crate::github::actions::{Annotation, Conclusion};
 use crate::github::login::{FirstLine, Login};
 use crate::github::pull_request::{
-    Activity, Asked, Association, Base, Ci, Head, LinkState, MergeMethods, Note, Settlement,
+    Activity, Asked, Association, Base, Ci, Head, LinkState, MergeMethods, Note, Settlement, Title,
 };
 use crate::github::stamp::Stamp;
 use crate::github::state::{MergeStatus, ReviewDecision, RollupState};
@@ -698,6 +698,9 @@ impl From<StateRaw> for LinkState {
 #[serde(rename_all = "camelCase")]
 pub(crate) struct SettledRaw {
     state: PrState,
+    title: String,
+    author: Option<Author>,
+    author_association: Association,
     merged_at: Option<Stamp>,
     merged_by: Option<Named>,
     closed_at: Option<Stamp>,
@@ -716,8 +719,13 @@ impl Fragment for SettledRaw {
 impl From<SettledRaw> for Settlement {
     fn from(raw: SettledRaw) -> Self {
         let merged = raw.state == PrState::Merged;
+        let opener = raw.author.unwrap_or_else(Author::ghost).login;
         Self {
             state: raw.state,
+            title: Title {
+                text: raw.title,
+                outside: !raw.author_association.inside() && !opener.opened_by_us(),
+            },
             at: if merged { raw.merged_at } else { raw.closed_at }.map(|s| s.0),
             by: raw
                 .merged_by

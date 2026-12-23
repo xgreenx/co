@@ -1,23 +1,30 @@
 //! `prs.read`: which PRs GitHub is asked about, in how many reads and when, and what is answered when it does not.
 
 use co_core::daemon::Serves as _;
-use co_core::{At, Clock, PrSettled, PrState, PullRequestRef};
-use co_fixtures::github::{Batch, FakeGitHub, ci_at};
+use co_core::{At, Clock, Line, PrSettled, PrState, PullRequestRef};
+use co_fixtures::github::{Answer, Batch, FakeGitHub, ScriptedGh, ci_at};
 use co_fixtures::tasks::{AT, REPO, TaskFolder, URL, session};
-use co_github::{Ci, RollupState, Settlement};
+use co_github::{Ci, RollupState, Settlement, Title};
 use co_messages::members::KeptStaff;
+use co_messages::messages::room::{Part, Room};
 use co_watch::event::GitHubEvent;
 use co_watch::hook::Kind;
-use co_watch::prs::{Ask, Checks, Document, Hears as _, PERIOD, Prs, Standing, VERSION};
+use co_watch::prs::{Ask, Checks, Document, Hears as _, PERIOD, Prs, Standing, TITLES, Titled, VERSION};
 use jiff::Timestamp;
 use std::collections::BTreeSet;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
+use tempfile::TempDir;
+
+use crate::judge::Judge;
+use crate::moves::room;
 
 /// An open PR beside [`URL`], and a merged and a closed one no task records.
 const OPEN: &str = "https://github.com/acme-labs/engine/pull/33";
 const MERGED: &str = "https://github.com/ada/company/pull/4";
 const CLOSED: &str = "https://github.com/ada/company/pull/53";
+/// The PR the sample's `page.toml` hides.
+const HIDDEN: &str = "https://github.com/acme/shop/pull/70";
 /// The head of [`URL`], and of every other PR.
 const HEAD: &str = "0123456789abcdef0123456789abcdef01234567";
 const OTHER: &str = "89abcdef0123456789abcdef0123456789abcdef";
@@ -38,13 +45,20 @@ impl Clock for Hands {
     }
 }
 
+/// The failed checks of [`URL`]: one names a listed task, one holds a mark that turns text.
+const RED: [&str; 3] = ["Tests", "Follow T-0008", "Lint\u{202e}s"];
+
 /// The route over a task whose developer linked [`URL`], with the GitHub it reads and its clock.
 struct Board {
     folder: TaskFolder,
     task: String,
     github: Arc<FakeGitHub>,
+    judge: Arc<Judge>,
     clock: Arc<Hands>,
     prs: Prs<FakeGitHub>,
+    room: Arc<Room>,
+    /// Where the room's messages lie.
+    _messages: TempDir,
 }
 
 impl Board {
@@ -57,9 +71,14 @@ impl Board {
             (OPEN, PrState::Open, OTHER),
             (MERGED, PrState::Merged, OTHER),
             (CLOSED, PrState::Closed, OTHER),
+            (HIDDEN, PrState::Merged, OTHER),
         ] {
             let settlement = Settlement {
                 state,
+                title: Title {
+                    text: words(url),
+                    outside: url == CLOSED,
+                },
                 at: None,
                 by: String::new(),
                 branch: "t010-board-prs".into(),
@@ -70,7 +89,7 @@ impl Board {
             github.settled.insert(url.to_owned(), settlement);
         }
         let red = Ci {
-            failing: vec!["Tests".into()],
+            failing: RED.map(String::from).into(),
             ..checks(HEAD, Some(RollupState::Failure))
         };
         github.ci = [
@@ -81,19 +100,48 @@ impl Board {
         let github = Arc::new(github);
         let clock = Arc::new(Hands(Mutex::new(AT.parse().expect("a moment"))));
         let staff = Arc::new(KeptStaff::of(Arc::clone(folder.shared())));
+        let judge = Arc::new(Judge::sample());
+        let messages = tempfile::tempdir().expect("a folder");
+        let room = room(messages.path());
         Board {
-            prs: Prs::of(staff, Arc::clone(&github), clock.clone()),
+            prs: Prs::of(
+                staff,
+                Arc::clone(&github),
+                judge.clone(),
+                clock.clone(),
+                Arc::clone(&room),
+            ),
+            room,
+            _messages: messages,
             folder,
             task,
             github,
+            judge,
             clock,
         }
     }
 
-    /// The answer to a board that draws `urls`.
+    /// The answer to a board that draws `urls` with their titles.
     fn draw(&self, urls: &[&str]) -> Document {
+        self.ask(urls, true)
+    }
+
+    /// The answer to a board that draws `urls`, with their `titles` or without.
+    fn ask(&self, urls: &[&str], titles: bool) -> Document {
         let prs = urls.iter().map(|url| pr(url)).collect();
-        self.prs.serve(Ask { prs }).expect("the store reads")
+        self.prs.serve(Ask { prs, titles }).expect("the store reads")
+    }
+
+    /// [`URL`]'s task records it as merged, which GitHub still calls open.
+    fn records_the_merge(&self) {
+        let merged = PrSettled {
+            url: URL.to_owned(),
+            state: PrState::Merged,
+        };
+        let settled = self
+            .folder
+            .append(&self.task, &session("co-watch"), merged.into(), None);
+        settled.expect("a settle");
     }
 
     /// The PRs GitHub's `batch` read last asked about since the last look; none when it was not read.
@@ -134,9 +182,37 @@ fn checks(head: &str, state: Option<RollupState>) -> Ci {
     ci_at(head, state, "t010-board-prs", "main")
 }
 
-fn standing(state: PrState, ci: Checks, failing: &[&str]) -> Standing {
+/// GitHub's title of the PR at `url`: a listed task's id stands in [`OPEN`]'s, and marks a reader takes for the page's
+/// own in [`CLOSED`]'s, which a stranger opened.
+fn words(url: &str) -> String {
+    match url {
+        OPEN => "Follow T-0008".into(),
+        CLOSED => "<b>Pay\u{202e}</b>\nnow".into(),
+        _ => format!("The change of {url}"),
+    }
+}
+
+/// [`words`] of the PR at `url` as the page may show them.
+fn title(url: &str) -> Titled {
+    let text = match url {
+        OPEN => None,
+        CLOSED => Some("<b>Pay</b> now".into()),
+        _ => Some(words(url)),
+    };
+    let line = |text: String| -> Line {
+        let sent = serde_json::to_string(&text).expect("a text prints");
+        serde_json::from_str(&sent).expect("a line")
+    };
+    Titled {
+        text: text.map(line),
+        outside: url == CLOSED,
+    }
+}
+
+fn standing(state: PrState, title: Option<Titled>, ci: Checks, failing: &[&str]) -> Standing {
     Standing {
         state,
+        title,
         ci,
         failing: failing.iter().map(|&name| name.to_owned()).collect(),
         since: None,
@@ -148,7 +224,7 @@ fn set(urls: &[&str]) -> Option<BTreeSet<String>> {
 }
 
 /// Every PR of a board is in one read of GitHub, the checks in a second for the open ones alone. Break: read each PR
-/// by itself, or read a merged PR's checks.
+/// by itself, read a merged PR's checks, or drop who wrote a title.
 #[test]
 fn a_board_s_prs_are_read_together() {
     let board = Board::open();
@@ -156,10 +232,22 @@ fn a_board_s_prs_are_read_together() {
     assert_eq!(board.asked(Batch::Settlements), set(&[URL, OPEN, MERGED, CLOSED]));
     assert_eq!(board.asked(Batch::Checks), set(&[URL, OPEN]));
     let prs = [
-        (pr(URL), standing(PrState::Open, Checks::Failing, &["Tests"])),
-        (pr(OPEN), standing(PrState::Open, Checks::Pending, &[])),
-        (pr(MERGED), standing(PrState::Merged, Checks::None, &[])),
-        (pr(CLOSED), standing(PrState::Closed, Checks::None, &[])),
+        (
+            pr(URL),
+            standing(PrState::Open, Some(title(URL)), Checks::Failing, &["Tests", "Lints"]),
+        ),
+        (
+            pr(OPEN),
+            standing(PrState::Open, Some(title(OPEN)), Checks::Pending, &[]),
+        ),
+        (
+            pr(MERGED),
+            standing(PrState::Merged, Some(title(MERGED)), Checks::None, &[]),
+        ),
+        (
+            pr(CLOSED),
+            standing(PrState::Closed, Some(title(CLOSED)), Checks::None, &[]),
+        ),
     ];
     let expected = Document {
         v: VERSION,
@@ -177,11 +265,11 @@ fn the_document_prints_a_state_in_capitals() {
         (PrState::Merged, "MERGED"),
         (PrState::Closed, "CLOSED"),
     ] {
-        let stands = standing(state, Checks::None, &[]);
+        let stands = standing(state, None, Checks::None, &[]);
         let printed = serde_json::to_string(&stands).expect("a standing prints");
         assert_eq!(
             printed,
-            format!(r#"{{"state":"{word}","ci":"none","failing":[],"since":null}}"#)
+            format!(r#"{{"state":"{word}","title":null,"ci":"none","failing":[],"since":null}}"#)
         );
         assert_eq!(
             serde_json::from_str::<Standing>(&printed).expect("a standing reads"),
@@ -194,17 +282,89 @@ fn the_document_prints_a_state_in_capitals() {
 #[test]
 fn a_pr_its_task_records_as_merged_is_not_read() {
     let board = Board::open();
-    let merged = PrSettled {
-        url: URL.to_owned(),
-        state: PrState::Merged,
-    };
-    let settled = board
-        .folder
-        .append(&board.task, &session("co-watch"), merged.into(), None);
-    settled.expect("a settle");
-    let document = board.draw(&[URL]);
-    assert_eq!(document.prs[&pr(URL)], standing(PrState::Merged, Checks::None, &[]));
+    board.records_the_merge();
+    let document = board.ask(&[URL], false);
+    assert_eq!(
+        document.prs[&pr(URL)],
+        standing(PrState::Merged, None, Checks::None, &[])
+    );
     assert_eq!(board.asked(Batch::Settlements), None);
+}
+
+/// The title of a PR its task records as merged is read once, and its state stays the store's. Break: answer GitHub's
+/// state, or leave the settled out of the read.
+#[test]
+fn a_settled_pr_s_title_is_read_once() {
+    let board = Board::open();
+    board.records_the_merge();
+    let titled = standing(PrState::Merged, Some(title(URL)), Checks::None, &[]);
+    assert_eq!(board.draw(&[URL]).prs[&pr(URL)], titled);
+    assert_eq!(board.asked(Batch::Settlements), set(&[URL]));
+    assert_eq!(board.draw(&[URL]).prs[&pr(URL)], titled);
+    assert_eq!(board.asked(Batch::Settlements), None);
+}
+
+/// A settled PR whose title GitHub did not tell keeps its state, and the answer says why. Break: leave it out.
+#[test]
+fn a_settled_pr_stands_without_the_title_github_did_not_tell() {
+    let board = Board::open();
+    board.records_the_merge();
+    board.fails(Batch::Settlements);
+    let document = board.draw(&[URL]);
+    let untitled = standing(PrState::Merged, None, Checks::None, &[]);
+    assert_eq!(document.prs[&pr(URL)], untitled);
+    assert!(document.failed.is_some());
+}
+
+/// A PR the page never shows is left out of an ask with titles and not read. Break: judge the title alone.
+#[test]
+fn a_pr_the_page_hides_is_left_out_with_its_title() {
+    let board = Board::open();
+    let drawn = board.draw(&[URL, HIDDEN]).prs;
+    assert_eq!(drawn.keys().cloned().collect::<Vec<_>>(), [pr(URL)]);
+    assert_eq!(board.asked(Batch::Settlements), set(&[URL]));
+}
+
+/// Where the page's list does not read, an ask with titles is answered as one without. Break: refuse the ask, or give
+/// the titles unjudged.
+#[test]
+fn no_title_comes_without_the_page_s_list() {
+    let board = Board::open();
+    board.records_the_merge();
+    board.judge.loses_the_list();
+    let document = board.draw(&[URL, MERGED]);
+    let untitled = standing(PrState::Merged, None, Checks::None, &[]);
+    assert_eq!(
+        document.prs,
+        [(pr(URL), untitled.clone()), (pr(MERGED), untitled)].into()
+    );
+    assert_eq!(board.asked(Batch::Settlements), set(&[MERGED]));
+}
+
+/// An ask that wants no titles gets none, of any number of PRs; one that wants them of more than [`TITLES`] is
+/// refused before GitHub is asked. Break: drop `titles` from the ask, or its limit.
+#[test]
+fn titles_come_only_when_asked_for_and_to_so_many_prs() {
+    let board = Board::open();
+    let untitled = standing(PrState::Open, None, Checks::Pending, &[]);
+    assert_eq!(board.ask(&[OPEN], false).prs[&pr(OPEN)], untitled);
+    board.asked(Batch::Settlements);
+    let prs: Vec<PullRequestRef> = (1..=TITLES + 1)
+        .map(|number| pr(&format!("https://github.com/ada/company/pull/{number}")))
+        .collect();
+    let many = Ask {
+        prs: prs.clone(),
+        titles: true,
+    };
+    let refused = board.prs.serve(many).expect_err("a refusal");
+    assert!(refused.to_string().contains("at most 200"), "{refused}");
+    assert_eq!(board.asked(Batch::Settlements), None);
+    let untitled = Ask { prs, titles: false };
+    board.prs.serve(untitled).expect("the store reads");
+    assert_eq!(
+        board.asked(Batch::Settlements).map(|asked| asked.len()),
+        Some(TITLES + 1)
+    );
 }
 
 /// An open PR is read again [`PERIOD`] after its last read, a merged one never. Break: read at every ask, or read a
@@ -223,7 +383,7 @@ fn an_open_pr_is_read_again_after_the_period() {
 }
 
 /// An event on a PR has the next ask read that PR alone, by its number or, for a run no PR is named of, by its head.
-/// Break: drop either from `Prs::hear`.
+/// Each such event moves the room's mark of the PRs once. Break: drop either from `Prs::hear`.
 #[test]
 fn an_event_has_the_next_ask_read_the_pr_it_names() {
     let board = Board::open();
@@ -236,7 +396,9 @@ fn an_event_has_the_next_ask_read_the_pr_it_names() {
         (Kind::CheckRun, None, Some(HEAD)),
     ] {
         board.asked(Batch::Settlements);
+        let moves = board.room.moves(Part::Prs);
         board.hears(kind, number, head);
+        assert_eq!(board.room.moves(Part::Prs), moves + 1, "{kind}");
         board.draw(&[URL, OPEN, MERGED]);
         assert_eq!(board.asked(Batch::Settlements), set(&[URL]), "{kind}");
         board.draw(&[URL, OPEN, MERGED]);
@@ -256,6 +418,7 @@ fn an_event_that_moves_no_pr_of_the_board_reads_nothing() {
     board.hears(Kind::PullRequest, Some(pr(OPEN).number), None);
     board.hears(Kind::WorkflowRun, None, Some(OTHER));
     board.hears(Kind::WorkflowRun, None, None);
+    assert_eq!(board.room.moves(Part::Prs), 0);
     board.draw(&[URL, OPEN]);
     assert_eq!(board.asked(Batch::Settlements), None);
 }
@@ -278,7 +441,11 @@ fn a_failed_read_keeps_the_last_answer_with_its_time() {
             };
             assert_eq!(kept.prs[&pr(url)], expected, "{batch:?}");
         }
-        let failed = kept.failed.expect("why GitHub did not answer");
+        assert!(kept.failed.is_some());
+        let failed = board
+            .ask(&[URL, OPEN], false)
+            .failed
+            .expect("why GitHub did not answer");
         assert!(failed.contains("HTTP 502"), "{failed}");
 
         board.asked(Batch::Settlements);
@@ -287,6 +454,42 @@ fn a_failed_read_keeps_the_last_answer_with_its_time() {
         board.clock.pass(PERIOD);
         assert_eq!(board.draw(&[URL, OPEN]), told, "{batch:?}");
     }
+}
+
+/// A read that ran past its deadline over a hidden PR too is told to the page without that PR. Break: give the page
+/// GitHub's own words.
+#[test]
+fn a_failed_read_names_no_hidden_pr_to_the_page() {
+    let folder = TaskFolder::open();
+    let script = ScriptedGh::new(&[Answer::hung(30)]);
+    let github = Arc::new(script.gh().with_deadline(Duration::from_millis(300)));
+    let clock = Arc::new(Hands(Mutex::new(AT.parse().expect("a moment"))));
+    let staff = Arc::new(KeptStaff::of(Arc::clone(folder.shared())));
+    let messages = tempfile::tempdir().expect("a folder");
+    let prs = Prs::of(staff, github, Arc::new(Judge::sample()), clock, room(messages.path()));
+    let board = Ask {
+        prs: vec![pr(OPEN), pr(HIDDEN)],
+        titles: false,
+    };
+    prs.serve(board).expect("an answer");
+    let page = Ask {
+        prs: vec![pr(OPEN)],
+        titles: true,
+    };
+    let failed = prs.serve(page).expect("an answer").failed;
+    assert_eq!(failed.as_deref(), Some("GitHub did not answer"));
+}
+
+/// The page gets a failed check's name as it gets a title, and a board without titles as GitHub wrote it. Break: give
+/// the page the names unjudged, or without its list.
+#[test]
+fn the_page_gets_only_the_checks_names_it_may_show() {
+    let board = Board::open();
+    assert_eq!(board.draw(&[URL]).prs[&pr(URL)].failing, ["Tests", "Lints"]);
+    assert_eq!(board.ask(&[URL], false).prs[&pr(URL)].failing, RED);
+    board.judge.loses_the_list();
+    let unjudged = &board.draw(&[URL]).prs[&pr(URL)];
+    assert_eq!((unjudged.ci, unjudged.failing.len()), (Checks::Failing, 0));
 }
 
 /// A first read that fails names no PR and says why. Break: leave `failed` out for a PR never read.
