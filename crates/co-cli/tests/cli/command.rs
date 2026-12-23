@@ -113,7 +113,7 @@ impl Case {
             .tempdir_in("/tmp")
             .expect("a short home");
         let env = Env(BTreeMap::from([
-            (OsString::from("COMPANY_TASKS"), folder.root().as_os_str().to_owned()),
+            (OsString::from("CO_STORE"), folder.root().as_os_str().to_owned()),
             (OsString::from("HOME"), home.path().as_os_str().to_owned()),
             (OsString::from("CLAUDE_CODE_HOST_SESSION_ID"), OsString::from(session)),
         ]));
@@ -585,6 +585,7 @@ fn each_command_meets_the_queue_as_it_says() {
                 "msg wait",
                 "msg ring",
                 "next",
+                "webhook",
                 "hook-listen",
                 "hook stop",
                 "hook post",

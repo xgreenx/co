@@ -23,7 +23,7 @@ fn queue(folder: &TaskFolder, args: &[&str]) -> Ran {
         .args(args)
         .env_clear()
         .env("HOME", home.path())
-        .env("COMPANY_TASKS", folder.root())
+        .env("CO_STORE", folder.root())
         .output()
         .expect("co runs");
     Ran {

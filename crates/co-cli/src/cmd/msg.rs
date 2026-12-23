@@ -29,7 +29,7 @@ use std::path::PathBuf;
 use std::process::ExitCode;
 use std::time::Duration;
 
-use crate::{COMPANY_TASKS, Checked, Command, Context};
+use crate::{CO_STORE, COMPANY_TASKS, Checked, Command, Context};
 use filtered::Filtered as _;
 
 /// `msg`: the company's messages.
@@ -97,7 +97,7 @@ pub struct Desk {
 }
 
 impl Desk {
-    /// The desk `env` names. A plain folder `COMPANY_TASKS` names is the store, and the session is the one the
+    /// The desk `env` names. A plain folder `CO_STORE` names is the store, and the session is the one the
     /// environment names beside it. Else the store is the company's, in the main checkout of `build`, and the session
     /// is the Claude Code process above, which a command cannot pose as by setting its variables. The home is `HOME`,
     /// else the user database's.
@@ -125,7 +125,7 @@ impl Desk {
         })
     }
 
-    /// The store's folder: the plain one `COMPANY_TASKS` names, else the company's in the main checkout of `build`.
+    /// The store's folder: the plain one `CO_STORE` names, else the company's in the main checkout of `build`.
     pub fn tasks(env: &Env, build: &Build) -> Result<PathBuf, Refusal> {
         if let Some(copy) = Desk::copy(env) {
             return Ok(PathBuf::from(copy));
@@ -137,9 +137,10 @@ impl Desk {
         Ok(Store::company_folder(&main))
     }
 
-    /// The folder `COMPANY_TASKS` names; none where it is unset or empty.
-    fn copy(env: &Env) -> Option<&OsString> {
-        env.0.get(OsStr::new(COMPANY_TASKS)).filter(|value| !value.is_empty())
+    /// The folder `CO_STORE` names; none where it is unset or empty.
+    pub(crate) fn copy(env: &Env) -> Option<&OsString> {
+        let named = |key: &str| env.0.get(OsStr::new(key)).filter(|value| !value.is_empty());
+        named(CO_STORE).or_else(|| named(COMPANY_TASKS))
     }
 
     /// The store's daemon, at the socket [`Socket::of`] names for it.

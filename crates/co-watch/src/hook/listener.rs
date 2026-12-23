@@ -57,7 +57,7 @@ impl<D: Daemon + Sync> Listener<D> {
     pub fn listen(&self) -> io::Error {
         match TcpListener::bind((Ipv4Addr::LOCALHOST, PORT)) {
             Ok(listener) => {
-                tracing::info!(port = PORT, "co hook-listen: listening");
+                tracing::info!(port = PORT, "co webhook: listening");
                 self.serve(&listener)
             }
             Err(e) => e,
@@ -90,12 +90,12 @@ impl<D: Daemon + Sync> Listener<D> {
         let status = match self.take(&mut connection, accepted) {
             Ok(status) => status,
             Err(refused) => {
-                tracing::warn!(reason = %refused, "co hook-listen: refused a request");
+                tracing::warn!(reason = %refused, "co webhook: refused a request");
                 refused.status()
             }
         };
         if let Err(e) = connection.answer(status.answer()) {
-            tracing::warn!(error = %e, "co hook-listen: the answer was not written");
+            tracing::warn!(error = %e, "co webhook: the answer was not written");
         }
     }
 
@@ -123,24 +123,24 @@ impl<D: Daemon + Sync> Listener<D> {
             return Err(Refused::Forged);
         }
         let Ok(kind) = kind else {
-            tracing::info!("co hook-listen: a ping or an unwatched event, signed; nothing to hand on");
+            tracing::info!("co webhook: a ping or an unwatched event, signed; nothing to hand on");
             return Ok(Status::Accepted);
         };
         let delivery = delivery.and_then(Result::ok).ok_or(Refused::NoDelivery)?;
         let Some(claim) = self.handed.claim(&delivery) else {
-            tracing::info!(%delivery, "co hook-listen: a redelivery, handed on already");
+            tracing::info!(%delivery, "co webhook: a redelivery, handed on already");
             return Ok(Status::Accepted);
         };
         let event = serde_json::from_slice::<Payload>(&body)?.event(delivery, kind);
         drop(body);
         drop(reserved);
         let Some(event) = event else {
-            tracing::warn!(%kind, "co hook-listen: a signed delivery without what its kind names; nothing to hand on");
+            tracing::warn!(%kind, "co webhook: a signed delivery without what its kind names; nothing to hand on");
             drop(claim);
             return Ok(Status::Accepted);
         };
         ask::<GitHubRoute>(&self.daemon, &event, HAND_OFF).map_err(Refused::Unanswered)?;
-        tracing::info!(delivery = %event.delivery, %kind, "co hook-listen: handed a delivery to the daemon");
+        tracing::info!(delivery = %event.delivery, %kind, "co webhook: handed a delivery to the daemon");
         claim.keep();
         Ok(Status::Accepted)
     }

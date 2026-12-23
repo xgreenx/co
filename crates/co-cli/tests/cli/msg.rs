@@ -2,6 +2,7 @@
 //! prints from the answer; a wait, a whoami and an inbox across a daemon's restart, on a real socket; and the co binary's
 //! wait, refused as the build before the last `co update`, running the binary that update built.
 
+use co_cli::NO;
 use co_cli::cmd::msg::{BodyFile, Inbox, Mail, MarkRead, Msg, Opener, Prompt, Send, Show, Timeout, Unread, Wait};
 use co_core::company::OWNER;
 use co_core::daemon::{Daemon, Reply, Request, Route, Socket, Stamp, StoreId, Unanswered};
@@ -871,7 +872,7 @@ fn a_script_s_wait_past_its_timeout_exits_2() {
         }))
         .expect("the wait answers");
     assert_eq!(ran.out, "no message within 90 s; run co msg wait again\n");
-    assert_eq!(ran.code, ExitCode::from(2));
+    assert_eq!(ran.code, ExitCode::from(NO));
     assert_eq!(member.daemon.asked::<WaitRoute>(0).0.poll, WaitRoute::POLL);
     assert_eq!(member.daemon.asked::<WaitRoute>(1).0.poll, Duration::from_secs(30));
     assert_eq!(member.daemon.requests(), 2);
@@ -931,7 +932,7 @@ fn a_late_poll_counts_toward_the_timeout() {
         }))
         .expect("the wait answers");
     assert_eq!(ran.out, "no message within 90 s; run co msg wait again\n");
-    assert_eq!(ran.code, ExitCode::from(2));
+    assert_eq!(ran.code, ExitCode::from(NO));
     assert_eq!(member.daemon.asked::<WaitRoute>(1).0.poll, Duration::from_secs(30));
     assert_eq!(member.daemon.requests(), 2);
 }
@@ -1302,7 +1303,7 @@ impl Updated {
     fn wait(&self) -> Child {
         Command::new(self.bin.path().join("co-current"))
             .args(["msg", "wait"])
-            .env("COMPANY_TASKS", self.store.root())
+            .env("CO_STORE", self.store.root())
             .env("CLAUDE_CODE_HOST_SESSION_ID", "local_waiter")
             .env("HOME", self.home.path())
             .stdout(Stdio::piped())

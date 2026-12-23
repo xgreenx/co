@@ -56,6 +56,7 @@ use std::time::Duration;
 
 use clap::{Parser, Subcommand};
 use cmd::daemon::hearing::StoreHearing;
+use cmd::msg::Desk;
 use cmd::{
     agent::AgentArgs, check::CheckArgs, company::CompanyArgs, daemon::DaemonArgs, fidelity::FidelityArgs,
     hook::HookArgs, knowledge::KnowledgeArgs, ledger::LedgerArgs, limits::LimitsArgs, live::LiveArgs,
@@ -76,10 +77,16 @@ use landing::Landing;
 use std::io::{self, Write};
 use std::process::ExitCode;
 
+/// The exit code of a command whose answer is no, or that nothing came to. 0 is yes or done, 1 says `co` refused or
+/// failed, and 2 that the call was wrong.
+pub const NO: u8 = 3;
+
 /// The variable naming a plain folder of tasks to run against, for tests and dry runs.
+const CO_STORE: &str = "CO_STORE";
+/// The name it had before, read where `CO_STORE` is unset.
 const COMPANY_TASKS: &str = "COMPANY_TASKS";
 
-/// The copy of the store `COMPANY_TASKS` names, and the company's own store beside it, which the copy's writes keep
+/// The copy of the store `CO_STORE` names, and the company's own store beside it, which the copy's writes keep
 /// out of; none where the build is in no checkout.
 struct Copied<'a> {
     folder: &'a Path,
@@ -270,7 +277,7 @@ mod gate {
             Ok(self.stores.writer.get_or_init(|| store))
         }
 
-        /// The plain folder `COMPANY_TASKS` names, else the company's store in the main checkout, its events stamped
+        /// The plain folder `CO_STORE` names, else the company's store in the main checkout, its events stamped
         /// by the company's clock.
         fn open(&self) -> Result<Store, Refusal> {
             let store = match self.copy()? {
@@ -402,7 +409,7 @@ impl<'a> Company<'a> {
     pub fn serves_one() -> Result<(), Refusal> {
         match SAMPLE {
             true => Err(Refusal::new(
-                "this co is built with the sample's settings and opens no company's store: name a copy in COMPANY_TASKS, \
+                "this co is built with the sample's settings and opens no company's store: name a copy in CO_STORE, \
                  or run the co that `co update` installed",
             )),
             false => Ok(()),
@@ -425,7 +432,7 @@ impl<'a> Company<'a> {
         Some(Spawn::new(program, home.state_dir(&id).join(LOG)))
     }
 
-    /// The session running the command: the one the environment names beside a `COMPANY_TASKS` folder, else the
+    /// The session running the command: the one the environment names beside a `CO_STORE` folder, else the
     /// Claude Code process above, which a command cannot pose as by setting its variables. Its record is read under
     /// the home the user database names, never `HOME`: a headless claude is named by its record, so a home the
     /// command chose would name any session.
@@ -443,7 +450,7 @@ impl<'a> Company<'a> {
         Ok(self.session.get_or_init(|| session))
     }
 
-    /// The Claude conversation the command runs in: the one the environment names beside a `COMPANY_TASKS` folder, else
+    /// The Claude conversation the command runs in: the one the environment names beside a `CO_STORE` folder, else
     /// the one the Claude Code process above runs, started or resumed; none outside one.
     pub fn conversation(&self) -> Result<Option<String>, Refusal> {
         if self.copy()?.is_some() {
@@ -464,7 +471,7 @@ impl<'a> Company<'a> {
     }
 
     /// The home of the store's daemon, whose Claude Code records and transcripts tell each member's conversation:
-    /// `HOME`'s beside a `COMPANY_TASKS` folder, else the user database's, which a command cannot redirect by setting
+    /// `HOME`'s beside a `CO_STORE` folder, else the user database's, which a command cannot redirect by setting
     /// `HOME`.
     pub fn records_home(&self) -> Result<Home, Refusal> {
         match self.copy()? {
@@ -489,18 +496,23 @@ impl<'a> Company<'a> {
         ))
     }
 
-    /// The copy of the store `COMPANY_TASKS` names, on which the environment names the session; none without it.
+    /// The folder `CO_STORE` names; none where it is unset or empty.
+    pub(crate) fn copy_folder(&self) -> Option<&OsString> {
+        Desk::copy(self.env)
+    }
+
+    /// The copy of the store `CO_STORE` names, on which the environment names the session; none without it.
     /// Refused when it is the company's own store, the main checkout's `.tasks`, or a folder inside it, whose writes
     /// the store's next commit could take ([`LiveStore::holds`]), or when it climbs by `..`. The copy keeps its own
     /// writes out of the company's store too, through a link inside it ([`Store::beside`]). A build in no checkout
     /// has no company store, which a command without the variable refuses.
     fn copy(&self) -> Result<Option<Copied<'_>>, Refusal> {
-        let Some(folder) = self.var(COMPANY_TASKS).map(Path::new) else {
+        let Some(folder) = self.copy_folder().map(Path::new) else {
             return Ok(None);
         };
         if folder.components().any(|part| part == Component::ParentDir) {
             return Err(Refusal::new(format!(
-                "COMPANY_TASKS {}: name the folder without `..`",
+                "CO_STORE {}: name the folder without `..`",
                 folder.display()
             )));
         }
@@ -511,7 +523,7 @@ impl<'a> Company<'a> {
         let live = LiveStore::at(&store);
         match live.is_some_and(|live| live.holds(folder)) {
             true => Err(Refusal::new(format!(
-                "COMPANY_TASKS names the company's store, {}, or a folder in it: it takes a copy",
+                "CO_STORE names the company's store, {}, or a folder in it: it takes a copy",
                 store.display()
             ))),
             false => Ok(Some(Copied { folder, live })),
@@ -532,7 +544,7 @@ impl<'a> Company<'a> {
         Ok(self.socket()?)
     }
 
-    /// The socket of the daemon serving the store, where [`Socket::of`] names it: a `COMPANY_TASKS` copy's under the
+    /// The socket of the daemon serving the store, where [`Socket::of`] names it: a `CO_STORE` copy's under the
     /// home `HOME` names, the company's under the user database's.
     pub fn socket(&self) -> Result<&Socket, Refusal> {
         if let Some(socket) = self.daemon.get() {
@@ -576,7 +588,7 @@ pub struct Cli {
 }
 
 impl Cli {
-    /// Runs the command: the exit code it ended with (`co msg wait` exits 2 on a timeout), or 1 with `co: <why>` on
+    /// Runs the command: the exit code it ended with ([`NO`] where the answer is no), or 1 with `co: <why>` on
     /// standard error when co refused it.
     pub fn run(self) -> ExitCode {
         let env = Env::current();
@@ -620,7 +632,7 @@ pub enum Area {
     /// `msg`: the company's messages.
     #[command(flatten)]
     Msg(MsgArgs),
-    /// `next` and `hook-listen`: what waits on the caller, and GitHub's webhook deliveries.
+    /// `next` and `webhook`: what waits on the caller, and GitHub's webhook deliveries.
     #[command(flatten)]
     Watch(WatchArgs),
     /// `assign`, `take`, `unassign`, `handover`, `plan`, `route`, `step`, `pr`,

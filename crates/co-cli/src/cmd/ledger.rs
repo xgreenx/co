@@ -190,11 +190,7 @@ impl Command for LedgerArgs {
                     .and_then(|live| live.map(|intake| intake.decision(&recorded.decision)).transpose());
                 Intake::said("decision add", sent);
                 let mut printed = recorded.to_string();
-                for member in recorded
-                    .heard
-                    .iter()
-                    .filter(|_| company.var(crate::COMPANY_TASKS).is_none())
-                {
+                for member in recorded.heard.iter().filter(|_| company.copy_folder().is_none()) {
                     printed.push_str(&match recorded.tell(member, company) {
                         Ok(sent) => format!("told {sent}\n"),
                         Err(error) => format!("not told: {member}: {error}\n"),

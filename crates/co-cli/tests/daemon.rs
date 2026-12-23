@@ -155,7 +155,7 @@ fn a_copy_s_daemon_binds_where_its_commands_with_the_same_home_ask() {
     let daemon =
         Daemon::at(&Build::compiled(), Home::at(home), Some(store.root().to_owned())).unwrap_or_else(|e| panic!("{e}"));
     let env = Env([
-        ("COMPANY_TASKS", store.root().as_os_str()),
+        ("CO_STORE", store.root().as_os_str()),
         ("HOME", home.as_os_str()),
         ("CLAUDE_CODE_HOST_SESSION_ID", OsStr::new("local_dev")),
     ]
@@ -520,7 +520,7 @@ impl Asker {
         let mut child = Command::new(env!("CARGO_BIN_EXE_co"))
             .args(&args)
             .env("HOME", home)
-            .env("COMPANY_TASKS", tasks)
+            .env("CO_STORE", tasks)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())

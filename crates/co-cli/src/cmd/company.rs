@@ -762,9 +762,9 @@ impl Command for PrArgs {
 
     fn run(self, ctx: &mut Context<'_>, checked: Checked<Self>) -> Result<ExitCode, Refusal> {
         let place = &ctx.company;
-        if matches!(self, PrArgs::Merge { .. }) && place.var(crate::COMPANY_TASKS).is_some() {
+        if matches!(self, PrArgs::Merge { .. }) && place.copy_folder().is_some() {
             return Err(Refusal::new(
-                "a merge reads the company's own store, never a COMPANY_TASKS folder.",
+                "a merge reads the company's own store, never a CO_STORE folder.",
             ));
         }
         let github = place.github()?;
@@ -955,18 +955,18 @@ impl crate::Company<'_> {
         Ok(real.which_real(name, &main).unwrap_or_else(|| PathBuf::from(name)))
     }
 
-    /// The GitHub a read of PR states asks: none on a `COMPANY_TASKS` folder, whose PRs GitHub does not hold.
+    /// The GitHub a read of PR states asks: none on a `CO_STORE` folder, whose PRs GitHub does not hold.
     pub(crate) fn pr_states(&self) -> Result<Option<Gh>, Refusal> {
-        match self.var(crate::COMPANY_TASKS) {
+        match self.copy_folder() {
             Some(_) => Ok(None),
             None => self.github().map(Some),
         }
     }
 
     /// Which earlier verdicts count at a PR's commit for the turns and notices: those a merge of its base
-    /// carried, as `github` tells them and the gate counts them; none on a `COMPANY_TASKS` folder.
+    /// carried, as `github` tells them and the gate counts them; none on a `CO_STORE` folder.
     pub(crate) fn carry<'g>(&self, github: &'g impl GitHub) -> Result<Option<Carry<'g>>, Refusal> {
-        Ok(match self.var(crate::COMPANY_TASKS) {
+        Ok(match self.copy_folder() {
             Some(_) => None,
             None => Some(Carry::new(github, Known::home(self.home()?), Carry::monotonic())),
         })

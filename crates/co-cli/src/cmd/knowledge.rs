@@ -13,7 +13,7 @@ use co_roles::knowledge::{
     Check, Checkout, Checkouts, Finding, Gate, Knowledge, Named, Outside, Playbooks, PrVerdicts, State, Verdict,
 };
 
-use crate::{Checked, Command, Company, Context};
+use crate::{Checked, Command, Company, Context, NO};
 
 /// `knowledge`: cited decision records and each product repository's playbook.
 #[derive(Debug, Subcommand)]
@@ -35,7 +35,7 @@ pub struct KnowledgeCommand {
 /// What `knowledge` does.
 #[derive(Debug, Subcommand)]
 enum Action {
-    /// Verify every record and playbook; exits 1 on an error.
+    /// Verify every record and playbook; exits 3 on an error.
     Check {
         /// A product checkout to verify citations against.
         #[arg(long = "repo", value_name = "OWNER/REPO=PATH[@REF]")]
@@ -127,15 +127,10 @@ impl Action {
             }
             Action::Pairs { base } => {
                 let knowledge = Knowledge::load(root)?;
-                let new = match base.map(|base| knowledge.added(&base)).transpose() {
-                    Ok(new) => new,
-                    Err(why) => {
-                        return Ok(Answer::err(
-                            format!("co knowledge pairs: error: {why}\n"),
-                            ExitCode::from(2),
-                        ));
-                    }
-                };
+                let new = base
+                    .map(|base| knowledge.added(&base))
+                    .transpose()
+                    .map_err(|why| Refusal::new(format!("co knowledge pairs: {why}")))?;
                 let pairs = knowledge.candidates(new.as_ref());
                 let listed = pairs.iter().map(|pair| {
                     let (first, second) = (pair.first, pair.second);
@@ -213,7 +208,7 @@ impl Action {
                     ),
                     err: String::new(),
                     code: if errors > 0 {
-                        ExitCode::FAILURE
+                        ExitCode::from(NO)
                     } else {
                         ExitCode::SUCCESS
                     },
