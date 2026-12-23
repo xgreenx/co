@@ -42,12 +42,13 @@ export function waits(view, acts, above) {
       const all = waiting(parts.waits)
       const first = drawn.size === 0
       const hidden = parts.waits?.hidden ?? 0
+      const unread = parts.waits?.unread ?? 0
+      const missing = [
+        ...(hidden ? [`${hidden} more ${hidden === 1 ? 'waits' : 'wait'} whose words are not shown here.`] : []),
+        ...(unread ? [`${unread} ${unread === 1 ? 'task' : 'tasks'} can’t be read, so more may wait.`] : []),
+      ]
       note.textContent = parts.waits
-        ? hidden
-          ? `${hidden} more ${hidden === 1 ? 'waits' : 'wait'} whose words are not shown here.`
-          : all.length
-            ? ''
-            : 'Nothing waits on you.'
+        ? missing.join(' ') || (all.length ? '' : 'Nothing waits on you.')
         : parts.waits === null
           ? 'What waits on you has no answer now.'
           : 'Reading what waits on you\u2026'

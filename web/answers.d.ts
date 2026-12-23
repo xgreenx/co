@@ -92,11 +92,15 @@ export interface Waits {
   lists?: PressedList[]
   /** How many more wait whose words stay out. */
   hidden: number
+  /** How many tasks have a log that can't be read: what they ask of the owner is in none of these. */
+  unread: number
 }
 
 /** An item of the owner's list. */
 export interface Item {
   n: number
+  /** Who asks. */
+  by: string | null
   what: string
   recommend: string
   since: string
@@ -175,8 +179,11 @@ export interface Press {
 /** An open blocker to the owner. */
 export interface OwnersBlocker {
   blocker: { task: string; id: string }
+  /** Who asks. */
+  by: string | null
   what: string
-  recommend: string
+  /** The answer it advises, if any. */
+  recommend: string | null
   since: string
   details?: Details
 }
