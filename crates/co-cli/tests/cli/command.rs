@@ -621,7 +621,6 @@ fn each_command_meets_the_queue_as_it_says() {
                 "roles release --task T-0001",
                 "roles gen",
                 "roles check",
-                "roles outdated",
                 "roles show agents/developer.md",
                 "roles brief developer --task T-0001 --name dev --pin 0123456789abcdef0123456789abcdef01234567",
                 "roles review https://github.com/ada/company/pull/9 --name peer --pin 0123456789abcdef0123456789abcdef01234567",

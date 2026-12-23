@@ -184,18 +184,6 @@ impl Compose<'_> {
         Ok(head + &body)
     }
 
-    /// Personality files whose text the agent files carry.
-    pub fn loaded(&self) -> BTreeSet<String> {
-        let start = self.catalog.pin.start.iter().map(|s| s.file.clone());
-        self.catalog
-            .roles
-            .values()
-            .filter(|r| r.brief.is_empty() && r.text.is_empty())
-            .flat_map(|r| ["agents/CORE.md".to_owned(), format!("agents/{}.md", r.card)])
-            .chain(start)
-            .collect()
-    }
-
     /// Each role's agent file, by its path in the checkout.
     pub fn agents(&self, personality: &Personality) -> Result<IndexMap<String, String>, PersonalityError> {
         self.catalog
