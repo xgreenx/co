@@ -3,6 +3,7 @@
 use std::collections::BTreeMap;
 use std::ffi::{OsStr, OsString};
 use std::os::unix::ffi::OsStrExt;
+use std::path::Path;
 use std::process::Command as Spawn;
 use std::time::Duration;
 use std::{env, fs};
@@ -38,14 +39,39 @@ fn inherited_by_the_child() {
     assert_eq!(done.stdout, [VALUE, b"\n"].concat());
 }
 
+/// The PATH `path`, as co's own gh and git get it on a machine whose developer tools stand in `tools`.
+fn real(path: &str, tools: &Path) -> OsString {
+    let env = Env(BTreeMap::from([(OsString::from("PATH"), OsString::from(path))]));
+    env.real_with(tools).0.remove(OsStr::new("PATH")).expect("a PATH")
+}
+
 /// The PATH for co's own gh and git keeps an empty entry wherever it stands. Break: write a separator only after a non-empty kept entry, and `:/usr/bin` loses its
 /// leading one.
 #[test]
 fn an_empty_path_entry_survives_in_every_place() {
     for path in [":/usr/bin", "/usr/bin:", "/bin::/usr/bin"] {
-        let env = Env(BTreeMap::from([(OsString::from("PATH"), OsString::from(path))])).real();
-        assert_eq!(env.0.get(OsStr::new("PATH")), Some(&OsString::from(path)));
+        assert_eq!(real(path, Path::new("/no/tools")), path);
     }
+}
+
+/// The developer tools' git comes before the system's stub and after every folder the caller put ahead of it, once,
+/// for co's git starts co again as its credential helper. Breaks: the tools at PATH's front; the tools once more.
+#[test]
+fn the_developer_tools_git_stands_once_right_before_the_system_s() {
+    let tools = tempfile::tempdir().expect("a folder");
+    fs::File::create(tools.path().join("git")).expect("a git");
+    let with = format!("/opt/homebrew/bin:{}:/usr/bin:/bin", tools.path().display());
+    assert_eq!(real("/opt/homebrew/bin:/usr/bin:/bin", tools.path()), with.as_str());
+    assert_eq!(real(&with, tools.path()), with.as_str());
+}
+
+/// Breaks: tools without a git on PATH; tools on a PATH that leaves the system's programs out.
+#[test]
+fn a_path_stays_as_it_is_where_no_tools_git_or_no_system_folder_stands() {
+    let tools = tempfile::tempdir().expect("a folder");
+    assert_eq!(real("/usr/bin:/bin", tools.path()), "/usr/bin:/bin");
+    fs::File::create(tools.path().join("git")).expect("a git");
+    assert_eq!(real("/opt/homebrew/bin:/bin", tools.path()), "/opt/homebrew/bin:/bin");
 }
 
 /// A company shim is no gh: its folder leaves the PATH of the gh co runs itself, and the search goes on to the program
