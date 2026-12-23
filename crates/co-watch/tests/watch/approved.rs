@@ -7,7 +7,7 @@ use co_core::company::{APP_LOGIN, OWNER};
 use co_core::{Blocker, Body, Build, Config, Decision, Group, PrLinked, PrState, Resolved, Verdict};
 use co_fixtures::github::{ALL_METHODS, FakeGitHub};
 use co_fixtures::tasks::{HEAD, URL, session, verdict_of};
-use co_github::{Head, Known, MergeState, MergeStatus};
+use co_github::{Head, Known, Login, MergeState, MergeStatus};
 use co_messages::members::KeptStaff;
 use co_messages::messages::record::Wake;
 use co_watch::approved::Approved;
@@ -35,7 +35,7 @@ fn open() -> Head {
         files: 3,
         state: PrState::Open,
         draft: false,
-        author: APP_LOGIN.into(),
+        author: Login::from(&*APP_LOGIN),
         member: false,
         base: "main".into(),
         deleted_base: None,

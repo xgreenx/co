@@ -1,11 +1,11 @@
 //! A decision record: one cited statement, at a key, in a repository's or a project's folder.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::sync::LazyLock;
 
 use co_core::company::OWNER_WORD;
-use co_core::pattern;
+use co_core::{RoleSettings, pattern};
 use jiff::civil::Date;
 use regex::Regex;
 use serde::Deserialize;
@@ -25,19 +25,8 @@ const KEY_CHARS: usize = 100;
 const STATEMENT_CHARS: usize = 300;
 /// How much of a key a refusal quotes, in characters.
 const QUOTED_CHARS: usize = 60;
-/// Who may write a record.
-const ROLES: [&str; 10] = [
-    OWNER_WORD,
-    "manager",
-    "team-lead",
-    "architect",
-    "developer",
-    "reviewer",
-    "security-auditor",
-    "release-operator",
-    "on-call",
-    "curator",
-];
+/// Who may write a record beside the roles `roles.toml` lets: the owner, and the one who tends the records.
+const WRITERS: [&str; 2] = [OWNER_WORD, "curator"];
 
 static KEY: LazyLock<Regex> = pattern!(r"^[a-z0-9][a-z0-9-]*(/[a-z0-9][a-z0-9-]*)*$");
 
@@ -89,8 +78,8 @@ pub(crate) enum FieldError {
     /// A date that is not `YYYY-MM-DD`.
     #[error("date {0:?} is not YYYY-MM-DD")]
     Date(String),
-    /// An author that is no role.
-    #[error("author {0:?} is not a role")]
+    /// An author who may write none.
+    #[error("author {0:?} is not a role that writes records (`records` in roles.toml)")]
     Author(String),
     /// No citation at all.
     #[error("no citation")]
@@ -142,8 +131,9 @@ pub struct Record {
 }
 
 impl Record {
-    /// The record `file` holds, its path relative to the knowledge root; or why it is none.
-    pub(crate) fn of(file: FileText<'_>) -> Result<Record, RecordError> {
+    /// The record `file` holds, its path relative to the knowledge root; or why it is none. A role writes one where
+    /// `roles` lets it.
+    pub(crate) fn of(file: FileText<'_>, roles: &BTreeMap<String, RoleSettings>) -> Result<Record, RecordError> {
         let (folder, name) = file.path.rsplit_once('/').unwrap_or(("", file.path));
         let parts: Vec<&str> = folder.split('/').filter(|p| !p.is_empty()).collect();
         let scope = Scope::of(&parts)?;
@@ -166,7 +156,8 @@ impl Record {
         if Date::strptime("%Y-%m-%d", &raw.date).is_err() {
             problems.push(FieldError::Date(raw.date));
         }
-        if !ROLES.contains(&raw.author.as_str()) {
+        let writes = roles.get(&raw.author).is_some_and(|role| role.records);
+        if !writes && !WRITERS.contains(&raw.author.as_str()) {
             problems.push(FieldError::Author(raw.author));
         }
         if raw.citations.is_empty() {

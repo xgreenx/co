@@ -12,10 +12,10 @@ use co_fixtures::github::{ALL_METHODS, FakeGitHub, ci_at};
 use co_fixtures::pr;
 use co_fixtures::tasks::{HEAD, URL, verdict_of};
 use co_github::{
-    Activity, Association, Ci, GitHubReview, Login, MergeMethod, MergeMethods, MergeState, MergeStatus, Note, PR_FILES,
-    ReviewDecision, ReviewState, RollupState,
+    Activity, AskAgain, Association, Ci, GitHubReview, Login, MergeMethod, MergeMethods, MergeState, MergeStatus, Note,
+    PR_FILES, ReviewDecision, ReviewState, RollupState,
 };
-use co_review::merge::{AskAgain, Attempt, MergeRequest, StopKind};
+use co_review::merge::{Attempt, MergeRequest, StopKind};
 
 use crate::fixture::{Desk, Outcome, SECOND_REPO};
 
