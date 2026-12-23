@@ -32,6 +32,7 @@ impl Reader {
             .filter(|(id, _)| !task.resolutions.contains_key(*id));
         open.filter_map(|(_, raised)| {
             let blocker = &raised.body;
+            let by = self.member(&raised.session);
             let texts = [
                 &task.id,
                 &blocker.id,
@@ -42,7 +43,6 @@ impl Reader {
             ];
             let texts = texts.into_iter().chain(&blocker.options).map(String::as_str);
             let details = blocker.details.iter().flat_map(Details::texts);
-            let by = self.member(&raised.session);
             let name = by.as_ref().map(MemberName::as_str);
             (!self.screen.names(texts.chain(details).chain(name), repos)).then(|| OpenBlocker {
                 id: self.line(&blocker.id, repos),
