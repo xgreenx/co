@@ -16,5 +16,6 @@ pub mod follow;
 pub mod look;
 pub mod members;
 mod reader;
+pub mod roles;
 pub mod tasks;
 pub mod waits;

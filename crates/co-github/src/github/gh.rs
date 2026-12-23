@@ -1,15 +1,17 @@
 //! The live `GitHub`: `gh`, each call bounded by a deadline.
 
 use std::collections::HashMap;
-use std::iter;
+use std::fs::{self, DirEntry};
 use std::os::fd::BorrowedFd;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::time::Duration;
+use std::{io, iter};
 
 use co_core::{PrState, PullRequestRef, Repo, RunRef, Sha};
 use serde::Serialize;
 use serde::de::IgnoredAny;
+use tempfile::TempDir;
 
 use crate::github::actions::{ActionsRun, Annotation, Issue, IssueText, JobAttempt, RunStand, WorkflowRun};
 use crate::github::api::{Api, quoted};
@@ -468,6 +470,31 @@ impl GitHub for Gh {
         route.push_str(&format!("&per_page={RUNS}"));
         let page: Runs = self.api.rest(&route)?;
         Ok(page.workflow_runs.into_iter().map(|run| run.of(workflow)).collect())
+    }
+
+    /// `gh` unpacks the artifact into a folder of its own, removed again.
+    fn run_file(&self, run: &RunRef, name: &str, most: u64) -> Result<String> {
+        let what = format!("artifact {name} of run {} in {}", run.id, run.repo);
+        let kept = |source| GitHubError::Unpacked {
+            what: what.clone(),
+            source,
+        };
+        let folder = TempDir::new().map_err(kept)?;
+        let (id, repo) = (run.id.to_string(), run.repo.to_string());
+        let into = folder.path().to_string_lossy();
+        self.api
+            .run(&["run", "download", &id, "--repo", &repo, "--name", name, "--dir", &into])?;
+        let files: io::Result<Vec<DirEntry>> = fs::read_dir(folder.path()).map_err(kept)?.collect();
+        let files = files.map_err(kept)?;
+        let [file] = files.as_slice() else {
+            let answer = format!("{} files", files.len());
+            return Err(GitHubError::Shape { what, answer });
+        };
+        let bytes = file.metadata().map_err(kept)?.len();
+        if bytes > most {
+            return Err(GitHubError::TooLarge { what, bytes, most });
+        }
+        fs::read_to_string(file.path()).map_err(kept)
     }
 
     /// A job's id is its check run's.

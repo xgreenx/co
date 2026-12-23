@@ -23,6 +23,7 @@ mod acts;
 mod approvals;
 mod buttons;
 mod guides;
+mod lanes;
 mod limits;
 mod merge;
 mod notes;
@@ -38,6 +39,7 @@ pub use approvals::{Approvals, Gate, GateName};
 pub use buttons::{Buttons, Doing, Meaning};
 pub use guides::Guide;
 use guides::RecallFile;
+pub use lanes::{Front, Lane, Lanes};
 pub use limits::{Limit, Never, PassedOver, StaffLimits, Work};
 pub use merge::{
     Account, AskedMethod, ByRepoError, Changed, Critical, HeldBy, MergeTable, MergedBy, Ruling, UnknownWord,
@@ -45,7 +47,7 @@ pub use merge::{
 pub use notes::ClosedTasks;
 use notes::NotesFile;
 use page::PageFile;
-pub use page::{PageList, PageLook, PageScreen, Screens, Stored, Unnamed, UnnamedError};
+pub use page::{PageList, PageLook, PageScreen, Screens, Stored, Unnamed, UnnamedError, VersionsReport};
 pub use projects::{ProjectName, ProjectNameError, Projects};
 use roles::Roles;
 pub use roles::{Effort, RoleSettings};
@@ -72,6 +74,8 @@ const REVIEWS: &str = "reviews.toml";
 const NOTES: &str = "notes.toml";
 /// What the owner's page never shows, and its look.
 const PAGE: &str = "page.toml";
+/// What the machine's queue of builds and tests may start.
+const LANES: &str = "lanes.toml";
 /// The repositories that make each project.
 const PROJECTS: &str = "projects.toml";
 /// What the members never take.
@@ -299,6 +303,11 @@ impl Build {
         PageLook::of(self.toml(PAGE)?, roles.into_keys())
     }
 
+    /// Where the page's versions are reported, as `page.toml` says; none where it names no report.
+    pub fn versions_report(&self) -> Result<Option<VersionsReport>, ConfigError> {
+        Ok(self.toml::<PageFile>(PAGE)?.versions)
+    }
+
     /// The company's own texts that `co recall` searches, as `recall.toml` lists them; none without the file.
     pub fn guides(&self) -> Result<Vec<Guide>, ConfigError> {
         let listed: RecallFile = match self.toml(RECALL) {
@@ -306,6 +315,11 @@ impl Build {
             read => read?,
         };
         Ok(listed.read(&self.checkout()))
+    }
+
+    /// What the machine's queue of builds and tests may start, as `lanes.toml` lists it.
+    pub fn lanes(&self) -> Result<Lanes, ConfigError> {
+        self.toml(LANES)
     }
 
     /// The projects and their repositories, as `projects.toml` lists them.

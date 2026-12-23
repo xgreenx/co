@@ -56,6 +56,8 @@ pub(crate) struct PageFile {
     creatures: BTreeMap<String, String>,
     #[serde(default)]
     orbits: BTreeMap<Orbit, String>,
+    /// Where the report of the pinned versions is; none for a company without one.
+    pub(crate) versions: Option<VersionsReport>,
 }
 
 /// How the owner's page draws and names the company, as `page.toml` says; what it leaves out, the page draws and names
@@ -90,6 +92,18 @@ impl PageLook {
             orbits: file.orbits,
         })
     }
+}
+
+/// Where a repository's own check keeps its report of the versions pinned for testnet and mainnet.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct VersionsReport {
+    /// The repository.
+    pub repository: Repo,
+    /// The check's workflow file.
+    pub workflow: String,
+    /// The artifact of its runs that holds the report.
+    pub artifact: String,
 }
 
 /// One thing the page never shows, as `page.toml` spells it.

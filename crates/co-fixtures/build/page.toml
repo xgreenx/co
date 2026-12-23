@@ -13,3 +13,9 @@ reviewer = "eye"
 # What an orbit is called; without an entry, its own name.
 [orbits]
 now = "This week"
+
+# The check whose runs on main report the versions pinned for testnet and mainnet.
+[versions]
+repository = "acme/deployment"
+workflow = "versions.yml"
+artifact = "versions"
