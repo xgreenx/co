@@ -422,7 +422,11 @@ impl Command for VerdictArgs {
     fn run(self, ctx: &mut Context<'_>, checked: Checked<Self>) -> Result<ExitCode, Refusal> {
         let place = &ctx.company;
         let github = place.github()?;
-        self.record(place, place.store(&checked)?, &github, &mut *ctx.out)?;
+        let reads = VerdictReads {
+            github: &github,
+            carry: place.carry(&github)?,
+        };
+        self.record(place, place.store(&checked)?, reads, &mut *ctx.out)?;
         Ok(ExitCode::SUCCESS)
     }
 }
@@ -581,18 +585,26 @@ pub struct VerdictArgs {
     pub name: String,
 }
 
+/// What a verdict reads on GitHub.
+pub struct VerdictReads<'g, G> {
+    /// Answers for the PR's live head.
+    pub github: &'g G,
+    /// Tells which earlier verdicts a merge of the PR's base carried; none where the store is a copy.
+    pub carry: Option<Carry<'g>>,
+}
+
 impl VerdictArgs {
-    /// Records the verdict through `store` as `place`'s session, reading `github` for the PR's live head and for the
-    /// verdicts a merge of its base carried, and prints what it recorded. On a linked PR it prints the thread,
-    /// then sends the round's findings back to the developer once every seat has answered the head, or tells the team
-    /// lead the approvals are complete, and names whom the writer wakes.
+    /// Records the verdict through `store` as `place`'s session, reading GitHub through `reads`, and prints what it
+    /// recorded. On a linked PR it prints the thread, then sends the round's findings back to the developer once every
+    /// seat has answered the head, or tells the team lead the approvals are complete, and names whom the writer wakes.
     pub fn record(
         self,
         place: &crate::Company<'_>,
         store: &Store,
-        github: &impl GitHub,
+        reads: VerdictReads<'_, impl GitHub>,
         out: &mut dyn Write,
     ) -> Result<(), Refusal> {
+        let VerdictReads { github, carry } = reads;
         let typed = match &self.findings {
             Some(path) => Some(Findings::load(path).map_err(|e| Refusal::new(format!("--findings {e}")))?),
             None => None,
@@ -609,7 +621,7 @@ impl VerdictArgs {
             _ => None,
         };
         let mut co = Company {
-            carry: Box::new(place.carry(github)?),
+            carry: Box::new(carry),
             ..place.acting(store)?
         };
         let task = co.verdict(&Judgment {
@@ -1471,7 +1483,11 @@ impl Written<'_> {
     /// Tells whose move the PR is after the write: its developer once every seat answered, else its team lead once the
     /// approvals are in; then prints whom the writer wakes.
     fn round(&self, carry: &mut dyn Carries<Error = CarryError>, post: &mut Post<'_, '_>) -> Result<(), Refusal> {
-        let told = match self.send_back(carry)? {
+        let sent_back = self.send_back(carry).or_else(|e| {
+            self.untold(post.out)?;
+            Err(e)
+        });
+        let told = match sent_back? {
             Some((to, text)) => match post.tell(&to, text, Kind::Prompt) {
                 Ok(()) => vec![to],
                 Err(e) => {
@@ -1483,6 +1499,23 @@ impl Written<'_> {
             None => self.tell_leads(carry, post)?,
         };
         self.notify(carry, &told, post.out)
+    }
+
+    /// Says that the PR's developer did not hear of the `changes` just recorded, and how the writer tells it; nothing
+    /// after another verdict, or the developer's own.
+    fn untold(&self, out: &mut dyn Write) -> Result<(), Refusal> {
+        let Some(verdict) = self.task.verdicts.last() else {
+            return Ok(());
+        };
+        let writer = self.task.member_id(&verdict.session);
+        let developer = self.task.developer(self.url, &self.roster.fired);
+        if let Some(to) = developer.filter(|to| *to != writer && verdict.body.decision == Decision::Changes) {
+            let label = self.label(to);
+            out.print(format_args!(
+                "{to} ({label}) was not told of your changes: write to it with `co msg send {to} --body-file -`\n"
+            ))?;
+        }
+        Ok(())
     }
 
     /// Once every seat has answered the head, the PR's developer and the prompt naming the PR, the head,
@@ -1625,6 +1658,17 @@ impl Written<'_> {
         Ok(told)
     }
 
+    /// `member`'s name on the task, else its role there, else its staff name, else its id.
+    fn label<'m>(&'m self, member: &'m str) -> &'m str {
+        let labels = [
+            self.task.names.get(member).map(String::as_str),
+            self.task.members.get(member).map(String::as_str),
+            self.roster.by_session(member).map(|staff| staff.name.as_str()),
+        ];
+        let mut named = labels.into_iter().flatten().filter(|label| !label.is_empty());
+        named.next().unwrap_or(member)
+    }
+
     /// Whom the writer wakes with one SendMessage, and the words; the thread is the record. A standing team
     /// lead the turn names is on no task, so its staff name labels it. A PR merged or closed wakes no one. `told` were
     /// messaged already.
@@ -1654,16 +1698,7 @@ impl Written<'_> {
         }
         let short: String = turn.sha.as_deref().unwrap_or_default().chars().take(7).collect();
         for member in wake.into_iter().filter(|member| !told.iter().any(|t| t == member)) {
-            let staff = self.roster.by_session(member).map(|staff| staff.name.as_str());
-            let label = [
-                task.names.get(member).map(String::as_str),
-                task.members.get(member).map(String::as_str),
-                staff,
-            ]
-            .into_iter()
-            .flatten()
-            .find(|label| !label.is_empty())
-            .unwrap_or(member);
+            let label = self.label(member);
             out.print(format_args!(
                 "notify {member} ({label}): your turn: {} at {short}\n",
                 self.thread.display()

@@ -12,7 +12,7 @@ use std::sync::{Arc, Mutex};
 
 use clap::Parser;
 use co_cli::Command as _;
-use co_cli::cmd::company::CompanyArgs;
+use co_cli::cmd::company::{CompanyArgs, VerdictReads};
 use co_core::company::{CHECKOUT, OWNER};
 use co_core::daemon::{Request, Route as _};
 use co_core::{At, Body, Build, Env, PrLinked, PrSettled, PrState, Refusal, SessionRecord, SystemClock};
@@ -21,6 +21,7 @@ use co_fixtures::member_name;
 use co_fixtures::name;
 use co_fixtures::tasks::{HEAD, REPO, TaskFolder, URL, session};
 use co_fixtures::transcript::StopMark;
+use co_github::{Carry, Known};
 use co_messages::envelope::{Kind, MessageId, Outgoing, Recipient, SendRoute, SentTo, StandsRoute};
 use co_messages::queue::{Item, QueueCheck, Resolve, ResolveRoute, Resolved, ReviewAsk, Stop};
 use co_store::roster::{Change, FOLDER};
@@ -1079,7 +1080,15 @@ impl Desk {
         let mut out = Vec::new();
         // The store `co verdict` writes through: the folder `CO_STORE` names, on the system clock.
         let store = Store::folder(self.case.folder.root());
-        verdict.record(&company, &store, &self.github, &mut out)?;
+        let reads = VerdictReads {
+            github: &self.github,
+            carry: Some(Carry::new(
+                &self.github,
+                Known::home(company.home()?),
+                Carry::monotonic(),
+            )),
+        };
+        verdict.record(&company, &store, reads, &mut out)?;
         Ok(String::from_utf8(out).expect("text"))
     }
 
@@ -1467,17 +1476,27 @@ fn a_message_that_fails_leaves_the_verdict_and_names_whom_to_wake() {
     );
 }
 
-/// A verdict whose PR's carry GitHub does not tell is recorded and exits well, naming nobody's turn. Break: return the
-/// failed read as the command's refusal, and the member reruns a verdict that landed.
+/// A verdict whose PR's carry GitHub does not tell is recorded and exits well, naming nobody's turn; a `changes` says
+/// that the developer was not told, and how to tell it. Breaks: return the failed read as the command's refusal, and the
+/// member reruns a verdict that landed; leave `untold` out, and the reviewer takes the developer for told.
 #[test]
 fn a_carry_github_does_not_tell_leaves_the_verdict() {
     let mut desk = Desk::answering(None);
     desk.github.parents_fail = true;
+    let recorded = |out: &str, decision: &str| {
+        let thread = desk.thread();
+        let line = format!(
+            "recorded: developer {decision} on {URL} at {HEAD}\nthread: {}\n",
+            thread.display()
+        );
+        out.strip_prefix(&line).map(str::to_owned)
+    };
+    let out = desk.judge("peer", &["approve"]);
+    assert_eq!(recorded(&out, "approve").as_deref(), Some(""), "{out}");
     let out = desk.judge("peer", &["changes", "--note", "a name"]);
-    assert!(
-        out.starts_with(&format!("recorded: developer changes on {URL} at {HEAD}\n")),
-        "{out}"
-    );
+    let untold = "local_developer (dry-developer) was not told of your changes: write to it with `co msg send \
+                  local_developer --body-file -`\n";
+    assert_eq!(recorded(&out, "changes").as_deref(), Some(untold), "{out}");
     let task = desk.case.folder.store().load(&desk.case.task).expect("the task");
     let last = task.verdicts.last().expect("a verdict");
     assert_eq!(last.session, "local_peer");
