@@ -9,10 +9,12 @@ use std::time::{Duration, Instant};
 use clap::{Args, Subcommand};
 use co_core::{At, Home, Refusal, TaskId, daemon};
 use co_github::Carry;
+use co_github::github::GitHub;
 use co_messages::envelope::{UnpublishedAsk, UnpublishedRoute};
 use co_messages::queue::QueueCheck;
 use co_review::company::{Company as Review, NewTask, Pin};
 use co_store::board::{BoardRoute, Form};
+use co_store::page::Page;
 use co_store::publish::{AppLogin, Pause, Publisher, Stall};
 use co_store::queue::{Queue, QueueRoute};
 use co_store::rank::{Kind, Ranks};
@@ -52,6 +54,8 @@ pub enum TaskArgs {
 pub enum TaskCommand {
     /// every task with its step, open ones in rank order
     List(ListArgs),
+    /// one task on one screen: its step, members, open PRs, blockers and open rows
+    Show(ShowArgs),
     /// the whole order of the feature or the tooling tasks, first to last (manager): the first open feature ranks 1,
     /// tooling 2.1, 2.2, …, the other features 3, 4, …
     Rank(RankArgs),
@@ -149,6 +153,29 @@ pub struct ListArgs {
     pub json: bool,
 }
 
+/// `co task show`.
+#[derive(Debug, Args)]
+pub struct ShowArgs {
+    /// the task
+    pub id: TaskId,
+}
+
+impl ShowArgs {
+    /// The task's page. One whose texts stay with its members is refused to any other caller.
+    fn page(&self, company: &Company<'_>) -> Result<Page, Refusal> {
+        let refused = |e: &dyn fmt::Display| Refusal::new(format!("co task show: {e}"));
+        let store = company.reader()?;
+        let id = self.id.as_str();
+        let task = store.load(id).map_err(|e| refused(&e))?;
+        let closed = company.build().closed_tasks().map_err(|e| refused(&e))?;
+        if closed.named(id).is_some() && task.member_of(company.session()?).is_none() {
+            return Err(refused(&format!("{id} stays with its members")));
+        }
+        let github = company.pr_states()?;
+        Page::of(store, &task, github.as_ref().map(|github| github as &dyn GitHub)).map_err(|e| refused(&e))
+    }
+}
+
 /// `co queue`.
 #[derive(Debug, Args)]
 pub struct QueueArgs {
@@ -233,6 +260,7 @@ impl Command for TaskArgs {
     fn queue(&self) -> QueueCheck {
         match self {
             TaskArgs::Task(TaskCommand::List(_)) => QueueCheck::Read,
+            TaskArgs::Task(TaskCommand::Show(_)) => QueueCheck::Read,
             TaskArgs::Queue(_) => QueueCheck::Read,
             TaskArgs::Task(TaskCommand::Rank(_)) => QueueCheck::Forward,
             TaskArgs::Task(TaskCommand::Repos(_)) => QueueCheck::Forward,
@@ -251,6 +279,13 @@ impl Command for TaskArgs {
                 ctx.out
                     .write_all(format!("{}{newline}", printed.0).as_bytes())
                     .map_err(|e| Refusal::new(format!("co task list: {e}")))?;
+                Ok(ExitCode::SUCCESS)
+            }
+            TaskArgs::Task(TaskCommand::Show(show)) => {
+                let page = show.page(&ctx.company)?;
+                ctx.out
+                    .write_all(page.to_string().as_bytes())
+                    .map_err(|e| Refusal::new(format!("co task show: {e}")))?;
                 Ok(ExitCode::SUCCESS)
             }
             TaskArgs::Queue(args) => {

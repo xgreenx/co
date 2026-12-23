@@ -1,5 +1,5 @@
-//! `co task rank`, `co task repos` and `co task new` as `co` takes them on its command line: the order, the repos or
-//! the task each writes, what it prints after, and who may write it.
+//! `co task rank`, `co task repos`, `co task new` and `co task show` as `co` takes them on its command line: what each
+//! writes and prints, and who may run it.
 
 use std::collections::BTreeMap;
 use std::ffi::OsStr;
@@ -190,4 +190,24 @@ fn a_task_with_no_repo_opens_none() {
 
     assert_eq!(repoless.code, Some(2));
     assert_eq!(case.count(), before);
+}
+
+/// The build's `notes.toml` holds T-0008 as a task whose texts stay with its members. Break: show it to any caller.
+#[test]
+fn a_task_that_stays_with_its_members_shows_to_them_alone() {
+    let case = Case::new();
+    let manager = session("local_manager");
+    let mut last = String::new();
+    while last != "T-0008" {
+        last = case.folder.create("Sealed", &manager).id;
+    }
+
+    let refused = case.co("developer", &["task", "show"], &["T-0008"]);
+    assert_eq!(
+        (refused.code, refused.err.as_str(), refused.out.as_str()),
+        (Some(1), "co: co task show: T-0008 stays with its members\n", "")
+    );
+    let shown = case.co("manager", &["task", "show"], &["T-0008"]);
+    assert_eq!(shown.code, Some(0), "{}", shown.err);
+    assert!(shown.out.starts_with("T-0008  intake  Sealed\n"), "{}", shown.out);
 }

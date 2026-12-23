@@ -15,14 +15,10 @@ use crate::Cli;
 
 /// Each retired subcommand's words after `co`, and what does its work now, `{CHECKOUT}` for the main checkout's
 /// folder.
-const RETIRED: [(&[&str], &str); 12] = [
+const RETIRED: [(&[&str], &str); 11] = [
     (&["pr", "check"], "run `gh pr checks <n> -R <owner/repo>`"),
     (&["pr", "seats"], "run `co queue`"),
     (&["link"], "run `co pr link <task> <PR link>`"),
-    (
-        &["task", "show"],
-        "read `~/{CHECKOUT}/.tasks/<task>/status.md`, then `plan.md` and `intake.md`",
-    ),
     (&["msg", "open"], "run `co next`"),
     (&["msg", "queue"], "run `co next`"),
     (

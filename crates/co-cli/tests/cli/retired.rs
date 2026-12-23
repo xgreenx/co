@@ -2,8 +2,6 @@
 
 use std::process::Command;
 
-use co_core::company::CHECKOUT;
-
 /// `co <args>` with no company, home or session: what it printed on standard error, and its exit code.
 fn refused(args: &[&str]) -> (String, Option<i32>) {
     let done = Command::new(env!("CARGO_BIN_EXE_co"))
@@ -37,23 +35,16 @@ fn an_unknown_subcommand_no_row_names_gets_clap_s_refusal_alone() {
     assert_eq!(code, Some(2));
 }
 
-/// Issue 993: the open asks a refusal calls the queue, another member's state, and a task's status each name the
-/// command that answers that question. Break: `co msg unread` for the queue, which leaves out an ask once read.
+/// Issue 993: the open asks a refusal calls the queue and another member's state each name the command that answers
+/// that question. Break: `co msg unread` for the queue, which leaves out an ask once read.
 #[test]
-fn the_queue_another_member_and_a_task_name_the_command_that_answers_them() {
+fn the_queue_and_another_member_name_the_command_that_answers_them() {
     for (args, instead) in [
         (["msg", "queue"], "co: `co msg queue` is retired: run `co next`.\n"),
         (["msg", "open"], "co: `co msg open` is retired: run `co next`.\n"),
         (
             ["staff", "show"],
             "co: `co staff show` is retired: run `co staff list`, or `co staff card` for your own card.\n",
-        ),
-        (
-            ["task", "show"],
-            &format!(
-                "co: `co task show` is retired: read `~/{CHECKOUT}/.tasks/<task>/status.md`, then `plan.md` and \
-                 `intake.md`.\n"
-            ),
         ),
     ] {
         let (err, code) = refused(&args);
