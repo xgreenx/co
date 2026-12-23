@@ -754,6 +754,7 @@ fn a_question_reaches_the_daemon_as_the_routes_own_ask() {
     let answer = page.get("/answers/page.switches");
     let read: Switches = serde_json::from_str(&answer.body).expect("the answer");
     assert_eq!(read, switches);
+    assert_eq!(company.asked::<SwitchesRoute>(), [()]);
 
     let answer = page.get("/answers/page.talk?task=T-0001&before=2026-05-04T09%3A30%3A00%2FW-0001");
     assert_eq!(serde_json::from_str::<Talk>(&answer.body).expect("the answer"), talk);
