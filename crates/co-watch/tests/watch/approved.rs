@@ -173,6 +173,7 @@ fn a_pr_the_owner_merges_is_told_to_the_managers() {
             ..verdict_of("team-lead", Decision::Approve)
         },
     );
+    merges.github().add(OWNERS, HEAD, &[]);
     merges.github().head_states.insert(OWNERS.into(), open());
     let line = format!("- {OWNERS} ({TASK}), approved 2026-12-17, waits for {OWNER}'s merge\n");
     assert_eq!(merges.told(DUE), vec![(MANAGER.to_owned(), line)]);
