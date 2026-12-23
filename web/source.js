@@ -7,7 +7,7 @@ const PRESS_MS = 65_000
 /** Where the pass stays that goes with each press. */
 const PRESS = 'press'
 
-/** @import { Marks, Moves, Press, PressedList, ReadyList, Sent, Stand } from './answers.js' */
+/** @import { Marks, Moves, Press, PressedList, Sent, Stand } from './answers.js' */
 
 /**
  * The answer of a route; it throws when there is none. A browser that was taken out loads the page anew, which then
@@ -74,6 +74,3 @@ export const press = (press) => send({ send: 'press', ...press })
  * @returns {Promise<PressedList>}
  */
 export const pressList = (sent) => send(sent)
-
-/** The question for several, in the order they run. @param {number[]} items @returns {Promise<ReadyList>} */
-export const askList = (items) => read(`press.ask?items=${items.join(',')}`, AbortSignal.timeout(PRESS_MS))

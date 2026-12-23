@@ -3,7 +3,7 @@
 import { readFile } from 'node:fs/promises'
 import { extname } from 'node:path'
 import { test as base, type Page } from '@playwright/test'
-import type { AtDoor, PressedList, ReadyList, Sent, Stand } from '../answers.js'
+import type { AtDoor, PressedList, Sent, Stand } from '../answers.js'
 import { type Answers, marks, sample } from './answers.js'
 
 const TYPES: Record<string, string> = { '.html': 'text/html', '.css': 'text/css', '.js': 'text/javascript' }
@@ -21,8 +21,6 @@ export class Company {
   sent: Sent[] = []
   /** Answers a press; none where nobody does. */
   press: (sent: Sent) => Stand | PressedList | undefined | Promise<Stand | PressedList | undefined> = () => undefined
-  /** The question for several. */
-  ask: (items: number[]) => ReadyList | undefined = () => undefined
   /** Whether this browser is let in: the server shows any other the door, and answers it nothing. */
   inside = true
   /** The pass a press has to bring; what the browser holds is set as it is let in. */
@@ -43,10 +41,6 @@ export class Company {
         this.asked.push(name)
         this.queries[name] = url.search
         if (!this.inside) return route.fulfill({ status: 403 })
-        if (name === 'press.ask') {
-          const json = this.ask(url.searchParams.get('items')!.split(',').map(Number))
-          return json ? route.fulfill({ json }) : route.fulfill({ status: 503 })
-        }
         if (name === 'page.follow') {
           // The server answers at once when the caller holds other marks, else when one moves.
           const held = Object.entries(this.marks).every(([mark, at]) => url.searchParams.get(mark) === `${at}`)
