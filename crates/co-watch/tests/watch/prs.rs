@@ -13,7 +13,6 @@ use co_watch::prs::{Ask, Checks, Document, Hears as _, PERIOD, Prs, Standing, TI
 use jiff::Timestamp;
 use std::collections::BTreeSet;
 use std::sync::{Arc, Mutex};
-use std::thread;
 use std::time::Duration;
 use tempfile::TempDir;
 
@@ -56,7 +55,7 @@ struct Board {
     github: Arc<FakeGitHub>,
     judge: Arc<Judge>,
     clock: Arc<Hands>,
-    prs: Prs<FakeGitHub>,
+    prs: Arc<Prs<FakeGitHub>>,
     room: Arc<Room>,
     /// Where the room's messages lie.
     _messages: TempDir,
@@ -105,13 +104,13 @@ impl Board {
         let messages = tempfile::tempdir().expect("a folder");
         let room = room(messages.path());
         Board {
-            prs: Prs::of(
+            prs: Arc::new(Prs::of(
                 staff,
                 Arc::clone(&github),
                 judge.clone(),
                 clock.clone(),
                 Arc::clone(&room),
-            ),
+            )),
             room,
             _messages: messages,
             folder,
@@ -584,17 +583,9 @@ fn ci_heard_while_the_merge_is_read_opens_nothing_again() {
     assert_eq!(board.draw(&[MERGED]).prs[&pr(MERGED)].state, PrState::Open);
     let number = Some(pr(MERGED).number);
     board.hears(Kind::PullRequest, number, None);
-    *board.github.settled_first.lock().expect("a lock") = Some(board.github.settled.clone());
-    // The fake answers once `batched` is free, so the event comes while the read is in flight.
-    let held = board.github.batched.lock().expect("a lock");
-    thread::scope(|scope| {
-        let read = scope.spawn(|| board.draw(&[MERGED]).prs[&pr(MERGED)].state);
-        while !read.is_finished() && board.github.settled_first.lock().expect("a lock").is_some() {
-            thread::yield_now();
-        }
-        board.hears(Kind::CheckSuite, number, None);
-        drop(held);
-        assert_eq!(read.join().expect("a read"), PrState::Merged);
-    });
+    let prs = Arc::clone(&board.prs);
+    let ends = Board::event(Kind::CheckSuite, number, None);
+    *board.github.while_settling.lock().expect("a lock") = Some(Box::new(move || prs.hear(&ends)));
+    assert_eq!(board.draw(&[MERGED]).prs[&pr(MERGED)].state, PrState::Merged);
     assert_eq!(board.draw(&[MERGED]).prs[&pr(MERGED)].state, PrState::Merged);
 }
