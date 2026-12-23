@@ -166,7 +166,7 @@ impl Setting {
             Setting::Harness => drop(HarnessToml::of(build)?),
             Setting::Issues => drop(build.issue_watch()?),
             Setting::Limits => drop(build.limits()?),
-            Setting::Memory => drop(MemoryToml::of(build)?),
+            Setting::Memory => MemoryToml::of(build).map(|_| ())?,
             Setting::Notes => drop(build.closed_tasks()?),
             Setting::Projects => drop(build.projects()?),
             Setting::Reader => drop(ReaderToml::of(build)?),

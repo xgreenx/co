@@ -138,6 +138,7 @@ A company is a git repository of its own, with a remote `origin` and a folder `b
    ```sh
    mkdir -p .claude && bin/co hook settings > .claude/settings.json
    ```
+   Commit and push it, with the two programs of step 6: a member in another clone or worktree has no hooks without them.
 8. **A second member:** start another Claude Code session in the repository, on its own and not from the first one: `co` takes a session that another one started for its parent. Then, in the first session, put it on the staff, give it a role on the task and write to it. Its id is what `echo ${CLAUDE_CODE_HOST_SESSION_ID:-$CLAUDE_CODE_SESSION_ID}` prints in it:
    ```sh
    bin/co staff hire <its session id> developer --name dev-1

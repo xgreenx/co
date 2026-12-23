@@ -70,6 +70,7 @@ use routes::Routes;
 use spent::TallySpending;
 use staffed::StoreStaffed;
 
+use crate::cmd::msg::Print;
 use crate::{Checked, Command as CliCommand, Context};
 
 /// The store's message log, which the daemon's log starts from.
