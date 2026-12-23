@@ -54,10 +54,10 @@ pub struct Ring {
 
 impl Ring {
     /// Runs the ringer until the process is stopped; it returns only when it cannot start.
-    pub fn run(self) -> Result<ExitCode, Refusal> {
+    pub fn run(self, build: &Build) -> Result<ExitCode, Refusal> {
         let refused = |e: &dyn Display| Refusal::new(format!("co msg ring: {e}"));
         let home = Home::of_env().map_err(|e| refused(&e))?;
-        let store = Arc::new(self.store()?);
+        let store = Arc::new(self.store(build)?);
         let id = StoreId::of(store.root()).map_err(|e| refused(&e))?;
         let kind = match self.tasks {
             Some(_) => StoreKind::Copy(&home),
@@ -78,7 +78,7 @@ impl Ring {
         // One kept read of the store's tasks and roster serves the staff's questions and the cuts', each pass
         // reading again only the logs that changed.
         let kept = Arc::new(KeptStaff::of(store.clone()));
-        let limits = Build::compiled().limits().map_err(|e| refused(&e))?;
+        let limits = build.limits().map_err(|e| refused(&e))?;
         let company = Company::of(store.clone(), kept.clone(), clock.clone(), limits);
         // The owner's hold is appended to the staff log and sends the daemon nothing, so the loop hears that file
         // itself.
@@ -102,14 +102,13 @@ impl Ring {
         ringing.run()
     }
 
-    /// The store in `--tasks`, else the company's, from the main checkout of the build this binary was compiled in.
-    fn store(&self) -> Result<Store, Refusal> {
+    /// The store in `--tasks`, else the company's, from the main checkout `build` lies in.
+    fn store(&self, build: &Build) -> Result<Store, Refusal> {
         if let Some(tasks) = &self.tasks {
             return Ok(Store::folder(tasks.clone()));
         }
         crate::Company::serves_one()?;
-        let build = Build::compiled();
-        let config = Config::load(&build).map_err(|e| Refusal::new(format!("co msg ring: {e}")))?;
+        let config = Config::load(build).map_err(|e| Refusal::new(format!("co msg ring: {e}")))?;
         let main = build
             .main_checkout(&System::default())
             .map_err(|e| Refusal::new(format!("co msg ring: no main checkout: {e}")))?;

@@ -54,6 +54,8 @@ memmap2 = "0.9.12"
 # close-on-exec flag where `socket()` cannot set it (`fs`), and a signal to a process group (`signal`).
 nix = { version = "0.32.0", features = ["fs", "signal", "socket", "user"] }
 percent-encoding = "2.3.2"
+# proc-macro2: a token's line in its file, which it keeps with `span-locations` alone.
+proc-macro2 = { version = "1.0.107", features = ["span-locations"] }
 rand = "0.10.3"
 regex = "1.13.2"
 rustix = { version = "1.1.6", features = ["event", "fs", "param", "process", "stdio", "termios"] }
@@ -65,6 +67,7 @@ sha2 = "0.11.1"
 shlex = "2.0.1"
 signal-hook = "0.4.6"
 similar = { version = "3.3.0", default-features = false, features = ["std", "text"] }
+syn = { version = "3.0.10", features = ["full", "visit"] }
 sysinfo = { version = "0.37.2", default-features = false, features = ["system"] }
 tempfile = "3.27.0"
 thiserror = "2.0.21"
