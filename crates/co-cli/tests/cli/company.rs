@@ -1033,7 +1033,7 @@ impl Desk {
         }
         let roles = case.folder.suite().root().join(".claude");
         symlink(shipped.path().join("..").join(".claude"), roles).expect("the shipped roles");
-        fs::write(build.join("reviews.toml"), "seats = []\n").expect("no typed seats");
+        fs::write(build.join("reviews.toml"), "roles = []\n").expect("no typed seats");
         let mut github = FakeGitHub::new();
         github.add(URL, HEAD, &["build/approvals.toml"]);
         let sent = case.post(None, refusal);

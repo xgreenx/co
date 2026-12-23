@@ -75,7 +75,7 @@ impl Bench {
             folder.suite().root().join(".claude"),
         )?;
         let seats: Vec<String> = seats.iter().map(|seat| format!("{seat:?}")).collect();
-        fs::write(root.join("reviews.toml"), format!("seats = [{}]\n", seats.join(", ")))?;
+        fs::write(root.join("reviews.toml"), format!("roles = [{}]\n", seats.join(", ")))?;
         Bench::at(Build::at(root), folder)
     }
 

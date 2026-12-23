@@ -1,4 +1,4 @@
-//! approvals.toml: positions, and who may ready, merge, release or push.
+//! approvals.toml: the roles, and who may ready, merge, release or push.
 
 use std::collections::BTreeMap;
 use std::fmt;
@@ -11,7 +11,7 @@ use serde::Deserialize;
 use crate::home::Home;
 
 use super::merge::{MergeRow, MergeTable};
-use super::{ConfigError, Group};
+use super::{ConfigError, FormerKey, Group};
 
 /// A gate of approvals.toml.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Deserialize)]
@@ -152,7 +152,9 @@ struct Store {
 
 #[derive(Deserialize)]
 pub(crate) struct ApprovalsFile {
-    positions: Vec<String>,
+    roles: Option<Vec<String>>,
+    /// The former key of `roles`.
+    positions: Option<Vec<String>>,
     #[serde(default)]
     store: Store,
     threads: Refused,
@@ -160,11 +162,11 @@ pub(crate) struct ApprovalsFile {
     gate: Gates,
 }
 
-/// approvals.toml: positions, and who may ready, merge, release or push.
+/// approvals.toml: the roles, and who may ready, merge, release or push.
 #[derive(Clone, Debug)]
 pub struct Approvals {
-    /// The positions of docs/org.md.
-    pub positions: Vec<String>,
+    /// The roles of docs/org.md that a rule of the file may name.
+    pub roles: Vec<String>,
     pub(crate) gates: BTreeMap<GateName, Gate>,
     /// How each repository merges.
     pub merge: MergeTable,
@@ -214,6 +216,13 @@ impl TryFrom<ApprovalsFile> for Approvals {
     type Error = ConfigError;
 
     fn try_from(raw: ApprovalsFile) -> Result<Approvals, ConfigError> {
+        let former = FormerKey {
+            file: "approvals.toml",
+            key: "positions",
+        };
+        let roles = former.or(raw.roles, raw.positions)?.ok_or_else(|| ConfigError::Empty {
+            place: "roles of approvals.toml".to_owned(),
+        })?;
         let Gates {
             ready,
             merge,
@@ -243,7 +252,7 @@ impl TryFrom<ApprovalsFile> for Approvals {
             None => None,
         };
         Ok(Approvals {
-            positions: raw.positions,
+            roles,
             gates,
             merge,
             secrets,
