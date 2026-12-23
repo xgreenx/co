@@ -73,12 +73,18 @@ pub struct ToolCall {
     pub error: Option<String>,
 }
 
-/// A tool's input, the fields that can name a file: each absent for a tool that takes none.
+/// A tool's input, the fields that name a file or hold what goes into one: each absent for a tool that takes none.
 #[derive(Debug, Default, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ToolInput {
     /// Read, Edit, Write and MultiEdit's file.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub file_path: Option<String>,
+    /// The text Write puts into its file.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub content: Option<String>,
+    /// The text Edit puts in place of another.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub new_string: Option<String>,
     /// Grep and Glob's folder or file.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub path: Option<String>,
