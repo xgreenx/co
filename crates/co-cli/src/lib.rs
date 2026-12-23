@@ -22,6 +22,7 @@ pub mod cmd {
     pub mod note;
     pub mod prs;
     pub mod roles;
+    pub mod settings;
     pub mod shims;
     pub mod staff;
     pub mod task;
@@ -52,8 +53,9 @@ use cmd::daemon::hearing::StoreHearing;
 use cmd::{
     agent::AgentArgs, check::CheckArgs, company::CompanyArgs, daemon::DaemonArgs, fidelity::FidelityArgs,
     hook::HookArgs, knowledge::KnowledgeArgs, ledger::LedgerArgs, limits::LimitsArgs, live::LiveArgs,
-    memory::MemoryArgs, msg::MsgArgs, prs::PrsArgs, roles::RolesArgs, shims::ShimsArgs, staff::StaffArgs,
-    task::TaskArgs, timeout::TimeoutArgs, update::CommandsArgs, update::UpdateArgs, usage::UsageArgs, watch::WatchArgs,
+    memory::MemoryArgs, msg::MsgArgs, prs::PrsArgs, roles::RolesArgs, settings::SettingsArgs, shims::ShimsArgs,
+    staff::StaffArgs, task::TaskArgs, timeout::TimeoutArgs, update::CommandsArgs, update::UpdateArgs, usage::UsageArgs,
+    watch::WatchArgs,
 };
 use co_core::company::SAMPLE;
 use co_core::daemon::{self, Daemon, Socket, StoreId, StoreKind};
@@ -621,6 +623,9 @@ pub enum Area {
     /// Every command this binary serves, one a line, which `co update` asks a new binary for.
     #[command(hide = true)]
     Commands(CommandsArgs),
+    /// The settings the services read at their start, each read as they read it, which `co update` asks before a restart.
+    #[command(hide = true)]
+    Settings(SettingsArgs),
     /// `staff`, `harness` and `join`: members and their sessions.
     #[command(flatten)]
     Staff(StaffArgs),
@@ -666,6 +671,7 @@ impl Command for Area {
             Area::Check(args) => args.queue(),
             Area::Update(args) => args.queue(),
             Area::Commands(args) => args.queue(),
+            Area::Settings(args) => args.queue(),
             Area::Staff(args) => args.queue(),
             Area::Roles(args) => args.queue(),
             Area::Knowledge(args) => args.queue(),
@@ -700,6 +706,7 @@ impl Command for Area {
             Area::Check(args) => checked.hand(ctx, args),
             Area::Update(args) => checked.hand(ctx, args),
             Area::Commands(args) => checked.hand(ctx, args),
+            Area::Settings(args) => checked.hand(ctx, args),
             Area::Staff(args) => checked.hand(ctx, args),
             Area::Roles(args) => checked.hand(ctx, args),
             Area::Knowledge(args) => checked.hand(ctx, args),
