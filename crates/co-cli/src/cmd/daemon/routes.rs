@@ -32,6 +32,7 @@ use co_messages::server::{Limits, Server};
 use co_messages::word::{self, Words};
 use co_page::day::Days;
 use co_page::follow::Follows;
+use co_page::members::Crews;
 use co_page::tasks::OpenTasks;
 use co_review::company::CompanyError;
 use co_review::decided::holding_counts;
@@ -306,12 +307,17 @@ impl<'d> Routes<'d> {
             screens: self.screens.clone(),
         };
         let follows = Follows::of(self.room.clone(), self.clock.now().into());
+        let crews = Crews {
+            staff: self.daemon.standings(&self.room, StaffLimits::clone(&self.limits)),
+            screens: self.screens.clone(),
+        };
         vec![
             Arc::new(boards),
             Arc::new(queues),
             Arc::new(standings),
             Arc::new(days),
             Arc::new(follows),
+            Arc::new(crews),
             Arc::new(open),
         ]
     }
