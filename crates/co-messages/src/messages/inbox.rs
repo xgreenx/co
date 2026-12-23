@@ -133,6 +133,11 @@ impl Inbox {
         self.asks.iter().filter(move |a| a.queued(now)).map(|a| &a.sent)
     }
 
+    /// Its asks not resolved yet, in the order logged, each with whether it stands in the queue at `now`.
+    pub(crate) fn open(&self, now: At) -> impl Iterator<Item = (&Sent, bool)> {
+        self.asks.iter().map(move |ask| (&ask.sent, ask.queued(now)))
+    }
+
     /// The member's ask `id` it has not resolved, parked or not: the one an answer, a hand or a park of it names.
     pub fn ask(&self, id: MessageId) -> Option<&Sent> {
         self.asks.iter().map(|a| &a.sent).find(|m| m.id == id)

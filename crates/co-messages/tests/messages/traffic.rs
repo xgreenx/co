@@ -1,0 +1,332 @@
+//! `msg.traffic` through its served route: who waits for whom and who wrote to whom, without a word of a message, and
+//! without a trace of one that names what the page never shows.
+
+use std::collections::BTreeMap;
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use co_core::daemon::{Caller, Handler, Reply, Route};
+use co_core::{At, Build, Clock, Config, PageScreen, PullRequestRef, Refusal, Repo, Screens, Stored, TaskId};
+use co_fixtures::member_name;
+use co_messages::answer::{Asking, Identify, Served};
+use co_messages::envelope::{Kind, MessageId};
+use co_messages::members::{Reach, Staff};
+use co_messages::messages::mailroom::{History, Mailroom};
+use co_messages::messages::record::{Parked, Record, Sent, Until};
+use co_messages::messages::room::Room;
+use co_messages::msg::traffic::{Carried, Works};
+use co_messages::traffic::{Moves, Start, TrafficRoute, Waits};
+use co_store::roster::Directory;
+use jiff::Timestamp;
+use serde_json::value::to_raw_value;
+use tempfile::TempDir;
+
+const BOSS: &str = "local_boss";
+const DEV: &str = "local_dev";
+const PEER: &str = "local_peer";
+/// The sample list's task, which the page never shows.
+const HIDDEN: &str = "T-0008";
+/// A task the page shows, whose repository has the pull request the hidden one links.
+const SHOWN: &str = "T-0001";
+const LINKED: &str = "https://github.com/acme/site/pull/41";
+
+fn directory() -> Directory {
+    let names = [(BOSS, "boss"), (DEV, "dev"), (PEER, "peer")];
+    Directory {
+        names: names.map(|(id, name)| (id.to_owned(), name.to_owned())).into(),
+        roles: [("manager".to_owned(), [BOSS.to_owned()].into())].into(),
+        ..Directory::default()
+    }
+}
+
+struct Fixed;
+
+impl Staff for Fixed {
+    fn reach(&self) -> Result<Reach, Refusal> {
+        Ok(Reach {
+            directory: Arc::new(directory()),
+        })
+    }
+}
+
+impl Works for Fixed {
+    fn repos(&self) -> Result<BTreeMap<TaskId, Vec<Repo>>, Refusal> {
+        let repo = "acme/site".parse().expect("a repo");
+        Ok([(SHOWN.parse().expect("an id"), vec![repo])].into())
+    }
+}
+
+/// The judge of the sample's list, made anew as the test changes what the hidden task links; none refuses.
+struct Judges(Mutex<Option<Arc<PageScreen>>>);
+
+impl Judges {
+    fn linking(prs: &[&str]) -> Arc<PageScreen> {
+        let build = Build::compiled();
+        let approvals = Config::load(&build).expect("the sample loads").approvals;
+        let prs: Vec<PullRequestRef> = prs.iter().map(|pr| pr.parse().expect("a link")).collect();
+        let held = Stored {
+            prs,
+            ..Stored::default()
+        };
+        let stored = [(HIDDEN.parse().expect("an id"), held)].into();
+        let list = build.unnamed().expect("the list reads");
+        Arc::new(list.screen(&stored, approvals).expect("a judge"))
+    }
+
+    fn now(&self, screen: Option<Arc<PageScreen>>) {
+        *self.0.lock().expect("the judge") = screen;
+    }
+}
+
+impl Screens for Judges {
+    fn screen(&self) -> Result<Arc<PageScreen>, Refusal> {
+        let screen = self.0.lock().expect("the judge").clone();
+        screen.ok_or_else(|| Refusal::new("no list"))
+    }
+}
+
+struct Noon;
+
+impl Clock for Noon {
+    fn now(&self) -> Timestamp {
+        "2026-12-18T12:00:00Z".parse().expect("a moment")
+    }
+}
+
+fn ago(span: Duration) -> At {
+    At::from(Noon.now()) - span
+}
+
+struct As(&'static str);
+
+impl Identify for As {
+    fn asking(&self, _: &Caller) -> Result<Asking, Refusal> {
+        Ok(Asking {
+            name: member_name(directory().label(self.0)),
+            member: self.0.parse().expect("a session"),
+            session: self.0.parse().expect("a session"),
+        })
+    }
+}
+
+/// A mailroom and the judge of what its route answers.
+struct Desk {
+    room: Arc<Room>,
+    judges: Arc<Judges>,
+    boss: Served<TrafficRoute, Carried>,
+    _folder: TempDir,
+}
+
+impl Desk {
+    fn open() -> Desk {
+        let folder = tempfile::tempdir().expect("a folder");
+        let history = History {
+            tasks: "9a8b7c".into(),
+            log: Vec::new(),
+        };
+        let start = ago(TrafficRoute::WINDOW * 2);
+        let mailroom = Mailroom::start(&folder.path().join("messages"), &history, start).expect("a start");
+        let room = Arc::new(Room::of(mailroom));
+        let judges = Arc::new(Judges(Mutex::new(Some(Judges::linking(&[])))));
+        Desk {
+            boss: Desk::served(&room, &judges, BOSS),
+            room,
+            judges,
+            _folder: folder,
+        }
+    }
+
+    fn served(room: &Arc<Room>, judges: &Arc<Judges>, who: &'static str) -> Served<TrafficRoute, Carried> {
+        let carried = Carried {
+            room: Arc::clone(room),
+            staff: Arc::new(Fixed),
+            works: Arc::new(Fixed),
+            screens: judges.clone(),
+            clock: Arc::new(Noon),
+            judged: Mutex::default(),
+        };
+        Served::of(carried, Arc::new(As(who)))
+    }
+
+    fn log(&self, records: impl FnOnce(&Mailroom) -> Vec<Record>) {
+        self.room
+            .append(|mailroom| Ok::<_, Refusal>((records(mailroom), ())), |_, ()| ())
+            .unwrap_or_else(|_| panic!("the log takes it"));
+    }
+
+    /// A message from the developer to its peer, `span` before noon, as `change` makes it; its id.
+    fn send(&self, span: Duration, text: &str, change: impl FnOnce(&mut Sent)) -> MessageId {
+        let id = self.room.read(Mailroom::next_id);
+        let mut sent = Sent {
+            id,
+            at: ago(span),
+            sender: DEV.to_owned(),
+            name: "dev".to_owned(),
+            to: vec![PEER.to_owned()],
+            address: "peer".to_owned(),
+            text: text.to_owned(),
+            meeting: None,
+            notice: false,
+            no_deadline: false,
+            answer: false,
+            reply: None,
+            asks_back: false,
+            follows: None,
+            offer: false,
+            wake: None,
+        };
+        change(&mut sent);
+        self.log(|_| vec![Record::Sent(sent)]);
+        id
+    }
+
+    fn ask(served: &Served<TrafficRoute, Carried>, start: Start) -> Result<Moves, String> {
+        let caller = Caller {
+            pid: 4242,
+            pid_version: 7,
+        };
+        match served.handle(&caller, TrafficRoute::NAME, &to_raw_value(&start).expect("an ask")) {
+            Reply::Answer(answer) => Ok(serde_json::from_str(answer.get()).expect("an answer")),
+            Reply::Refused(reason) => Err(reason),
+        }
+    }
+
+    /// What the manager reads of the whole window.
+    fn moves(&self) -> Moves {
+        Desk::ask(&self.boss, Start::Since(ago(TrafficRoute::WINDOW))).expect("an answer")
+    }
+
+    fn ids(moves: &Moves) -> Vec<MessageId> {
+        moves.messages.iter().map(|moved| moved.id).collect()
+    }
+}
+
+const MINUTE: Duration = Duration::from_secs(60);
+
+/// Break: send notices too, or name a member by its session.
+#[test]
+fn a_message_shows_who_wrote_to_whom_and_no_word_of_it() {
+    let desk = Desk::open();
+    let ask = desk.send(MINUTE * 5, "the lamp in T-0001 is out", |_| ());
+    desk.send(MINUTE * 4, "a notice", |sent| sent.notice = true);
+    let answer = desk.send(MINUTE * 3, "it burns", |sent| {
+        (sent.sender, sent.name, sent.to) = (PEER.to_owned(), "peer".to_owned(), vec![DEV.to_owned()]);
+        (sent.answer, sent.reply) = (true, Some(ask));
+    });
+
+    let moves = desk.moves();
+
+    let read: Vec<_> = moves
+        .messages
+        .iter()
+        .map(|moved| (moved.id, moved.from.as_str(), moved.to[0].as_str(), moved.kind))
+        .collect();
+    assert_eq!(
+        read,
+        [(ask, "dev", "peer", Kind::Ask), (answer, "peer", "dev", Kind::Answer)]
+    );
+    assert_eq!(moves.messages[0].task, Some(SHOWN.parse().expect("an id")));
+    assert!(moves.asks.is_empty() && !moves.more);
+    let wire = serde_json::to_string(&moves).expect("it writes");
+    assert!(!wire.contains("lamp") && !wire.contains("burns"), "{wire}");
+}
+
+/// An open ask shows however old it is, and a parked one as parked. Break: look for asks in the window alone.
+#[test]
+fn an_open_ask_shows_who_waits_for_whom() {
+    let desk = Desk::open();
+    let old = desk.send(TrafficRoute::WINDOW + MINUTE, "an old lamp", |_| ());
+    let parked = desk.send(MINUTE, "a new lamp", |_| ());
+    desk.log(|_| {
+        vec![Record::Parked(Parked {
+            id: parked,
+            by: PEER.to_owned(),
+            at: ago(Duration::ZERO),
+            until: Until::Time(At::from(Noon.now()) + MINUTE),
+            reason: "the shop is shut".to_owned(),
+        })]
+    });
+
+    let moves = desk.moves();
+
+    let asks: Vec<_> = moves
+        .asks
+        .iter()
+        .map(|ask| (ask.id, ask.to.as_str(), ask.state))
+        .collect();
+    assert_eq!(asks, [(old, "peer", Waits::Waiting), (parked, "peer", Waits::Parked)]);
+    assert_eq!(Desk::ids(&moves), [parked]);
+}
+
+/// Break: judge a message by its own words alone, and what answers a hidden one shows.
+#[test]
+fn a_message_that_names_a_hidden_task_goes_with_all_that_comes_after_it() {
+    let desk = Desk::open();
+    let named = desk.send(MINUTE * 9, "T-0008 needs you", |_| ());
+    let reply = desk.send(MINUTE * 8, "yes", |sent| {
+        (sent.answer, sent.reply) = (true, Some(named))
+    });
+    let follows = desk.send(MINUTE * 7, "and now?", |sent| sent.follows = Some(reply));
+    desk.send(MINUTE * 6, "a hand", |sent| sent.reply = Some(follows));
+    let other = desk.send(MINUTE * 5, "the lamp", |_| ());
+
+    let moves = desk.moves();
+
+    assert_eq!(Desk::ids(&moves), [other]);
+    assert_eq!(moves.asks.iter().map(|ask| ask.id).collect::<Vec<_>>(), [other]);
+}
+
+/// Break: keep what an earlier judge said, and the message about a pull request linked later shows.
+#[test]
+fn a_changed_judge_judges_the_messages_again() {
+    let desk = Desk::open();
+    let bare = desk.send(MINUTE * 3, "T-0001: #41 is ready", |_| ());
+    let linked = desk.send(MINUTE * 2, LINKED, |_| ());
+    let other = desk.send(MINUTE, "#41 of something", |_| ());
+    assert_eq!(Desk::ids(&desk.moves()), [bare, linked, other]);
+
+    desk.judges.now(Some(Judges::linking(&[LINKED])));
+    assert_eq!(Desk::ids(&desk.moves()), [other]);
+
+    desk.judges.now(None);
+    assert!(Desk::ask(&desk.boss, Start::Since(ago(MINUTE))).is_err());
+}
+
+/// Break: cut an answer without saying so, or begin the next with the message it ends with.
+#[test]
+fn a_long_window_comes_in_parts() {
+    let desk = Desk::open();
+    let first = desk.send(TrafficRoute::WINDOW + MINUTE, "too old", |sent| sent.offer = true);
+    desk.log(|mailroom| {
+        let next = mailroom.next_id();
+        let line = mailroom.line(first).expect("the line").message().expect("a message");
+        let ids = std::iter::successors(Some(next), |id| Some(id.next()));
+        ids.take(TrafficRoute::MOST + 1)
+            .map(|id| {
+                Record::Sent(Sent {
+                    id,
+                    at: ago(MINUTE),
+                    ..line.clone()
+                })
+            })
+            .collect()
+    });
+
+    let moves = desk.moves();
+    assert!(moves.more && moves.messages.len() == TrafficRoute::MOST);
+    let last = moves.messages.last().expect("a message").id;
+
+    let rest = Desk::ask(&desk.boss, Start::After(last)).expect("an answer");
+    assert_eq!(Desk::ids(&rest), [last.next()]);
+    assert!(!rest.more);
+    let whole = Desk::ask(&desk.boss, Start::After(first)).expect("an answer");
+    assert_eq!(whole.messages[0].id, moves.messages[0].id);
+}
+
+/// Break: answer any member.
+#[test]
+fn only_a_manager_reads_it() {
+    let desk = Desk::open();
+    let dev = Desk::served(&desk.room, &desk.judges, DEV);
+    assert!(Desk::ask(&dev, Start::Since(ago(MINUTE))).is_err());
+}

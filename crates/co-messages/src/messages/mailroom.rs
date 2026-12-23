@@ -19,6 +19,7 @@ use sha2::{Digest, Sha256};
 use thiserror::Error;
 
 use super::inbox::Inbox;
+use super::lately::Lately;
 use super::recent::Recent;
 use super::record::{
     Awaited, AwaitedDone, AwaitedRunDone, Ending, Genesis, Imported, KindOf, Merge, MergeLine, Merged, MessageId,
@@ -686,6 +687,25 @@ impl Mailroom {
         queues
     }
 
+    /// Each open ask with the member that owes its answer, by member, and whether it stands in the member's queue at
+    /// `now`: one that does not is parked.
+    pub(crate) fn open_asks(&self, now: At) -> Vec<(&str, &Sent, bool)> {
+        let mut asks: Vec<(&str, &Sent, bool)> = self
+            .index
+            .inboxes
+            .iter()
+            .flat_map(|(member, inbox)| inbox.open(now).map(|(sent, queued)| (member.as_str(), sent, queued)))
+            .collect();
+        asks.sort_by_key(|(member, sent, _)| (*member, sent.at));
+        asks
+    }
+
+    /// The messages at `since` or later, in the order logged, as far back as
+    /// [`TrafficRoute::WINDOW`](crate::traffic::TrafficRoute::WINDOW) before the last one.
+    pub(crate) fn lately(&self, since: At) -> Vec<MessageId> {
+        self.index.lately.since(since)
+    }
+
     /// Since when the ask gate stands, while it does.
     pub fn gated(&self) -> Option<At> {
         self.index.gate.as_ref().map(|gate| gate.since)
@@ -958,6 +978,8 @@ struct AskGate {
 #[derive(Debug, Default)]
 struct Index {
     recent: Recent,
+    /// The messages of the last days, in the order logged.
+    lately: Lately,
     inboxes: HashMap<String, Inbox>,
     /// Whether the fold is past the genesis line, from where messages ask.
     asking: bool,
@@ -1007,6 +1029,7 @@ impl Index {
             Record::Sent(sent) => {
                 self.highest = self.highest.max(Some(sent.id));
                 self.recent.add(sent.clone());
+                self.lately.add(sent);
                 self.places += 1;
                 let place = self.places;
                 self.sent.insert(sent.id, at);

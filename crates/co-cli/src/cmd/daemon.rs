@@ -620,11 +620,8 @@ impl Daemon {
             Ok(Budget { accounts: None, .. }) => {}
             Err(error) => tracing::error!(%error, "co daemon: the weekly budget's pace is not told"),
         }
-        let build = Build::at(self.main.join(BUILD));
-        if let Some(list) = build.page_file() {
-            let approvals = self.config.approvals.clone();
-            let screens = StoreScreens::of(build, approvals, Arc::clone(&kept), self.store.clone());
-            let screens = Arc::new(screens);
+        if let Some(list) = Build::at(self.main.join(BUILD)).page_file() {
+            let screens = self.screens(Arc::clone(&kept));
             running.start(&duties, LostEntries { screens, list }).map_err(started)?;
         }
         let staff = StoreStaffed::of(&self.home, Arc::clone(&kept), self.store.clone());
@@ -667,6 +664,13 @@ impl Daemon {
             running.start(&duties, Power { supply }).map_err(started)?;
         }
         Ok(Some(running))
+    }
+
+    /// The judge of what the owner's page shows, over the main checkout's `page.toml` as it stands at each ask.
+    fn screens(&self, staff: Arc<KeptStaff>) -> Arc<StoreScreens> {
+        let build = Build::at(self.main.join(BUILD));
+        let approvals = self.config.approvals.clone();
+        Arc::new(StoreScreens::of(build, approvals, staff, self.store.clone()))
     }
 
     /// GitHub through the main checkout's real `gh` and `git`, past the shims.
