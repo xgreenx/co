@@ -149,6 +149,23 @@ fn the_guides_read_a_folder_and_a_file() {
     );
 }
 
+/// A folder has one name however `recall.toml` spells it. Break: join the spelling as it stands.
+#[test]
+fn a_guide_is_named_by_its_plain_path() {
+    let company = tempfile::tempdir().expect("a folder");
+    let at = |path: &str| company.path().join(path);
+    for folder in ["build", "docs"] {
+        fs::create_dir(at(folder)).expect("a folder");
+    }
+    fs::write(at("docs/keys.md"), "# Keys\n").expect("a file");
+    for spelt in ["docs", "docs/", "./docs", "docs//keys.md", "./docs/./keys.md"] {
+        fs::write(at("build/recall.toml"), format!("guides = [\"{spelt}\"]\n")).expect("a file");
+        let guides = Build::at(at("build")).guides().expect("recall.toml reads");
+        let files: Vec<&str> = guides.iter().map(|one| one.file.as_str()).collect();
+        assert_eq!(files, ["docs/keys.md"], "{spelt}");
+    }
+}
+
 /// `notes.toml` names the task whose plan takes the notes a program could take the place of.
 #[test]
 fn the_notes_task_reads() {
