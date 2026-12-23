@@ -312,11 +312,11 @@ impl Company<'_> {
 
     /// All that keeps `request`'s PR from merging, whoever merges it, from `state` and what `github` tells of its
     /// reviews. For good: it is not open or at another head than `state`'s, and then nothing else is told; it is a
-    /// draft, stacked, held by a member, or goes into a branch that is not the repo's default; GitHub blocks it; a person's changes
-    /// request or the manager's changes at its head stand; a review group its change needs has not approved it. To be
-    /// read, and left out once `request` says it was: open points, a reviewer's standing changes, and checks that
-    /// failed or still run. An error while GitHub has not worked out whether it merges and nothing else stops it for
-    /// good.
+    /// draft, stacked, held by a member, or goes into a branch that is not the repo's default; GitHub blocks it; a
+    /// person's changes request or the manager's changes at its head stand; a review group its change needs has not
+    /// approved it. To be read, and left out once `request` says it was: open points, a reviewer's standing changes,
+    /// and checks that failed or still run. An error while GitHub has not worked out whether it merges and nothing else
+    /// stops it for good.
     pub fn stops(
         &self,
         github: &impl GitHub,
