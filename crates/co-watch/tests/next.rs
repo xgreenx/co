@@ -5,7 +5,7 @@ use std::convert::Infallible;
 
 use co_core::company::OWNER;
 use co_core::{At, Body, Config, Decision, MemberName, PrSettled, TaskId, Verdict};
-use co_fixtures::github::{Batch, FakeGitHub};
+use co_fixtures::github::{Batch, FakeGitHub, ci_at};
 use co_fixtures::tasks::{HEAD, REPO, TaskFolder, URL, session, verdict_of};
 use co_github::{Carry, Ci, GitHub, Known, MergeMethods, MergeState, MergeStatus, PrState, RollupState};
 use co_messages::envelope::MessageId;
@@ -110,7 +110,7 @@ fn github(ci: Ci) -> FakeGitHub {
 fn ci(head: &str, state: RollupState, failing: &[&str]) -> Ci {
     Ci {
         failing: failing.iter().map(|name| (*name).to_owned()).collect(),
-        ..Ci::at(head, Some(state), "t9", "main")
+        ..ci_at(head, Some(state), "t9", "main")
     }
 }
 

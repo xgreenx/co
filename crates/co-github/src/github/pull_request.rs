@@ -15,12 +15,27 @@ use crate::github::state::{MergeStatus, ReviewDecision, ReviewState, RollupState
 /// Agents posted under the owner's login until the App took every GitHub write; from then an unsigned note from
 /// that login is the owner's own.
 pub static APP_SINCE: LazyLock<At> = LazyLock::new(|| company::APP_SINCE.parse().expect("co's form of a time"));
-/// The author associations of a repo's own people: a note from anyone else asks the company for nothing.
-const MEMBERS: [&str; 3] = ["OWNER", "MEMBER", "COLLABORATOR"];
+/// An author's tie to the repository.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "SCREAMING_SNAKE_CASE")]
+pub enum Association {
+    /// It owns the repository.
+    Owner,
+    /// It is a member of the organization that owns it.
+    Member,
+    /// It was invited to it.
+    Collaborator,
+    /// Any other, such as `CONTRIBUTOR` or `NONE`.
+    #[default]
+    #[serde(other)]
+    Outside,
+}
 
-/// Whether an author association is one of the repo's own people's.
-pub(crate) fn member(association: &str) -> bool {
-    MEMBERS.contains(&association)
+impl Association {
+    /// Whether it is one of the repository's own people's: a note from anyone else asks the company for nothing.
+    pub fn inside(self) -> bool {
+        self != Self::Outside
+    }
 }
 
 /// Where a PR stands: open, merged or closed. GitHub spells it in capitals; co keeps it lowercase.
@@ -100,21 +115,6 @@ pub struct Merged {
 }
 
 impl PullRequest {
-    /// An open PR the App opened against `main`, at `head_sha`, with nothing else read.
-    pub fn open(reference: PullRequestRef, head_sha: impl Into<String>) -> Self {
-        Self {
-            reference,
-            head_sha: head_sha.into(),
-            base: "main".into(),
-            author: Login::app(),
-            bot: true,
-            changed_count: 0,
-            state: PrState::Open,
-            head_branch: String::new(),
-            base_sha: String::new(),
-        }
-    }
-
     /// Whether someone outside the company opened it: a person other than the owner.
     pub fn outside(&self) -> bool {
         self.author.opened_outside(self.bot)
@@ -227,8 +227,6 @@ impl FileDiff {
 /// GitHub's compare of `base...head`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Compare {
-    /// How head stands to base: ahead, behind, identical, diverged.
-    pub status: String,
     /// The files of `merge-base(base, head)..head`, fewer than GitHub's cap of 300.
     pub files: Vec<FileDiff>,
     /// The commit both sides share; empty where not read.
@@ -264,8 +262,8 @@ pub struct GitHubReview {
     pub state: ReviewState,
     /// Its author, as the REST API spells it; empty for a deleted account.
     pub author: String,
-    /// Its author's tie to the repo, as GitHub spells it: OWNER, MEMBER, COLLABORATOR, CONTRIBUTOR, NONE and the like.
-    pub association: String,
+    /// Its author's tie to the repository.
+    pub association: Association,
     /// Whether a bot wrote it.
     pub bot: bool,
     /// GitHub's id, in the order reviews are made.
@@ -280,7 +278,7 @@ impl GitHubReview {
 
     /// Whether one of the repo's own people wrote it, and no bot.
     pub fn by_member(&self) -> bool {
-        !self.bot && member(&self.association)
+        !self.bot && self.association.inside()
     }
 
     /// GitHub's changes-requested state, or a first line that starts "Changes requested", whoever wrote it, until
@@ -433,23 +431,6 @@ pub struct Ci {
 }
 
 impl Ci {
-    /// CI on `head` of the App's PR from `branch` into `base`, with `state` and no check named.
-    pub fn at(head: impl Into<String>, state: Option<RollupState>, branch: &str, base: &str) -> Self {
-        Self {
-            head: head.into(),
-            draft: false,
-            state,
-            failing: Vec::new(),
-            refused: Vec::new(),
-            failed: None,
-            opener: Login::app(),
-            branch: branch.into(),
-            base: base.into(),
-            cross: false,
-            passed: Vec::new(),
-        }
-    }
-
     /// Whether the company opened the PR.
     pub fn ours(&self) -> bool {
         self.opener.opened_by_us()

@@ -2,7 +2,7 @@
 
 use co_core::daemon::Serves as _;
 use co_core::{At, Clock, PrSettled, PullRequestRef};
-use co_fixtures::github::{Batch, FakeGitHub};
+use co_fixtures::github::{Batch, FakeGitHub, ci_at};
 use co_fixtures::tasks::{AT, REPO, TaskFolder, URL, session};
 use co_github::{Ci, PrState, RollupState, Settlement};
 use co_messages::members::KeptStaff;
@@ -129,7 +129,7 @@ fn pr(url: &str) -> PullRequestRef {
 
 /// CI on `head` in `state`, no check named.
 fn checks(head: &str, state: Option<RollupState>) -> Ci {
-    Ci::at(head, state, "t010-board-prs", "main")
+    ci_at(head, state, "t010-board-prs", "main")
 }
 
 fn standing(state: PrState, ci: Checks, failing: &[&str]) -> Standing {

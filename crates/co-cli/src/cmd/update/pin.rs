@@ -6,7 +6,7 @@ use std::fmt;
 
 use co_core::company::PROGRAM_REPOSITORY;
 use co_core::{Repo, Sha};
-use co_github::{ActionsRun, Conclusion, GitHub, GitHubError, JobAttempt, Merged};
+use co_github::{ActionsRun, Conclusion, GitHub, GitHubError, JobAttempt, Merged, RunEvent};
 use serde::Deserialize;
 
 /// The folder whose crate names the commit, with the toolchain that builds it.
@@ -19,8 +19,6 @@ const MAIN: &str = "main";
 const CHECKS: &str = ".github/workflows/ci.yml";
 /// Its job that passes when every other one did, so it fails too where a job got no machine.
 const GATE: &str = "ci";
-/// The event of a pull request's run.
-const REQUEST: &str = "pull_request";
 
 /// Why a commit is not built.
 #[derive(Debug, thiserror::Error)]
@@ -139,7 +137,9 @@ impl Pin {
             return Err(PinError::OffMain(self.clone()));
         }
         let runs = github.head_runs(repo, &self.rev).map_err(unread)?;
-        let own = self.checks(&runs, &self.rev, |run| run.head_branch == MAIN && run.event != REQUEST);
+        let own = self.checks(&runs, &self.rev, |run| {
+            run.head_branch == MAIN && run.event != RunEvent::PullRequest
+        });
         for run in &own {
             match self.outcome(run, github).map_err(unread)? {
                 Outcome::Passed => return Ok(()),
@@ -175,7 +175,10 @@ impl Pin {
             return Ok(false);
         }
         let runs = github.head_runs(repo, head)?;
-        match self.checks(&runs, head, |run| run.event == REQUEST).first() {
+        match self
+            .checks(&runs, head, |run| run.event == RunEvent::PullRequest)
+            .first()
+        {
             Some(run) => Ok(self.outcome(run, github)? == Outcome::Passed),
             None => Ok(false),
         }

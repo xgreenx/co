@@ -18,7 +18,7 @@ pub const FILE: &str = "harness.toml";
 pub struct HarnessToml {
     /// Each harness member's row, by name.
     #[serde(default)]
-    member: BTreeMap<String, MemberRow>,
+    member: BTreeMap<MemberName, MemberRow>,
     /// What every launcher shares.
     #[serde(default)]
     launcher: LauncherTable,
@@ -82,9 +82,7 @@ impl HarnessToml {
 
     /// The member's row.
     pub fn member(&self, name: &MemberName) -> Result<&MemberRow, ConfigError> {
-        self.member
-            .get(&name.0)
-            .ok_or_else(|| ConfigError::NoMember(name.clone()))
+        self.member.get(name).ok_or_else(|| ConfigError::NoMember(name.clone()))
     }
 
     /// The vendor's CLI under `home`, with the launcher's `folder`.

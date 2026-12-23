@@ -12,8 +12,8 @@ use co_core::{PullRequestRef, Repo as RepoName, Sha};
 use co_github::github::Result;
 use co_github::{
     ActionsRun, Activity, Annotation, ByPr, Ci, Compare, FileDiff, Gh, GitHub, GitHubError, GitHubReview, GitReads,
-    Head, Issue, IssueText, Job, JobAttempt, LinkState, ListedPr, Login, MergeMethod, MergeMethods, MergeState, Merged,
-    Merger, Note, PinState, PrState, PullRequest, SearchHit, SearchKind, Settlement, WorkflowRun,
+    Head, Issue, IssueText, JobAttempt, LinkState, ListedPr, Login, MergeMethod, MergeMethods, MergeState, Merged,
+    Merger, Note, PinState, PrState, PullRequest, RollupState, SearchHit, SearchKind, Settlement, WorkflowRun,
 };
 use tempfile::TempDir;
 
@@ -24,6 +24,38 @@ use crate::{Prepared, Program, store, tasks};
 pub const REPO: &str = tasks::REPO;
 /// The branch the fake's PRs are based on, as GitHub names a repository's default branch.
 pub const TRUNK: &str = "trunk";
+
+/// An open PR the App opened against `main`, at `head`, with nothing else read.
+pub fn opened(reference: PullRequestRef, head: impl Into<String>) -> PullRequest {
+    PullRequest {
+        reference,
+        head_sha: head.into(),
+        base: "main".into(),
+        author: Login::app(),
+        bot: true,
+        changed_count: 0,
+        state: PrState::Open,
+        head_branch: String::new(),
+        base_sha: String::new(),
+    }
+}
+
+/// CI on `head` of the App's PR from `branch` into `base`, with `state` and no check named.
+pub fn ci_at(head: impl Into<String>, state: Option<RollupState>, branch: &str, base: &str) -> Ci {
+    Ci {
+        head: head.into(),
+        draft: false,
+        state,
+        failing: Vec::new(),
+        refused: Vec::new(),
+        failed: None,
+        opener: Login::app(),
+        branch: branch.into(),
+        base: base.into(),
+        cross: false,
+        passed: Vec::new(),
+    }
+}
 
 /// A GitHub answered from maps a test fills: each read answers from its map, a missing entry as GitHub answers an
 /// unknown one. With `clone`, a commit's parents and every compare are read from that local repository, as GitHub
@@ -78,8 +110,8 @@ pub struct FakeGitHub {
     pub merged_as: BTreeMap<String, Vec<Merged>>,
     /// Every attempt at a run's jobs, by repository and run id.
     pub attempts: BTreeMap<(String, u64), Vec<JobAttempt>>,
-    /// Each run's jobs by repository and run id.
-    pub jobs: BTreeMap<(String, u64), Vec<Job>>,
+    /// The ids of each run's jobs by repository and run id.
+    pub jobs: BTreeMap<(String, u64), Vec<u64>>,
     /// Each job's log by repository and job id.
     pub logs: BTreeMap<(String, u64), String>,
     /// GitHub's compares by base and head.
@@ -287,7 +319,7 @@ impl FakeGitHub {
     /// Adds the open PR at `url` with head `head`, based on `TRUNK`, changing `files`.
     pub fn add(&mut self, url: &str, head: &str, files: &[&str]) {
         let reference: PullRequestRef = url.parse().expect("a PR link");
-        let mut pr = PullRequest::open(reference, head);
+        let mut pr = opened(reference, head);
         pr.base = TRUNK.into();
         pr.changed_count = files.len() as u64;
         self.prs.insert(url.to_owned(), pr);
@@ -352,15 +384,6 @@ impl FakeGitHub {
     /// GitHub's compare computed from the local repository: the merge base to the head, renames found.
     fn compare_local(repo: &Path, base: &str, head: &str) -> Result<Compare> {
         let (base, head) = (Self::rev(repo, base)?, Self::rev(repo, head)?);
-        let status = if base == head {
-            "identical"
-        } else if Self::ancestor(repo, &base, &head) {
-            "ahead"
-        } else if Self::ancestor(repo, &head, &base) {
-            "behind"
-        } else {
-            "diverged"
-        };
         let fork = repo.git(&["merge-base", &base, &head])?.trim().to_owned();
         let raw = repo.git(&["diff", "--raw", "-z", "-M", &fork, &head])?;
         let raw: Vec<&str> = raw.split('\0').collect();
@@ -396,7 +419,6 @@ impl FakeGitHub {
             });
         }
         Ok(Compare {
-            status: status.into(),
             files,
             merge_base: fork,
         })
@@ -421,8 +443,12 @@ impl FakeGitHub {
         })
     }
 
+    /// GitHub's refusal of a thing it does not hold, for the read of `what`.
     fn none(what: String) -> GitHubError {
-        GitHubError::NotFound(what)
+        GitHubError::Failed {
+            command: what,
+            stderr: "gh: Not Found (HTTP 404)".into(),
+        }
     }
 
     /// Comments `note` on the conversation of the PR at `url`.
@@ -715,7 +741,7 @@ impl GitHub for FakeGitHub {
             .unwrap_or_default())
     }
 
-    fn run_jobs(&self, repo: &RepoName, run: u64) -> Result<Vec<Job>> {
+    fn run_jobs(&self, repo: &RepoName, run: u64) -> Result<Vec<u64>> {
         self.jobs
             .get(&(repo.to_string(), run))
             .cloned()

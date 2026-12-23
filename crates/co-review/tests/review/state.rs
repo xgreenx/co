@@ -3,7 +3,7 @@
 use std::collections::BTreeMap;
 
 use co_core::{At, Decision, Verdict};
-use co_fixtures::github::FakeGitHub;
+use co_fixtures::github::{FakeGitHub, ci_at};
 use co_fixtures::pr;
 use co_fixtures::tasks::{HEAD, URL, verdict_of};
 use co_github::{Activity, Ci, Login, MergeState, MergeStatus, Note, PrState, ReviewDecision, RollupState};
@@ -27,7 +27,7 @@ struct Answers {
 impl Answers {
     /// An open PR of the App's at [`HEAD`] into `main`, one check passed, mergeable, with no note.
     fn passing() -> Answers {
-        let mut ci = Ci::at(HEAD, Some(RollupState::Success), "feature", "main");
+        let mut ci = ci_at(HEAD, Some(RollupState::Success), "feature", "main");
         ci.passed = vec!["tests".to_owned()];
         Answers {
             ci,

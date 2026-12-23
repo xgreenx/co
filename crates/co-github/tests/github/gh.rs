@@ -4,7 +4,7 @@ use std::time::{Duration, Instant};
 
 use co_core::company::OWNER_LOGIN;
 use co_core::{At, RunError};
-use co_fixtures::github::{Answer, ScriptedGh};
+use co_fixtures::github::{Answer, ScriptedGh, opened};
 use co_github::{Compare, FileDiff, GitHub, GitHubError, MergeMethod, Merger, PrState, PullRequest, SearchKind};
 
 use crate::{repo, sha};
@@ -29,7 +29,7 @@ fn compare_answer(files: &[(String, &str)]) -> String {
 }
 
 fn open_pr(base: &str) -> PullRequest {
-    let mut pr = PullRequest::open(URL.parse().expect("a PR link"), HEAD);
+    let mut pr = opened(URL.parse().expect("a PR link"), HEAD);
     pr.base = base.into();
     pr.base_sha = "b".repeat(40);
     pr
@@ -94,7 +94,6 @@ mod reads {
         assert_eq!(
             found,
             Compare {
-                status: "ahead".into(),
                 files,
                 merge_base: "f".repeat(40)
             }

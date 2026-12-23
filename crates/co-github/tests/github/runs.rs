@@ -1,7 +1,7 @@
 //! Workflow runs as Actions lists them: each row a run, and an answer of another shape an error.
 
 use co_fixtures::github::{Answer, ScriptedGh};
-use co_github::{ActionsRun, Conclusion, GitHub, GitHubError, JobAttempt};
+use co_github::{ActionsRun, Conclusion, GitHub, GitHubError, JobAttempt, RunEvent, RunStatus};
 
 use crate::{repo, sha};
 
@@ -28,9 +28,9 @@ mod head_runs {
             head_repo: "o/r".into(),
             head_branch: "t9".into(),
             head_sha: sha(HEAD),
-            status: "completed".into(),
+            status: RunStatus::Completed,
             conclusion: Some(Conclusion::Success),
-            event: "pull_request".into(),
+            event: RunEvent::PullRequest,
             id: 47_239_864_426,
             attempt: 2,
         };
@@ -38,6 +38,23 @@ mod head_runs {
         let argv = &script.calls()[0];
         assert!(argv.contains(&"--paginate".to_owned()));
         assert!(argv.contains(&format!("repos/o/r/actions/runs?head_sha={}&per_page=100", sha(HEAD))));
+    }
+
+    /// Break: refuse a status or an event the crate does not name.
+    #[test]
+    fn a_run_that_waits_keeps_githubs_word_for_it() {
+        let answer = listed("5", "1").replace("pull_request", "merge_group").replace(
+            r#""completed", "conclusion": "success""#,
+            r#""waiting", "conclusion": null"#,
+        );
+        let script = ScriptedGh::new(&[Answer::ok(answer)]);
+        let runs = script.gh().head_runs(&repo("o/r"), &sha(HEAD)).expect("the runs");
+        let [run] = runs.as_slice() else {
+            panic!("one run: {runs:?}")
+        };
+        assert_eq!(run.event, RunEvent::Other);
+        assert!(!run.completed());
+        assert_eq!(run.state(), "waiting");
     }
 
     #[test]

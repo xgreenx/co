@@ -492,7 +492,6 @@ mod files {
 
     fn compare(patch: &str, changes: u64) -> Compare {
         Compare {
-            status: "ahead".into(),
             files: vec![FileDiff {
                 filename: GATE_PY.into(),
                 status: "modified".into(),
@@ -605,7 +604,6 @@ mod compares {
     fn github() -> FakeGitHub {
         let mut github = FakeGitHub::new();
         github.compare_any = Some(Compare {
-            status: "ahead".into(),
             files: Vec::new(),
             merge_base: String::new(),
         });
