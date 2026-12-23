@@ -10,24 +10,17 @@ use std::process::Command;
 use co_core::Build;
 use co_fixtures::Prepared;
 use co_fixtures::github::Repo;
+use co_fixtures::roles::{ORG, REVIEWER, ROLES, THINKING};
 use co_github::{Git, GitReads, PinState};
 use co_roles::roles::{Catalog, Checkout, Compose, EXPORT, Pass, Personality, PinStateError, Roles, Served};
 use tempfile::TempDir;
 
 use super::fixture::Outcome;
 
-/// The developer's role, the personality pin and the common reads.
-const ROLES: &str = include_str!("../fixtures/roles/roles.toml");
-/// The reviewer's role, which the positions table's developer row names.
-const REVIEWER: &str = include_str!("../fixtures/roles/reviewer.toml");
-/// A positions table whose developer row names `developer` and `reviewer`.
-pub(crate) const ORG: &str = include_str!("../fixtures/roles/org.md");
 /// The commit the fixture's `build/roles.toml` names, which each company replaces with its remote's.
 const FIXTURE_PIN: &str = "cccccccccccccccccccccccccccccccccccccccc";
 /// `agents/CORE.md` at the remote's first commit.
 pub(crate) const CORE: &str = "# Core\n\n- **LN-59** Answer first.\n";
-/// `roles/THINKING.md`: a one-page section, a deeper one and a rule after them.
-const THINKING: &str = include_str!("../fixtures/roles/THINKING.md");
 
 /// Whether a task pin is on origin's main, as `co roles` reads it.
 pub(crate) fn merged(root: &Path, commit: &str) -> Result<PinState, PinStateError> {

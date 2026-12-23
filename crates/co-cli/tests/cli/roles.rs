@@ -16,6 +16,7 @@ use co_cli::main_head::MainHead;
 use co_core::company::CHECKOUT;
 use co_core::{At, Build, Env};
 use co_fixtures::github::Repo;
+use co_fixtures::roles::{ORG, REVIEWER, ROLES, THINKING};
 use co_fixtures::tasks::{TaskFolder, session};
 use co_fixtures::{Prepared, Program};
 use co_roles::roles::{Catalog, Checkout, Compose, EXPORT, PROMPTS, Personality};
@@ -24,14 +25,6 @@ use tempfile::TempDir;
 
 type Outcome<T = ()> = Result<T, Box<dyn Error>>;
 
-/// The developer's role, the personality pin and the common reads.
-const ROLES: &str = include_str!("../../../co-roles/tests/fixtures/roles/roles.toml");
-/// The reviewer's role, which the positions table's developer row names.
-const REVIEWER: &str = include_str!("../../../co-roles/tests/fixtures/roles/reviewer.toml");
-/// A positions table whose developer row names `developer` and `reviewer`.
-const ORG: &str = include_str!("../../../co-roles/tests/fixtures/roles/org.md");
-/// `roles/THINKING.md`, holding the sections every session reads at start.
-const THINKING: &str = include_str!("../../../co-roles/tests/fixtures/roles/THINKING.md");
 /// The commit the fixture's `build/roles.toml` names, replaced with the personality remote's.
 const FIXTURE_PIN: &str = "cccccccccccccccccccccccccccccccccccccccc";
 /// A launcher that names its checkout and runs that checkout's binary.
