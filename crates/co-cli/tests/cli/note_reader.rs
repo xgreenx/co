@@ -225,6 +225,7 @@ fn a_note_whose_event_stands_is_found_by_its_reader_s_question_too() -> Outcome 
         ..Form::from(Desk::form("It waits 30 s.", Vec::new(), None)?)
     };
     desk.wait(form.checked(&approvals()?)?)?;
+    fs::create_dir_all(desk.folder("home/.claude/projects"))?;
 
     let done = desk.read(&stream(true, true, r#""program":"","say":"","changes":[]"#))?;
     assert_eq!(done.status.code(), Some(0), "{done:?}");
