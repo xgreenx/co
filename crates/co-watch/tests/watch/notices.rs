@@ -2359,6 +2359,18 @@ fn a_member_s_comment_whose_lookup_failed_is_told_at_the_next_event() {
     assert_eq!(watched.next(), watched.merged());
 }
 
+/// Break: note the hour before the link is sent, and one whose notice failed is told to nobody.
+#[test]
+fn a_link_from_outside_whose_notice_failed_is_told_at_the_next_event() {
+    let watched = Watched::of(merged());
+    watched.refuse_next();
+    assert_eq!(watched.ask(&outside(By::Other, 1)), Reply::Answer(()));
+    watched.event(Kind::PullRequest, Some(9));
+
+    assert_eq!(watched.next(), watched.linked(1));
+    assert_eq!(watched.next(), watched.merged());
+}
+
 /// Break: keep a post that is gone, and each event after it asks again.
 #[test]
 fn a_contributor_s_deleted_comment_is_linked_and_not_asked_about_again() {
