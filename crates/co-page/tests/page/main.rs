@@ -6,3 +6,4 @@ mod members;
 mod parts;
 mod switches;
 mod tasks;
+mod waits;
