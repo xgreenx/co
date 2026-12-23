@@ -13,11 +13,13 @@ use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
 use crate::at::{At, AtError};
 use crate::company::read_role_or_owner;
+use crate::conclusion::Conclusion;
 use crate::config::Group;
 use crate::details::Details;
 use crate::orbit::Orbit;
 use crate::pr_state::PrState;
 use crate::row_id::{DecisionId, NoteId, WordId};
+use crate::subject::RunRef;
 
 /// The lines of a JSON lines text. A value may hold a Unicode line break (U+2028) raw, so only `\n` splits.
 pub fn json_lines(text: &str) -> Vec<&str> {
@@ -703,6 +705,23 @@ pub struct DispatchStarted {
     pub deletes: Vec<String>,
 }
 
+/// A run of a workflow that deploys something ended.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Deployed {
+    /// The run.
+    pub run: RunRef,
+    /// The attempt that ended, counted from 1.
+    pub attempt: u64,
+    /// What it deploys, in the owner's words.
+    pub name: String,
+    /// How it ended.
+    pub how: Conclusion,
+    /// When the attempt started.
+    pub started: At,
+    /// When it ended.
+    pub ended: At,
+}
+
 /// A merge the shim ran from the owner's account, recorded before gh runs.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Merged {
@@ -864,6 +883,7 @@ bodies! {
     Ran => "ran",
     WindowGranted => "window-granted",
     DispatchStarted => "dispatch-started",
+    Deployed => "deployed",
     ActGranted => "act-granted",
     Taken => "taken",
     LastRows => "last-rows",

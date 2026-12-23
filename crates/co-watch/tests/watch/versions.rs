@@ -101,6 +101,7 @@ fn run(id: u64, conclusion: Option<Conclusion>) -> WorkflowRun {
         workflow: WORKFLOW.into(),
         url: page(id),
         started: at(),
+        changed: at(),
         conclusion,
         attempt: 1,
     }
@@ -194,6 +195,7 @@ fn a_rerun_s_report_is_fetched() {
     desk.read();
     desk.pushes(WorkflowRun {
         started: "2026-12-31T10:00:00+00:00".parse().expect("co's form of a time"),
+        changed: "2026-12-31T10:00:00+00:00".parse().expect("co's form of a time"),
         attempt: 2,
         ..run(5, Some(Conclusion::Success))
     });
