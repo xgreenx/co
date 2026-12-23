@@ -22,7 +22,7 @@ use co_store::publish::LOG;
 use co_store::rank::{Kind, Rank};
 use co_store::roster::{Change, Seating, Session, Sitter};
 use co_store::store::{Store, StoreError, Writer};
-use co_store::task::{LoadError, NoCarry, Round, Seated, Step, Task, Turn, Who};
+use co_store::task::{LoadError, NoCarry, Round, Seated, Step, Task, Tasks as _, Turn, Who};
 use indexmap::IndexMap;
 
 type Outcome = Result<(), Box<dyn Error>>;
