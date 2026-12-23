@@ -30,8 +30,8 @@ impl Index {
                             continue;
                         }
                     };
-                    if !names.iter().any(|named| named.0 == name) {
-                        names.push(MemberName(name.to_owned()));
+                    if !names.iter().any(|named| named.as_str() == name) {
+                        names.push(name.parse()?);
                     }
                 }
                 Found::Members(names)
@@ -49,7 +49,7 @@ impl Index {
                 Found::Tasks(self.citing(subject).map(TaskId::try_from).collect::<Result<_, _>>()?)
             }
             Lookup::Memberships(name) => Found::Memberships(
-                self.memberships(store, &name.0)?
+                self.memberships(store, name.as_str())?
                     .into_iter()
                     .map(|(task, role)| {
                         Ok(Membership {

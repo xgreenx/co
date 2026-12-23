@@ -309,13 +309,10 @@ impl fmt::Display for Open<'_> {
                     "\n- ask {id} from {from} at {at}: answer it (co msg send {from} --re {id}, with --notice for an \
                      acknowledgement), hand it on (co msg hand {id} <member>) or park it (co msg park {id} --until \
                      <event> --reason <why>)",
-                    from = from.0
                 )?,
-                Item::Unread { id, from, at, .. } => write!(
-                    f,
-                    "\n- unread {id} from {from} at {at}: read it (co msg show {id})",
-                    from = from.0
-                )?,
+                Item::Unread { id, from, at, .. } => {
+                    write!(f, "\n- unread {id} from {from} at {at}: read it (co msg show {id})",)?
+                }
                 Item::Learned { task } => write!(
                     f,
                     "\n- learned {task}: say what you learned (co memory learned {task} <N-… or nothing>)"

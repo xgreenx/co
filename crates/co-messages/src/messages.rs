@@ -244,7 +244,7 @@ impl Prompt {
     pub fn naming(messages: &[Received]) -> Self {
         let envelopes = || messages.iter().map(|received| &received.message.envelope);
         let named: Vec<String> = envelopes()
-            .map(|envelope| format!("{} from {}", envelope.id, envelope.name.0))
+            .map(|envelope| format!("{} from {}", envelope.id, envelope.name))
             .collect();
         Self {
             ids: envelopes().map(|envelope| envelope.id).collect(),

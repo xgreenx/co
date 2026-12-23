@@ -7,8 +7,8 @@ use std::path::PathBuf;
 
 use co_adapters::{Adapter, AdapterError, Card, Conversation, Ended, Install, Output, Vendor, Written};
 use co_core::company::OWNER;
-use co_core::{LimitWindow, MemberName, PlanLimit};
-use co_fixtures::Program;
+use co_core::{LimitWindow, PlanLimit};
+use co_fixtures::{Program, member_name};
 use serde::{Deserialize, Serialize};
 use tempfile::TempDir;
 use yaml_rust2::{Yaml, YamlLoader};
@@ -37,7 +37,7 @@ const FLAGS: [&str; 11] = [
 fn card() -> Card {
     Card {
         role: "red-team".to_owned(),
-        name: MemberName("moss-1".to_owned()),
+        name: member_name("moss-1"),
         text: CARD.to_owned(),
     }
 }
@@ -114,11 +114,11 @@ impl Installed {
 
 /// Break: write the front matter with `format!`.
 #[test]
-fn a_member_name_with_yaml_in_it_stays_one_description() {
+fn a_role_with_yaml_in_it_stays_one_description() {
     let installed = Installed::new();
     let mut adapter = installed.adapter();
     let card = Card {
-        name: MemberName("moss-1\nmainAgent: false".to_owned()),
+        role: "red-team\nmainAgent: false".to_owned(),
         ..card()
     };
 
@@ -132,7 +132,7 @@ fn a_member_name_with_yaml_in_it_stays_one_description() {
     assert_eq!(fields["mainAgent"], Yaml::Boolean(true));
     assert_eq!(
         fields["description"].as_str(),
-        Some("moss-1\nmainAgent: false, the company's red-team")
+        Some("moss-1, the company's red-team\nmainAgent: false")
     );
 }
 

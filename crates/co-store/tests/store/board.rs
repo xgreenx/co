@@ -10,12 +10,12 @@ use std::thread;
 use std::time::Duration;
 
 use co_core::{
-    At, Blocker, Body, Build, Config, Created, Decision, Event, Joined, Limit, MemberName, Never, PrHeld, PrLinked,
-    PrSettled, PrState, Resolved, RouteName, Routed, Routing, StaffLimits, StepTaken, StoreJson, Verdict,
+    At, Blocker, Body, Build, Config, Created, Decision, Event, Joined, Limit, Never, PrHeld, PrLinked, PrSettled,
+    PrState, Resolved, RouteName, Routed, Routing, StaffLimits, StepTaken, StoreJson, Verdict,
 };
-use co_fixtures::Suite;
 use co_fixtures::github::{Batch, FakeGitHub};
 use co_fixtures::logs::Warnings;
+use co_fixtures::{Suite, member_name};
 use co_store::board::{Board, Listed, ListedSeat, Member, OpenBlocker, Pr, Table};
 use co_store::publish::LOG;
 use co_store::rank::{Kind, Rank};
@@ -703,7 +703,7 @@ fn a_standing_member_holds_no_seat_its_limits_keep_it_from() -> Outcome {
     folder.append(&task, "author", verdict, Some("self-review"))?;
     let limits = StaffLimits {
         limits: vec![Limit {
-            member: MemberName("rev-1".into()),
+            member: member_name("rev-1"),
             never: Never::Reviews,
             reason: "a test".into(),
         }],

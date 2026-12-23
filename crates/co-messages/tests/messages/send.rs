@@ -11,7 +11,8 @@ use std::time::{Duration, Instant};
 
 use co_core::company::{OWNER, PANEL};
 use co_core::daemon::{Caller, Handler, Reply, Request, Route};
-use co_core::{At, Clock, CompanySession, Limit, MemberName, Never, PullRequestRef, Refusal, StaffLimits};
+use co_core::{At, Clock, CompanySession, Limit, Never, PullRequestRef, Refusal, StaffLimits};
+use co_fixtures::member_name;
 use co_messages::answer::{Asking, Identify, Served};
 use co_messages::envelope::{Kind, MergeAsk, Outgoing, SendRoute, SentTo};
 use co_messages::members::{Reach, Staff};
@@ -92,7 +93,7 @@ struct Me;
 impl Identify for Me {
     fn asking(&self, _: &Caller) -> Result<Asking, Refusal> {
         Ok(Asking {
-            name: MemberName("me".to_owned()),
+            name: member_name("me"),
             member: ME.parse().unwrap_or_else(|e| panic!("{e}")),
             session: ME.parse().unwrap_or_else(|e| panic!("{e}")),
         })
@@ -322,7 +323,7 @@ fn a_message_to_a_name_is_logged_to_its_session_from_the_daemons_first_id() {
         .unwrap_or_else(|e| panic!("{e}"));
     assert_eq!(sent.id, MessageId::DAEMON);
     assert_eq!(sent.sessions(), [DEV_A]);
-    assert_eq!(sent.to[0].name, MemberName("dev-a".to_owned()));
+    assert_eq!(sent.to[0].name, member_name("dev-a"));
     let logged = desk.unread(DEV_A);
     assert_eq!(logged.len(), 1);
     assert_eq!((logged[0].sender.as_str(), logged[0].name.as_str()), (ME, "me"));
@@ -695,7 +696,7 @@ fn a_claude_session_that_joined_as_a_member_asks_as_that_member_from_its_own_ses
     assert_eq!(
         asking,
         Asking {
-            name: MemberName("me".to_owned()),
+            name: member_name("me"),
             member: ME.parse().unwrap_or_else(|e| panic!("{e}")),
             session: "local_joined".parse().unwrap_or_else(|e| panic!("{e}")),
         }
@@ -783,7 +784,7 @@ fn a_merge_line_waits_on_its_pull_request_until_its_merge_answers_it() {
 /// `name` never takes `never`.
 fn limit(name: &str, never: Never) -> Limit {
     Limit {
-        member: MemberName(name.to_owned()),
+        member: member_name(name),
         never,
         reason: "a test".to_owned(),
     }

@@ -112,9 +112,12 @@ impl Wait {
         }
         let mut senders: Vec<MemberName> = Vec::new();
         for sent in &heard {
-            let from = MemberName(sent.sender_name().to_owned());
-            if !senders.contains(&from) {
-                senders.push(from);
+            match sent.sender_name().parse() {
+                Ok(from) if !senders.contains(&from) => senders.push(from),
+                Ok(_) => {}
+                Err(error) => {
+                    tracing::warn!(id = %sent.id, %error, "co_messages::msg::wait: a message names its sender by no name");
+                }
             }
         }
         Look::Due(Arrived {

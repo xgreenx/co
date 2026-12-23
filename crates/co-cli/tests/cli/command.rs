@@ -13,7 +13,8 @@ use std::time::{Duration, Instant};
 use clap::Parser;
 use co_cli::{Area, Checked, Command, Company, Context};
 use co_core::daemon::Request;
-use co_core::{At, Build, Env, MemberName, PrLinked, Refusal, SystemClock, TaskId};
+use co_core::{At, Build, Env, PrLinked, Refusal, SystemClock, TaskId};
+use co_fixtures::member_name;
 use co_fixtures::tasks::{REPO, TaskFolder, URL, session};
 use co_messages::envelope::MessageId;
 use co_messages::messages::record::Wake;
@@ -174,13 +175,13 @@ fn a_forward_step_is_refused_while_its_caller_has_an_open_item() {
     let daemon = case.daemon(vec![
         Item::Ask {
             id: "M-0001".parse::<MessageId>().expect("an id"),
-            from: MemberName("dev-2".to_owned()),
+            from: member_name("dev-2"),
             at: "2026-12-17T18:00:00+00:00".parse::<At>().expect("a moment"),
             review: None,
         },
         Item::Unread {
             id: "M-0002".parse::<MessageId>().expect("an id"),
-            from: MemberName("co-watch".to_owned()),
+            from: member_name("co-watch"),
             at: "2026-12-17T18:01:00+00:00".parse::<At>().expect("a moment"),
             wake: Wake::Now,
             landed: None,
@@ -224,7 +225,7 @@ impl Command for Settling {
 fn ask_of(id: &str, from: &str, review: Option<ReviewAsk>) -> Item {
     Item::Ask {
         id: id.parse::<MessageId>().expect("an id"),
-        from: MemberName(from.to_owned()),
+        from: member_name(from),
         at: "2026-12-17T18:00:00+00:00".parse::<At>().expect("a moment"),
         review,
     }
@@ -326,7 +327,7 @@ impl Transcript {
     fn landed(&self) -> Item {
         Item::Unread {
             id: "M-0002".parse::<MessageId>().expect("an id"),
-            from: MemberName("dev-2".to_owned()),
+            from: member_name("dev-2"),
             at: "2026-12-17T18:01:00+00:00".parse::<At>().expect("a moment"),
             wake: Wake::Now,
             landed: Some(self.0.clone()),

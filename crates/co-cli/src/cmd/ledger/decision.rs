@@ -370,7 +370,7 @@ impl Recorded {
             merge: None,
         };
         let sent = ask::<SendRoute>(company.daemon()?, &outgoing, ANSWER)?;
-        let names: Vec<&str> = sent.to.iter().map(|to| to.name.0.as_str()).collect();
+        let names: Vec<&str> = sent.to.iter().map(|to| to.name.as_str()).collect();
         Ok(format!("{} with {}", names.join(", "), sent.id))
     }
 

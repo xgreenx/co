@@ -5,10 +5,11 @@ use co_core::company::{OWNER, OWNER_LOGIN};
 use co_core::daemon::{Caller, Handler, Reply, Route as _};
 use co_core::{
     Assigned, At, Body, Clock as _, Command, CommandRunner, Decision, Done, Env, FieldList, Home, IssueWatch, Limit,
-    MemberName, Never, PrHeld, PrLinked, PrSettled, PrState, PullRequestRef, Refusal, Routing, RunError, StaffLimits,
-    Unassigned, Verdict,
+    Never, PrHeld, PrLinked, PrSettled, PrState, PullRequestRef, Refusal, Routing, RunError, StaffLimits, Unassigned,
+    Verdict,
 };
 use co_fixtures::github::{Batch, FakeGitHub, ci_at};
+use co_fixtures::member_name;
 use co_fixtures::tasks::{AT, REPO, Stopped, TaskFolder, URL, session, step, verdict_of};
 use co_github::github::pull_request::Account;
 use co_github::{
@@ -557,7 +558,7 @@ impl Watched {
             reviewing: Some(task.id.clone()),
             limits: StaffLimits {
                 limits: vec![Limit {
-                    member: MemberName(off.into()),
+                    member: member_name(off),
                     never: Never::Anything,
                     reason: "a test".into(),
                 }],

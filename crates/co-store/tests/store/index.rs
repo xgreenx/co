@@ -12,8 +12,8 @@ use co_core::daemon::{self, Caller, Daemon, Handler, Unanswered};
 use co_core::{
     Assigned, Body, Created, Decision, Event, Joined, PrLinked, StepTaken, Unassigned, Verdict, WindowGranted,
 };
-use co_core::{IdError, MemberName, TaskId};
-use co_fixtures::Suite;
+use co_core::{IdError, TaskId};
+use co_fixtures::{Suite, member_name};
 use co_store::index::{Holder, Index, IndexError, Lookups};
 use co_store::lookup::{Found, Lookup, LookupRoute, Membership};
 use co_store::store::Store;
@@ -646,7 +646,7 @@ fn each_lookup_is_answered_from_the_index() -> Outcome {
         lookups.ask(&Lookup::TaskOf("https://github.com/ada/company/pull/10".parse()?))?,
         Found::Task(None)
     );
-    let names = |names: &[&str]| Found::Members(names.iter().map(|name| MemberName((*name).to_owned())).collect());
+    let names = |names: &[&str]| Found::Members(names.iter().map(|name| member_name(name)).collect());
     assert_eq!(
         lookups.ask(&Lookup::Holders("developer".into()))?,
         names(&["member", "rev-1"])
@@ -658,7 +658,7 @@ fn each_lookup_is_answered_from_the_index() -> Outcome {
         Found::Tasks(task_ids(&["T-0001", "T-0003"])?)
     );
     assert_eq!(
-        lookups.ask(&Lookup::Memberships(MemberName("member".into())))?,
+        lookups.ask(&Lookup::Memberships(member_name("member")))?,
         Found::Memberships(vec![Membership {
             task: "T-0001".parse::<TaskId>()?,
             role: "developer".into(),
@@ -688,7 +688,7 @@ fn a_holder_on_two_tasks_is_named_once() -> Outcome {
         ],
     )?;
     let found = logs.lookups()?.ask(&Lookup::Holders("developer".into()))?;
-    assert_eq!(found, Found::Members(vec![MemberName("member".into())]));
+    assert_eq!(found, Found::Members(vec![member_name("member")]));
     Ok(())
 }
 
@@ -712,7 +712,7 @@ fn the_handler_refuses_with_its_reason() -> Outcome {
         assert!(said.contains("is no P-, D-, M- or T- id"), "{id}: {said}");
     }
     logs.add("T-0003", "{not json\n{\"v\": 1, \"name\": \"member\"}\n")?;
-    let said = match logs.lookups()?.ask(&Lookup::Memberships(MemberName("member".into()))) {
+    let said = match logs.lookups()?.ask(&Lookup::Memberships(member_name("member"))) {
         Err(Unanswered::Refused(said)) => said,
         other => return Err(format!("not refused: {other:?}").into()),
     };

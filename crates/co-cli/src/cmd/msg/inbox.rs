@@ -187,7 +187,7 @@ impl fmt::Display for Shown<'_> {
                 f,
                 "reply to its sender: {} msg send {} --body-file -",
                 self.co.display(),
-                envelope.name.0
+                envelope.name
             )?;
         }
         Ok(())

@@ -5,7 +5,7 @@ use super::send::{BodyFile, Sent};
 use super::{ANSWER, Mail, Print as _};
 use clap::Args;
 use co_core::daemon::ask;
-use co_core::{MemberName, Refusal};
+use co_core::Refusal;
 use co_messages::envelope::MessageId;
 use co_messages::messages::record::Until;
 use co_messages::queue::{Gate, GateRoute, Gating, QueueCheck, Resolve, ResolveRoute, Resolved, Stop};
@@ -34,7 +34,7 @@ impl Hand {
     pub fn run(self, mail: &mut Mail<'_>) -> Result<ExitCode, Refusal> {
         let hand = Resolve::Hand {
             item: self.item,
-            to: MemberName(self.to.clone()),
+            to: self.to.parse()?,
             text: self.body_file.read()?,
         };
         let sent = ask::<ResolveRoute>(mail.daemon, &hand, ANSWER)?
@@ -139,7 +139,7 @@ impl fmt::Display for Switched<'_> {
             GateArg::Off => write!(f, "the ask gate is off from {}", self.gating.at)?,
         }
         for told in &self.gating.told {
-            write!(f, "; told {} of {} older ask(s)", told.member.0, told.asks)?;
+            write!(f, "; told {} of {} older ask(s)", told.member, told.asks)?;
         }
         writeln!(f)
     }

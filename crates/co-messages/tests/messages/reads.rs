@@ -10,7 +10,8 @@ use std::time::Duration;
 
 use co_core::company::OWNER;
 use co_core::daemon::{Caller, Handler, Reply, Route};
-use co_core::{At, Clock, MemberName, Refusal, TaskId};
+use co_core::{At, Clock, Refusal, TaskId};
+use co_fixtures::member_name;
 use co_messages::answer::{Answer, Asking, Identify, Served};
 use co_messages::envelope::{
     InboxAsk, InboxRoute, Kind, MessageId, ReadRoute, Received, Sender, ShowRoute, Unread, UnreadRoute,
@@ -101,7 +102,7 @@ struct Me;
 impl Identify for Me {
     fn asking(&self, _: &Caller) -> Result<Asking, Refusal> {
         Ok(Asking {
-            name: MemberName("me".to_owned()),
+            name: member_name("me"),
             member: ME.parse().unwrap_or_else(|e| panic!("{e}")),
             session: ME.parse().unwrap_or_else(|e| panic!("{e}")),
         })
@@ -287,17 +288,12 @@ fn unread_counts_each_name_s_members_and_refuses_a_name_that_names_none() {
         sent(2, LEAD, &[ME], "two"),
         sent(3, LEAD, &[OTHER], "three"),
     ]);
-    let names = |names: &[&str]| {
-        names
-            .iter()
-            .map(|name| MemberName((*name).to_owned()))
-            .collect::<Vec<_>>()
-    };
+    let names = |names: &[&str]| names.iter().map(|name| member_name(name)).collect::<Vec<_>>();
     let counts = desk
         .ask::<UnreadRoute>(&names(&["me", "developer", "lead-1"]))
         .unwrap_or_else(|e| panic!("{e}"));
     let count = |name: &str, count: u32| Unread {
-        name: MemberName(name.to_owned()),
+        name: member_name(name),
         count,
     };
     assert_eq!(counts, [count("me", 2), count("developer", 3), count("lead-1", 0)]);
@@ -328,7 +324,7 @@ fn the_caller_s_open_items_are_its_unread_messages_from_any_sender() {
     let open = desk.ask::<OpenRoute>(&()).unwrap_or_else(|e| panic!("{e}"));
     let unread = |n: u32, from: &str, wake: Wake| Item::Unread {
         id: id(n),
-        from: MemberName(from.to_owned()),
+        from: member_name(from),
         at: at(),
         wake,
         landed: None,
@@ -365,7 +361,7 @@ fn the_caller_s_open_items_end_with_the_closed_tasks_it_owes_its_answer_on() {
     };
     let unread = Item::Unread {
         id: id(1),
-        from: MemberName(LEAD.to_owned()),
+        from: member_name(LEAD),
         at: at(),
         wake: Wake::Now,
         landed: None,

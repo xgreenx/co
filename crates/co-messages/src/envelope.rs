@@ -7,7 +7,7 @@ use std::str::FromStr;
 use std::time::Duration;
 
 use co_core::daemon::Route;
-use co_core::{At, CompanySession, HookRoom, MemberName, PANEL, PassedOver, PullRequestRef, WATCHER};
+use co_core::{At, CompanySession, HookRoom, IdError, MemberName, PANEL, PassedOver, PullRequestRef, WATCHER};
 use co_session::session::SessionId;
 use co_store::publish::Stall;
 use jiff::Timestamp;
@@ -32,8 +32,14 @@ pub enum Sender {
 
 /// A text that is no sender: neither a member's session, the watcher's name nor the panel's.
 #[derive(Debug, Error)]
-#[error("{0:?} is no sender: a member's session such as local_0123, {WATCHER} or {PANEL}")]
-pub struct SenderError(String);
+pub enum SenderError {
+    /// It names nobody that sends.
+    #[error("{0:?} is no sender: a member's session such as local_0123, {WATCHER} or {PANEL}")]
+    Unknown(String),
+    /// Its name is no member's.
+    #[error(transparent)]
+    Name(#[from] IdError),
+}
 
 impl FromStr for Sender {
     type Err = SenderError;
@@ -45,7 +51,7 @@ impl FromStr for Sender {
             session => session
                 .parse()
                 .map(Sender::Member)
-                .map_err(|_| SenderError(text.to_owned())),
+                .map_err(|_| SenderError::Unknown(text.to_owned())),
         }
     }
 }
@@ -172,7 +178,7 @@ impl Received {
                 envelope: Envelope {
                     id: sent.id,
                     sender,
-                    name: MemberName(name.to_owned()),
+                    name: name.parse()?,
                     to,
                     address: sent.address.clone(),
                     kind,

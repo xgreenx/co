@@ -6,10 +6,9 @@ use std::fs;
 use std::sync::Arc;
 
 use co_core::{
-    At, LauncherRecord, Limit, MemberName, Never, Pid, Presence, ProcessStart, SessionRecords, StaffLimits, StaffList,
-    Wakes,
+    At, LauncherRecord, Limit, Never, Pid, Presence, ProcessStart, SessionRecords, StaffLimits, StaffList, Wakes,
 };
-use co_fixtures::Suite;
+use co_fixtures::{Suite, member_name};
 use co_messages::messages::mailroom::{History, Mailroom};
 use co_messages::messages::record::{MessageId, Record, Sent};
 use co_messages::messages::room::Room;
@@ -73,7 +72,7 @@ impl Staff {
             launchers: Launchers(suite.root().join("co-harness")),
             limits: StaffLimits {
                 limits: vec![Limit {
-                    member: MemberName("dev-1".into()),
+                    member: member_name("dev-1"),
                     never: Never::Reviews,
                     reason: "a test".into(),
                 }],
@@ -199,7 +198,7 @@ fn a_member_that_is_off_lists_as_off_with_nothing_unread() -> Outcome {
     let mut staff = Staff::open()?;
     staff.standings.limits.limits = ["dev-1", "lead-1"]
         .map(|name| Limit {
-            member: MemberName(name.into()),
+            member: member_name(name),
             never: Never::Anything,
             reason: "a test".into(),
         })

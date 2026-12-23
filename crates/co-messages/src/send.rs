@@ -4,8 +4,8 @@
 use std::sync::Arc;
 
 use co_core::{
-    Approvals, At, Clock, CompanySession, MANAGER, MemberName, PERFORMANCE_ENGINEER, PassedOver, PullRequestRef,
-    REVIEWER, Refusal, StaffLimits, Work,
+    Approvals, At, Clock, CompanySession, MANAGER, PERFORMANCE_ENGINEER, PassedOver, PullRequestRef, REVIEWER, Refusal,
+    StaffLimits, Work,
 };
 
 use crate::answer::{Answer, Asking};
@@ -131,7 +131,7 @@ impl Sending {
                     id: mailroom.next_id(),
                     at,
                     sender: asking.member.to_string(),
-                    name: asking.name.0.clone(),
+                    name: asking.name.to_string(),
                     to: Vec::new(),
                     address: ask.address,
                     text: ask.text,
@@ -201,7 +201,7 @@ impl Sending {
             .map(|(session, parked)| {
                 let opens = if parked { opens(&session) } else { None };
                 Recipient {
-                    name: MemberName(reach.directory.label(session.as_str()).to_owned()),
+                    name: reach.directory.name_of(&session),
                     rang: opens.is_some_and(|opens| opens <= at),
                     due: opens.filter(|opens| *opens > at),
                     // A stop is judged only for a parked wait, so none is named here.
@@ -330,7 +330,7 @@ impl Reach {
         let refused = to.iter().find_map(off).map(|limit| {
             Refusal::new(format!(
                 "{} is off ({}): no message goes to it.",
-                limit.member.0, limit.reason
+                limit.member, limit.reason
             ))
         });
         let on: Vec<String> = to.into_iter().filter(|member| off(member).is_none()).collect();

@@ -1,6 +1,7 @@
 //! How a received message reads on the wire: its meeting and its recipients' names.
 
-use co_core::{CompanySession, MemberName};
+use co_core::CompanySession;
+use co_fixtures::member_name;
 use co_messages::envelope::{Envelope, Kind, Message, MessageId, Received, Sender};
 use co_messages::messages::record::MeetingId;
 
@@ -14,7 +15,7 @@ fn a_received_message_carries_its_meeting_and_its_recipients_names() {
             envelope: Envelope {
                 id: id("M-0001"),
                 sender: Sender::Member(session("local_lead")),
-                name: MemberName("lead-2".into()),
+                name: member_name("lead-2"),
                 to: vec![session("local_dev"), session("local_gone")],
                 address: "developer".into(),
                 kind: Kind::Ask,

@@ -28,9 +28,9 @@ use co_cli::cmd::staff::StartInput;
 use co_core::company::OWNER;
 use co_core::daemon::{Socket, StoreId, ask};
 use co_core::{
-    At, Build, CompanySession, Env, Home, HookRoom, MemberName, Pid, Presence, StaffList, StaffRow, SystemClock,
-    Unwound,
+    At, Build, CompanySession, Env, Home, HookRoom, Pid, Presence, StaffList, StaffRow, SystemClock, Unwound,
 };
+use co_fixtures::member_name;
 use co_fixtures::store::GitStore;
 use co_messages::envelope::{
     Asking, DueAsk, DueRoute, Kind, MessageId, Outgoing, PostAsk, PostRoute, SendRoute, SentTo, Seq, StandsRoute,
@@ -446,7 +446,7 @@ impl Lab {
 /// Who the sender child is: dev-1, in its own session.
 fn dev() -> Asking {
     Asking {
-        name: MemberName("dev-1".to_owned()),
+        name: member_name("dev-1"),
         member: "local_dev".parse().unwrap_or_else(|e| panic!("{e}")),
         session: "local_dev".parse().unwrap_or_else(|e| panic!("{e}")),
     }

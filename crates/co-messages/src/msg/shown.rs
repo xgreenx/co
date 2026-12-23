@@ -34,7 +34,7 @@ impl fmt::Display for Header<'_> {
             f,
             "{} from {} to {} ({}) at {at}{kind}",
             envelope.id,
-            envelope.name.0,
+            envelope.name,
             envelope.address,
             labels.join(", ")
         )
