@@ -971,7 +971,14 @@ impl Kept {
             }
             Err(end) => {
                 self.forget(wake);
-                if matches!(end, WakeEnd::Failed(_)) && !held {
+                if let WakeEnd::Failed(why) = &end
+                    && !held
+                {
+                    tracing::warn!(
+                        member = wake.member.as_str(),
+                        why,
+                        "co_watch::ring: the wake failed; the member's messages wake it again after a wait"
+                    );
                     self.failed.insert(wake.member.clone(), now);
                 }
                 Ran::Ended(end)

@@ -125,6 +125,8 @@ A company is a git repository of its own, with a remote `origin` and a folder `b
    ```
    Fill in the goal, the constraints and the definition of done in the task's `intake.md`: a member reads them first.
 5. **Daemon:** keep `bin/co daemon` running, for example with launchd or systemd. On GitHub it works through the [`gh`](https://cli.github.com) command.
+
+   `bin/co msg ring`, kept running beside it, wakes a member whose session has ended: it resumes the conversation without a terminal, for the unread messages. It wakes only members it has seen running. Sign in with `claude` itself: a wake gets no key or token from your environment.
 6. **GitHub App:** two small programs, both executable, let git and `gh` act as your App. Each write to the tasks then publishes itself; without the App, push `.tasks` by hand.
    ```sh
    #!/bin/sh

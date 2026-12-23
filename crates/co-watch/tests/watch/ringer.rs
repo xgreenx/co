@@ -11,6 +11,7 @@ use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
 use co_core::daemon::{Daemon, Reply, Route, Unanswered};
+use co_fixtures::logs::Warnings;
 use co_fixtures::member_name;
 
 use co_core::{At, Clock, CompanySession, Home, SessionRecord, Sessions};
@@ -29,6 +30,7 @@ use co_watch::ringing::Ringing;
 use co_watch::state::StateFile;
 use jiff::{SignedDuration, Timestamp};
 use serde_json::value::{RawValue, to_raw_value};
+use tracing::Level;
 
 mod idle;
 mod notices;
@@ -738,7 +740,9 @@ fn a_failed_wake_is_retried_after_the_wait_and_never_counted_as_woken() {
     bench.mail.owes("peer", &[("M-200001", false)]);
     let failed = WakeEnd::Failed("claude exit 1: OAuth session expired".into());
     bench.launch.ends.lock().unwrap().push_back(Err(failed.clone()));
-    assert_eq!(bench.tick(&ringer)[0].1, Ran::Ended(failed));
+    let (ran, warned) = Warnings::at(Level::WARN, || bench.tick(&ringer));
+    assert_eq!(ran[0].1, Ran::Ended(failed));
+    assert!(warned.contains("OAuth session expired"), "{warned}");
     assert_eq!(bench.tick(&ringer), [], "not retried inside the wait");
     *bench.hands.0.lock().unwrap() = RETRY.as_secs();
     assert_eq!(bench.tick(&ringer)[0].1, Ran::Woke, "retried after it");
