@@ -220,6 +220,7 @@ fn a_word_to_nobody_goes_to_the_managers_who_answer_what_the_program_does_not_do
         (2, line("manager", "good morning"), false),
         (3, pause(), true),
         (4, Word::Stop, true),
+        (5, Word::GoOn, true),
     ] {
         let sent = post.say(form, word);
         assert_eq!(sent.len(), 1, "{sent:?}");

@@ -268,7 +268,12 @@ impl Words {
                     false => Err(NotSaid::Fixed(*word)),
                 };
             }
-            Word::About { .. } | Word::Staff { .. } | Word::Task { .. } | Word::Stop | Word::Quiet { .. } => {}
+            Word::About { .. }
+            | Word::Staff { .. }
+            | Word::Task { .. }
+            | Word::Stop
+            | Word::GoOn
+            | Word::Quiet { .. } => {}
         }
         Ok(String::new())
     }

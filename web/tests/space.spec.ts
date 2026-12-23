@@ -1,6 +1,8 @@
 // The space in 3D. A picture is drawn by the processor here, so it is small and nothing asks how fast it is.
 
 import type { Page } from '@playwright/test'
+import { bend } from '../space/look/creatures/herd.js'
+import { Vector3 } from '../three/three.js'
 import { expect, test } from './open.js'
 
 test.use({ viewport: { width: 900, height: 600 } })
@@ -284,78 +286,96 @@ test('without 3D the flat map stays and offers nothing else', async ({ company, 
   await expect(page.getByRole('button', { name: 'In 3D' })).toBeHidden()
 })
 
-// Break: change one number in the last lines of `BODY`, or in `bend`.
-test('the lamps of a creature move as its body does', async ({ company, page }) => {
-  await company.open()
-  const apart = await page.evaluate(async () => {
-    const load = <T>(path: string): Promise<T> => import(path)
-    const { BODY } = await load<typeof import('../space/look/creatures/shaders.js')>('/space/look/creatures/shaders.js')
-    const { bend } = await load<typeof import('../space/look/creatures/herd.js')>('/space/look/creatures/herd.js')
-    const { Vector3 } = await load<typeof import('../three/three.js')>('/three/three.js')
-    const gl = document.createElement('canvas').getContext('webgl2')!
-    const program = gl.createProgram()
-    const head = `#version 300 es
+/** Has the graphics card move points of a body, each given by its attributes; `size` is a unit's length in dots. */
+const moved = (page: Page, size: number, points: Record<string, number[]>[]) =>
+  page.evaluate(
+    async ([size, points]) => {
+      const path = '/space/look/creatures/shaders.js'
+      const { BODY }: typeof import('../space/look/creatures/shaders.js') = await import(path)
+      const gl = document.createElement('canvas').getContext('webgl2')!
+      const program = gl.createProgram()
+      const head = `#version 300 es
 #define attribute in
 #define varying out
 uniform mat4 projectionMatrix, modelViewMatrix;
 in mat4 instanceMatrix;
 in vec3 position, normal;
 `
-    const paint = '#version 300 es\nprecision highp float;\nout vec4 dot;\nvoid main() { dot = vec4(1.); }'
-    for (const [kind, text] of [
-      [gl.VERTEX_SHADER, head + BODY],
-      [gl.FRAGMENT_SHADER, paint],
-    ] as const) {
-      const shader = gl.createShader(kind)!
-      gl.shaderSource(shader, text)
-      gl.compileShader(shader)
-      if (!gl.getShaderParameter(shader, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(shader)!)
-      gl.attachShader(program, shader)
-    }
-    gl.transformFeedbackVaryings(program, ['gl_Position'], gl.SEPARATE_ATTRIBS)
-    gl.linkProgram(program)
-    if (!gl.getProgramParameter(program, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(program)!)
-    gl.useProgram(program)
-    const same = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]
-    for (const name of ['projectionMatrix', 'modelViewMatrix'])
-      gl.uniformMatrix4fv(gl.getUniformLocation(program, name), false, same)
-    gl.uniform1f(gl.getUniformLocation(program, 'tall'), 900)
-    const give = (name: string, ...values: number[]) => {
-      const at = gl.getAttribLocation(program, name)
-      if (at >= 0) gl.vertexAttrib4f(at, values[0], values[1] ?? 0, values[2] ?? 0, values[3] ?? 1)
-    }
-    const matrix = gl.getAttribLocation(program, 'instanceMatrix')
-    for (let i = 0; i < 4; i++) gl.vertexAttrib4fv(matrix + i, same.slice(i * 4, i * 4 + 4))
-    const moved = gl.createBuffer()
-    gl.bindBufferBase(gl.TRANSFORM_FEEDBACK_BUFFER, 0, moved)
-    gl.bufferData(gl.TRANSFORM_FEEDBACK_BUFFER, 16, gl.STREAM_READ)
-    let most = 0
-    let least = Infinity
-    for (const [x, y, z] of [
-      [0.8, 0.1, -0.2],
-      [-0.1, 0.3, 0.1],
-      [-1.4, -0.2, 0.3],
-    ])
-      for (const pose of [
-        { beat: 3, start: 0.6, fold: 0.2, haste: 0.4, ask: 1, off: true },
-        { beat: 47, start: 0.1, fold: 0.9, haste: 0.7, ask: 0, off: false },
-      ]) {
-        give('position', x, y, z)
-        give('live', pose.beat, pose.fold, pose.off ? pose.haste : -pose.haste, 1)
-        give('self', 0, pose.ask, pose.start, 1.25)
-        give('tissue', 0, 0, 0, 0)
+      const paint = '#version 300 es\nprecision highp float;\nout vec4 dot;\nvoid main() { dot = vec4(1.); }'
+      for (const [kind, text] of [[gl.VERTEX_SHADER, head + BODY], [gl.FRAGMENT_SHADER, paint]] as const) {
+        const shader = gl.createShader(kind)!
+        gl.shaderSource(shader, text)
+        gl.compileShader(shader)
+        if (!gl.getShaderParameter(shader, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(shader)!)
+        gl.attachShader(program, shader)
+      }
+      gl.transformFeedbackVaryings(program, ['gl_Position', 'near'], gl.INTERLEAVED_ATTRIBS)
+      gl.linkProgram(program)
+      if (!gl.getProgramParameter(program, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(program)!)
+      gl.useProgram(program)
+      const same = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]
+      for (const name of ['projectionMatrix', 'modelViewMatrix'])
+        gl.uniformMatrix4fv(gl.getUniformLocation(program, name), false, same)
+      // The shader takes a body at the eye itself for a thousandth away.
+      gl.uniform1f(gl.getUniformLocation(program, 'tall'), size / 1000)
+      const matrix = gl.getAttribLocation(program, 'instanceMatrix')
+      for (let i = 0; i < 4; i++) gl.vertexAttrib4fv(matrix + i, same.slice(i * 4, i * 4 + 4))
+      gl.bindBufferBase(gl.TRANSFORM_FEEDBACK_BUFFER, 0, gl.createBuffer())
+      gl.bufferData(gl.TRANSFORM_FEEDBACK_BUFFER, 20, gl.STREAM_READ)
+      return points.map((point) => {
+        for (const [name, values] of Object.entries(point)) {
+          const at = gl.getAttribLocation(program, name)
+          if (at >= 0) gl.vertexAttrib4fv(at, [...values, 0, 0, 0].slice(0, 4))
+        }
         gl.beginTransformFeedback(gl.POINTS)
         gl.drawArrays(gl.POINTS, 0, 1)
         gl.endTransformFeedback()
-        const told = new Float32Array(4)
+        const told = new Float32Array(5)
         gl.getBufferSubData(gl.TRANSFORM_FEEDBACK_BUFFER, 0, told)
-        const from = new Vector3(x, y, z)
-        const [body, lamp] = [new Vector3(...told), bend(from.clone(), pose, 1.25)]
-        most = Math.max(most, body.distanceTo(lamp))
-        least = Math.min(least, body.distanceTo(from))
-      }
-    return { most, least }
-  })
-  expect(apart.least).toBeGreaterThan(0.01)
-  expect(apart.most).toBeLessThan(0.0005)
+        const [x, y, z, , near] = told
+        return { at: [x, y, z], near }
+      })
+    },
+    [size, points] as const,
+  )
+
+const STILL = { live: [0, 0, 0, 1], self: [0, 0, 0, 0], tissue: [0, 0, 0, 0], normal: [0, 1, 0], limb: [0, 0, 0, 0] }
+
+// Break: change one number in the last lines of `BODY`, or in `bend`.
+test('the lamps of a creature move as its body does', async ({ company, page }) => {
+  await company.open()
+  const poses = [
+    { beat: 3, start: 0.6, fold: 0.2, haste: 0.4, ask: 1, off: true },
+    { beat: 47, start: 0.1, fold: 0.9, haste: 0.7, ask: 0, off: false },
+  ]
+  const spots = [[0.8, 0.1, -0.2], [-0.1, 0.3, 0.1], [-1.4, -0.2, 0.3]].flatMap((spot) =>
+    poses.map((pose) => ({ spot: new Vector3(...spot), pose })),
+  )
+  const bodies = await moved(
+    page,
+    900,
+    spots.map(({ spot, pose: { beat, fold, haste, off, ask, start } }) => ({
+      ...STILL,
+      position: spot.toArray(),
+      live: [beat, fold, off ? haste : -haste, 1],
+      self: [0, ask, start, 1.25],
+    })),
+  )
+  for (const [i, { spot, pose }] of spots.entries()) {
+    const body = new Vector3(...bodies[i].at)
+    expect(body.distanceTo(spot)).toBeGreaterThan(0.01)
+    expect(body.distanceTo(bend(spot.clone(), pose, 1.25))).toBeLessThan(0.0005)
+  }
+})
+
+// Breaks: leave the widening out, or the fainter light.
+test('a thin limb far away is as wide as a dot, and as much fainter', async ({ company, page }) => {
+  await company.open()
+  // A point on top of a tube through the middle; its last number is how thick the tube is.
+  const tube = (thick: number) => ({ ...STILL, position: [0, thick, 0], limb: [0, 0, 0, thick] })
+  const [thin, thick] = await moved(page, 50, [tube(0.004), tube(0.05)])
+  expect(thin.at[1] * 50).toBeCloseTo(0.87)
+  expect(thin.near).toBeCloseTo((0.004 * 50) / 0.87)
+  expect(thick.at[1]).toBeCloseTo(0.05)
+  expect(thick.near).toBe(1)
 })

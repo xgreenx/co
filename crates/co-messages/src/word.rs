@@ -85,6 +85,8 @@ pub enum Word {
     },
     /// Stops all work.
     Stop,
+    /// Lets all work go on after a stop.
+    GoOn,
     /// Puts an item of the owner's list off.
     Later {
         /// The item's number.
@@ -130,6 +132,7 @@ impl Word {
             | Word::Free { .. }
             | Word::Orbit { .. }
             | Word::Stop
+            | Word::GoOn
             | Word::Later { .. }
             | Word::Pause { .. }
             | Word::Quiet { .. }
@@ -150,13 +153,14 @@ impl Word {
             | Word::Staff { .. }
             | Word::Assign { .. }
             | Word::Stop
+            | Word::GoOn
             | Word::Undo { .. } => false,
         }
     }
 
     /// Whether the program does what it says, so that nobody has to answer it.
     pub fn by_program(&self) -> bool {
-        self.undoable() || matches!(self, Word::Stop | Word::Undo { .. })
+        self.undoable() || matches!(self, Word::Stop | Word::GoOn | Word::Undo { .. })
     }
 
     /// The sentence it makes. `about` is what it answers or takes back, in words: the item's question, or the sentence of
@@ -174,6 +178,7 @@ impl Word {
             Word::Free { task, on: false } => format!("I see every request of {task} first."),
             Word::Orbit { task, to } => format!("{task} goes to {}.", Place(*to)),
             Word::Stop => "Stop all work.".to_owned(),
+            Word::GoOn => "Go on with all work.".to_owned(),
             Word::Later { item, until } => {
                 format!(
                     "Item {item} comes back on {}.",

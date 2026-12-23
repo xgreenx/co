@@ -10,8 +10,8 @@ use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use co_core::Site;
 use co_core::daemon::{Daemon, Reply, Route, Unanswered};
+use co_core::{PageLook, Site};
 use co_messages::button::{Sent, Stand};
 use co_messages::door::{EnterRoute, Entered, Knock, KnockRoute, Knocked, Look, LookRoute, Pass};
 use co_messages::envelope::Seq;
@@ -19,12 +19,18 @@ use co_messages::msg::press::routes::{Became, FromBrowser, PressRoute, ReadListR
 use co_messages::traffic::{Moves, Start, TrafficRoute};
 use co_messages::word::LONGEST;
 use co_page::day::{Ask, Day, DayRoute};
+use co_page::decisions::{self, Decisions, DecisionsRoute};
 use co_page::follow::{Follow, FollowRoute, Followed, Marks};
+use co_page::look;
 use co_page::members::{Crew, MembersRoute};
+use co_page::notes::{Learned, NotesRoute};
+use co_page::roles::{RolesRoute, Setups};
 use co_page::switches::{Quiet, Switches, SwitchesRoute};
 use co_page::tasks::{Standing, TasksRoute};
 use co_page::waits::{OnOwner, WaitsRoute};
+use co_page::wishes::{Wishes, WishesRoute};
 use co_page::words::{Heard, WordsRoute};
+use co_watch::versions::{Document, Failed, VersionsRoute};
 use co_web::{AtDoor, PAGES, Server};
 use flate2::read::GzDecoder;
 use regex::Regex;
@@ -228,6 +234,7 @@ impl Page {
             asked: "Proxy-Host".parse().expect("a header"),
             login: "Proxy-Login".parse().expect("a header"),
             outside: "Proxy-Outside".parse().expect("a header"),
+            sign_in: None,
         };
         thread::spawn(move || Server::new(site, company).serve(&listener));
         Page {
@@ -546,16 +553,17 @@ fn a_wait_ends_with_another_look() {
 const SAFARI: &str = "User-Agent: Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.0 Safari/605.1.15\r\n";
 const CHROME: &str = "User-Agent: Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/143.0.0.0 Safari/537.36\r\n";
 
-/// Breaks, each in turn: take the browser's name from `User-Agent` alone, and Chrome passes for Brave; or read the brands
-/// of what calls itself Chrome alone, and a script in Chrome that writes another `User-Agent` gets a code.
+/// Break: take the browser's name from `User-Agent` alone, and Brave passes for Chrome.
 #[test]
-fn a_browser_that_knocks_is_named_and_one_that_members_drive_gets_no_code() {
+fn a_browser_that_knocks_is_named_and_gets_a_code() {
     let company = Company::default().replies::<KnockRoute>(&Reply::Answer(knocked()));
     let page = Page::of(company.clone());
     let brave = format!("{CHROME}Sec-CH-UA: \"Brave\";v=\"143\", \"Chromium\";v=\"143\"\r\n");
+    let chrome = format!("{CHROME}Sec-CH-UA: \"Google Chrome\";v=\"143\", \"Chromium\";v=\"143\"\r\n");
     for (headers, name) in [
         (SAFARI, "Safari, Mac"),
         (brave.as_str(), "Brave, Mac"),
+        (chrome.as_str(), "Chrome, Mac"),
         (
             "User-Agent: Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:146.0) Gecko/20100101 Firefox/146.0\r\n",
             "Firefox, Windows",
@@ -572,17 +580,6 @@ fn a_browser_that_knocks_is_named_and_one_that_members_drive_gets_no_code() {
         };
         assert_eq!(company.asked::<KnockRoute>(), [knock]);
     }
-    let chrome = format!("{CHROME}Sec-CH-UA: \"Google Chrome\";v=\"143\", \"Chromium\";v=\"143\"\r\n");
-    let driven = format!("{CHROME}Sec-CH-UA: \"Chromium\";v=\"143\"\r\n");
-    let renamed = format!("{SAFARI}Sec-CH-UA: \"Google Chrome\";v=\"143\", \"Chromium\";v=\"143\"\r\n");
-    for headers in [CHROME, &chrome, &driven, &renamed] {
-        assert_eq!(
-            at_door(&page.post("/door/knock", headers, "")),
-            AtDoor::Driven,
-            "{headers}"
-        );
-    }
-    assert!(company.asked::<KnockRoute>().is_empty());
 }
 
 /// The answer of the door.
@@ -848,6 +845,91 @@ fn a_question_reaches_the_daemon_as_the_routes_own_ask() {
 
     let answer = page.get("/answers/page.words");
     assert_eq!(serde_json::from_str::<Heard>(&answer.body).expect("the answer"), heard);
+}
+
+/// Break: leave the route of a view out of the questions, and the view opens empty.
+#[test]
+fn each_view_that_loads_by_itself_gets_its_answer() {
+    let learned = Learned {
+        notes: Vec::new(),
+        waiting: 1,
+        unread: 2,
+    };
+    let decided = Decisions {
+        decisions: Vec::new(),
+        next: Some("P-0007".parse().expect("a decision")),
+        unread: 3,
+    };
+    let setups = Setups {
+        roles: Vec::new(),
+        unread: 4,
+    };
+    let versions = Document {
+        report: None,
+        failed: Some(Failed { why: None }),
+    };
+    let look = PageLook {
+        creatures: BTreeMap::from([("writer".to_owned(), "moth".to_owned())]),
+        orbits: BTreeMap::new(),
+    };
+    let wishes = Wishes {
+        wishes: Vec::new(),
+        unread: 5,
+    };
+    let company = Company::default()
+        .replies::<NotesRoute>(&Reply::Answer(learned.clone()))
+        .replies::<DecisionsRoute>(&Reply::Answer(decided.clone()))
+        .replies::<RolesRoute>(&Reply::Answer(setups.clone()))
+        .replies::<VersionsRoute>(&Reply::Answer(versions.clone()))
+        .replies::<look::LookRoute>(&Reply::Answer(look.clone()))
+        .replies::<WishesRoute>(&Reply::Answer(wishes.clone()));
+    let page = Page::of(company.clone());
+
+    let answer = page.get("/answers/page.notes");
+    assert_eq!(
+        serde_json::from_str::<Learned>(&answer.body).expect("the answer"),
+        learned
+    );
+    assert_eq!(company.asked::<NotesRoute>(), [()]);
+
+    let answer = page.get("/answers/page.decisions?task=T-0001&before=P-0009");
+    assert_eq!(
+        serde_json::from_str::<Decisions>(&answer.body).expect("the answer"),
+        decided
+    );
+    let ask = decisions::Ask {
+        task: Some("T-0001".parse().expect("a task")),
+        before: Some("P-0009".parse().expect("a decision")),
+    };
+    assert_eq!(company.asked::<DecisionsRoute>(), [ask]);
+
+    let answer = page.get("/answers/page.roles");
+    assert_eq!(
+        serde_json::from_str::<Setups>(&answer.body).expect("the answer"),
+        setups
+    );
+    assert_eq!(company.asked::<RolesRoute>(), [()]);
+
+    let answer = page.get("/answers/versions.read");
+    assert_eq!(
+        serde_json::from_str::<Document>(&answer.body).expect("the answer"),
+        versions
+    );
+    assert_eq!(company.asked::<VersionsRoute>(), [()]);
+
+    let answer = page.get("/answers/page.look");
+    assert_eq!(
+        serde_json::from_str::<PageLook>(&answer.body).expect("the answer"),
+        look
+    );
+    assert_eq!(company.asked::<look::LookRoute>(), [()]);
+
+    let answer = page.get("/answers/page.wishes");
+    assert_eq!(
+        serde_json::from_str::<Wishes>(&answer.body).expect("the answer"),
+        wishes
+    );
+    assert_eq!(company.asked::<WishesRoute>(), [()]);
 }
 
 /// Break: pass on a field that the ask does not know, or the last of two, and the address asks what nobody checked.

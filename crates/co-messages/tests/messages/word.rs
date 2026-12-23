@@ -229,6 +229,7 @@ fn each_form_makes_its_sentence() {
         desk.sentence(16, about("T-0001", " The oven is hot. ")),
         "About T-0001: The oven is hot."
     );
+    assert_eq!(desk.sentence(17, Word::GoOn), "Go on with all work.");
     let later = Word::Later {
         item: 5,
         until: at("2026-12-24T09:00:00+01:00"),

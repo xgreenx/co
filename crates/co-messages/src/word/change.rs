@@ -1,13 +1,13 @@
-//! What a word of the owner's changes: a task's orbit, the switch over its merges, its pause, how this machine's builds
-//! go, when an item of the owner's list comes back, and each of them taken back. The line it writes carries the word's
-//! number.
+//! What a word of the owner's changes: whether all work is held, a task's orbit, the switch over its merges, its pause,
+//! how this machine's builds go, when an item of the owner's list comes back, and each of them but the hold taken back:
+//! another word ends that. The line it writes carries the word's number.
 
 use co_core::company::{OWNER, OWNER_WORD};
 use co_core::{
     At, Body, Event, MergesWithoutOwner, Moved, Paused, Refusal, Resumed, Routing, TaskId, Unplaced, WordId,
 };
 use co_github::NoCarry;
-use co_store::roster::{Change, FOLDER, Quieted, Roster, RosterError, Session};
+use co_store::roster::{Change, FOLDER, Hold, Proof, Quieted, Roster, RosterError, Session};
 use co_store::store::{Store, StoreError, Writer};
 use co_store::task::{LoadError, Task, Tasks as _};
 use thiserror::Error;
@@ -40,6 +40,11 @@ pub enum Applied {
     Task(Box<Task>),
     /// The item of the owner's list, as it stands then.
     Item(Box<Item>),
+    /// Whether all work is held.
+    Work {
+        /// Whether the hold stands.
+        held: bool,
+    },
     /// How this machine's builds go: slowly, or not.
     Builds {
         /// Whether they go slowly.
@@ -67,6 +72,9 @@ pub enum NotChanged {
     /// The word to take back is none this can take back.
     #[error(transparent)]
     Word(#[from] NotSaid),
+    /// The word lifts no hold: it was said before the one that stands.
+    #[error(transparent)]
+    Lift(#[from] Refusal),
     /// The staff log does not read.
     #[error(transparent)]
     Roster(#[from] RosterError),
@@ -112,6 +120,7 @@ impl Thing {
             | Word::Staff { .. }
             | Word::Assign { .. }
             | Word::Stop
+            | Word::GoOn
             | Word::Later { .. }
             | Word::Quiet { .. }
             | Word::Undo { .. } => None,
@@ -231,6 +240,11 @@ impl Changes<'_> {
             _ => None,
         };
         let names = undone.as_ref().map_or(Some(word), |undone| undone.word.as_ref());
+        match word {
+            Word::Stop => return self.stop(said).map(|held| Applied::Work { held }),
+            Word::GoOn => return self.go_on(said).map(|held| Applied::Work { held }),
+            _ => {}
+        }
         if let Some(Word::Later { item, until }) = names {
             let item = match &undone {
                 Some(undone) => self.put_off(said, *item, |before| Changes::back(before, undone.id)),
@@ -272,6 +286,45 @@ impl Changes<'_> {
             Ok::<_, NotChanged>(write.append(&task.id, body, writer, None)?)
         })?;
         Ok(Applied::Task(Box::new(task)))
+    }
+
+    /// Writes the owner's hold of all work under the number of `said`, also while one stands, so that nothing the owner
+    /// said before lifts it; whether one stands then. The same word again writes nothing: only
+    /// another word holds again.
+    fn stop(&self, said: &Said) -> Result<bool, NotChanged> {
+        self.store.write(|write| {
+            let roster = write.read_log(FOLDER)?.parse::<Roster>()?;
+            let entry = said.id.to_string();
+            if roster.held_by(&entry) {
+                return Ok(roster.hold.is_some());
+            }
+            let hold = Hold {
+                at: At::exact(write.now()),
+                entry,
+                words: said.sentence.clone(),
+            };
+            write.add_lines(FOLDER, &[Change::from(hold).line()?], "held")?;
+            Ok(true)
+        })
+    }
+
+    /// Lifts the owner's hold of all work under the number of `said`; whether one stands then. Where none stands, and for
+    /// the same word again, it writes nothing. It is refused for a word said before the hold.
+    fn go_on(&self, said: &Said) -> Result<bool, NotChanged> {
+        self.store.write(|write| {
+            let roster = write.read_log(FOLDER)?.parse::<Roster>()?;
+            if roster.hold.is_none() || roster.lifts.contains(&said.id.to_string()) {
+                return Ok(roster.hold.is_some());
+            }
+            let proof = Proof::Word {
+                id: said.id,
+                at: said.at,
+                typed: &said.sentence,
+            };
+            let lift = roster.lift(&proof, write.now())?;
+            write.add_lines(FOLDER, &[lift.line()?], "lifted")?;
+            Ok(false)
+        })
     }
 
     /// Writes under the number of `said` when item `n` of the owner's list comes back: at what `until` answers for the
