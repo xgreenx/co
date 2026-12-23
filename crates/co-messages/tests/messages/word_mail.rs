@@ -1,5 +1,6 @@
 //! The owner's words as messages: whom each reaches, and the answer that alone goes back to the owner.
 
+use std::fs;
 use std::sync::Arc;
 
 use co_core::{Build, Config, Limit, MemberName, Never, Refusal, StaffLimits, TaskId, Way, WordId};
@@ -78,6 +79,20 @@ impl Post {
         let said = self.mail.words.press(SAFARI, form, word).expect("the word is written");
         self.mail.deliver().expect("it goes");
         self.messages(said.id)
+    }
+
+    /// The words as the next daemon opens them.
+    fn next(&self) -> WordMail {
+        let approvals = Config::load(&Build::compiled()).expect("the settings").approvals;
+        let clock = self.desk.sending.clock.clone();
+        let words = Words::open(self.folder.path(), Arc::new(Everybody), approvals, clock);
+        WordMail {
+            words: Arc::new(words),
+            room: Arc::clone(&self.mail.room),
+            staff: Arc::clone(&self.mail.staff),
+            limits: Arc::clone(&self.mail.limits),
+            clock: self.mail.clock.clone(),
+        }
     }
 
     /// The messages of the word `word`, in the order logged.
@@ -161,21 +176,36 @@ fn a_word_the_last_daemon_wrote_down_goes_out_with_the_next() {
     let post = Post::new();
     let said = post.mail.words.press(SAFARI, 1, line("me", "hello")).expect("a word");
     assert_eq!(post.messages(said.id), []);
-    let approvals = Config::load(&Build::compiled()).expect("the settings").approvals;
-    let clock = post.desk.sending.clock.clone();
-    let words = Words::open(post.folder.path(), Arc::new(Everybody), approvals, clock);
-    let next = WordMail {
-        words: Arc::new(words),
-        room: Arc::clone(&post.mail.room),
-        staff: Arc::clone(&post.mail.staff),
-        limits: Arc::clone(&post.mail.limits),
-        clock: post.mail.clock.clone(),
-    };
+    let next = post.next();
     next.deliver().expect("it goes");
     let to = next
         .room
         .read(|mailroom| mailroom.inbox(ME).unread().map(|sent| sent.word()).collect::<Vec<_>>());
     assert_eq!(to, [Some(said.id)]);
+}
+
+/// Break: skip a word whose form does not read, and what the owner said with a form of a later co reaches nobody.
+#[test]
+fn a_word_with_a_form_of_a_later_co_asks_the_managers() {
+    let post = Post::new();
+    let said = post
+        .mail
+        .words
+        .press(SAFARI, 1, about("T-0001", "hello"))
+        .expect("a word");
+    let log = post.folder.path().join("words.jsonl");
+    let written = fs::read_to_string(&log).expect("the log");
+    let later = written.replace(r#""says":"about""#, r#""says":"sing""#);
+    assert_ne!(later, written);
+    fs::write(&log, later).expect("the log");
+    post.next().deliver().expect("it goes");
+    let sent = post.messages(said.id);
+    assert_eq!(sent.len(), 1, "{sent:?}");
+    assert_eq!(sent[0].text, "About T-0001: hello");
+    assert_eq!(
+        (sent[0].to.as_slice(), sent[0].notice),
+        ([BOSS.to_owned()].as_slice(), false)
+    );
 }
 
 /// Break: make every word an ask, and a manager has to answer what the program did.

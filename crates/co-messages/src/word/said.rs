@@ -188,9 +188,9 @@ impl Words {
         self.company.lead(task)
     }
 
-    /// Writes down what the owner sent, as it `came` in, with `form`, and answers it with its number; `mark` is that of the
-    /// sentence the owner read. The same form sent again answers the word it made, whatever has changed since. Nothing is
-    /// written for a word that is refused.
+    /// Writes down what the owner sent, as it `came` in, with `form`, and answers it with its number; `mark` is that of
+    /// the sentence the owner read. The same form sent again answers the word it made, whatever has changed since.
+    /// Nothing is written for a word that is refused.
     pub fn say(&self, came: Came<'_>, form: FormId, mark: &Mark, word: Word) -> Result<Said, NotSaid> {
         let word = word.tidy()?;
         let mut log = self.log()?;

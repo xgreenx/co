@@ -48,7 +48,8 @@ impl WordCommand {
     }
 }
 
-/// A word as it prints: its number, moment and browser, what its way leaves out, its sentence, and which part of it the owner typed.
+/// A word as it prints: its number, moment and browser, what its way leaves out, its sentence, and which part of it the
+/// owner typed.
 struct Shown<'a>(&'a Said);
 
 impl fmt::Display for Shown<'_> {
