@@ -362,7 +362,7 @@ pub struct PrSettled {
     pub state: PrState,
 }
 
-/// A linked PR that merges only once another linked PR settles.
+/// A linked PR that was to merge only once another linked PR settled, as logs of the past hold it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PrHeld {
     /// The held PR's link.

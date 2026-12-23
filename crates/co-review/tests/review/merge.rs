@@ -4,7 +4,7 @@
 use std::collections::BTreeMap;
 
 use co_core::company::OWNER;
-use co_core::{AskedMethod, At, Decision, PrHeld, PrState, PullRequestRef, Sha, Verdict};
+use co_core::{AskedMethod, At, Decision, PrState, PullRequestRef, Sha, Verdict};
 use co_fixtures::github::{FakeGitHub, ci_at};
 use co_fixtures::pr;
 use co_fixtures::tasks::{HEAD, REPO, URL, verdict_of};
@@ -418,23 +418,6 @@ fn the_managers_changes_at_the_head_hold_the_merge_and_any_others_stop_it_until_
             (merged, says) => return Err(format!("{merged:?}, not {says:?}").into()),
         }
     }
-    Ok(())
-}
-
-#[test]
-fn a_held_pr_waits_for_the_one_it_is_held_until() -> Outcome {
-    let desk = Desk::open()?;
-    let until = pr!(8).to_owned();
-    let url = URL.to_owned();
-    desk.write_as("team-lead", PrHeld { url, until })?;
-    let why = Merge {
-        desk: &desk,
-        github: &github(),
-        read: true,
-    }
-    .by("manager")?
-    .unwrap_err();
-    assert!(why.contains(concat!("is held until ", pr!(8))), "{why}");
     Ok(())
 }
 

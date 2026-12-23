@@ -5,8 +5,7 @@ use co_core::company::{OWNER, OWNER_LOGIN};
 use co_core::daemon::{Caller, Handler, Reply, Route as _};
 use co_core::{
     Assigned, At, Body, Clock as _, Command, CommandRunner, Decision, Done, Env, FieldList, Home, IssueWatch, Limit,
-    Never, PrHeld, PrLinked, PrSettled, PrState, PullRequestRef, Refusal, Routing, RunError, StaffLimits, Unassigned,
-    Verdict,
+    Never, PrLinked, PrSettled, PrState, PullRequestRef, Refusal, Routing, RunError, StaffLimits, Unassigned, Verdict,
 };
 use co_fixtures::github::{Batch, FakeGitHub, ci_at};
 use co_fixtures::member_name;
@@ -945,9 +944,6 @@ trait Links {
     /// `url` linked to `task` by `member`.
     fn link_as(&self, member: &str, task: &str, url: &str);
 
-    /// `url` of `task` held by its team lead until `until` settles.
-    fn hold(&self, task: &str, url: &str, until: &str);
-
     /// PR 9 of `task` approved at `sha` by `member`, a standing reviewer when it has no role there.
     fn approve(&self, task: &str, member: &str, sha: &str);
 
@@ -967,15 +963,6 @@ impl Links for TaskFolder {
         };
         self.append(task, &session(member), linked.into(), None)
             .expect("a link");
-    }
-
-    fn hold(&self, task: &str, url: &str, until: &str) {
-        let held = PrHeld {
-            url: url.into(),
-            until: until.into(),
-        };
-        self.append(task, &session("local_team-lead"), held.into(), None)
-            .expect("a hold");
     }
 
     fn approve(&self, task: &str, member: &str, sha: &str) {
@@ -1109,22 +1096,6 @@ fn a_merge_wakes_the_member_whose_pr_was_stacked_on_it() {
     }
 }
 
-/// Break: look for the stacked PRs alone, and a landing order recorded with `co pr hold` wakes nobody at its end.
-#[test]
-fn a_merge_wakes_the_member_whose_pr_was_held_until_it() {
-    let held = |folder: &TaskFolder, task: &Task| {
-        twelve_linked(folder, task);
-        folder.hold(&task.id, &pr(12), URL);
-    };
-    let watched = Watched::with(heads([(pr(12), onto("main"))]), false, held);
-
-    watched.event(Kind::PullRequest, Some(9));
-
-    assert_eq!(watched.next(), watched.merged());
-    let freed = format!("{}, held until it", pr(12));
-    assert_eq!(watched.next(), watched.freed("local_architect", &freed));
-}
-
 /// Break: tell the linker of the merge whoever else hears of it, and it reads the merge twice; one notice per PR, and
 /// the developer is woken twice.
 #[test]
@@ -1132,30 +1103,28 @@ fn a_merge_that_frees_the_linker_s_own_prs_is_one_notice_naming_them() {
     let own = |folder: &TaskFolder, task: &Task| {
         folder.link(&task.id, &pr(12));
         folder.link(&task.id, &pr(13));
-        folder.hold(&task.id, &pr(13), URL);
     };
-    let watched = Watched::with(heads([(pr(12), onto(BRANCH)), (pr(13), onto("main"))]), false, own);
+    let watched = Watched::with(heads([(pr(12), onto(BRANCH)), (pr(13), onto(BRANCH))]), false, own);
 
     watched.event(Kind::PullRequest, Some(9));
     watched.event(Kind::PullRequestReview, Some(9));
 
-    let freed = format!("{}, stacked on it; {}, held until it", pr(12), pr(13));
+    let freed = format!("{}, stacked on it; {}, stacked on it", pr(12), pr(13));
     assert_eq!(watched.next(), watched.freed("local_developer", &freed));
     assert_eq!(watched.next(), watched.reviewed());
 }
 
-/// Break: read who waited at a merge alone, and a hold until a PR that closed ends with nobody told; tell the linker
+/// Break: read who waited at a merge alone, and a close wakes nobody; tell the linker
 /// too, and it reads a close it made itself.
 #[test]
 fn a_close_unmerged_wakes_each_member_whose_pr_waited_on_it_once() {
     let waited = |folder: &TaskFolder, task: &Task| {
         twelve_linked(folder, task);
         folder.link_as("local_peer", &task.id, &pr(13));
-        folder.hold(&task.id, &pr(13), URL);
     };
     let github = FakeGitHub {
         settled: [(URL.to_owned(), settlement(PrState::Closed))].into(),
-        ..heads([(pr(12), onto(BRANCH)), (pr(13), onto("main"))])
+        ..heads([(pr(12), onto(BRANCH)), (pr(13), onto(BRANCH))])
     };
     let watched = Watched::with(github, false, waited);
     let told = |member: &str, waited: &str| {
@@ -1167,7 +1136,7 @@ fn a_close_unmerged_wakes_each_member_whose_pr_waited_on_it_once() {
 
     let stacked = format!("{}, stacked on it", pr(12));
     assert_eq!(watched.next(), told("local_architect", &stacked));
-    let held = format!("{}, held until it", pr(13));
+    let held = format!("{}, stacked on it", pr(13));
     assert_eq!(watched.next(), told("local_peer", &held));
     watched.event(Kind::PullRequest, Some(9));
     watched.event(Kind::PullRequestReview, Some(9));
