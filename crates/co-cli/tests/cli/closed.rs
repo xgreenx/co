@@ -228,20 +228,22 @@ fn a_line_put_right_and_refused_stays_refused() -> Outcome {
     Ok(())
 }
 
-/// Break: leave the path or the rule out of the answer.
+/// Break: leave the path, the rule or the settings' own word out of the answer.
 #[test]
-fn the_member_reads_the_path_and_its_rule() -> Outcome {
+fn the_member_reads_the_path_its_rule_and_what_to_do_instead() -> Outcome {
     let desk = Desk::open(SETTINGS)?;
-    let expected = Decision {
+    let text = "This command names ~/.vault/a, which `Read(~/.vault/**)` in .claude/settings.json closes to every \
+                session. Run it without that path. To leave a folder out of a search, name the folders beside it. What \
+                you need from there, ask your lead.";
+    let refused = |why: String| Decision {
         permission_decision: Some("deny".to_owned()),
-        permission_decision_reason: Some(
-            "This command names ~/.vault/a, which `Read(~/.vault/**)` in .claude/settings.json closes to every session. \
-             Run it without that path; what you need from there, ask for."
-                .to_owned(),
-        ),
+        permission_decision_reason: Some(why),
         additional_context: None,
         updated_input: None,
     };
+    assert_eq!(desk.answer("cat ~/.vault/a")?, Some(refused(text.to_owned())));
+    desk.switch("closed = true\n[instead]\n\"Read(~/.vault/**)\" = \"A copy is in ~/notes.\"\n")?;
+    let expected = refused(format!("{text} A copy is in ~/notes."));
     assert_eq!(desk.answer("cat ~/.vault/a")?, Some(expected));
     Ok(())
 }

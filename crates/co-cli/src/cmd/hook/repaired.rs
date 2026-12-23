@@ -1,6 +1,7 @@
 //! A Bash call whose line zsh would misread, put right before it runs: for the members `build/shell.toml` names, with
 //! each change written down.
 
+use std::collections::BTreeMap;
 use std::io;
 
 use co_core::{At, Build, Clock as _, ConfigError, Refusal, SystemClock, ToolUseId};
@@ -30,6 +31,9 @@ pub struct ShellToml {
     /// Whether a line that names a path `.claude/settings.json` closes is refused.
     #[serde(default)]
     pub(crate) closed: bool,
+    /// What a member does instead of using a path that a rule closes, by the rule as `.claude/settings.json` spells it.
+    #[serde(default)]
+    pub(crate) instead: BTreeMap<String, String>,
 }
 
 impl ShellToml {

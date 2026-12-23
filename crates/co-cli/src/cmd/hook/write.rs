@@ -24,7 +24,7 @@ use serde_json::value::{RawValue, to_raw_value};
 
 use crate::Context;
 use crate::cmd::hook::call::ToolCall;
-use crate::cmd::hook::closed::{Closed, Named};
+use crate::cmd::hook::closed::Closed;
 use crate::cmd::hook::post::Event;
 use crate::cmd::hook::repaired::{self, Repaired, ShellToml};
 use co_core::shell::Ran;
@@ -131,17 +131,22 @@ impl PreInput {
         Ok(config.only_way() && self.writes_memory(ctx.company.home()?.path()))
     }
 
-    /// The closed path the call's line names, while `build/shell.toml` has such a line refused.
-    fn closed(&self, ctx: &Context<'_>) -> Result<Option<Named>, Refusal> {
+    /// Why the call's line is refused, when it names a closed path and `build/shell.toml` has such a line refused.
+    fn closed(&self, ctx: &Context<'_>) -> Result<Option<String>, Refusal> {
         let line = self.call.tool_input.command.as_deref();
         let Some(line) = line.filter(|_| SHELL.contains(&self.call.tool_name.as_str())) else {
             return Ok(None);
         };
-        if !ShellToml::of(ctx.company.build())?.closed {
+        let shell = ShellToml::of(ctx.company.build())?;
+        if !shell.closed {
             return Ok(None);
         }
         let home = ctx.company.home()?.path();
-        Ok(Closed::of(&ctx.company.main_checkout()?, home)?.named(line, &self.cwd, home))
+        let named = Closed::of(&ctx.company.main_checkout()?, home)?.named(line, &self.cwd, home);
+        Ok(named.map(|named| match shell.instead.get(&named.rule) {
+            Some(instead) => format!("{named} {instead}"),
+            None => named.to_string(),
+        }))
     }
 
     /// Whether the call writes into the memory folder of a Claude project under `home`.
@@ -236,7 +241,7 @@ impl WriteHook {
         let closed = input.closed(ctx);
         let refusal = match &closed {
             _ if refused => Some(LINE.into()),
-            Ok(named) => named.as_ref().map(|named| named.to_string().into()),
+            Ok(why) => why.clone().map(Cow::Owned),
             Err(_) => None,
         };
         let decision = match (refusal, closed) {

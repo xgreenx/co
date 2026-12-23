@@ -68,8 +68,8 @@ impl fmt::Display for Named {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(
             f,
-            "This command names {}, which `{}` in {SETTINGS} closes to every session. Run it without that path; what you \
-             need from there, ask for.",
+            "This command names {}, which `{}` in {SETTINGS} closes to every session. Run it without that path. To leave a \
+             folder out of a search, name the folders beside it. What you need from there, ask your lead.",
             self.path, self.rule
         )
     }
