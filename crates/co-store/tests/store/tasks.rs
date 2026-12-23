@@ -531,6 +531,10 @@ impl Carries for Asked {
         Ok(true)
     }
 
+    fn reads_on(&mut self, _url: &str, _before: &Verdict, _after: &Verdict) -> Result<bool, Infallible> {
+        Ok(true)
+    }
+
     fn hold(&mut self, _held: bool) {}
 
     fn expect(&mut self, _: &[&str]) {}

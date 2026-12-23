@@ -51,6 +51,11 @@ impl Traffic {
         })
     }
 
+    /// Whether `member` sent any message.
+    pub fn wrote(&self, member: &str) -> bool {
+        self.sent.contains_key(member)
+    }
+
     /// Whether `id` is a message sent to `member`.
     pub fn received(&self, member: &str, id: MessageId) -> bool {
         self.received.get(member).is_some_and(|ids| ids.contains(&id))

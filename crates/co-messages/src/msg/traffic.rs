@@ -4,7 +4,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::{Arc, Mutex, PoisonError};
 
 use co_core::daemon::Serves;
-use co_core::{At, Clock, CompanySession, MemberName, PageScreen, Refusal, Repo, Screens, TaskId};
+use co_core::{At, Clock, CompanySession, MemberName, PageScreen, Refusal, Repo, Screens, TaskId, WordId};
 use co_store::roster::Directory;
 
 use crate::envelope::{Kind, MessageId};
@@ -127,7 +127,7 @@ impl Judge<'_> {
 
     /// `sent` as the page shows it; none for one that moves nobody.
     fn moved(&self, sent: &Sent) -> Option<Moved> {
-        if sent.notice {
+        if sent.notice || sent.word().is_some() {
             return None;
         }
         let kind = match sent {
@@ -135,7 +135,12 @@ impl Judge<'_> {
             _ if sent.asks_answer() => Kind::Ask,
             _ => Kind::Answer,
         };
-        let to: Vec<MemberName> = sent.to.iter().filter_map(|to| self.member(to)).collect();
+        let to: Vec<MemberName> = sent
+            .to
+            .iter()
+            .filter(|to| to.parse::<WordId>().is_err())
+            .filter_map(|to| self.member(to))
+            .collect();
         if to.is_empty() {
             return None;
         }
