@@ -19,6 +19,7 @@ use co_github::{
 use tempfile::TempDir;
 
 use crate::prepared::Folder;
+use crate::tasks::BASE_TIP;
 use crate::{Prepared, Program, store, tasks};
 
 /// The repository every fake answer names.
@@ -335,6 +336,7 @@ impl FakeGitHub {
         let reference: PullRequestRef = url.parse().expect("a PR link");
         let mut pr = opened(reference, head);
         pr.base = TRUNK.into();
+        pr.base_sha = BASE_TIP.into();
         pr.changed_count = files.len() as u64;
         self.prs.insert(url.to_owned(), pr);
         self.files

@@ -71,6 +71,7 @@ impl Merges {
     /// PR 9 open at [`HEAD`], with no verdict.
     fn new() -> Merges {
         let mut github = FakeGitHub::new();
+        github.add(URL, HEAD, &[]);
         github.head_states.insert(URL.into(), open());
         github.merge_state.insert(URL.into(), state(MergeStatus::Clean));
         Merges {
