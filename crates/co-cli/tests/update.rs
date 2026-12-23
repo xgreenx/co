@@ -725,29 +725,23 @@ impl Pushed {
 #[test]
 fn a_run_on_main_passed_when_its_gate_did() {
     const TESTS: &str = "Tests on Linux";
-    let cases: [(u64, &[(u64, &str, bool, &str)]); 2] = [
-        (
-            1,
-            &[
-                (1, TESTS, false, "cancelled"),
-                (1, "Tests on Linux, second try", true, "success"),
-                (1, "ci", true, "success"),
-            ],
-        ),
-        (
-            2,
-            &[
-                (1, TESTS, true, "failure"),
-                (1, "ci", true, "failure"),
-                (2, TESTS, true, "success"),
-                (2, "ci", true, "success"),
-            ],
-        ),
+    let cases: [&[(u64, &str, bool, &str)]; 2] = [
+        &[
+            (1, TESTS, false, "cancelled"),
+            (1, "Tests on Linux, second try", true, "success"),
+            (1, "ci", true, "success"),
+        ],
+        &[
+            (1, TESTS, true, "failure"),
+            (1, "ci", true, "failure"),
+            (2, TESTS, true, "success"),
+            (2, "ci", true, "success"),
+        ],
     ];
-    for (attempt, tries) in cases {
+    for tries in cases {
         let mut scene = Pushed::open();
         scene.run(LINUX).conclusion = Some(Conclusion::Cancelled);
-        scene.run(LINUX).attempt = attempt;
+        scene.run(LINUX).attempt = tries.last().expect("a try").0;
         scene.tries(LINUX, tries);
         let ran = scene.update();
         assert_eq!(ran.result, Ok(()), "{tries:?}: {}", ran.err);
