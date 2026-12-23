@@ -3,5 +3,8 @@ programs = ["cargo test", "cargo check"]
 
 [front.pin]
 
+[front.measurement]
+alone = true
+
 [repo."ada/engine"]
 ci = { check = "ci", covers = ["cargo test"] }

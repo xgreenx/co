@@ -4,6 +4,7 @@ use co_core::{Ci, Repo, RunRef, Sha};
 use co_fixtures::github::FakeGitHub;
 use co_github::{ActionsRun, Conclusion, JobAttempt, RunEvent, RunStatus};
 use co_watch::runqueue::{Answer, Asked, Said};
+use co_watch::runwatch::Results;
 
 const REPO: &str = "ada/engine";
 const COMMIT: &str = "0123456789abcdef0123456789abcdef01234567";
@@ -90,10 +91,23 @@ impl Case {
         }
     }
 
-    fn answered(&self, id: u64, failed: &[&str]) -> Said {
+    /// Every job passed.
+    fn passed(&self, id: u64) -> Said {
         Said::Answered(Answer {
             run: self.link(id),
-            failed: failed.iter().map(|&test| test.to_owned()).collect(),
+            tests: None,
+        })
+    }
+
+    /// The tests that the command names ended so.
+    fn ended(&self, id: u64, passed: &[&str], failed: &[&str]) -> Said {
+        let set = |tests: &[&str]| tests.iter().map(|&test| test.to_owned()).collect();
+        Said::Answered(Answer {
+            run: self.link(id),
+            tests: Some(Results {
+                passed: set(passed),
+                failed: set(failed),
+            }),
         })
     }
 }
@@ -102,19 +116,20 @@ impl Case {
 fn a_commit_that_no_pull_request_has_is_unseen() {
     let mut case = Case::new();
     assert_eq!(case.said(WHOLE), Said::Unseen);
-    // A push tests another tree than the pull request's.
+    // A push tests the commit's own files, not its merge into the base.
     case.run(10, RunEvent::Other, &[("ci", 1, Some(Conclusion::Success))]);
     // Another workflow says nothing of the tests.
     case.run(20, RunEvent::PullRequest, &[("labels", 1, Some(Conclusion::Success))]);
     assert_eq!(case.said(WHOLE), Said::Unseen);
 }
 
+/// Break: answer by the check, and a test that only one system has passes unseen.
 #[test]
-fn the_check_answers_every_command_once_it_passed() {
+fn the_check_answers_a_run_that_names_no_test() {
     let mut case = Case::new();
     case.run(10, RunEvent::PullRequest, &[("ci", 1, Some(Conclusion::Success))]);
-    assert_eq!(case.said(WHOLE), case.answered(10, &[]));
-    assert_eq!(case.said(NAMED), case.answered(10, &[]));
+    assert_eq!(case.said(WHOLE), case.passed(10));
+    assert_eq!(case.said(NAMED), Said::Silent(case.link(10)));
 }
 
 #[test]
@@ -127,8 +142,14 @@ fn a_named_test_has_its_answer_before_the_other_jobs_end() {
     ];
     case.run(10, RunEvent::PullRequest, &jobs);
     case.log(10, LOG);
-    assert_eq!(case.said(NAMED), case.answered(10, &["engine::suite turns::second"]));
-    assert_eq!(case.said("cargo test -p engine brakes"), case.answered(10, &[]));
+    assert_eq!(
+        case.said(NAMED),
+        case.ended(10, &["engine::suite turns::first"], &["engine::suite turns::second"])
+    );
+    assert_eq!(
+        case.said("cargo test -p engine brakes"),
+        case.ended(10, &["engine::suite brakes::first"], &[])
+    );
     assert_eq!(case.said("cargo test -p engine wheels"), Said::Silent(case.link(10)));
     assert_eq!(case.said(WHOLE), Said::Going(case.link(10)));
 }
@@ -141,9 +162,12 @@ fn a_name_that_no_test_has_never_passed() {
     let jobs = [("Tests", 1, passed.clone()), ("ci", 1, passed)];
     case.run(10, RunEvent::PullRequest, &jobs);
     case.log(10, LOG);
-    assert_eq!(case.said("cargo test -p engine brakes"), case.answered(10, &[]));
+    assert_eq!(
+        case.said("cargo test -p engine brakes"),
+        case.ended(10, &["engine::suite brakes::first"], &[])
+    );
     assert_eq!(case.said("cargo test -p engine wheels"), Said::Silent(case.link(10)));
-    assert_eq!(case.said(WHOLE), case.answered(10, &[]));
+    assert_eq!(case.said(WHOLE), case.passed(10));
 }
 
 #[test]
@@ -183,4 +207,19 @@ fn the_newest_run_and_the_last_attempt_count() {
     let jobs = [("ci", 1, Some(Conclusion::Failure)), ("ci", 2, None)];
     case.run(20, RunEvent::PullRequest, &jobs);
     assert_eq!(case.said(WHOLE), Said::Going(case.link(20)));
+}
+
+/// Break: name every test, and a crate's hundreds fill the line.
+#[test]
+fn an_answer_names_the_first_tests_and_counts_the_rest() {
+    let case = Case::new();
+    let tests = ["engine a", "engine b", "engine c", "engine d", "engine e"];
+    let Said::Answered(answer) = case.ended(10, &tests, &[]) else {
+        panic!("no answer")
+    };
+    let link = case.link(10);
+    let said = format!(
+        "on GitHub, on Linux, with the commit merged into its base, these passed: engine a, engine b, engine c and 2 more: {link}"
+    );
+    assert_eq!(answer.to_string(), said);
 }

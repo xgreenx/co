@@ -62,7 +62,7 @@ struct RepoRun {
 pub struct Ci {
     /// The job that sums up the others.
     pub check: String,
-    /// The job whose log lists each test with its result.
+    /// The job whose log lists each test with its result. Without it no command that names tests has an answer.
     pub tests: Option<String>,
     covers: Vec<Program>,
 }
@@ -193,32 +193,36 @@ impl<'c> Cargo<'c> {
     }
 }
 
-/// The tests of one crate that a command calls by name.
+/// The tests that a command picks by a part of their names or by their suite. A crate, a suite or a name that is mistyped,
+/// or whose tests only one system has, picks nothing.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct NamedTests {
-    /// The crate.
-    pub package: String,
-    /// The test program it names, where it names one.
-    pub suite: Option<String>,
-    /// The parts of names it looks for; a test with any of them runs.
+    /// The crates it names; none for all of them.
+    pub packages: Vec<String>,
+    /// The test programs it names; none for all of them.
+    pub suites: Vec<String>,
+    /// The parts of names it looks for; a test with any of them runs, and every one where it names none.
     pub names: Vec<String>,
 }
 
 impl NamedTests {
-    /// The tests `command` names; none when it names none, or an option changes which tests run or how.
+    /// The tests `command` picks; none when it picks none of a crate's, or is no run of tests.
     pub fn of(command: &[String]) -> Option<NamedTests> {
         let cargo = Cargo::of(command)?;
-        let [package] = cargo.crates[..] else {
-            return None;
+        let names = match cargo.verb {
+            "test" => &cargo.names[..],
+            // Its first word is `run`.
+            "nextest" => cargo.names.get(1..)?,
+            _ => return None,
         };
-        let mut suites = cargo.options.iter().filter_map(|(_, value)| *value);
-        let suite = suites.next().map(str::to_owned);
-        let plain = cargo.plain() && cargo.verb == "test" && !cargo.whole && suites.next().is_none();
-        (plain && !cargo.names.is_empty()).then(|| NamedTests {
-            package: package.to_owned(),
-            suite,
-            names: cargo.names.iter().map(|name| (*name).to_owned()).collect(),
-        })
+        let owned = |words: &[&str]| words.iter().map(|&word| word.to_owned()).collect::<Vec<_>>();
+        let suites = cargo.options.iter().filter(|(option, _)| *option == "--test");
+        let named = NamedTests {
+            packages: owned(&cargo.crates),
+            suites: suites.filter_map(|(_, suite)| *suite).map(str::to_owned).collect(),
+            names: owned(names),
+        };
+        (!named.suites.is_empty() || !named.names.is_empty()).then_some(named)
     }
 }
 

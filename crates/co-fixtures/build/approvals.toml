@@ -51,6 +51,11 @@ run = "cargo test -p company"
 [gate.merge.admin_code]
 "acme-labs/Engine" = ["src/**/*.ts", "!**/*.config.*"]
 
+# In these tasks the author's own approve stands for the reviews every request of the repository needs; what its paths
+# and its tags ask for stays.
+[gate.merge.own_checks]
+"acme-labs/plugins" = ["T-0001"]
+
 [gate.merge.routine]
 "acme/site" = ["src/**", "docs/**", "*.md", "!src/till/**"]
 "acme/infra" = ["docs/**", "*.md"]

@@ -17,7 +17,6 @@ test = false
 co-core.workspace = true
 co-sys.workspace = true
 jiff.workspace = true
-regex.workspace = true
 rustix.workspace = true
 serde.workspace = true
 serde_json.workspace = true
