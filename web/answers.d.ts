@@ -25,6 +25,8 @@ export interface Task {
   /** The task's own that hold, the newest first. */
   decisions: Decision[]
   blockers: Blocker[]
+  /** When its log last grew. */
+  last: string
 }
 
 /** A priority. */
