@@ -535,7 +535,7 @@ impl Company<'_> {
     /// Gives the session `assignment.member` a role on a task, as its manager: one role per session per task, a role
     /// of the company's positions or one on a company brief, never the manager's, and a code owner bound to one of the
     /// task's repos. A peer developer is bound by `reviews` to the author, by name, whose PRs it reviews. A paused task
-    /// takes nobody.
+    /// takes only a reviewer, while a PR of it is open.
     pub fn assign(&mut self, assignment: &Assignment<'_>) -> Result<Task, CompanyError> {
         let Assignment {
             task_id,
@@ -550,7 +550,15 @@ impl Company<'_> {
             let task = write.load(task_id)?;
             self.member(&task, &[MANAGER])?;
             if let Some(refusal) = task.pause_refusal() {
-                return Err(refusal.into());
+                // A developer without `reviews` comes to write, whatever groups hold its role.
+                let reader = reviews.is_some() || role != DEVELOPER && self.config.routing.reviews(role);
+                if !reader || task.unsettled().next().is_none() {
+                    let reason = refusal.reason();
+                    return Err(Refusal::new(format!(
+                        "{reason} Only a reviewer joins it, while a pull request of it is open."
+                    ))
+                    .into());
+                }
             }
             let bound = match reviews {
                 Some(reviews) => self.author(&task, role, reviews)?,
