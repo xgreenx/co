@@ -568,7 +568,7 @@ fn a_browser_that_is_let_in_gets_a_cookie_and_the_pass_for_presses() {
     assert_eq!(at_door(&answer), AtDoor::In { name, press });
     assert_eq!(company.asked::<EnterRoute>(), [Door::pass()]);
 
-    for body in ["", "\"x\"", "{}", &format!("{pass}{}", " ".repeat(300))] {
+    for body in ["", "\"x\"", "{}", &format!("{pass}{}", " ".repeat(1024))] {
         let answer = page.post("/door/enter", SAFARI, body);
         assert_eq!(answer.status, "HTTP/1.1 400 Bad Request", "{body}");
     }

@@ -2,7 +2,7 @@
 //! and what stops it.
 
 use co_core::company::OWNER;
-use co_core::{Buttons, Critical, Decision, Doing, PullRequestRef, Refusal, Ruling, Sha};
+use co_core::{Buttons, Critical, Doing, PullRequestRef, Refusal, Ruling, Sha};
 use co_github::{FileDiff, Gh, GitHub, GitHubError, MergeMethod};
 use co_messages::button::fixed::{Fixed, Look};
 use co_messages::button::{Act, Shown, ShownPart};
@@ -12,14 +12,6 @@ use crate::merge::{MergeRequest, Stop, StopKind};
 use crate::state::State;
 
 impl State {
-    /// The reviewers whose last verdict approves the head.
-    fn approvers(&self) -> Vec<&str> {
-        let last = self.reviews.iter().flat_map(|(_, verdicts)| verdicts);
-        last.filter(|verdict| verdict.decision == Decision::Approve && verdict.sha == self.standing.ci.head)
-            .map(|verdict| verdict.by.as_str())
-            .collect()
-    }
-
     /// Why its repo takes no merge by `how`; none where it does.
     fn refuses(&self, pr: &PullRequestRef, how: MergeMethod) -> Option<String> {
         let merge = &self.standing.merge;
@@ -144,7 +136,7 @@ impl Company<'_> {
             read => read?,
         };
         let by_itself = state.standing.merge.by_itself;
-        let approvers = state.approvers();
+        let approvers = &state.approved.by;
         let mut notes = Vec::new();
         if approvers.is_empty() {
             notes.push("No reviewer approved this commit.".to_owned());

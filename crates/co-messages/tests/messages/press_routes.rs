@@ -99,7 +99,8 @@ fn a_browser_that_is_taken_out_starts_no_more_of_its_list() {
     assert_eq!(office.page.started(), pages(&[1]));
 }
 
-/// Break: go on at once after a restart, and a list outlives its browser where the daemon stopped between the two.
+/// Breaks, each in turn: go on at once after a restart, and a list outlives its browser where the daemon stopped between
+/// the two; or skip an act whose start still runs, and the news of its end is lost.
 #[test]
 fn a_daemon_that_starts_runs_the_list_of_a_browser_that_is_still_in() {
     for out in [false, true] {

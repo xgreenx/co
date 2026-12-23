@@ -269,12 +269,18 @@ impl Pressing {
     }
 
     /// Reads again what became of each press that more is to come of, and starts none: a step that a stop of the daemon
-    /// cut off may have run. It is for the daemon's start and for news of a run.
+    /// cut off may have run. It is for the daemon's start and for news of a run. News that comes while a step still
+    /// starts waits for that, so none is lost.
     pub fn read_again(&self) {
-        let open: Vec<PressedAct> = self.room.read(|mailroom| mailroom.open_presses().cloned().collect());
-        for press in open {
-            let n = press.step.n;
-            let (Some(act), Some(_held)) = (press.act(), self.busy.hold(n)) else {
+        let open: Vec<u32> = self
+            .room
+            .read(|mailroom| mailroom.open_presses().map(|press| press.step.n).collect());
+        for n in open {
+            let held = self.busy.wait(n);
+            let press = self
+                .room
+                .read(|mailroom| mailroom.press(n).filter(|press| press.is_open()).cloned());
+            let Some((press, act)) = press.and_then(|press| press.act().map(|act| (press, act))) else {
                 continue;
             };
             let last = press.seen.as_ref().map(|read| &read.seen);
@@ -292,6 +298,7 @@ impl Pressing {
             if last != Some(&seen) {
                 self.tell(n, seen);
             }
+            drop(held);
         }
     }
 
