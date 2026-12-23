@@ -246,6 +246,45 @@ export interface Member {
   since: string | null
 }
 
+/** `page.notes`: what the members learned. */
+export interface Notes {
+  /** The notes in use, in the order they were written. */
+  notes: LiveNote[]
+  /** How many wait for a second member to read them. */
+  waiting: number
+  /** How many lines of the record can't be read. */
+  unread: number
+}
+
+export interface LiveNote {
+  id: string
+  text: string
+  /** Who wrote it. */
+  by: string | null
+  since: string
+  /** Where it holds; everywhere when empty. */
+  repositories: string[]
+  /** Whom it is for; every role when empty. */
+  roles: string[]
+  /** What brings it up by itself; none for one that only a question finds. */
+  event: Trigger | null
+  question: { topic: string; question: string } | null
+  /** What a program would do in its place. */
+  program: string | null
+  /** How often it was shown by itself. */
+  shown: { times: number; members: number; last: string | null }
+}
+
+export interface Trigger {
+  on: 'answer' | 'written' | 'created' | 'message' | 'call'
+  /** Each word in the forms it may take; it holds one of each. */
+  words: string[][]
+  /** The words it holds none of. */
+  lacks: string[]
+  /** The words of the answered command, as `words`. */
+  command: string[][]
+}
+
 /** `page.day`: what happened in the tasks, oldest first. */
 export interface Day {
   events: Happened[]
@@ -337,6 +376,7 @@ export interface Parts {
   /** The messages, and since when they are counted. */
   traffic?: (Moves & { since: string }) | null
   versions?: Versions | null
+  notes?: Notes | null
   roles?: Roles | null
   wishes?: Wishes | null
 }
@@ -424,3 +464,14 @@ export interface Shape {
   update(parts: Parts): void
   close(): void
 }
+
+/** Where a browser that is not let in stands: the answer to `/door/knock` and `/door/enter`. */
+export type AtDoor =
+  /** It gets no code: a member could drive it. */
+  | { is: 'driven' }
+  /** The code to show, and the pass that asks whether it was typed. */
+  | { is: 'code'; code: string; pass: string; until: string }
+  | { is: 'waits'; until: string }
+  /** What goes with each press; a cookie that no script reads goes with the rest. */
+  | { is: 'in'; name: string; press: string }
+  | { is: 'gone' }

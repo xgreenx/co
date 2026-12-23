@@ -8,12 +8,14 @@ const PRESS_MS = 20_000
 /** @import { Marks, Moves, Press, PressedList, ReadyList, Sent, Stand } from './answers.js' */
 
 /**
- * The answer of a route; it throws when there is none.
+ * The answer of a route; it throws when there is none. A browser that was taken out loads the page anew, which then
+ * shows the door.
  * @param {string} route
  * @param {AbortSignal} signal
  */
 export async function read(route, signal) {
   const answer = await fetch(`/answers/${route}`, { signal })
+  if (answer.status === 403) location.reload()
   if (!answer.ok) throw new Error(`${route}: ${answer.status}`)
   return answer.json()
 }

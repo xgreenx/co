@@ -12,6 +12,7 @@ pub mod gh;
 mod graphql;
 mod listed;
 pub mod login;
+mod pause;
 mod process;
 pub mod pull_request;
 pub(crate) mod rest;
@@ -23,7 +24,7 @@ use std::path::Path;
 
 use co_core::{PrState, PullRequestRef, Repo, RunRef, Sha};
 
-use crate::github::actions::{ActionsRun, Annotation, Issue, IssueText, JobAttempt, RunStand, WorkflowRun};
+use crate::github::actions::{ActionsRun, Annotation, Issue, IssueText, JobAttempt, Landed, RunStand, WorkflowRun};
 use crate::github::error::GitHubError;
 use crate::github::pull_request::{
     Activity, Base, Ci, Compare, FileDiff, GitHubReview, Head, LinkState, MergeMethod, MergeState, Merged, Note,
@@ -98,6 +99,8 @@ pub trait GitHub {
     fn job_log(&self, repo: &Repo, job: u64) -> Result<String>;
     /// The newest runs of a workflow file that `event` started, on `branch` where named, newest first.
     fn runs(&self, repo: &Repo, workflow: &str, event: &str, branch: Option<&str>) -> Result<Vec<WorkflowRun>>;
+    /// The newest commits of a branch from `head` back to before `after`, newest first, at most 100.
+    fn merged(&self, repo: &Repo, head: &Sha, after: Option<&Sha>) -> Result<Vec<Landed>>;
     /// The text of the one file a run kept as its artifact `name`; one of more than `most` bytes is an error.
     fn run_file(&self, run: &RunRef, name: &str, most: u64) -> Result<String>;
     /// The annotations of a check run.

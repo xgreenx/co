@@ -3,8 +3,7 @@
 
 use std::io;
 
-use co_core::{At, Build, Clock as _, ConfigError, Refusal, SystemClock};
-use co_memory::ToolUseId;
+use co_core::{At, Build, Clock as _, ConfigError, Refusal, SystemClock, ToolUseId};
 use serde::{Deserialize, Serialize};
 
 use crate::Company;

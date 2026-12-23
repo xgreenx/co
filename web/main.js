@@ -4,13 +4,9 @@ import { fill } from './card.js'
 import { clock, el } from './dom.js'
 import { map } from './map/map.js'
 import { buttons } from './press.js'
-import { priorities } from './priorities.js'
 import { question } from './question.js'
-import { ring } from './ring/ring.js'
-import { roles } from './roles.js'
 import { askList, follow, lately, press, pressList, read } from './source.js'
 import { together } from './together.js'
-import { versions } from './versions.js'
 import { waiting } from './waiting.js'
 import { waits as waitsPage } from './waits.js'
 
@@ -54,12 +50,8 @@ const acts = buttons((sent) => answered(press(sent)), look, draw, second, sendin
 const several = el('div', 'several')
 const lists = together(several, askList, (sent) => answered(pressList(sent)), look, draw, second, sending, acts.stand)
 const list = waitsPage(byId('waits'), acts, several)
-const ranks = priorities(byId('priorities'), open)
-const circle = ring(byId('ring'), open)
-const pins = versions(byId('versions'))
-const setups = roles(byId('roles'))
-/** The view of the wishes, whose file comes when it is first opened. @type {ReturnType<typeof import('./wishes.js').wishes> | undefined} */
-let hopes
+
+/** A view draws the answers, and the roles' view the one that the address names. @typedef {{ update(parts: Parts, role?: string): void }} View */
 
 /** Each view's place and its link; the address names it, and the first where it names none. */
 const VIEWS = /** @type {const} */ ([
@@ -68,10 +60,43 @@ const VIEWS = /** @type {const} */ ([
   ['priorities', 'to-priorities'],
   ['ring', 'to-ring'],
   ['versions', 'to-versions'],
+  ['notes', 'to-notes'],
   ['roles', 'to-roles'],
   ['wishes', 'to-wishes'],
 ])
-/** @type {string} */
+/**
+ * The views whose scripts load when they are opened. Their styles stand in the page: a sheet that comes later makes
+ * Safari scroll to the view that the address names, whenever the page grows.
+ * @type {Partial<Record<typeof VIEWS[number][0], (place: HTMLElement) => Promise<View>>>}
+ */
+const LATER = {
+  priorities: async (place) => (await import('./priorities.js')).priorities(place, open),
+  ring: async (place) => (await import('./ring/ring.js')).ring(place, open),
+  versions: async (place) => (await import('./versions.js')).versions(place),
+  notes: async (place) => (await import('./notes.js')).notes(place),
+  roles: async (place) => (await import('./roles.js')).roles(place),
+  wishes: async (place) => (await import('./wishes.js')).wishes(place),
+}
+/** Those of them that were opened, `null` until their files are there. @type {Map<string, View | null>} */
+const opened = new Map()
+
+/** @param {typeof VIEWS[number][0]} name */
+async function load(name) {
+  const later = LATER[name]
+  if (!later || opened.has(name)) return
+  opened.set(name, null)
+  const place = byId(name)
+  const one = await later(place).catch(() => null)
+  opened.set(name, one)
+  one?.update(parts, role)
+  if (!one) {
+    const again = el('button', 'button', 'Load the page again')
+    again.addEventListener('click', () => location.reload())
+    place.replaceChildren(el('p', 'none', 'This view did not load.'), again)
+  }
+}
+
+/** @type {typeof VIEWS[number][0]} */
 let view = 'shape'
 
 /** @type {Parts} */
@@ -103,10 +128,7 @@ function draw() {
   lists.update(waits)
   list.update(parts, named())
   second.check()
-  ranks.update(parts)
-  circle.update(parts)
-  pins.update(parts)
-  hopes?.update(parts)
+  for (const one of opened.values()) one?.update(parts, role)
   drawRole()
   drawView()
   drawCard()
@@ -116,7 +138,7 @@ function draw() {
 function drawRole() {
   const name = location.hash.match(/^#roles\/(.+)$/)?.[1]
   if (!location.hash.startsWith('#task/')) role = name
-  setups.update(parts, role)
+  opened.get('roles')?.update(parts, role)
 }
 
 /** The button between the flat map and the space. */
@@ -168,23 +190,19 @@ depth.addEventListener('click', () => {
 /** The question that the address names. */
 const named = () => location.hash.match(/^#waits\/(.+)$/)?.[1]
 
-/** A narrow window holds only some of the tabs in its row: brings one into sight. @param {HTMLElement} tab */
-function show(tab) {
-  const row = /** @type {HTMLElement} */ (tab.parentElement)
-  const [here, all] = [tab.getBoundingClientRect(), row.getBoundingClientRect()]
-  row.scrollLeft += here.left + here.width / 2 - all.left - all.width / 2
-}
-
 /** Shows the view that the address names; a card opens over the view that stands. */
 function drawView() {
   const name = location.hash.slice(1).split('/')[0]
-  const before = view
   if (name !== 'task') view = VIEWS.find(([place]) => place === name)?.[0] ?? 'shape'
   for (const [place, link] of VIEWS) {
     byId(place).hidden = place !== view
-    byId(link).ariaCurrent = place === view ? 'page' : null
-    if (place === view && view !== before) show(byId(link))
+    const tab = byId(link)
+    const opens = place === view && !tab.ariaCurrent
+    tab.ariaCurrent = place === view ? 'page' : null
+    // On a phone the tabs are one row wider than the screen.
+    if (opens) tab.parentElement?.scrollTo({ left: tab.offsetLeft - tab.parentElement.offsetLeft - tab.parentElement.clientWidth / 3 })
   }
+  void load(view)
   depth.hidden = view !== 'shape' || !deep
   byId('first').hidden = view !== 'shape' || !waiting(parts.waits).length
 }
@@ -255,20 +273,9 @@ async function take(part, route, signal) {
  */
 function readOpened() {
   if (view === 'versions') readBeside('versions', 'versions.read')
-  if (view === 'wishes') {
-    readBeside('wishes', 'page.wishes')
-    void loadWishes()
-  }
+  if (view === 'notes') readBeside('notes', 'page.notes')
+  if (view === 'wishes') readBeside('wishes', 'page.wishes')
   if (view === 'roles' && !parts.roles) readBeside('roles', 'page.roles')
-}
-
-/** Without a connection the next opening or answer asks for the file again. */
-async function loadWishes() {
-  if (hopes) return
-  const file = await import('./wishes.js').catch(() => null)
-  if (hopes || !file) return
-  hopes = file.wishes(byId('wishes'))
-  hopes.update(parts)
 }
 
 /** The last ask beside the others. @type {AbortController | undefined} */
