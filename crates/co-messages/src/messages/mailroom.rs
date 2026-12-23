@@ -490,7 +490,7 @@ impl Mailroom {
     }
 
     /// The holds that stand on `pr`, one a member, in the order set.
-    pub fn holds(&self, pr: &PullRequestRef) -> &[PrHold] {
+    pub fn pr_holds(&self, pr: &PullRequestRef) -> &[PrHold] {
         self.index.holds.get(pr).map(Vec::as_slice).unwrap_or_default()
     }
 

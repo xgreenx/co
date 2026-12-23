@@ -1804,7 +1804,7 @@ fn a_hold_outlasts_a_restart() {
     desk.hold(ME, "it loses a verdict").expect("a hold");
     let pr: PullRequestRef = PR.parse().expect("a pull request");
     let again = Mailroom::open(&desk.folder.path().join("messages")).expect("a reopen");
-    let reasons: Vec<&str> = again.holds(&pr).iter().map(|hold| hold.reason.as_str()).collect();
+    let reasons: Vec<&str> = again.pr_holds(&pr).iter().map(|hold| hold.reason.as_str()).collect();
     assert_eq!(reasons, ["it loses a verdict"]);
 }
 

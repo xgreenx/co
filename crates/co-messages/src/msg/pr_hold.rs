@@ -45,7 +45,7 @@ impl Answer<UnholdRoute> for Sending {
         self.room
             .append(
                 |mailroom: &Mailroom| {
-                    let holds = mailroom.holds(&pr);
+                    let holds = mailroom.pr_holds(&pr);
                     let ended: Vec<&PrHold> = holds.iter().filter(|hold| manager || hold.by == caller).collect();
                     if ended.is_empty() {
                         let standing: Vec<String> = holds.iter().map(|hold| named(hold).to_string()).collect();
@@ -79,7 +79,7 @@ impl Answer<HoldsRoute> for Sending {
         let reach = self.staff.reach()?;
         Ok(self.room.read(|mailroom| {
             prs.iter()
-                .flat_map(|pr| mailroom.holds(pr))
+                .flat_map(|pr| mailroom.pr_holds(pr))
                 .map(|hold| HeldPr::of(hold, reach.directory.label(&hold.by)))
                 .collect()
         }))
