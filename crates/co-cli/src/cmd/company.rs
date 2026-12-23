@@ -730,12 +730,12 @@ pub enum PrArgs {
         /// https://github.com/<owner>/<repo>/pull/<n>
         url: PullRequestRef,
     },
-    /// Merge PRs of a task (an owner of the merge gate): those the merge lines you name ask for, each on its own, or one
-    /// at the head you name. Each merges by its repo's method in build/approvals.toml, a joint request by a merge
+    /// Merge PRs of a task (an owner of the merge gate): those the merge lines you name ask for, each on its own, or
+    /// one at the head you name. Each merges by its repo's method in build/approvals.toml, a joint request by a merge
     /// commit, and its merge answers its line. It stops until --read on what the repo's people wrote since the last
-    /// approval, a reviewer's changes, a failed or running check and a change of .github/ or CODEOWNERS; and always at
-    /// a moved head, a conflict, a person's changes request, a base that is not the default branch, or in a repo the
-    /// owner merges. Your open asks never hold it, nor does an unread notice; any other unread message does.
+    /// approval, a reviewer's changes and a failed or running check; and always at a moved head, a conflict, a person's
+    /// changes request, a base that is not the default branch, or for a change build/approvals.toml leaves to the
+    /// owner. Your open asks never hold it, nor does an unread notice; any other unread message does.
     Merge(MergeArgs),
     /// Link a PR to a task as its author, from the checkout of its branch; on the task that links it already, in the
     /// place of a member who linked it wrongly. An outside author's PR links from a detached checkout at its head too.
