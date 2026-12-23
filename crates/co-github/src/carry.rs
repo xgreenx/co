@@ -177,7 +177,7 @@ pub struct Carry<'a> {
     clock: Clock<'a>,
     known: Known,
     /// Each PR's base branch and that branch's tip, from one read.
-    bases: HashMap<PullRequestRef, (Duration, Base)>,
+    bases: HashMap<PullRequestRef, (Duration, Option<Base>)>,
     /// The PRs the caller goes on to ask about ([`Carry::expect`]).
     expected: Vec<PullRequestRef>,
     heads: HashMap<(String, String), (Duration, Vec<String>)>,
@@ -376,25 +376,28 @@ impl<'a> Carry<'a> {
     }
 
     /// The PR's base branch and its tip, read once per `FRESH` unless held, so every comparison of a pass uses one tip.
-    /// The read takes the bases of the expected PRs along.
+    /// The read takes the bases of the expected PRs along, and one that fails or leaves a PR out is kept as an answer is,
+    /// so a pass asks a GitHub that refuses once and not for each PR.
     fn base(&mut self, pr: &PullRequestRef) -> Result<Base> {
         let now = (self.clock)();
         let kept = |pr: &PullRequestRef| self.bases.get(pr).filter(|(at, _)| self.fresh(*at, now));
+        // GitHub also names none to a login that does not see the repository, and in a part of an answer.
+        let unnamed = || GitHubError::Failed {
+            command: "gh api graphql".to_owned(),
+            stderr: format!("GitHub names no base of {pr}"),
+        };
         if let Some((_, base)) = kept(pr) {
-            return Ok(base.clone());
+            return base.clone().ok_or_else(unnamed);
         }
         let due = self.expected.iter().filter(|pr| kept(pr).is_none());
         let asked: BTreeSet<&PullRequestRef> = due.chain([pr]).collect();
         let asked: Vec<PullRequestRef> = asked.into_iter().cloned().collect();
-        let read = self.github.bases(&asked)?;
-        let base = read.get(pr).cloned();
+        let read = self.github.bases(&asked);
         let at = (self.clock)();
-        self.bases.extend(read.into_iter().map(|(pr, base)| (pr, (at, base))));
-        // GitHub also names none to a login that does not see the repository, and in a part of an answer.
-        base.ok_or_else(|| GitHubError::Failed {
-            command: "gh api graphql".to_owned(),
-            stderr: format!("GitHub names no base of {pr}"),
-        })
+        let named = |pr: &PullRequestRef| read.as_ref().ok().and_then(|bases| bases.get(pr)).cloned();
+        self.bases
+            .extend(asked.iter().map(|asked| (asked.clone(), (at, named(asked)))));
+        read?.remove(pr).ok_or_else(unnamed)
     }
 
     fn lines(&mut self, repo: &Repo, base: &str, head: &str, whole: bool) -> Result<Lines> {
