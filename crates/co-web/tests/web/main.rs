@@ -227,6 +227,7 @@ impl Page {
             asked: "Proxy-Host".parse().expect("a header"),
             login: "Proxy-Login".parse().expect("a header"),
             outside: "Proxy-Outside".parse().expect("a header"),
+            sign_in: None,
         };
         thread::spawn(move || Server::new(site, company).serve(&listener));
         Page {
