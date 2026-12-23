@@ -61,6 +61,8 @@ pub struct Moved {
     pub to: Vec<MemberName>,
     /// What it is.
     pub kind: Kind,
+    /// The message it answers or hands on, else the one it follows.
+    pub re: Option<MessageId>,
     /// The first task its text names.
     pub task: Option<TaskId>,
 }
@@ -76,6 +78,8 @@ pub struct OpenAsk {
     pub from: MemberName,
     /// Who owes it.
     pub to: MemberName,
+    /// When that member first read it.
+    pub read: Option<At>,
     /// Whether the review of a pull request answers it.
     pub review: bool,
     /// How it stands.

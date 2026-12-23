@@ -12,7 +12,7 @@ use co_messages::answer::{Asking, Identify, Served};
 use co_messages::envelope::{Kind, MessageId};
 use co_messages::members::{Reach, Staff};
 use co_messages::messages::mailroom::{History, Mailroom};
-use co_messages::messages::record::{Parked, Record, Sent, Until};
+use co_messages::messages::record::{Parked, Read, Record, Sent, Until};
 use co_messages::messages::room::Room;
 use co_messages::msg::traffic::{Carried, Works};
 use co_messages::traffic::{Moves, Start, TrafficRoute, Waits};
@@ -203,7 +203,7 @@ impl Desk {
 
 const MINUTE: Duration = Duration::from_secs(60);
 
-/// Break: send notices too, or name a member by its session.
+/// Break: send notices too, name a member by its session, or leave out what an answer answers.
 #[test]
 fn a_message_shows_who_wrote_to_whom_and_no_word_of_it() {
     let desk = Desk::open();
@@ -219,11 +219,22 @@ fn a_message_shows_who_wrote_to_whom_and_no_word_of_it() {
     let read: Vec<_> = moves
         .messages
         .iter()
-        .map(|moved| (moved.id, moved.from.as_str(), moved.to[0].as_str(), moved.kind))
+        .map(|moved| {
+            (
+                moved.id,
+                moved.from.as_str(),
+                moved.to[0].as_str(),
+                moved.kind,
+                moved.re,
+            )
+        })
         .collect();
     assert_eq!(
         read,
-        [(ask, "dev", "peer", Kind::Ask), (answer, "peer", "dev", Kind::Answer)]
+        [
+            (ask, "dev", "peer", Kind::Ask, None),
+            (answer, "peer", "dev", Kind::Answer, Some(ask))
+        ]
     );
     assert_eq!(moves.messages[0].task, Some(SHOWN.parse().expect("an id")));
     assert!(moves.asks.is_empty() && !moves.more);
@@ -256,6 +267,31 @@ fn an_open_ask_shows_who_waits_for_whom() {
         .collect();
     assert_eq!(asks, [(old, "peer", Waits::Waiting), (parked, "peer", Waits::Parked)]);
     assert_eq!(Desk::ids(&moves), [parked]);
+}
+
+/// Break: drop the moment of a read, of one logged ahead of its message too, or take the last read for the first.
+#[test]
+fn an_open_ask_says_when_it_was_read() {
+    let desk = Desk::open();
+    let read = |id, minutes| {
+        Record::Read(Read {
+            id,
+            reader: PEER.to_owned(),
+            at: ago(MINUTE * minutes),
+        })
+    };
+    let ask = desk.send(MINUTE * 9, "the lamp", |_| ());
+    let of = |moves: Moves| moves.asks.iter().map(|ask| (ask.id, ask.read)).collect::<Vec<_>>();
+    assert_eq!(of(desk.moves()), [(ask, None)]);
+
+    let ahead = ask.next();
+    desk.log(|_| vec![read(ask, 8), read(ask, 7), read(ahead, 6)]);
+    assert_eq!(desk.send(MINUTE * 5, "another lamp", |_| ()), ahead);
+
+    assert_eq!(
+        of(desk.moves()),
+        [(ask, Some(ago(MINUTE * 8))), (ahead, Some(ago(MINUTE * 6)))]
+    );
 }
 
 /// Break: judge a message by its own words alone, and what answers a hidden one shows.

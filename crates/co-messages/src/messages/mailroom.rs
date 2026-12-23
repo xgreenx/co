@@ -18,7 +18,7 @@ use co_store::store::CURRENT;
 use sha2::{Digest, Sha256};
 use thiserror::Error;
 
-use super::inbox::Inbox;
+use super::inbox::{Ask, Inbox};
 use super::lately::Lately;
 use super::recent::Recent;
 use super::record::{
@@ -687,16 +687,13 @@ impl Mailroom {
         queues
     }
 
-    /// Each open ask with the member that owes its answer, by member, and whether it stands in the member's queue at
-    /// `now`: one that does not is parked.
-    pub(crate) fn open_asks(&self, now: At) -> Vec<(&str, &Sent, bool)> {
-        let mut asks: Vec<(&str, &Sent, bool)> = self
-            .index
-            .inboxes
-            .iter()
-            .flat_map(|(member, inbox)| inbox.open(now).map(|(sent, queued)| (member.as_str(), sent, queued)))
+    /// Each open ask with the member that owes its answer, by member.
+    pub(crate) fn open_asks(&self) -> Vec<(&str, &Ask)> {
+        let inboxes = self.index.inboxes.iter();
+        let mut asks: Vec<(&str, &Ask)> = inboxes
+            .flat_map(|(member, inbox)| inbox.open().map(|ask| (member.as_str(), ask)))
             .collect();
-        asks.sort_by_key(|(member, sent, _)| (*member, sent.at));
+        asks.sort_by_key(|(member, ask)| (*member, ask.sent.at));
         asks
     }
 
@@ -1071,7 +1068,7 @@ impl Index {
                     Some(_) | None => {}
                 }
             }
-            Record::Read(Read { id, reader, .. }) => self.inbox(reader).read(*id),
+            Record::Read(Read { id, reader, at }) => self.inbox(reader).read(*id, *at),
             Record::Parked(Parked { id, by, until, .. }) => {
                 let until = match until {
                     Until::Answer(answered) => Until::Answer(self.latest(*answered)),

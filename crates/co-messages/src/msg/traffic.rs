@@ -125,6 +125,7 @@ impl Judge<'_> {
             from: sent.member()?,
             to: to.collect(),
             kind,
+            re: sent.reply.or(sent.follows),
             task: TaskId::named_in(&sent.text).next(),
         })
     }
@@ -134,6 +135,7 @@ impl Judge<'_> {
 struct Open {
     id: MessageId,
     to: String,
+    read: Option<At>,
     review: bool,
     state: Waits,
 }
@@ -142,14 +144,15 @@ impl Open {
     /// Every open ask of `mailroom` at `now`.
     fn all(mailroom: &Mailroom, now: At) -> Vec<Open> {
         let gated = mailroom.gated().is_some();
-        let asks = mailroom.open_asks(now).into_iter();
-        asks.map(|(to, sent, queued)| Open {
-            id: sent.id,
+        let asks = mailroom.open_asks().into_iter();
+        asks.map(|(to, ask)| Open {
+            id: ask.sent.id,
             to: to.to_owned(),
-            review: mailroom.review_ask(sent).is_some(),
-            state: match queued {
+            read: ask.read,
+            review: mailroom.review_ask(&ask.sent).is_some(),
+            state: match ask.queued(now) {
                 false => Waits::Parked,
-                true if gated && !mailroom.gates(sent.id) => Waits::Old,
+                true if gated && !mailroom.gates(ask.sent.id) => Waits::Old,
                 true => Waits::Waiting,
             },
         })
@@ -209,6 +212,7 @@ impl Answer<TrafficRoute> for Carried {
                 since: moved.at,
                 from: moved.from.clone(),
                 to,
+                read: ask.read,
                 review: ask.review,
                 state: ask.state,
                 task: moved.task.clone(),
