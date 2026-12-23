@@ -3,11 +3,11 @@
 
 use std::collections::{BTreeMap, HashSet};
 use std::convert::Infallible;
-use std::path::{Component, Path, PathBuf};
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 use std::{fs, io};
 
-use co_core::{Command, CommandRunner, Env, RunError};
+use co_core::{Command, CommandRunner, Env, ProgramFile, RunError};
 use co_messages::messages::record::Wake;
 use jiff::{Span, SpanRelativeTo, Timestamp};
 use serde::{Deserialize, Serialize};
@@ -29,34 +29,12 @@ const KEPT: [&str; 5] = ["HOME", "PATH", "LANG", "LC_ALL", "LC_CTYPE"];
 pub struct Check {
     /// What its last run is recorded under, and its log lines name.
     pub name: String,
-    /// The program.
-    pub run: Script,
+    /// The program, in the folder [`PROGRAMS`].
+    pub run: ProgramFile,
     /// How long after a run the next one is due.
     pub every: Every,
     /// Who hears what it prints, as `co msg send` addresses them.
     pub to: String,
-}
-
-/// A program's file name in the folder [`PROGRAMS`].
-#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
-#[serde(try_from = "String")]
-pub struct Script(String);
-
-/// Text that is no file's name.
-#[derive(Debug, thiserror::Error)]
-#[error("{0:?} is no name of a file in {PROGRAMS}")]
-pub struct NoName(String);
-
-impl TryFrom<String> for Script {
-    type Error = NoName;
-
-    fn try_from(name: String) -> Result<Script, NoName> {
-        let mut parts = Path::new(&name).components();
-        match (parts.next(), parts.next()) {
-            (Some(Component::Normal(only)), None) if only == name.as_str() => Ok(Script(name)),
-            _ => Err(NoName(name)),
-        }
-    }
 }
 
 /// A check's pace: `10m`, `1d`, a day being 24 hours.
@@ -196,7 +174,7 @@ enum CheckError {
 impl<R: CommandRunner> Checks<R> {
     /// What `check` prints, cut to [`LONGEST`].
     fn run(&self, check: &Check) -> Result<String, CheckError> {
-        let path = self.main.join(PROGRAMS).join(&check.run.0);
+        let path = check.run.within(&self.main.join(PROGRAMS));
         match fs::symlink_metadata(&path) {
             Ok(found) if found.is_file() => {}
             Ok(_) => return Err(CheckError::NoFile(path)),
