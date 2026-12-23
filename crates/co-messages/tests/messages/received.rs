@@ -1,6 +1,6 @@
 //! How a received message reads on the wire: its meeting and its recipients' names.
 
-use co_core::{CompanySession, HookRoom, MemberName};
+use co_core::{CompanySession, HookRoom};
 use co_fixtures::member_name;
 use co_messages::envelope::{Envelope, Kind, Message, MessageId, Received, Sender};
 use co_messages::messages::record::MeetingId;
@@ -45,7 +45,7 @@ fn an_answer_that_asks_nothing_back_says_so_under_its_text() {
             envelope: Envelope {
                 id: id("M-0001"),
                 sender: Sender::Member(session.clone()),
-                name: MemberName("lead-2".into()),
+                name: member_name("lead-2"),
                 to: vec![session.clone()],
                 address: "dev-2".into(),
                 kind,
