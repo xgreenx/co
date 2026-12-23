@@ -95,6 +95,8 @@ pub struct ShownKind {
     pub name: String,
     /// Whether it stands chosen before the owner said anything.
     pub ticked: bool,
+    /// Whether less may come back than `bytes`: a package manager can share one file's space between folders.
+    pub up_to: bool,
     /// The bytes that would go.
     pub bytes: u64,
     /// How many things would go.
@@ -109,15 +111,17 @@ pub struct ShownKind {
 
 impl ShownKind {
     fn of(kind: Kind) -> Result<ShownKind, serde_json::Error> {
-        let (name, ticked) = match kind.kind {
-            KindName::Builds => ("Build folders", true),
-            KindName::Caches => ("Downloaded packages", true),
+        let (name, ticked, up_to) = match kind.kind {
+            KindName::Builds => ("Build folders", true, false),
+            KindName::Caches => ("Downloaded packages", true, false),
+            KindName::Packages => ("Installed packages", true, true),
         };
         let names: Vec<&str> = kind.goes.iter().map(|thing| thing.name.as_str()).collect();
         Ok(ShownKind {
             kind: kind.kind,
             name: name.to_owned(),
             ticked,
+            up_to,
             bytes: kind.bytes(),
             things: kind.goes.len(),
             mark: Mark::of(&(kind.kind, names))?,
