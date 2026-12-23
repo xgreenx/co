@@ -60,7 +60,7 @@ const SLOW_PICTURE_MS = 20
  * It throws where the browser has no 3D.
  * @param {HTMLElement} place
  * @param {(task: string) => void} open
- * @param {() => void} lost the graphics chip took the space away
+ * @param {(canvas: HTMLCanvasElement) => void} lost the browser took its 3D away; the canvas hears when it is back
  * @param {Look} [look]
  * @returns {Shape}
  */
@@ -483,7 +483,7 @@ export function space(place, open, lost, look = plain) {
     },
     { signal },
   )
-  renderer.domElement.addEventListener('webglcontextlost', () => lost(), { signal })
+  renderer.domElement.addEventListener('webglcontextlost', () => lost(renderer.domElement), { signal })
 
   return {
     update(parts) {
@@ -509,7 +509,7 @@ export function space(place, open, lost, look = plain) {
       small.close()
       floor.close()
       renderer.dispose()
-      renderer.forceContextLoss()
+      if (!renderer.getContext().isContextLost()) renderer.forceContextLoss()
       place.classList.remove('space')
       place.replaceChildren()
     },

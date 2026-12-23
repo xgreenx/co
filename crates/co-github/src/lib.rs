@@ -14,6 +14,8 @@ mod act;
 pub mod carry;
 pub mod github;
 
+pub use act::doers::{AppSignIn, Doers};
+pub use act::program::Programs;
 pub use act::{Act, ActError, Acting, Before, NotAWorkflowFile, RunApproval, Seen, WorkflowFile};
 pub use carry::{Carries, Carry, CarryError, KeptCarry, Known, Lines, NoCarry};
 pub use github::actions::{
@@ -21,15 +23,16 @@ pub use github::actions::{
     Unconcluded, WorkflowRun,
 };
 pub use github::acts::{Asset, Placed, Release, Waiting};
+pub use github::again::AskAgain;
 pub use github::checkout::{Git, GitReads};
 pub use github::error::GitHubError;
 pub use github::gate::{Gate, NO_MACHINE, Tested};
-pub use github::gh::Gh;
+pub use github::gh::{Gh, PR_FILES};
 pub use github::login::{FirstLine, Login};
 pub use github::pull_request::{
     Activity, Asked, Association, Base, Ci, Compare, FileDiff, GitHubReview, Head, LinkState, MergeMethod,
     MergeMethods, MergeState, Note, Outcome, PinState, PostId, PrText, PullRequest, RequiredChecks, SearchHit,
-    SearchKind, Settlement, WrittenBy,
+    SearchKind, Settlement, Title, WrittenBy,
 };
 pub use github::state::{MergeStatus, ReviewDecision, ReviewState, RollupState};
 pub use github::{ByPr, GitHub, Merger};
