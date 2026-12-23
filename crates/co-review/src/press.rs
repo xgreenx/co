@@ -2,9 +2,9 @@
 //! and what stops it.
 
 use co_core::company::OWNER;
-use co_core::{Buttons, Decision, Doing, PullRequestRef};
-use co_github::{FileDiff, GitHub, MergeMethod};
-use co_messages::button::fixed::Look;
+use co_core::{Buttons, Decision, Doing, PullRequestRef, Refusal, Sha};
+use co_github::{FileDiff, Gh, GitHub, MergeMethod};
+use co_messages::button::fixed::{Fixed, Look};
 use co_messages::button::{Act, Shown, ShownPart};
 
 use crate::company::{Company, CompanyError};
@@ -37,6 +37,47 @@ impl State {
 }
 
 impl Company<'_> {
+    /// The merge of `pr` as GitHub shows it now: its head, its base, and the method the company asks for there. With
+    /// `approves` the owner's approval goes first.
+    pub fn merge_of(&self, github: &impl GitHub, pr: &PullRequestRef, approves: bool) -> Result<Act, CompanyError> {
+        let standing = self.state(github, pr)?.standing;
+        let request = MergeRequest {
+            pr: pr.clone(),
+            sha: Self::head(pr, &standing.ci.head)?,
+            joint: false,
+            read: true,
+        };
+        Ok(Act::Merge {
+            how: self.method(&request, &standing.merge)?,
+            pr: request.pr,
+            head: request.sha,
+            base: standing.ci.base,
+            approves,
+        })
+    }
+
+    /// The approval of `pr` at the commit it ends at now.
+    pub fn approval_of(&self, github: &impl GitHub, pr: &PullRequestRef) -> Result<Act, CompanyError> {
+        let standing = self.state(github, pr)?.standing;
+        Ok(Act::Approve {
+            pr: pr.clone(),
+            head: Self::head(pr, &standing.ci.head)?,
+        })
+    }
+
+    fn head(pr: &PullRequestRef, head: &str) -> Result<Sha, Refusal> {
+        head.parse()
+            .map_err(|e| Refusal::new(format!("GitHub names no commit {pr} ends at: {e}")))
+    }
+
+    /// Any act as the owner reads it before a press, from what `github` tells now.
+    pub fn look_at(&self, github: &Gh, buttons: &Buttons, act: &Act) -> Result<Look, CompanyError> {
+        match self.before_press(github, buttons, act)? {
+            Some(look) => Ok(look),
+            None => Ok(Fixed { github, buttons }.look(act)?),
+        }
+    }
+
     /// `act` as its owner reads it before a press, from what `github` tells now; none for an act that is no pull
     /// request's. A merge has a button once nothing stops it but what the owner reads there, or the approval that the
     /// press gives first. An approval has one while the pull request is open at the act's head, and what keeps that
