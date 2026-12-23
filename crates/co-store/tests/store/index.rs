@@ -497,6 +497,25 @@ fn a_log_broken_by_a_new_line_is_named_as_a_whole_fold_names_it() -> Outcome {
     Ok(())
 }
 
+/// A line of a kind this version does not know, as an older co meets a newer one's, leaves its task as it was: the
+/// events before and after it count. Break: refuse a line of an unknown kind.
+#[test]
+fn a_kind_to_come_leaves_its_task_readable() -> Outcome {
+    let logs = readers()?;
+    let before = Index::of(&logs.store)?;
+    logs.add(
+        "T-0001",
+        &format!("{{\"v\":1,\"at\":\"{AT}\",\"kind\":\"a-kind-to-come\",\"session\":\"s\",\"to\":\"now\"}}\n"),
+    )?;
+    let after = Index::of(&logs.store)?;
+    assert!(after.broken().is_empty(), "{:?}", after.broken());
+    assert!(before.tasks().eq(after.tasks()));
+    logs.write("T-0001", &[("local_manager", step("done"))])?;
+    let closed = Index::of(&logs.store)?;
+    assert!(closed.tasks().any(|task| task.id == "T-0001" && !task.open()));
+    Ok(())
+}
+
 /// A sequence of numbers no test run changes, to pick the events of the appends below.
 struct Picks(u64);
 

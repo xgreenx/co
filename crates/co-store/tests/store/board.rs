@@ -10,8 +10,8 @@ use std::thread;
 use std::time::Duration;
 
 use co_core::{
-    At, Blocker, Body, Build, Config, Created, Decision, Event, Joined, Limit, Never, PrLinked, PrSettled, PrState,
-    Resolved, RouteName, Routed, Routing, StaffLimits, StepTaken, StoreJson, Verdict,
+    At, Blocker, Body, Build, Config, Created, Decision, Event, Joined, Limit, Moved, Never, Orbit, PrLinked,
+    PrSettled, PrState, Resolved, RouteName, Routed, Routing, StaffLimits, StepTaken, StoreJson, Verdict,
 };
 use co_fixtures::github::{Batch, FakeGitHub};
 use co_fixtures::logs::Warnings;
@@ -19,7 +19,6 @@ use co_fixtures::{Suite, member_name};
 use co_store::board::{Board, Listed, ListedSeat, Member, OpenBlocker, Pr, Table};
 use co_store::page::Page;
 use co_store::publish::LOG;
-use co_store::rank::{Kind, Rank};
 use co_store::roster::{Change, Seating, Session, Sitter};
 use co_store::store::{Store, StoreError, Writer};
 use co_store::task::{LoadError, NoCarry, Round, Seated, Step, Task, Tasks as _, Turn, Who};
@@ -227,7 +226,7 @@ impl Case {
     }
 
     fn listed(&self, standing: &Seating) -> Listed {
-        Listed::of(&self.task(), standing, None)
+        Listed::of(&self.task(), standing)
     }
 
     /// The PR `url` as the board shows it.
@@ -337,7 +336,7 @@ fn its_authors_own_position_is_nobodys_seat_unless_another_member_holds_it() {
 
 /// The board's document of the task `a_listed_task_writes_as_the_boards_document_and_reads_back` lists, as `co task list
 /// --json` wrote it before its tasks derived their serde.
-const WRITTEN: &str = r#"{"id": "T-0001", "title": "Gate dry run", "step": "execution", "route": "direct", "steps": [{"step": "intake", "at": "2026-12-17T10:00:00+00:00", "note": ""}, {"step": "triage", "at": "2026-12-17T10:00:00+00:00", "note": ""}, {"step": "execution", "at": "2026-12-17T10:00:00+00:00", "note": ""}], "members": [{"session": "local_manager", "role": "manager", "name": "", "repo": null, "claude": ["claude-manager"]}, {"session": "local_developer", "role": "developer", "name": "dry-developer", "repo": null, "claude": []}, {"session": "local_peer", "role": "developer", "name": "dry-peer", "repo": null, "claude": []}, {"session": "local_team-lead", "role": "team-lead", "name": "dry-team-lead", "repo": null, "claude": []}, {"session": "local_security-auditor", "role": "security-auditor", "name": "dry-security-auditor", "repo": null, "claude": []}, {"session": "local_architect", "role": "architect", "name": "dry-architect", "repo": null, "claude": []}], "prs": [{"url": "https://github.com/ada/company/pull/9", "author": "local_developer", "linked": "2026-12-17T10:00:00+00:00", "turn": {"who": "reviewers", "since": "2026-12-17T10:03:00+00:00", "sha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "notify": ["local_peer", "local_security-auditor"], "missing": [["developer"], ["security-auditor"]], "decide": []}, "seats": [{"roles": ["developer"], "state": "waiting", "holders": ["local_peer"]}, {"roles": ["security-auditor"], "state": "waiting", "holders": ["local_security-auditor"]}], "rounds": [{"sha": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb", "at": "2026-12-17T10:01:00+00:00", "by": ["developer"]}]}], "blockers": [{"id": "B1", "role": "developer", "what": "Which lock?", "to": "team-lead", "at": "2026-12-17T10:05:00+00:00"}], "rank": "2.2", "decisions": 0}"#;
+const WRITTEN: &str = r#"{"id": "T-0001", "title": "Gate dry run", "step": "execution", "route": "direct", "steps": [{"step": "intake", "at": "2026-12-17T10:00:00+00:00", "note": ""}, {"step": "triage", "at": "2026-12-17T10:00:00+00:00", "note": ""}, {"step": "execution", "at": "2026-12-17T10:00:00+00:00", "note": ""}], "members": [{"session": "local_manager", "role": "manager", "name": "", "repo": null, "claude": ["claude-manager"]}, {"session": "local_developer", "role": "developer", "name": "dry-developer", "repo": null, "claude": []}, {"session": "local_peer", "role": "developer", "name": "dry-peer", "repo": null, "claude": []}, {"session": "local_team-lead", "role": "team-lead", "name": "dry-team-lead", "repo": null, "claude": []}, {"session": "local_security-auditor", "role": "security-auditor", "name": "dry-security-auditor", "repo": null, "claude": []}, {"session": "local_architect", "role": "architect", "name": "dry-architect", "repo": null, "claude": []}], "prs": [{"url": "https://github.com/ada/company/pull/9", "author": "local_developer", "linked": "2026-12-17T10:00:00+00:00", "turn": {"who": "reviewers", "since": "2026-12-17T10:03:00+00:00", "sha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "notify": ["local_peer", "local_security-auditor"], "missing": [["developer"], ["security-auditor"]], "decide": []}, "seats": [{"roles": ["developer"], "state": "waiting", "holders": ["local_peer"]}, {"roles": ["security-auditor"], "state": "waiting", "holders": ["local_security-auditor"]}], "rounds": [{"sha": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb", "at": "2026-12-17T10:01:00+00:00", "by": ["developer"]}]}], "blockers": [{"id": "B1", "role": "developer", "what": "Which lock?", "to": "team-lead", "at": "2026-12-17T10:05:00+00:00"}], "orbit": "next", "placed": "2026-12-17T10:06:00+00:00", "decisions": 0}"#;
 
 /// A task writes as the board's document and reads back to the same text.
 #[test]
@@ -346,7 +345,8 @@ fn a_listed_task_writes_as_the_boards_document_and_reads_back() -> Outcome {
     case.at("10:01").verdict("peer", Decision::Changes, OLD, GROUPS);
     case.at("10:03").verdict("developer", Decision::Approve, HEAD, GROUPS);
     case.at("10:05").block("developer", 1, "Which lock?");
-    let listed = Listed::of(&case.task(), &Seating::default(), Some(Rank::Tooling(2)));
+    case.at("10:06").by("manager", Moved { to: Orbit::Next });
+    let listed = Listed::of(&case.task(), &Seating::default());
     let json = StoreJson { ascii: false }.write(&listed)?;
     assert_eq!(json, WRITTEN);
     assert_eq!(serde_json::from_str::<Listed>(&json)?, listed);
@@ -481,7 +481,7 @@ impl Folder {
     }
 }
 
-/// `co task list`'s table: rank, id, step and title; under an open task each PR GitHub says merged as such, the
+/// `co task list`'s table: orbit, id, step and title; under an open task each PR GitHub says merged as such, the
 /// others with whose move they wait on; then each task whose log does not load.
 #[test]
 fn the_table_lists_each_task_and_its_open_prs() -> Outcome {
@@ -572,7 +572,7 @@ fn the_page_of_a_task_holds_what_is_open() -> Outcome {
     let mut github = FakeGitHub::new();
     github.states.insert(URL.into(), PrState::Merged);
     let loaded = folder.store.load(&task)?;
-    let since = Listed::of(&loaded, &standing(&[]), None).prs[1].turn.since;
+    let since = Listed::of(&loaded, &standing(&[])).prs[1].turn.since;
 
     let page = Page::of(&folder.store, &loaded, Some(&github))?;
 
@@ -683,34 +683,37 @@ fn the_board_lists_every_task_at_its_step() -> Outcome {
     Ok(())
 }
 
-/// test_the_board_lists_open_tasks_in_rank_order_with_their_rank, never by id.
+/// The board and the table list the open tasks by orbit, never by id, each with its place.
 #[test]
-fn the_board_lists_open_tasks_in_rank_order_with_their_rank() -> Outcome {
+fn the_board_lists_open_tasks_by_orbit() -> Outcome {
     let folder = Folder::open()?;
-    let ids: Vec<String> = ["a", "b", "c", "d", "e"]
+    let ids: Vec<String> = ["a", "b", "c"]
         .iter()
         .map(|name| folder.create(name))
         .collect::<Result<_, _>>()?;
-    folder
-        .store
-        .rank(Kind::Feature, &[ids[4].clone(), ids[0].clone()], at("10:00"))?;
+    for (id, to) in [(&ids[0], Orbit::Later), (&ids[2], Orbit::Now)] {
+        folder.append(id, "manager", Moved { to }, None)?;
+    }
     let board = Board::of(&folder.store, &StaffLimits::default())?;
-    let ranked: Vec<(&str, Option<Rank>)> = board.tasks.iter().map(|task| (task.id.as_str(), task.rank)).collect();
+    let listed: Vec<_> = board
+        .tasks
+        .iter()
+        .map(|task| (&task.id, task.orbit, task.placed))
+        .collect();
+    let since = |id: &String| Ok::<_, LoadError>(folder.store.load(id)?.place().map(|place| place.since));
+    let (later, now) = (since(&ids[0])?, since(&ids[2])?);
+    assert!(later.is_some() && now.is_some());
     assert_eq!(
-        ranked[..2],
+        listed,
         [
-            (ids[4].as_str(), Some(Rank::First)),
-            (ids[0].as_str(), Some(Rank::Later(3)))
+            (&ids[2], Some(Orbit::Now), now),
+            (&ids[0], Some(Orbit::Later), later),
+            (&ids[1], None, None)
         ]
     );
-    assert_eq!(
-        ranked[2..],
-        [
-            (ids[1].as_str(), None),
-            (ids[2].as_str(), None),
-            (ids[3].as_str(), None)
-        ]
-    );
+    let table = Table::of(&folder.store, &FakeGitHub::new(), Path::new(LOG), &BTreeMap::new())?.to_string();
+    let orbits: Vec<&str> = table.lines().take(3).map(|line| &line[..5]).collect();
+    assert_eq!(orbits, ["now  ", "later", "-    "]);
     Ok(())
 }
 
@@ -816,12 +819,13 @@ fn the_board_writes_its_document() -> Outcome {
     let mut case = Case::new();
     case.at("10:01").verdict("peer", Decision::Changes, OLD, GROUPS);
     case.at("10:02").block("developer", 1, "Which lock?");
-    let listed = Listed::of(&case.task(), &Seating::default(), Some(Rank::Tooling(1)));
+    case.at("10:06").by("manager", Moved { to: Orbit::Next });
+    let listed = Listed::of(&case.task(), &Seating::default());
     let board = Board {
         tasks: vec![listed],
         unreadable: BTreeMap::from([("T-0009".to_owned(), "event 1: no `created`".to_owned())]),
     };
-    let (ten, one, two) = (at("10:00"), at("10:01"), at("10:02"));
+    let (ten, one, two, six) = (at("10:00"), at("10:01"), at("10:02"), at("10:06"));
     let step = |name: &str| format!(r#"{{"step": "{name}", "at": "{ten}", "note": ""}}"#);
     let member = |who: &str, role: &str| {
         let claude = if who == "manager" { r#""claude-manager""# } else { "" };
@@ -850,7 +854,7 @@ fn the_board_writes_its_document() -> Outcome {
     let blocker =
         format!(r#"{{"id": "B1", "role": "developer", "what": "Which lock?", "to": "team-lead", "at": "{two}"}}"#);
     let task = format!(
-        r#"{{"id": "T-0001", "title": "Gate dry run", "step": "execution", "route": "direct", "steps": [{steps}], "members": [{members}], "prs": [{pr}], "blockers": [{blocker}], "rank": "2.1", "decisions": 0}}"#
+        r#"{{"id": "T-0001", "title": "Gate dry run", "step": "execution", "route": "direct", "steps": [{steps}], "members": [{members}], "prs": [{pr}], "blockers": [{blocker}], "orbit": "next", "placed": "{six}", "decisions": 0}}"#
     );
     let expected = format!(r#"{{"v": 1, "tasks": [{task}], "unreadable": {{"T-0009": "event 1: no `created`"}}}}"#);
     assert_eq!(board.to_json()?, expected);

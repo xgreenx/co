@@ -114,17 +114,51 @@ jobs:
           JOB: ${{ matrix.id }}
         run: echo "$JOB=yes" >> "$GITHUB_OUTPUT"
 
+  web:
+    name: The owner's page
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: web
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install the tools
+        run: npm ci --ignore-scripts
+
+      - name: Check the types
+        run: npm run check
+
+      - name: Install Chromium and WebKit
+        run: npx playwright install --with-deps chromium webkit
+
+      - name: Test in each browser
+        run: npm test
+
+      - name: Keep the pictures
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: page
+          path: web/test-results
+          if-no-files-found: ignore
+          retention-days: 7
+
   # The one check that `main` requires. It runs whatever became of the others: GitHub counts a skipped check as passed.
   ci:
     name: ci
     if: always()
-    needs: [check]
+    needs: [check, web]
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 5
     steps:
       - name: Lints and tests passed every step
         env:
           LINUX: ${{ needs.check.result }} ${{ needs.check.outputs.lints }} ${{ needs.check.outputs.tests }}
+          WEB: ${{ needs.web.result }}
         run: |
-          echo "Linux: $LINUX"
-          [ "$LINUX" = "success yes yes" ]
+          echo "Linux: $LINUX, page: $WEB"
+          [ "$LINUX" = "success yes yes" ] && [ "$WEB" = success ]
