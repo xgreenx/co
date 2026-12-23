@@ -100,7 +100,7 @@ impl Api {
 impl Gh {
     /// The commit `branch` ends at; none while there is no such branch.
     pub fn branch_head(&self, repo: &Repo, branch: &str) -> Result<Option<Sha>> {
-        self.head_of(repo, "heads", branch)
+        self.ref_head(repo, "heads", branch)
     }
 
     /// Where `commit` stands to `branch`.
@@ -119,11 +119,11 @@ impl Gh {
 
     /// The commit `tag` names; none while there is no such tag.
     pub fn tag_head(&self, repo: &Repo, tag: &str) -> Result<Option<Sha>> {
-        self.head_of(repo, "tags", tag)
+        self.ref_head(repo, "tags", tag)
     }
 
     /// The commit the ref `name` of `kind` stands at; none while there is no such ref.
-    fn head_of(&self, repo: &Repo, kind: &str, name: &str) -> Result<Option<Sha>> {
+    fn ref_head(&self, repo: &Repo, kind: &str, name: &str) -> Result<Option<Sha>> {
         let route = format!("repos/{repo}/commits/{kind}/{}", quoted_path(name));
         match self.api.seen::<CommitName>(&route) {
             Ok(commit) => Ok(Some(commit.sha)),
