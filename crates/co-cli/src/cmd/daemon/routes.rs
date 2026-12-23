@@ -29,7 +29,6 @@ use co_messages::msg::whoami::Whoami;
 use co_messages::queue::{GateRoute, MergeLinesRoute, OpenRoute, ResolveRoute};
 use co_messages::send::Sending;
 use co_messages::server::{Limits, Server};
-use co_messages::traffic::TrafficRoute;
 use co_page::day::Days;
 use co_review::company::CompanyError;
 use co_review::decided::holding_counts;
@@ -209,7 +208,7 @@ impl<'d> Routes<'d> {
                 identify.clone(),
             )),
             Arc::new(Served::<awaited::FollowRoute, _>::of(following, identify.clone())),
-            Arc::new(Served::<TrafficRoute, _>::of(carried, identify.clone())),
+            Arc::new(carried),
             Arc::new(Served::<InboxRoute, _>::of(reading.clone(), identify.clone())),
             Arc::new(Served::<ShowRoute, _>::of(reading.clone(), identify.clone())),
             Arc::new(Served::<ReadRoute, _>::of(reading.clone(), identify.clone())),

@@ -55,20 +55,54 @@ export interface Decision {
 
 /** `page.waits`: what waits on the owner. */
 export interface Waits {
-  items: Wait[]
+  items: Item[]
+  blockers: OwnersBlocker[]
   /** How many more wait whose words stay out. */
   hidden: number
 }
 
-export interface Wait {
-  id: string
+/** An item of the owner's list. */
+export interface Item {
+  n: number
   what: string
   recommend: string
   since: string
-  link?: PrLink
-  task?: string
-  why?: string
+  /** The page of what ends it: a pull request or a workflow run. */
+  link?: string
+  details?: Details
 }
+
+/** An open blocker to the owner. */
+export interface OwnersBlocker {
+  blocker: { task: string; id: string }
+  what: string
+  recommend: string
+  since: string
+  details?: Details
+}
+
+/** All the owner needs to decide. */
+export interface Details {
+  task?: string
+  /** Where the task stands. */
+  step: string
+  /** The situation. */
+  why: string
+  /** What the owner does, one entry a click. */
+  act: string[]
+  /** Why it is advised. */
+  because: string
+  choices: { say: string; then: string }[]
+  /** What it takes of the owner. */
+  takes: string
+  /** Until when an answer helps. */
+  by?: string
+  undo: string
+  /** What stands still until then. */
+  holds?: Hold[]
+}
+
+export type Hold = { member: string } | { row: { task: string; row: string } } | { wait: number }
 
 /** `page.members` */
 export type Members = Member[]

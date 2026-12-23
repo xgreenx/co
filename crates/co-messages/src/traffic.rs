@@ -8,7 +8,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::envelope::{Kind, MessageId};
 
-/// `msg.traffic`: the open asks and the messages of the last two days, for a manager.
+/// `msg.traffic`: the open asks and the messages of the last two days.
 pub struct TrafficRoute;
 
 impl TrafficRoute {

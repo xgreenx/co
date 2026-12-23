@@ -1,0 +1,73 @@
+// The page of all that waits on the owner: each opens where it stands.
+
+import { el } from './dom.js'
+import { waiting, whole } from './waiting.js'
+
+/** @import { Parts } from './answers.js' */
+
+/** @param {HTMLElement} place */
+export function waits(place) {
+  /** @type {Map<string, { item: HTMLDetailsElement, what: HTMLElement, task: HTMLElement, body: HTMLElement }>} */
+  const drawn = new Map()
+  const note = el('p', 'none quiet')
+  place.append(note)
+
+  /** @param {string} key */
+  function make(key) {
+    const what = el('strong', '')
+    const task = el('span', 'quiet')
+    const body = el('div', '')
+    const item = el('details', 'ask', el('summary', '', what, task), body)
+    // The browser closes the one that was open.
+    item.name = 'waits'
+    item.id = `waits-${key}`
+    const made = { item, what, task, body }
+    drawn.set(key, made)
+    return made
+  }
+
+  return {
+    /**
+     * @param {Parts} parts
+     * @param {string} [named] the one to open first
+     */
+    update(parts, named) {
+      const all = waiting(parts.waits)
+      const first = drawn.size === 0
+      const hidden = parts.waits?.hidden ?? 0
+      note.textContent = parts.waits
+        ? hidden
+          ? `${hidden} more ${hidden === 1 ? 'waits' : 'wait'} whose words are not shown here.`
+          : all.length
+            ? ''
+            : 'Nothing waits on you.'
+        : parts.waits === null
+          ? 'What waits on you has no answer now.'
+          : 'Reading what waits on you\u2026'
+      const keys = new Set(all.map((wait) => wait.key))
+      for (const [key, { item }] of drawn) {
+        if (!keys.has(key)) {
+          item.remove()
+          drawn.delete(key)
+        }
+      }
+      all.forEach((wait, i) => {
+        const { item, what, task, body } = drawn.get(wait.key) ?? make(wait.key)
+        what.textContent = wait.what
+        task.textContent = parts.tasks?.find((one) => one.id === wait.task)?.title ?? ''
+        const fresh = el('div', '', ...whole(wait, parts))
+        // The same words stay as they are, and with them the focus on a link.
+        if (!fresh.isEqualNode(body)) body.replaceChildren(...fresh.childNodes)
+        if (place.children[i] !== item) place.insertBefore(item, place.children[i] ?? null)
+        if (first && (named && keys.has(named) ? wait.key === named : i === 0)) item.open = true
+      })
+    },
+    /** @param {string} key */
+    show(key) {
+      const item = drawn.get(key)?.item
+      if (!item) return
+      item.open = true
+      item.scrollIntoView({ block: 'start' })
+    },
+  }
+}
