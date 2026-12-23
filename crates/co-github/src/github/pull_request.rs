@@ -415,7 +415,7 @@ pub struct Note {
 impl Note {
     /// Since when it says what it says: its last edit, or when it was written.
     pub fn since(&self) -> At {
-        self.edited.map_or(self.at, |edited| edited.max(self.at))
+        self.edited.map_or(self.at, |edited| edited.min(self.at))
     }
 
     /// The App's, an agent's signed under the owner's login, or the owner's from before the App, when agents posted
