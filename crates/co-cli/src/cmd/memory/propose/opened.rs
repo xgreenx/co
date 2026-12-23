@@ -48,6 +48,7 @@ impl Evidence {
             company,
             store,
             notes: &notes,
+            closed: &closed,
         };
         Ok(Evidence {
             have: have.of(standing)?,

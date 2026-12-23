@@ -196,6 +196,31 @@ fn a_note_that_passes_goes_live_and_one_that_does_not_ends_with_the_reason() -> 
     Ok(())
 }
 
+/// The reader sees the decision a note rests on, and of one that stays with a closed task's members only that it does.
+/// Break: print the line of either.
+#[test]
+fn a_closed_tasks_decision_stays_out_of_the_reader_s_prompt() -> Outcome {
+    let desk = Desk::open()?;
+    fs::create_dir_all(desk.folder("tasks/decisions"))?;
+    for (task, shown) in [("", true), ("T-0008", false)] {
+        let decision = format!(
+            r#"{{"v": 1, "kind": "added", "id": "P-0001", "at": "{AT}", "said": "2026-12-20", "words": "w", "settles": "the cellar key", "task": "{task}", "source": "chat:1", "supersedes": ""}}"#
+        );
+        fs::write(desk.folder("tasks/decisions/events.jsonl"), format!("{decision}\n"))?;
+        let form = Form {
+            source: Source::Decision { id: "P-0001".parse()? },
+            ..Form::from(Desk::form("run waits 30 s.", Vec::new(), None)?)
+        };
+        desk.wait(form.checked(&approvals()?)?)?;
+        let done = desk.read(&stream(true, true, r#""program":"","say":"","changes":[]"#))?;
+        assert_eq!(done.status.code(), Some(0), "{done:?}");
+        let asked = fs::read_to_string(desk.folder("home/asked"))?;
+        assert_eq!(asked.contains("the cellar key"), shown, "{asked}");
+        assert_eq!(asked.contains("it stays with the members of T-0008"), !shown, "{asked}");
+    }
+    Ok(())
+}
+
 #[test]
 fn a_half_right_note_goes_live_with_the_reader_s_text_and_its_writer_sees_both() -> Outcome {
     let desk = Desk::open()?;
