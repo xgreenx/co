@@ -54,6 +54,14 @@ impl<C: Carries + ?Sized> Carries for Judged<'_, C> {
         }
     }
 
+    fn reads_on(&mut self, url: &str, before: &Verdict, after: &Verdict) -> Result<bool, C::Error> {
+        if self.judges(url) {
+            self.carry.reads_on(url, before, after)
+        } else {
+            Ok(true)
+        }
+    }
+
     fn hold(&mut self, held: bool) {
         self.carry.hold(held);
     }
