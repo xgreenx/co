@@ -598,6 +598,7 @@ fn each_command_meets_the_queue_as_it_says() {
             QueueCheck::Read,
             &[
                 "msg inbox",
+                "msg list --with dev-2 word",
                 "msg unread",
                 "msg show M-0001",
                 "msg prompt",

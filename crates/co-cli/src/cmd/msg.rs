@@ -3,12 +3,14 @@
 mod asks;
 mod filtered;
 mod inbox;
+mod list;
 pub mod ring;
 mod send;
 mod wait;
 
 pub use asks::{GateArg, GateSwitch, Hand, Park};
 pub use inbox::{Inbox, MarkRead, Prompt, Show, Unread};
+pub use list::{List, Since};
 pub(crate) use send::Sent;
 pub use send::{BodyFile, Send};
 pub use wait::{Timeout, Wait};
@@ -156,7 +158,7 @@ impl Desk {
 /// How long a send, an inbox read or a mark waits for the daemon's answer.
 pub const ANSWER: Duration = Duration::from_secs(10);
 
-/// `co msg send`, `inbox`, `unread`, `show`, `read` and `wait`: the company's messages, asked of the co daemon.
+/// `co msg send`, `inbox`, `unread`, `show`, `list`, `read` and `wait`: the company's messages, asked of the co daemon.
 #[derive(Debug, Subcommand)]
 pub enum Msg {
     /// Send a message; it waits in the log until the recipient reads it, and until answered it is an ask.
@@ -167,6 +169,9 @@ pub enum Msg {
     Unread(Unread),
     /// Print one message this session sent or received.
     Show(Show),
+    /// Find this session's own messages, sent and received, by member, time or word: a line each; marks nothing.
+    #[command(aliases = ["log", "search"])]
+    List(List),
     /// The inbox-push mod's delivery as JSON: the unread messages it carries, its text and the reminder that names
     /// them, or the seconds left in this member's quiet window; marks nothing.
     Prompt(Prompt),
@@ -214,6 +219,7 @@ impl Msg {
             Msg::Inbox(inbox) => inbox.queue(),
             Msg::Unread(unread) => unread.queue(),
             Msg::Show(show) => show.queue(),
+            Msg::List(list) => list.queue(),
             Msg::Prompt(prompt) => prompt.queue(),
             Msg::Read(read) => read.queue(),
             Msg::Wait(wait) => wait.queue(),
@@ -230,6 +236,7 @@ impl Msg {
             Msg::Inbox(inbox) => inbox.run(mail),
             Msg::Unread(unread) => unread.run(mail),
             Msg::Show(show) => show.run(mail),
+            Msg::List(list) => list.run(mail),
             Msg::Prompt(prompt) => prompt.run(mail),
             Msg::Read(read) => read.run(mail),
             Msg::Wait(wait) => wait.run(mail),
