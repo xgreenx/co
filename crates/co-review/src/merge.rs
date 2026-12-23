@@ -2,6 +2,8 @@
 //! person, a failed check, a hold, a head that moved.
 
 use std::fmt::{self, Display, Formatter};
+use std::thread;
+use std::time::Duration;
 
 use co_core::company::OWNER;
 use co_core::{AskedMethod, Decision, GateName, MANAGER, MergedBy, PrState, PullRequestRef, Refusal, Sha};
@@ -24,6 +26,51 @@ pub struct MergeRequest {
     pub joint: bool,
     /// Whether its merger read the points and the checks a call without it stopped on.
     pub read: bool,
+}
+
+/// How often, and how far apart, GitHub is asked again whether a PR merges while it works that out.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct AskAgain {
+    /// The most asks after the first.
+    pub times: u32,
+    /// The wait before each.
+    pub apart: Duration,
+}
+
+impl Default for AskAgain {
+    /// Fifteen seconds in all.
+    fn default() -> AskAgain {
+        AskAgain {
+            times: 5,
+            apart: Duration::from_secs(3),
+        }
+    }
+}
+
+impl AskAgain {
+    /// Waits until `github` knows of each of `prs` whether it merges, or the last ask is spent.
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "GitHub announces nowhere that it worked out whether a PR merges"
+    )]
+    fn settle(self, github: &impl GitHub, prs: &[PullRequestRef]) {
+        for _ in 0..self.times {
+            thread::sleep(self.apart);
+            let settled = github
+                .merge_states(prs)
+                .is_ok_and(|states| states.values().all(|merge| merge.status != MergeStatus::Unknown));
+            if settled {
+                return;
+            }
+        }
+    }
+}
+
+/// A request with where its PR stood and whether it may merge.
+struct Looked<'r> {
+    request: &'r MergeRequest,
+    state: Option<State>,
+    mergeable: Result<Mergeable<'r>, CompanyError>,
 }
 
 /// A PR `co pr merge` may merge, every check passed.
@@ -161,31 +208,55 @@ impl State {
 
 impl Company<'_> {
     /// Merges each of `requests` on its own as the answer is iterated, in their order: one refused stops no other. Every
-    /// PR is read before the first merges, so no merge leaves GitHub still working out whether the next one does; what
-    /// the company's store holds against one is read again right before it merges.
+    /// PR is read before the first merges, so no merge leaves GitHub still working out whether the next one does. While
+    /// GitHub works it out for one of them it is asked `again`, and after that wait every PR is read anew. What the
+    /// company's store holds against one is read again right before it merges.
     pub fn merge<'r>(
         &self,
         github: &(impl GitHub + Merger),
         requests: &'r [MergeRequest],
+        again: AskAgain,
     ) -> impl Iterator<Item = Attempt<'r>> {
-        let looked: Vec<(Option<State>, Result<Mergeable<'_>, Refusal>)> = requests
+        let mut looked = self.look(github, requests);
+        let unsettled: Vec<PullRequestRef> = looked
             .iter()
-            .map(|request| match self.state(github, &request.pr) {
-                Ok(state) => {
-                    let mergeable = self.mergeable(github, request, &state);
-                    (Some(state), mergeable.map_err(Refusal::from))
-                }
-                Err(unread) => (None, Err(unread.into())),
-            })
+            .filter(|looked| matches!(looked.mergeable, Err(CompanyError::Unsettled(_))))
+            .map(|looked| looked.request.pr.clone())
             .collect();
-        requests.iter().zip(looked).map(|(request, (state, mergeable))| {
-            let merged = mergeable.and_then(|mergeable| {
+        if !unsettled.is_empty() {
+            again.settle(github, &unsettled);
+            looked = self.look(github, requests);
+        }
+        looked.into_iter().map(|looked| {
+            let Looked {
+                request,
+                state,
+                mergeable,
+            } = looked;
+            let merged = mergeable.map_err(Refusal::from).and_then(|mergeable| {
                 self.unstopped(request)?;
                 let method = mergeable.method();
                 mergeable.merge(github).map(|()| method)
             });
             Attempt { request, state, merged }
         })
+    }
+
+    /// Where the PR of each of `requests` stands now, and whether it may merge.
+    fn look<'r>(&self, github: &impl GitHub, requests: &'r [MergeRequest]) -> Vec<Looked<'r>> {
+        let look = |request: &'r MergeRequest| match self.state(github, &request.pr) {
+            Ok(state) => Looked {
+                request,
+                mergeable: self.mergeable(github, request, &state),
+                state: Some(state),
+            },
+            Err(unread) => Looked {
+                request,
+                state: None,
+                mergeable: Err(unread),
+            },
+        };
+        requests.iter().map(look).collect()
     }
 
     /// Refused when the store holds what stops `request` by now, though it held nothing when its PR was read.
@@ -245,7 +316,7 @@ impl Company<'_> {
             return refused(format!("the manager holds {pr}: their changes stand at its head."));
         }
         if merge.status == MergeStatus::Unknown {
-            return refused(format!("GitHub is working out whether {pr} merges: run it again."));
+            return Err(CompanyError::Unsettled(pr.clone()));
         }
         // An unstable PR merges: its checks are read below.
         if let Some(blocked) = Blocked::of(Some(merge)).filter(|blocked| *blocked != Blocked::CiRed) {

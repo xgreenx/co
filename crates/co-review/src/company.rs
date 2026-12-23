@@ -43,6 +43,9 @@ pub enum CompanyError {
     /// The members' names do not read.
     #[error(transparent)]
     Directory(#[from] DirectoryError),
+    /// GitHub has not worked out yet whether this PR merges.
+    #[error("GitHub is working out whether {0} merges: run it again.")]
+    Unsettled(PullRequestRef),
     /// GitHub did not answer.
     #[error(transparent)]
     GitHub(#[from] GitHubError),
