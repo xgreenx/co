@@ -1,4 +1,7 @@
 /* The page around the views: its head, the place of the shape and the card. */
+/* What a script hides stays hidden, whatever display its class sets. */
+[hidden] { display: none !important; }
+
 header { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.5rem 1.5rem; padding: max(1.25rem, env(safe-area-inset-top)) max(1.25rem, env(safe-area-inset-right)) 1rem max(1.25rem, env(safe-area-inset-left)); }
 header p { margin: 0; }
 main { padding: 0 1.25rem 3rem; }

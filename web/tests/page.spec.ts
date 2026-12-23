@@ -11,6 +11,7 @@ test('shows every task with its share, its people and what waits', async ({ comp
     'Garden shop, 72 percent done, on it: dev-1, dev-2, rev-1, 2 wait on you',
   )
   await expect(tasks.nth(4)).toHaveAccessibleName('Choir plan, no plan to count')
+  await expect(page.locator('.sign:visible')).toHaveText(['2', '1'])
   const wider = await page.evaluate(() => document.documentElement.scrollWidth > innerWidth)
   expect(wider).toBe(false)
   await page.screenshot({ path: info.outputPath('tasks.png'), fullPage: true })
