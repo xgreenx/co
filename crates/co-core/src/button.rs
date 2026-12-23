@@ -138,7 +138,7 @@ pub enum Stand {
     /// It can be pressed.
     Ready {
         /// What the owner reads.
-        shown: Shown,
+        shown: Box<Shown>,
         /// Its mark.
         mark: Mark,
     },
