@@ -1,24 +1,38 @@
-//! What a word of the owner's changes in a task's log: its orbit, the switch over its merges, its pause, and each of
-//! them taken back. The line it writes carries the word's number.
+//! What a word of the owner's changes: a task's orbit, the switch over its merges, its pause, how this machine's builds
+//! go, and each of them taken back. The line it writes carries the word's number.
 
 use co_core::company::{OWNER, OWNER_WORD};
 use co_core::{Body, MergesWithoutOwner, Moved, Paused, Refusal, Resumed, Routing, TaskId, Unplaced, WordId};
 use co_github::NoCarry;
-use co_store::roster::Session;
+use co_store::roster::{Change, FOLDER, Quieted, Roster, RosterError, Session};
 use co_store::store::{Store, StoreError, Writer};
 use co_store::task::{LoadError, Task, Tasks as _};
 use thiserror::Error;
 
 use super::{NotSaid, Said, Word, Words};
 
-/// What the owner's words changed in the tasks' logs, and the only writer of such a change.
+/// What the owner's words changed in the store, and the only writer of such a change.
 pub struct Changes<'c> {
-    /// The tasks.
+    /// The tasks and the staff log.
     pub store: &'c Store,
     /// The routing, for the triage questions' words.
     pub routing: &'c Routing,
     /// The owner's words, which hold the one an [`Word::Undo`] names.
     pub words: &'c Words,
+}
+
+/// What a word changed.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Applied {
+    /// Nothing in the store: the word is for a member.
+    Nothing,
+    /// The task, as it stands then.
+    Task(Box<Task>),
+    /// How this machine's builds go: slowly, or not.
+    Builds {
+        /// Whether they go slowly.
+        slow: bool,
+    },
 }
 
 /// Why a word changed nothing.
@@ -41,6 +55,12 @@ pub enum NotChanged {
     /// The word to take back is none this can take back.
     #[error(transparent)]
     Word(#[from] NotSaid),
+    /// The staff log does not read.
+    #[error(transparent)]
+    Roster(#[from] RosterError),
+    /// A line of the staff log was not written.
+    #[error("the staff log's line: {0}")]
+    Line(#[from] serde_json::Error),
     /// The task does not read, or its log took no line.
     #[error(transparent)]
     Task(#[from] LoadError),
@@ -158,23 +178,29 @@ impl Changed for Task {
 }
 
 impl Changes<'_> {
-    /// Changes what `said` says, and answers the task as it stands then; none for a word that changes no task's log. The
+    /// Changes what `said` says, and answers what it is about as it stands then. The
     /// same word again changes nothing more, and a word that says what stands already writes no line. It is refused for a
     /// closed task, and a word to take back also once something else has changed the same thing.
-    pub fn apply(&self, said: &Said) -> Result<Option<Task>, NotChanged> {
-        let Some(word) = &said.word else { return Ok(None) };
+    pub fn apply(&self, said: &Said) -> Result<Applied, NotChanged> {
+        let Some(word) = &said.word else {
+            return Ok(Applied::Nothing);
+        };
         let undone = match word {
             Word::Undo { word } => Some(self.words.get(*word)?),
             _ => None,
         };
         let names = undone.as_ref().map_or(Some(word), |undone| undone.word.as_ref());
+        if let Some(Word::Quiet { on }) = names {
+            let taken = undone.as_ref().map(|undone| undone.id);
+            return self.builds(said.id, *on, taken).map(|slow| Applied::Builds { slow });
+        }
         let Some((thing, id)) = names.and_then(Thing::of) else {
-            return Ok(None);
+            return Ok(Applied::Nothing);
         };
-        self.store.write(|write| {
+        let task = self.store.write(|write| {
             let task = write.load(&id.to_string())?;
             if task.changed_by(said.id) {
-                return Ok(Some(task));
+                return Ok(task);
             }
             if !task.open() {
                 return Err(NotChanged::Closed(id.clone()));
@@ -183,7 +209,7 @@ impl Changes<'_> {
                 Some(undone) => Some(thing.back(&task, undone.id, said.id)?),
                 None => word.body(&task, said.id),
             };
-            let Some(body) = body else { return Ok(Some(task)) };
+            let Some(body) = body else { return Ok(task) };
             let writer = Writer {
                 session: &Session {
                     id: OWNER_WORD.to_owned(),
@@ -192,7 +218,47 @@ impl Changes<'_> {
                 routing: self.routing,
                 carry: &mut NoCarry,
             };
-            Ok(Some(write.append(&task.id, body, writer, None)?))
+            Ok::<_, NotChanged>(write.append(&task.id, body, writer, None)?)
+        })?;
+        Ok(Applied::Task(Box::new(task)))
+    }
+
+    /// Writes under `word` that the builds go slowly, where `on` says so, or as they went before the word `taken`;
+    /// whether they do then.
+    fn builds(&self, word: WordId, on: bool, taken: Option<WordId>) -> Result<bool, NotChanged> {
+        self.store.write(|write| {
+            let quiet = write.read_log(FOLDER)?.parse::<Roster>()?.quiet;
+            let slow = |quieted: Option<&Quieted>| quieted.is_some_and(|quieted| quieted.on);
+            let (last, before) = (quiet.last(), quiet.iter().rev().nth(1));
+            let by = |word| move |quieted: &Quieted| quieted.word == Some(word);
+            if quiet.iter().any(by(word)) {
+                return Ok(slow(last));
+            }
+            // A press for what the log says already is written too: somebody may have set the file by hand since.
+            let on = match taken {
+                None => on,
+                Some(taken) => match last {
+                    Some(last) if by(taken)(last) => slow(before),
+                    Some(last) if quiet.iter().any(by(taken)) => {
+                        return Err(NotChanged::Since {
+                            word: taken,
+                            by: match last.word {
+                                Some(word) => format!("{} ({word})", last.by),
+                                None => last.by.clone(),
+                            },
+                        });
+                    }
+                    _ => return Err(NotChanged::Idle(taken)),
+                },
+            };
+            let quieted = Quieted {
+                at: write.now().into(),
+                on,
+                by: OWNER.to_owned(),
+                word: Some(word),
+            };
+            write.add_lines(FOLDER, &[Change::Quiet(quieted).line()?], "quiet")?;
+            Ok(on)
         })
     }
 }

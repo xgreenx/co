@@ -3,13 +3,15 @@
 use std::fs;
 use std::sync::{Arc, Mutex};
 
+use co_core::company::OWNER;
 use co_core::{Body, Build, Config, Event, MemberName, Moved, Orbit, Paused, Refusal, Resumed, TaskId, WordId};
 use co_fixtures::tasks::{AT, Stopped, TaskFolder, session, step};
 use co_messages::awaited::Item;
 use co_messages::envelope::SentTo;
 use co_messages::messages::mailroom::{History, Mailroom};
 use co_messages::messages::room::Room;
-use co_messages::word::{Changes, Company, NotChanged, PauseNotices, Said, Word, Words};
+use co_messages::word::{Applied, Changes, Company, NotChanged, PauseNotices, Said, Word, Words};
+use co_store::roster::Roster;
 use co_store::task::{Step, Task, Tasks as _};
 use jiff::Timestamp;
 use tempfile::TempDir;
@@ -73,12 +75,27 @@ impl Desk {
     }
 
     fn apply(&self, said: &Said) -> Result<Task, NotChanged> {
+        match self.applied(said)? {
+            Applied::Task(task) => Ok(*task),
+            other => panic!("a word about a task: {other:?}"),
+        }
+    }
+
+    /// Says `word` about the builds with the form `form`; whether they go slowly then.
+    fn builds(&self, form: u8, word: Word) -> Result<bool, NotChanged> {
+        match self.applied(&self.words.press("this Mac, Safari", form, word)?)? {
+            Applied::Builds { slow } => Ok(slow),
+            other => panic!("a word about the builds: {other:?}"),
+        }
+    }
+
+    fn applied(&self, said: &Said) -> Result<Applied, NotChanged> {
         let changes = Changes {
             store: self.tasks.store(),
             routing: self.tasks.routing(),
             words: &self.words,
         };
-        changes.apply(said).map(|task| task.expect("a word about a task"))
+        changes.apply(said)
     }
 
     /// Tells the members what `said` did to the task's pause; each notice's text and who got it.
@@ -315,4 +332,33 @@ fn a_pause_and_its_end_are_told_once_and_the_leads_hear_the_free_rows() {
     let moved = say(3, desk.orbit(Orbit::Next));
     desk.apply(&moved).expect("the move");
     assert_eq!(desk.tell(&moved), []);
+}
+
+/// Break: keep it from the log as nothing new, and a file somebody set by hand slows the builds on; or take the word
+/// before the named one for what stood.
+#[test]
+fn a_word_on_the_builds_is_written_once_and_taken_back() {
+    let desk = Desk::open();
+    let quiet = |on| Word::Quiet { on };
+    let log = || Roster::of(desk.tasks.store()).expect("the staff log").quiet;
+
+    assert!(!desk.builds(1, quiet(false)).expect("full speed"));
+    let [first] = log().try_into().expect("one line");
+    assert_eq!(
+        (first.on, first.by.as_str(), first.word),
+        (false, OWNER, Some(id("W-0001")))
+    );
+
+    let said = desk.words.press("this Mac, Safari", 2, quiet(true)).expect("a word");
+    for _ in 0..2 {
+        assert_eq!(desk.applied(&said).expect("slowly"), Applied::Builds { slow: true });
+    }
+    assert_eq!(log().len(), 2);
+
+    assert!(!desk.builds(3, undo("W-0002")).expect("taken back"));
+    let refused = desk.builds(4, undo("W-0002")).expect_err("a refusal");
+    assert!(
+        refused.to_string().contains("(W-0003) changed it after W-0002"),
+        "{refused}"
+    );
 }

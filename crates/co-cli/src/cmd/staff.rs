@@ -3,7 +3,7 @@
 mod manager;
 
 use super::ledger::LedgerError;
-use clap::{Args, Subcommand};
+use clap::{Args, Subcommand, ValueEnum};
 use co_adapters::Vendor;
 use co_adapters::config::HarnessToml;
 use co_core::company::OWNER;
@@ -20,7 +20,7 @@ use co_staff::doorbell::Doorbell;
 use co_staff::harness::launcher::{Exit, Launch, Mail, Timing, Unread};
 use co_staff::wake::{BESIDE, WAKE};
 use co_staff::wakes::Wakes;
-use co_store::roster::{Change, Directory, FOLDER, Hire, Roster, Session};
+use co_store::roster::{Change, Directory, FOLDER, Hire, Quieted, Roster, Session};
 use co_store::store::Store;
 use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
@@ -119,6 +119,8 @@ pub enum StaffCommand {
     Hold(HoldArgs),
     /// end the hold, or a person's stops of members, on the owner's words (manager)
     Lift(LiftArgs),
+    /// make this machine's builds slow, or fast again whoever slowed them (manager)
+    Quiet(QuietArgs),
 }
 
 /// `co staff list`.
@@ -135,7 +137,9 @@ impl CliCommand for StaffArgs {
             // Every member reads its card at session start, whatever waits in its queue.
             StaffArgs::Staff(StaffCommand::Card(_)) => QueueCheck::Read,
             StaffArgs::Staff(StaffCommand::List(_)) => QueueCheck::Read,
-            StaffArgs::Staff(StaffCommand::Hire(_) | StaffCommand::Fire(_)) => QueueCheck::Forward,
+            StaffArgs::Staff(StaffCommand::Hire(_) | StaffCommand::Fire(_) | StaffCommand::Quiet(_)) => {
+                QueueCheck::Forward
+            }
             // The owner's hold and its lift run whatever waits in the manager's queue.
             StaffArgs::Staff(StaffCommand::Hold(_) | StaffCommand::Lift(_)) => QueueCheck::Stop(Stop::Hold),
             // The launcher summons its member to whatever waits in the member's queue.
@@ -202,6 +206,7 @@ impl CliCommand for StaffArgs {
             }
             StaffArgs::Staff(StaffCommand::Hire(hire)) => hire.run(ctx, &checked),
             StaffArgs::Staff(StaffCommand::Fire(fire)) => fire.run(ctx, &checked),
+            StaffArgs::Staff(StaffCommand::Quiet(quiet)) => quiet.run(ctx, &checked),
             StaffArgs::Staff(StaffCommand::Hold(hold)) => {
                 let words = Words::of(ctx, &checked, &hold.body_file, "a hold belongs")?;
                 let held = words.change(HOLD, |roster, typed, now| roster.hold(&words.words, typed, now));
@@ -253,8 +258,51 @@ const FIRE: &str = "fire";
 /// The staff log's kind of a hold's line, and of a lift's.
 const HOLD: &str = "hold";
 const LIFT: &str = "lift";
+/// The staff log's kind of a line on how the builds go.
+const QUIET: &str = "quiet";
 /// The list of its open work a member keeps in its folder of [`Home::work`].
 const OPEN_WORK: &str = "open.md";
+
+/// `co staff quiet`: how this machine's builds go.
+#[derive(Debug, Args)]
+pub struct QuietArgs {
+    /// on: one build at a time, slowly; off: full speed
+    #[arg(value_enum)]
+    pub to: Pace,
+}
+
+/// How this machine's builds go.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, ValueEnum)]
+pub enum Pace {
+    /// One at a time, slowly.
+    On,
+    /// At full speed.
+    Off,
+}
+
+impl QuietArgs {
+    /// Writes it to the staff log, which the watcher keeps the builds' file by.
+    fn run(self, ctx: &mut Context<'_>, checked: &Checked<StaffArgs>) -> Result<ExitCode, Refusal> {
+        let company = &ctx.company;
+        let store = company.store(checked)?;
+        company.managing(store, "how the builds go belongs")?;
+        let quieted = Quieted {
+            at: company.now().into(),
+            on: self.to == Pace::On,
+            by: MANAGER.to_owned(),
+            word: None,
+        };
+        let line = Change::Quiet(quieted).line().map_err(|e| Refusal::new(e.to_string()))?;
+        store
+            .log(FOLDER, QUIET, |_| Ok::<_, LedgerError>(vec![line]))
+            .map_err(Refusal::from)?;
+        ctx.out.print(match self.to {
+            Pace::On => "this machine builds one thing at a time, slowly\n",
+            Pace::Off => "this machine builds at full speed\n",
+        })?;
+        Ok(ExitCode::SUCCESS)
+    }
+}
 
 /// `co staff hire`: puts a session on the staff.
 #[derive(Debug, Args)]

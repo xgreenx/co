@@ -21,6 +21,7 @@ mod notices;
 mod pace;
 mod power;
 mod prs;
+mod quiet;
 mod quote;
 mod reminders;
 mod request;

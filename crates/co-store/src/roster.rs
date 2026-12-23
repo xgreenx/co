@@ -13,7 +13,7 @@ use std::time::SystemTime;
 use co_core::company::OWNER;
 use co_core::{
     At, Build, ConfigError, DEVELOPER, Home, MANAGER, REVIEWER, Refusal, Replace as _, StaffLimits, StoreJson,
-    TEAM_LEAD, json_lines,
+    TEAM_LEAD, WordId, json_lines,
 };
 use co_session::place::Place;
 use co_session::prompt::Prompted;
@@ -111,9 +111,25 @@ pub enum Change {
         #[serde(flatten, deserialize_with = "Stops::of_line")]
         stops: Option<Stops>,
     },
+    /// This machine's builds were made slow, or fast again.
+    Quiet(Quieted),
     /// A kind this version does not know.
     #[serde(other)]
     Other,
+}
+
+/// How this machine's builds go since a moment: slowly, one at a time, or at full speed.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Quieted {
+    /// When it was said.
+    pub at: At,
+    /// Whether they go slowly.
+    pub on: bool,
+    /// Who said it: the owner, or a manager's name.
+    pub by: String,
+    /// The owner's word that says so; none from a command.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub word: Option<WordId>,
 }
 
 /// The members a prompt of the owner's lifted the stops of, and when it was typed.
@@ -298,6 +314,8 @@ pub struct Roster {
     pub fired: BTreeSet<String>,
     /// The hold that stands.
     pub hold: Option<Hold>,
+    /// Each word on how this machine's builds go, the last one the one that stands; empty before the first.
+    pub quiet: Vec<Quieted>,
     /// The prompts that lifted a hold or a stop.
     pub lifts: BTreeSet<String>,
     /// By session, when the owner last said that its stop is lifted.
@@ -376,6 +394,7 @@ impl Roster {
                 self.hold = Some(Hold { at, entry, words });
                 self.last_held = Some(at);
             }
+            Change::Quiet(quieted) => self.quiet.push(quieted),
             Change::Revoked { at, entry, words } => {
                 let revoke = Prompted {
                     uuid: entry,
