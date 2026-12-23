@@ -262,7 +262,7 @@ impl Checkout {
         self.git(&["update-ref", "refs/remotes/origin/main", "HEAD"]);
     }
 
-    /// The name of the binary of HEAD, as SETUP.md's check computes it.
+    /// The name of the binary of HEAD.
     fn tree(&self) -> Tree {
         let sources = self.git(&["rev-parse", "HEAD:build/rust", "HEAD:build/company.toml"]) + "\n";
         hex::encode(Sha256::digest(sources)).parse().expect("a name")
@@ -912,7 +912,7 @@ fn a_commit_of_another_repository_is_not_built() {
         step: Step::Unproven,
     };
     assert_eq!(ran.told(), [stopped], "{}", ran.err);
-    assert!(ran.err.contains(PROGRAM_REPOSITORY), "{}", ran.err);
+    assert!(ran.err.contains(&*PROGRAM_REPOSITORY), "{}", ran.err);
     assert_eq!(checkout.builds(), 0);
 }
 

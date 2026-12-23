@@ -265,3 +265,53 @@ mod numbers {
         assert_eq!((read[0].id, read[0].attempt), (5, 2));
     }
 }
+
+/// `Gh::run_file` reads the one file of a run's artifact, which `gh` unpacks into a folder.
+mod run_file {
+    use super::*;
+    use co_fixtures::Program as _;
+    use co_github::Gh;
+    use tempfile::TempDir;
+
+    /// The bytes of each file the script unpacks.
+    const BYTES: u64 = 8;
+
+    /// What `run_file` gives of an artifact that holds `files`, for a reader of at most `most` bytes.
+    fn read(files: &[&str], most: u64) -> Result<String, GitHubError> {
+        let folder = TempDir::new().expect("a temporary folder");
+        let gh = folder.path().join("gh");
+        let written: String = files
+            .iter()
+            .map(|name| format!("printf 12345678 > \"$9/{name}\"\n"))
+            .collect();
+        gh.script(&format!(
+            "#!/bin/sh\n[ \"$*\" = \"run download 5 --repo o/r --name report --dir $9\" ] || exit 1\n{written}"
+        ))
+        .expect("an executable script");
+        Gh::new(gh).run_file(
+            &"https://github.com/o/r/actions/runs/5".parse().expect("a run"),
+            "report",
+            most,
+        )
+    }
+
+    /// Break: read the first of several.
+    #[test]
+    fn an_artifact_of_one_file_is_read() {
+        assert_eq!(read(&["report.json"], BYTES).expect("the file"), "12345678");
+        for files in [&[][..], &["a.json", "b.json"]] {
+            let refused = read(files, BYTES);
+            assert!(matches!(refused, Err(GitHubError::Shape { .. })), "{refused:?}");
+        }
+    }
+
+    /// Break: compare with `>=`, or not at all.
+    #[test]
+    fn a_file_past_its_reader_s_most_is_refused() {
+        let refused = read(&["report.json"], BYTES - 1);
+        assert!(
+            matches!(refused, Err(GitHubError::TooLarge { bytes: BYTES, .. })),
+            "{refused:?}"
+        );
+    }
+}

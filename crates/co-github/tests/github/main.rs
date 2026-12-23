@@ -5,6 +5,7 @@ mod act;
 mod activity;
 mod carry;
 mod carry_warnings;
+mod doers;
 mod fake;
 mod gh;
 mod pin;

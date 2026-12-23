@@ -15,4 +15,6 @@ pub mod day;
 pub mod follow;
 pub mod members;
 mod reader;
+pub mod roles;
 pub mod tasks;
+pub mod waits;

@@ -4,15 +4,19 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::io::{Read, Write};
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::PathBuf;
+use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Arc, Mutex};
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use co_core::daemon::{Daemon, Reply, Route, Unanswered};
+use co_messages::envelope::Seq;
 use co_messages::traffic::{Moves, Start, TrafficRoute};
 use co_page::day::{Ask, Day, DayRoute};
+use co_page::follow::{Follow, FollowRoute, Followed, Marks};
 use co_page::tasks::{Standing, TasksRoute};
-use co_web::Server;
+use co_page::waits::{OnOwner, WaitsRoute};
+use co_web::{PAGES, Server};
 use regex::Regex;
 use serde_json::value::RawValue;
 use tempfile::TempDir;
@@ -52,6 +56,54 @@ impl Daemon for Company {
     }
 }
 
+/// A daemon whose wait for a change ends when the test says so.
+struct Waits {
+    asked: Sender<Follow>,
+    replies: Mutex<Receiver<Reply<Followed>>>,
+}
+
+impl Waits {
+    /// The daemon, what it is asked, and where the test replies.
+    fn new() -> (Waits, Receiver<Follow>, Sender<Reply<Followed>>) {
+        let (asked, asks) = mpsc::channel();
+        let (reply, replies) = mpsc::channel();
+        let replies = Mutex::new(replies);
+        (Waits { asked, replies }, asks, reply)
+    }
+}
+
+impl Daemon for Waits {
+    fn ask_line(&self, route: &str, ask: &RawValue, _: Duration) -> Result<Box<RawValue>, Unanswered> {
+        assert_eq!(route, FollowRoute::NAME);
+        let ask = serde_json::from_str(ask.get()).expect("the route's own ask");
+        self.asked.send(ask).map_err(|_| Unanswered::NotRunning)?;
+        let replies = self.replies.lock().expect("the replies");
+        let reply = replies.recv().map_err(|_| Unanswered::NotRunning)?;
+        let reply = serde_json::to_string(&reply).expect("a reply is JSON");
+        Ok(RawValue::from_string(reply)?)
+    }
+}
+
+/// The marks after `moves` changes of the tasks.
+fn marks(moves: u64) -> Marks {
+    Marks {
+        started: "2026-05-04T09:00:00+00:00".parse().expect("a moment"),
+        mail: Seq(7),
+        store: moves,
+        staff: 0,
+        waits: 3,
+        prs: 0,
+        unnamed: 1,
+    }
+}
+
+/// The question of a page that holds the marks after `moves` changes.
+fn follows(moves: u64) -> String {
+    format!(
+        "/answers/page.follow?started=2026-05-04T09%3A00%3A00%2B00%3A00&mail=7&store={moves}&staff=0&waits=3&prs=0&unnamed=1"
+    )
+}
+
 /// A server on a socket of its own, until the test ends.
 struct Page {
     socket: PathBuf,
@@ -71,7 +123,7 @@ impl Page {
     }
 
     /// The page of a company.
-    fn of(company: Company) -> Page {
+    fn of(company: impl Daemon + Send + Sync + 'static) -> Page {
         let folder = tempfile::tempdir().expect("a folder");
         let socket = folder.path().join("page.sock");
         let listener = UnixListener::bind(&socket).expect("the socket binds");
@@ -243,6 +295,12 @@ fn a_question_reaches_the_daemon_as_the_routes_own_ask() {
         tasks: Vec::new(),
         unread: 2,
     };
+    let waits = OnOwner {
+        items: Vec::new(),
+        blockers: Vec::new(),
+        hidden: 3,
+        unread: 4,
+    };
     let moves = Moves {
         asks: Vec::new(),
         messages: Vec::new(),
@@ -250,6 +308,7 @@ fn a_question_reaches_the_daemon_as_the_routes_own_ask() {
     };
     let company = Company::default()
         .replies::<TasksRoute>(&Reply::Answer(standing.clone()))
+        .replies::<WaitsRoute>(&Reply::Answer(waits.clone()))
         .replies::<DayRoute>(&Reply::Answer(day.clone()))
         .replies::<TrafficRoute>(&Reply::Answer(moves.clone()));
     let page = Page::of(company.clone());
@@ -262,6 +321,13 @@ fn a_question_reaches_the_daemon_as_the_routes_own_ask() {
         standing
     );
     assert_eq!(company.asked::<TasksRoute>(), [()]);
+
+    let answer = page.get("/answers/page.waits");
+    assert_eq!(
+        serde_json::from_str::<OnOwner>(&answer.body).expect("the answer"),
+        waits
+    );
+    assert_eq!(company.asked::<WaitsRoute>(), [()]);
 
     let since = "2026-05-04T09:30:00+00:00".parse().expect("a moment");
     let answer = page.get("/answers/page.day?since=2026-05-04T09%3A30%3A00%2B00%3A00&task=T-0001");
@@ -290,6 +356,7 @@ fn a_question_that_does_not_fit_its_route_is_refused_without_its_words() {
     let page = Page::of(company.clone());
     for question in [
         "page.tasks?task=T-0001",
+        "page.waits?task=T-0001",
         "page.day?secret=1",
         "page.day?since=secret",
         "page.day?since=2026-05-04T09:30:00Z",
@@ -299,6 +366,9 @@ fn a_question_that_does_not_fit_its_route_is_refused_without_its_words() {
         "page.day?task=%FF",
         "msg.traffic",
         "msg.traffic?since=2026-05-04T09:30:00%2B00:00&after=M-000001",
+        "page.follow?store=1",
+        "page.follow?started=2026-05-04T09:00:00%2B00:00&mail=7&store=-1&staff=0&waits=3&prs=0&unnamed=1",
+        "page.follow?started=2026-05-04T09:00:00%2B00:00&mail=7&store=1&staff=0&waits=3&prs=0&unnamed=1&poll=9",
     ] {
         let answer = page.get(&format!("/answers/{question}"));
         assert_eq!(
@@ -320,4 +390,72 @@ fn a_daemon_without_an_answer_is_told_apart_and_not_quoted() {
     let silent = page.get("/answers/page.day");
     assert_eq!(silent.status, "HTTP/1.1 502 Bad Gateway");
     assert_eq!(silent.body, "the daemon gave no answer");
+}
+
+/// Break: ask the daemon for each page, and the second page takes a place there of its own.
+#[test]
+fn all_pages_wait_behind_one_ask_and_changes_come_at_a_pace() {
+    let (daemon, asks, reply) = Waits::new();
+    let page = Page::of(daemon);
+    let poll = FollowRoute::POLL;
+    let read = |path: &str| {
+        let answer = page.get(path);
+        assert_eq!(answer.status, "HTTP/1.1 200 OK");
+        serde_json::from_str::<Marks>(&answer.body).expect("the marks")
+    };
+    thread::scope(|scope| {
+        let first = scope.spawn(|| read("/answers/page.follow"));
+        assert_eq!(asks.recv(), Ok(Follow { known: None, poll }));
+        let moved = Instant::now();
+        reply.send(Reply::Answer(Followed::Marks(marks(1)))).expect("a reply");
+        assert_eq!(first.join().expect("the first page"), marks(1));
+        // A page that holds none has these at once.
+        assert_eq!(read("/answers/page.follow"), marks(1));
+
+        let pages: Vec<_> = (0..3).map(|_| scope.spawn(|| read(&follows(1)))).collect();
+        let known = Some(marks(1));
+        assert_eq!(asks.recv(), Ok(Follow { known, poll }));
+        assert!(moved.elapsed() >= Duration::from_secs(2), "asked again too soon");
+        reply.send(Reply::Answer(Followed::Marks(marks(2)))).expect("a reply");
+        for page in pages {
+            assert_eq!(page.join().expect("a page"), marks(2));
+        }
+        assert!(asks.try_recv().is_err(), "a page asked for itself");
+
+        // The daemon's wait ends without a change: the page has the marks that it holds.
+        let still = scope.spawn(|| read(&follows(2)));
+        asks.recv().expect("the ask");
+        reply.send(Reply::Answer(Followed::Unchanged)).expect("a reply");
+        assert_eq!(still.join().expect("a page"), marks(2));
+    });
+}
+
+/// Break: let every page wait, and those that wait take each connection there is.
+#[test]
+fn one_page_too_many_is_told_so_and_a_failed_ask_ends_the_wait_of_all() {
+    let (daemon, asks, reply) = Waits::new();
+    let page = Page::of(daemon);
+    let (tell, answers) = mpsc::channel();
+    thread::scope(|scope| {
+        for _ in 0..=PAGES {
+            let tell = tell.clone();
+            let page = &page;
+            scope.spawn(move || tell.send(page.get(&follows(1))).expect("the test listens"));
+        }
+        asks.recv().expect("the ask");
+        let full = answers.recv().expect("an answer");
+        assert_eq!(full.status, "HTTP/1.1 503 Service Unavailable");
+        assert_eq!(full.body, "too many pages wait");
+        assert_eq!(page.get("/look.css").status, "HTTP/1.1 200 OK");
+
+        reply.send(Reply::Refused("secret".to_owned())).expect("a reply");
+        for answer in answers.iter().take(PAGES) {
+            assert_eq!(answer.status, "HTTP/1.1 502 Bad Gateway");
+            assert_eq!(answer.body, "the daemon refused the question");
+        }
+        let after = scope.spawn(|| page.get("/answers/page.follow"));
+        asks.recv().expect("the next ask");
+        reply.send(Reply::Answer(Followed::Marks(marks(1)))).expect("a reply");
+        assert_eq!(after.join().expect("a page").status, "HTTP/1.1 200 OK");
+    });
 }

@@ -10,7 +10,7 @@ use super::awaited::Listed;
 use super::msg::ANSWER;
 use super::note::NoteCommand;
 use clap::{Args, Subcommand};
-use co_core::company::OWNER;
+use co_core::company::{BOARD_ACCOUNTS, OWNER};
 use co_core::daemon::{self, Daemon, ask};
 use co_core::{
     At, Build, ClosedTasks, Config, Home, MANAGER, MergedBy, PullRequestRef, Refusal, ReminderId, Repo, StoreJson,
@@ -19,7 +19,7 @@ use co_core::{
 use co_github::{Gh, GitHub};
 use co_ledger::Day;
 use co_ledger::decisions::{Asker, Ledger, Moment, Recall, Unit};
-use co_ledger::needs::{Needs, OWNERS, Reads};
+use co_ledger::needs::{Needs, Reads};
 use co_ledger::reminders::{self, Reminders};
 use co_messages::awaited::{Item, ListRoute};
 use co_messages::envelope::{InboxAsk, InboxRoute, Received};
@@ -188,7 +188,7 @@ impl Command for LedgerArgs {
         };
         let printed = match self {
             LedgerArgs::Decision(DecisionCommand::Add(add)) => {
-                let recorded = match add.run(&office)? {
+                let recorded = match add.run(&office, company.daemon()?)? {
                     Added::Asked(asked) => {
                         ctx.out.write_all(asked.to_string().as_bytes()).ok();
                         return Ok(ExitCode::FAILURE);
@@ -448,7 +448,7 @@ impl NeedsArgs {
         let reads = Reads {
             store: office.store,
             github,
-            accounts: OWNERS,
+            accounts: &BOARD_ACCOUNTS,
         };
         let staffed = Staffed::of(office.store, office.build)?;
         let needs = Needs::of(&reads, office.now, |pr| office.owner_merges(pr))?
