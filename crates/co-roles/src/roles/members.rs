@@ -10,7 +10,7 @@ use co_core::MANAGER;
 use co_store::roster::{Directory, Roster};
 use co_store::store::Store;
 use co_store::task::Task;
-use co_store::task::{LoadError, Tasks};
+use co_store::task::{LoadError, TaskFile, Tasks};
 
 use super::catalog::{Catalog, Role};
 use super::personality::{Checkout, PersonalityError};
@@ -148,7 +148,7 @@ impl Members<'_> {
             if let Some(error) = listing
                 .broken
                 .iter()
-                .find(|(id, _)| self.store.text(id, "events.jsonl").is_ok_and(|text| named(&text)))
+                .find(|(id, _)| self.store.text(id, TaskFile::Log).is_ok_and(|text| named(&text)))
                 .map(|(_, error)| error)
             {
                 return Err(WorkError::Held(error.clone()));
