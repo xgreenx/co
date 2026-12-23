@@ -91,6 +91,7 @@ fn the_facts_say_every_part_of_an_act() {
         "7",
         "v1.4.0",
         HEAD,
+        "Spring",
         "a pre-release",
         "Seeds by weight.",
         "sha256:5c",
