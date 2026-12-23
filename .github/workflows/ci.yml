@@ -2,7 +2,7 @@ name: CI
 
 on:
   # A pull request's run never tests less than main's: `co update` takes its success for the same files on main.
-  # `macos.yml` tests a commit on macOS.
+  # `macos.yml` tests main on macOS.
   pull_request:
     branches: [main]
   push:
