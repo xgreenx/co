@@ -2,7 +2,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use co_core::{Fold, STOPWORDS};
+use co_core::{Fold, Okapi, STOPWORDS};
 
 /// What stands between two words beside a space.
 const BETWEEN: [char; 11] = ['/', '`', '"', '(', ')', '[', ']', '{', '}', '|', '…'];
@@ -29,27 +29,26 @@ impl Terms {
     }
 
     /// Of `records`, each with its id and its own words, those that share a word with these, best first, each with how
-    /// many it shares: a word few records hold counts more than one many hold, and of two that hold as much the later
-    /// id stands first.
+    /// many it shares: a word few records hold counts more than one many hold, a word in a short record more than in a
+    /// long one, and of two that weigh as much the later id stands first.
     pub(crate) fn nearest<I: Ord, R>(&self, records: impl IntoIterator<Item = (I, R, Terms)>) -> Vec<(usize, R)> {
         let records: Vec<(I, R, Terms)> = records.into_iter().collect();
-        let weight: BTreeMap<&str, f64> = self
+        let texts = Okapi::of(records.iter().map(|(_, _, words)| words.count()));
+        let holding: BTreeMap<&str, usize> = self
             .0
             .iter()
             .map(|word| {
-                let holding = records
-                    .iter()
-                    .filter(|(_, _, Terms(words))| words.contains(word))
-                    .count();
-                (word.as_str(), (1.0 + records.len() as f64 / holding.max(1) as f64).ln())
+                let holding = records.iter().filter(|(_, _, Terms(words))| words.contains(word));
+                (word.as_str(), holding.count())
             })
             .collect();
         let mut near: Vec<(f64, I, usize, R)> = records
             .into_iter()
-            .filter_map(|(id, record, Terms(words))| {
-                let held: Vec<&String> = self.0.intersection(&words).collect();
-                let score = held.iter().map(|word| weight[word.as_str()]).sum();
-                (!held.is_empty()).then_some((score, id, held.len(), record))
+            .filter_map(|(id, record, words)| {
+                let held: Vec<&String> = self.0.intersection(&words.0).collect();
+                let weigh = |word: &&String| texts.weight(holding[word.as_str()], 1, words.count());
+                let weight = held.iter().map(weigh).sum();
+                (!held.is_empty()).then_some((weight, id, held.len(), record))
             })
             .collect();
         near.sort_by(|(a, one, ..), (b, other, ..)| b.total_cmp(a).then_with(|| other.cmp(one)));

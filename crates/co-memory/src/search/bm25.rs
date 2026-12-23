@@ -1,11 +1,9 @@
-//! Okapi BM25 over the passages, k1 1.5 and b 0.75, on lowercase ASCII letter and digit runs less a few stop words.
+//! Okapi BM25 over the passages, on lowercase ASCII letter and digit runs less a few stop words.
 
 use std::collections::HashMap;
 
-/// Term frequency saturation.
-const K1: f64 = 1.5;
-/// Length normalisation.
-const B: f64 = 0.75;
+use co_core::Okapi;
+
 /// Words too common to rank by.
 const STOP: [&str; 27] = [
     "a", "an", "and", "are", "as", "at", "be", "by", "for", "from", "has", "have", "in", "is", "it", "its", "of", "on",
@@ -34,7 +32,7 @@ struct Postings {
     /// Passages, ascending.
     passages: Vec<usize>,
     /// The word's count in each.
-    counts: Vec<u32>,
+    counts: Vec<usize>,
     /// Each passage's share of the score, from the counts, the lengths and the word's passage count.
     weights: Vec<f64>,
 }
@@ -44,7 +42,7 @@ struct Postings {
 #[derive(Clone, Debug, Default)]
 pub struct Bm25 {
     /// Each passage's term count.
-    lengths: Vec<u32>,
+    lengths: Vec<usize>,
     /// Each word's postings.
     words: HashMap<String, Postings>,
 }
@@ -93,7 +91,7 @@ impl Bm25 {
 
     fn count(&mut self, passage: &str) {
         let place = self.lengths.len();
-        let mut counts: Vec<(String, u32)> = Vec::new();
+        let mut counts: Vec<(String, usize)> = Vec::new();
         for word in Terms::from(passage).0 {
             match counts.iter_mut().find(|(seen, _)| *seen == word) {
                 Some((_, count)) => *count += 1,
@@ -108,22 +106,16 @@ impl Bm25 {
         }
     }
 
-    /// Every word's weights, in searchserve.py's order of operations, so each weight is the same double.
+    /// Every word's weights.
     fn weigh(&mut self) {
-        let n = self.lengths.len();
-        let average = self.lengths.iter().map(|&length| f64::from(length)).sum::<f64>() / n.max(1) as f64;
+        let texts = Okapi::of(self.lengths.iter().copied());
         for postings in self.words.values_mut() {
-            let found = postings.passages.len();
-            let idf = (1.0 + ((n - found) as f64 + 0.5) / (found as f64 + 0.5)).ln();
+            let holding = postings.passages.len();
             postings.weights = postings
                 .passages
                 .iter()
                 .zip(&postings.counts)
-                .map(|(&passage, &count)| {
-                    let count = f64::from(count);
-                    let length = f64::from(self.lengths[passage]);
-                    idf * count * (K1 + 1.0) / (count + K1 * (1.0 - B + B * length / average))
-                })
+                .map(|(&passage, &count)| texts.weight(holding, count, self.lengths[passage]))
                 .collect();
         }
     }
