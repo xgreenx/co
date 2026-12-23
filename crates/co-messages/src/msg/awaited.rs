@@ -126,7 +126,7 @@ impl Answer<AddRoute> for Sending {
                 details: Some(details.clone()),
             };
             let added = Item::from(&item);
-            Ok::<_, Refusal>((vec![Record::Awaited(item)], added))
+            Ok::<_, Refusal>((vec![Record::from(item)], added))
         };
         let added = self
             .room
@@ -141,7 +141,7 @@ impl Answer<AddRoute> for Sending {
 
 impl Answer<EditRoute> for Sending {
     /// Writes the item anew for a manager, what the edit leaves out as it stood; refused for a number that names none
-    /// on the list, and while its details are not whole.
+    /// on the list, for an item that would wait on itself, and while its details are not whole.
     fn answer(&self, asking: &Asking, edit: Edit) -> Result<Item, Refusal> {
         self.managers_alone(asking)?;
         let what = edit.what.as_deref().map(str::trim);
@@ -149,6 +149,9 @@ impl Answer<EditRoute> for Sending {
             self.sentence(what)?;
         }
         self.recordable(&edit.details)?;
+        if edit.details.held_items().any(|held| held == edit.n) {
+            return Err(Refusal::new(format!("item {} can't wait on itself", edit.n)));
+        }
         let staged = |mailroom: &Mailroom| {
             let mut item = mailroom
                 .awaited_items()

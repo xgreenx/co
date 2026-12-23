@@ -5,8 +5,8 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
-use std::thread;
 use std::time::Duration;
+use std::{fs, thread};
 
 use co_core::daemon::{Caller, Handler, Reply, Route};
 use co_core::details::{Details, Draft};
@@ -27,6 +27,7 @@ use co_messages::queue::{
 };
 use co_messages::send::{Secrets, Sending, Settlements};
 use co_store::roster::Directory;
+use co_store::store::CURRENT;
 use jiff::{SignedDuration, Timestamp};
 use serde::Serialize;
 use serde::de::DeserializeOwned;
@@ -168,7 +169,7 @@ fn start() -> Timestamp {
 
 /// A mailroom past its genesis line, and the routes that send, read and resolve in it.
 struct Desk {
-    _folder: TempDir,
+    folder: TempDir,
     room: Arc<Room>,
     clock: Arc<Hands>,
     sending: Sending,
@@ -307,6 +308,32 @@ fn a_new_item_without_what_the_owner_needs_is_refused_naming_all_of_it() {
     assert_eq!(desk.listed(BOSS), Vec::<u32>::new());
 }
 
+/// A daemon that knows only `yes` and `no` doesn't start on an `awaited` line with another answer, and passes over a
+/// kind it doesn't know. Break: log every item as `awaited`.
+#[test]
+fn an_item_that_recommends_another_answer_is_logged_as_a_kind_of_its_own() {
+    let desk = Desk::new();
+    for (choices, recommend, kind) in [
+        (["yes: it goes live", "no: it waits"], "no", "awaited"),
+        (["the first: red", "the second: blue"], "the second", "awaited_choice"),
+    ] {
+        let add = Add {
+            what: "Pick a menu.".to_owned(),
+            recommend: recommend.parse().expect("an answer"),
+            link: None,
+            details: Draft {
+                choices: Some(choices.map(|choice| choice.parse().expect("a choice")).into()),
+                ..whole()
+            },
+        };
+        Desk::ask::<AddRoute, _>(desk.sending.clone(), BOSS, &add).expect("an item");
+        let log = fs::read_to_string(desk.folder.path().join("messages").join(CURRENT)).expect("the log");
+        let last = log.lines().last().expect("a line");
+        assert!(last.contains(&format!("\"kind\": \"{kind}\"")), "{last}");
+    }
+    assert_eq!(desk.listed(BOSS), [1, 2]);
+}
+
 /// Break: log the edit as a new item, and its number, its adder or its moment changes; or fold no edit, and the next
 /// start loses it.
 #[test]
@@ -344,6 +371,11 @@ fn a_manager_writes_an_item_anew_and_it_keeps_its_number_and_its_moment() {
     assert!(refused.contains("--task, --step, --act"), "{refused}");
     assert!(edit(ME, 1, whole()).expect_err("no manager").contains("a manager's"));
     assert!(edit(BOSS, 2, whole()).expect_err("no item").contains("no item 2"));
+    let itself = Draft {
+        holds: Some(vec!["1".parse().expect("a number")]),
+        ..whole()
+    };
+    assert!(edit(BOSS, 1, itself).expect_err("itself").contains("wait on itself"));
 
     let held = Draft {
         holds: Some(vec!["other".parse().expect("a member")]),
@@ -627,7 +659,7 @@ impl Desk {
         let deliveries = Deliveries::open(folder.path().join(Deliveries::FILE), folder.path().join("projects"));
         let runs: Arc<Mutex<BTreeMap<u64, RunNow>>> = Arc::default();
         Desk {
-            _folder: folder,
+            folder,
             sending: Sending {
                 room: Arc::clone(&room),
                 staff: Arc::clone(&staff),

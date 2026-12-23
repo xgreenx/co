@@ -1077,7 +1077,7 @@ impl Index {
                 })
             }
             Record::Ungated(_) => self.gate = None,
-            Record::Awaited(item) => {
+            Record::Awaited(item) | Record::AwaitedChoice(item) => {
                 self.last_item = self.last_item.max(item.n);
                 self.list_changes += 1;
                 self.items.insert(item.n, item.clone());

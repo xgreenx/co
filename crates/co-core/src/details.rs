@@ -46,6 +46,11 @@ impl Say {
     pub fn as_str(&self) -> &str {
         &self.0
     }
+
+    /// Whether it is a plain `yes` or `no`.
+    pub fn is_yes_or_no(&self) -> bool {
+        matches!(self.as_str(), "yes" | "no")
+    }
 }
 
 /// A text that is no answer to choose.

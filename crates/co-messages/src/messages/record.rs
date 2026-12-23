@@ -416,6 +416,16 @@ pub struct AwaitedEdited {
     pub details: Details,
 }
 
+impl From<Awaited> for Record {
+    /// The kind every `co` that reads the log can take `item` in.
+    fn from(item: Awaited) -> Record {
+        match item.recommend.is_yes_or_no() {
+            true => Record::Awaited(item),
+            false => Record::AwaitedChoice(item),
+        }
+    }
+}
+
 impl AwaitedEdited {
     /// Writes `item` anew.
     pub(crate) fn write_on(&self, item: &mut Awaited) {
@@ -601,6 +611,10 @@ pub enum Record {
     Ungated(Switch),
     /// An item put on the owner's list.
     Awaited(Awaited),
+    /// One whose recommended answer is neither `yes` nor `no`: a `co` that reads only those two in an `awaited` line
+    /// passes over this kind, and its daemon starts.
+    #[serde(rename = "awaited_choice")]
+    AwaitedChoice(Awaited),
     /// An item on it written anew.
     #[serde(rename = "awaited_edited")]
     AwaitedEdited(AwaitedEdited),
