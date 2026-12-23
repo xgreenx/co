@@ -39,11 +39,13 @@ mod replace;
 mod role;
 mod row_id;
 mod sha;
+pub mod shell;
 pub mod shlex;
 mod staff;
 mod subject;
 mod template;
 mod text;
+mod tool_use;
 mod verdict;
 
 pub use at::{At, AtError};
@@ -55,11 +57,13 @@ pub use config::{
     PathRule, ProgramFile, ProjectName, ProjectNameError, Projects, Question, RoleSettings, Route, Routing, Ruling,
     Screens, StaffLimits, Stored, UnknownWord, Unnamed, UnnamedError, VersionsReport, WakeServers, Work,
 };
+pub use config::{Front, Lane, Lanes};
 pub use event::{
     ActGranted, Assigned, Blocker, Body, Created, Decision, DispatchStarted, Dispatched, Event, EventError, Fix,
-    Granted, Joined, LastRows, Learned, LearnedError, LearnedOwed, Merged, Message, Moved, Pinned, PrHeld, PrLinked,
-    PrOutside, PrSettled, PrTagged, PrUntagged, Ran, ReposAdded, ReposRemoved, Resolved, RouteName, Routed, RunGranted,
-    Scope, Standing, StepTaken, Tags, Taken, Trigger, Unassigned, Verdict, WindowGranted, json_lines,
+    Granted, Joined, LastRows, Learned, LearnedError, LearnedOwed, Merged, MergesWithoutOwner, Message, Moved, Paused,
+    Pinned, PrHeld, PrLinked, PrOutside, PrSettled, PrTagged, PrUntagged, Ran, ReposAdded, ReposRemoved, Resolved,
+    Resumed, RouteName, Routed, RunGranted, Scope, Standing, StepTaken, Tags, Taken, Trigger, Unassigned, Verdict,
+    WindowGranted, json_lines,
 };
 pub use git_dir::GitDir;
 pub use globs::Globs;
@@ -73,7 +77,7 @@ pub use line::{Held, Line, WrittenOut};
 pub use okapi::Okapi;
 pub use orbit::Orbit;
 pub use passage::Passage;
-pub use plan::{Plan, Row};
+pub use plan::{Plan, Row, TableLine};
 pub use pr_state::{PrState, PrStateError};
 pub use process::{
     Attendance, Callers, Command, CommandRunner, Done, Env, Exited, FormerName, HOST_SESSION, HoldError,
@@ -95,4 +99,5 @@ pub use staff::{StaffList, StaffRoute, StaffRow};
 pub use subject::{PullRequestRef, PushRef, ReleaseRef, Repo, RepoError, RunRef, Subject, SubjectError};
 pub use template::{Template, TemplateError};
 pub use text::{EveryLine, Fold, LONGEST_TEXT, OneLine, STOPWORDS, TooLong};
+pub use tool_use::ToolUseId;
 pub use verdict::VerdictText;

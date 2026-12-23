@@ -119,6 +119,7 @@ impl Told for Act {
                 release,
                 tag,
                 head,
+                title,
                 prerelease,
                 text,
                 files,
@@ -128,6 +129,7 @@ impl Told for Act {
                     ShownPart::new("Draft", release),
                     ShownPart::new("Tag", tag),
                     ShownPart::new("Commit", head),
+                    ShownPart::new("Title", title),
                     ShownPart::new(
                         "Marked as",
                         if *prerelease { "a pre-release" } else { "a full release" },

@@ -300,6 +300,7 @@ export interface Marks {
   waits: number
   prs: number
   unnamed: number
+  quiet: number
 }
 
 /** A part of the page: its answer, or none when its route gave none. */

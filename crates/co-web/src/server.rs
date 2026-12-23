@@ -27,15 +27,18 @@ const ANSWER_DEADLINE: Duration = Duration::from_secs(30);
 
 /// The server of the owner's page.
 pub struct Server<D> {
+    host: String,
     slots: Slots,
     daemon: D,
     follower: Follower,
 }
 
 impl<D: Daemon + Sync> Server<D> {
-    /// The server that asks `daemon`.
-    pub fn new(daemon: D) -> Server<D> {
+    /// The server that asks `daemon`, for requests to the page at `host`: its name as a browser sends it, with its port
+    /// where the address has one.
+    pub fn new(host: String, daemon: D) -> Server<D> {
         Server {
+            host,
             slots: Slots::new(CONNECTIONS),
             daemon,
             follower: Follower::default(),
@@ -75,9 +78,19 @@ impl<D: Daemon + Sync> Server<D> {
 
     /// The answer to the request on `connection`: the daemon's to the route its path names, else the file it names,
     /// whatever its query says.
+    ///
+    /// A name of a stranger's that leads here would make the stranger's page one of this origin, so another `Host` gets
+    /// nothing. A question another site's page sends is refused before the daemon hears it: the browser would keep the
+    /// answer from that page, but the connection and the daemon would be busy all the same.
     fn take(&self, connection: &mut Connection<UnixStream>) -> Result<Answer, RequestError> {
         let head = RequestHead::read(connection, HEAD_MAX)?;
         head.bodiless()?;
+        if !head
+            .one("host")?
+            .is_some_and(|host| host.eq_ignore_ascii_case(&self.host))
+        {
+            return Ok(Answer::Forbidden);
+        }
         if head.method() != "GET" {
             return Ok(Answer::NotFound);
         }
@@ -85,6 +98,9 @@ impl<D: Daemon + Sync> Server<D> {
         let Some(name) = path.strip_prefix(ANSWERS) else {
             return Ok(File::at(path).map_or(Answer::NotFound, Answer::File));
         };
+        if head.one("sec-fetch-site")?.is_some_and(|site| site != "same-origin") {
+            return Ok(Answer::Forbidden);
+        }
         let Some(question) = Question::named(name) else {
             return Ok(Answer::NotFound);
         };
