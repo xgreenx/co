@@ -16,7 +16,7 @@ use co_core::{At, PullRequestRef, PythonJson, SubjectError};
 use co_github::{GitHub, GitHubError, PrState, SearchKind};
 use co_store::roster::{Roster, RosterError};
 use co_store::store::{Store, StoreError};
-use co_store::task::{NoCarry, Task, Tasks, Who};
+use co_store::task::{NoCarry, Task, Tasks};
 use indexmap::IndexMap;
 use jiff::{SignedDuration, Timestamp};
 use regex::Regex;
@@ -219,9 +219,8 @@ impl Needs {
             .filter_map(|(pr, url, task)| Some((pr, url, task, ours.get(pr)?)))
             .filter(|(_, _, _, item)| !item.parked())
             .filter(|(_, url, task, _)| {
-                task.turns(&mut NoCarry)
-                    .turn(url)
-                    .is_some_and(|turn| turn.who == Who::Merge)
+                let Ok(complete) = task.turns(&mut NoCarry).complete(url);
+                complete
             })
             .map(|(pr, _, _, item)| (pr.clone(), with_task(pr, item.clone())))
             .collect();

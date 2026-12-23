@@ -1,12 +1,15 @@
 //! `co queue`'s fold over the task store: each review seat type PRs wait on, the PRs waiting on it oldest first, and
 //! how many no member holds. The command's own cases are co-cli's.
 
+use std::convert::Infallible;
 use std::sync::{Arc, Mutex, PoisonError};
 
 use co_core::{
     Assigned, At, Body, Build, Clock, Config, Decision, PrLinked, PrSettled, Routing, StaffLimits, StepTaken, Verdict,
 };
 use co_fixtures::Suite;
+use co_fixtures::github::FakeGitHub;
+use co_github::{Carry, Known};
 use co_store::queue::{Line, Queue, Wait};
 use co_store::roster::{Seating, Session, Sitter};
 use co_store::store::{Store, Writer};
@@ -59,16 +62,18 @@ impl Clock for Wall {
 struct MainMerge;
 
 impl Carries for MainMerge {
-    fn heads(&mut self, url: &str, sha: &str) -> Vec<String> {
-        if url == URL && sha == MERGED {
+    type Error = Infallible;
+
+    fn heads(&mut self, url: &str, sha: &str) -> Result<Vec<String>, Infallible> {
+        Ok(if url == URL && sha == MERGED {
             vec![OLD.to_owned()]
         } else {
             Vec::new()
-        }
+        })
     }
 
-    fn kept(&mut self, _url: &str, _sha: &str, _verdict: &Verdict) -> bool {
-        false
+    fn kept(&mut self, _url: &str, _sha: &str, _verdict: &Verdict) -> Result<bool, Infallible> {
+        Ok(false)
     }
 
     fn hold(&mut self, _held: bool) {}
@@ -80,7 +85,7 @@ struct Case {
     wall: Wall,
     routing: Routing,
     task: String,
-    _suite: Suite,
+    suite: Suite,
 }
 
 impl Case {
@@ -108,7 +113,7 @@ impl Case {
             wall,
             routing,
             task,
-            _suite: suite,
+            suite,
         };
         for (who, role, reviews) in [
             ("developer", "developer", ""),
@@ -213,7 +218,7 @@ impl Case {
     }
 
     /// The queue now, its standing members `standing`, read with `carry`.
-    fn queue(&self, standing: &Seating, carry: &mut dyn Carries) -> Queue {
+    fn queue(&self, standing: &Seating, carry: &mut impl Carries) -> Queue {
         Queue::of(&self.store, standing, carry).expect("the queue")
     }
 
@@ -288,6 +293,25 @@ fn a_head_a_merge_of_main_carries_keeps_its_wait() {
     assert_eq!(case.now().lines, [line("security-auditor", &[(URL, "10:01")], 0)]);
     let uncarried = case.queue(&Seating::default(), &mut NoCarry);
     assert_eq!(uncarried.lines, [line("security-auditor", &[(URL, "10:30")], 0)]);
+}
+
+/// GitHub does not tell what PR 9's head carries: the queue names that PR unread and still counts PR 10's seat.
+///
+/// Break: count the failed read as nothing carried, and the PR waits since 10:30; or fail the queue with it.
+#[test]
+fn a_pr_whose_carry_github_does_not_tell_is_unread_and_the_others_wait() {
+    let case = Case::new().link(SECOND);
+    case.at("10:01").reviewed(URL, OLD, AUDITOR);
+    case.at("10:30").reviewed(URL, MERGED, AUDITOR);
+    case.at("10:40").reviewed(SECOND, NEW, AUDITOR);
+    let mut github = FakeGitHub::new();
+    github.parents_fail = true;
+    let known = Known::new(case.suite.root().join("known"));
+    known.keep_parents(REPO, NEW, &[OLD.to_owned()]);
+    let mut carry = Carry::new(&github, known, Carry::monotonic());
+    let queue = case.queue(&Seating::default(), &mut carry);
+    assert_eq!(queue.lines, [line("security-auditor", &[(SECOND, "10:40")], 0)]);
+    assert_eq!(queue.unread, [URL]);
 }
 
 /// A new head after a request for changes carries nothing, so its seats wait again from its own first entry.

@@ -160,7 +160,7 @@ impl Company<'_> {
                 .into());
             }
             if step == Step::Execution {
-                let pending = task.turns(self.carry.as_mut()).route_pending();
+                let pending = task.route_pending();
                 if !pending.is_empty() {
                     let groups: Vec<String> = pending.iter().map(|group| group.join(" or ")).collect();
                     return Err(Refusal::new(format!(
@@ -282,11 +282,10 @@ impl Company<'_> {
                 };
                 Some(routed.into())
             }
-            // The route's agreements are verdicts on no PR, so they ask the carry nothing.
             Step::Triage
                 if !prs.is_empty()
                     && task.route.as_ref().is_some_and(|route| route.name == RouteName::Direct)
-                    && task.turns(&mut NoCarry).route_pending().is_empty() =>
+                    && task.route_pending().is_empty() =>
             {
                 taken(Step::Execution, &linked)
             }

@@ -1458,6 +1458,23 @@ fn a_push_that_only_merged_the_base_asks_no_reviewer_to_look_again() {
     assert_eq!(watched.next(), watched.reviewed());
 }
 
+/// GitHub does not tell what the pushed head carries: no reviewer is told that the push left its verdict behind.
+/// Break: count the failed read as nothing carried, and the architect is asked to look at a merge of main.
+#[test]
+fn a_push_whose_carry_github_does_not_tell_asks_no_reviewer_to_look_again() {
+    let github = FakeGitHub {
+        parents_fail: true,
+        ..open_at(HEAD)
+    };
+    let judged = |folder: &TaskFolder, task: &Task| folder.approve(&task.id, "local_architect", BEFORE);
+    let watched = Watched::with(github, false, judged);
+
+    watched.event(Kind::PullRequest, Some(9));
+    watched.event(Kind::PullRequestReview, Some(9));
+
+    assert_eq!(watched.next(), watched.reviewed());
+}
+
 /// Recording a task's last merge closes the task, which then names nobody to tell. Break: record the merge first, and a
 /// notice that did not log is never told.
 #[test]

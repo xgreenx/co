@@ -201,6 +201,16 @@ impl Row {
         CLOSED.contains(&self.standing().as_str())
     }
 
+    /// Whether its state opens with a closed state and holds more, as `done (<link>)` does: the row stays open.
+    pub fn half_closed(&self) -> bool {
+        let state = self.standing();
+        CLOSED.iter().any(|closed| {
+            state
+                .strip_prefix(closed)
+                .is_some_and(|more| more.starts_with(|c| !name_char(c)))
+        })
+    }
+
     /// Whether it is closed as done.
     pub fn done(&self) -> bool {
         self.standing() == DONE

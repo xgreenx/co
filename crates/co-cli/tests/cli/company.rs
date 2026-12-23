@@ -521,8 +521,11 @@ fn a_plan_edit_briefs_only_the_members_its_changed_rows_name() {
         post.mail("developer"),
         [(Kind::Ask, case.brief("developer", &format!("{ROW_A}\n")))]
     );
+    case.hire("dev-ring", "developer");
     let row = "| C. watcher | dry-peer | `build/co/turnwatch.py` |";
-    let out = case.plan(&format!("{OWNED}{row}\n"));
+    let out = case.plan(&format!("{OWNED}{row}\n| D. ring | dev-ring | `build/co/cli.py` |\n"));
+    let unreached = format!("{}: D names dev-ring, who is not on the task", case.task);
+    assert!(out.contains(&unreached), "{out}");
     assert!(out.contains("to local_peer: dry-peer"), "{out}");
     assert_eq!(
         post.mail("peer"),
@@ -1479,6 +1482,22 @@ fn a_message_that_fails_leaves_the_verdict_and_names_whom_to_wake() {
         (last.session.as_str(), last.body.role.as_str()),
         ("local_peer", "developer")
     );
+}
+
+/// A verdict whose PR's carry GitHub does not tell is recorded and exits well, naming nobody's turn. Break: return the
+/// failed read as the command's refusal, and the member reruns a verdict that landed.
+#[test]
+fn a_carry_github_does_not_tell_leaves_the_verdict() {
+    let mut desk = Desk::answering(None);
+    desk.github.parents_fail = true;
+    let out = desk.judge("peer", &["changes", "--note", "a name"]);
+    assert!(
+        out.starts_with(&format!("recorded: developer changes on {URL} at {HEAD}\n")),
+        "{out}"
+    );
+    let task = desk.case.folder.store().load(&desk.case.task).expect("the task");
+    let last = task.verdicts.last().expect("a verdict");
+    assert_eq!(last.session, "local_peer");
 }
 
 /// test_a_pr_a_person_merged_is_no_ones_turn_once_synced: a late verdict on a merged PR wakes no one, the manager

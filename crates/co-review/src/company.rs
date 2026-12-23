@@ -14,7 +14,7 @@ use co_github::{GitReads, PinState};
 use co_ledger::LogError;
 use co_store::roster::{Roster, RosterError, Session};
 use co_store::store::{Store, StoreError, Write, Writer};
-use co_store::task::{Carries, LoadError, Task, TaskFile, Tasks};
+use co_store::task::{Carries, CarryError, LoadError, Task, TaskFile, Tasks};
 use thiserror::Error;
 
 use crate::plan::{HandFile, LastPlanned, Planned, Rewrite};
@@ -41,6 +41,9 @@ pub enum CompanyError {
     /// A row of the notes log that does not read.
     #[error(transparent)]
     Log(#[from] LogError),
+    /// GitHub did not tell which earlier verdicts count, and the action rests on one of them.
+    #[error(transparent)]
+    Carry(#[from] CarryError),
 }
 
 impl From<CompanyError> for Refusal {
@@ -105,7 +108,7 @@ pub struct Company<'a> {
     /// The session acting.
     pub session: Session,
     /// Which earlier verdicts count at a PR's commit, for the `status.md` each write leaves.
-    pub carry: Box<dyn Carries + 'a>,
+    pub carry: Box<dyn Carries<Error = CarryError> + 'a>,
 }
 
 impl Company<'_> {

@@ -20,7 +20,7 @@ use co_fixtures::store::repository;
 use co_fixtures::tasks::{HEAD, REPO, TaskFolder, URL};
 use co_fixtures::{Prepared, Suite};
 use co_fixtures::{account, name};
-use co_github::{PrState, PullRequest};
+use co_github::{Carry, CarryError, Known, PrState, PullRequest};
 use co_review::change::Checkout;
 use co_review::company::{Company, CompanyError};
 use co_review::diff::DiffAsk;
@@ -124,7 +124,7 @@ impl Bench {
             build: &self.build,
             store: self.folder.store(),
             session,
-            carry: Box::new(NoCarry),
+            carry: Box::new(None::<Carry<'_>>),
         }
     }
 
@@ -134,7 +134,7 @@ impl Bench {
     }
 
     /// The company as the member `key` acts through it, GitHub's verdicts carried by `carry`.
-    fn carried<'b>(&'b self, key: &str, carry: Box<dyn Carries + 'b>) -> Company<'b> {
+    fn carried<'b>(&'b self, key: &str, carry: Box<dyn Carries<Error = CarryError> + 'b>) -> Company<'b> {
         Company { carry, ..self.co(key) }
     }
 
@@ -224,7 +224,7 @@ impl Bench {
         let task = self.load()?;
         let mut carry = NoCarry;
         let mut turns = task.turns(&mut carry);
-        let reviews = turns.reviews(URL, Some(sha));
+        let Ok(reviews) = turns.reviews(URL, Some(sha));
         Ok(reviews.keys().map(|role| (*role).to_owned()).collect())
     }
 
@@ -233,7 +233,7 @@ impl Bench {
         let task = self.load()?;
         let mut carry = NoCarry;
         let mut turns = task.turns(&mut carry);
-        let ballots = turns.ballots(URL, Some(sha), None);
+        let Ok(ballots) = turns.ballots(URL, Some(sha), None);
         Ok(ballots.get(&(member, role)).map(|v| v.decision))
     }
 }
@@ -597,6 +597,39 @@ fn a_seat_the_lead_overruled_agrees_with_a_typed_approve() -> Outcome {
     assert_eq!(
         bench.ballot(HEAD, "local_security-auditor", "security-auditor")?,
         Some(Decision::Approve)
+    );
+    Ok(())
+}
+
+/// GitHub does not tell which earlier verdicts count: a typed approve, which rests on none, is recorded, and the plain
+/// approve that rests on the lead's is refused with the read. Break: refuse both, or say that the plain one lacks its
+/// fields.
+#[test]
+fn only_an_approve_resting_on_an_earlier_verdict_waits_for_the_carry() -> Outcome {
+    let mut bench = Bench::shipped()?;
+    bench.github.parents_fail = true;
+    let changes = bench.typed(&Doc::of("changes", &[KEPT]))?;
+    let approve = bench.typed(&Doc::of("approve", &[]))?;
+    let known = bench.folder.suite().root().join("known");
+    let failing = || Box::new(Carry::new(&bench.github, Known::new(&known), Carry::monotonic()));
+    let live = bench.live(HEAD);
+    for (key, typed) in [("security-auditor", &changes), ("team-lead", &approve)] {
+        bench.carried(key, failing()).verdict(&Judgment {
+            typed: Some(typed),
+            live: live.as_ref(),
+            ..bench.ask()
+        })?;
+    }
+    let agreed = bench.carried("security-auditor", failing()).verdict(&Judgment {
+        decision: Some(Decision::Approve),
+        note: "agree with the lead's drop",
+        live: live.as_ref(),
+        ..bench.ask()
+    });
+    assert!(matches!(agreed, Err(CompanyError::Carry(_))), "{:?}", agreed.err());
+    assert_eq!(
+        bench.ballot(HEAD, "local_security-auditor", "security-auditor")?,
+        Some(Decision::Changes)
     );
     Ok(())
 }

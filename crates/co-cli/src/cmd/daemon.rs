@@ -26,7 +26,7 @@ use co_core::{
     At, Build, Clock, Command, CommandRunner, Config, Env, Home, LauncherRoots, Refusal, SessionRecords, StaffLimits,
     System, SystemClock, Unwound, WATCHER, Wakes,
 };
-use co_github::{Gh, Known, PrState};
+use co_github::{Carry, Gh, Known, PrState};
 use co_messages::answer::Served;
 use co_messages::envelope::{
     EndedRoute, HeldRoute, InboxRoute, PostRoute, PromptRoute, ReadRoute, SendRoute, ShowRoute, StandsRoute,
@@ -60,7 +60,7 @@ use co_store::publish::{LOG, Spawn};
 use co_store::queue::Queues;
 use co_store::roster::Session;
 use co_store::store::{Store, Writers};
-use co_store::task::{NoCarry, Task};
+use co_store::task::Task;
 use co_sys::ThisThread;
 use co_usage::{Places, Tally};
 use co_watch::alertwatch::{AlertSource, DailyLine, Kubectl, SiteAlerts};
@@ -124,7 +124,7 @@ impl TaskSettles for StoreSettles {
                 id: WATCHER.to_owned(),
                 claude: None,
             },
-            carry: Box::new(NoCarry),
+            carry: Box::new(None::<Carry<'_>>),
         };
         company.advance(&task.id, &Seen::reported(task, states.iter().copied()))?;
         Ok(())
@@ -147,9 +147,9 @@ impl CliCommand for DaemonArgs {
 
     /// Runs the daemon; it returns when its socket fails or its log does not open, or on SIGTERM or SIGHUP with the
     /// signal's exit status.
-    fn run(self, _ctx: &mut Context<'_>, _checked: Checked<Self>) -> Result<ExitCode, Refusal> {
+    fn run(self, ctx: &mut Context<'_>, _checked: Checked<Self>) -> Result<ExitCode, Refusal> {
         let unwound = Unwound::hold().map_err(|e| Refusal::new(format!("co daemon: the signals: {e}")))?;
-        let started = Daemon::of(self.tasks)?.start()?;
+        let started = Daemon::of(ctx.company.build(), self.tasks)?.start()?;
         tracing::info!("co daemon: serving on {}", started.socket.display());
         started.serve(&unwound)?;
         Ok(unwound
@@ -273,6 +273,8 @@ pub struct Daemon {
     home: Home,
     /// Where it binds its socket.
     socket: PathBuf,
+    /// The settings of its company.
+    build: Build,
     config: Config,
     store: Arc<Store>,
     id: StoreId,
@@ -284,21 +286,21 @@ pub struct Daemon {
 
 impl Daemon {
     /// The store in `tasks`, the top of a tasks branch's work tree such as a copy for a test, else the company's,
-    /// from the main checkout of the build this binary was compiled in.
-    pub fn of(tasks: Option<PathBuf>) -> Result<Daemon, Refusal> {
+    /// from the main checkout `build` lies in.
+    pub fn of(build: &Build, tasks: Option<PathBuf>) -> Result<Daemon, Refusal> {
         let home = Home::of_env().map_err(|e| Refusal::new(format!("co daemon: no home: {e}")))?;
-        Daemon::at(home, tasks)
+        Daemon::at(build, home, tasks)
     }
 
     /// [`Daemon::of`] started with `HOME` at `home`, under which a copy's daemon keeps all it keeps.
-    pub fn at(home: Home, tasks: Option<PathBuf>) -> Result<Daemon, Refusal> {
+    pub fn at(build: &Build, home: Home, tasks: Option<PathBuf>) -> Result<Daemon, Refusal> {
         if tasks.is_none() {
             crate::Company::serves_one()?;
         }
-        Daemon::over(&Build::compiled(), home, tasks)
+        Daemon::over(build, home, tasks)
     }
 
-    /// [`Daemon::at`] for the company whose build folder is `build`.
+    /// [`Daemon::at`] without asking whether this binary may open a company's own store.
     pub fn over(build: &Build, home: Home, tasks: Option<PathBuf>) -> Result<Daemon, Refusal> {
         let company = tasks.is_none();
         let kind = match company {
@@ -331,6 +333,7 @@ impl Daemon {
         Ok(Daemon {
             home,
             socket,
+            build: build.clone(),
             config,
             store,
             id,
@@ -471,14 +474,15 @@ impl Daemon {
             clock: clock.clone(),
             turn: Mutex::new(()),
         };
-        let limits = Arc::new(Daemon::limits()?);
+        let limits = Arc::new(self.limits()?);
+        let build = self.build.clone();
         let boards = Boards {
             store: self.store.clone(),
             github: github.clone(),
             publish_log: self.home.state_dir(&self.id).join(LOG),
             limits: StaffLimits::clone(&limits),
-            decisions: Box::new(|store| {
-                let counts = Build::compiled().projects().map_err(CompanyError::from);
+            decisions: Box::new(move |store| {
+                let counts = build.projects().map_err(CompanyError::from);
                 let counts = counts.and_then(|projects| holding_counts(store, &projects));
                 counts.unwrap_or_else(|error| {
                     tracing::warn!(%error, "co daemon: the board shows no count of decisions");
@@ -568,12 +572,12 @@ impl Daemon {
         });
         let records = Arc::new(StoreSettles {
             config: self.config.clone(),
-            build: Build::compiled(),
+            build: self.build.clone(),
             store: Arc::clone(&self.store),
         });
         let ports = GitHubPorts {
             staff,
-            limits: Daemon::limits()?,
+            limits: self.limits()?,
             github,
             ledgers: Ledgers {
                 notices: notify.clone(),
@@ -594,12 +598,12 @@ impl Daemon {
         if !self.company {
             return None;
         }
-        let build = Build::compiled();
-        let task = build
+        let task = self
+            .build
             .review_task()
             .inspect_err(|error| tracing::error!(%error, "co daemon: no review request is told"))
             .ok()??;
-        let app = AppConfig::load(&build)
+        let app = AppConfig::load(&self.build)
             .inspect_err(|error| tracing::error!(%error, "co daemon: no review request is told"))
             .ok()?;
         Some(Reviews {
@@ -614,14 +618,15 @@ impl Daemon {
         if !self.company {
             return Ok(None);
         }
-        let rows = Build::compiled()
+        let rows = self
+            .build
             .issue_watch()
             .inspect_err(|error| tracing::error!(%error, "co daemon: no watched issue is told"));
         let Ok(rows) = rows else {
             return Ok(None);
         };
         let sends = Arc::new(self.sends(room, clock.clone())?);
-        let config = ReaderToml::of(&Build::compiled())
+        let config = ReaderToml::of(&self.build)
             .inspect_err(|error| tracing::error!(%error, "co daemon: no watched issue is told"));
         let Ok(config) = config else {
             return Ok(None);
@@ -647,15 +652,13 @@ impl Daemon {
             room: Arc::clone(room),
             staff: self.store.clone(),
             clock,
-            limits: Arc::new(Daemon::limits()?),
+            limits: Arc::new(self.limits()?),
         })
     }
 
     /// What the members never take, as this co carries it.
-    fn limits() -> Result<StaffLimits, Refusal> {
-        Build::compiled()
-            .limits()
-            .map_err(|e| Refusal::new(format!("co daemon: {e}")))
+    fn limits(&self) -> Result<StaffLimits, Refusal> {
+        self.build.limits().map_err(|e| Refusal::new(format!("co daemon: {e}")))
     }
 
     /// The App `app.toml` names, for the company's daemon alone: only its listener takes GitHub's events. None, and an
@@ -664,7 +667,7 @@ impl Daemon {
         if !self.company {
             return None;
         }
-        let config = AppConfig::load(&Build::compiled())
+        let config = AppConfig::load(&self.build)
             .inspect_err(|error| tracing::error!(%error, "co daemon: no failed delivery is asked for again"))
             .ok()?;
         Some(Missed {

@@ -11,6 +11,7 @@ use co_core::company::OWNER_WORD;
 use co_core::{At, Body, Build, Config, MergeTable, Refusal, ReposAdded};
 use co_fixtures::store::Clones;
 use co_fixtures::tasks::{REPO, TaskFolder};
+use co_github::Carry;
 use co_review::company::{Company, CompanyError};
 use co_review::plan::{HandFile, Rewrite};
 use co_store::roster::{Change, FOLDER, Session};
@@ -149,7 +150,7 @@ impl Desk {
             build: &self.build,
             store: self.store(),
             session: member(key),
-            carry: Box::new(NoCarry),
+            carry: Box::new(None::<Carry<'_>>),
         }
     }
 
