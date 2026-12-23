@@ -304,7 +304,6 @@ impl Company<'_> {
         state: &State,
     ) -> Result<Mergeable<'r>, CompanyError> {
         self.company_merges(github, request, state)?;
-        self.may_merge(&request.pr)?;
         let stops = self.stops(github, request, state)?;
         if let Some(refusal) = Stop::refusal(&stops, &request.pr, state.at) {
             return Err(refusal.into());
