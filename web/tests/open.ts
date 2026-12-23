@@ -15,6 +15,8 @@ export class Company {
   bytes = 0
   /** A route here answers only once its promise has resolved. */
   held: Partial<Record<keyof Answers, Promise<void>>> = {}
+  /** The query of the last ask for each route. */
+  queries: Record<string, string> = {}
   /** What the page sent. */
   sent: Sent[] = []
   /** Answers a press; none where nobody does. */
@@ -37,6 +39,7 @@ export class Company {
       if (url.pathname.startsWith('/answers/')) {
         const name = url.pathname.slice('/answers/'.length)
         this.asked.push(name)
+        this.queries[name] = url.search
         if (!this.inside) return route.fulfill({ status: 403 })
         if (name === 'press.ask') {
           const json = this.ask(url.searchParams.get('items')!.split(',').map(Number))

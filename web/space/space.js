@@ -9,10 +9,12 @@ import { ORBITS } from '../orbits.js'
 import { Scene, Vector3, WebGLRenderer } from '../three/three.js'
 import { waiting } from '../waiting.js'
 import { arrows } from './arrows.js'
+import { crowd } from './crowd.js'
 import { ground } from './ground.js'
 import { hands } from './hands.js'
 import { FULL, GONE } from './look.js'
 import { plain } from './look/plain.js'
+import { names } from './names.js'
 import { ring } from './ring.js'
 import { titles } from './titles.js'
 import { touch } from './touch.js'
@@ -22,6 +24,7 @@ import { view } from './view.js'
 /** @import { Places } from '../map/places.js' */
 /** @import { Thing } from './hands.js' */
 /** @import { Look, Planet } from './look.js' */
+/** @import { Flier } from './members.js' */
 /** @import { Title } from './titles.js' */
 
 /**
@@ -74,7 +77,8 @@ export function space(place, open, lost, look = plain) {
   const heaven = look.sky({ radius: SUN })
   const small = look.far()
   const floor = ground()
-  scene.add(heaven.behind, heaven.sun, floor.group, small.object)
+  const crew = crowd(look.flock(), (task) => (task === null ? sun : bodies.get(task)))
+  scene.add(heaven.behind, heaven.sun, floor.group, small.object, crew.object)
   renderer.setClearColor('#05070c')
 
   const count = el('b', '')
@@ -93,6 +97,7 @@ export function space(place, open, lost, look = plain) {
   place.classList.add('space')
   place.append(sky, outside.layer, home, none)
   const setTitles = titles()
+  const named = names(layer)
 
   /** @type {Thing} */
   const sun = { title: sunTitle, at: new Vector3(), seenAt: new Vector3(), radius: SUN, px: 0, x: 0, y: 0, seen: false }
@@ -244,7 +249,9 @@ export function space(place, open, lost, look = plain) {
     floor.frame(V.at, renderer.getPixelRatio(), company && { x: company.at.x, z: company.at.z, wide: PLANET * 1.24 })
     const lights = order.filter((one) => one.seen).map((one) => ({ at: one.seenAt, px: one.px, share: one.share, awake: one.awake }))
     small.frame(lights, V.eye, V.size.h, clock)
-    write()
+    const balls = [sun, ...order.filter((one) => one.seen && one.px >= FULL)]
+    const members = crew.frame(travels() ? dt : 0, still.matches, balls, V.eye, V.size.h, clock)
+    write(members.drawn)
     if (ready) renderer.render(scene, V.eye)
     if (lively) {
       watch(gap)
@@ -252,7 +259,7 @@ export function space(place, open, lost, look = plain) {
     }
     if (blunt) resize()
     if (!travels() || alone > GONE_MS) return
-    const a = alone < TOUCHED_MS ? PICTURES.touched : calm > 0.4 ? PICTURES.rest : PICTURES.away
+    const a = alone < TOUCHED_MS || members.flies ? PICTURES.touched : calm > 0.4 ? PICTURES.rest : PICTURES.away
     timer = window.setTimeout(ask, 1000 / a - 10)
   }
 
@@ -267,7 +274,8 @@ export function space(place, open, lost, look = plain) {
     }
   }
 
-  function write() {
+  /** @param {Flier[]} fliers the members in the picture */
+  function write(fliers) {
     const { w, h } = V.size
     /** @param {Thing} thing */
     const inside = ({ seen, x, y }) => seen && x > 0 && x < w && y > 0 && y < h
@@ -306,6 +314,7 @@ export function space(place, open, lost, look = plain) {
     const shown = [
       { element: sunTitle, spots: inside(sun) ? sunSpots : [], discs, always: true },
       ...byDepth.toSorted((a, b) => rank(b) - rank(a)).map(title),
+      ...named(fliers, V),
     ]
     const covered = [homeBox()]
     const written = setTitles(shown, covered)
@@ -496,7 +505,13 @@ export function space(place, open, lost, look = plain) {
       none.hidden = !!tasks?.tasks.length
       none.textContent = tasks ? 'No open task.' : tasks === null ? 'The tasks have no answer now.' : 'Reading the tasks…'
       lay(parts)
+      crew.update(parts)
       ask()
+    },
+    live(life) {
+      crew.live(life, travels() && performance.now() - touched < GONE_MS)
+      // Else the next picture comes by itself, or none is wanted.
+      if (still.matches) ask()
     },
     close() {
       off.abort()
@@ -507,6 +522,7 @@ export function space(place, open, lost, look = plain) {
       for (const one of [...bodies.values()]) drop(one)
       heaven.close()
       small.close()
+      crew.close()
       floor.close()
       renderer.dispose()
       if (!renderer.getContext().isContextLost()) renderer.forceContextLoss()

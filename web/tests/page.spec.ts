@@ -98,6 +98,31 @@ test('the page is small', async ({ company, page }) => {
   expect(company.bytes).toBeLessThan(150_000)
 })
 
+test('a view loads its script when it is opened', async ({ company, page }) => {
+  await company.open()
+  await page.getByRole('button', { name: garden }).waitFor()
+  const before = company.bytes
+  await expect(page.locator('#ring > *')).toHaveCount(0)
+  await page.getByRole('link', { name: 'Interactions' }).click()
+  await page.locator('#ring aside').waitFor()
+  expect(company.bytes).toBeGreaterThan(before)
+})
+
+for (const [name, file] of [['ring', 'ring/ring.js'], ['notes', 'notes.js']])
+  test(`a view whose ${file} does not load says so, and the page can be loaded again`, async ({ company, page }) => {
+    await company.open()
+    await expect(page.locator('#read')).toContainText('Read at')
+    await page.route(`**/${file}`, (route) => route.abort())
+    await page.evaluate((name) => { location.hash = name }, name)
+    const view = page.locator(`#${name}`)
+    await expect(view).toContainText('This view did not load.')
+    await expect(page.locator('#read')).toContainText('Read at')
+    await page.unroute(`**/${file}`)
+    await view.getByRole('button', { name: 'Load the page again' }).click()
+    await expect(view.locator('h2, aside').first()).toBeVisible()
+    await expect(view).not.toContainText('did not load')
+  })
+
 test('a move on a pull request reaches the card', async ({ company, page }) => {
   await company.open('/#task/T-0001')
   const card = page.getByRole('dialog')
@@ -175,4 +200,18 @@ test('a wait that never ends is given up and tried again', async ({ company, pag
   await expect(read).toContainText('Read at')
   await page.evaluate(() => dispatchEvent(new Event('expire')))
   await expect(read).toHaveText('No connection. Trying again.')
+})
+
+test('on a phone the tabs are one row, and the open one is in sight', async ({ company, page }) => {
+  await page.setViewportSize({ width: 412, height: 839 })
+  await company.open('/#roles')
+  const last = page.getByRole('link', { name: 'Roles', exact: true })
+  await expect(last).toHaveAttribute('aria-current', 'page')
+  await expect(last).toBeInViewport({ ratio: 1 })
+  await page.goto('http://page.test/#')
+  const first = page.getByRole('link', { name: 'Tasks', exact: true })
+  await expect(first).toBeInViewport({ ratio: 1 })
+  expect((await last.boundingBox())!.y).toBe((await first.boundingBox())!.y)
+  const wider = await page.evaluate(() => document.documentElement.scrollWidth > innerWidth)
+  expect(wider).toBe(false)
 })

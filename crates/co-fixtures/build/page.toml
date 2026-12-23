@@ -5,6 +5,15 @@ unnamed = ["T-0008", "T-0004/Prices", "https://github.com/acme/shop/pull/70", "T
 # name.x.example: a text with one stays out.
 platforms = ["x", "x.example"]
 
+# The creature the members of a role are, by role, from the page's own list. A role without one gets the plain creature.
+[creatures]
+developer = "dart"
+reviewer = "eye"
+
+# What an orbit is called; without an entry, its own name.
+[orbits]
+now = "This week"
+
 # The check whose runs on main report the versions pinned for testnet and mainnet.
 [versions]
 repository = "acme/deployment"
