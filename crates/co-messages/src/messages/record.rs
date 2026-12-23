@@ -9,6 +9,7 @@ use std::ops::Not;
 use std::str::FromStr;
 
 use co_core::{At, PullRequestRef, StoreJson};
+use jiff::Timestamp;
 use serde::{Deserialize, Deserializer, Serialize};
 use thiserror::Error;
 
@@ -263,7 +264,11 @@ impl FromStr for Until {
         if let Ok(pr) = text.parse() {
             return Ok(Until::Settled(pr));
         }
-        text.parse().map(Until::Time).map_err(|_| UntilError(text.to_owned()))
+        // A member types any full RFC 3339 time, such as one that ends in Z; the log holds co's own form of it.
+        text.parse()
+            .or_else(|_| text.parse::<Timestamp>().map(At::from))
+            .map(Until::Time)
+            .map_err(|_| UntilError(text.to_owned()))
     }
 }
 

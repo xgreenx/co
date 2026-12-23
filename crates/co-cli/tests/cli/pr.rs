@@ -442,6 +442,23 @@ fn a_diff_prints_the_prs_change_from_its_clone() {
     assert!(ran.out.contains("-one\n+two\n"), "{}", ran.out);
 }
 
+/// `check` is another name of `state`: the same answer from the same calls. Break: drop the alias, and it asks GitHub
+/// nothing.
+#[test]
+fn a_check_answers_as_state_does() {
+    let case = Case::new();
+    case.gh(&"a".repeat(40), &"b".repeat(40));
+    let asked = |verb: &str| {
+        let ran = case.co("developer", &["pr", verb, NEW], case.home.path());
+        (ran.code, ran.out, ran.err)
+    };
+    let state = asked("state");
+    let calls = case.gh_calls();
+    assert!(!calls.is_empty(), "{state:?}");
+    assert_eq!(asked("check"), state);
+    assert_eq!(case.gh_calls(), calls.repeat(2));
+}
+
 /// The stand-in `gh` writes each call it gets, and a refused merge makes none.
 #[test]
 fn a_merge_from_a_copy_of_the_store_asks_github_nothing() {

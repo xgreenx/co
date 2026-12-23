@@ -102,23 +102,35 @@ fn a_brief_with_no_rows_given_reads_the_members_rows_from_the_plan() -> Outcome 
     Ok(())
 }
 
-/// A freed row naming no repo of a multi repo task is offered to nobody and said. Break: drop `row_refusal`, and
-/// a row `co take` refuses to everyone is offered.
+/// A free row naming no repo of a multi repo task is offered like any other, and its writer is told once to name the
+/// ones it changes. Breaks: drop the line, and nobody says that its taker works in every repo; compare no row before,
+/// and each later write says it again.
 #[test]
-fn a_freed_row_naming_no_repo_of_a_multi_repo_task_goes_to_nobody_with_its_reason() -> Outcome {
+fn a_free_row_naming_no_repo_of_a_multi_repo_task_is_told_to_its_writer_and_offered() -> Outcome {
     let desk = Desk::open()?.with_second_repo()?;
     desk.hire("dev-9", "developer", "claude")?;
     let task = desk.store().load(&desk.task)?;
     let roster = Roster::of(desk.store())?;
     let row = "| C. ring | free (developer) | `build/co/cli.py` |";
-    let freed =
-        planned(OWNED, &format!("{OWNED}{row}\n")).freed(&task, &roster, BTreeSet::new, &StaffLimits::default());
+    let written = format!("{OWNED}{row}\n");
+    let freed = planned(OWNED, &written).freed(&task, &roster, BTreeSet::new, &StaffLimits::default());
     let [one] = freed.as_slice() else {
         return Err(format!("{} rows freed, not one", freed.len()).into());
     };
-    let why = one.takers.as_ref().err().map(ToString::to_string).unwrap_or_default();
-    assert!(why.starts_with("row C of "), "{why}");
-    assert!(why.contains(" names none of its repos "), "{why}");
+    let takers = one.takers.as_ref().map_err(ToString::to_string)?;
+    assert!(takers.iter().any(|member| member.name == "dev-9"), "{takers:?}");
+
+    let said = |before: &str, after: &str| planned(before, after).undone(&task, &roster);
+    let nowhere = format!(
+        "C names none of the task's repositories in its files cell, so whoever takes it works in all of them ({}): name \
+         the ones it changes",
+        task.repos.join(", ")
+    );
+    assert_eq!(said(OWNED, &written), [nowhere]);
+    let edited = written.replace("ring", "ring twice");
+    assert_eq!(said(&written, &edited), Vec::<String>::new());
+    let named = written.replace("`build", &format!("{}: `build", task.repos[0]));
+    assert_eq!(said(OWNED, &named), Vec::<String>::new());
     Ok(())
 }
 

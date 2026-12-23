@@ -1282,6 +1282,14 @@ impl Clone {
         })?)
     }
 
+    /// Whether `co pr diff --since` prints `key` what it prints without `--since`, under a first line that holds `why`.
+    fn whole_for(&self, key: &str, why: &str) -> Outcome<bool> {
+        let printed = self.diff(key, true, None)?;
+        let (first, rest) = printed.split_once('\n').ok_or("one line alone")?;
+        let whole = self.diff(key, false, None)?;
+        Ok(first.starts_with("the whole change, ") && first.contains(why) && rest == whole)
+    }
+
     /// The PR at its last head, as GitHub answers for it.
     fn pr(&self) -> PullRequest {
         let mut pr = opened(pr(), self.heads.last().cloned().unwrap_or_default());
@@ -1456,7 +1464,7 @@ fn a_fourth_since_read_in_a_row_is_refused_and_a_whole_read_resets_the_count() -
     let done = clone.typed("peer", &clone.heads[4], Typed::since_approve());
     let why = done.err().map(|e| e.to_string()).unwrap_or_default();
     assert!(why.contains(refusal), "{why}");
-    assert!(clone.diff("peer", true, None).refused().contains(refusal));
+    assert!(clone.whole_for("peer", refusal)?);
     clone.typed("peer", &clone.heads[4], Typed::whole())?;
     clone.typed("peer", &clone.heads[5], Typed::since_approve())?;
     Ok(())
@@ -1481,7 +1489,7 @@ fn the_cap_is_the_sum_of_the_since_reads_in_a_row_not_each_step() -> Outcome {
         heads: clone.heads[..3].to_vec(),
         ..clone
     };
-    assert!(at_two.diff("peer", true, None).refused().contains(refusal));
+    assert!(at_two.whole_for("peer", refusal)?);
     let two = at_two.heads.pop().ok_or("head 2")?;
     let done = at_two.typed("peer", &two, Typed::since_approve());
     let why = done.err().map(|e| e.to_string()).unwrap_or_default();
@@ -1628,10 +1636,8 @@ fn since_starts_at_the_caller_s_own_last_verdict_in_its_position() -> Outcome {
         ..Typed::whole()
     };
     clone.typed("manager", &clone.heads[4], sub)?;
-    assert_eq!(
-        clone.diff("manager", true, None).refused(),
-        format!("you have no typed manager verdict on {URL}: read the whole change")
-    );
+    let none = format!("you have no typed manager verdict on {URL}: read the whole change");
+    assert!(clone.whole_for("manager", &none)?);
     Ok(())
 }
 
@@ -1681,27 +1687,22 @@ fn both_print_the_findings_of_the_caller_s_own_last_changes() -> Outcome {
 }
 
 #[test]
-fn since_from_a_head_the_clone_lacks_names_the_fetch() -> Outcome {
+fn since_from_a_head_the_clone_lacks_prints_the_whole_change_and_names_the_fetch() -> Outcome {
     let clone = Clone::open(100)?;
     let gone = "e".repeat(40);
     clone.typed("peer", &gone, Typed::whole())?;
-    let why = clone.diff("peer", true, None).refused();
     let fetch = format!(
         "has no commit {gone}: fetch it first: `git -C {} fetch origin {gone}",
         clone.path.display()
     );
-    assert!(why.contains(&fetch), "{why}");
+    assert!(clone.whole_for("peer", &fetch)?);
     Ok(())
 }
 
 #[test]
-fn since_is_refused_with_no_own_verdict() -> Outcome {
+fn since_with_no_own_verdict_prints_the_whole_change() -> Outcome {
     let clone = Clone::open(100)?;
-    assert!(
-        clone
-            .diff("peer", true, None)
-            .refused()
-            .contains(&format!("you have no typed developer verdict on {URL}"))
-    );
+    let none = format!("you have no typed developer verdict on {URL}");
+    assert!(clone.whole_for("peer", &none)?);
     Ok(())
 }

@@ -667,6 +667,7 @@ pub enum PrArgs {
     Diff(DiffArgs),
     /// Where a PR stands, in one short block: state, head, base, whether it merges now, checks, each reviewer's last
     /// verdict and the head it judged, and what people of the repo wrote since the last push.
+    #[command(visible_alias = "check")]
     State {
         /// https://github.com/<owner>/<repo>/pull/<n>
         url: PullRequestRef,
@@ -738,7 +739,8 @@ pub struct DiffArgs {
     #[arg(long, default_value = ".")]
     clone: PathBuf,
     /// Only the change since the head of your own last typed verdict on the PR, while your since-reads in a row
-    /// stay at most 3 and within 30% of the PR's patch.
+    /// stay at most 3 and within 30% of the PR's patch; past that, or with no such verdict, the whole change under a
+    /// line that says why.
     #[arg(long)]
     since: bool,
     /// Manager only: the position of the subagent it runs, whose verdicts `--since` and the printed findings

@@ -366,7 +366,7 @@ impl Planned {
     }
 
     /// What the write leaves undone in the open rows it added or changed, once for each cause: a state that holds more
-    /// than `done` or `dropped`, and a member of `roster` it newly gives as an owner who is not on `task`, whom no
+    /// than `done` or `dropped`, a free row that names none of the task's repositories, and a member of `roster` it newly gives as an owner who is not on `task`, whom no
     /// brief reaches.
     pub fn undone(&self, task: &Task, roster: &Roster) -> Vec<String> {
         if self.file != HandFile::Plan {
@@ -383,6 +383,14 @@ impl Planned {
             if row.half_closed() && !held(&|old| old.state == row.state) {
                 said.push(format!(
                     "{id} stays open: write its state as `done` or `dropped` alone, and the rest into its text"
+                ));
+            }
+            let nowhere = |row: &Row| row.free_for().is_some() && row.names_none_of(&task.repos);
+            if task.repos.len() > 1 && nowhere(&row) && !held(&nowhere) {
+                said.push(format!(
+                    "{id} names none of the task's repositories in its files cell, so whoever takes it works in all of \
+                     them ({}): name the ones it changes",
+                    task.repos.join(", ")
                 ));
             }
             let off_task = roster.members().iter().filter(|member| {
