@@ -105,7 +105,6 @@ fn an_added_item_is_printed_with_what_ends_it() {
             details: Draft::default(),
             link: add.pr.clone().map(Link::PullRequest),
             button: None,
-            until: None,
         };
         let shown = link.map(|link| format!(" {link}")).unwrap_or_default();
         let said = format!("on the owner's list: 4. Merge the menu. Recommended: yes.{shown} Since {SINCE}.\n{ends}\n");
