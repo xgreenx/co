@@ -43,7 +43,7 @@ export const notes: Notes = {
     },
     {
       "id": "N-0002",
-      "text": "A new price holds from the next morning on.",
+      "text": "A `new price` holds from the next morning on.",
       "by": "dev-1",
       "since": "2026-05-02T15:00:00+00:00",
       "repositories": [],

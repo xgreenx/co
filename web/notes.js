@@ -30,6 +30,10 @@ const many = (n, one) => `${n} ${one}${n === 1 ? '' : 's'}`
 /** Words of which each is there in one of its forms. @param {string[][]} words */
 const said = (words) => words.map((forms) => forms.map((form) => `\u201c${form}\u201d`).join(' or ')).join(' and ')
 
+/** A text with what stands between backticks as code, and its addresses on GitHub as links. @param {string} text */
+const worded = (text) =>
+  text.split(/`([^`]+)`/).flatMap((part, i) => /** @type {(Node | string)[]} */ (i % 2 ? [el('code', '', part)] : linked(part)))
+
 /** @param {Trigger} event */
 function when({ on, words, lacks, command }) {
   return [
@@ -60,9 +64,9 @@ function drawn(note) {
   const item = el(
     'li',
     '',
-    el('p', '', ...linked(text)),
+    el('p', '', ...worded(text)),
     el('small', 'quiet', facts.filter(Boolean).join(' \u00b7 ')),
-    el('details', '', el('summary', 'quiet', 'How it reaches them'), ...how.map((line) => el('p', '', ...linked(line)))),
+    el('details', '', el('summary', 'quiet', 'How it reaches them'), ...how.map((line) => el('p', '', ...worded(line)))),
   )
   item.id = `note-${id}`
   return item
@@ -90,24 +94,37 @@ export function notes(place) {
   place.append(said, missing, label, body)
   /** @type {LiveNote[]} */
   let all = []
+  /** Whether each part and note that the reader pressed is open. @type {Map<string, boolean>} */
+  const held = new Map()
+  /** @param {HTMLElement} one */
+  const key = (one) => one.id || one.closest('li')?.id || ''
 
   function fill() {
     const at = choice.value
     const here = all.filter(({ repositories }) =>
       at === ALL ? true : at === EVERYWHERE ? !repositories.length : repositories.includes(at),
     )
-    const open = new Set([...body.querySelectorAll('details[open]')].map((one) => one.closest('li')?.id))
-    const fresh = WAYS.flatMap(([title, goes]) => {
+    const ways = WAYS.flatMap(([title, goes], i) => {
       const its = here.filter(goes)
-      return its.length ? [el('section', '', el('h2', '', `${title}: ${its.length}`), ...topics(its))] : []
+      if (!its.length) return []
+      const way = el('details', 'way', el('summary', '', el('h2', '', `${title}: ${its.length}`)), ...topics(its))
+      way.id = `way-${i}`
+      return [way]
     })
-    for (const item of fresh.flatMap((part) => [...part.querySelectorAll('li')])) {
-      if (open.has(item.id)) item.querySelector('details')?.setAttribute('open', '')
+    const fresh = el('div', '', ...ways)
+    // What the reader opened or closed stays so; at first the notes that came up by themselves are open.
+    for (const one of fresh.querySelectorAll('details')) {
+      one.open = held.get(key(one)) ?? one.id === 'way-0'
     }
     // The same words stay as they are, and with them the focus.
-    if (!el('div', '', ...fresh).isEqualNode(body)) body.replaceChildren(...fresh)
+    if (!fresh.isEqualNode(body)) body.replaceChildren(...ways)
   }
   choice.addEventListener('change', fill)
+  body.addEventListener('click', ({ target }) => {
+    const one = target instanceof Element && target.closest('summary')?.parentElement
+    // The browser opens or closes it after this.
+    if (one instanceof HTMLDetailsElement) held.set(key(one), !one.open)
+  })
 
   return {
     /** @param {Parts} parts */

@@ -435,7 +435,7 @@ impl Company {
         fs::write(self.shown(), shown)?;
         let price = Form {
             needed: on(On::Message, &[&["new price"]], &[])?,
-            ..note("A new price holds from the next morning on.")?
+            ..note("A `new price` holds from the next morning on.")?
         };
         self.learn("2026-05-02", price, true, None)?;
         self.learn(

@@ -4,6 +4,11 @@ test('the notes stand by how they reach a member, then by topic, the newest firs
   await company.open()
   await page.getByRole('link', { name: 'What we know' }).click()
   const view = page.getByRole('region', { name: 'What we know' })
+  await expect(view.locator('.way[open]')).toHaveCount(1)
+  await expect(view.locator('li > p').first()).toBeVisible()
+  await expect(view.locator('li > p').nth(1)).toBeHidden()
+  await page.screenshot({ path: info.outputPath('first.png'), fullPage: true })
+  for (const way of ['Never shown by itself yet: 1', 'Found by a question: 2']) await view.getByText(way).click()
   await expect(view.getByRole('heading')).toHaveText([
     '4 notes the members can use',
     'Shown by itself: 1',
@@ -13,6 +18,7 @@ test('the notes stand by how they reach a member, then by topic, the newest firs
     'Found by a question: 2',
     'Seeds',
   ])
+  await expect(view.locator('code')).toHaveText('new price')
   await expect(view).toContainText('1 more note still to be read by a second member.')
   await expect(view.locator('li > p')).toHaveText([
     'Unlock the label printer with its own key: acme/site/pull/12 has the steps.',
@@ -45,6 +51,12 @@ test('a note opens to how it reaches a member, and stays open when the page read
   company.move('store')
   await expect(first).toContainText('shown 4 times')
   await expect(first.locator('details')).toHaveAttribute('open')
+  const way = page.locator('#notes .way').first()
+  await way.getByText('Shown by itself').click()
+  company.answers['page.notes']!.notes[0].shown.times = 5
+  company.move('store')
+  await expect(first).toContainText('shown 5 times')
+  await expect(way).not.toHaveAttribute('open')
 })
 
 test('one place shows its own notes', async ({ company, page }) => {
