@@ -5,7 +5,7 @@ const LONGEST_WAIT_MS = 75_000
 /** A press is answered before its act ends. */
 const PRESS_MS = 20_000
 
-/** @import { Marks, Moves, Press, PressedList, ReadyList, Sent, Stand } from './answers.js' */
+/** @import { Marks, Moves, Press, PressedList, ReadyList, Sent, Stand, Talk } from './answers.js' */
 
 /**
  * The answer of a route; it throws when there is none. A browser that was taken out loads the page anew, which then
@@ -35,6 +35,16 @@ export async function lately(signal) {
   const since = moment(Date.now() - LATELY_MS)
   return { ...(await read(`msg.traffic?${new URLSearchParams({ since })}`, signal)), since }
 }
+
+/**
+ * What was said about a task, the newest first.
+ * @param {string} task
+ * @param {string | undefined} before the place below which the answer starts
+ * @param {AbortSignal} signal
+ * @returns {Promise<Talk>}
+ */
+export const said = (task, before, signal) =>
+  read(`page.talk?${new URLSearchParams({ task, ...(before && { before }) })}`, signal)
 
 /**
  * The marks as soon as one differs from those held, or the same ones when the server's wait ends.

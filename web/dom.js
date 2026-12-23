@@ -32,6 +32,9 @@ export function moment(at) {
   return today ? clock(then) : `${dayMonth.format(then)}, ${clock(then)}`
 }
 
+/** What somebody waits for: a moment, or words. @param {string} until */
+export const term = (until) => (/^\d{4}-\d\d-\d\dT/.test(until) ? `until ${moment(until)}` : `for ${until}`)
+
 /** The start of every address outside the page that it links. */
 const GITHUB = 'https://github.com/'
 

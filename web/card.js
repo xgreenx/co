@@ -48,8 +48,9 @@ function pressed({ key, stand }) {
  * @param {Task} task
  * @param {Parts} all
  * @param {() => void} close
+ * @param {() => void} talk opens the task's talk
  */
-export function fill(card, task, all, close) {
+export function fill(card, task, all, close, talk) {
   const { waits, members } = all
   const title = el('h2', '', called(task))
   title.id = 'card-title'
@@ -62,6 +63,10 @@ export function fill(card, task, all, close) {
   /** @type {HTMLElement[]} */
   const parts = [el('div', 'head', title, button)]
   if (task.goal) parts.push(el('p', 'quiet', task.goal))
+  const said = el('button', 'button', 'What was said')
+  said.type = 'button'
+  said.addEventListener('click', talk)
+  parts.push(el('p', '', said))
   if (task.filled) {
     const { done, all } = task.filled
     const bar = el('div', 'bar', el('i', ''))

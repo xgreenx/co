@@ -143,12 +143,13 @@ function draw() {
   drawRole()
   drawView()
   drawCard()
+  void drawTalk()
 }
 
 /** Draws the role that the address names; a card over it leaves it. */
 function drawRole() {
   const name = location.hash.match(/^#roles\/(.+)$/)?.[1]
-  if (!location.hash.startsWith('#task/')) role = name
+  if (!/^#(task|talk)\//.test(location.hash)) role = name
   opened.get('roles')?.update(parts, role)
 }
 
@@ -205,7 +206,7 @@ const named = () => location.hash.match(/^#waits\/(.+)$/)?.[1]
 /** Shows the view that the address names; a card opens over the view that stands. */
 function drawView() {
   const name = location.hash.slice(1).split('/')[0]
-  if (name !== 'task') view = VIEWS.find(([place]) => place === name)?.[0] ?? 'shape'
+  if (name !== 'task' && name !== 'talk') view = VIEWS.find(([place]) => place === name)?.[0] ?? 'shape'
   for (const [place, link] of VIEWS) {
     byId(place).hidden = place !== view
     const tab = byId(link)
@@ -230,15 +231,47 @@ function drawCard() {
   }
   // A new answer must not take the keyboard's place away: the card's one button gets it back.
   const focused = card.contains(document.activeElement) && document.activeElement !== card
-  fill(card, task, parts, close)
+  const at = [...card.querySelectorAll('button')].findIndex((button) => button === document.activeElement)
+  fill(card, task, parts, close, () => over(`#talk/${task.id}`))
   if (!card.open) card.showModal()
-  else if (focused) card.querySelector('button')?.focus({ preventScroll: true })
+  else if (focused) card.querySelectorAll('button')[Math.max(at, 0)].focus({ preventScroll: true })
+}
+
+const said = /** @type {HTMLDialogElement} */ (byId('talk'))
+/** The window of a task's talk, whose script loads when it is first opened. @type {ReturnType<typeof import('./talk.js').talk> | undefined} */
+let talk
+
+/** Shows the talk of the task that the address names. */
+async function drawTalk() {
+  const named = () => location.hash.match(/^#talk\/(.+)$/)?.[1]
+  if (named() && !talk) {
+    const loaded = await import('./talk.js').catch(() => null)
+    if (!loaded && named()) {
+      const again = el('button', 'button', 'Load the page again')
+      again.addEventListener('click', () => location.reload())
+      said.replaceChildren(el('p', 'none', 'The talk did not load.'), again)
+      if (!said.open) said.showModal()
+    }
+    if (!loaded) return
+    talk ??= loaded.talk(said, close)
+  }
+  const id = named()
+  const task = parts.tasks?.tasks.find((one) => one.id === id)
+  if (task) talk?.show(task, parts)
+  else if (talk) talk.close()
+  else said.close()
+}
+
+/** Opens a card or a talk over the view. @param {string} address */
+function over(address) {
+  history.pushState({ card: true }, '', address)
+  drawCard()
+  void drawTalk()
 }
 
 /** @param {string} task */
 function open(task) {
-  history.pushState({ card: true }, '', `#task/${task}`)
-  drawCard()
+  over(`#task/${task}`)
 }
 
 /** Closes the card as "back" does, or in place when the page was opened at it. */
@@ -246,19 +279,23 @@ function close() {
   if (history.state?.card) return history.back()
   history.replaceState(null, '', location.pathname)
   drawCard()
+  void drawTalk()
 }
 
-card.addEventListener('cancel', (event) => {
-  event.preventDefault()
-  close()
-})
-card.addEventListener('click', (event) => event.target === card && close())
+for (const one of [card, said]) {
+  one.addEventListener('cancel', (event) => {
+    event.preventDefault()
+    close()
+  })
+  one.addEventListener('click', (event) => event.target === one && close())
+}
 addEventListener('popstate', () => {
   const before = view
   drawView()
   drawRole()
   readOpened(view !== before)
   drawCard()
+  void drawTalk()
   const key = named()
   if (key) list.show(key)
 })
@@ -425,6 +462,7 @@ async function live(signal) {
       if (changed && !late) paced = performance.now()
       const now = PARTS.filter((one) => (changed && one[0] === 'tasks' ? !late : moved.includes(one)))
       readOpened()
+      if (marks?.store !== next.store || marks?.mail !== next.mail) talk?.again()
       await Promise.all([
         ...now.map(([part, route]) => take(part, route, signal)),
         takeDay(signal, marks?.store !== next.store),

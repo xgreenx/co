@@ -393,6 +393,41 @@ export interface Parts {
   roles?: Roles | null
 }
 
+/** `page.talk`: what was said about a task, the newest first. */
+export interface Talk {
+  entries: Said[]
+  /** The place to ask on from; none at the first entry. */
+  next: string | null
+  /** How many of these the page may not show. */
+  hidden: number
+}
+
+/** One thing said. `place` is its key in the order; `at` is none where only the day was written down. */
+export type Said = { place: string; day: string; at: string | null } & (
+  /** A sentence or a press of the owner's on the page. */
+  | { kind: 'word'; id: string; text: string; task: string | null; readers: WordReader[]; settled: Settled[] }
+  /** What the owner said elsewhere. */
+  | { kind: 'said'; text: string; settled: Settled[] }
+  /** An answer to a word. */
+  | { kind: 'answer'; to: string; by: string | null; text: string | null }
+)
+
+/** Who got a word: those `asked` answer it, the others got a copy. */
+export interface WordReader {
+  member: string | null
+  asked: boolean
+  read: boolean
+  /** What it waits for before it answers: a moment, a pull request's link or "an answer". */
+  until: string | null
+}
+
+/** A decision that stands on what was said. */
+export interface Settled {
+  id: string
+  text: string | null
+  replaced_by: string | null
+}
+
 /** `page.roles`: how each role is set up, in the company's order. */
 export interface Roles {
   roles: RoleSetup[]
