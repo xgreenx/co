@@ -10,22 +10,22 @@ use co_messages::awaited::Item;
 use co_messages::button::fixed::Look;
 use co_messages::button::{Press, Ready, Shown, Stand};
 use co_messages::messages::mailroom::{History, Mailroom};
-use co_messages::messages::record::{Awaited, AwaitedDone, AwaitedEdited, AwaitedLater, Ending, PressSeen, Record};
+use co_messages::messages::record::{Awaited, AwaitedDone, AwaitedEdited, Ending, PressSeen, Record};
 use co_messages::messages::room::Room;
 use co_messages::msg::press::{Busy, Looks, NotPressed, Pressing};
 use co_messages::send::Secrets;
 use co_store::store::Store;
-use jiff::{SignedDuration, Timestamp};
+use jiff::Timestamp;
 use tempfile::TempDir;
 
-const HEAD: &str = "5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c";
+pub(crate) const HEAD: &str = "5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c";
 const PR: &str = "https://github.com/acme/site/pull/12";
 const RUN: &str = "https://github.com/acme/site/actions/runs/7";
 const BROWSER: &str = "the laptop";
 const BOSS: &str = "local_boss";
 
 /// The merge of the pull request, with the owner's approval first or without.
-fn merge(approves: bool) -> Act {
+pub(crate) fn merge(approves: bool) -> Act {
     Act::Merge {
         pr: PR.parse().expect("a pull request"),
         head: HEAD.parse().expect("a commit"),
@@ -44,14 +44,14 @@ fn done() -> Seen {
     Seen::Done { link: None, by: None }
 }
 
-fn runs() -> Seen {
+pub(crate) fn runs() -> Seen {
     Seen::Runs {
         link: RUN.to_owned(),
         waits: false,
     }
 }
 
-fn not_done(why: &str) -> Seen {
+pub(crate) fn not_done(why: &str) -> Seen {
     Seen::NotDone { why: why.to_owned() }
 }
 
@@ -91,8 +91,14 @@ impl Secrets for Password {
 
 /// GitHub and the doers: what stops an act, what each start and each later read shows, and what was asked of them.
 #[derive(Default)]
-struct World {
-    stops: Mutex<Vec<String>>,
+pub(crate) struct World {
+    /// How often GitHub was asked how an act stands.
+    pub(crate) looked: Mutex<usize>,
+    /// What happens while it is asked.
+    pub(crate) meanwhile: Mutex<Option<Box<dyn FnOnce() + Send>>>,
+    /// Whether it gives no answer.
+    pub(crate) silent: Mutex<bool>,
+    pub(crate) stops: Mutex<Vec<String>>,
     stops_next: Mutex<Vec<String>>,
     notes: Mutex<Vec<String>>,
     again: Mutex<Option<String>>,
@@ -118,6 +124,12 @@ impl World {
 
 impl Looks for World {
     fn look(&self, act: &Act) -> Result<Look, Refusal> {
+        *self.looked.lock().expect("the count") += 1;
+        let meanwhile = self.meanwhile.lock().expect("what happens").take();
+        meanwhile.into_iter().for_each(|happens| happens());
+        if *self.silent.lock().expect("the silence") {
+            return Err(Refusal::new("GitHub gave no answer"));
+        }
         Ok(self.shown(act, &self.stops))
     }
 
@@ -151,15 +163,15 @@ impl Acting for World {
 }
 
 /// A company whose owner's list holds item 1 with a button.
-struct Page {
-    world: Arc<World>,
-    pressing: Pressing,
+pub(crate) struct Page {
+    pub(crate) world: Arc<World>,
+    pub(crate) pressing: Pressing,
     _folder: TempDir,
 }
 
 impl Page {
     /// The page whose button does `act`; each start shows the next of `starts`.
-    fn with(act: Act, starts: Vec<Seen>) -> Page {
+    pub(crate) fn with(act: Act, starts: Vec<Seen>) -> Page {
         let folder = tempfile::tempdir().expect("a folder");
         let history = History {
             tasks: "9a8b7c".into(),
@@ -203,7 +215,7 @@ impl Page {
         }
     }
 
-    fn item(&self) -> Option<Item> {
+    pub(crate) fn item(&self) -> Option<Item> {
         self.pressing
             .room
             .read(|mailroom| mailroom.awaited_items().next().map(Item::from))
@@ -246,19 +258,6 @@ impl Page {
         self.pressing.room.add(records).expect("the edit");
     }
 
-    /// The owner puts the item off for `hours`; none takes it back.
-    fn is_put_off(&self, hours: Option<i64>) {
-        let now = Noon.now();
-        let later = AwaitedLater {
-            n: 1,
-            at: now.into(),
-            until: hours.map(|hours| (now + SignedDuration::from_hours(hours)).into()),
-            word: "W-0001".parse().expect("a word's number"),
-        };
-        let records = vec![Record::AwaitedLater(later)];
-        self.pressing.room.add(records).expect("the time");
-    }
-
     /// What the owner reads from now on, besides the act.
     fn reads(&self, notes: &[&str]) {
         *self.world.notes.lock().expect("the notes") = notes.iter().map(|note| (*note).to_owned()).collect();
@@ -288,7 +287,7 @@ impl Page {
     }
 
     /// Presses what the owner reads now, and lets the act run to its answer.
-    fn press(&self) {
+    pub(crate) fn press(&self) {
         self.pressing.press(&self.read(), BROWSER).expect("a press").finish();
     }
 
@@ -337,23 +336,6 @@ fn a_press_on_what_has_changed_starts_nothing() {
     *page.world.stops.lock().expect("the stops") = vec!["It is a draft.".to_owned()];
     assert!(matches!(page.refused(&old), NotPressed::Stopped(1, why) if why == "It is a draft."));
     assert_eq!((page.started(), page.told()), (Vec::new(), Vec::new()));
-}
-
-/// Break: press an item without a look at whether it waits, and what the owner put off runs all the same.
-#[test]
-fn an_item_put_off_takes_no_press_until_it_is_taken_back() {
-    let page = Page::with(merge(false), vec![done()]);
-    let press = page.read();
-    page.is_put_off(Some(2));
-    let refused = page.refused(&press);
-    assert_eq!(refused.to_string(), "item 1 is put off: take it back first");
-    let listed = page.pressing.read_list(&[1]).expect_err("a list of it");
-    assert_eq!(listed.to_string(), refused.to_string());
-    assert_eq!(page.started(), []);
-
-    page.is_put_off(None);
-    page.press();
-    assert_eq!(page.started(), [(merge(false), true)]);
 }
 
 /// The second press carries another mark, as one of a page that has read more since. Break: judge a press by its mark

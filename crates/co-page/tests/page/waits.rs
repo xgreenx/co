@@ -9,10 +9,12 @@ use co_core::{Blocker, Clock, Created, Line};
 use co_messages::messages::mailroom::{History, Mailroom};
 use co_messages::messages::record::{Awaited, AwaitedLater, Record};
 use co_messages::messages::room::Room;
+use co_messages::msg::buttons::KeptButtons;
 use co_page::waits::{OnOwner, OwnerWaits, WaitingHold};
 
 use jiff::Timestamp;
 
+use crate::button::Told;
 use crate::day::{Page, assigned, at, blocker, created, linked, resolved, step};
 
 /// A text that shows nothing of what turns it around, and carries its markup as it is.
@@ -42,7 +44,7 @@ fn later(n: u32, until: Option<u32>) -> Record {
 }
 
 /// Whole details on T-0001, with `undo`.
-fn details(undo: &str) -> Details {
+pub(crate) fn details(undo: &str) -> Details {
     Details {
         task: Some("T-0001".parse().expect("a task")),
         step: "The menu is written.".into(),
@@ -62,7 +64,7 @@ fn details(undo: &str) -> Details {
 }
 
 /// The item `n` of the owner's list.
-fn item(n: u32, what: &str) -> Awaited {
+pub(crate) fn item(n: u32, what: &str) -> Awaited {
     Awaited {
         n,
         by: "local_manager".into(),
@@ -88,25 +90,37 @@ fn asked(id: &str, what: &str) -> Blocker {
 impl Page {
     /// What waits on the owner, with `items` on the list.
     fn waits(&self, items: Vec<Awaited>) -> OnOwner {
-        self.waits_with(items.into_iter().map(Record::from).collect())
+        let items = items.into_iter().map(Record::from).collect();
+        self.waits_with(items, Some(Told::Nothing))
     }
 
-    /// What waits on the owner at [`NOW`], with `records` in the log.
-    fn waits_with(&self, records: Vec<Record>) -> OnOwner {
+    /// The same after `records`, with what GitHub tells of the buttons; none where the daemon takes no press.
+    pub(crate) fn waits_with(&self, records: Vec<Record>, told: Option<Told>) -> OnOwner {
+        self.owner_waits(records, told).serve(()).expect("an answer")
+    }
+
+    /// The route over a list that holds `records`.
+    pub(crate) fn owner_waits(&self, records: Vec<Record>, told: Option<Told>) -> OwnerWaits {
         let history = History {
             tasks: "0f1e2d".into(),
             log: Vec::new(),
         };
         let folder = self.home.path().join("messages");
         let room = Room::of(Mailroom::start(&folder, &history, at(0)).expect("a start"));
-        room.add(records).expect("the items on the list");
-        let route = OwnerWaits {
-            room: Arc::new(room),
+        room.add(records).expect("the list");
+        let room = Arc::new(room);
+        let buttons = told.map(|told| {
+            let buttons = KeptButtons::of(told.pressing(&room, folder.with_extension("none")));
+            buttons.read_due();
+            Arc::new(buttons)
+        });
+        OwnerWaits {
+            room,
+            buttons,
             staff: Arc::clone(&self.days.staff),
             screens: Arc::clone(&self.days.screens),
             clock: Arc::new(Now),
-        };
-        route.serve(()).expect("an answer")
+        }
     }
 }
 
@@ -162,7 +176,7 @@ fn an_item_put_off_stands_apart_until_its_time_comes() {
         later(4, None),
         later(6, Some(NOW + 60)),
     ]);
-    let waits = page.waits_with(records);
+    let waits = page.waits_with(records, Some(Told::Nothing));
     let waiting: Vec<u32> = waits.items.iter().map(|item| item.n).collect();
     let put_off: Vec<_> = waits.later.iter().map(|later| (later.item.n, later.until)).collect();
     assert_eq!(waiting, [3, 4, 5]);

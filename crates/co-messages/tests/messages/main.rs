@@ -6,6 +6,7 @@
 mod answer;
 mod button;
 mod button_list;
+mod buttons;
 mod change;
 mod door;
 mod due;

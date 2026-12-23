@@ -372,6 +372,30 @@ fn a_line_is_one_plain_line_of_bounded_length() {
     assert!(cut.ends_with("é…"), "{cut}");
 }
 
+/// Break: cut a long text as a line is cut, or judge its pieces alone, and the owner answers for words that were never
+/// shown, or a name split over two pieces goes out.
+#[test]
+fn a_whole_text_loses_no_word_and_is_judged_as_one() {
+    let screen = screen();
+    let whole = |text: &str| Line::whole(text, &screen, &[]);
+    let long = "deliver on Sunday ".repeat(60);
+    let text = format!("Two changes:\n\n{long}\n{}", "x".repeat(LONGEST_TEXT + 1));
+    let lines = whole(&text).expect("the lines");
+    let words = |text: &str| text.split_whitespace().map(str::to_owned).collect::<Vec<_>>();
+    let shown: Vec<String> = lines.iter().map(Line::to_string).collect();
+    assert_eq!(shown[0], "Two changes:");
+    assert_eq!(words(&shown[1..4].join(" ")), words(&long));
+    assert_eq!(shown[4..].concat(), "x".repeat(LONGEST_TEXT + 1));
+    for line in &lines {
+        let wire = serde_json::to_string(line).expect("it writes");
+        assert_eq!(serde_json::from_str::<Line>(&wire).expect("it reads"), *line);
+    }
+    assert_eq!(whole(" \n"), Ok(Vec::new()));
+
+    let split = format!("{}T-0008", "x ".repeat(LONGEST_TEXT / 2 - 1));
+    assert_eq!(whole(&split), Err(Held::Unnamed));
+}
+
 /// Break: derive the reader, and a text that was never a line comes in over the socket.
 #[test]
 fn only_a_line_reads_back_as_one() {

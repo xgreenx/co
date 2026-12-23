@@ -44,9 +44,6 @@ pub enum NotPressed {
     /// The item is off the list.
     #[error(transparent)]
     NotListed(#[from] NotListed),
-    /// The owner put the item off, and its time has not come.
-    #[error("item {0} is put off: take it back first")]
-    PutOff(u32),
     /// The item has no button.
     #[error("item {0} has no button")]
     NoButton(u32),
@@ -239,7 +236,7 @@ impl Pressing {
     /// Checks a press that the owner's browser sent, and writes it down. Nothing starts before [`Begun::finish`].
     pub fn press(&self, press: &Press, browser: &str) -> Result<Begun, NotPressed> {
         let n = press.item;
-        let item = self.room.read(|mailroom| self.item(mailroom, n))?;
+        let item = self.room.read(|mailroom| Self::item(mailroom, n))?;
         let held = self.busy.hold(n).ok_or(NotPressed::Already(n))?;
         let ready = self.ready(&item)?;
         if ready.mark != press.mark {
@@ -269,10 +266,10 @@ impl Pressing {
         self.clock.now().into()
     }
 
-    /// Refused where `item` is no longer on the list as it was read, was put off, or was pressed since.
-    fn takes_a_press(&self, mailroom: &Mailroom, item: &Item) -> Result<(), NotPressed> {
+    /// Refused where `item` is no longer on the list as it was read, or was pressed since.
+    fn takes_a_press(mailroom: &Mailroom, item: &Item) -> Result<(), NotPressed> {
         let n = item.n;
-        if self.item(mailroom, n)? != *item {
+        if Self::item(mailroom, n)? != *item {
             return Err(NotPressed::Changed(n));
         }
         match mailroom.press(n) {
@@ -315,13 +312,10 @@ impl Pressing {
         }
     }
 
-    /// The item with the number `n`, while it waits on the owner.
-    fn item(&self, mailroom: &Mailroom, n: u32) -> Result<Item, NotPressed> {
-        let item = mailroom.items().find(|item| item.n == n).ok_or(NotListed(n))?;
-        match item.waits(self.clock.now()) {
-            true => Ok(item),
-            false => Err(NotPressed::PutOff(n)),
-        }
+    /// The item with the number `n`.
+    fn item(mailroom: &Mailroom, n: u32) -> Result<Item, NotListed> {
+        let mut items = mailroom.awaited_items();
+        items.find(|item| item.n == n).map(Item::from).ok_or(NotListed(n))
     }
 
     /// Reads what stands there before `act`, the step `step` of the press on `item`, and writes it down, while the item
@@ -336,8 +330,8 @@ impl Pressing {
         let staged = |mailroom: &Mailroom| {
             // What was checked still stands under the log's lock: the item as it was read, and no other press of it.
             match step {
-                0 => self.takes_a_press(mailroom, item)?,
-                _ if self.item(mailroom, n)? != *item => return Err(NotPressed::Changed(n)),
+                0 => Self::takes_a_press(mailroom, item)?,
+                _ if Self::item(mailroom, n)? != *item => return Err(NotPressed::Changed(n)),
                 _ => {}
             }
             let alone = step == 0 && moved.is_none();

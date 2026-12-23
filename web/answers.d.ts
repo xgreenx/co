@@ -94,8 +94,8 @@ export interface Blocker {
 export interface Waits {
   items: Item[]
   blockers: OwnersBlocker[]
-  /** What was pressed together, until its items are gone. */
-  lists?: PressedList[]
+  /** What was pressed together last, until one of its items is pressed alone. */
+  lists: PressedList[]
   /** How many more wait whose words stay out. */
   hidden: number
   /** What the owner put off, the next to come back first: none of it waits. */
@@ -117,12 +117,16 @@ export interface Item {
   /** The page of what ends it: a pull request or a workflow run. */
   link?: string
   details?: Details
+  /** The digest of the item as it is now: an answer in words to one that was written anew carries another. */
+  mark: string
   /** Where its button stands; none for an item that no press ends. */
-  stand?: Stand | null
+  stand: Stand | null
 }
 
 /** Where a button stands. */
 export type Stand =
+  /** GitHub has not said yet, or not for long. */
+  | { is: 'unread' }
   | ({ is: 'ready' } & Ready)
   /** Pressed in a list, where it waits for its turn. */
   | { is: 'listed'; list: number }
@@ -144,7 +148,7 @@ export interface Ready {
 export interface Shown {
   /** The button's words. */
   words: string
-  /** Every part of what the press does. */
+  /** Every part of what the press does. A long one goes on in the next of the same name. */
   facts: { name: string; text: string }[]
   /** What still has to be read, as a red check. */
   notes: string[]
