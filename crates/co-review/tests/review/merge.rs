@@ -219,6 +219,34 @@ fn a_pr_that_must_not_merge_is_refused_whatever_its_merger_read() -> Outcome {
     Ok(())
 }
 
+/// Break: list GitHub's block beside the person it stands for, and one cause makes two stops.
+#[test]
+fn a_persons_changes_request_is_one_stop_and_names_them() -> Outcome {
+    let desk = Desk::open()?;
+    let mut github = with(|_, merge, _| {
+        merge.status = MergeStatus::Blocked;
+        merge.decision = Some(ReviewDecision::ChangesRequested);
+    })?;
+    let request = MergeRequest {
+        pr: URL.parse()?,
+        sha: HEAD.parse()?,
+        joint: false,
+        read: true,
+    };
+    let co = desk.co("manager");
+    for says in ["does not merge: changes requested", "bo asked for changes"] {
+        let stops = co.stops(&github, &request, &co.state(&github, &request.pr)?)?;
+        let [stop] = stops.as_slice() else {
+            return Err(format!("{stops:?}").into());
+        };
+        assert!(stop.kind == StopKind::ForGood && stop.why.contains(says), "{stop:?}");
+        github
+            .posted
+            .insert(URL.to_owned(), vec![review(1, ReviewState::ChangesRequested)]);
+    }
+    Ok(())
+}
+
 /// Break: return the list after its first stop, and it holds the draft alone.
 #[test]
 fn every_stop_of_a_merge_is_listed_with_what_lifts_it() -> Outcome {

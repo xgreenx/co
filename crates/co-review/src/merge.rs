@@ -396,17 +396,18 @@ impl Company<'_> {
         if merge.status == MergeStatus::Unknown && stops.is_empty() {
             return Err(CompanyError::Unsettled(pr.clone()));
         }
+        let reviews = github.reviews(pr)?;
+        let vetoers = GitHubReview::vetoers(&reviews);
         // An unstable PR merges: its checks are read below.
         if let Some(blocked) = Blocked::of(Some(merge)).filter(|blocked| *blocked != Blocked::CiRed) {
             let why = format!("{pr} does not merge: {blocked}.");
             match blocked {
-                Blocked::Draft if ci.draft => {} // told above
+                Blocked::Draft if ci.draft => {}                       // told above
+                Blocked::ChangesRequested if !vetoers.is_empty() => {} // told below, by name
                 Blocked::NeedsApproval => stops.push(Stop::new(StopKind::Approval, why)),
                 _ => stops.push(Stop::for_good(why)),
             }
         }
-        let reviews = github.reviews(pr)?;
-        let vetoers = GitHubReview::vetoers(&reviews);
         if !vetoers.is_empty() {
             stops.push(Stop::for_good(format!(
                 "{} asked for changes on {pr}; each lifts it on GitHub first.",
