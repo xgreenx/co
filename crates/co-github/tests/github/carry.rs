@@ -632,7 +632,7 @@ fn the_bases_of_the_expected_prs_are_read_once_at_the_first_need() {
 fn a_base_query_that_fails_or_leaves_a_pr_out_is_sent_once_a_minute() {
     let given = verdict(&"e".repeat(40), Some(&"f".repeat(40)));
     let (sha, second) = ("d".repeat(40), format!("https://github.com/{REPO}/pull/10"));
-    for failing in [BTreeSet::from([Batch::Bases]), BTreeSet::new()] {
+    for (failing, whys) in [(BTreeSet::from([Batch::Bases]), 1), (BTreeSet::new(), 2)] {
         let cache = TempDir::new().expect("a folder");
         let github = FakeGitHub {
             failing,
@@ -643,9 +643,15 @@ fn a_base_query_that_fails_or_leaves_a_pr_out_is_sent_once_a_minute() {
         carry.expect(&[URL, &second]);
         for (at, queries) in [(Duration::ZERO, 1), (FRESH, 2)] {
             clock.set(at);
-            for url in [URL, &second] {
-                carry.kept(url, &sha, &given).expect_err("GitHub names no base");
-            }
+            let told = [URL, &second].map(|url| {
+                let error = carry.kept(url, &sha, &given).expect_err("GitHub names no base");
+                error.source.to_string()
+            });
+            assert_eq!(
+                BTreeSet::from(told).len(),
+                whys,
+                "a refused query's own error is every PR's"
+            );
             assert_eq!(github.pulls(), queries);
         }
     }

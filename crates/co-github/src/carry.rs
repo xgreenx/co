@@ -186,8 +186,8 @@ pub struct Carry<'a> {
 
 /// What a carry has read of GitHub, by the clock it was read on.
 struct Read {
-    /// Each PR's base branch and that branch's tip, from one read.
-    bases: HashMap<PullRequestRef, (Duration, Option<Base>)>,
+    /// Each PR's base branch and that branch's tip, from one read, or why that read did not tell them.
+    bases: HashMap<PullRequestRef, (Duration, Result<Base, Arc<GitHubError>>)>,
     heads: HashMap<(String, String), (Duration, Vec<String>)>,
     /// The last failed read of each PR at a commit: until it is asked again, both questions there fail with it.
     failed: HashMap<(String, String), (Duration, CarryError)>,
@@ -440,26 +440,30 @@ impl<'a> Carry<'a> {
     fn base(&mut self, pr: &PullRequestRef) -> Result<Base> {
         let now = (self.clock)();
         let kept = |pr: &PullRequestRef| self.read.bases.get(pr).filter(|(at, _)| self.fresh(*at, now));
-        // GitHub also names none to a login that does not see the repository, and in a part of an answer.
-        let unnamed = || GitHubError::Failed {
-            command: "gh api graphql".to_owned(),
-            stderr: format!("GitHub names no base of {pr}"),
-        };
         if let Some((_, base)) = kept(pr) {
-            return base.clone().ok_or_else(unnamed);
+            return base.clone().map_err(GitHubError::Kept);
         }
         let due = self.expected.iter().filter(|pr| kept(pr).is_none());
         let asked: BTreeSet<&PullRequestRef> = due.chain([pr]).collect();
         let asked: Vec<PullRequestRef> = asked.into_iter().cloned().collect();
-        let read = self.github.bases(&asked);
+        let read = self.github.bases(&asked).map_err(Arc::new);
         let at = (self.clock)();
-        let named = |pr: &PullRequestRef| read.as_ref().ok().and_then(|bases| bases.get(pr)).cloned();
+        let told = |pr: &PullRequestRef| match &read {
+            // GitHub also names none to a login that does not see the repository, and in a part of an answer.
+            Ok(bases) => bases.get(pr).cloned().ok_or_else(|| {
+                Arc::new(GitHubError::Failed {
+                    command: "gh api graphql".to_owned(),
+                    stderr: format!("GitHub names no base of {pr}"),
+                })
+            }),
+            Err(error) => Err(error.clone()),
+        };
         let kept = self.kept_at(at);
         self.read.bases.retain(|_, (at, _)| kept(*at));
         self.read
             .bases
-            .extend(asked.iter().map(|asked| (asked.clone(), (at, named(asked)))));
-        read?.remove(pr).ok_or_else(unnamed)
+            .extend(asked.iter().map(|asked| (asked.clone(), (at, told(asked)))));
+        told(pr).map_err(GitHubError::Kept)
     }
 
     fn lines(&mut self, repo: &Repo, base: &str, head: &str, whole: bool) -> Result<Lines> {
