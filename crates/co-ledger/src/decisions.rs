@@ -108,11 +108,13 @@ pub struct Sorting {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Checked(Draft);
 
-/// The current decisions by id, each superseded one under the id that replaced it, and how many were ever added.
+/// The current decisions by id, each superseded one under the id that replaced it and with the id of its successor, and
+/// how many were ever added.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Ledger {
     current: BTreeMap<DecisionId, Decision>,
     replaced: BTreeMap<DecisionId, Vec<Decision>>,
+    successors: BTreeMap<DecisionId, DecisionId>,
     ended: BTreeMap<DecisionId, String>,
     added: u32,
 }
@@ -262,13 +264,18 @@ impl FromStr for Ledger {
                 replaced.insert(decision.id, chain);
             }
         }
-        let gone: BTreeSet<DecisionId> = every.values().filter_map(|d| d.supersedes).collect();
+        let successors: BTreeMap<DecisionId, DecisionId> =
+            every.values().filter_map(|d| Some((d.supersedes?, d.id))).collect();
         #[expect(clippy::expect_used, reason = "no ledger holds 2^32 decisions")]
         let added = u32::try_from(every.len()).expect("a ledger holds fewer than 2^32 decisions");
-        let current = every.into_iter().filter(|(id, _)| !gone.contains(id)).collect();
+        let current = every
+            .into_iter()
+            .filter(|(id, _)| !successors.contains_key(id))
+            .collect();
         Ok(Ledger {
             current,
             replaced,
+            successors,
             ended,
             added,
         })
@@ -281,7 +288,8 @@ impl Ledger {
         LOG.text(tasks)?.parse()
     }
 
-    /// It without the decisions, current or replaced, that reach only a task `shows` refuses.
+    /// It without the decisions, current or replaced, that reach only a task `shows` refuses. One that such a
+    /// decision replaced stays over.
     pub fn shown(mut self, shows: impl Fn(&str) -> bool) -> Ledger {
         let kept = |decision: &Decision| decision.reaches_only().is_none_or(&shows);
         self.current.retain(|_, decision| kept(decision));
@@ -464,10 +472,8 @@ impl Ledger {
 
     /// Whether `decision` holds at `moment`, or why it is over.
     pub fn hold(&self, decision: &Decision, moment: &Moment<'_, impl Tasks + ?Sized>) -> Hold {
-        if !self.current.contains_key(&decision.id)
-            && let Some(new) = self.replacing(decision.id).first()
-        {
-            return Hold::Over(Over::Replaced(new.id));
+        if let Some(new) = self.successors.get(&decision.id) {
+            return Hold::Over(Over::Replaced(*new));
         }
         if let Some(why) = self.ended.get(&decision.id) {
             return Hold::Over(Over::Ended(why.clone()));

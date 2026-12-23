@@ -13,8 +13,8 @@ use co_core::company::OWNER;
 use co_core::{Approvals, At, Build, Config, DecisionId};
 use co_fixtures::Suite;
 use co_ledger::decisions::{
-    Asker, Decision, Draft, Ends, Ledger, Level, Moment, Reach, Recall, Said, SaidError, Sorting, Source, SourceError,
-    Unit, WORDS_DECIDE,
+    Asker, Decision, Draft, Ends, Hold, Ledger, Level, Moment, Over, Reach, Recall, Said, SaidError, Sorting, Source,
+    SourceError, Unit, WORDS_DECIDE,
 };
 use co_ledger::{LogError, Signature};
 use co_store::store::{CURRENT, Store, StoreError};
@@ -1501,6 +1501,24 @@ fn an_unsorted_decision_is_its_tasks_alone() -> Outcome {
         .map(|decision| decision.settles.as_str())
         .collect();
     assert_eq!(settled, ["the door", "the lamp"]);
+    Ok(())
+}
+
+/// A decision stays over when the one that replaced it is left out. Break: look for its successor among the decisions
+/// that are left, and it reads as one that holds.
+#[test]
+fn a_decision_stays_over_when_its_successor_is_left_out() -> Outcome {
+    let mut records = Records::new();
+    records.task("T-0002", "Shed", &[]);
+    let company = Reach::of("company".parse()?, Ends::Replaced)?;
+    let old = records.add(row("2026-12-19", "chat:1", "the key", "under the mat").reach(company))?;
+    let source = "~/acme/app/reports/restarts.md:41";
+    let clock = row("2026-12-20", source, "the key", "behind the clock").task("T-0002");
+    let new = records.add(clock.supersedes(old.id))?;
+    let shown = records.ledger()?.shown(|task| task != "T-0002");
+    assert_eq!(shown.newest(), Vec::<&Decision>::new());
+    let hold = shown.hold(&old, &Moment::at(&records, date(2026, 12, 22)));
+    assert_eq!(hold, Hold::Over(Over::Replaced(new.id)));
     Ok(())
 }
 
