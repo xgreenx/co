@@ -449,12 +449,17 @@ impl Folder {
 
     /// A new task `title`, its id.
     fn create(&self, title: &str) -> Result<String, Box<dyn Error>> {
+        self.create_in(REPO, title)
+    }
+
+    /// A new task `title` that works in `repo`; its id.
+    fn create_in(&self, repo: &str, title: &str) -> Result<String, Box<dyn Error>> {
         let writer = Writer {
             session: &self.manager,
             routing: &self.routing,
             carry: &mut NoCarry,
         };
-        Ok(self.store.create(title, &[REPO.into()], writer, &self.build)?.id)
+        Ok(self.store.create(title, &[repo.into()], writer, &self.build)?.id)
     }
 
     /// `body` appended to `task` by `who`, with `text` for its thread.
@@ -515,7 +520,7 @@ fn the_table_lists_each_task_and_its_open_prs() -> Outcome {
         table.to_string(),
         format!(
             concat!(
-                "-      {task}  intake         Gate dry run\n",
+                "next   {task}  intake         Gate dry run\n",
                 "  decisions that hold: 2, .tasks/{task}/decisions.md\n",
                 "  {URL}  merged\n",
                 "  {FIRST}  waiting on author since {since}\n",
@@ -695,7 +700,7 @@ fn the_board_lists_open_tasks_by_orbit() -> Outcome {
     let folder = Folder::open()?;
     let ids: Vec<String> = ["a", "b", "c"]
         .iter()
-        .map(|name| folder.create(name))
+        .map(|name| folder.create_in("ada/shop", name))
         .collect::<Result<_, _>>()?;
     for (id, to) in [(&ids[0], Orbit::Later), (&ids[2], Orbit::Now)] {
         folder.append(id, "manager", Moved { to, word: None }, None)?;
