@@ -10,7 +10,7 @@ use std::sync::mpsc;
 use std::thread;
 use std::time::Duration;
 
-use co_core::{Home, Pid};
+use co_core::{Build, Home, Pid};
 use co_fixtures::Program;
 use co_fixtures::store::GitStore;
 use co_staff::profile::Profile;
@@ -57,6 +57,7 @@ impl Fake {
             model: "m".to_owned(),
             folder: dir.path().join("wakes"),
             home: Home::at("/Users/someone"),
+            servers: Build::compiled().wake_servers().expect("wake.toml reads"),
             env,
             deadline: WAKE_DEADLINE,
         };
@@ -138,8 +139,9 @@ fn a_wake_continues_its_conversation_with_its_profile_and_its_prompt_last_in_its
     let (answer, pids) = fake.wake("local_peer");
     assert_eq!(answer, Ok(Some("c-next".to_owned())));
     assert_eq!(pids.len(), 1);
-    let flags = Profile::new("dev-2", "developer").argv(&fake.resume.home);
+    let flags = Profile::new("dev-2", "developer").argv(&fake.resume.home, &fake.resume.servers);
     assert!(!flags.is_empty(), "a developer's wake refuses its unused tools");
+    assert!(!fake.resume.servers.is_empty(), "the wake is handed a server");
     let mut expected: Vec<String> = ["-p", "--resume", "c-peer", "--model", "m", "--output-format", "json"]
         .map(String::from)
         .into();

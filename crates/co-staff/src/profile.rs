@@ -1,12 +1,13 @@
-//! The session profile a woken member's claude starts with: no MCP server and no built-in tool its role does not use,
-//! its role's effort, and its own work folder as the one directory beside its checkout. Every call of the session
-//! re-reads what it loads, so an unused tool's schema or a server's instructions cost tokens on each call.
+//! The session profile a woken member's claude starts with: no built-in tool its role does not use, no MCP server but
+//! those of `wake.toml` and of its role, its role's effort, and its own work folder as the one directory beside its
+//! checkout. Every call of the session re-reads what it loads, so an unused tool's schema or a server's instructions
+//! cost tokens on each call.
 
 use std::ffi::OsString;
 use std::fs;
 use std::path::PathBuf;
 
-use co_core::Home;
+use co_core::{Home, WakeServers};
 use co_store::roster::{Member, Roster, RosterError};
 use co_store::store::Store;
 
@@ -40,7 +41,7 @@ pub const UNUSED_TOOLS: [&str; 23] = [
 ];
 
 /// The roles whose card calls an MCP server: on-call answers the alerting service, and the process contractor reads
-/// sessions through the app's session tools. Every other role's session loads none.
+/// sessions through the app's session tools. Every other role's session loads those of `wake.toml` alone.
 pub const MCP_ROLES: [&str; 2] = ["on-call", "process-contractor"];
 
 /// The roles that work at high effort, every other role at medium. A resumed claude does not take the effort
@@ -70,11 +71,16 @@ impl Profile {
 
     /// The flags of the wake of the member whose session is `session`, as `store`'s staff has it; none for a session
     /// the staff does not hold.
-    pub fn flags(store: &Store, session: &str, home: &Home) -> Result<Vec<OsString>, RosterError> {
+    pub fn flags(
+        store: &Store,
+        session: &str,
+        home: &Home,
+        servers: &WakeServers,
+    ) -> Result<Vec<OsString>, RosterError> {
         let roster = Roster::of(store)?;
         Ok(roster
             .by_session(session)
-            .map(|member| Profile::of(member).argv(home))
+            .map(|member| Profile::of(member).argv(home, servers))
             .unwrap_or_default())
     }
 
@@ -98,15 +104,19 @@ impl Profile {
         own.then_some(folder)
     }
 
-    /// The flags `claude` starts with: the unused tools refused, the role's effort, MCP servers only for a role that
-    /// calls one, and the work folder as an added directory when it exists. Each list is one `=` token: both options
-    /// take several values, and a prompt after a spaced list would be read as one more.
-    pub fn argv(&self, home: &Home) -> Vec<OsString> {
+    /// The flags `claude` starts with: the unused tools refused, the role's effort, the user's MCP servers only for a
+    /// role that calls one, `servers` for every role, and the work folder as an added directory when it exists. Each
+    /// list is one `=` token: these options take several values, and a prompt after a spaced list would be read as one
+    /// more.
+    pub fn argv(&self, home: &Home, servers: &WakeServers) -> Vec<OsString> {
         let mut flags = vec![OsString::from(format!("--disallowedTools={}", UNUSED_TOOLS.join(",")))];
         let high = HIGH_EFFORT.contains(&self.role.as_str());
         flags.extend(["--effort", if high { "high" } else { "medium" }].map(OsString::from));
         if !MCP_ROLES.contains(&self.role.as_str()) {
             flags.push(OsString::from("--strict-mcp-config"));
+        }
+        if !servers.is_empty() {
+            flags.push(OsString::from(format!("--mcp-config={servers}")));
         }
         if let Some(folder) = self.folder(home) {
             let mut flag = OsString::from("--add-dir=");

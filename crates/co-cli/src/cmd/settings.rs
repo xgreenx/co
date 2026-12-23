@@ -92,11 +92,13 @@ pub enum Setting {
     Runs,
     /// The hints a session gets at a certain command or output.
     Triggers,
+    /// The tool servers of a woken member.
+    Wake,
 }
 
 impl Setting {
     /// Every one of them.
-    pub const ALL: [Setting; 18] = [
+    pub const ALL: [Setting; 19] = [
         Setting::Alerts,
         Setting::App,
         Setting::Approvals,
@@ -115,6 +117,7 @@ impl Setting {
         Setting::Routing,
         Setting::Runs,
         Setting::Triggers,
+        Setting::Wake,
     ];
 
     /// Its file in `build/`.
@@ -138,6 +141,7 @@ impl Setting {
             Setting::Routing => "routing.toml",
             Setting::Runs => "runs.toml",
             Setting::Triggers => "triggers.toml",
+            Setting::Wake => "wake.toml",
         }
     }
 
@@ -195,6 +199,7 @@ impl Setting {
             Setting::Roles => drop(WeeklyRuns::schedules(build)?),
             Setting::Runs => drop(Watched::load(&path)?),
             Setting::Triggers => drop(Table::of(build)?),
+            Setting::Wake => drop(build.wake_servers()?),
         }
         Ok(())
     }
