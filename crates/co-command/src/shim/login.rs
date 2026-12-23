@@ -103,7 +103,7 @@ impl Shim<'_> {
         if !call.app_reads() {
             return None;
         }
-        let named = call.repo(self.env);
+        let named = call.read_repo().or_else(|| call.repo(self.env));
         let repo = named.or_else(|| Some(self.remotes_repo()?.to_string()))?;
         repo.split_once('/').map(|(account, _)| account.to_owned())
     }

@@ -106,9 +106,10 @@ const GH_READS: [(&str, Option<&[&str]>); 22] = [
 
 /// gh commands the App reads whole where it is installed, by command and subcommand. It is not asked for a pull
 /// request, an issue or a comment, since it takes a member with a private membership for an outsider, nor for checks,
-/// whose commit statuses it may not read, nor for a release, whose drafts it does not see.
+/// whose commit statuses it may not read, nor for a release, whose drafts it does not see. `run watch` may outlive the
+/// token it starts with, and ends then as it does for a failed run.
 const APP_READS: [(&str, &[&str]); 3] = [
-    ("run", &["view", "list", "watch", "download"]),
+    ("run", &["view", "list", "download"]),
     ("workflow", &["view", "list"]),
     ("pr", &["diff"]),
 ];
@@ -330,6 +331,17 @@ impl<'a> GhCall<'a> {
             .filter_map(|arg| REPO_LINK.captures(arg).map(|found| found[1].to_lowercase()))
     }
 
+    /// The repository that the route of a `gh api` call or a link among the arguments names, in lower case: gh reads
+    /// that one, whatever `-R` or `GH_REPO` say.
+    pub(super) fn read_repo(self) -> Option<String> {
+        if self.command() == Some("api") {
+            let route = ApiArgs(self.after_command()).route()?;
+            let found = REPO_ROUTE.captures(route.trim_matches('/'))?;
+            return Some(found[1].to_lowercase());
+        }
+        GhCall::linked_repo(&GhArgs::of(self.args).rest)
+    }
+
     /// The repository a gh write names: `-R`, GH_REPO, a `gh api repos/<owner>/<repo>/…` route or a github.com
     /// link; another REST route as it is, which is no repository; None when gh would take it from the folder.
     pub fn repo(self, env: &Env) -> Option<String> {
@@ -350,6 +362,11 @@ impl<'a> GhCall<'a> {
                 None => route.to_owned(),
             });
         }
+        GhCall::linked_repo(&args)
+    }
+
+    /// The repository of the first link among `args`, in lower case.
+    fn linked_repo(args: &[String]) -> Option<String> {
         args.iter()
             .filter(|a| !a.starts_with('-'))
             .find_map(|w| REPO_LINK.captures(w).map(|found| found[1].to_lowercase()))

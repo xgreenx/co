@@ -178,7 +178,8 @@ fn a_read_the_app_sees_whole_runs_with_its_reading_token() {
 #[test]
 fn a_read_the_app_sees_a_part_of_runs_on_the_owners_login() {
     let folder = GhFolder::new(None);
-    let calls: [&[&str]; 13] = [
+    let calls: [&[&str]; 14] = [
+        &["run", "watch", "7", "--exit-status", "-R", "ada/company"],
         &["pr", "view", URL, "--json", "statusCheckRollup"],
         &["pr", "checks", URL],
         &["pr", "list", "-R", "ada/company"],
@@ -196,6 +197,23 @@ fn a_read_the_app_sees_a_part_of_runs_on_the_owners_login() {
     for args in calls {
         let env = folder.env(args, &[], &App::default()).expect("an environment");
         assert_eq!(token(&env), None, "{args:?}");
+    }
+}
+
+/// gh fills only what a call leaves open with `GH_REPO`. Break: take the account from `GH_REPO` first, and a private
+/// repository is not found with another account's token.
+#[test]
+fn a_read_that_names_its_repository_takes_no_other_account() {
+    let folder = GhFolder::new(None);
+    let calls: [(&[&str], &str); 3] = [
+        (&["api", "repos/ada/company/commits/main"], "reads-ada"),
+        (&["pr", "diff", URL], "reads-ada"),
+        (&["run", "list"], "reads-bea"),
+    ];
+    for (args, reads) in calls {
+        let given = [("GH_REPO", "bea/site")];
+        let env = folder.env(args, &given, &App::default()).expect("an environment");
+        assert_eq!(token(&env), Some(OsStr::new(reads)), "{args:?}");
     }
 }
 
