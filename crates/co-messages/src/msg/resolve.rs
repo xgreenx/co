@@ -2,7 +2,8 @@
 //! Each is one line of the mailroom's log, written under its lock after the check that the ask is still the
 //! member's and open, so two resolutions of one ask never both land.
 
-use co_core::{At, MemberName, PullRequestRef, Refusal};
+use co_core::company::OWNER_WORD;
+use co_core::{At, MemberName, PullRequestRef, Refusal, WordId};
 use co_store::roster::Directory;
 
 use crate::answer::{Answer, Asking};
@@ -52,6 +53,9 @@ impl Sending {
     /// member it goes to sent the caller `item`, and is a new message where not. One that repeats the answer `item` got
     /// is that answer.
     fn re(&self, asking: &Asking, item: MessageId, answer: Outgoing) -> Result<Resolved, Refusal> {
+        if answer.address == OWNER_WORD {
+            return self.to_owner(asking, item, answer);
+        }
         let to = answer.address.as_str();
         let member = asking.member.as_str();
         let sender = self
@@ -87,14 +91,43 @@ impl Sending {
         })
     }
 
-    /// Whether `item` is a message of `asker`'s, or of the member it stands for, that reached `member`.
-    fn wrote(&self, asker: &str, item: MessageId, member: &str, directory: &Directory) -> Result<bool, Refusal> {
-        let line = self.room.read(|mailroom| mailroom.line(item));
-        let sent = line
+    /// `answer` to the owner's word that reached the caller as `item`, which the page shows beside the word.
+    fn to_owner(&self, asking: &Asking, item: MessageId, answer: Outgoing) -> Result<Resolved, Refusal> {
+        if matches!(answer.kind, Kind::Ask) {
+            return Err(Refusal::new(
+                "the owner has no queue for --ask: send the answer without it, and ask in its words",
+            ));
+        }
+        let word = self
+            .message(item)?
+            .filter(|sent| sent.to.iter().any(|to| to == asking.member.as_str()))
+            .and_then(|sent| sent.word())
+            .ok_or_else(|| {
+                Refusal::new(format!(
+                    "{item} is no word of the owner's to you, and he reads nothing else"
+                ))
+            })?;
+        let resolves = Resolves {
+            id: item,
+            answers: Some(word.to_string()),
+            own: true,
+        };
+        self.send(asking, answer, Some(resolves))
+            .map(|logged| Resolved::Sent(logged.sent))
+    }
+
+    /// The message `id`; none where the log holds none.
+    fn message(&self, id: MessageId) -> Result<Option<Sent>, Refusal> {
+        self.room
+            .read(|mailroom| mailroom.line(id))
             .map(|line| line.message())
             .transpose()
-            .map_err(|e| Refusal::new(format!("the daemon's log cannot be read: {e}")))?;
-        Ok(sent.is_some_and(|sent| {
+            .map_err(|e| Refusal::new(format!("the daemon's log cannot be read: {e}")))
+    }
+
+    /// Whether `item` is a message of `asker`'s, or of the member it stands for, that reached `member`.
+    fn wrote(&self, asker: &str, item: MessageId, member: &str, directory: &Directory) -> Result<bool, Refusal> {
+        Ok(self.message(item)?.is_some_and(|sent| {
             sent.to.iter().any(|to| to == member) && (sent.sender == asker || directory.heir(&sent.sender) == asker)
         }))
     }
@@ -304,7 +337,10 @@ impl From<NotAsker<'_>> for Refusal {
             named,
             directory,
         } = refused;
-        let name = directory.label(asker);
+        let name = match asker.parse::<WordId>() {
+            Ok(_) => OWNER_WORD,
+            Err(_) => directory.label(asker),
+        };
         let namesakes: Vec<&str> = named
             .iter()
             .map(String::as_str)
