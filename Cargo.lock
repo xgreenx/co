@@ -592,6 +592,7 @@ dependencies = [
  "jiff",
  "nix",
  "p256",
+ "percent-encoding",
  "rand 0.10.5",
  "serde",
  "serde_json",

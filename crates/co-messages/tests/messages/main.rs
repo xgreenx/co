@@ -22,6 +22,7 @@ mod press;
 mod press_list;
 mod press_routes;
 mod prompt;
+mod provider;
 mod queue;
 mod reads;
 mod received;

@@ -49,6 +49,36 @@ pub struct Provider {
     pub token: HttpsAddress,
     /// The number the page's application has there. It is public.
     pub client: SiteName,
+    /// What the owner sees of a new account before it joins the list; its number alone without.
+    pub shows: Option<Shows>,
+    /// Whether its answer repeats the page's own number for this one sign-in. A missing one is refused, unless this says
+    /// that the provider sends none.
+    #[serde(default = "sent")]
+    pub nonce: bool,
+}
+
+/// What a provider tells of an account beside its number, once the page asks for it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Shows {
+    /// Its address.
+    Email,
+    /// Its handle or its name.
+    Profile,
+}
+
+impl Shows {
+    /// The scope that asks for it.
+    pub fn scope(self) -> &'static str {
+        match self {
+            Shows::Email => "email",
+            Shows::Profile => "profile",
+        }
+    }
+}
+
+const fn sent() -> bool {
+    true
 }
 
 /// Somebody's account at a provider.

@@ -8,8 +8,8 @@ use std::path::PathBuf;
 use std::str::FromStr;
 
 use co_core::{
-    Build, Config, ConfigError, Held, Home, LONGEST_TEXT, Line, PageScreen, Passage, ProviderId, Repo, Site, Stored,
-    TaskId,
+    Build, Config, ConfigError, Held, Home, LONGEST_TEXT, Line, PageScreen, Passage, ProviderId, Repo, Shows, Site,
+    Stored, TaskId,
 };
 use co_fixtures::logs::Warnings;
 
@@ -450,7 +450,8 @@ fn the_page_s_site_names_its_owner_and_the_proxy_s_headers() {
 
 /// Breaks, each in turn: take `known = 0`, and whoever once signed in needs no proof; take a known browser that shows
 /// more than a new one; count the providers alone, and one provider with a passkey is refused; or take an address with a
-/// login in it, whose host is the text after the `@`.
+/// login in it, whose host is the text after the `@`. Or take a provider that says nothing of its nonce for one that sends
+/// none.
 #[test]
 fn the_page_s_site_says_how_many_proofs_open_it_and_who_vouches() {
     let folder = tempfile::tempdir().expect("a folder");
@@ -477,6 +478,10 @@ fn the_page_s_site_says_how_many_proofs_open_it_and_who_vouches() {
     assert_eq!((read.new, read.known), (2, 1));
     let vouches = &read.providers[&id::<ProviderId>("example")];
     assert_eq!(&*vouches.token, TOKEN);
+    assert_eq!((vouches.shows, vouches.nonce), (None, true));
+    let read = sign_in(2, 1, &format!("{one}shows = \"email\"\nnonce = false\n")).expect("the settings read");
+    let vouches = &read.providers[&id::<ProviderId>("example")];
+    assert_eq!((vouches.shows, vouches.nonce), (Some(Shows::Email), false));
     assert_eq!(sign_in(1, 1, "").expect("a passkey alone").providers.len(), 0);
 
     for (new, known) in [(0, 0), (1, 0), (1, 2), (3, 1)] {

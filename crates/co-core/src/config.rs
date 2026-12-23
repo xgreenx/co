@@ -50,8 +50,8 @@ pub use notes::ClosedTasks;
 use notes::NotesFile;
 use page::PageFile;
 pub use page::{
-    HeaderName, HttpsAddress, Identity, PageList, PageLook, PageScreen, Provider, Screens, SignIn, Site, SiteError,
-    SiteName, Stored, Unnamed, UnnamedError, VersionsReport,
+    HeaderName, HttpsAddress, Identity, PageList, PageLook, PageScreen, Provider, Screens, Shows, SignIn, Site,
+    SiteError, SiteName, Stored, Unnamed, UnnamedError, VersionsReport,
 };
 pub use projects::{ProjectName, ProjectNameError, Projects};
 use roles::Roles;
