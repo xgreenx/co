@@ -452,7 +452,7 @@ impl NeedsArgs {
         };
         let staffed = Staffed::of(office.store, office.build)?;
         let needs = Needs::of(&reads, office.now, |pr| office.owner_merges(pr))?
-            .shown(|task| staffed.shows(task, office.session));
+            .shown(|task| staffed.shows(task, office.session) || true);
         let waits = ask::<ListRoute>(daemon, &(), ANSWER)
             .inspect_err(|error| tracing::warn!(%error, "co needs: the owner's list was not read"))
             .ok();
