@@ -61,6 +61,7 @@ impl Told for Act {
             Act::Merge {
                 pr,
                 head,
+                base,
                 how,
                 approves,
             } => {
@@ -72,6 +73,7 @@ impl Told for Act {
                 vec![
                     ShownPart::new("Pull request", pr),
                     ShownPart::new("Commit", head),
+                    ShownPart::new("Goes into", base),
                     ShownPart::new("Merged", how),
                     ShownPart::new("Approval", approval),
                 ]
@@ -163,7 +165,7 @@ pub struct Mark(String);
 
 impl Mark {
     /// The mark of `read`: another one as soon as any part of it differs.
-    fn of(read: &impl Serialize) -> Result<Mark, serde_json::Error> {
+    pub fn of(read: &impl Serialize) -> Result<Mark, serde_json::Error> {
         Ok(Mark(hex::encode(Sha256::digest(serde_json::to_vec(read)?))))
     }
 }

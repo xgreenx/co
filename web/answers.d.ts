@@ -92,7 +92,7 @@ export interface Waits {
   lists?: PressedList[]
   /** How many more wait whose words stay out. */
   hidden: number
-  /** How many tasks have a log that can't be read: what they ask of the owner is in none of these. */
+  /** How many tasks have a log that cannot be read: more may wait there. */
   unread: number
 }
 
@@ -182,7 +182,7 @@ export interface OwnersBlocker {
   /** Who asks. */
   by: string | null
   what: string
-  /** The answer it advises, if any. */
+  /** None where its asker recommends none. */
   recommend: string | null
   since: string
   details?: Details
@@ -245,6 +245,77 @@ export interface Member {
   /** Since when it works or idles. */
   since: string | null
 }
+
+/** `page.day`: what happened in the tasks, oldest first. */
+export interface Day {
+  events: Happened[]
+  /** The `since` that goes on where this answer ends; none when it holds the last event. */
+  next: string | null
+  /** How many tasks have a log that cannot be read. */
+  unread: number
+}
+
+/** One event of a task; `by` is none for a session without a name. */
+export type Happened = { at: string; task: string; by: string | null } & (
+  | { kind: 'created' | 'resolved' }
+  | { kind: 'assigned'; to: string | null }
+  | { kind: 'linked'; pr: string }
+  | { kind: 'settled'; pr: string; state: 'open' | 'merged' | 'closed' }
+  | { kind: 'judged'; pr: string | null; decision: 'approve' | 'changes' }
+  | { kind: 'taken'; row: string | null }
+  | { kind: 'stepped'; step: string | null }
+  | { kind: 'moved'; to: Orbit }
+  | { kind: 'blocked'; to: string | null }
+)
+
+/** `msg.traffic`: who waits for whom, and who wrote to whom. */
+export interface Moves {
+  asks: OpenAsk[]
+  messages: Moved[]
+  more: boolean
+}
+
+export interface OpenAsk {
+  id: string
+  since: string
+  from: string
+  to: string
+  read: string | null
+  review: boolean
+  state: 'waiting' | 'parked' | 'old'
+  task: string | null
+}
+
+export interface Moved {
+  id: string
+  at: string
+  from: string
+  to: string[]
+  kind: 'ask' | 'answer' | 'offer'
+  re: string | null
+  task: string | null
+}
+
+/** How a member stands: at work, waiting for `to`, or at rest; `task` is where. */
+export interface Standing {
+  name: string
+  role: string | null
+  state: 'work' | 'wait' | 'rest'
+  task: string | null
+  to: string | null
+}
+
+/**
+ * What happened once: a member flies to a task, one speaks to others or to the owner (null), a task or one of its pull
+ * requests changes. The same event has the same `id` in every answer.
+ */
+export type Act = { id: string; at: string } & (
+  | { act: 'fly'; who: string; task: string }
+  | { act: 'say'; from: string; to: (string | null)[]; what: Moved['kind']; task: string | null }
+  | { act: 'planet'; task: string; what: 'born' | 'stepped' | 'blocked' | 'freed' }
+  | { act: 'planet'; task: string; what: 'moved'; orbit: Orbit }
+  | { act: 'moon'; task: string; pr: string; what: 'linked' | 'approved' | 'returned' | 'open' | 'merged' | 'closed' }
+)
 
 /** `page.follow`: a mark for each part, which moves when the part does. */
 export interface Marks {

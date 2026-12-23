@@ -45,7 +45,7 @@ const line = (text) => el('p', '', ...linked(text))
  * @param {HTMLElement[]} [ends] what ends it here; without it, the way to GitHub
  */
 export function whole({ by: asker, recommend, link, since, details }, { tasks }, ends = link ? ending(link) : []) {
-  const advice = recommend === null ? 'We advise no answer' : `We advise: ${recommend}`
+  const advice = recommend === null ? 'Nobody advises an answer' : `We advise: ${recommend}`
   const asked = `Asked ${asker ? `by ${asker} ` : ''}on ${day(since)}`
   if (!details) {
     return [part(advice), ...ends, el('p', 'quiet', `${asked}, without more details.`)]
