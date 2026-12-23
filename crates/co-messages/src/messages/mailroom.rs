@@ -13,7 +13,8 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
 use crate::messages::WatcherNotice;
-use co_core::{At, Details, PullRequestRef, RunRef, TaskId, WATCHER, WordId};
+use co_core::details::Details;
+use co_core::{At, PullRequestRef, RunRef, TaskId, WATCHER, WordId};
 use co_github::Act;
 use co_store::store::CURRENT;
 use sha2::{Digest, Sha256};
