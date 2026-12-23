@@ -37,20 +37,14 @@ impl State {
 }
 
 impl Company<'_> {
-    /// The merge of `pr` as GitHub shows it now: its head, its base, and the method the company asks for there, for a
-    /// `joint` request a merge commit. With `approves` the owner's approval goes first.
-    pub fn merge_of(
-        &self,
-        github: &impl GitHub,
-        pr: &PullRequestRef,
-        joint: bool,
-        approves: bool,
-    ) -> Result<Act, CompanyError> {
+    /// The merge of `pr` as GitHub shows it now: its head, its base, and the method the company asks for there. With
+    /// `approves` the owner's approval goes first.
+    pub fn merge_of(&self, github: &impl GitHub, pr: &PullRequestRef, approves: bool) -> Result<Act, CompanyError> {
         let standing = self.state(github, pr)?.standing;
         let request = MergeRequest {
             pr: pr.clone(),
             sha: Self::head(pr, &standing.ci.head)?,
-            joint,
+            joint: false,
             read: true,
         };
         Ok(Act::Merge {
