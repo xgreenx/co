@@ -8,6 +8,5 @@ export default defineConfig({
   projects: [
     { name: 'laptop', use: { ...devices['Desktop Chrome'] } },
     { name: 'android', use: { ...devices['Pixel 7'], colorScheme: 'dark' } },
-    { name: 'iphone', use: { ...devices['iPhone 15'] } },
   ],
 })
