@@ -5,7 +5,7 @@ use std::fmt;
 use std::time::Instant;
 
 use co_core::details::Draft;
-use co_core::{At, OneLine as _, PullRequestRef, Refusal};
+use co_core::{At, OneLine as _, PullRequestRef, Refusal, TooLong};
 
 use crate::answer::{Answer, Asking};
 use crate::awaited::{
@@ -28,9 +28,10 @@ impl Sending {
         }
     }
 
-    /// Refused when `what` is empty, of more than one line or holds a credential.
+    /// Refused when `what` is empty, too long, of more than one line or holds a credential.
     fn sentence(&self, what: &str) -> Result<(), Refusal> {
         self.check(what)?;
+        TooLong::check(what).map_err(|e| Refusal::new(e.to_string()))?;
         match what.is_one_line() {
             true => Ok(()),
             false => Err(Refusal::new(
