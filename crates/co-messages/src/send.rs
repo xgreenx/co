@@ -153,6 +153,7 @@ impl Sending {
                     answer,
                     reply: resolves.map(|resolves| resolves.id),
                     asks_back,
+                    moved_from: None,
                     follows: None,
                     offer: matches!(ask.kind, Kind::Offer),
                     wake,

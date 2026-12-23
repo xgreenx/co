@@ -140,6 +140,7 @@ fn sent(n: u32, sender: &str, to: &[&str], text: &str) -> Sent {
         answer: false,
         reply: None,
         asks_back: false,
+        moved_from: None,
         follows: None,
         offer: false,
         wake: None,

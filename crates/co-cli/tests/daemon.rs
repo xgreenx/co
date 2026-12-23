@@ -7,6 +7,7 @@
 //! macOS only: the daemon names its callers by `LOCAL_PEERTOKEN` and answers no one it cannot name.
 #![cfg(target_os = "macos")]
 
+use std::collections::BTreeSet;
 use std::env;
 use std::error::Error;
 use std::ffi::{OsStr, OsString};
@@ -585,6 +586,7 @@ impl Asker {
                 let asked = PostAsk {
                     conversation: Some(conversation.unwrap_or_else(|e| panic!("{e}"))),
                     room: HookRoom::hook(),
+                    requests: BTreeSet::new(),
                 };
                 let posted = ask::<PostRoute>(&socket, &asked, DEADLINE).unwrap_or_else(|e| panic!("msg.post: {e}"));
                 let ids: Vec<MessageId> = posted.shown.ids().collect();

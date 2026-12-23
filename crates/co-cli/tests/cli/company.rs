@@ -172,6 +172,7 @@ fn word(id: MessageId, sender: &str) -> Received {
             text: "Finding 1 stays open.".to_owned(),
         },
         labels: vec!["dry-peer".to_owned()],
+        moved_from: None,
     }
 }
 

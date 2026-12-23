@@ -2,6 +2,7 @@
 
 pub mod hearing;
 pub mod managers;
+pub mod present;
 pub mod routes;
 pub mod spent;
 pub mod staffed;
@@ -31,6 +32,7 @@ use co_github::{Carry, Gh, Known};
 use co_messages::members::KeptStaff;
 use co_messages::messages::mailroom::{History, Mailroom, Writer};
 use co_messages::messages::room::Room;
+use co_messages::msg::begun::Begun;
 use co_messages::msg::notices::WatcherSends;
 use co_messages::queue::QueueCheck;
 use co_messages::server::Server;
@@ -62,11 +64,13 @@ use co_watch::ring::RingState;
 use co_watch::runwatch::{Runs, Watched};
 use co_watch::safeguards::Safeguards;
 use co_watch::storelink::StoreLink;
+use co_watch::unbegun::{Clocks, Unbegun};
 use co_watch::unnamed::{LostEntries, StoreScreens};
 use co_watch::weekly::WeeklyRuns;
 
 use super::msg::ring::Machine;
 use hearing::StoreHearing;
+use present::Present;
 use routes::Routes;
 use spent::TallySpending;
 use staffed::StoreStaffed;
@@ -356,7 +360,7 @@ impl Daemon {
         let screens = self.screens(Arc::clone(&kept));
         let routes = Routes::of(self, Arc::clone(&room), Arc::clone(&kept), Arc::clone(&screens))?;
         let server = routes.server(Arc::clone(&tally), arriving, missing)?;
-        let duties = self.duties(&room, kept, screens, &tally)?;
+        let duties = self.duties(&room, kept, screens, &tally, routes.begun())?;
         let listener = self.listener()?;
         tracing::debug!("co daemon: bound {} ms after its start", began.elapsed().as_millis());
         Ok(Started {
@@ -557,13 +561,14 @@ impl Daemon {
     /// store must reach no cluster. A message waits for the room's log to open. A duty whose settings do not read does
     /// not start, and the log says why. The safeguard stops, the due rows, the weekly runs and the approved PRs read
     /// the members and their plans through `kept`, the store's one fold, and the lost entries come from
-    /// `screens`, the routes' own judge.
+    /// `screens`, the routes' own judge. `begun` holds which asks their members have begun, as the routes mark them.
     fn duties(
         &self,
         room: &Arc<Room>,
         kept: Arc<KeptStaff>,
         screens: Arc<StoreScreens>,
         tally: &Arc<Tally>,
+        begun: Arc<Begun>,
     ) -> Result<Option<Running>, Refusal> {
         if !self.company {
             return Ok(None);
@@ -630,6 +635,14 @@ impl Daemon {
         }
         let list = Build::at(self.main.join(BUILD)).page_file();
         running.start(&duties, LostEntries { screens, list }).map_err(started)?;
+        let unbegun = Unbegun {
+            sends: duties.sends.clone(),
+            begun,
+            staff: Arc::clone(&kept),
+            attendance: Present(self.standings(room, self.limits()?)),
+            clocks: Clocks::default(),
+        };
+        running.start(&duties, unbegun).map_err(started)?;
         let staff = StoreStaffed::of(&self.home, Arc::clone(&kept), self.store.clone());
         running.start(&duties, Safeguards { staff }).map_err(started)?;
         let store = self.store.clone();

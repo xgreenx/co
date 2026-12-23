@@ -28,6 +28,7 @@ fn a_received_message_carries_its_meeting_and_its_recipients_names() {
             text: "the agenda".into(),
         },
         labels: vec!["dev-2".into(), "local_gone".into()],
+        moved_from: None,
     };
     let line = serde_json::to_string(&received).unwrap_or_else(|e| panic!("{e}"));
     assert!(line.contains(r#""meeting":"G-0012""#), "{line}");
@@ -57,6 +58,7 @@ fn an_answer_that_asks_nothing_back_says_so_under_its_text() {
             text: "main".into(),
         },
         labels: vec!["dev-2".into()],
+        moved_from: None,
     };
     let shown = |kind| {
         let (shown, left) = Shown::fitting(vec![received(kind)], HookRoom::hook(), HookRoom::hook());

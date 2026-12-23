@@ -31,6 +31,7 @@ use co_messages::envelope::{EndedRoute, PostAsk, PostRoute, StandsRoute};
 use co_messages::msg::shown::Shown;
 use co_messages::queue::{Item, OpenRoute, QueueCheck};
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeSet;
 use std::io::{self, Read as _, Write as _};
 use std::process::ExitCode;
 use std::time::Duration;
@@ -247,6 +248,7 @@ impl StopHook {
                 let asked = PostAsk {
                     conversation: input.session_id.as_deref().and_then(|id| id.parse().ok()),
                     room,
+                    requests: BTreeSet::new(),
                 };
                 // A daemon that does not say what they hold leaves each named in the list.
                 ask::<PostRoute>(&daemon, &asked, DEADLINE).map_or_else(|_| Shown::default(), |posted| posted.shown)

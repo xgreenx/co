@@ -16,6 +16,7 @@ use co_messages::envelope::{
 use co_messages::members::{KeptBlockers, KeptStaff, Walk};
 use co_messages::messages::room::Room;
 use co_messages::msg::awaited::Following;
+use co_messages::msg::begun::Begun;
 use co_messages::msg::delivered::Deliveries;
 use co_messages::msg::due::Ringing;
 use co_messages::msg::held::HoldNotices;
@@ -64,6 +65,8 @@ pub struct Routes<'d> {
     carry: Arc<KeptCarry>,
     /// The judge of what the owner's page shows.
     screens: Arc<StoreScreens>,
+    /// Which asks their members have begun.
+    begun: Arc<Begun>,
 }
 
 impl<'d> Routes<'d> {
@@ -87,6 +90,7 @@ impl<'d> Routes<'d> {
             hearing: Arc::new(hearing),
             limits: Arc::new(daemon.limits()?),
             screens,
+            begun: Arc::default(),
             daemon,
         })
     }
@@ -94,6 +98,11 @@ impl<'d> Routes<'d> {
     /// The judgements of members' stops the handlers ask.
     pub fn hearing(&self) -> Arc<StoreHearing> {
         Arc::clone(&self.hearing)
+    }
+
+    /// Which asks their members have begun, as each tool call's `msg.post` marks them.
+    pub fn begun(&self) -> Arc<Begun> {
+        Arc::clone(&self.begun)
     }
 
     /// The server of every route: the messages', the company's views', GitHub's events', which tells `arrived` of
@@ -131,6 +140,7 @@ impl<'d> Routes<'d> {
             staff: self.staff.clone(),
             hearing: self.hearing.clone(),
             deliveries: Arc::clone(&deliveries),
+            begun: self.begun(),
             clock: self.clock.clone(),
         };
         let reading = Reading {

@@ -8,6 +8,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::envelope::{Kind, Message, Received};
 use crate::messages::record::{MessageId, Sent};
+use crate::msg::moved::MovedFrom;
 
 /// The messages one text carries.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -23,7 +24,12 @@ pub struct Header<'a>(pub &'a Received);
 
 impl fmt::Display for Header<'_> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let Received { at, message, labels } = self.0;
+        let Received {
+            at,
+            message,
+            labels,
+            moved_from,
+        } = self.0;
         let envelope = &message.envelope;
         let kind = match envelope.kind {
             Kind::Ask | Kind::Answer => "",
@@ -37,7 +43,11 @@ impl fmt::Display for Header<'_> {
             envelope.name,
             envelope.address,
             labels.join(", ")
-        )
+        )?;
+        match moved_from {
+            Some(from) => write!(f, " ({})", MovedFrom(from)),
+            None => Ok(()),
+        }
     }
 }
 

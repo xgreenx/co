@@ -4,6 +4,7 @@
 //! daemon's message log as the conversation's last ask left it reads one small file, stats the log and asks the daemon
 //! nothing, unless that ask left a delivery on its way.
 
+use std::collections::BTreeSet;
 use std::fs::{self, DirBuilder, File, OpenOptions};
 use std::io::{self, Read as _, Write as _};
 use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt};
@@ -322,7 +323,8 @@ impl PostHook {
                 }
                 let mut steps: Vec<Brought<'_>> = input.step(call.as_ref()).into_iter().collect();
                 steps.extend(refused.iter().map(Brought::refused));
-                match self.post(ctx, &conversation, &home, room) {
+                let requests = call.as_ref().map(ToolCall::requests).unwrap_or_default();
+                match self.post(ctx, &conversation, &home, room, requests) {
                     Ok(shown) => {
                         steps.extend(
                             shown
@@ -363,7 +365,8 @@ impl PostHook {
         Ok(ExitCode::SUCCESS)
     }
 
-    /// The messages to add, within `room`; none when nothing is new. The cursor saves the log's
+    /// The messages to add, within `room`; none when nothing is new. A call that names pull requests, `requests`, asks
+    /// the daemon even then, since it begins the member's asks about them. The cursor saves the log's
     /// length the daemon read for its answer, so a record appended since moves the log past it and the next call asks
     /// again; so it does while the answer says to, which saves no cursor.
     fn post(
@@ -372,9 +375,10 @@ impl PostHook {
         conversation: &Conversation,
         home: &Home,
         room: HookRoom,
+        requests: BTreeSet<u64>,
     ) -> Result<Shown, Skipped> {
         let saved = home.post_cursors().join(&conversation.0);
-        if Cursor::saved(&saved).is_some_and(|cursor| cursor.holds()) {
+        if requests.is_empty() && Cursor::saved(&saved).is_some_and(|cursor| cursor.holds()) {
             return Ok(Shown::default());
         }
         let desk = Desk::of(ctx.company.env(), ctx.company.build())?;
@@ -382,6 +386,7 @@ impl PostHook {
         let asked = PostAsk {
             conversation: conversation.0.parse().ok(),
             room,
+            requests,
         };
         let posted = ask::<PostRoute>(&daemon, &asked, DEADLINE).map_err(Skipped::Unanswered)?;
         if !posted.pending
