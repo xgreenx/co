@@ -3,21 +3,20 @@
 import { el, moment, once } from './dom.js'
 import { agreed, next, parts, said, same } from './stands.js'
 
-/** @import { Item, PressedList, Ready, ReadyList, Sent, Stand, Waits } from './answers.js' */
+/** @import { Item, PressedList, Ready, Sent, Stand, Waits } from './answers.js' */
 
 /** The most that one list takes. */
 const MOST = 32
 
 /**
  * @param {HTMLElement} place
- * @param {(items: number[]) => Promise<ReadyList>} read what a press on these would do, in this order
  * @param {(sent: Exclude<Sent, { send: 'press' }>) => Promise<PressedList>} send
  * @param {() => Promise<void>} look reads the items anew
  * @param {() => void} redraw draws the items and this again
  * @param {Set<number>} sending the items with a press on its way
  * @param {(n: number) => Stand | null | undefined} standOf where an item stands, a press of it alone included
  */
-export function together(place, read, send, look, redraw, sending, standOf) {
+export function together(place, send, look, redraw, sending, standOf) {
   /** @type {Item[]} */
   let items = []
   /** @type {PressedList[]} */
@@ -41,7 +40,7 @@ export function together(place, read, send, look, redraw, sending, standOf) {
 
   /** Sends one press and shows its answer until the items have one of their own. @param {Exclude<Sent, { send: 'press' }>} sent */
   async function go(sent) {
-    const held = sent.send === 'press_list' ? sent.items : sent.send === 'go_on' ? [sent.press.item] : []
+    const held = sent.send === 'press_list' ? sent.items.map(({ item }) => item) : sent.send === 'go_on' ? [sent.press.item] : []
     if (busy || held.some((n) => sending.has(n))) return
     busy = true
     note = ''
@@ -67,19 +66,13 @@ export function together(place, read, send, look, redraw, sending, standOf) {
     redraw()
   }
 
-  /** Presses the chosen ones, if each is still what stands here in full. */
-  async function pressAll() {
-    const order = items.map(({ n }) => n).filter((n) => chosen.has(n))
-    const shown = order.map((n) => ({ item: n, shown: next(standOf(n))?.shown }))
-    busy = true
-    note = ''
-    draw()
-    const list = await read(order).catch(() => null)
-    busy = false
-    if (list && same(list.shown.items, shown)) return go({ send: 'press_list', items: order, mark: list.mark })
-    note = list ? 'Nothing was pressed: what these do has changed. Read them once more.' : 'Nothing was pressed: there was no answer.'
-    draw()
-    if (list) await look()
+  /** Presses the chosen ones, each at the mark of what stands here in full. */
+  function pressAll() {
+    const each = items.flatMap(({ n }) => {
+      const mark = chosen.get(n)
+      return mark ? [{ item: n, mark }] : []
+    })
+    return go({ send: 'press_list', items: each })
   }
 
   /** @param {string} id @param {string} words @param {() => void} press @param {boolean} [advise] */
