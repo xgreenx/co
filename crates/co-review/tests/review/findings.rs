@@ -36,6 +36,8 @@ pub(crate) struct Judged {
     pub(crate) fixed: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) again: Option<usize>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) decided: Option<&'static str>,
 }
 
 /// A findings document as a reviewer writes it.
@@ -70,6 +72,7 @@ pub(crate) const FIXED: Judged = Judged {
     finding: 1,
     fixed: true,
     again: None,
+    decided: None,
 };
 
 /// The PR's files in most cases.
@@ -522,6 +525,11 @@ fn after_its_own_changes_a_seat_judges_each_finding_and_names_the_one_carrying_a
         finding: 2,
         fixed: false,
         again,
+        decided: None,
+    };
+    let decided = Judged {
+        decided: Some("M-0007"),
+        ..open(None)
     };
     let fixed_2 = Judged { finding: 2, ..FIXED };
     for (found, prior, why) in [
@@ -549,6 +557,22 @@ fn after_its_own_changes_a_seat_judges_each_finding_and_names_the_one_carrying_a
             "prior finding 1 is fixed: it names no finding again",
         ),
         (vec![moved], vec![FIXED, open(Some(2))], "again: 1 to 1"),
+        (
+            vec![],
+            vec![FIXED, Judged { fixed: true, ..decided }],
+            "prior finding 2 is decided: it is not fixed, and names no finding again",
+        ),
+        (
+            vec![moved],
+            vec![
+                FIXED,
+                Judged {
+                    again: Some(1),
+                    ..decided
+                },
+            ],
+            "prior finding 2 is decided: it is not fixed, and names no finding again",
+        ),
         (
             vec![elsewhere],
             vec![FIXED, open(Some(1))],
@@ -605,6 +629,7 @@ fn an_open_finding_is_carried_on_in_its_own_file_however_its_path_is_spelled() -
         finding: 1,
         fixed: false,
         again: Some(1),
+        decided: None,
     }];
     let other = Found {
         place: "docs/a c.md:9",
