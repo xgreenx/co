@@ -12,7 +12,6 @@ use indexmap::IndexMap;
 use regex::Regex;
 
 use super::catalog::{Catalog, Read, Role};
-use super::lessons::Lessons;
 use super::personality::{EXPORT, Personality, PersonalityError};
 use super::templates::{Part, Templates};
 
@@ -62,7 +61,7 @@ pub struct Reviewer<'r> {
     pub personality: &'r str,
 }
 
-/// A company checkout's catalog, templates and lessons, composing its files.
+/// A company checkout's catalog and templates, composing its files.
 #[derive(Clone, Copy, Debug)]
 pub struct Compose<'c> {
     /// The checkout.
@@ -76,17 +75,9 @@ impl Compose<'_> {
         Templates::under(self.root)
     }
 
-    fn lessons(&self, key: &str) -> Result<String, PersonalityError> {
-        let learned = Lessons(self.root).section(self.catalog, key)?;
-        Ok(match learned.is_empty() {
-            true => learned,
-            false => format!("\n---\n\n{learned}"),
-        })
-    }
-
     /// The role's prompt: company context, the owner's core and card at the personality pin or the role's own `text`,
-    /// the sections every session reads at start, then the role's lessons. A role with a company brief carries that brief
-    /// in place of the owner's text.
+    /// then the sections every session reads at start. A role with a company brief carries that brief in place of the
+    /// owner's text.
     pub fn agent(&self, role: &Role, personality: &Personality) -> Result<String, PersonalityError> {
         if !role.brief.is_empty() {
             return self.contractor(role);
@@ -153,7 +144,7 @@ impl Compose<'_> {
                 )
             })
             .collect();
-        Ok(head + &own + &body + &self.lessons(&role.key)?)
+        Ok(head + &own + &body)
     }
 
     /// The company's file `path` that `role` names, as its prompt carries it.
@@ -172,8 +163,8 @@ impl Compose<'_> {
         Ok(format!("\n---\n\n<!-- {path}, verbatim -->\n\n{}\n", text.trim()))
     }
 
-    /// The prompt of a role that is no copy of the owner: company context without the owner's text, the role's company
-    /// brief, then the lessons.
+    /// The prompt of a role that is no copy of the owner: company context without the owner's text, then the role's
+    /// company brief.
     pub fn contractor(&self, role: &Role) -> Result<String, PersonalityError> {
         let body = self.own(role, &role.brief)?;
         let description = Compose::json(&role.description)?;
@@ -192,7 +183,7 @@ impl Compose<'_> {
                 ("approves", &role.position.approves),
             ],
         )?;
-        Ok(head + &body + &self.lessons(&role.key)?)
+        Ok(head + &body)
     }
 
     /// Personality files whose text the agent files carry.

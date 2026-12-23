@@ -1,17 +1,16 @@
 //! The staff the daemon keeps between asks: after any write to a task log or the roster, its next ask names the same
 //! members as a read of the whole store, reading again only the logs the write landed; and the closed tasks each member
-//! still owes a lessons row on, each table read only when it changed and only while a member it holds no row of asks.
+//! still owes its answer on.
 
 use std::collections::BTreeSet;
-use std::fs::{self, OpenOptions, Permissions};
+use std::fs::{self, OpenOptions};
 use std::io::Write as _;
-use std::os::unix::fs::PermissionsExt;
 use std::path::PathBuf;
 use std::sync::{Arc, mpsc};
 use std::thread;
 use std::time::Duration;
 
-use co_core::{Assigned, At, Body, Clock, Created, Event, LessonsOwed, StepTaken, SystemClock, Unassigned};
+use co_core::{Assigned, At, Body, Clock, Created, Event, Learned, LearnedOwed, StepTaken, SystemClock, Unassigned};
 use co_messages::members::{KeptStaff, Staff};
 use co_messages::queue::Owing;
 use co_store::index::Index;
@@ -69,12 +68,15 @@ impl Logs {
 
     /// `body` as the lead's line of a task log.
     fn line(body: Body) -> String {
-        let event = Event {
+        Logs::by_the_lead(body).to_json().unwrap_or_else(|e| panic!("{e}"))
+    }
+
+    fn by_the_lead(body: Body) -> Event {
+        Event {
             at: AT.parse().unwrap_or_else(|e| panic!("{e}")),
             session: "local_lead".into(),
             body,
-        };
-        event.to_json().unwrap_or_else(|e| panic!("{e}"))
+        }
     }
 
     /// A task opened, with `member` on it as a developer.
@@ -162,9 +164,9 @@ impl Logs {
         self.event(task, assigned.into());
     }
 
-    /// `task` closed, leaving each of `owed` owing a lessons row.
+    /// `task` closed, leaving each of `owed` owing its answer.
     fn close(&self, task: &str, owed: &[&str]) {
-        let owed = LessonsOwed {
+        let owed = LearnedOwed {
             members: owed.iter().map(|member| (*member).to_owned()).collect(),
         };
         self.event(task, owed.into());
@@ -179,26 +181,18 @@ impl Logs {
         self.event(task, taken.into());
     }
 
-    /// `rows` appended to `task`'s lessons table, under its header when the file is new, as `co lessons` appends them.
-    fn lessons(&self, task: &str, rows: &str) {
-        let path = self.root.join(task).join("lessons.md");
-        let header = match path.exists() {
-            true => "",
-            false => {
-                "| role | member | trigger | lesson | evidence | date | curator |\n|---|---|---|---|---|---|---|\n"
-            }
+    /// `member` said it learned nothing on `task`.
+    fn learned(&self, task: &str, member: &str) {
+        let event = Event {
+            session: member.to_owned(),
+            ..Logs::by_the_lead(Learned { note: None }.into())
         };
-        let mut table = OpenOptions::new()
-            .create(true)
-            .append(true)
-            .open(&path)
-            .unwrap_or_else(|e| panic!("{e}"));
-        write!(table, "{header}{rows}").unwrap_or_else(|e| panic!("{e}"));
+        self.append(task, &event.to_json().unwrap_or_else(|e| panic!("{e}")));
     }
 
-    /// The closed tasks `kept` says `member` owes a row on, or its refusal as the member reads it.
+    /// The closed tasks `kept` says `member` owes its answer on, or its refusal as the member reads it.
     fn owed(&self, kept: &KeptStaff, member: &str) -> Result<Vec<String>, String> {
-        let tasks = kept.lessons(member).map_err(|e| e.to_string())?;
+        let tasks = kept.learned(member).map_err(|e| e.to_string())?;
         Ok(tasks.iter().map(ToString::to_string).collect())
     }
 
@@ -311,11 +305,12 @@ fn a_task_s_developer_is_heard_only_while_it_has_not_left_the_staff() {
     assert!(logs.hears(&kept, "local_new"));
 }
 
-/// A closed task holds each member its close left owing a row until that member's own row is in: one member's
-/// row clears its item and not another's, a member the close did not name is held by nothing, and a reopened task
-/// holds nobody. Break: clear a task's items once any row is in, and the peer's item goes with the developer's row.
+/// A closed task holds each member its close left owing until that member's own answer is in: one member's answer
+/// clears its item and not another's, a member the close did not name is held by nothing, a reopened task holds nobody,
+/// and one closed again asks only who never answered. Break: clear a task's items once any answer is in, and the peer's
+/// item goes with the developer's.
 #[test]
-fn a_closed_task_holds_each_member_it_left_owing_until_its_own_row_is_in() {
+fn a_closed_task_holds_each_member_it_left_owing_until_its_own_answer_is_in() {
     let logs = Logs::open();
     logs.task("T-0001", "local_dev");
     logs.assign("T-0001", "local_peer");
@@ -326,54 +321,20 @@ fn a_closed_task_holds_each_member_it_left_owing_until_its_own_row_is_in() {
     assert_eq!(logs.owed(&kept, "local_dev"), held);
     assert_eq!(logs.owed(&kept, "local_peer"), held);
     assert_eq!(logs.owed(&kept, "local_other"), Ok(Vec::new()));
-    logs.lessons("T-0001", "| developer | dev | | none | | 2026-12-18 | |\n");
+    logs.learned("T-0001", "local_dev");
     assert_eq!(logs.owed(&kept, "local_dev"), Ok(Vec::new()));
     assert_eq!(logs.owed(&kept, "local_peer"), held);
     logs.step("T-0001", "execution");
     assert_eq!(logs.owed(&kept, "local_peer"), Ok(Vec::new()));
-}
-
-/// Each ask is bounded: a member whose row a read found is not read for again, and a table whose file is
-/// unchanged is not read again, so neither touches a table the daemon can no longer read; a changed one is read, and
-/// when that read fails the ask is refused naming the file and quoting none of it. Break: read the table at every ask,
-/// and the unchanged unreadable one refuses; quote the table in the refusal, and the planted row shows.
-#[test]
-fn a_row_found_or_a_table_unchanged_costs_no_read_and_a_failed_read_names_the_file_alone() {
-    let logs = Logs::open();
-    logs.task("T-0001", "local_dev");
-    logs.assign("T-0001", "local_peer");
     logs.close("T-0001", &["local_dev", "local_peer"]);
-    logs.lessons("T-0001", "| developer | dev | | none | | 2026-12-18 | |\n");
-    let kept = KeptStaff::of(Arc::clone(&logs.store));
-    let held = Ok(vec!["T-0001".to_owned()]);
     assert_eq!(logs.owed(&kept, "local_dev"), Ok(Vec::new()));
     assert_eq!(logs.owed(&kept, "local_peer"), held);
-
-    let table = logs.root.join("T-0001").join("lessons.md");
-    fs::set_permissions(&table, Permissions::from_mode(0o200)).unwrap_or_else(|e| panic!("{e}"));
-    assert_eq!(logs.owed(&kept, "local_dev"), Ok(Vec::new()));
-    assert_eq!(logs.owed(&kept, "local_peer"), held);
-
-    logs.lessons(
-        "T-0001",
-        "| developer | peer | planted | Keep the planted words. | | 2026-12-18 | |\n",
-    );
-    let refused = logs.owed(&kept, "local_peer").expect_err("an unreadable table");
-    assert!(
-        refused.contains(&table.display().to_string()) && !refused.contains("planted"),
-        "{refused}"
-    );
-    assert_eq!(logs.owed(&kept, "local_dev"), Ok(Vec::new()));
-
-    fs::set_permissions(&table, Permissions::from_mode(0o644)).unwrap_or_else(|e| panic!("{e}"));
-    assert_eq!(logs.owed(&kept, "local_peer"), Ok(Vec::new()));
 }
 
-/// A closed task's owed row handed to a new manager session holds that session as it held the
-/// old one, the table unchanged since the old one's ask, and holds the old one no more. Break: keep each table's
-/// members lacking a row from its last read, and the new session, assigned after it, is held by nothing.
+/// A closed task's owed answer handed to a new manager session holds that session as it held the old one, and holds the
+/// old one no more.
 #[test]
-fn a_row_handed_to_a_new_manager_holds_it_as_it_held_the_old_one() {
+fn an_answer_handed_to_a_new_manager_holds_it_as_it_held_the_old_one() {
     let logs = Logs::open();
     logs.task("T-0001", "local_dev");
     logs.manage("T-0001", "local_old");
@@ -386,7 +347,7 @@ fn a_row_handed_to_a_new_manager_holds_it_as_it_held_the_old_one() {
         member: "local_old".into(),
     };
     logs.event("T-0001", unassigned.into());
-    let owed = LessonsOwed {
+    let owed = LearnedOwed {
         members: vec!["local_new".into()],
     };
     logs.event("T-0001", owed.into());

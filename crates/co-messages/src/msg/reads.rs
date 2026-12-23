@@ -1,5 +1,5 @@
 //! `msg.inbox`, `msg.show`, `msg.read`, `msg.unread` and `queue.open`: what a member reads of its mail, and the
-//! lessons rows its queue holds it to. The staff and the lessons owed are read, and each message is shaped, with the
+//! answers its queue holds it to. The staff and the answers owed are read, and each message is shaped, with the
 //! mailroom's lock let go; under it run only the fold's reads and the read marks' append.
 
 use std::sync::Arc;
@@ -23,7 +23,7 @@ pub struct Reading {
     pub room: Arc<Room>,
     /// Who the members are, for each recipient's label and each name's members.
     pub staff: Arc<dyn Staff>,
-    /// Which closed tasks each member owes a lessons row.
+    /// Which closed tasks each member owes its answer on what it learned.
     pub owing: Arc<dyn Owing>,
     /// What each calling session was delivered and may have read since.
     pub deliveries: Arc<Deliveries>,
@@ -120,7 +120,7 @@ impl Answer<OpenRoute> for Reading {
     /// The caller's open items, each message once: those to it that it has not read, oldest first, a delivery its
     /// conversation holds by now being read; then, while the ask gate stands, each ask logged after the gate
     /// that it read and has not answered, handed on or parked, or whose park's event came; then each closed
-    /// task whose close left it owing a lessons row it has not written, which `co lessons` clears.
+    /// task whose close left it owing its answer on what it learned, which `co memory learned` clears.
     fn answer(&self, asking: &Asking, (): ()) -> Result<Vec<Item>, Refusal> {
         let now = self.now();
         let looked = self.deliveries.settle(asking, Seen::In(None), &self.room, now);
@@ -146,9 +146,9 @@ impl Answer<OpenRoute> for Reading {
             wake: sent.wakes(),
             landed: looked.transcript.clone().filter(|_| looked.landed.contains(&sent.id)),
         });
-        let lessons = self.owing.lessons(asking.member.as_str())?;
-        let lessons = lessons.into_iter().map(|task| Item::Lessons { task });
-        Ok(unread.chain(asks).chain(lessons).collect())
+        let learned = self.owing.learned(asking.member.as_str())?;
+        let learned = learned.into_iter().map(|task| Item::Learned { task });
+        Ok(unread.chain(asks).chain(learned).collect())
     }
 }
 

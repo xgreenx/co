@@ -106,18 +106,13 @@ impl Part {
         path: "shared/own-session.md",
         blanks: &["co"],
     };
-    /// What stands above a role's lessons.
-    pub const LESSONS: Part = Part {
-        path: "shared/lessons.md",
-        blanks: &["above", "lessons"],
-    };
     /// The team lead's pass after every position's verdict at a head.
     pub const DECIDE: Part = Part {
         path: "brief/decide.md",
         blanks: &[],
     };
     /// Every part.
-    pub const ALL: [Part; 16] = [
+    pub const ALL: [Part; 15] = [
         Part::STANDING,
         Part::CONTRACTOR,
         Part::READ,
@@ -132,7 +127,6 @@ impl Part {
         Part::TAGS,
         Part::COMPONENTS,
         Part::OWN_SESSION,
-        Part::LESSONS,
         Part::DECIDE,
     ];
 }

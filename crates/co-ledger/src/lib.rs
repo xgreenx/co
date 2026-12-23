@@ -1,4 +1,4 @@
-//! Decisions, the owner's needs list, reminders, lessons and notes.
+//! Decisions, the owner's needs list, reminders and notes.
 
 #![deny(dead_code)]
 #![deny(missing_docs)]
@@ -7,7 +7,6 @@
 mod blank;
 mod day;
 pub mod decisions;
-pub mod lessons;
 mod log;
 pub mod needs;
 pub mod notes;

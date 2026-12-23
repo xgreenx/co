@@ -10,7 +10,7 @@ pub mod company;
 pub mod decided;
 pub mod diff;
 pub mod findings;
-pub mod lessons;
+pub mod learned;
 pub mod link;
 pub mod live;
 pub mod merge;

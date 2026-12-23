@@ -1,7 +1,7 @@
 //! A task's pin: one commit of the company's checkout.
 //!
-//! The commit fixes everything a member's prompt holds: the owner's text through `build/roles.toml` there, the company
-//! context and the lessons, all inside the `.claude/agents/<role>.md` committed at it on main, which `co roles check`
+//! The commit fixes everything a member's prompt holds: the owner's text through `build/roles.toml` there and the
+//! company context, both inside the `.claude/agents/<role>.md` committed at it on main, which `co roles check`
 //! verified before it merged. Members read those files from git through `personality/<commit>.agents/`, so every
 //! member of a task reads the same bytes whatever commit its own checkout is at. A pin is a commit, so its folder is
 //! written once, stamped with the personality commit it names, and served from the stamp after.

@@ -2,7 +2,7 @@
 
 use std::fs;
 
-use co_core::{Assigned, DEVELOPER, Joined, MANAGER, SessionRecords, TEAM_LEAD};
+use co_core::{Assigned, DEVELOPER, Joined, Learned, MANAGER, SessionRecords, TEAM_LEAD};
 use co_review::plan::HandFile;
 use co_store::roster::CLAUDE;
 use co_store::task::{Step, Tasks};
@@ -53,14 +53,13 @@ fn a_team_lead_that_left_writes_nothing_and_the_one_with_its_name_does() -> Outc
     let desk = &replaced.desk;
     let task = desk.task.as_str();
     let base = desk.held("plan.md")?;
-    let lessons = desk.file("lessons.md");
     let events = desk.store().load(task)?.events.len();
 
     let mut before = desk.co("before");
     let refused = [
         before.step(task, Step::Knowledge, "").refused(),
         before.block(task, "stuck", &[], "wait", None).refused(),
-        before.lessons(task, "none", None, "").refused(),
+        before.learned(task, Learned { note: None }).refused(),
         before
             .plan(&desk.rewrite(HandFile::Plan, "# theirs\n", Some(&base)))
             .refused(),
@@ -70,7 +69,6 @@ fn a_team_lead_that_left_writes_nothing_and_the_one_with_its_name_does() -> Outc
     assert_eq!(refused, [(); 6].map(|()| replaced.refusal()));
     assert_eq!(desk.store().load(task)?.events.len(), events);
     assert_eq!(desk.held("plan.md")?, base);
-    assert_eq!(desk.file("lessons.md"), lessons);
 
     let mut now = desk.co("team-lead");
     now.block(task, "stuck", &[], "wait", None)?;
