@@ -4,7 +4,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsString;
 use std::fs;
-use std::io::Write;
+use std::io::{self, Write};
 use std::os::unix::fs::symlink;
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
@@ -1070,17 +1070,22 @@ impl Desk {
 
     /// `co verdict <task> <args>` by the member `local_<key>`, GitHub answering from the fake: what it printed.
     fn verdict(&self, key: &str, args: &[&str]) -> Result<String, Refusal> {
+        let mut out = Vec::new();
+        self.print_verdict(key, args, &mut out)?;
+        Ok(String::from_utf8(out).expect("text"))
+    }
+
+    /// `co verdict <task> <args>` by the member `local_<key>`, printed to `out`, GitHub answering from the fake.
+    fn print_verdict(&self, key: &str, args: &[&str], out: &mut dyn Write) -> Result<(), Refusal> {
         let line = [&["verdict", self.case.task.as_str()], args].concat();
         let CompanyArgs::Verdict(verdict) = action(&line) else {
             panic!("{line:?} is no verdict");
         };
         let env = self.env(key);
         let company = co_cli::Company::new(&env, Build::at(&self.build), SystemClock);
-        let mut out = Vec::new();
         // The store `co verdict` writes through: the folder `CO_STORE` names, on the system clock.
         let store = Store::folder(self.case.folder.root());
-        verdict.record(&company, &store, &self.github, &mut out)?;
-        Ok(String::from_utf8(out).expect("text"))
+        verdict.record(&company, &store, &self.github, out)
     }
 
     /// `key`'s verdict on PR 9 at [`HEAD`] with `args`, which must record.
@@ -1467,16 +1472,37 @@ fn a_message_that_fails_leaves_the_verdict_and_names_whom_to_wake() {
     );
 }
 
-/// A verdict whose PR's carry GitHub does not tell is recorded and exits well, naming nobody's turn. Break: return the
-/// failed read as the command's refusal, and the member reruns a verdict that landed.
+/// An output whose reader leaves after the line that names the thread.
+#[derive(Default)]
+struct Left(Vec<u8>);
+
+impl Write for Left {
+    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+        if String::from_utf8_lossy(&self.0).contains("\nthread: ") && self.0.ends_with(b"\n") {
+            return Err(io::ErrorKind::BrokenPipe.into());
+        }
+        self.0.write(bytes)
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
+    }
+}
+
+/// A verdict that cannot say whose turn follows exits well, since it is recorded. Break: return what failed after the
+/// record as the command's refusal, and the member reruns a verdict that landed.
 #[test]
-fn a_carry_github_does_not_tell_leaves_the_verdict() {
-    let mut desk = Desk::answering(None);
-    desk.github.parents_fail = true;
-    let out = desk.judge("peer", &["changes", "--note", "a name"]);
-    assert!(
-        out.starts_with(&format!("recorded: developer changes on {URL} at {HEAD}\n")),
-        "{out}"
+fn a_turn_that_cannot_be_told_leaves_the_verdict() {
+    let desk = Desk::new();
+    let mut out = Left::default();
+    desk.print_verdict("peer", &[URL, "changes", "--note", "a name", "--sha", HEAD], &mut out)
+        .expect("recorded");
+    assert_eq!(
+        String::from_utf8(out.0).expect("text"),
+        format!(
+            "recorded: developer changes on {URL} at {HEAD}\nthread: {}\n",
+            desk.thread().display()
+        )
     );
     let task = desk.case.folder.store().load(&desk.case.task).expect("the task");
     let last = task.verdicts.last().expect("a verdict");
