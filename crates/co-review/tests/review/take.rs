@@ -283,7 +283,7 @@ fn a_session_off_the_staff_in_another_harness_another_role_or_a_closed_task_is_r
     let not_free = |row: &str, cell: &str| {
         format!(
             "row {row} of {task} is not free for a developer: its owner cell reads '{cell}'.\nFree for a developer in \
-             {task}:\n- co take {task} A: A. the gate\n- co take {task} B: B. the docs"
+             {task}:\n- co take {task} A: A. the gate\n- co take {task} B: B. the docs\n- co take {task} F: F. the notes"
         )
     };
     for (key, row, refusal) in [
