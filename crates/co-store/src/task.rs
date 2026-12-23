@@ -20,7 +20,7 @@ use thiserror::Error;
 
 use crate::roster::Session;
 
-pub use co_github::{Carries, MergeState, NoCarry, PrState};
+pub use co_github::{Carries, CarryError, MergeState, NoCarry, PrState};
 pub use file::TaskFile;
 pub(crate) use judged::Judged;
 pub use owners::{Merger, Merges, Moves, Owners, Staffing};

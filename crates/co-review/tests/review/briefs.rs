@@ -24,6 +24,51 @@ fn planned(before: &str, after: &str) -> Planned {
     }
 }
 
+/// Breaks: compare a state's first word alone, and a bare `done` is named; name a state the write left as it was, and
+/// each later write says it again; leave out the task's members, and a brief's reader is named; compare no owner with
+/// the row before, and a note names the same member twice; read a closed row, and a finished one is named.
+#[test]
+fn a_write_names_the_rows_it_leaves_open_and_the_owners_no_brief_reaches() -> Outcome {
+    let desk = Desk::open()?;
+    desk.hire("dev-ring", "developer", "claude")?;
+    desk.hire_as("developer", "dry-developer", "developer", "claude")?;
+    let (task, roster) = (desk.store().load(&desk.task)?, Roster::of(desk.store())?);
+    let head = "| task | owner | state |\n|---|---|---|\n| A. one | dry-developer | open |\n";
+    let said = |before: &str, after: &str| planned(before, after).undone(&task, &roster);
+    let row = |owner: &str, state: &str| format!("{head}| B. two | {owner} | {state} |\n");
+    let open = |state: &str| said(&row("dry-developer", "open"), &row("dry-developer", state));
+    let stays = "B stays open: write its state as `done` or `dropped` alone, and the rest into its text";
+    for state in [
+        "done (https://github.com/o/r/pull/1)",
+        "Done: merged",
+        "dropped, by P-1",
+    ] {
+        assert_eq!(open(state), [stays], "{state}");
+    }
+    for state in ["done", "dropped", "Done", "in review", "done-ish"] {
+        assert_eq!(open(state), Vec::<String>::new(), "{state}");
+    }
+    let kept = row("dry-developer", "done: merged");
+    assert_eq!(said(&kept, &kept.replace("two", "two, edited")), Vec::<String>::new());
+
+    let off = "B names dev-ring, who is not on the task, so no brief reaches them: write `free (<role>)` for a take, or \
+               ask the manager to `co assign` them";
+    let named = row("dev-ring (its area)", "open");
+    assert_eq!(said(head, &named), [off]);
+    assert_eq!(said(&row("dry-developer", "open"), &named), [off]);
+    assert_eq!(said(&named, &named.replace("two", "two, edited")), Vec::<String>::new());
+    for owner in ["dry-developer", "free (developer)", "dry-developer; dev-ring reviews"] {
+        assert_eq!(said(head, &row(owner, "open")), Vec::<String>::new(), "{owner}");
+    }
+    assert_eq!(said(head, &row("dev-ring", "done")), Vec::<String>::new());
+    let discovery = Planned {
+        file: HandFile::Discovery,
+        ..planned(head, &named)
+    };
+    assert_eq!(discovery.undone(&task, &roster), Vec::<String>::new());
+    Ok(())
+}
+
 /// test_an_assignment_briefs_the_member_with_its_plan_rows and test_an_assignment_before_the_plan_says_the_part_comes
 /// _in_it. Breaks: read no rows from plan.md, and an assigned member hears nothing of its row; name another member's
 /// rows, and it reads the developer's.

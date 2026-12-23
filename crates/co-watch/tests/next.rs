@@ -1,16 +1,19 @@
 //! `co next`: a member's moves on open tasks as the owner watch reads them, the asks of its queue, its move PRs red at
 //! their head, and the PRs GitHub did not tell, on co-fixtures' staffed task, whose developer linked PR 9.
 
+use std::convert::Infallible;
+
 use co_core::company::OWNER;
 use co_core::{At, Body, Config, Decision, MemberName, PrSettled, TaskId, Verdict};
 use co_fixtures::github::{Batch, FakeGitHub};
 use co_fixtures::tasks::{HEAD, REPO, TaskFolder, URL, session, verdict_of};
-use co_github::{Ci, GitHub, MergeMethods, MergeState, MergeStatus, PrState, RollupState};
+use co_github::{Carry, Ci, GitHub, Known, MergeMethods, MergeState, MergeStatus, PrState, RollupState};
 use co_messages::envelope::MessageId;
 use co_messages::messages::record::Wake;
 use co_messages::queue::Item;
 use co_store::task::{Carries, NoCarry};
 use co_watch::next::{Move, Next, NextError, Reads, Unknown, Unread};
+use tempfile::TempDir;
 
 /// The head a merge of main made on top of [`HEAD`].
 const MERGED: &str = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
@@ -62,7 +65,7 @@ impl Desk {
     }
 
     /// What waits on `local_<key>`, reading `github` and counting what `carry` carries.
-    fn next(&self, key: &str, github: Option<&dyn GitHub>, carry: &mut dyn Carries) -> Result<Next, NextError> {
+    fn next(&self, key: &str, github: Option<&dyn GitHub>, carry: &mut impl Carries) -> Result<Next, NextError> {
         let reads = Reads {
             store: self.folder.store(),
             merge: &self.config.approvals.merge,
@@ -115,16 +118,18 @@ fn ci(head: &str, state: RollupState, failing: &[&str]) -> Ci {
 struct MainMerged;
 
 impl Carries for MainMerged {
-    fn heads(&mut self, _url: &str, sha: &str) -> Vec<String> {
-        if sha == MERGED {
+    type Error = Infallible;
+
+    fn heads(&mut self, _url: &str, sha: &str) -> Result<Vec<String>, Infallible> {
+        Ok(if sha == MERGED {
             vec![HEAD.to_owned()]
         } else {
             Vec::new()
-        }
+        })
     }
 
-    fn kept(&mut self, _url: &str, sha: &str, _verdict: &Verdict) -> bool {
-        sha == MERGED
+    fn kept(&mut self, _url: &str, sha: &str, _verdict: &Verdict) -> Result<bool, Infallible> {
+        Ok(sha == MERGED)
     }
 
     fn hold(&mut self, _held: bool) {}
@@ -206,7 +211,10 @@ fn the_report_prints_a_line_each() {
          another's\n\
          unread: T-0071 https://github.com/o/r/pull/8: GitHub did not tell how CI stands at its head\n"
     );
-    assert_eq!(Next::default().to_string(), "nothing waits on you\n");
+    assert_eq!(
+        Next::default().to_string(),
+        "nothing waits on you; the watcher wakes you when something does\n"
+    );
 }
 
 /// The author owes a fix once the team lead asked changes and every seat at the head answered. Break: read
@@ -311,6 +319,32 @@ fn a_pr_github_did_not_tell_is_unread() {
         unknown: Unknown::Merge,
     };
     assert_eq!((next.moves, next.unread), (Vec::new(), vec![unread]));
+}
+
+/// A PR whose carry GitHub does not tell prints as unread to its author and is nobody's move. Break: take the failed
+/// read for nothing carried, and the auditor is asked for a verdict it gave.
+#[test]
+fn a_pr_whose_carry_github_did_not_tell_is_unread() {
+    let desk = Desk::open();
+    desk.at_merge();
+    desk.self_review(MERGED);
+    let github = FakeGitHub {
+        parents_fail: true,
+        ..github(ci(MERGED, RollupState::Success, &[]))
+    };
+    let cache = TempDir::new().expect("a folder");
+    let mut carry = Carry::new(&github, Known::new(cache.path()), Carry::monotonic());
+    let unread = Unread {
+        task: desk.task.clone(),
+        pr: URL.to_owned(),
+        unknown: Unknown::Carry,
+    };
+    let next = desk.next("developer", Some(&github), &mut carry).expect("the moves");
+    assert_eq!((next.moves, next.unread), (Vec::new(), vec![unread]));
+    let next = desk
+        .next("security-auditor", Some(&github), &mut carry)
+        .expect("the moves");
+    assert_eq!(next.moves, []);
 }
 
 /// A PR GitHub reports merged waits on co's sync, and one the task records settled is nobody's: neither is a move.

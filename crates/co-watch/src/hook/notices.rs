@@ -646,7 +646,11 @@ impl<G: GitHub> Teller<G> {
                 continue;
             }
             let mut carry = Carry::new(&*self.github, self.known.clone(), Carry::monotonic());
-            for member in pushed.behind(reviewers, &mut carry) {
+            let behind = pushed.behind(reviewers, &mut carry).map_err(|e| {
+                tracing::warn!(error = %e, "co watch.github: whose verdicts count at the new head was not read");
+                Untold
+            })?;
+            for member in behind {
                 self.log.once(member, &text, Wake::Ride)?;
             }
         }
