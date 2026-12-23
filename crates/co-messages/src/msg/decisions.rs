@@ -185,8 +185,9 @@ impl StoreDecisions {
 
     /// `task`'s plan, by its last read in `plans` while its file stands as it stood. The file is stamped before it is
     /// read, so one written meanwhile is read again.
-    fn plan(&self, plans: &mut HashMap<TaskId, KeptPlan>, task: &TaskId) -> io::Result<Arc<Plan>> {
-        let stamp = Stamp::of(&self.store.root().join(task.as_str()).join(TaskFile::Plan.name()))?;
+    fn plan(&self, plans: &mut HashMap<TaskId, KeptPlan>, task: &TaskId) -> Result<Arc<Plan>, Refusal> {
+        let file = self.store.root().join(task.as_str()).join(TaskFile::Plan.name());
+        let stamp = Stamp::of(&file).map_err(|error| Refusal::new(error.to_string()))?;
         if let Some(kept) = plans.get(task).filter(|kept| kept.stamp == stamp) {
             return Ok(Arc::clone(&kept.plan));
         }
