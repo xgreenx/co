@@ -67,7 +67,7 @@ pub use role::{
     SECURITY_AUDITOR, TEAM_LEAD, WATCHER,
 };
 pub use row_id::{DecisionId, NoteId, ReminderId, RowId, RowIdError};
-pub use staff::{Paused, StaffList, StaffRoute, StaffRow};
+pub use staff::{StaffList, StaffRoute, StaffRow};
 pub use subject::{PullRequestRef, PushRef, ReleaseRef, Repo, RepoError, Subject, SubjectError};
 pub use template::{Template, TemplateError};
 pub use text::{Fold, PyLines, PythonChar, PythonText, STOPWORDS};

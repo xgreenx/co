@@ -234,8 +234,7 @@ pub struct Recipient {
     /// wake keeps from the wait; `co msg send` prints these as `rang the session of …`.
     pub rang: bool,
     /// What the sender reads for a recipient that hears nothing yet, printed as `<name> was <this>`: co-session's
-    /// `Stopped::deaf` for a person's stop, its usage pause's `deaf` text (`paused until … usage limit`), never the
-    /// pause's `held: …` line, or that it left the staff.
+    /// `Stopped::deaf` for a person's stop, or that it left the staff.
     pub deaf: Option<String>,
 }
 

@@ -17,7 +17,7 @@ impl Answer<GateRoute> for Sending {
     /// and for a switch that changes nothing.
     fn answer(&self, asking: &Asking, gate: Gate) -> Result<Gating, Refusal> {
         let at: At = self.clock.now().into();
-        let reach = self.staff.reach(at)?;
+        let reach = self.staff.reach()?;
         let directory = &reach.directory;
         let member = asking.member.as_str();
         if !directory

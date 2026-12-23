@@ -98,7 +98,7 @@ impl Mailroom {
     }
 }
 
-/// The staff: each name's session, the members in another harness, the paused, the owner's hold, and whether the roster
+/// The staff: each name's session, the members in another harness, the owner's hold, and whether the roster
 /// did not read. A tick reads the hold once, so `ticks` counts the ticks; `slow` is how long the next one takes;
 /// `reads` counts the reads.
 #[derive(Default)]
@@ -106,9 +106,6 @@ struct Roster {
     sessions: BTreeMap<String, String>,
     launchers: BTreeSet<String>,
     off: BTreeSet<String>,
-    paused: Mutex<BTreeSet<String>>,
-    pause_ended: Mutex<BTreeMap<String, At>>,
-    pause_ends: Mutex<Option<Timestamp>>,
     hold: Mutex<bool>,
     unread: Mutex<bool>,
     ticks: AtomicUsize,
@@ -135,18 +132,6 @@ impl Staffed for &Roster {
 
     fn off(&self, session: &CompanySession) -> bool {
         self.off.contains(session.as_str())
-    }
-
-    fn paused(&self, session: &CompanySession) -> bool {
-        self.paused.lock().unwrap().contains(session.as_str())
-    }
-
-    fn pause_ended(&self, session: &CompanySession) -> Option<At> {
-        self.pause_ended.lock().unwrap().get(session.as_str()).copied()
-    }
-
-    fn pause_ends(&self) -> Option<Timestamp> {
-        *self.pause_ends.lock().unwrap()
     }
 
     fn held(&self) -> Option<bool> {
@@ -838,9 +823,9 @@ fn a_member_that_is_off_is_neither_rung_nor_woken() {
 }
 
 /// `ring_launchers`: a member in another harness is rung, never woken, for the messages that summon it, once per new
-/// set, again once its pause ended, and never while paused.
+/// set.
 #[test]
-fn a_launcher_is_rung_once_per_new_summons_and_again_after_its_pause_ended() {
+fn a_launcher_is_rung_once_per_new_summons() {
     let staff = Roster {
         sessions: BTreeMap::from([("kimi".into(), "local_kimi".into())]),
         launchers: BTreeSet::from(["local_kimi".to_owned()]),
@@ -864,33 +849,12 @@ fn a_launcher_is_rung_once_per_new_summons_and_again_after_its_pause_ended() {
         [],
         "rung once for M-200002"
     );
-    bench.staff.paused.lock().unwrap().insert("local_kimi".into());
-    assert_eq!(
-        ringer.tick(bench.mail.due().as_deref()).unwrap().rung,
-        [],
-        "a paused launcher starts no turn"
-    );
     bench.mail.owes("kimi", &[("M-200002", true), ("M-200003", true)]);
     assert_eq!(
         ringer.tick(bench.mail.due().as_deref()).unwrap().rung,
-        [],
-        "not for a new message either"
-    );
-    bench.mail.owes("kimi", &[("M-200002", true)]);
-    bench.staff.paused.lock().unwrap().clear();
-    let ended: At = "2026-12-17T21:00:00+00:00".parse().unwrap();
-    bench
-        .staff
-        .pause_ended
-        .lock()
-        .unwrap()
-        .insert("local_kimi".into(), ended);
-    assert_eq!(
-        ringer.tick(bench.mail.due().as_deref()).unwrap().rung,
         [member("local_kimi")],
-        "rung again once the pause ended"
+        "again for a new one"
     );
-    assert_eq!(ringer.tick(bench.mail.due().as_deref()).unwrap().rung, [], "and once");
     assert_eq!(bench.launched(), []);
 }
 
@@ -1452,9 +1416,9 @@ fn a_woken_json_that_does_not_read_starts_the_ringer_with_no_conversation() {
     assert_eq!(ringer.tick(bench.mail.due().as_deref()).unwrap().stranded, stranded);
 }
 
-/// The loop waits for the first timed rule ahead: a running wake's time limit, a failed wake's retry, a pause's end.
+/// The loop waits for the first timed rule ahead: a running wake's time limit.
 #[test]
-fn the_next_timed_rule_is_the_first_limit_retry_or_pause_end_ahead() {
+fn a_running_wakes_time_limit_is_the_next_timed_rule() {
     let bench = Bench::peer();
     assert_eq!(bench.ringer().next(), None, "nothing timed");
     bench.left(&launched_earlier());
@@ -1463,15 +1427,6 @@ fn the_next_timed_rule_is_the_first_limit_retry_or_pause_end_ahead() {
         bench.ringer().next(),
         Some(started + WAKE_LIMIT),
         "the wake's time limit"
-    );
-    let pause = started + SignedDuration::from_secs(60);
-    *bench.staff.pause_ends.lock().unwrap() = Some(pause);
-    assert_eq!(bench.ringer().next(), Some(pause), "a pause that ends first");
-    *bench.hands.0.lock().unwrap() = 61;
-    assert_eq!(
-        bench.ringer().next(),
-        Some(started + WAKE_LIMIT),
-        "a pause end passed is no rule ahead"
     );
 }
 

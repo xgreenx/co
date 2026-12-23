@@ -422,7 +422,7 @@ impl Daemon {
         let staff: Arc<dyn Staff> = kept.clone();
         let callers = SessionRecords(self.home.claude_sessions())
             .with_launchers(LauncherRoots::of(&self.home, Arc::new(System::default())));
-        let identify = Arc::new(Walk::of(callers, Arc::clone(&staff), clock.clone()));
+        let identify = Arc::new(Walk::of(callers, Arc::clone(&staff)));
         let deliveries = Arc::new(Deliveries::open(
             self.home.state_dir(&self.id).join(Deliveries::FILE),
             self.home.claude_sessions().with_file_name("projects"),

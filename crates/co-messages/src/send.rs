@@ -106,7 +106,7 @@ impl Sending {
             return Err(Refusal::new("a merge line is an ask: send it without --notice."));
         }
         let at: At = self.clock.now().into();
-        let reach = self.staff.reach(at)?;
+        let reach = self.staff.reach()?;
         let answers = resolves.as_ref().and_then(|resolves| resolves.answers.clone());
         let answer = answers.is_some();
         let to = match answers {
@@ -192,7 +192,7 @@ impl Sending {
             .map(|(session, parked)| Recipient {
                 name: MemberName(reach.directory.label(session.as_str()).to_owned()),
                 rang: parked && hears(&session),
-                // A paused member was refused above; a stop is judged only for a parked wait, so none is named here.
+                // A stop is judged only for a parked wait, so none is named here.
                 deaf: reach
                     .directory
                     .former
@@ -259,10 +259,10 @@ impl Reach {
     }
 
     /// The recipients of `draft`'s address, which names the members `to`: a role with standing members takes its work
-    /// there, one free member at a time and never a paused one; a role without them still reaches every
+    /// there, one free member at a time; a role without them still reaches every
     /// holder in an open task. With no deadline, a review for a busy `reviewer` may go to a free performance engineer.
     /// A member of the role whose `limits` keep it from the message is passed over. Refused when a recipient,
-    /// or every standing member of the role, is paused or passed over. A member that is off gets no message, and one to
+    /// or every standing member of the role, is passed over. A member that is off gets no message, and one to
     /// it alone is refused; only an answer to its own ask goes to it, which closes that ask for the answerer.
     pub(crate) fn recipients(
         &self,
@@ -289,30 +289,21 @@ impl Reach {
                     kept.join("; ")
                 )));
             }
-            let free = |member: &&str| !self.paused.contains_key(*member);
-            let pool: Vec<&str> = able.iter().copied().filter(free).collect();
-            if pool.is_empty() {
-                return Err(self.held(able.into_iter()));
-            }
             let spare: Vec<&str> = if no_deadline && address == REVIEWER {
                 let performance = self.directory.roles.get(PERFORMANCE_ENGINEER).into_iter().flatten();
                 performance
                     .map(String::as_str)
                     .filter(|member| self.directory.staff.contains(*member))
-                    .filter(free)
                     .filter(|member| over(member).is_none())
                     .collect()
             } else {
                 Vec::new()
             };
-            let one = mailroom.dispatch(&pool, &spare, now);
+            let one = mailroom.dispatch(&able, &spare, now);
             return Ok(Dispatched {
                 to: one.map(str::to_owned).into_iter().collect(),
                 passed_over,
             });
-        }
-        if to.iter().any(|member| self.paused.contains_key(member)) {
-            return Err(self.held(to.iter().map(String::as_str)));
         }
         Ok(Dispatched {
             to,
@@ -333,14 +324,6 @@ impl Reach {
         match refused {
             Some(refused) if on.is_empty() => Err(refused),
             _ => Ok(on),
-        }
-    }
-
-    /// Refuses a send for the first paused member of `members`.
-    fn held<'a>(&self, mut members: impl Iterator<Item = &'a str>) -> Refusal {
-        match members.find_map(|member| self.paused.get(member)) {
-            Some(pause) => Refusal::new(format!("{pause}; send after it resumes")),
-            None => Refusal::new("a recipient is paused; send after it resumes"),
         }
     }
 }

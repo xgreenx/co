@@ -718,28 +718,19 @@ fn a_ledger_that_does_not_read_marks_no_offer_and_still_offers_the_row() {
     assert!(!ran.err.contains("the offers"), "the write frees nothing: {}", ran.err);
 }
 
-/// test_an_offer_skips_a_member_a_person_stopped, and one its usage limit paused. Breaks: drop the stop from the
-/// filter, and dev-a gets row C while a person's stop stands; drop the pause, and dev-b gets it while paused.
+/// test_an_offer_skips_a_member_a_person_stopped. Break: drop the stop from the filter, and dev-a gets row C while a
+/// person's stop stands.
 #[test]
-fn an_offer_skips_a_member_a_person_stopped_or_its_limit_paused() {
+fn an_offer_skips_a_member_a_person_stopped() {
     let case = Case::new();
     let post = case.daemon();
-    for key in ["dev-a", "dev-b", "dev-c"] {
+    for key in ["dev-a", "dev-c"] {
         case.hire(key, "developer");
     }
     case.stop("dev-a");
-    let now = Timestamp::now();
-    case.staff(Change::Paused {
-        at: At::from(now),
-        name: "dev-b".into(),
-        until: At::from(now + SignedDuration::from_hours(1)),
-        reason: "the five-hour limit".into(),
-        asking: Vec::new(),
-    });
     let row = "| C. ring | free (developer) | `build/co/cli.py` |";
     case.plan(&format!("{OWNED}{row}\n"));
     assert_eq!(post.inbox("dev-a"), Vec::<String>::new(), "a person stopped it");
-    assert_eq!(post.inbox("dev-b"), Vec::<String>::new(), "its limit paused it");
     assert_eq!(post.inbox("dev-c"), [case.offer("", "C", row)]);
 }
 

@@ -1,4 +1,4 @@
-//! The roster as its log writes it: members by hire and fire, their personas and pauses, the owner's holds, lifts and
+//! The roster as its log writes it: members by hire and fire, their personas, the owner's holds, lifts and
 //! revokes, and the watcher's revoke mark.
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -13,19 +13,22 @@ use co_fixtures::store::GitStore;
 use co_session::place::Place;
 use co_session::prompt::Prompted;
 use co_store::roster::{
-    CLAUDE, Change, FOLDER, Hold, Mark, Member, Pause, RevokesMark, Roster, RosterError, Session, SessionError, Stops,
+    CLAUDE, Change, FOLDER, Hold, Mark, Member, RevokesMark, Roster, RosterError, Session, SessionError, Stops,
 };
 use co_store::store::StoreError;
 use jiff::Timestamp;
 
-/// One line of each kind as the staff log holds it: a member's change in ASCII, the owner's words and a pause's reason as
-/// said.
-const WRITTEN: [&str; 10] = [
+/// A member's pause and its end, as staff logs hold them.
+const PAUSES: [&str; 2] = [
+    r#"{"v": 1, "kind": "paused", "at": "2026-12-17T10:33:00+00:00", "name": "moss-9", "until": "2026-12-17T15:00:00+00:00", "reason": "limit: café ✓", "asking": ["M-1", "M-2"]}"#,
+    r#"{"v": 1, "kind": "resumed", "at": "2026-12-17T10:33:00+00:00", "name": "moss-9"}"#,
+];
+
+/// One line of each kind as the staff log holds it: a member's change in ASCII, the owner's words as said.
+const WRITTEN: [&str; 8] = [
     r#"{"v": 1, "kind": "hired", "at": "2026-12-17T10:33:00+00:00", "session": "local_a1", "name": "dev-9", "role": "developer"}"#,
     r#"{"v": 1, "kind": "hired", "at": "2026-12-17T10:33:00+00:00", "session": "local_moss-9", "name": "moss-9", "role": "developer", "harness": "codex"}"#,
     r#"{"v": 1, "kind": "persona", "at": "2026-12-17T10:33:00+00:00", "name": "dev-9", "by": "manager", "reason": "hired", "text": "You test first, caf\u00e9 \u2028 \u2713."}"#,
-    r#"{"v": 1, "kind": "paused", "at": "2026-12-17T10:33:00+00:00", "name": "moss-9", "until": "2026-12-17T15:00:00+00:00", "reason": "limit: café ✓", "asking": ["M-1", "M-2"]}"#,
-    r#"{"v": 1, "kind": "resumed", "at": "2026-12-17T10:33:00+00:00", "name": "moss-9"}"#,
     r#"{"v": 1, "kind": "held", "at": "2026-12-17T10:40:01.482113+00:00", "entry": "u-1", "words": "stop all, café ✓"}"#,
     r#"{"v": 1, "kind": "lifted", "at": "2026-12-17T11:00:00.000001+00:00", "entry": "u-2", "words": "go on"}"#,
     r#"{"v": 1, "kind": "lifted", "at": "2026-12-17T10:33:00+00:00", "entry": "u-3", "words": "dev-9 go on", "said": "2026-12-17T11:05:00.250000+00:00", "members": ["local_a1"]}"#,
@@ -74,23 +77,6 @@ fn persona(name: &str, text: &str) -> Change {
 fn fired(name: &str) -> Change {
     Change::Fired {
         at: at(AT),
-        name: name.to_owned(),
-    }
-}
-
-fn paused(name: &str, until: &str, asking: &[&str]) -> Change {
-    Change::Paused {
-        at: at(AT),
-        name: name.to_owned(),
-        until: at(until),
-        reason: "its limit".to_owned(),
-        asking: asking.iter().map(|id| (*id).to_owned()).collect(),
-    }
-}
-
-fn resumed(name: &str, when: &str) -> Change {
-    Change::Resumed {
-        at: at(when),
         name: name.to_owned(),
     }
 }
@@ -170,17 +156,15 @@ fn a_hire_and_its_persona_make_a_member_in_its_harness() {
 }
 
 #[test]
-fn a_fire_takes_the_member_and_its_pause_and_a_hire_again_comes_last_unpaused() {
+fn a_fire_takes_the_member_and_a_hire_again_comes_last() {
     let mut log = vec![
         hired("moss-9", "developer", "codex"),
         hired("dev-9", "developer", CLAUDE),
-        paused("moss-9", "2026-12-17T15:00:00+00:00", &[]),
         fired("moss-9"),
         fired("nobody"),
     ];
     let roster = log.roster();
     assert_eq!(roster.member("moss-9"), None);
-    assert_eq!(roster.paused, BTreeMap::new());
     assert_eq!(roster.fired, BTreeSet::from(["local_moss-9".to_owned()]));
     log.push(hired("moss-9", "developer", "codex"));
     let roster = log.roster();
@@ -234,56 +218,13 @@ fn a_session_that_lost_one_of_its_names_is_off_the_staff_only_with_the_other() {
     assert_eq!(log.roster().former().collect::<Vec<_>>(), [("local_two", "lead-9")]);
 }
 
+/// Break: refuse a kind the roster does not know, and a staff log that holds a pause reads as no roster.
 #[test]
-fn a_pause_stands_for_a_member_on_the_staff_until_it_resumes() {
-    let mut log = vec![
-        hired("moss-9", "developer", "codex"),
-        paused("nobody", "2026-12-17T15:00:00+00:00", &[]),
-        paused("moss-9", "2026-12-17T15:00:00+00:00", &["M-1"]),
-        paused("moss-9", "2026-12-17T16:00:00+00:00", &["M-1", "M-2"]),
-    ];
-    let pause = Pause {
-        name: "moss-9".to_owned(),
-        harness: "codex".to_owned(),
-        until: at("2026-12-17T16:00:00+00:00"),
-        reason: "its limit".to_owned(),
-        asking: vec!["M-1".to_owned(), "M-2".to_owned()],
-    };
-    assert_eq!(
-        log.roster().paused,
-        BTreeMap::from([("moss-9".to_owned(), pause.clone())])
-    );
-    assert_eq!(
-        pause.to_string(),
-        "held: moss-9 paused until 2026-12-17 16:00 UTC: its codex usage limit"
-    );
-    log.push(resumed("moss-9", "2026-12-17T16:00:05+00:00"));
-    let roster = log.roster();
-    assert_eq!(
-        (roster.paused, roster.resumed),
-        (
-            BTreeMap::new(),
-            BTreeMap::from([("moss-9".to_owned(), at("2026-12-17T16:00:05+00:00"))])
-        )
-    );
-}
-
-#[test]
-fn a_pause_past_its_refresh_stops_no_sender() {
-    let roster = [
-        hired("moss-9", "developer", "codex"),
-        paused("moss-9", "2026-12-17T15:00:00+00:00", &[]),
-    ]
-    .roster();
-    let before: Timestamp = "2026-12-17T14:59:59Z".parse().expect("a moment");
-    let stands: Vec<(&str, &str)> = roster
-        .pauses(before)
-        .into_iter()
-        .map(|(s, p)| (s, p.name.as_str()))
-        .collect();
-    assert_eq!(stands, [("local_moss-9", "moss-9")]);
-    let refreshed: Timestamp = "2026-12-17T15:00:00Z".parse().expect("a moment");
-    assert!(roster.pauses(refreshed).is_empty());
+fn a_stored_pause_and_its_end_read_and_change_nothing() {
+    let hired = [hired("moss-9", "developer", "codex")];
+    let stored = hired.text() + &PAUSES.join("\n");
+    let roster: Roster = stored.parse().expect("a roster");
+    assert_eq!(roster.members(), hired.roster().members());
 }
 
 #[test]
