@@ -2,16 +2,13 @@
 //! writes.
 
 use std::fs;
-use std::io::{BufRead, BufReader, Write};
-use std::os::unix::net::UnixListener;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::{Arc, Mutex};
-use std::thread;
 
 use co_core::company::APP_LOGIN;
-use co_core::daemon::{Reply, Request, Route as _, StoreId};
-use co_core::{Assigned, Home, PrLinked};
+use co_core::daemon::{Request, Route as _};
+use co_core::{Assigned, PrLinked};
 use co_fixtures::github::Repo;
 use co_fixtures::tasks::{REPO, TaskFolder, URL, session};
 use co_fixtures::{Program, account, name};
@@ -20,6 +17,8 @@ use co_messages::queue::Item;
 use co_store::task::{Task, Tasks};
 use serde_json::json;
 use tempfile::TempDir;
+
+use crate::stand_in::{Answer, StandIn};
 
 /// A PR no task links yet.
 const NEW: &str = concat!("https://github.com/", account!(), "/", name!(), "/pull/31");
@@ -70,32 +69,23 @@ impl Case {
     /// A daemon at the store's socket that takes each message and names an empty queue to every other ask, for as long
     /// as the test runs.
     fn daemon(&self) {
-        let id = StoreId::of(self.folder.root()).expect("the store's id");
-        let path = Home::at(self.home.path()).daemon_socket(&id);
-        fs::create_dir_all(path.parent().expect("a folder")).expect("the socket's folder");
-        let listener = UnixListener::bind(&path).expect("the socket binds");
+        let stand_in = StandIn {
+            home: self.home.path(),
+            tasks: self.folder.root(),
+        };
         let sent = Arc::clone(&self.sent);
-        thread::spawn(move || {
-            for stream in listener.incoming().map_while(Result::ok) {
-                let mut line = String::new();
-                if BufReader::new(&stream).read_line(&mut line).is_err() {
-                    continue;
+        stand_in.serve(move |asked: Request<Option<Outgoing>>| {
+            match asked.ask.filter(|_| asked.route == SendRoute::NAME) {
+                Some(outgoing) => {
+                    sent.lock().expect("the messages").push(outgoing);
+                    Answer::of(&SentTo {
+                        id: "M-0001".parse().expect("an id"),
+                        to: Vec::new(),
+                        unopened: Vec::new(),
+                        passed_over: Vec::new(),
+                    })
                 }
-                let asked: Request<Option<Outgoing>> = serde_json::from_str(&line).expect("a request");
-                let reply = match asked.ask.filter(|_| asked.route == SendRoute::NAME) {
-                    Some(outgoing) => {
-                        sent.lock().expect("the messages").push(outgoing);
-                        serde_json::to_string(&Reply::Answer(SentTo {
-                            id: "M-0001".parse().expect("an id"),
-                            to: Vec::new(),
-                            unopened: Vec::new(),
-                            passed_over: Vec::new(),
-                        }))
-                    }
-                    None => serde_json::to_string(&Reply::Answer(Vec::<Item>::new())),
-                };
-                let reply = reply.expect("a reply");
-                (&stream).write_all(format!("{reply}\n").as_bytes()).ok();
+                None => Answer::of(&Vec::<Item>::new()),
             }
         });
     }

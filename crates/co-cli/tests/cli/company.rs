@@ -4,20 +4,18 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsString;
 use std::fs;
-use std::io::{BufRead, BufReader, Write};
+use std::io::Write;
 use std::os::unix::fs::symlink;
-use std::os::unix::net::UnixListener;
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
 use std::sync::{Arc, Mutex};
-use std::thread;
 
 use clap::Parser;
 use co_cli::Command as _;
 use co_cli::cmd::company::CompanyArgs;
 use co_core::company::{CHECKOUT, OWNER};
-use co_core::daemon::{Reply, Request, Route, StoreId};
-use co_core::{At, Body, Build, Env, Home, MemberName, PrLinked, PrSettled, Refusal, SystemClock};
+use co_core::daemon::{Request, Route as _};
+use co_core::{At, Body, Build, Env, MemberName, PrLinked, PrSettled, Refusal, SystemClock};
 use co_fixtures::github::FakeGitHub;
 use co_fixtures::name;
 use co_fixtures::tasks::{HEAD, REPO, TaskFolder, URL, session};
@@ -30,6 +28,8 @@ use co_store::task::{Step, TaskFile, Tasks};
 use jiff::{SignedDuration, Timestamp};
 use serde::Deserialize;
 use tempfile::TempDir;
+
+use crate::stand_in::{Answer, StandIn};
 
 /// A plan with one row free for a developer.
 const PLAN: &str = concat!(
@@ -172,38 +172,22 @@ impl Case {
     /// one is named, else takes it, takes each resolution, and names the queue it holds, empty until a test fills it,
     /// for every other route: the notices it took.
     fn post(&self, stands: Option<&str>, refusal: Option<&str>) -> Post {
-        let id = StoreId::of(self.folder.root()).expect("the store's id");
-        let path = Home::at(self.home.path()).daemon_socket(&id);
-        fs::create_dir_all(path.parent().expect("a folder")).expect("the socket's folder");
-        let listener = UnixListener::bind(&path).expect("the socket binds");
+        let stand_in = StandIn {
+            home: self.home.path(),
+            tasks: self.folder.root(),
+        };
         let post = Post::default();
         let (taken, stands, refusal) = (post.clone(), stands.map(str::to_owned), refusal.map(str::to_owned));
-        thread::spawn(move || {
-            for stream in listener.incoming().map_while(Result::ok) {
-                let mut line = String::new();
-                if BufReader::new(&stream).read_line(&mut line).is_err() {
-                    continue;
-                }
-                // A notice's ask is the message and a resolution's the resolution; every other route asks nothing.
-                let asked: Request<Option<Written>> = serde_json::from_str(&line).expect("a request");
-                let reply = match (asked.route.as_str(), asked.ask, &refusal) {
-                    (StandsRoute::NAME, _, _) => serde_json::to_string(&Reply::Answer(stands.clone())),
-                    (SendRoute::NAME, Some(_), Some(refusal)) => {
-                        serde_json::to_string(&Reply::<SentTo>::Refused(refusal.clone()))
-                    }
-                    (SendRoute::NAME, Some(Written::Message(outgoing)), None) => {
-                        serde_json::to_string(&Reply::Answer(taken.take(outgoing)))
-                    }
-                    (ResolveRoute::NAME, Some(Written::Resolution(resolve)), None) => {
-                        serde_json::to_string(&Reply::Answer(taken.resolve(resolve)))
-                    }
-                    _ => serde_json::to_string(&Reply::Answer(&taken.1.lock().expect("the queue").open)),
-                };
-                (&stream)
-                    .write_all(format!("{}\n", reply.expect("a reply")).as_bytes())
-                    .ok();
-            }
-        });
+        // A notice's ask is the message and a resolution's the resolution; every other route asks nothing.
+        stand_in.serve(
+            move |asked: Request<Option<Written>>| match (asked.route.as_str(), asked.ask, &refusal) {
+                (StandsRoute::NAME, _, _) => Answer::of(&stands),
+                (SendRoute::NAME, Some(_), Some(refusal)) => Answer::refused(refusal),
+                (SendRoute::NAME, Some(Written::Message(outgoing)), None) => Answer::of(&taken.take(outgoing)),
+                (ResolveRoute::NAME, Some(Written::Resolution(resolve)), None) => Answer::of(&taken.resolve(resolve)),
+                _ => Answer::of(&taken.1.lock().expect("the queue").open),
+            },
+        );
         post
     }
 

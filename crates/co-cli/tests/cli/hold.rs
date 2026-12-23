@@ -5,12 +5,10 @@
 use std::collections::BTreeMap;
 use std::ffi::OsString;
 use std::fs;
-use std::io::{BufRead, BufReader, Write};
-use std::os::unix::net::UnixListener;
+use std::io::Write;
 use std::path::Path;
 use std::process::{Command, ExitCode, Stdio};
 use std::sync::{Arc, Mutex};
-use std::thread;
 
 use clap::Parser;
 use co_cli::Context;
@@ -18,7 +16,7 @@ use co_cli::cmd::daemon::hearing::StoreHearing;
 use co_cli::cmd::msg::ring::Company;
 use co_cli::cmd::staff::StaffArgs;
 use co_core::company::OWNER;
-use co_core::daemon::{Reply, Request, Route as _, StoreId};
+use co_core::daemon::{Request, Route as _};
 use co_core::{At, Build, Env, Home, MemberName, StaffLimits, SystemClock};
 use co_fixtures::tasks::{AT, Stopped, TaskFolder};
 use co_messages::envelope::{HeldRoute, MessageId, Recipient, SentTo, Told};
@@ -29,6 +27,8 @@ use co_watch::ring::Staff as _;
 use jiff::{SignedDuration, Timestamp};
 use serde::de::IgnoredAny;
 use tempfile::TempDir;
+
+use crate::stand_in::{Answer, StandIn};
 
 /// The manager's Claude conversation.
 const CLAUDE: &str = "5e6f7a8b-9c0d-4e1f-8a2b-3c4d5e6f7a8b";
@@ -67,21 +67,14 @@ impl Case {
 
     /// A stand-in daemon at the store's socket that answers `msg.held` with `told` and records each route asked.
     fn daemon(&self, told: Option<Told>) {
-        let id = StoreId::of(self.folder.root()).expect("the store's id");
-        let path = Home::at(self.home.path()).daemon_socket(&id);
-        fs::create_dir_all(path.parent().expect("a folder")).expect("the socket's folder");
-        let listener = UnixListener::bind(&path).expect("the socket binds");
-        let reply = serde_json::to_string(&Reply::Answer(told)).expect("a reply");
+        let stand_in = StandIn {
+            home: self.home.path(),
+            tasks: self.folder.root(),
+        };
         let asked = Arc::clone(&self.asked);
-        thread::spawn(move || {
-            for stream in listener.incoming().map_while(Result::ok) {
-                let mut line = String::new();
-                if BufReader::new(&stream).read_line(&mut line).is_ok() {
-                    let request: Request<IgnoredAny> = serde_json::from_str(&line).expect("a request");
-                    asked.lock().expect("the routes").push(request.route);
-                    (&stream).write_all(format!("{reply}\n").as_bytes()).ok();
-                }
-            }
+        stand_in.serve(move |request: Request<IgnoredAny>| {
+            asked.lock().expect("the routes").push(request.route);
+            Answer::of(&told)
         });
     }
 
