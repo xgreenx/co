@@ -5,7 +5,9 @@ import type { OpenAsk } from '../answers.js'
 import { crowd } from '../space/crowd.js'
 import { type Drawn, MEMBER } from '../space/look.js'
 import { creatures } from '../space/look/creatures.js'
+import { Body } from '../space/look/creatures/body.js'
 import { LAP } from '../space/look/creatures/herd.js'
+import { pods } from '../space/look/pods.js'
 import { type InstancedMesh, Matrix4, PerspectiveCamera, Quaternion, Vector3 } from '../three/three.js'
 
 type Object = ReturnType<typeof creatures>['object']
@@ -40,7 +42,7 @@ async function flock() {
   return look
 }
 
-// Break: raise the `fine` of a kind to 1.5.
+// Breaks: raise the `fine` of a kind to 1.5; or leave out how thick a tube is.
 test('every kind has a full body and a light one, within what a picture may cost', async () => {
   const { object } = await flock()
   const all = bodies(object)
@@ -49,7 +51,20 @@ test('every kind has a full body and a light one, within what a picture may cost
     expect(triangles(body)).toBeLessThanOrEqual(i % 2 ? 1150 : 8000)
     for (const name of ['position', 'normal', 'root', 'tissue', 'skin', 'limb'])
       expect(body.geometry.getAttribute(name).array.every(Number.isFinite)).toBe(true)
+    // Its limbs say how thick they are, or no thin one is widened.
+    const limb = body.geometry.getAttribute('limb')
+    expect(Array.from({ length: limb.count }, (_, k) => limb.getW(k)).some((thick) => thick > 0)).toBe(true)
   }
+})
+
+// Break: take the narrow side, `Math.min(1, flat)`.
+test('a flat limb is as thick as its broad side', () => {
+  const body = new Body(1, 0)
+  body.tube({ at: [[0, 0, 0, 0.1], [1, 0, 0, 0.1]], flat: 4, sides: 12 })
+  const { position, limb } = body.list
+  const broad = Math.max(...position.filter((_, i) => i % 3 > 0).map(Math.abs))
+  expect(broad).toBeCloseTo(0.4, 2)
+  expect(Math.max(...limb)).toBeCloseTo(broad, 2)
 })
 
 // Break: leave `slice(0, MOST_NEAR)` out.
@@ -104,7 +119,7 @@ test('small ones circle a large member near by and never touch it', async () => 
 test('a role is drawn as the creature the company gives it, and its name knows how far down that reaches', async () => {
   const spot = (task: string | null) => ({ at: { x: 0, y: task === 'T-0001' ? 200 : 0, z: 0 }, radius: 10 })
   const look = await flock()
-  const all = crowd(look, spot)
+  const all = crowd(look, pods(), spot)
   // One waits for the other, far below it, and so looks straight down.
   const members = (['Ada', 'Bo'] as const).map((name) => ({
     name,
@@ -158,7 +173,7 @@ test('a creature turns right round without tipping over', async () => {
 // Break: answer `reaches[i]` as it is.
 test('each name knows where to stand, however many members there are', async () => {
   const look = await flock()
-  const all = crowd(look, () => ({ at: { x: 0, y: 0, z: 0 }, radius: 10 }))
+  const all = crowd(look, pods(), () => ({ at: { x: 0, y: 0, z: 0 }, radius: 10 }))
   const members = Array.from({ length: 257 }, (_, i) => ({
     name: `m-${i}`,
     role: null,

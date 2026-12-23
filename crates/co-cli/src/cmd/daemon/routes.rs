@@ -166,7 +166,7 @@ impl<'d> Routes<'d> {
             self.hearing.clone(),
             self.clock.clone(),
         ));
-        let presses = self.daemon.presses(&self.room, &self.github, &door);
+        let presses = self.daemon.presses(&self.room, &self.github, &door, self.word_mail());
         let mut handlers = self.events(arrived, Arc::new(news))?;
         handlers.push(Arc::new(Misses(missing)));
         handlers.extend(self.messages(door, presses.clone()));

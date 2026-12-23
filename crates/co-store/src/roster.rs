@@ -23,7 +23,7 @@ use thiserror::Error;
 
 use crate::store::{Store, StoreError};
 use crate::task::{Staffing, Task};
-use proof::Proven;
+use proof::{Proven, Unlifted};
 
 mod directory;
 mod hire;
@@ -316,6 +316,8 @@ pub struct Roster {
     pub fired: BTreeSet<String>,
     /// The hold that stands, as the owner said it last.
     pub hold: Option<Hold>,
+    /// The newest holds that no lift has ended.
+    unlifted: Unlifted,
     /// Each word on how this machine's builds go, the last one the one that stands; empty before the first.
     pub quiet: Vec<Quieted>,
     /// The prompts that lifted a hold or a stop.
@@ -399,7 +401,9 @@ impl Roster {
                 if self.hold.is_none() {
                     self.last_held = Some(at);
                 }
-                self.hold = Some(Hold { at, entry, words });
+                let hold = Hold { at, entry, words };
+                self.unlifted.add(&hold);
+                self.hold = Some(hold);
             }
             Change::Quiet(quieted) => self.quiet.push(quieted),
             Change::Revoked { at, entry, words } => {
@@ -419,7 +423,10 @@ impl Roster {
                 self.lifts.insert(entry);
                 match stops {
                     Some(Stops { said, members }) => self.lifted.extend(members.into_iter().map(|m| (m, said))),
-                    None => self.hold = None,
+                    None => {
+                        self.hold = None;
+                        self.unlifted = Unlifted::default();
+                    }
                 }
             }
             Change::Other => {}
@@ -488,12 +495,13 @@ impl Roster {
         self.members.iter().find(|m| m.session == session)
     }
 
-    /// The owner's hold of all work at `now`, on `proof`. A hold that stands refuses a second with its own line.
+    /// The owner's hold of all work at `now`, on `proof`, also while one stands, so that nothing the owner said before
+    /// lifts it. A hold that stands refuses, with its own line, words that said a hold already.
     pub fn hold(&self, proof: &Proof<'_>, now: Timestamp) -> Result<Hold, Refusal> {
-        if let Some(stands) = &self.hold {
+        let Proven { entry, words, .. } = proof.any()?;
+        if let Some(stands) = self.hold.as_ref().filter(|_| self.held_by(&entry)) {
             return Err(Refusal::new(stands.to_string()));
         }
-        let Proven { entry, words, .. } = proof.any()?;
         Ok(Hold {
             at: At::exact(now),
             entry,
@@ -501,12 +509,12 @@ impl Roster {
         })
     }
 
-    /// The hold's end at `now`, on `proof`, said after the hold began; each prompt or word lifts once.
+    /// The hold's end at `now`, on `proof`, said after the hold; each prompt or word lifts once.
     pub fn lift(&self, proof: &Proof<'_>, now: Timestamp) -> Result<Change, Refusal> {
         let Some(hold) = &self.hold else {
             return Err(Refusal::new("no hold stands"));
         };
-        let Proven { entry, words, .. } = proof.after(Timestamp::from(hold.at), "hold", &self.lifts)?;
+        let Proven { entry, words, .. } = proof.after_hold(hold, self.unlifted, &self.lifts)?;
         Ok(Change::Lifted {
             at: At::exact(now),
             entry,

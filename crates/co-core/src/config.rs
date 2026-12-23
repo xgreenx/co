@@ -42,6 +42,7 @@ pub use guides::Guide;
 use guides::RecallFile;
 pub use lanes::{Ci, Front, Lane, Lanes, NamedTests};
 pub use limits::{Limit, Never, PassedOver, StaffLimits, Work};
+use merge::MergeFile;
 pub use merge::{
     Account, AskedMethod, ByRepoError, Changed, Critical, HeldBy, MergeTable, MergedBy, Ruling, UnknownWord,
 };
@@ -49,8 +50,8 @@ pub use notes::ClosedTasks;
 use notes::NotesFile;
 use page::PageFile;
 pub use page::{
-    HeaderName, PageList, PageLook, PageScreen, Screens, Site, SiteError, SiteName, Stored, Unnamed, UnnamedError,
-    VersionsReport,
+    HeaderName, HttpsAddress, Identity, PageList, PageLook, PageScreen, Provider, Screens, SignIn, Site, SiteError,
+    SiteName, Stored, Unnamed, UnnamedError, VersionsReport,
 };
 pub use projects::{ProjectName, ProjectNameError, Projects};
 use roles::Roles;
@@ -65,7 +66,7 @@ pub type Group = Vec<String>;
 /// The files a harness launcher reads, from the build folder; the watcher's own are left live.
 const LAUNCHER_FILES: [&str; 7] = [
     "app.toml",
-    "approvals.toml",
+    APPROVALS,
     "harness.toml",
     REVIEWS,
     "roles.toml",
@@ -86,6 +87,8 @@ const PROJECTS: &str = "projects.toml";
 const LIMITS: &str = "limits.toml";
 /// The company's own texts that `co recall` searches.
 const RECALL: &str = "recall.toml";
+/// The roles and gates.
+const APPROVALS: &str = "approvals.toml";
 /// The tool servers of a woken member.
 const WAKE: &str = "wake.toml";
 /// What the acts behind the buttons of the owner's page do.
@@ -488,8 +491,19 @@ impl Config {
     /// Loads and checks both tables from `build`.
     pub fn load(build: &Build) -> Result<Config, ConfigError> {
         let routing = Routing::try_from(build.toml::<RoutingFile>("routing.toml")?)?;
-        let approvals = Approvals::try_from(build.toml::<ApprovalsFile>("approvals.toml")?)?;
+        let approvals = Approvals::try_from(build.toml::<ApprovalsFile>(APPROVALS)?)?;
         let config = Config { routing, approvals };
+        config.check()?;
+        Ok(config)
+    }
+
+    /// These tables with the merge gate of `approvals`, the text of an approvals.toml at another commit.
+    pub fn with_merge_gate(&self, approvals: &str) -> Result<Config, ConfigError> {
+        let file = Build::parse::<MergeFile>(APPROVALS, approvals)?;
+        let (gate, merge) = file.gate.merge.split();
+        let mut config = self.clone();
+        config.approvals.gates.insert(GateName::Merge, gate);
+        config.approvals.merge = merge;
         config.check()?;
         Ok(config)
     }

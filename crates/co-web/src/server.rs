@@ -8,6 +8,7 @@ use std::time::{Duration, Instant};
 
 use co_core::Site;
 use co_core::daemon::Daemon;
+use co_messages::word::LONGEST;
 use co_watch::request::{Bodies, Connection, RequestError, RequestHead};
 use co_watch::slots::Slots;
 
@@ -21,8 +22,10 @@ use crate::site::Admits as _;
 pub const CONNECTIONS: usize = 16;
 /// The largest head read: the request line and every header.
 const HEAD_MAX: usize = 8 * 1024;
-/// The largest body read: a press on the most items a list takes has under 500 bytes.
+/// The largest body read on the way to the door, where any browser may knock.
 const BODY_MAX: usize = 1024;
+/// The largest press read: the owner's longest text, whose letters take up to 4 bytes each, and the fields around it.
+const PRESS_MAX: usize = 4 * LONGEST + BODY_MAX;
 /// Where the daemon's routes stand among the paths.
 const ANSWERS: &str = "/answers/";
 /// How long a connection has to send its head.
@@ -44,7 +47,7 @@ impl<D: Daemon + Sync> Server<D> {
     pub fn new(site: Site, daemon: D) -> Server<D> {
         Server {
             site,
-            bodies: Bodies::new(CONNECTIONS * BODY_MAX),
+            bodies: Bodies::new(CONNECTIONS * PRESS_MAX),
             slots: Slots::new(CONNECTIONS),
             daemon,
             shared: Shared::default(),
@@ -151,7 +154,10 @@ impl<D: Daemon + Sync> Server<D> {
 
     /// The answer to what a page of this site sends.
     fn post(&self, connection: &mut Connection<UnixStream>, mut head: RequestHead) -> Result<Answer, RequestError> {
-        let length = head.length(BODY_MAX)?;
+        let length = head.length(match head.path() {
+            "/press" => PRESS_MAX,
+            _ => BODY_MAX,
+        })?;
         let mut reserved = self.bodies.reserve();
         let body = connection.body(mem::take(&mut head.rest), length, &mut reserved)?;
         let door = Door {
@@ -161,7 +167,12 @@ impl<D: Daemon + Sync> Server<D> {
         match head.path() {
             "/door/knock" => door.knock(),
             "/door/enter" => Ok(door.enter(&body)),
-            "/press" => door.press(&body),
+            "/press" => {
+                let answer = door.press(&body);
+                // Without an answer too: the daemon may have written it all the same.
+                self.shared.forget();
+                answer
+            }
             _ => Ok(Answer::NotFound),
         }
     }
