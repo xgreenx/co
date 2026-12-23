@@ -85,7 +85,7 @@ impl Ringing {
         thread::Builder::new()
             .name("co-ring-due".into())
             .spawn(move || Self::ask(&*daemon, &*asker, &asked, &answers))?;
-        Ok(Ringing {
+        let mut ringing = Ringing {
             ringer,
             clock,
             kernel,
@@ -101,7 +101,9 @@ impl Ringing {
             watched: BTreeSet::new(),
             follow: follow.to_vec(),
             lost: BTreeSet::new(),
-        })
+        };
+        ringing.follow();
+        Ok(ringing)
     }
 
     /// Turns until the process ends.
@@ -111,10 +113,9 @@ impl Ringing {
         }
     }
 
-    /// One turn: asks `msg.due` again once the last ask was answered, waits for the next event or timed rule, then
-    /// ticks the ringer and starts each wake it claimed on a thread of its own.
+    /// One turn: asks `msg.due` again once the last ask was answered, waits for the next event or timed rule, follows
+    /// the files again, then ticks the ringer and starts each wake it claimed on a thread of its own.
     pub fn turn(&mut self) {
-        self.follow();
         let now = self.clock.now();
         // One reading of the timed rules serves the ask's deadline and the wait: each reads the staff and the switch
         // file, which the tick after the wait reads afresh.
@@ -142,6 +143,8 @@ impl Ringing {
         while let Ok(event) = self.heard.try_recv() {
             self.hear(Some(event), heard);
         }
+        // Before the tick reads them: a line appended to a file written anew is read by this tick or heard by the next.
+        self.follow();
         let tick = match self.ringer.tick(self.due.as_deref()) {
             Ok(tick) => tick,
             Err(error) => {
