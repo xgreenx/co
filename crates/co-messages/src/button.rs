@@ -293,7 +293,7 @@ impl Sent {
             Sent::Press(press) | Sent::GoOn { press, .. } => slice::from_ref(&press.item),
             Sent::PressList(press) => &press.items,
             Sent::Skip { item, .. } => slice::from_ref(item),
-            Sent::Ask { .. } | Sent::Word(_) | Sent::End { .. } => &[],
+            Sent::Ask { .. } | Sent::Word(_) | Sent::FreeDisk { .. } | Sent::End { .. } => &[],
         }
     }
 }
