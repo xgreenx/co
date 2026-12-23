@@ -126,6 +126,27 @@ test('the choice stays, and the flat map is one press away', async ({ company, p
   await expect(page.locator('.space-sky')).toHaveCount(0)
 })
 
+test('the flat map stands in while the browser has taken its 3D away', async ({ company, page }) => {
+  await page.addInitScript(() => {
+    const real = HTMLCanvasElement.prototype.getContext
+    HTMLCanvasElement.prototype.getContext = function (this: HTMLCanvasElement, kind: string, ...rest: unknown[]) {
+      const context = Reflect.apply(real, this, [kind, ...rest])
+      if (kind === 'webgl2') Object.assign(window, { chip: context.getExtension('WEBGL_lose_context') })
+      return context
+    } as typeof real
+  })
+  const chip = (does: 'loseContext' | 'restoreContext') =>
+    page.evaluate((name) => (window as unknown as { chip: WEBGL_lose_context }).chip[name](), does)
+  await company.open()
+  await enter(page)
+  await chip('loseContext')
+  await expect(page.locator('.map-planet[data-task="T-0001"]')).toBeVisible()
+  await expect(page.getByRole('button', { name: 'In 3D' })).toBeVisible()
+  await chip('restoreContext')
+  await expect(seen(page, 'T-0001')).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Flat map' })).toBeVisible()
+})
+
 test('without 3D the flat map stays and offers nothing else', async ({ company, page }) => {
   await page.addInitScript(() => {
     localStorage.setItem('shape', 'space')
