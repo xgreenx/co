@@ -292,6 +292,11 @@ impl HireArgs {
                 "session {session} is a manager's: hire another session"
             )));
         }
+        if let Some(holder) = directory.loses(name, session) {
+            return Err(Refusal::new(format!(
+                "{name} is session {holder} in an open task, whose messages the member would get: give another name"
+            )));
+        }
         store
             .log(FOLDER, HIRE, |log| {
                 let hire = Hire { session, name, role };

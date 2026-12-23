@@ -25,7 +25,7 @@ use co_messages::envelope::{HeldRoute, MessageId, Recipient, SentTo, Told};
 use co_messages::members::KeptStaff;
 use co_messages::queue::{Item, OpenRoute};
 use co_staff::card::Card;
-use co_store::roster::{Change, FOLDER, Roster};
+use co_store::roster::{Change, Directory, FOLDER, Roster};
 use co_store::store::{Store, StoreError};
 use co_watch::ring::Staff as _;
 use jiff::{SignedDuration, Timestamp};
@@ -508,6 +508,32 @@ fn only_a_manager_hires_and_never_itself() {
         )
     );
     assert_eq!(case.roster().members(), []);
+}
+
+/// A name that another session has in an open task is not given away: its messages would go to the member. The session
+/// itself keeps its name at its hire. Break: hire without a look at the tasks.
+#[test]
+fn a_hire_takes_no_name_from_a_task_s_member() {
+    let case = Case::new();
+    case.daemon(None);
+    let hire = |session| ["staff", "hire", session, "developer", "--name", "dry-architect"];
+    let named = || {
+        let directory = Directory::load(case.folder.store()).expect("the members");
+        directory.resolve("dry-architect").expect("one member")
+    };
+    let ran = case.co("manager", &hire("local_fresh-1"), "");
+    assert_eq!(
+        (ran.code, ran.err.as_str()),
+        (
+            Some(1),
+            "co: dry-architect is session local_architect in an open task, whose messages the member would get: give \
+             another name\n"
+        )
+    );
+    assert_eq!(named(), ["local_architect"]);
+    let ran = case.co("manager", &hire("local_architect"), "");
+    assert_eq!((ran.code, ran.err.as_str()), (Some(0), ""));
+    assert_eq!(named(), ["local_architect"]);
 }
 
 /// A second from now, as a transcript writes a prompt's time: a prompt typed after a hold made now.

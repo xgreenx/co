@@ -1,7 +1,7 @@
 //! Members join the staff and leave it: each hire and fire checked against the roster as it stands.
 
 use co_core::company::{OWNER_LOGIN, OWNER_WORD};
-use co_core::{At, Build, MANAGER, Refusal};
+use co_core::{At, Build, MANAGER, PANEL, Refusal, WATCHER};
 use jiff::Timestamp;
 
 use super::{CLAUDE, Change, Roster, Session};
@@ -19,7 +19,7 @@ pub struct Hire<'h> {
 
 impl Roster {
     /// `hire`'s line at `now`, its role read in `build`. A message goes to a member's name before a role's, so a name
-    /// that is a role's or the owner's is refused; and the later hire of a name takes the place of the earlier, so a
+    /// that is a role's or the owner's is refused, and so is one co sends under; and the later hire of a name takes the place of the earlier, so a
     /// name on the staff is refused too.
     pub fn hire(&self, hire: Hire<'_>, build: &Build, now: Timestamp) -> Result<Change, Refusal> {
         let Hire { session, name, role } = hire;
@@ -40,9 +40,9 @@ impl Roster {
                 roles.join(", ")
             )));
         }
-        if roles.contains(name) || [MANAGER, OWNER_WORD, OWNER_LOGIN].contains(&name) {
+        if roles.contains(name) || [MANAGER, OWNER_WORD, OWNER_LOGIN, PANEL, WATCHER].contains(&name) {
             return Err(Refusal::new(format!(
-                "{name} is the address of a role or of the owner, whose messages the member would get: give it another name"
+                "{name} is the name of a role, of the owner or of co itself: give the member another"
             )));
         }
         if let Some(held) = self.member(name) {
