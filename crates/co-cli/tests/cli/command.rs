@@ -611,7 +611,7 @@ fn each_command_meets_the_queue_as_it_says() {
                 "publish",
                 "recall release",
                 "needs",
-                "decision list",
+                "decision list T-0001",
                 "decision show P-0001",
                 "pr diff https://github.com/ada/company/pull/9",
                 "pr state https://github.com/ada/company/pull/9",
