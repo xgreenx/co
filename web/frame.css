@@ -124,6 +124,10 @@ details.ask:not([open]) { border-color: var(--line); background: none; box-shado
   header > .quiet { grid-column: 2; font-size: 0.8125rem; text-align: right; }
   #read { grid-row: 3; align-self: end; }
   #unread { grid-row: 4; align-self: start; }
+  /* A stop of all work adds a line and a button, which need the whole width. */
+  #say:has(> .quiet:not([hidden])) { grid-column: 1 / -1; grid-row: 3; margin-bottom: 0.4rem; }
+  #say:has(> .quiet:not([hidden])) ~ #unread { grid-row: 4; }
+  #say:has(> .quiet:not([hidden])) ~ #read { grid-row: 5; }
 }
 
 /* What a button does, in full; a text keeps its lines, and its signs turn round nothing outside it */
