@@ -713,7 +713,7 @@ fn a_run_github_refused_for_billing_is_not_red() {
 }
 
 /// GitHub's rate limit pays an annotation asked of each check of each PR as one connection more. Break: ask it in
-/// checks.graphql, or after it of a check that did not fail.
+/// checks.graphql, or send the second query with no id.
 #[test]
 fn a_head_with_no_failed_check_run_costs_one_query_without_annotations() {
     let engine = reference("https://github.com/acme-labs/engine/pull/35");
@@ -760,7 +760,8 @@ const STATUSES: &str = include_str!("../checks/statuses-failed-apart.json");
 
 /// CI is red since the first of its failing checks ended: a check that fails after it leaves that time, a rerun moves
 /// it. Break: read the last one's end, and each check that fails beside the first is a new failure; count the runs
-/// GitHub refused for billing, and a rerun beside one of them ends at the same time.
+/// GitHub refused for billing, and a rerun beside one of them ends at the same time; ask the annotation of a run that
+/// passed, and it costs a connection.
 #[test]
 fn ci_is_red_since_the_first_check_that_ran_and_failed() {
     let tools = "https://github.com/acme/tools/pull/48";
@@ -787,6 +788,13 @@ fn ci_is_red_since_the_first_check_that_ran_and_failed() {
         assert_eq!(checks[&reference(pr)].failed, ended, "{pr}");
         let query = asked(&script, 0);
         assert!(query.contains("completedAt") && query.contains("createdAt"), "{query}");
+        if pr == tools {
+            let annotations = asked(&script, 1);
+            assert!(
+                annotations.contains(r#"(ids: ["run-1", "run-4", "run-5"])"#),
+                "{annotations}"
+            );
+        }
     }
 }
 
