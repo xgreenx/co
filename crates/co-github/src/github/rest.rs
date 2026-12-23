@@ -1,11 +1,11 @@
 //! GitHub's REST answers, each read into the fields co takes from it. A field GitHub leaves null or out where it has
 //! nothing to say is an `Option`; an answer without any other field is refused.
 
-use co_core::{Repo, Sha};
+use co_core::{Conclusion, Repo, Sha};
 use serde::Deserialize;
 use serde::de::IgnoredAny;
 
-use crate::github::actions::{ActionsRun, Conclusion, Issue, JobAttempt, RunEvent, RunStand, RunStatus, WorkflowRun};
+use crate::github::actions::{ActionsRun, Issue, JobAttempt, RunEvent, RunStand, RunStatus, WorkflowRun};
 use crate::github::graphql::{Author, Post};
 use crate::github::pull_request::{Compare, FileDiff, GitHubReview, Note, WrittenBy};
 use crate::github::stamp::Stamp;
@@ -229,6 +229,7 @@ pub(crate) struct Run {
     conclusion: Option<Conclusion>,
     pub(crate) run_attempt: u64,
     run_started_at: Stamp,
+    updated_at: Stamp,
 }
 
 impl Run {
@@ -240,6 +241,7 @@ impl Run {
             head: self.head_sha,
             url: self.html_url,
             started: self.run_started_at.0,
+            changed: self.updated_at.0,
             conclusion: self.conclusion,
             attempt: self.run_attempt,
         }
