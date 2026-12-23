@@ -1007,7 +1007,7 @@ impl Desk {
         self.clock.now().into()
     }
 
-    fn wind(&self, by: SignedDuration) {
+    pub(crate) fn wind(&self, by: SignedDuration) {
         let mut now = self.clock.0.lock().expect("the clock");
         *now = now.checked_add(by).expect("a later moment");
     }
