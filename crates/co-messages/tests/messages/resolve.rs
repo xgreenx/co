@@ -1,6 +1,7 @@
-//! `queue.resolve`, `queue.gate`, `pr.hold` and `pr.unhold` through their served routes: while a manager's gate stands, each ask
-//! logged after it holds its member's forward steps until the member answers it, hands it on or parks it; a park
-//! returns the ask at its moment, its awaited answer or its pull request's settle; no member resolves another's ask.
+//! `queue.resolve`, `queue.gate`, `pr.hold` and `pr.unhold` through their served routes: while a manager's gate stands,
+//! each ask logged after it holds its member's forward steps until the member answers it, hands it on or parks it; a
+//! park returns the ask at its moment, its awaited answer or its pull request's settle; no member resolves another's
+//! ask; a pull request stays held until its holder or a manager lets it go.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::atomic::{AtomicUsize, Ordering};
