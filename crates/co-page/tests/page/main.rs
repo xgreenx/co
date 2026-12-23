@@ -5,6 +5,7 @@ mod follow;
 mod members;
 mod parts;
 mod roles;
+mod rows;
 mod tasks;
 mod waits;
 mod wishes;

@@ -34,6 +34,7 @@ use co_page::day::Days;
 use co_page::follow::Follows;
 use co_page::members::Crews;
 use co_page::roles::RoleSetups;
+use co_page::rows::TaskPlan;
 use co_page::tasks::OpenTasks;
 use co_page::waits::OwnerWaits;
 use co_page::wishes::WishList;
@@ -322,6 +323,11 @@ impl<'d> Routes<'d> {
             staff: self.staff.clone(),
             screens: self.screens.clone(),
         };
+        let rows = TaskPlan {
+            store: store.clone(),
+            staff: self.staff.clone(),
+            screens: self.screens.clone(),
+        };
         let days = Days {
             staff: self.staff.clone(),
             screens: self.screens.clone(),
@@ -348,6 +354,7 @@ impl<'d> Routes<'d> {
             Arc::new(wishes),
             Arc::new(queues),
             Arc::new(standings),
+            Arc::new(rows),
             Arc::new(days),
             Arc::new(follows),
             Arc::new(crews),

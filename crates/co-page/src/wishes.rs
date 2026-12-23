@@ -1,8 +1,5 @@
 //! `page.wishes`: what the owner wished for, and how far each wish is.
 
-mod named;
-
-use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use co_core::daemon::{Route, Serves};
@@ -13,8 +10,8 @@ use co_store::task::{TaskFile, Tasks as _};
 use serde::{Deserialize, Serialize};
 
 use crate::link::PrLink;
-use crate::reader::{Reader, repos};
-use named::{Named, named, tasks};
+use crate::plans::{Named, Places, Plans, RowState, TaskRow, named, tasks};
+use crate::reader::Reader;
 
 /// `page.wishes`: the list `page.toml` names, in its order.
 pub struct WishesRoute;
@@ -55,7 +52,7 @@ pub struct Wish {
     /// The state the list gives, where the rows say otherwise.
     pub written: Option<Line>,
     /// The rows that make it, less those no plan has.
-    pub rows: Vec<WishRow>,
+    pub rows: Vec<TaskRow>,
     /// The rows the list names and no plan has.
     pub lost: Vec<LostRow>,
     /// The pull requests it links.
@@ -70,31 +67,6 @@ pub enum Kind {
     Action,
     /// Anything else.
     Wish,
-}
-
-/// A row that makes a wish.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct WishRow {
-    /// Its task.
-    pub task: TaskId,
-    /// Its id.
-    pub row: Line,
-    /// How far it is.
-    pub state: RowState,
-}
-
-/// How far a row is.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub enum RowState {
-    /// Nobody works on it yet.
-    Waiting,
-    /// It is begun: a standing member holds it and it waits for no other row, or part of it is done.
-    Held,
-    /// It is done.
-    Done,
-    /// It was given up.
-    Dropped,
 }
 
 /// A row no plan has.
@@ -149,67 +121,24 @@ impl Serves for WishList {
         let text = self.store.read(&path).map_err(|e| refused(e.to_string()))?;
         let text = text.ok_or_else(|| refused("no such file among the tasks".to_owned()))?;
         let list = Plan::from(String::from_utf8_lossy(&text).as_ref());
-        let places = self
-            .staff
-            .read(|index, _| Places(index.tasks().map(|task| (task.id.clone(), repos(task))).collect()))?;
-        let plans = self.plans(&list);
+        let places = self.staff.read(|index, _| Places::of(index))?;
+        let plans = Plans::of(
+            &*self.store,
+            list.lines().flat_map(|line| tasks(line.cell(ROW).unwrap_or_default())),
+        );
         let keeper = path.split('/').next().unwrap_or_default();
         let wishes = list.lines().filter_map(|line| {
             // A bare `#7` in a line is a pull request of the task that keeps the list or of one the line names.
             let named = tasks(line.cell(ROW).unwrap_or_default());
-            let repos = named.flat_map(|task| places.of(task.as_str())).chain(places.of(keeper));
+            let repos = named
+                .flat_map(|task| places.repos(task.as_str()))
+                .chain(places.repos(keeper));
             reader.wish(&line, &plans, &places, &repos.collect::<Vec<_>>())
         });
         Ok(Wishes {
             wishes: wishes.collect(),
-            unread: plans.values().filter(|plan| plan.is_none()).count(),
+            unread: plans.unread(),
         })
-    }
-}
-
-/// The plan of each task the list names; none where it cannot be read.
-type Plans = BTreeMap<TaskId, Option<Planned>>;
-
-/// The rows of a task's plan.
-struct Planned {
-    /// They.
-    rows: Vec<Row>,
-    /// The open ones among them.
-    open: Vec<Row>,
-}
-
-/// The repositories of each task whose log reads.
-struct Places(BTreeMap<String, Vec<Repo>>);
-
-impl Places {
-    /// Those a bare `#7` in a text of `task` may mean: any where its log does not say which.
-    fn of(&self, task: &str) -> Vec<Repo> {
-        let known = self.0.get(task).cloned();
-        known.unwrap_or_else(|| self.0.values().flatten().cloned().collect())
-    }
-}
-
-impl WishList {
-    fn plans(&self, list: &Plan) -> Plans {
-        let lines = list.lines();
-        let cells = lines.filter_map(|line| line.cell(ROW).map(str::to_owned));
-        let cells: Vec<String> = cells.collect();
-        let mut plans = Plans::new();
-        for task in cells.iter().flat_map(|cell| tasks(cell)) {
-            plans.entry(task).or_insert_with_key(|task| {
-                let text = self.store.text(task.as_str(), TaskFile::Plan);
-                text.inspect_err(|error| tracing::warn!(%task, %error, "co-page: a wish's plan is not read"))
-                    .ok()
-                    .map(|text| {
-                        let plan = Plan::from(text.as_str());
-                        Planned {
-                            rows: plan.rows(),
-                            open: plan.open_rows(),
-                        }
-                    })
-            });
-        }
-        plans
     }
 }
 
@@ -228,32 +157,25 @@ impl Reader {
         let show = |cell: &str| self.line(cell, repos);
         let cell = line.cell(ROW).unwrap_or_default();
         let names = named(cell, |task| {
-            let plan = plans.get(task).and_then(Option::as_ref);
-            plan.map_or(&[][..], |plan| plan.rows.as_slice())
+            plans.get(task).map_or(&[][..], |plan| plan.rows.as_slice())
         });
         // A range names rows by their place alone, so each is judged by its own line too.
         let (mut rows, mut lost, mut unread) = (Vec::new(), Vec::new(), false);
         for Named { task, id, found } in names {
-            let Some(Some(plan)) = plans.get(&task) else {
+            let Some(plan) = plans.get(&task) else {
                 unread = true;
                 continue;
             };
             let row = show(&id);
-            let named = || plan.rows.iter().filter(|row| row.id() == id);
-            // Of two rows with one id the open one is meant, as when a member takes it.
-            match named()
-                .find(|row| row.open())
-                .or_else(|| named().next())
-                .filter(|_| found)
-            {
+            match plan.row(&id).filter(|_| found) {
                 None => lost.extend(row.map(|row| LostRow { task, row })),
                 Some(written)
                     if self
                         .screen
-                        .names([task.as_str(), &written.line], &places.of(task.as_str())) => {}
+                        .names([task.as_str(), &written.line], &places.repos(task.as_str())) => {}
                 Some(written) => {
                     let state = self.row_state(written, &plan.open);
-                    rows.extend(row.map(|row| WishRow { task, row, state }));
+                    rows.extend(row.map(|row| TaskRow { task, row, state }));
                 }
             }
         }
@@ -278,32 +200,12 @@ impl Reader {
             prs: PullRequestRef::linked(cell).map(PrLink::from).collect(),
         })
     }
-
-    /// How far `row` is, `open` the open rows of its plan.
-    fn row_state(&self, row: &Row, open: &[Row]) -> RowState {
-        if row.done() {
-            return RowState::Done;
-        }
-        if row.closed() {
-            return RowState::Dropped;
-        }
-        if row.half_done() {
-            return RowState::Held;
-        }
-        let standing = self.directory.staff.iter();
-        let mut names = standing.filter_map(|member| self.directory.names.get(member));
-        let waits = row.on_hold().is_some() || !row.first_of(open).is_empty();
-        match !waits && names.any(|name| row.owned_by(name)) {
-            true => RowState::Held,
-            false => RowState::Waiting,
-        }
-    }
 }
 
 /// The state of a wish the list calls `written` and that `rows` make, and whether the two differ. A row begun makes a
 /// planned wish one in work; none begun takes nothing back, since a plan doesn't say so of work that waits for its
 /// merge. All rows done says nothing of whether the thing is live, so the written state stands and differs.
-fn reckoned<'w>(written: &'w str, rows: &[WishRow]) -> (&'w str, bool) {
+fn reckoned<'w>(written: &'w str, rows: &[TaskRow]) -> (&'w str, bool) {
     let states = rows.iter().map(|row| row.state);
     let mut counted = states.filter(|state| *state != RowState::Dropped).peekable();
     if counted.peek().is_none() || ![PLANNED, IN_WORK].contains(&written) {
