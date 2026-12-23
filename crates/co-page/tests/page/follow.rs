@@ -1,8 +1,8 @@
 //! `page.follow`: what ends its wait, and how many wait at once.
 
-use std::sync::Arc;
+use std::sync::{Arc, mpsc};
 use std::thread;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use co_core::At;
 use co_core::daemon::Serves as _;
@@ -102,35 +102,32 @@ fn the_marks_of_an_earlier_daemon_are_answered_at_once() {
     );
 }
 
-/// Nothing announces that an ask began to wait, so asks that do not wait look until every place is taken. A look holds a
-/// place itself for a moment, so an ask it kept out asks again.
+/// While nothing moves, the refusal is the one answer that comes, and it says that every place is taken.
 #[test]
 fn an_ask_past_the_last_place_is_refused_until_one_ends() {
     let page = Page::open();
     let held = page.marks(None);
-    let look = || page.ask(Some(held), Duration::ZERO);
+    let (answers, answered) = mpsc::channel();
     thread::scope(|scope| {
-        let waits: Vec<_> = (0..FollowRoute::WAITS)
-            .map(|_| {
-                scope.spawn(|| {
-                    loop {
-                        if let Ok(answered) = page.ask(Some(held), FollowRoute::POLL) {
-                            break answered;
-                        }
-                    }
-                })
-            })
-            .collect();
-        let until = Instant::now() + Duration::from_secs(10);
-        while look().is_ok() {
-            assert!(Instant::now() < until, "a further ask was let in");
-            thread::yield_now();
+        for _ in 0..=FollowRoute::WAITS {
+            let answers = answers.clone();
+            let page = &page;
+            scope.spawn(move || {
+                answers
+                    .send(page.ask(Some(held), FollowRoute::POLL))
+                    .expect("a listener")
+            });
         }
+        let first = answered.recv().expect("an answer");
+        assert!(first.is_err(), "{first:?}");
         page.room.moved(Part::Store);
-        for wait in waits {
-            let answered = wait.join().expect("an answer");
-            assert_eq!(answered, Followed::Marks(moved(held, Part::Store)));
+        for _ in 0..FollowRoute::WAITS {
+            let marks = answered.recv().expect("an answer");
+            assert_eq!(marks, Ok(Followed::Marks(moved(held, Part::Store))));
         }
     });
-    assert!(look().is_ok(), "the places are free again");
+    assert!(
+        page.ask(Some(held), Duration::ZERO).is_ok(),
+        "the places are free again"
+    );
 }
