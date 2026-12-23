@@ -911,12 +911,6 @@ pub(crate) type Batch<T> = BTreeMap<String, Option<RepoNode<T>>>;
 /// The newest commits of a branch at one of them.
 pub(crate) const MERGED: &str = include_str!("../../graphql/merged.graphql");
 
-/// The merged query's answer: the repository, null where GitHub cannot resolve it.
-#[derive(Debug, Deserialize)]
-pub(crate) struct MergedAnswer {
-    pub(crate) repository: Option<HistoryAt>,
-}
-
 /// A commit's history, null for a commit GitHub cannot resolve.
 #[derive(Debug, Deserialize)]
 pub(crate) struct HistoryAt {
@@ -944,10 +938,10 @@ pub(crate) struct Numbered {
 /// A file at a commit, and the commit.
 pub(crate) const FILE: &str = include_str!("../../graphql/file.graphql");
 
-/// The file query's answer: the repository, null where GitHub cannot resolve it.
+/// What a query reads of one repository, null where GitHub cannot resolve that.
 #[derive(Debug, Deserialize)]
-pub(crate) struct FileAnswer {
-    pub(crate) repository: Option<FileAt>,
+pub(crate) struct InRepository<T> {
+    pub(crate) repository: Option<T>,
 }
 
 /// A commit, null for a ref GitHub cannot resolve, and what stands at a path of it, null where nothing does. Its

@@ -7,7 +7,7 @@ use percent_encoding::{AsciiSet, NON_ALPHANUMERIC, utf8_percent_encode};
 use serde::de::DeserializeOwned;
 
 use crate::github::error::GitHubError;
-use crate::github::graphql::{Annotated, Answer, Batch, Failure, Fragment, Nodes};
+use crate::github::graphql::{Annotated, Answer, Batch, Failure, Fragment, InRepository, Nodes};
 use crate::github::pause::{Pauses, Quota};
 use crate::github::process::{Done, Run, Tool};
 use crate::github::reader::{AppLogin, Calls, ReadTokens, Reader};
@@ -54,6 +54,24 @@ impl Api {
             api: self,
             account: None,
         }
+    }
+
+    /// What `query` reads of `repo`, with the repository's owner and name beside `texts`. The App resolves no repository
+    /// it is not installed on, so the login `gh` holds is asked for one it doesn't find.
+    pub(crate) fn repository<T: DeserializeOwned>(
+        &self,
+        repo: &Repo,
+        query: &str,
+        texts: &[(&str, &str)],
+    ) -> Result<T> {
+        let texts = [&[("owner", repo.owner()), ("name", repo.name())], texts].concat();
+        let mut answer: InRepository<T> = self.of(repo).graphql(query, &texts)?;
+        if answer.repository.is_none() && self.app(repo.owner()).is_some() {
+            answer = self.holder().graphql(query, &texts)?;
+        }
+        answer
+            .repository
+            .ok_or_else(|| GitHubError::Unreadable { repo: repo.to_owned() })
     }
 
     /// The App on `account`; none where it reads nothing there.
