@@ -1,9 +1,11 @@
 //! A merge and an approval of a pull request: what GitHub shows of each, and how an account does it.
 
 use co_core::{PullRequestRef, Sha};
+use serde::Serialize;
 
 use crate::act::{Act, ActError, Before, Stood};
 use crate::github::error::GitHubError;
+use crate::github::gh::Sign;
 use crate::github::rest::Pulled;
 use crate::{Gh, GitHub, Login, MergeMethod, ReviewState};
 
@@ -112,36 +114,40 @@ impl<'a> OnPull<'a> {
         })
     }
 
-    /// The arguments of the `gh` that does it.
-    pub(crate) fn args(self) -> Vec<String> {
-        let (repo, number, head) = (&self.pr.repo, self.pr.number, self.head);
-        let args = match self.merges {
+    /// Asks GitHub to do it, on the account of `sign`.
+    pub(crate) fn send(self, github: &Gh, sign: Sign<'_>) -> Result<(), GitHubError> {
+        let (route, sha) = (format!("repos/{}/pulls/{}", self.pr.repo, self.pr.number), self.head);
+        match self.merges {
             Some(how) => {
-                let how = match how {
+                let merge_method = match how {
                     MergeMethod::Rebase => "rebase",
                     MergeMethod::Merge => "merge",
                     MergeMethod::Squash => "squash",
                 };
-                [
-                    "PUT".to_owned(),
-                    format!("repos/{repo}/pulls/{number}/merge"),
-                    format!("sha={head}"),
-                    format!("merge_method={how}"),
-                ]
+                github.write("PUT", &format!("{route}/merge"), &Merging { sha, merge_method }, sign)
             }
-            None => [
-                "POST".to_owned(),
-                format!("repos/{repo}/pulls/{number}/reviews"),
-                format!("commit_id={head}"),
-                "event=APPROVE".to_owned(),
-            ],
-        };
-        let [method, route, first, second] = args;
-        let flags = ["api", "-X"].map(str::to_owned);
-        let field = || "-f".to_owned();
-        flags
-            .into_iter()
-            .chain([method, route, field(), first, field(), second])
-            .collect()
+            None => {
+                let review = Reviewing {
+                    commit_id: sha,
+                    event: "APPROVE",
+                };
+                github.write("POST", &format!("{route}/reviews"), &review, sign)
+            }
+        }
+        .map(drop)
     }
+}
+
+/// The body that merges a pull request. GitHub refuses it once the head is another one.
+#[derive(Serialize)]
+struct Merging<'a> {
+    sha: &'a Sha,
+    merge_method: &'static str,
+}
+
+/// The body that approves a pull request.
+#[derive(Serialize)]
+struct Reviewing<'a> {
+    commit_id: &'a Sha,
+    event: &'static str,
 }

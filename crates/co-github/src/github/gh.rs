@@ -8,6 +8,7 @@ use std::sync::Mutex;
 use std::time::Duration;
 
 use co_core::{PrState, PullRequestRef, Repo, RunRef, Sha};
+use serde::Serialize;
 use serde::de::IgnoredAny;
 
 use crate::github::actions::{ActionsRun, Annotation, Issue, IssueText, JobAttempt, RunStand, WorkflowRun};
@@ -46,6 +47,15 @@ pub struct Gh {
 
 /// An open PR's paths, with the base and head they were read at.
 type KeptFiles = ((String, String), Vec<String>);
+
+/// On whose account a write goes to GitHub, and under which lock.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Sign<'a> {
+    /// The App's token; none for the owner's stored login.
+    pub(crate) token: Option<&'a str>,
+    /// The act's lock, held until the write has ended.
+    pub(crate) lock: BorrowedFd<'a>,
+}
 
 impl Gh {
     /// The `gh` at this path, each call bounded by `DEADLINE`.
@@ -88,17 +98,19 @@ impl Gh {
         self.api.rest(&format!("repos/{}/pulls/{}", pr.repo, pr.number))
     }
 
-    /// `gh <args>`, a write, on the App's account with its `token`, else on the owner's. `lock` stays held until it
-    /// has ended.
-    pub(crate) fn write(&self, args: &[String], token: Option<&str>, lock: BorrowedFd<'_>) -> Result<()> {
-        let args: Vec<&str> = args.iter().map(String::as_str).collect();
+    /// What GitHub answers to `method` at `route` with `body`, a write on the account of `sign`.
+    pub(crate) fn write(&self, method: &str, route: &str, body: &impl Serialize, sign: Sign<'_>) -> Result<String> {
+        let body = serde_json::to_vec(body).map_err(|error| GitHubError::Shape {
+            what: format!("the body for {route}"),
+            answer: error.to_string(),
+        })?;
         let mut env = self.api.tool.env.clone().without_tokens();
-        if let Some(token) = token {
+        if let Some(token) = sign.token {
             env.0.insert("GH_TOKEN".into(), token.into());
         }
-        let command = self.api.tool.command(&args).env(env).hold(lock);
-        command.answer(&self.api.tool.process)?;
-        Ok(())
+        let args = ["api", "-X", method, route, "--input", "-"];
+        let command = self.api.tool.command(&args).env(env).input(body).hold(sign.lock);
+        command.answer(&self.api.tool.process)
     }
 
     /// The head GitHub holds for the PR now.

@@ -15,6 +15,7 @@ use crate::act::program::Programs;
 use crate::act::pull_request::OnPull;
 use crate::act::{Act, ActError, Acting, Before, Ended, Seen, Stood};
 use crate::github::error::GitHubError;
+use crate::github::gh::Sign;
 
 /// How long after its start an act may still show on GitHub, where its doer was slow or failed.
 const LATE: Duration = Duration::from_secs(600);
@@ -70,7 +71,13 @@ impl<S: AppSignIn, C: Clock> Doers<'_, S, C> {
                 Err(why) => return Ended::Refused(ActError::SignIn(why).to_string()),
             },
         };
-        match self.github.write(&on.args(), token.as_deref(), lock) {
+        match on.send(
+            self.github,
+            Sign {
+                token: token.as_deref(),
+                lock,
+            },
+        ) {
             Ok(()) => Ended::Open("GitHub took it and doesn't show it yet".into()),
             Err(GitHubError::Failed { stderr, .. }) => {
                 let why = self.programs.told(&stderr);
