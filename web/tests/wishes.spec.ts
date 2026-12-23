@@ -21,6 +21,15 @@ test('each wish stands under its heading with how far it is', async ({ company, 
   await page.screenshot({ path: info.outputPath('wishes.png'), fullPage: true })
 })
 
+test('the tabs stay on one row, with the open one in sight', async ({ company, page }) => {
+  await page.setViewportSize({ width: 390, height: 800 })
+  await company.open('/#wishes')
+  const tab = page.getByRole('link', { name: 'Wishes' })
+  await expect(tab).toBeInViewport({ ratio: 1 })
+  const tops = await page.locator('.switch a').evaluateAll((tabs) => tabs.map((one) => one.getBoundingClientRect().top))
+  expect(new Set(tops).size).toBe(1)
+})
+
 test('wishes are read while their view is open, and a link keeps the focus', async ({ company, page }) => {
   await company.open()
   await expect(page.locator('#read')).toContainText('Read at')

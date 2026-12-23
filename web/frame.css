@@ -83,7 +83,6 @@ details.ask:not([open]) { border-color: var(--line); background: none; box-shado
 @media (max-width: 37.5rem) {
   #roles:not([hidden]) { grid-template-columns: minmax(0, 1fr); }
   #roles nav { position: static; margin-bottom: 1.2rem; }
-  .switch { flex-wrap: wrap; }
 }
 
 /* What a button does, in full; a text keeps its lines, and its signs turn round nothing outside it */

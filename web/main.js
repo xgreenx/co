@@ -13,7 +13,6 @@ import { together } from './together.js'
 import { versions } from './versions.js'
 import { waiting } from './waiting.js'
 import { waits as waitsPage } from './waits.js'
-import { wishes } from './wishes.js'
 
 /** @import { Marks, Parts } from './answers.js' */
 
@@ -59,7 +58,8 @@ const ranks = priorities(byId('priorities'), open)
 const circle = ring(byId('ring'), open)
 const pins = versions(byId('versions'))
 const setups = roles(byId('roles'))
-const hopes = wishes(byId('wishes'))
+/** The view of the wishes, whose file comes when it is first opened. @type {ReturnType<typeof import('./wishes.js').wishes> | undefined} */
+let hopes
 
 /** Each view's place and its link; the address names it, and the first where it names none. */
 const VIEWS = /** @type {const} */ ([
@@ -106,7 +106,7 @@ function draw() {
   ranks.update(parts)
   circle.update(parts)
   pins.update(parts)
-  hopes.update(parts)
+  hopes?.update(parts)
   drawRole()
   drawView()
   drawCard()
@@ -169,12 +169,21 @@ depth.addEventListener('click', () => {
 const named = () => location.hash.match(/^#waits\/(.+)$/)?.[1]
 
 /** Shows the view that the address names; a card opens over the view that stands. */
+/** A narrow window holds only some of the tabs in its row: brings one into sight. @param {HTMLElement} tab */
+function show(tab) {
+  const row = /** @type {HTMLElement} */ (tab.parentElement)
+  const [here, all] = [tab.getBoundingClientRect(), row.getBoundingClientRect()]
+  row.scrollLeft += here.left + here.width / 2 - all.left - all.width / 2
+}
+
 function drawView() {
   const name = location.hash.slice(1).split('/')[0]
+  const before = view
   if (name !== 'task') view = VIEWS.find(([place]) => place === name)?.[0] ?? 'shape'
   for (const [place, link] of VIEWS) {
     byId(place).hidden = place !== view
     byId(link).ariaCurrent = place === view ? 'page' : null
+    if (place === view && view !== before) show(byId(link))
   }
   depth.hidden = view !== 'shape' || !deep
   byId('first').hidden = view !== 'shape' || !waiting(parts.waits).length
@@ -246,8 +255,20 @@ async function take(part, route, signal) {
  */
 function readOpened() {
   if (view === 'versions') readBeside('versions', 'versions.read')
-  if (view === 'wishes') readBeside('wishes', 'page.wishes')
+  if (view === 'wishes') {
+    readBeside('wishes', 'page.wishes')
+    void loadWishes()
+  }
   if (view === 'roles' && !parts.roles) readBeside('roles', 'page.roles')
+}
+
+/** Without a connection the next opening or answer asks for the file again. */
+async function loadWishes() {
+  if (hopes) return
+  const file = await import('./wishes.js').catch(() => null)
+  if (hopes || !file) return
+  hopes = file.wishes(byId('wishes'))
+  hopes.update(parts)
 }
 
 /** The last ask beside the others. @type {AbortController | undefined} */
