@@ -102,7 +102,8 @@ impl Serves for Follows {
     type Route = FollowRoute;
     type Error = Refusal;
 
-    /// The marks at once when the caller holds none or others, else once one moves, until the poll ends.
+    /// The marks at once when the caller holds none or others, else once one moves, until the poll ends. Refused once
+    /// the changes are heard no more: marks that stand still would pass an old page off as the present one.
     fn serve(&self, Follow { known, poll }: Follow) -> Result<Followed, Refusal> {
         let waiting = Waiting::of(&self.waiting).ok_or_else(|| {
             Refusal::new(format!(
@@ -112,11 +113,17 @@ impl Serves for Follows {
         })?;
         let deadline = Instant::now() + poll.min(FollowRoute::POLL);
         let moved = self.room.wait(deadline, |mailroom| {
+            if self.room.deaf() {
+                return Some(Err(Refusal::new(
+                    "the daemon hears no change of the tasks and the sessions any more; its log says why, and a restart \
+                     mends it",
+                )));
+            }
             let marks = self.marks(mailroom);
-            (known != Some(marks)).then_some(marks)
+            (known != Some(marks)).then_some(Ok(marks))
         });
         drop(waiting);
-        Ok(moved.map_or(Followed::Unchanged, Followed::Marks))
+        moved.map_or(Ok(Followed::Unchanged), |found| found.map(Followed::Marks))
     }
 }
 

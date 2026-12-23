@@ -3,7 +3,7 @@
 
 use std::collections::BTreeMap;
 use std::process;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, OnceLock};
 use std::time::Instant;
 
@@ -25,6 +25,8 @@ pub struct Room {
     /// session got an answer from its plan.
     served: AtomicU64,
     moves: Moves,
+    /// Whether the changes outside the mailroom are heard no more, so the counts in `moves` stand still.
+    deaf: AtomicBool,
 }
 
 /// A part of the company's state that changes outside the mailroom.
@@ -79,6 +81,7 @@ impl Room {
             waiting: Mutex::default(),
             served: AtomicU64::new(0),
             moves: Moves::default(),
+            deaf: AtomicBool::new(false),
         }
     }
 
@@ -115,11 +118,28 @@ impl Room {
         self.moves.of(part).load(Ordering::SeqCst)
     }
 
-    /// Wakes every waiter to look at a count that rose outside the mailroom.
+    /// Records that no change outside the mailroom is counted from now on, and wakes every waiter to look again.
+    pub fn deafen(&self) {
+        self.deaf.store(true, Ordering::SeqCst);
+        self.wake();
+    }
+
+    /// Whether [`Room::deafen`] said that such changes go uncounted.
+    pub fn deaf(&self) -> bool {
+        self.deaf.load(Ordering::SeqCst)
+    }
+
+    /// Wakes every waiter to look at what changed outside the mailroom. Before the open nobody waits here, and the
+    /// caller goes on: whoever waits for the open looks after it.
     fn wake(&self) {
-        // Taken and let go so no waiter looks between the count and the wake and sleeps past it.
-        drop(self.lock());
-        self.changed.notify_all();
+        let opening = self.opening.lock().unwrap_or_else(|_| Room::poisoned());
+        let opened = self.mailroom.get();
+        drop(opening);
+        if let Some(opened) = opened {
+            // Taken and let go so no waiter looks between the change and the wake and sleeps past it.
+            drop(opened.lock());
+            self.changed.notify_all();
+        }
     }
 
     /// How many normal turn ends [`Room::serve`] counted.

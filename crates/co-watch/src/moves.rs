@@ -30,7 +30,8 @@ pub struct Sources {
     pub sessions: SessionRecords,
 }
 
-/// The thread that follows [`Sources`] and counts each change in the room. Dropped, it stops.
+/// The thread that follows [`Sources`] and counts each change in the room. Dropped, it stops. However it ends, the room
+/// knows from then on that these changes go uncounted.
 pub struct Moves {
     inputs: Sender<Input>,
     thread: Option<JoinHandle<()>>,
@@ -41,9 +42,11 @@ impl Moves {
     pub fn start(room: Arc<Room>, sources: Sources) -> io::Result<Moves> {
         let (inputs, heard) = mpsc::channel();
         let mut follower = Follower::of(room, sources, Kernel::start(inputs.clone())?);
-        let thread = thread::Builder::new()
-            .name("co moves".to_owned())
-            .spawn(move || follower.run(&heard))?;
+        let thread = thread::Builder::new().name("co moves".to_owned()).spawn(move || {
+            let hearing = Hearing(Arc::clone(&follower.room));
+            follower.run(&heard);
+            drop(hearing);
+        })?;
         Ok(Moves {
             inputs,
             thread: Some(thread),
@@ -61,6 +64,15 @@ impl Drop for Moves {
         {
             tracing::error!("co_watch::moves: the thread panicked");
         }
+    }
+}
+
+/// Held while the changes are counted: dropped, by a panic too, it tells the room that they are no more.
+struct Hearing(Arc<Room>);
+
+impl Drop for Hearing {
+    fn drop(&mut self) {
+        self.0.deafen();
     }
 }
 

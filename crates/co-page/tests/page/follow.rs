@@ -102,6 +102,19 @@ fn the_marks_of_an_earlier_daemon_are_answered_at_once() {
     );
 }
 
+#[test]
+fn an_ask_is_refused_once_the_changes_are_heard_no_more_a_waiting_one_too() {
+    let page = Page::open();
+    let held = page.marks(None);
+    let waited = thread::scope(|scope| {
+        let waiting = scope.spawn(|| page.ask(Some(held), FollowRoute::POLL));
+        page.room.deafen();
+        waiting.join().expect("an answer")
+    });
+    assert!(waited.is_err(), "{waited:?}");
+    assert!(page.ask(None, Duration::ZERO).is_err(), "a first ask too");
+}
+
 /// While nothing moves, the refusal is the one answer that comes, and it says that every place is taken.
 #[test]
 fn an_ask_past_the_last_place_is_refused_until_one_ends() {

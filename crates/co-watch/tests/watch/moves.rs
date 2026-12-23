@@ -4,7 +4,8 @@ use std::fs::{self, OpenOptions};
 use std::io::Write as _;
 use std::path::PathBuf;
 use std::process::{Child, Command};
-use std::sync::Arc;
+use std::sync::{Arc, mpsc};
+use std::thread;
 use std::time::{Duration, Instant};
 
 use co_core::{Pid, SessionRecord, SessionRecords};
@@ -170,4 +171,29 @@ fn a_record_written_again_in_the_same_state_moves_nothing() {
     drop(moves);
     assert_eq!(company.room.moves(Part::Staff), 0);
     end(session);
+}
+
+#[test]
+fn the_room_knows_once_the_changes_are_heard_no_more() {
+    let company = Company::open();
+    let moves = company.follow();
+    assert!(!company.room.deaf());
+    drop(moves);
+    assert!(company.room.deaf());
+}
+
+/// A daemon whose log does not open ends all the same. Break: have `Room::wake` wait for the open.
+#[test]
+fn the_follower_ends_in_a_room_that_never_opened() {
+    let company = Company {
+        room: Arc::new(Room::opening()),
+        ..Company::open()
+    };
+    let (ended, end) = mpsc::channel();
+    let moves = company.follow();
+    thread::spawn(move || {
+        drop(moves);
+        ended.send(()).expect("a listener");
+    });
+    assert_eq!(end.recv_timeout(COUNTED_WITHIN), Ok(()));
 }
