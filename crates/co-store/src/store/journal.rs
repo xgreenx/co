@@ -138,9 +138,9 @@ impl Store {
         landed.map_err(|source| StoreError::Io { path, source })
     }
 
-    /// The journal's file: in the store's own git folder, none while the store has no work tree; in the root of a
-    /// store with no git.
-    fn journal(&self) -> Result<Option<PathBuf>, StoreError> {
+    /// The journal's file, whose every change says that a write landed: in the store's own git folder, none while the
+    /// store has no work tree; in the root of a store with no git.
+    pub fn journal(&self) -> Result<Option<PathBuf>, StoreError> {
         if !self.git {
             return Ok(Some(self.root.join(JOURNAL)));
         }
