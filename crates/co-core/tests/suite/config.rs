@@ -4,11 +4,12 @@ use std::collections::BTreeSet;
 use std::fs;
 use std::os::unix::fs::symlink;
 use std::path::{Path, PathBuf};
+use std::slice;
 
 use co_core::company::{OWNER_NAME_WORD, OWNER_WORD};
 use co_core::{
-    Account, AskedMethod, Build, Config, GateName, Group, Groups, MergedBy, ProjectName, PushRef, Repo, RouteName,
-    System,
+    Account, AskedMethod, Build, Changed, Config, Critical, GateName, Group, Groups, MergedBy, ProjectName, PushRef,
+    Repo, RouteName, Ruling, System,
 };
 use tempfile::TempDir;
 
@@ -236,6 +237,57 @@ fn a_change_of_named_paths_asks_for_its_run() {
     let small = config().approvals.merge;
     assert!(!small.asks_runs(&company));
     assert!(sample.asks_runs(&company));
+}
+
+/// The merge gate of another commit's approvals.toml takes the place of the loaded one, owners, needed verdicts and
+/// table alike, and every other gate stays. Break: leave the loaded owners in `with_merge_gate`.
+#[test]
+fn the_merge_gate_of_another_commit_takes_the_loaded_ones_place() {
+    let loaded = config();
+    let approvals = build().text("approvals.toml").expect("the approvals");
+    let merge = "[gate.merge]\nowners = [\"team-lead\"]";
+    assert!(approvals.contains(merge));
+    let elsewhere = approvals
+        .replace(merge, "[gate.merge]\nowners = [\"manager\"]")
+        .replace("owners = [\"release-operator\"]", "owners = [\"developer\"]")
+        .replace(r#""acme/site" = "squash""#, r#""acme/site" = "rebase""#);
+    let taken = loaded.with_merge_gate(&elsewhere).expect("a gate").approvals;
+    let owners = |gate: GateName| taken.gate(gate).map(|gate| gate.owners.clone());
+    assert_eq!(owners(GateName::Merge), Some(vec!["manager".to_owned()]));
+    assert_eq!(owners(GateName::Release), Some(vec!["release-operator".to_owned()]));
+    let site = "acme/site".parse().expect("a repo");
+    assert_eq!(taken.merge.method_of(&site), AskedMethod::Rebase);
+}
+
+/// A merge gate with a key this program does not know leaves every change to the owner, by that key's name, and one
+/// whose tested row holds such a field is refused. Break: drop `deny_unknown_fields` from `TestedRow`.
+#[test]
+fn a_merge_gate_with_an_unknown_field_merges_nothing() {
+    let sample = Build::compiled();
+    let loaded = Config::load(&sample).expect("the sample loads");
+    let approvals = sample.text("approvals.toml").expect("the approvals");
+    let with = |row: &str, field: &str| {
+        assert!(approvals.contains(row), "{row}");
+        loaded.with_merge_gate(&approvals.replacen(row, &format!("{row}{field}"), 1))
+    };
+    let frozen = with("[gate.merge]\n", "frozen = true\n").expect("a gate");
+    let repo = "ada/company".parse().expect("a repo");
+    let file = Changed {
+        path: "README.md",
+        previous: None,
+        lines: Some(vec!["a line"]),
+    };
+    let ruled = |config: &Config| {
+        config
+            .approvals
+            .merge
+            .ruling(&repo, slice::from_ref(&file), |_, _| true)
+    };
+    assert_eq!(ruled(&loaded), Ruling::Company);
+    assert_eq!(ruled(&frozen), Ruling::Owner(Critical::UnknownKey("frozen".to_owned())));
+    let refused = with("[[gate.merge.tested]]\n", "frozen = true\n").expect_err("a field no one knows");
+    assert!(refused.to_string().contains("frozen"), "{refused}");
+    assert!(with("[gate.merge]\nowners = [", "\"nobody\", ").is_err());
 }
 
 /// A merge table that leaves a repo without an answer, names an answer or a repo there is none of, or holds a pattern
