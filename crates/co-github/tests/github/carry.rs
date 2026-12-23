@@ -367,6 +367,43 @@ mod restacked {
 
 /// The PR stands on another one, `below`, whose head the verdict's commit A holds; both have trunk as their base. The
 /// other one is squashed onto trunk, and B merges trunk in.
+mod on_base {
+    use super::*;
+
+    impl Case {
+        fn on_base(&self, verdict: &Verdict) -> bool {
+            Carry::new(&self.github, self.known(), Carry::monotonic())
+                .on_base(URL, verdict)
+                .expect("GitHub answers")
+        }
+    }
+
+    /// Break: `Carry::on_base` false.
+    #[test]
+    fn a_verdict_given_before_the_base_moved_on_is_on_it() {
+        let mut case = Case::new("a_verdict_given_before_the_base_moved_on_is_on_it");
+        let head = case.change(GATE_PY, 9, "x = 1", "the PR's line");
+        let tip = case.main_moves("main moved");
+        case.based(&head, &tip);
+        assert!(case.on_base(&verdict(&head, Some(&case.fork))));
+        assert!(case.on_base(&verdict(&head, Some(&tip))));
+    }
+
+    /// Break: `Carry::on_base` true.
+    #[test]
+    fn a_verdict_given_on_another_branch_is_not_on_the_base() {
+        let mut case = Case::new("a_verdict_given_on_another_branch_is_not_on_the_base");
+        case.git(&["checkout", "-q", "-b", "other"]);
+        let other = case.change(GATE_PY, 1, "the other branch's line", "another branch");
+        case.on("feature");
+        case.git(&["merge", "-q", "--ff-only", "other"]);
+        let head = case.change(GATE_PY, 9, "x = 1", "the PR's line");
+        case.head(&head);
+        assert!(!case.on_base(&verdict(&head, Some(&other))));
+        assert!(!case.on_base(&verdict(&head, None)));
+    }
+}
+
 mod landed {
     use super::*;
 
@@ -452,6 +489,30 @@ mod landed {
         assert!(!pair.case.kept(&b, &verdict(&pair.a, Some(&pair.read_on))));
         pair.lands(|_| {});
         assert!(pair.kept());
+    }
+
+    /// The verdict was given on the PR below itself. Break: count one given on the base branch alone.
+    #[test]
+    fn a_verdict_given_on_the_pr_below_holds_once_that_one_has_landed() {
+        let mut pair = pair("a_verdict_given_on_the_pr_below_holds_once_that_one_has_landed");
+        pair.read_on = pair.case.git(&["rev-parse", "below"]);
+        pair.lands(|_| {});
+        assert!(pair.kept());
+    }
+
+    /// The PR stood on a second one above the one that landed, and that second one is still open. Break: leave out what
+    /// base the verdict was given on.
+    #[test]
+    fn an_open_pr_between_keeps_nothing() {
+        let mut pair = pair("an_open_pr_between_keeps_nothing");
+        pair.case.git(&["checkout", "-q", "-b", "between", "below"]);
+        pair.case.write("between.txt", &lines(&["in an open PR alone"]));
+        let between = pair.case.commit("the PR between");
+        assert!(pair.case.merges("between"));
+        pair.a = pair.case.git(&["rev-parse", "HEAD"]);
+        pair.read_on = between;
+        pair.lands(|_| {});
+        assert!(!pair.kept());
     }
 
     /// Break: `Carry::landed` true whatever the PR's lines.
