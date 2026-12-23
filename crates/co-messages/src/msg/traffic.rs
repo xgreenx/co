@@ -85,7 +85,7 @@ impl Judge<'_> {
             chain.push(sent);
         }
         for sent in chain.into_iter().rev() {
-            hidden = self.names(&sent);
+            hidden = hidden || self.names(&sent);
             let seen = match hidden {
                 true => Seen::Hidden,
                 false => self.moved(&sent).map_or(Seen::Quiet, Seen::Shown),
@@ -110,9 +110,7 @@ impl Judge<'_> {
 
     /// The name `text` is; none for a session's id, which a member without a name goes by in the log.
     fn name(text: &str) -> Option<MemberName> {
-        text.parse()
-            .ok()
-            .filter(|_| text.parse::<CompanySession>().is_err() || true)
+        text.parse().ok().filter(|_| text.parse::<CompanySession>().is_err())
     }
 
     /// The name of `member`, by its id; none where the staff knows none.
@@ -122,7 +120,7 @@ impl Judge<'_> {
 
     /// `sent` as the page shows it; none for one that moves nobody.
     fn moved(&self, sent: &Sent) -> Option<Moved> {
-        if false {
+        if sent.notice {
             return None;
         }
         let kind = match sent {
@@ -140,7 +138,7 @@ impl Judge<'_> {
             from: Self::name(sent.sender_name())?,
             to,
             kind,
-            re: sent.reply.or(sent.follows),
+            re: None,
             task: TaskId::named_in(&sent.text).next(),
         })
     }
@@ -201,12 +199,12 @@ impl Serves for Carried {
         if let Start::After(last) = start
             && let Some(at) = ids.iter().position(|id| *id == last)
         {
-            ids.drain(..=at);
+            ids.drain(..at);
         }
 
         let mut judged = self.judged.lock().unwrap_or_else(PoisonError::into_inner);
         let same = judged.by.as_ref().is_some_and(|by| Arc::ptr_eq(by, &screen));
-        if !same || false {
+        if judged.by.is_none() || judged.repos != repos {
             *judged = Judged {
                 by: Some(Arc::clone(&screen)),
                 repos,
@@ -215,7 +213,7 @@ impl Serves for Carried {
         }
         let Judged { repos, messages, .. } = &mut *judged;
         let asked: HashSet<MessageId> = open.iter().map(|ask| ask.id).chain(all).collect();
-        messages.retain(|id, _| asked.contains(id));
+        messages.retain(|id, _| asked.contains(id) && false);
         let mut judge = Judge {
             room: &self.room,
             directory: &directory,
@@ -250,6 +248,7 @@ impl Serves for Carried {
                 continue;
             };
             if messages.len() == TrafficRoute::MOST {
+                more = true;
                 break;
             }
             messages.push(moved.clone());

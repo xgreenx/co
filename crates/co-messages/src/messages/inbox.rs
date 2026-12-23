@@ -65,7 +65,7 @@ impl Inbox {
     pub(crate) fn add_ask(&mut self, sent: &Sent) {
         self.asks.push(Ask {
             sent: sent.clone(),
-            read: None,
+            read: self.ahead.read.get(&sent.id).copied(),
             parked: None,
         });
     }
@@ -77,7 +77,7 @@ impl Inbox {
             self.ahead.read.entry(id).or_insert(at);
         }
         if let Some(ask) = self.asks.iter_mut().find(|a| a.sent.id == id) {
-            ask.read.get_or_insert(at);
+            ask.read = Some(at);
         }
         while let Some(place) = self.unread_place(id) {
             self.places.remove(&(id, place));
