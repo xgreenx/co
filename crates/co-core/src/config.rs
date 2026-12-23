@@ -14,7 +14,7 @@ use serde::de::DeserializeOwned;
 use crate::company::{self, OWNER_WORD};
 use crate::git_dir::GitDir;
 use crate::home::Home;
-use crate::process::{Command, CommandRunner, Env, RunError};
+use crate::process::{Command, CommandRunner, Done, Env, RunError};
 use crate::realpath::Realpath;
 use crate::refusal::Refusal;
 use crate::role::MANAGER;
@@ -345,6 +345,25 @@ impl Build {
     /// Where the owner's page stands and who opens it, as `page.toml` says; none where it says nothing of it.
     pub fn site(&self) -> Result<Option<Site>, ConfigError> {
         Ok(self.toml::<PageFile>(PAGE)?.site)
+    }
+
+    /// [`Build::site`] as origin's main last held `page.toml`: a line of the working tree alone names nobody who vouches
+    /// for the owner.
+    pub fn site_on_main(&self, runner: &dyn CommandRunner) -> Result<Option<Site>, Refusal> {
+        Ok(self.on_main::<PageFile>(PAGE, runner)?.site)
+    }
+
+    /// The build file `name` as origin's main last held it.
+    fn on_main<T: DeserializeOwned>(&self, name: &str, runner: &dyn CommandRunner) -> Result<T, Refusal> {
+        let argv = ["git", "show", &format!("refs/remotes/origin/main:./{name}")].map(String::from);
+        let command = Command::new(argv, GIT_DEADLINE)
+            .cwd(&self.root)
+            .env(Env::current().real().for_repo());
+        let shown = runner
+            .run(&command)
+            .and_then(Done::checked)
+            .map_err(|error| Refusal::new(format!("{name} on origin's main is not read: {error}")))?;
+        Ok(Build::parse(name, &String::from_utf8_lossy(&shown.stdout))?)
     }
 
     /// The company's own texts that `co recall` searches, as `recall.toml` lists them; none without the file.
