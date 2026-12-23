@@ -451,8 +451,8 @@ impl<'a> Company<'a> {
     }
 
     /// The home of the store's daemon, whose Claude Code records and transcripts tell each member's conversation:
-    /// `HOME`'s beside a `COMPANY_TASKS` folder, else the user database's, which a
-    /// command cannot redirect by setting `HOME`.
+    /// `HOME`'s beside a `COMPANY_TASKS` folder, else the user database's, which a command cannot redirect by setting
+    /// `HOME`.
     pub fn records_home(&self) -> Result<Home, Refusal> {
         match self.copy()? {
             Some(_) => Ok(self.home()?.clone()),
@@ -562,7 +562,8 @@ pub struct Cli {
 }
 
 impl Cli {
-    /// Runs the command: the exit code it ended with (`co msg wait` exits 2 on a timeout), or 1 with `co: <why>` on standard error when co refused it.
+    /// Runs the command: the exit code it ended with (`co msg wait` exits 2 on a timeout), or 1 with `co: <why>` on
+    /// standard error when co refused it.
     pub fn run(self) -> ExitCode {
         let env = Env::current();
         let mut out = io::stdout();
