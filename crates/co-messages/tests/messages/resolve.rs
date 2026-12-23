@@ -5,15 +5,18 @@
 use std::collections::BTreeSet;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
+use std::thread;
+use std::time::Duration;
 
 use co_core::daemon::{Caller, Handler, Reply, Route};
 use co_core::{At, Clock, Limit, Never, PullRequestRef, Refusal, StaffLimits, TaskId};
 use co_fixtures::member_name;
 use co_messages::answer::{Answer, Asking, Identify, Served};
+use co_messages::awaited::{Add, AddRoute, DoneRoute, Follow, FollowRoute, Followed, ListRoute, Recommend};
 use co_messages::envelope::{Kind, MergeAsk, MessageId, Outgoing, ReadRoute, SendRoute, SentTo};
 use co_messages::members::{Reach, Staff};
 use co_messages::messages::mailroom::{History, Mailroom};
-use co_messages::messages::record::{Sent, Until, Wake};
+use co_messages::messages::record::{Ending, Sent, Until, Wake};
 use co_messages::messages::room::Room;
 use co_messages::msg::delivered::Deliveries;
 use co_messages::msg::reads::Reading;
@@ -132,12 +135,12 @@ struct Prs {
 }
 
 impl Settlements for Prs {
-    fn settled(&self, pr: &PullRequestRef) -> Result<bool, Refusal> {
+    fn settled(&self, pr: &PullRequestRef) -> Result<Option<Ending>, Refusal> {
         match pr.number {
-            13 => Ok(true),
+            13 => Ok(Some(Ending::Merged("ada".to_owned()))),
             14 => Err(Refusal::new("gh: HTTP 502")),
-            15 => Ok(self.reads_of_15.fetch_add(1, Ordering::SeqCst) > 0),
-            _ => Ok(false),
+            15 => Ok((self.reads_of_15.fetch_add(1, Ordering::SeqCst) > 0).then(|| Ending::Merged("ada".to_owned()))),
+            _ => Ok(None),
         }
     }
 }
@@ -162,6 +165,140 @@ struct Desk {
     clock: Arc<Hands>,
     sending: Sending,
     reading: Reading,
+}
+
+/// The owner's list, asked of a desk.
+trait OwnersList {
+    /// `who`'s item to do `what`, which waits on `pr`, its number.
+    fn add(&self, who: &'static str, what: &str, pr: Option<&str>) -> Result<u32, String>;
+
+    /// The numbers on the list, as `who` reads it.
+    fn listed(&self, who: &'static str) -> Vec<u32>;
+
+    /// What `who`, holding the list as of `known`, is answered by a poll of `poll`.
+    fn follow(&self, who: &'static str, known: Option<u64>, poll: Duration) -> Followed;
+}
+
+impl OwnersList for Desk {
+    fn add(&self, who: &'static str, what: &str, pr: Option<&str>) -> Result<u32, String> {
+        let add = Add {
+            what: what.to_owned(),
+            recommend: Recommend::Yes,
+            link: pr.map(|pr| pr.parse().expect("a PR")),
+        };
+        Desk::ask::<AddRoute, _>(self.sending.clone(), who, &add).map(|item| item.n)
+    }
+
+    fn listed(&self, who: &'static str) -> Vec<u32> {
+        let items = Desk::ask::<ListRoute, _>(self.sending.clone(), who, &()).expect("the list");
+        items.iter().map(|item| item.n).collect()
+    }
+
+    fn follow(&self, who: &'static str, known: Option<u64>, poll: Duration) -> Followed {
+        Desk::ask::<FollowRoute, _>(self.sending.clone(), who, &Follow { known, poll }).expect("a poll")
+    }
+}
+
+/// Break: take a number from how many items stand on the list, and the third item gets the second's number.
+#[test]
+fn a_manager_s_item_stands_on_the_list_every_member_reads_until_a_manager_takes_it_off() {
+    let desk = Desk::new();
+    assert_eq!(desk.add(BOSS, "Pick a name.", None), Ok(1));
+    assert_eq!(desk.add(BOSS, "Merge the menu.", Some(PR)), Ok(2));
+    assert_eq!(desk.listed(ME), [1, 2]);
+
+    let done = Desk::ask::<DoneRoute, _>(desk.sending.clone(), BOSS, &2);
+    assert_eq!(done.map(|item| item.what), Ok("Merge the menu.".to_owned()));
+    let again = Desk::ask::<DoneRoute, _>(desk.sending.clone(), BOSS, &2);
+    assert_eq!(
+        again.map(|item| item.n),
+        Err("no item 2 is on the owner's list; `co wait list` prints it".to_owned())
+    );
+    assert_eq!(desk.add(BOSS, "Pay the printer.", None), Ok(3));
+    assert_eq!(desk.listed(BOSS), [1, 3]);
+}
+
+/// Break: drop the manager check from either route, and any member lights the owner's mark or puts it out.
+#[test]
+fn only_a_manager_adds_an_item_or_takes_one_off() {
+    let desk = Desk::new();
+    assert_eq!(desk.add(BOSS, "Pick a name.", None), Ok(1));
+    let refused = "the owner's list is a manager's to change";
+    for who in [ME, LEAD] {
+        assert_eq!(desk.add(who, "Pay me.", None), Err(refused.to_owned()));
+        let done = Desk::ask::<DoneRoute, _>(desk.sending.clone(), who, &1);
+        assert_eq!(done.map(|item| item.n), Err(refused.to_owned()));
+    }
+    assert_eq!(desk.listed(BOSS), [1]);
+}
+
+/// PR 13 merged, PR 14 does not read. Break: log the item before the read, and one that nothing ends stands there.
+#[test]
+fn an_item_nothing_would_end_or_of_more_than_one_line_is_not_added() {
+    let desk = Desk::new();
+    let pr = |number: u32| format!("https://github.com/ada/company/pull/{number}");
+    for (what, on, said) in [
+        ("Merge it.", Some(pr(13)), "was merged by ada already"),
+        ("Merge it.", Some(pr(14)), "did not read on GitHub"),
+        ("Merge it.\nThen rest.", None, "one line"),
+        ("Merge it.\u{2028}Then rest.", None, "one line"),
+        ("  ", None, "empty"),
+    ] {
+        let refused = desk.add(BOSS, what, on.as_deref()).expect_err("a refusal");
+        assert!(refused.contains(said), "{refused}");
+    }
+    assert_eq!(desk.listed(BOSS), Vec::<u32>::new());
+}
+
+/// PR 15 is open at the read before its item logs and merged at the next. Break: leave out the read after the add, and
+/// the item stays until the daemon's next start.
+#[test]
+fn a_pr_that_merged_while_its_item_was_added_takes_it_off_and_tells_its_manager() {
+    let desk = Desk::new();
+    let pr = "https://github.com/ada/company/pull/15";
+    assert_eq!(desk.add(BOSS, "Merge the menu.", Some(pr)), Ok(1));
+    assert_eq!(desk.listed(BOSS), Vec::<u32>::new());
+    let told: Vec<(String, Wake)> = desk.room.read(|mailroom| {
+        let unread = mailroom.inbox(BOSS).unread();
+        unread.map(|sent| (sent.text.clone(), sent.wakes())).collect()
+    });
+    let text = format!(
+        "{pr} was merged by ada at {}. Off the owner's list:\n- 1: Merge the menu.",
+        desk.at()
+    );
+    assert_eq!(told, [(text, Wake::Now)]);
+}
+
+/// Break: answer a poll by the list's length, and an item taken off as another came shows no change.
+#[test]
+fn a_follower_gets_the_list_at_once_and_again_only_when_it_changed() {
+    let desk = Desk::new();
+    let Followed::List { changes, items } = desk.follow(BOSS, None, Duration::ZERO) else {
+        panic!("the first poll answers the list, empty or not");
+    };
+    assert_eq!(items, []);
+    assert_eq!(desk.follow(BOSS, Some(changes), Duration::ZERO), Followed::Unchanged);
+
+    // A minute's poll answered at once: the add woke it.
+    let (parked, found) = thread::scope(|scope| {
+        let poll = scope.spawn(|| desk.follow(BOSS, Some(changes), FollowRoute::POLL));
+        let added = desk.add(BOSS, "Pick a name.", None);
+        (added, poll.join().expect("the poll"))
+    });
+    assert_eq!(parked, Ok(1));
+    let Followed::List { changes: later, items } = found else {
+        panic!("the add answers the poll: {found:?}");
+    };
+    assert_ne!(later, changes);
+    assert_eq!(items.iter().map(|item| item.n).collect::<Vec<_>>(), [1]);
+}
+
+/// Break: answer the list to whoever asks, and the mark stands in every session.
+#[test]
+fn a_member_that_is_no_manager_follows_nothing() {
+    let desk = Desk::new();
+    assert_eq!(desk.add(BOSS, "Pick a name.", None), Ok(1));
+    assert_eq!(desk.follow(ME, None, FollowRoute::POLL), Followed::NotManager);
 }
 
 impl Desk {

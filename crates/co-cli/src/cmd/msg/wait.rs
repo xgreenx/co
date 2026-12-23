@@ -1,6 +1,7 @@
 //! `co msg wait`: ends when a message comes, one wait per session.
 
 use super::{Mail, Print as _};
+use crate::NO;
 use crate::cmd::update::CURRENT;
 use clap::Args;
 use co_core::daemon::{Daemon, Unanswered, ask};
@@ -39,7 +40,7 @@ impl FromStr for Timeout {
 
 /// How much longer than its poll one wait may take to answer. The daemon answers none when the poll ends, so only a
 /// daemon that stopped answering runs this out.
-const ANSWER_MARGIN: Duration = Duration::from_secs(10);
+pub(crate) const ANSWER_MARGIN: Duration = Duration::from_secs(10);
 
 /// `co msg wait`.
 #[derive(Debug, Args)]
@@ -121,7 +122,7 @@ impl Wait {
                     "no message within {:.0} s; run co msg wait again\n",
                     self.timeout.map_or(0.0, |timeout| timeout.0.as_secs_f64())
                 ),
-                ExitCode::from(2),
+                ExitCode::from(NO),
             ),
         };
         mail.out.print(line)?;
@@ -164,7 +165,7 @@ impl Wait {
     /// of the binaries and turns `co-current` there to it, so a wait the daemon refuses as the build before it runs
     /// that one in its place. None while the link names this binary, or with no link beside it. The two are compared
     /// as files, so a running binary the update has since removed is not the current one.
-    fn rebuilt() -> Option<PathBuf> {
+    pub(crate) fn rebuilt() -> Option<PathBuf> {
         let running = Process(Pid::own().0).file()?;
         let current = running.parent()?.join(CURRENT).canonicalize().ok()?;
         let file = |path: &Path| path.metadata().ok().map(|meta| (meta.dev(), meta.ino()));

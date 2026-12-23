@@ -158,10 +158,10 @@ pub struct QueueArgs {
 }
 
 impl QueueArgs {
-    /// The review queue: folded here with no carry on a `COMPANY_TASKS` folder, whose PRs GitHub does not hold, else
+    /// The review queue: folded here with no carry on a `CO_STORE` folder, whose PRs GitHub does not hold, else
     /// the daemon's, which reads each PR's carry from GitHub.
     fn read(&self, company: &Company<'_>) -> Result<Queue, Refusal> {
-        match company.var(crate::COMPANY_TASKS) {
+        match company.copy_folder() {
             Some(_) => {
                 let limits = company
                     .build()

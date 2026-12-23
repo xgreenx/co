@@ -18,12 +18,12 @@ use thiserror::Error;
 
 use crate::cmd::msg::Print;
 use crate::cmd::msg::ring::Machine;
-use crate::{Checked, Command, Company, Context};
+use crate::{Checked, Command, Company, Context, NO};
 
 /// `cut`: the staff-cut judge over sessions' usage stops.
 #[derive(Debug, Subcommand)]
 pub enum LimitsArgs {
-    /// Whether this session's turn was cut with the staff's (exit 0: go on) or waits for the owner (exit 1).
+    /// Whether this session's turn was cut with the staff's (exit 0: go on) or waits for the owner (exit 3).
     Cut,
 }
 
@@ -43,7 +43,7 @@ impl Command for LimitsArgs {
                 Ok(if verdict.on {
                     ExitCode::SUCCESS
                 } else {
-                    ExitCode::FAILURE
+                    ExitCode::from(NO)
                 })
             }
         }

@@ -13,7 +13,7 @@ use co_roles::knowledge::{
     Check, Checkout, Checkouts, Finding, Gate, Knowledge, Named, Outside, Playbooks, PrVerdicts, State, Verdict,
 };
 
-use crate::{Checked, Command, Company, Context};
+use crate::{Checked, Command, Company, Context, NO};
 
 /// `knowledge`: cited decision records and each product repository's playbook.
 #[derive(Debug, Subcommand)]
@@ -35,7 +35,7 @@ pub struct KnowledgeCommand {
 /// What `knowledge` does.
 #[derive(Debug, Subcommand)]
 enum Action {
-    /// Verify every record and playbook; exits 1 on an error.
+    /// Verify every record and playbook; exits 3 on an error.
     Check {
         /// A product checkout to verify citations against.
         #[arg(long = "repo", value_name = "OWNER/REPO=PATH[@REF]")]
@@ -64,15 +64,6 @@ enum Action {
         /// Only pairs that include a record added since this ref.
         #[arg(long)]
         base: Option<String>,
-    },
-    /// Print each record's computed status.
-    Status {
-        /// A product checkout to verify citations against.
-        #[arg(long = "repo", value_name = "OWNER/REPO=PATH[@REF]")]
-        repos: Vec<Named>,
-        /// Ask GitHub whether each cited pull request merged.
-        #[arg(long)]
-        online: bool,
     },
     /// Print one repository's playbook.
     Load {
@@ -127,34 +118,15 @@ impl Action {
             }
             Action::Pairs { base } => {
                 let knowledge = Knowledge::load(root)?;
-                let new = match base.map(|base| knowledge.added(&base)).transpose() {
-                    Ok(new) => new,
-                    Err(why) => {
-                        return Ok(Answer::err(
-                            format!("co knowledge pairs: error: {why}\n"),
-                            ExitCode::from(2),
-                        ));
-                    }
-                };
+                let new = base
+                    .map(|base| knowledge.added(&base))
+                    .transpose()
+                    .map_err(|why| Refusal::new(format!("co knowledge pairs: {why}")))?;
                 let pairs = knowledge.candidates(new.as_ref());
                 let listed = pairs.iter().map(|pair| {
                     let (first, second) = (pair.first, pair.second);
                     let named = format!("{:.2} {}: {} | {}", pair.score, pair.why, first.id, second.id);
                     format!("{named}\n  {}\n  {}\n", first.statement, second.statement)
-                });
-                Ok(Answer::out(listed.collect()))
-            }
-            Action::Status { repos, online } => {
-                let knowledge = Knowledge::load(root)?;
-                let checkouts: Checkouts = repos.into_iter().map(|named| (named.repo, named.checkout)).collect();
-                let prs = online
-                    .then(|| company.github().map(|gh| knowledge.merged(&gh)))
-                    .transpose()?;
-                let mut statuses: Vec<_> = knowledge.statuses(&checkouts, prs.as_ref()).into_iter().collect();
-                statuses.sort_by(|a, b| a.0.cmp(b.0));
-                let listed = statuses.iter().map(|(id, status)| {
-                    let line = format!("{:10} {id} {}", status.state.name(), status.state.detail());
-                    format!("{}\n", line.trim_end())
                 });
                 Ok(Answer::out(listed.collect()))
             }
@@ -213,7 +185,7 @@ impl Action {
                     ),
                     err: String::new(),
                     code: if errors > 0 {
-                        ExitCode::FAILURE
+                        ExitCode::from(NO)
                     } else {
                         ExitCode::SUCCESS
                     },

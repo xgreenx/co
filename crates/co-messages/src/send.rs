@@ -12,15 +12,16 @@ use crate::answer::{Answer, Asking};
 use crate::envelope::{Kind, Outgoing, Recipient, SendRoute, SentTo};
 use crate::members::{Reach, Staff};
 use crate::messages::mailroom::Mailroom;
-use crate::messages::record::{MergeLine, MessageId, Record, Sent, Wake};
+use crate::messages::record::{Ending, MergeLine, MessageId, Record, Sent, Wake};
 use crate::messages::room::Room;
 use crate::msg::wait::Hearing;
 use crate::msg::window::Window;
 
-/// What reads whether a pull request merged or closed: an ask parked until one that has would wait for nothing.
+/// What reads whether a pull request merged or closed: an ask parked until one that has, or an item on the owner's list,
+/// would wait for nothing.
 pub trait Settlements: Send + Sync {
-    /// Whether `pr` merged or closed, as GitHub reads it now.
-    fn settled(&self, pr: &PullRequestRef) -> Result<bool, Refusal>;
+    /// How `pr` merged or closed, as GitHub reads it now; none while it is open.
+    fn settled(&self, pr: &PullRequestRef) -> Result<Option<Ending>, Refusal>;
 }
 
 /// What finds a credential in a message's text.

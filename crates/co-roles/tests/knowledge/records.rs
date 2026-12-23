@@ -281,17 +281,17 @@ fn statuses_mark_live_superseded_and_stale() -> Outcome {
         &record(PAGES).key("api/ribbon").quote("fn vanished", 9),
     )?;
     let knowledge = w.load()?;
-    let found: BTreeMap<&str, &str> = knowledge
+    let found: BTreeMap<&str, State> = knowledge
         .statuses(&w.checkouts(None), None)
         .iter()
-        .map(|(id, status)| (*id, status.state.name()))
+        .map(|(id, status)| (*id, status.state))
         .collect();
     assert_eq!(
         found,
         BTreeMap::from([
-            ("repos/acme/station/heat-source", "live"),
-            ("repos/acme/station/heat-source-ws", "superseded"),
-            ("repos/acme/station/gone", "stale"),
+            ("repos/acme/station/heat-source", State::Live),
+            ("repos/acme/station/heat-source-ws", State::Superseded),
+            ("repos/acme/station/gone", State::Stale),
         ])
     );
     Ok(())

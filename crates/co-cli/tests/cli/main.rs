@@ -4,7 +4,7 @@
 //! while a child another test started still holds it open.
 
 mod agent;
-mod check;
+mod awaited;
 mod cli;
 mod command;
 mod company;

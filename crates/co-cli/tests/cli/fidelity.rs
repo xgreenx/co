@@ -113,7 +113,7 @@ impl Desk {
         }
         let home = scratch.path().join("home");
         let env = Env(BTreeMap::from([
-            (OsString::from("COMPANY_TASKS"), tasks.root().as_os_str().to_owned()),
+            (OsString::from("CO_STORE"), tasks.root().as_os_str().to_owned()),
             (OsString::from("HOME"), home.into_os_string()),
             (OsString::from("PATH"), path),
         ]));

@@ -16,16 +16,22 @@ use crate::Cli;
 /// Each retired subcommand's words after `co`, and what does its work now, `{CHECKOUT}` for the main checkout's
 /// folder.
 const RETIRED: [(&[&str], &str); 15] = [
-    (&["pr", "check"], "run `gh pr checks <n> -R <owner/repo>`"),
+    (
+        &["check"],
+        "run `cargo fmt --check`, `cargo clippy` and `cargo test`, or push a draft pull request",
+    ),
+    (
+        &["live"],
+        "`build/checks.toml` names the programs the daemon runs as checks",
+    ),
     (&["pr", "seats"], "run `co queue`"),
+    (&["pr", "untag"], "run `co pr tag <PR link> <importance> --off`"),
+    (&["knowledge", "status"], "run `co knowledge check`"),
     (&["link"], "run `co pr link <task> <PR link>`"),
     (
         &["task", "show"],
         "read `~/{CHECKOUT}/.tasks/<task>/status.md`, then `plan.md` and `intake.md`",
     ),
-    (&["msg", "log"], "run `co msg show <id>`"),
-    (&["msg", "search"], "run `co recall --all <words>`"),
-    (&["msg", "list"], "run `co msg unread`"),
     (&["msg", "open"], "run `co next`"),
     (&["msg", "queue"], "run `co next`"),
     (

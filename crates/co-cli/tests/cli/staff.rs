@@ -209,6 +209,7 @@ fn a_manager_reads_what_is_open_and_the_decisions_in_force() -> Outcome {
         from,
         at,
         wake: Wake::Now,
+        quiet: false,
         landed: None,
     };
     let hall = Hall::open().holding(Ok(vec![ask, unread]));

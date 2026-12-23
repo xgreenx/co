@@ -1,6 +1,6 @@
 //! What waits on the owner, as `co needs` prints it for the company board's "Needs you" pane: PRs a person can merge
 //! now, the company's at their merge turn and any other GitHub reports approved, each with what still blocks the
-//! button; issues labelled `mainnet`; the owner's reminders; questions and blockers addressed to the owner; PRs that
+//! button; issues with the blocking label; the owner's reminders; questions and blockers addressed to the owner; PRs that
 //! request the owner's review; our PRs that wait on our answer to a comment or have had no activity for a week, each
 //! with the task that owns it, or wait with the approvals in on their team lead's merge. GitHub is searched on
 //! the board's accounts.
@@ -11,8 +11,8 @@ mod store;
 pub use item::{Asked, Blocked, Item, Owner, Priority, Title};
 pub use store::{Approved, Project, Question};
 
-use co_core::company::{APP_LOGIN, BOARD_ACCOUNTS, BOARD_FIXTURES, OWNER_LOGIN};
-use co_core::{At, PrState, PullRequestRef, Refusal, StoreJson, SubjectError, pattern};
+use co_core::company::{APP_LOGIN, BLOCKING_LABEL, BOARD_ACCOUNTS, BOARD_FIXTURES, OWNER_LOGIN};
+use co_core::{At, PrState, PullRequestRef, Refusal, SubjectError, pattern};
 use co_github::{GitHub, GitHubError, SearchKind};
 use co_store::roster::{Roster, RosterError};
 use co_store::store::{Store, StoreError};
@@ -35,8 +35,6 @@ pub(crate) static ANSWERED: LazyLock<Regex> = pattern!(r"(?m)^- \*\*Answer(?: \(
 
 /// The accounts the board searches.
 pub const OWNERS: &[&str] = BOARD_ACCOUNTS;
-/// The label of an issue that blocks mainnet.
-const MAINNET: &str = "mainnet";
 /// The search for open PRs that request the owner's review, in person or through a team.
 pub static REVIEW_REQUESTED: LazyLock<String> = LazyLock::new(|| format!("--review-requested={OWNER_LOGIN}"));
 /// The search for open PRs GitHub reports approved.
@@ -97,8 +95,8 @@ pub struct Needs {
     /// PRs a person merges now: ours at the merge turn where the owner merges, any other approved one, and the PRs
     /// stacked on them right after each.
     pub merge: Vec<Item>,
-    /// Issues labelled `mainnet`.
-    pub mainnet: Vec<Item>,
+    /// Issues with the settings' blocking label.
+    pub blocking: Vec<Item>,
     /// His reminders, by due date.
     pub reminders: Vec<Reminder>,
     /// Questions and blockers addressed to the owner, by project and task.
@@ -129,8 +127,8 @@ struct Searches {
     approved: Prs,
     /// Open PRs that request the owner's review.
     review: Prs,
-    /// Open issues labelled `mainnet`.
-    mainnet: Vec<Item>,
+    /// Open issues with the settings' blocking label.
+    blocking: Vec<Item>,
 }
 
 impl Searches {
@@ -150,18 +148,18 @@ impl Searches {
                 .collect()
         };
         let prs = &prs;
-        let mainnet = format!("--label={MAINNET}");
+        let blocking = format!("--label={BLOCKING_LABEL}");
         thread::scope(|scope| {
             let ours = OURS.map(|login| scope.spawn(move || prs(&format!("--author={login}"))));
             let approved = scope.spawn(|| prs(APPROVED));
             let review = scope.spawn(|| prs(&REVIEW_REQUESTED));
-            let mainnet = found(SearchKind::Issues, &mainnet);
+            let blocking = found(SearchKind::Issues, &blocking);
             let [first, second] = ours.map(Joined::joined);
             Ok(Searches {
                 ours: [first?, second?],
                 approved: approved.joined()?,
                 review: review.joined()?,
-                mainnet: mainnet?,
+                blocking: blocking?,
             })
         })
     }
@@ -337,7 +335,7 @@ impl Needs {
         Ok(Needs {
             at: now,
             merge: items(merge),
-            mainnet: searches.mainnet,
+            blocking: searches.blocking,
             reminders: Reminders::of(reads.store)?.by_due().into_iter().cloned().collect(),
             questions: Question::open(reads.store, &tasks)?,
             review,
@@ -349,16 +347,16 @@ impl Needs {
         })
     }
 
-    /// The board as the pane reads it: `json.dumps` of every section, field by field.
-    pub fn to_json(&self) -> Result<String, serde_json::Error> {
-        StoreJson { ascii: false }.write(&Board::from(self))
+    /// The board as the pane reads it: every section, field by field.
+    pub fn board(&self) -> impl Serialize + '_ {
+        Board::from(self)
     }
 
     /// The board as lines for a chat: a summary, then each section that has anything, then the message logs' size.
     pub fn text(&self) -> String {
         let counts = [
             (self.merge.len(), "to merge".to_owned()),
-            (self.mainnet.len(), "before mainnet".to_owned()),
+            (self.blocking.len(), "blocking".to_owned()),
             (self.reminders.len(), plural(self.reminders.len(), "reminder")),
             (self.questions.len(), plural(self.questions.len(), "question")),
             (self.review.len(), "to review".to_owned()),
@@ -378,8 +376,8 @@ impl Needs {
                     .collect(),
             ),
             (
-                "Before mainnet",
-                self.mainnet
+                "Blocking",
+                self.blocking
                     .iter()
                     .map(|i| line(&[&i.url, &i.label(), &i.title.to_string()]))
                     .collect(),
@@ -493,6 +491,8 @@ struct Board<'n> {
     v: Version,
     at: At,
     merge: Vec<item::Row<'n>>,
+    blocking: Vec<item::Row<'n>>,
+    /// `blocking` under its former key, for a reader that asks for it.
     mainnet: Vec<item::Row<'n>>,
     reminders: &'n [Reminder],
     questions: Vec<store::QuestionRow<'n>>,
@@ -511,7 +511,8 @@ impl<'n> From<&'n Needs> for Board<'n> {
             v: Version,
             at: needs.at,
             merge: rows(&needs.merge),
-            mainnet: rows(&needs.mainnet),
+            blocking: rows(&needs.blocking),
+            mainnet: rows(&needs.blocking),
             reminders: &needs.reminders,
             questions: needs.questions.iter().map(Into::into).collect(),
             review: rows(&needs.review),

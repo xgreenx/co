@@ -5,7 +5,7 @@ use std::error::Error;
 use std::fs;
 use std::sync::{Arc, LazyLock, Mutex, PoisonError};
 
-use co_core::company::{APP_LOGIN, BOARD_FIXTURES, OWNER, OWNER_LOGIN, OWNER_WORD};
+use co_core::company::{APP_LOGIN, BLOCKING_LABEL, BOARD_FIXTURES, OWNER, OWNER_LOGIN, OWNER_NAME_WORD, OWNER_WORD};
 use co_core::{At, Blocker, Body, Clock, Decision, Message, PrLinked, PrState, PullRequestRef, Resolved, Verdict};
 use co_fixtures::github::{Batch, FakeGitHub, Read, Together};
 use co_fixtures::tasks::{AT as STOPPED, TaskFolder, URL, session, step, verdict_of};
@@ -29,8 +29,8 @@ const STALE_PR: &str = "https://github.com/acme-labs/Engine/pull/13";
 const OTHER_PR: &str = "https://github.com/acme-labs/station/pull/8";
 const REVIEW_NEW: &str = "https://github.com/acme-labs/Engine/pull/17";
 const REVIEW_OLD: &str = "https://github.com/acme/app/pull/85";
-const MAINNET_P0: &str = "https://github.com/acme/infra/issues/8";
-const MAINNET_OLD: &str = "https://github.com/acme/infra/issues/7";
+const BLOCKING_P0: &str = "https://github.com/acme/infra/issues/8";
+const BLOCKING_OLD: &str = "https://github.com/acme/infra/issues/7";
 static FIXTURE: LazyLock<String> = LazyLock::new(|| format!("https://github.com/{}/pull/3", BOARD_FIXTURES[0]));
 const APP: &str = APP_LOGIN;
 const STACKED: &str = "https://github.com/ada/company/pull/10";
@@ -326,18 +326,18 @@ fn each_search_lands_in_its_section_p0_first_then_oldest() -> Outcome {
         &format!("--author={APP_LOGIN}"),
         hits([hit(URL, 1.0, 0.2)]),
     );
-    let mainnet = hits([
-        hit(MAINNET_OLD, 33.0, 33.0).labelled(&["mainnet"]),
-        hit(MAINNET_P0, 30.0, 30.0).labelled(&["mainnet", "P0"]),
+    let blocking = hits([
+        hit(BLOCKING_OLD, 33.0, 33.0).labelled(&[BLOCKING_LABEL]),
+        hit(BLOCKING_P0, 30.0, 30.0).labelled(&[BLOCKING_LABEL, "P0"]),
     ]);
-    case.found(SearchKind::Issues, "--label=mainnet", mainnet);
+    case.found(SearchKind::Issues, &format!("--label={BLOCKING_LABEL}"), blocking);
 
     let needs = case.needs()?;
 
     let merge: Vec<(&str, &str)> = needs.merge.iter().map(|i| (i.url.as_str(), owning_task(i))).collect();
     assert_eq!(merge, [(URL, case.task.as_str())]);
-    assert_eq!(urls(&needs.mainnet), [MAINNET_P0, MAINNET_OLD]);
-    assert_eq!(needs.mainnet[0].priority.map(|p| p.to_string()).as_deref(), Some("P0"));
+    assert_eq!(urls(&needs.blocking), [BLOCKING_P0, BLOCKING_OLD]);
+    assert_eq!(needs.blocking[0].priority.map(|p| p.to_string()).as_deref(), Some("P0"));
     assert_eq!(urls(&needs.review), [REVIEW_NEW]);
     assert_eq!(urls(&needs.old_review), [REVIEW_OLD]);
     // A PR waiting on the owner's merge is no stale PR of ours, however quiet; one updated a day ago is not stale; an
@@ -910,6 +910,7 @@ fn open_questions_and_blockers_addressed_to_the_owner_show_answered_ones_do_not(
     case.block("manager", "Shed door key", OWNER_WORD, "rotate it")?;
     case.block("manager", "Old question", OWNER_WORD, "drop it")?;
     case.resolve(2)?;
+    case.block("manager", "Which lamp", OWNER_NAME_WORD, "the small one")?;
     case.block("developer", "Which crate", "team-lead", "serde")?;
 
     let questions = case.needs()?.questions;
@@ -945,6 +946,13 @@ fn open_questions_and_blockers_addressed_to_the_owner_show_answered_ones_do_not(
                 "B1: Shed door key",
                 "",
                 "recommended: rotate it"
+            ),
+            (
+                "company".to_owned(),
+                task,
+                "B3: Which lamp",
+                "",
+                "recommended: the small one"
             ),
         ]
     );
