@@ -21,7 +21,7 @@ const ROUND = 150
 const MARGIN = 60
 /** Below these zooms the small print goes, then the names. */
 const FAR = 0.62
-const FARTHEST = 0.3
+const FARTHEST = 0.35
 /** A focused planet comes into the middle when it stands nearer to the edge. */
 const EDGE = 80
 

@@ -159,7 +159,11 @@ fn a_call_s_text_is_read_from_the_flags_its_command_takes() {
         (&["pr"][..], None),
     ] {
         let expected = expected.map(|(place, source)| Written { place, source });
-        assert_eq!(GhCall(&args.owned()).written(), expected, "{args:?}");
+        assert_eq!(
+            GhCall::of(&args.owned()).expect("a call").written(),
+            expected,
+            "{args:?}"
+        );
     }
 }
 

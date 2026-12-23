@@ -1,9 +1,9 @@
 //! The ringer's loop, `co msg ring`: it ticks the ringer on each event and never on a clock's beat. An event is
 //! `msg.due`'s answer, which the daemon gives once its mailroom appends past the last answer; a change the kernel
-//! reports to a file it follows, the staff log, where the owner's hold is appended; the end of a wake it ran or of one
-//! an earlier ringer left; and the instant a timed rule sets, such as a failed wake's retry. The daemon answers within
-//! [`WaitRoute::POLL`] with no append, so a tick notes the members' live conversations at least that often. Each tick
-//! reads the session records and the roster afresh.
+//! reports to a file it follows, the staff log, where the owner's hold is appended; the start of a wake it runs; the
+//! end of one it ran or of one an earlier ringer left; and the instant a timed rule sets, such as a failed wake's
+//! retry. The daemon answers within [`WaitRoute::POLL`] with no append, so a tick notes the members' live
+//! conversations at least that often. Each tick reads the session records and the roster afresh.
 
 use std::collections::BTreeSet;
 use std::io;
@@ -32,6 +32,8 @@ pub enum Event {
     Due(Result<DueSet, Unanswered>),
     /// The kernel's word: a followed file changed, or a watched process ended.
     Kernel(Input),
+    /// The claude of a wake the loop ran runs, its pid saved.
+    Launched,
     /// A wake the loop ran ended.
     Ended,
 }
@@ -198,7 +200,7 @@ impl Ringing {
                     "co_watch::ringing: a followed file was replaced by one not followed; it is followed again once it is a plain file"
                 );
             }
-            Some(Event::Kernel(_) | Event::Ended) | None => {}
+            Some(Event::Kernel(_) | Event::Launched | Event::Ended) | None => {}
         }
     }
 
@@ -262,7 +264,9 @@ impl Ringing {
             unread = unread.join(", "),
             "co_watch::ringing: waking"
         );
-        match ringer.run(wake) {
+        // A loop that ended ticks no more: nothing is left to tell.
+        let saved = || drop(events.send(Event::Launched));
+        match ringer.run(wake, &saved) {
             Ok(ran) => tracing::info!(member = wake.member.as_str(), ?ran, "co_watch::ringing: the wake ended"),
             Err(error) => {
                 tracing::warn!(member = wake.member.as_str(), %error, "co_watch::ringing: the wake's end was not saved");
