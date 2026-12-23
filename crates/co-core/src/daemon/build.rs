@@ -57,7 +57,8 @@ pub struct Stamp {
 #[error(
     "this co is build {client} and co daemon is build {daemon}: if this command started before the last \
      `co update`, run it again; otherwise restart the one started before it, co daemon \
-     (`launchctl kickstart -k gui/$(id -u)/{prefix}.daemon`) or this member's launcher (`bin/co harness reload <member>`)",
+     (`launchctl kickstart -k gui/$(id -u)/{prefix}.daemon`) or this member's launcher \
+     (`launchctl kickstart -k gui/$(id -u)/{prefix}.harness.<member>`)",
     prefix = LAUNCHD_PREFIX
 )]
 pub struct OtherBuild {

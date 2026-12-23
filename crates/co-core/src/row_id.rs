@@ -44,6 +44,11 @@ impl<const KIND: char> RowId<KIND> {
     pub fn next(self) -> Self {
         Self::after(self.0)
     }
+
+    /// Which row of its log it is, counted from 1.
+    pub fn number(self) -> u32 {
+        self.0
+    }
 }
 
 impl<const KIND: char> fmt::Display for RowId<KIND> {
