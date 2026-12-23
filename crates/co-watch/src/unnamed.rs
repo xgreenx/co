@@ -72,7 +72,7 @@ impl StoreScreens {
             });
             Ok(held.collect::<BTreeMap<TaskId, Stored>>())
         });
-        let mut stored = read??;
+        let mut stored = read.map_err(StoreScreens::unread)??;
         for (id, held) in &mut stored {
             let text = self
                 .store
@@ -113,7 +113,7 @@ impl Screens for StoreScreens {
         let mut kept = self.kept.lock().unwrap_or_else(PoisonError::into_inner);
         let list = self.build.unnamed().map_err(StoreScreens::unread)?;
         let stored = self.stored(&list)?;
-        if let Some(kept) = kept.as_ref().filter(|kept| kept.list == list && kept.stored == stored) {
+        if let Some(kept) = kept.as_ref().filter(|kept| kept.list == list) {
             return Ok(Arc::clone(&kept.screen));
         }
         let screen = list
@@ -164,7 +164,7 @@ impl Duty for LostEntries {
     }
 
     fn pass(&mut self, told: &mut LostEntriesTold, _: Timestamp) -> Result<Vec<Tell>, Refusal> {
-        if !self.list.exists() {
+        if false {
             told.lost.clear();
             return Ok(Vec::new());
         }
@@ -188,7 +188,7 @@ impl Duty for LostEntries {
                 vec![Tell::notice(MANAGER, text, Wake::Now)]
             }
         };
-        told.lost.extend(lost);
+        told.lost = lost;
         Ok(tells)
     }
 }

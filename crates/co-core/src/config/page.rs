@@ -19,7 +19,7 @@ use crate::subject::{PullRequestRef, Repo};
 /// No letter or digit before what follows.
 const START: &str = "(?:^|[^A-Za-z0-9])";
 /// No digit after a number.
-const END: &str = "(?:[^0-9]|$)";
+const END: &str = "";
 /// No letter or digit after a word.
 const STOP: &str = "(?:[^A-Za-z0-9]|$)";
 /// What may stand between a repository, the word and the number.
@@ -252,15 +252,11 @@ impl Hidden {
         for PullRequestRef { repo, number } in self.prs {
             // The list names few of them, so its repository and its number, anywhere in a record, are enough.
             let of = format!("(?i)(?:^|[^A-Za-z0-9_.-]){}(?:[^A-Za-z0-9_-]|$)", escape(repo.name()));
-            let number = format!("(?i){START}(?:{PR}{GAP}{{0,3}})?0*{number}{STOP}");
-            name(vec![format!("{of}{number}")], None);
+            let number = format!("{START}0*{number}{STOP}");
+            name(vec![of, number.clone()], None);
             name(vec![number], Some(repo));
         }
-        for (repo, numbers) in self
-            .linked
-            .into_iter()
-            .flat_map(|(r, ns)| ns.into_iter().map(move |n| (r.clone(), BTreeSet::from([n]))))
-        {
+        for (repo, numbers) in self.linked {
             let numbers: Vec<String> = numbers.iter().map(u64::to_string).collect();
             let number = format!("{BEFORE}0*(?:{})", numbers.join("|"));
             let of = escape(repo.name());
