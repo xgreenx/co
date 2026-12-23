@@ -185,6 +185,12 @@ fn a_row_closed_as_done_asks_its_owner_once_and_names_the_rows_free_for_it() -> 
         let (before, after) = (plan("done", "open"), plan("done", state).replace("lock", "the lock"));
         assert_eq!(ended(&before, &after).len(), usize::from(state == "done"), "{state}");
     }
+    let shared = format!("{}| A. a later lock | dev-a | open |\n", plan("done", "open"));
+    assert_eq!(
+        ended(&shared, &shared),
+        [],
+        "an old done row beside an open one of its name"
+    );
     Ok(())
 }
 

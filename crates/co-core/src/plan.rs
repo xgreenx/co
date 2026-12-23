@@ -520,12 +520,42 @@ impl Plan {
             .collect()
     }
 
-    /// The rows here closed as done where `before` held one of the same id open.
+    /// The rows here closed as done where `before` held one of the same id open, without those `before` already held as
+    /// they read here.
     pub fn ended_since(&self, before: &Plan) -> Vec<Row> {
-        let old = before.open_rows();
+        let old = before.rows();
         let mut rows = self.rows();
-        rows.retain(|row| row.done() && old.iter().any(|held| held.id() == row.id()));
+        rows.retain(|row| {
+            row.done()
+                && old.iter().any(|held| held.open() && held.id() == row.id())
+                && old.iter().all(|held| held.line != row.line)
+        });
         rows
+    }
+
+    /// Each id that several rows carry here, more than in `before` and one of them open, with the line and the label of
+    /// each of those rows.
+    pub fn repeated_since(&self, before: &Plan) -> Vec<String> {
+        let (rows, Ids(old)) = (self.rows(), Ids::from(before.rows().as_slice()));
+        let Ids(ids) = Ids::from(rows.as_slice());
+        ids.into_iter()
+            .filter(|(id, count)| *count > 1.max(old.get(id).copied().unwrap_or_default()))
+            .filter_map(|(id, _)| {
+                let named: Vec<&Row> = rows.iter().filter(|row| row.id() == id).collect();
+                named.iter().any(|row| row.open()).then(|| {
+                    let lines: Vec<String> = self
+                        .text
+                        .lines()
+                        .enumerate()
+                        .filter_map(|(at, line)| {
+                            let row = named.iter().find(|row| row.line == line.trim())?;
+                            Some(format!("line {} \"{}\"", at + 1, Row::cut(&row.label)))
+                        })
+                        .collect();
+                    format!("{id}: {}", lines.join(", "))
+                })
+            })
+            .collect()
     }
 
     /// The open rows here that read `free (<role>)` where the same row in `before` was not free for that role. A row

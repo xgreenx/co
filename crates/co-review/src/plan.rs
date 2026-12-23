@@ -216,16 +216,21 @@ impl Rewrite<'_> {
         None
     }
 
-    /// The text to write over `held`, ending in one line end: refused where the plan adds or changes a row whose
-    /// `free (` owner cell holds notes, or where `held` moved since the base, naming the lines that moved.
+    /// The text to write over `held`, ending in one line end: refused where the plan adds a second row of one name
+    /// or adds or changes a row whose `free (` owner cell holds notes, or where `held` moved since the base, naming the
+    /// lines that moved.
     pub fn over(&self, held: &str) -> Result<String, Refusal> {
         if self.file == HandFile::Plan {
-            let kept = Plan::from(held)
-                .rows()
-                .into_iter()
-                .map(|row| row.line)
-                .collect::<Vec<_>>();
-            let noted = Plan::from(self.text).unbare_free();
+            let (plan, before) = (Plan::from(self.text), Plan::from(held));
+            let repeated = plan.repeated_since(&before);
+            if !repeated.is_empty() {
+                return Err(Refusal::new(format!(
+                    "two rows of one name, which is a label's first word: {}. Give one of them another first word.",
+                    repeated.join("; ")
+                )));
+            }
+            let kept = before.rows().into_iter().map(|row| row.line).collect::<Vec<_>>();
+            let noted = plan.unbare_free();
             let ids = noted
                 .iter()
                 .filter(|row| !kept.contains(&row.line))
