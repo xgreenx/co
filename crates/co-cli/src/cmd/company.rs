@@ -844,7 +844,8 @@ impl PrArgs {
                     let linker = task.member_of(&co.session).unwrap_or(&co.session.id);
                     post.routed(task, &url, linker)?;
                 }
-                post.last_row(co, id.as_str(), &co.session.id.clone(), &[]);
+                let author = co.session.id.clone();
+                post.last_row(co, id.as_str(), &author, &[]);
                 if let Linking::Corrects(before) = linking {
                     let name = |member: &str| task.names.get(member).cloned().unwrap_or_else(|| member.to_owned());
                     let (was, author) = (name(&before), name(task.member_id(&co.session.id)));
