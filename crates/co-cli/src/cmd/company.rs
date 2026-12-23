@@ -45,7 +45,7 @@ use co_watch::ring::Processes;
 use jiff::tz::TimeZone;
 use jiff::{SignedDuration, Timestamp};
 
-use crate::cmd::awaited::DetailsArgs;
+use crate::cmd::awaited::{DetailsArgs, Hinted};
 use crate::cmd::msg::ring::Machine;
 use crate::cmd::msg::{ANSWER, BodyFile, Print, Sent};
 use crate::{Checked, Command, Context};
@@ -391,8 +391,9 @@ impl Command for BlockArgs {
             .values()
             .last()
             .ok_or_else(|| Refusal::new(format!("{id} holds no blocker")))?;
+        let hinted = Hinted(blocker.body.details.as_ref());
         ctx.out
-            .print(format_args!("{} to {}\n", blocker.body.id, blocker.body.to))?;
+            .print(format_args!("{} to {}\n{hinted}", blocker.body.id, blocker.body.to))?;
         Ok(ExitCode::SUCCESS)
     }
 }

@@ -3,7 +3,7 @@
 
 use co_core::company::OWNER_WORD;
 use co_core::details::{Belongs, Details, Draft, Say};
-use co_core::{Blocker, MANAGER, Refusal, Resolved, TaskId};
+use co_core::{Blocker, MANAGER, OneLine as _, Refusal, Resolved, TaskId, TooLong};
 use co_store::roster::Directory;
 use co_store::task::{Task, Tasks};
 
@@ -47,7 +47,16 @@ impl Company<'_> {
             self.clean(&text.join("\n"))?;
             let to = self.config.routing.escalate(&role, topic)?;
             let details = match (to.as_str(), details) {
-                (OWNER_WORD, given) => Some(self.decidable(task_id, given, recommend)?),
+                (OWNER_WORD, given) => {
+                    TooLong::check(what).map_err(|e| Refusal::new(e.to_string()))?;
+                    if !what.is_one_line() {
+                        return Err(Refusal::new(
+                            "a blocker to the owner is one line: say in one sentence what blocks, and the rest in `--why`",
+                        )
+                        .into());
+                    }
+                    Some(self.decidable(task_id, given, recommend)?)
+                }
                 (_, None) => None,
                 (_, Some(_)) => {
                     return Err(Refusal::new(format!(
