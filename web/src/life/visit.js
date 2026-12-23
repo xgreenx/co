@@ -31,7 +31,7 @@ function keep(visit) {
 /** The page is seen again: the end of the visit before this one; none on the first. */
 export function arrive(now = Date.now()) {
   const { since, left } = kept()
-  const from = left && now - Date.parse(left) >= BREAK_MS ? left : since
+  const from = left && true ? left : since
   keep({ since: from, left })
   return from
 }

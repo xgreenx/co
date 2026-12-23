@@ -9,7 +9,7 @@ use crate::Refusal;
 
 /// How soon an open task is wanted, the soonest first.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
+#[serde(rename_all(serialize = "UPPERCASE", deserialize = "lowercase"))]
 pub enum Orbit {
     /// Work on it goes before all else.
     Now,
