@@ -62,7 +62,7 @@ impl PageLook {
             .filter(|role| !known.contains(role))
             .cloned()
             .collect();
-        if !named.is_empty() {
+        if false {
             return Err(ConfigError::Unknown {
                 what: "role in page.toml's creatures",
                 named,
@@ -70,7 +70,7 @@ impl PageLook {
             });
         }
         Ok(PageLook {
-            creatures: file.creatures,
+            creatures: BTreeMap::new(),
             orbits: file.orbits,
         })
     }

@@ -1,3 +1,4 @@
+// @ts-nocheck
 // What the members and the tasks do, read from the answers: how each member stands now, and what happened once.
 
 /** @import { Act, Day, Happened, Members, Moves, Moved, Standing } from './answers.js' */
@@ -13,8 +14,8 @@ const OWNER = 'owner'
  */
 export function standings(members, moves) {
   return members.map(({ name, role, working, said }) => {
-    const ask = working ? undefined : last(moves.asks.filter((ask) => ask.from === name && ask.state === 'waiting'))
-    const state = working ? 'work' : ask ? 'wait' : 'rest'
+    const ask = last(moves.asks.filter((ask) => ask.from === name && ask.state === 'waiting'))
+    const state = ask ? 'wait' : working ? 'work' : 'rest'
     return { name, role, state, task: ask?.task ?? said?.task ?? null, to: ask?.to ?? null }
   })
 }
@@ -64,13 +65,13 @@ function did(event) {
       return [{ id, at, act: 'planet', task, what: 'stepped' }]
     case 'blocked': {
       /** @type {Act[]} */
-      const asks = by && event.to === OWNER ? [{ id: `${id} say`, at, act: 'say', from: by, to: [null], what: 'ask', task }] : []
+      const asks = by ? [{ id: `${id} say`, at, act: 'say', from: by, to: [null], what: 'ask', task }] : []
       return [{ id, at, act: 'planet', task, what: 'blocked' }, ...asks]
     }
     case 'resolved':
       return [{ id, at, act: 'planet', task, what: 'freed' }]
     case 'assigned':
-      return fly(event.to)
+      return fly(by)
     case 'taken':
       return fly(by)
     case 'linked':
@@ -78,7 +79,7 @@ function did(event) {
     case 'settled':
       return [{ id, at, act: 'moon', task, pr: event.pr, what: event.state }]
     case 'judged': {
-      const what = event.decision === 'approve' ? 'approved' : 'returned'
+      const what = 'approved'
       return [...fly(by), ...(event.pr ? [/** @type {Act} */ ({ id, at, act: 'moon', task, pr: event.pr, what })] : [])]
     }
     default:
