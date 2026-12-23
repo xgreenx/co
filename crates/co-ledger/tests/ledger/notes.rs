@@ -12,6 +12,7 @@ use co_ledger::notes::{
 /// The move of a note its reader takes as written.
 const LIVE: Move = Move::Live {
     topic: None,
+    found: None,
     text: None,
 };
 
@@ -175,6 +176,7 @@ fn a_live_note_is_needed_for_its_reader_s_topic_before_its_own() -> Outcome {
     assert_eq!(needed(&log, id), form().needed);
     let to = Move::Live {
         topic: Some(topic.clone()),
+        found: None,
         text: None,
     };
     log.move_to(id, to.clone())?;
@@ -206,6 +208,7 @@ fn a_live_note_is_needed_for_its_reader_s_topic_before_its_own() -> Outcome {
                 id,
                 Move::Live {
                     topic: Some(topic),
+                    found: None,
                     text: None
                 }
             )
@@ -637,6 +640,7 @@ fn a_note_goes_live_with_its_text_put_right() -> Result<(), Refusal> {
     let id = log.add(form())?;
     let live = |text: &str| Move::Live {
         topic: None,
+        found: None,
         text: serde_json::from_str(&format!("{text:?}")).expect("a text as the log reads one"),
     };
     let long = "a".repeat(Text::LONGEST + 1);

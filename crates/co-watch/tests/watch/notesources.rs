@@ -78,6 +78,7 @@ impl Desk {
             added.note.id,
             Move::Live {
                 topic: None,
+                found: None,
                 text: None,
             },
         )?;
@@ -165,6 +166,7 @@ fn a_note_its_reader_kept_goes_back_only_at_the_next_loss() -> Outcome {
         desk.note,
         Move::Live {
             topic: None,
+            found: None,
             text: None,
         },
     )?;

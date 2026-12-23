@@ -9,7 +9,8 @@ use std::process::{Command, Output};
 use co_core::{Approvals, Build, Config};
 use co_fixtures::Program as _;
 use co_ledger::notes::{
-    Checked, End, Ending, Form, How, Move, Needed, Notes, Program, Source, State, Topic, Touch, Without,
+    AnyOf, Checked, End, Ending, Event, Form, How, Move, Needed, Notes, On, Program, Shown, Source, State, Topic,
+    Touch, Without,
 };
 use co_store::store::Store;
 use tempfile::TempDir;
@@ -57,14 +58,14 @@ impl Desk {
             .join("bin/claude")
             .script("#!/bin/sh\ncat > \"$HOME/asked\"\ncat \"$HOME/printed\"\n")?;
         let desk = Desk { root };
-        let (_, line) = Notes::default().add(
-            Desk::form("run waits 30 s.", Vec::new(), program)?,
-            "dev-1",
-            None,
-            AT.parse()?,
-        )?;
-        fs::write(desk.folder(LOG), format!("{line}\n"))?;
+        desk.wait(Desk::form("run waits 30 s.", Vec::new(), program)?)?;
         Ok(desk)
+    }
+
+    /// Makes `form` the one note, waiting.
+    fn wait(&self, form: Checked) -> Outcome {
+        let (_, line) = Notes::default().add(form, "dev-1", None, AT.parse()?)?;
+        Ok(fs::write(self.folder(LOG), format!("{line}\n"))?)
     }
 
     /// A sound note that says `text` and what `program` would do in its place.
@@ -102,6 +103,7 @@ impl Desk {
         let mut lines = fs::read_to_string(self.folder(LOG))?;
         let live = Move::Live {
             topic: None,
+            found: None,
             text: None,
         };
         let (_, line) = lines
@@ -202,6 +204,34 @@ fn a_half_right_note_goes_live_with_the_reader_s_text_and_its_writer_sees_both()
         (shown.state, shown.note.form.text.to_string()),
         (State::Live, "run waits 60 s.".to_owned())
     );
+    Ok(())
+}
+
+/// Break: keep the reader's topic only for an event it turns down, and the question finds nothing.
+#[test]
+fn a_note_whose_event_stands_is_found_by_its_reader_s_question_too() -> Outcome {
+    let desk = Desk::open()?;
+    let event = Event {
+        on: On::Call,
+        has: vec![AnyOf::try_from(vec!["co run".to_owned()])?],
+        lacks: Vec::new(),
+        command: Vec::new(),
+        seen: Shown::Unshown {
+            why: "nobody saw it".to_owned(),
+        },
+    };
+    let form = Form {
+        needed: Needed::Event(event.clone()),
+        ..Form::from(Desk::form("It waits 30 s.", Vec::new(), None)?)
+    };
+    desk.wait(form.checked(&approvals()?)?)?;
+
+    let done = desk.read(&stream(true, true, r#""program":"","say":"","changes":[]"#))?;
+    assert_eq!(done.status.code(), Some(0), "{done:?}");
+    let notes = Notes::of(&Store::folder(desk.folder("tasks")))?;
+    let found = notes.answering("Why does it hang?");
+    let needed: Vec<&Needed> = found.iter().map(|standing| standing.needed()).collect();
+    assert_eq!(needed, [&Needed::Event(event)], "its event stands");
     Ok(())
 }
 
