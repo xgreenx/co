@@ -236,6 +236,7 @@ impl Run {
         WorkflowRun {
             id: self.id,
             workflow: workflow.to_owned(),
+            head: self.head_sha,
             url: self.html_url,
             started: self.run_started_at.0,
             conclusion: self.conclusion,
@@ -329,6 +330,7 @@ pub(crate) struct RunJob {
 impl From<RunJob> for JobAttempt {
     fn from(job: RunJob) -> Self {
         Self {
+            id: job.id,
             name: job.name,
             attempt: job.run_attempt,
             machine: job.runner_id.is_some_and(|runner| runner != 0),

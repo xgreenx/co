@@ -7,9 +7,9 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use co_core::company::OWNER_WORD;
-use co_core::{At, Body, Build, Config, MergeTable, Refusal, ReposAdded};
+use co_core::{At, Body, Build, Config, Decision, MergeTable, Refusal, ReposAdded, Verdict};
 use co_fixtures::store::Clones;
-use co_fixtures::tasks::{REPO, TaskFolder};
+use co_fixtures::tasks::{REPO, TaskFolder, verdict_of};
 use co_github::Carry;
 use co_review::block::Block;
 use co_review::company::{Company, CompanyError};
@@ -77,7 +77,7 @@ impl Desk {
     fn at(place: Place, task: String) -> Outcome<Desk> {
         let build = Build::compiled();
         let mut config = Config::load(&build)?;
-        config.approvals.merge = merges()?;
+        config.approvals.merge = merges(BTreeMap::new())?;
         Ok(Desk {
             place,
             build,
@@ -121,6 +121,27 @@ impl Desk {
         self.store()
             .append(task_id, |_| Ok::<_, LoadError>(body), writer, None)?;
         Ok(())
+    }
+
+    /// Its peer's and its team lead's approve of the PR `url` at [`HEAD`], all it needs.
+    pub(crate) fn approved(self, url: &str) -> Outcome<Desk> {
+        for (key, role) in [("peer", "developer"), ("team-lead", "team-lead")] {
+            self.write_as(key, approve(url, role, &["developer", "team-lead"]))?;
+        }
+        Ok(self)
+    }
+
+    /// The same desk where the authors of `tasks` stand for the reviews every PR of the company's repo needs.
+    pub(crate) fn on_own_checks(mut self, tasks: Vec<&str>) -> Outcome<Desk> {
+        self.config.approvals.merge = merges(BTreeMap::from([(REPO, tasks)]))?;
+        Ok(self)
+    }
+
+    /// The same desk where a change of a workflow needs an approve of one of `roles` too.
+    pub(crate) fn with_workflows_of(mut self, roles: &[&str]) -> Desk {
+        let security = self.config.routing.importance.entry("security".to_owned()).or_default();
+        security.push(roles.iter().map(|role| (*role).to_owned()).collect());
+        self
     }
 
     /// The staffed task on a second repo, [`SECOND_REPO`].
@@ -217,18 +238,20 @@ struct Asked {
 
 /// `[gate.merge]`, as approvals.toml writes it.
 #[derive(Serialize)]
-struct Table {
+struct Table<'t> {
     opener: BTreeMap<&'static str, &'static str>,
     merger: BTreeMap<&'static str, &'static str>,
     method: BTreeMap<&'static str, &'static str>,
     retargeter: BTreeMap<&'static str, &'static str>,
     routine: BTreeMap<&'static str, Vec<&'static str>>,
     asked: Vec<Asked>,
+    own_checks: BTreeMap<&'t str, Vec<&'t str>>,
 }
 
 /// The merge table the cases read: the company merges and moves bases, except in [`SECOND_REPO`], where the owner does.
-/// There the company merges `docs/`, and `live/` once a team lead's approve says `on-testnet`.
-fn merges() -> Outcome<MergeTable> {
+/// There the company merges `docs/`, and `live/` once a team lead's approve says `on-testnet`. The authors of the tasks
+/// `own_checks` names in a repo stand for the reviews every PR needs.
+fn merges(own_checks: BTreeMap<&str, Vec<&str>>) -> Outcome<MergeTable> {
     let table = Table {
         opener: BTreeMap::from([("*", "app")]),
         merger: BTreeMap::from([("*", "company"), (SECOND_REPO, OWNER_WORD)]),
@@ -241,8 +264,18 @@ fn merges() -> Outcome<MergeTable> {
             role: "team-lead",
             check: "on-testnet",
         }],
+        own_checks,
     };
     Ok(serde_json::from_str(&serde_json::to_string(&table)?)?)
+}
+
+/// An approve in `role` of the PR `url` at [`HEAD`], which needs one of each of `needs`.
+pub(crate) fn approve(url: &str, role: &str, needs: &[&str]) -> Verdict {
+    Verdict {
+        subject: url.to_owned(),
+        required: needs.iter().map(|role| vec![(*role).to_owned()]).collect(),
+        ..verdict_of(role, Decision::Approve)
+    }
 }
 
 /// The member `local_<key>`, running the conversation `claude-<key>`.

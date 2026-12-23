@@ -4,6 +4,7 @@
 use std::fs;
 use std::os::unix::fs::symlink;
 
+use co_core::Paused;
 use co_review::plan::{HandFile, Rewrite};
 use jiff::civil::date;
 
@@ -392,5 +393,38 @@ fn a_file_that_is_no_utf8_is_refused_and_kept() -> Outcome {
         .refused();
     assert!(refusal.contains("plan.md is not UTF-8"), "{refusal}");
     assert_eq!(fs::read(&file)?, held);
+    Ok(())
+}
+
+/// The plan of a paused task is kept up, but gives no row to anybody. Breaks: judge the owners without the text held
+/// now, and the state of a row in work can't be written; judge the task's members alone, and a member of the staff gets
+/// a row.
+#[test]
+fn a_plan_of_a_paused_task_gives_no_row() -> Outcome {
+    let desk = Desk::open()?;
+    desk.hire("dev-9", "developer", "claude")?;
+    desk.hire("dev-8", "developer", "claude")?;
+    let plan = |cart: &str, till: &str| {
+        format!("| row | owner | state |\n|---|---|---|\n| Cart | {cart} |\n| Till | {till} |\n")
+    };
+    let write = |text: &str| desk.co("manager").plan(&desk.rewrite(HandFile::Plan, text, None));
+    write(&plan("dev-9 | open", "dev-8 | open"))?;
+    desk.write_as(
+        "manager",
+        Paused {
+            word: "W-0001".parse()?,
+        },
+    )?;
+
+    let kept = plan("dev-9 | in review", "free (developer) | open");
+    write(&kept)?;
+    for given in [
+        plan("dev-9, dev-8 | in review", "free (developer) | open"),
+        plan("dev-9 | in review", "dev-8 | open"),
+    ] {
+        let refused = write(&given).refused();
+        assert!(refused.contains("W-0001") && refused.contains("to dev-8"), "{refused}");
+    }
+    assert_eq!(desk.file("plan.md"), kept);
     Ok(())
 }

@@ -33,6 +33,7 @@ use co_watch::hook::{
     AGAIN, AN_HOUR, Addressed, GitHubPorts, Kind, Ledgers, Notices, Notify, READINGS, Reach, Reports, Reviews,
     RoomNotices, Settles, TaskSettles, Unlinked,
 };
+use co_watch::runwatch::MainRow;
 use jiff::SignedDuration;
 use serde_json::value::{RawValue, to_raw_value};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
@@ -61,7 +62,7 @@ const BRANCH: &str = "t010-gw-notices";
 const FLOOD: u64 = 10_000;
 
 /// A notice the route logged: its member, its text and when it reaches the member.
-type Heard = (String, String, Wake);
+pub(crate) type Heard = (String, String, Wake);
 
 /// Each notice the route logs; with `held`, each waits for the test's release after it. The next `refusing` notices are
 /// refused unlogged, the next `panicking` panic, and the next `unread` reads of the log fail. `logged` holds each text
@@ -174,7 +175,7 @@ impl CommandRunner for Prints {
 type Logged = Arc<Mutex<HashMap<String, HashSet<String>>>>;
 
 /// No ask waits on any PR.
-struct NoParks;
+pub(crate) struct NoParks;
 
 /// The members no session can take a notice for.
 #[derive(Default)]
@@ -259,21 +260,22 @@ impl TaskSettles for Recording {
 /// What each worker of a test stands on: the store, the GitHub it reads, the texts logged, the home its co and caches
 /// are in, the task that reviews what requests the owner's review, if one does, and the clock the issues are told by.
 #[derive(Clone)]
-struct Ground {
+pub(crate) struct Ground {
     store: Arc<Store>,
-    github: Arc<FakeGitHub>,
+    pub(crate) github: Arc<FakeGitHub>,
     logged: Logged,
     home: Home,
     reviewing: Option<String>,
-    clock: Moved,
+    pub(crate) clock: Moved,
     reach: Arc<dyn Reach>,
     limits: StaffLimits,
     claude: Prints,
+    pub(crate) mains: Vec<MainRow>,
 }
 
 impl Ground {
     /// `folder`'s store and `github`, with a log of its own; no task reviews, and a session is found for everybody.
-    fn of(folder: &TaskFolder, github: FakeGitHub) -> Ground {
+    pub(crate) fn of(folder: &TaskFolder, github: FakeGitHub) -> Ground {
         Ground {
             store: Arc::new(Store::folder(folder.root().to_owned())),
             github: Arc::new(github),
@@ -284,15 +286,16 @@ impl Ground {
             reach: Arc::new(Lost::default()),
             limits: StaffLimits::default(),
             claude: Prints::default(),
+            mains: Vec::new(),
         }
     }
 }
 
 /// A worker over a store: the route, the notices it logs, the release of a held one, how many next notices its log
 /// refuses, how many panic and how many next reads of the log fail, and what it records in tasks.
-struct Worker {
-    notices: Notices,
-    told: Receiver<Heard>,
+pub(crate) struct Worker {
+    pub(crate) notices: Notices,
+    pub(crate) told: Receiver<Heard>,
     release: Sender<()>,
     refusing: Arc<AtomicUsize>,
     panicking: Arc<AtomicUsize>,
@@ -303,7 +306,7 @@ struct Worker {
 impl Worker {
     /// The route over `on`'s store, reading its GitHub and telling its review requests, its worker waiting after each
     /// notice for a release when `held`.
-    fn start(on: &Ground, routing: &Routing, held: bool, settles: Arc<dyn Settles>) -> Worker {
+    pub(crate) fn start(on: &Ground, routing: &Routing, held: bool, settles: Arc<dyn Settles>) -> Worker {
         let (send, told) = mpsc::channel();
         let (release, releases) = mpsc::channel();
         let refusing = Arc::new(AtomicUsize::new(0));
@@ -341,6 +344,7 @@ impl Worker {
                 sends: notify.clone(),
                 clock: Arc::new(on.clock.clone()),
             }),
+            mains: on.mains.clone(),
         };
         let ports = GitHubPorts {
             staff,
@@ -377,13 +381,13 @@ impl Worker {
     }
 
     /// The next notice logged.
-    fn next(&self) -> Heard {
+    pub(crate) fn next(&self) -> Heard {
         self.told.recv_timeout(TOLD).expect("a notice")
     }
 }
 
 /// The route's handler as the socket asks it, its answer read back.
-trait FromSocket {
+pub(crate) trait FromSocket {
     /// The answer to `ask`.
     fn asked(&self, ask: &RawValue) -> Reply<()>;
 }
@@ -455,7 +459,7 @@ fn outside(by: By, id: u64) -> Box<RawValue> {
 }
 
 /// The end of a run at `sha` of the task's repo, which no PR's head is.
-fn run_ended(sha: &str) -> Box<RawValue> {
+pub(crate) fn run_ended(sha: &str) -> Box<RawValue> {
     let event = GitHubEvent {
         delivery: Some("72d3162e-cc78-11e3-81ab-4c9367dc0958".parse().expect("a delivery id")),
         kind: Kind::WorkflowRun,
@@ -1101,7 +1105,7 @@ impl Links for TaskFolder {
 }
 
 /// The test's roster writes.
-trait Staffs {
+pub(crate) trait Staffs {
     /// Hires the member running `session`, named by it.
     fn hire(&self, session: &str);
     /// Hires, then fires, the member running each of `sessions`.
@@ -1111,7 +1115,7 @@ trait Staffs {
 }
 
 /// The hire of the manager running `session`, named by it.
-fn managing(session: &str) -> Change {
+pub(crate) fn managing(session: &str) -> Change {
     Change::Hired {
         at: AT.parse().expect("co's form of a time"),
         session: session.into(),

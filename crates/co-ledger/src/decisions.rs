@@ -338,6 +338,20 @@ impl Ledger {
             .unwrap_or_default()
     }
 
+    /// Every decision ever recorded, the last recorded first, each with the one that replaced it.
+    pub fn history(&self) -> Vec<(&Decision, Option<&Decision>)> {
+        let mut history: Vec<_> = self
+            .current()
+            .flat_map(|head| {
+                let older = self.replaced(head.id);
+                let by = [head].into_iter().chain(older).map(Some);
+                [head].into_iter().chain(older).zip([None].into_iter().chain(by))
+            })
+            .collect();
+        history.sort_by_key(|(decision, _)| Reverse(decision.id));
+        history
+    }
+
     /// Each recorded quote, folded, to the current decision that holds it or replaced the one that did.
     pub fn quotes(&self) -> HashMap<String, DecisionId> {
         let mut held: HashMap<String, DecisionId> = self.current().map(|d| (d.words.folded(), d.id)).collect();
