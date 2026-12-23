@@ -6,6 +6,9 @@ header { display: flex; flex-wrap: wrap; align-items: center; justify-content: s
 header p { margin: 0; }
 main { padding: 0 1.25rem 3rem; }
 .none { width: 100%; text-align: center; }
+/* Over the roles alone: in the first view it would take room from the map once it is read. */
+#machine:not([hidden]) { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem 1rem; max-width: 61.5rem; margin: 0 auto 1.5rem; }
+#machine:has(+ #roles[hidden]) { display: none; }
 
 .switch a { display: grid; place-content: center; min-height: var(--touch); padding: 0 1.05rem; border-radius: 2rem; color: var(--quiet); font-weight: 600; text-decoration: none; }
 .switch [aria-current] { background: var(--soft); color: var(--ink); }

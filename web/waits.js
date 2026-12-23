@@ -1,6 +1,6 @@
 // The page of all that waits on the owner: each opens where it stands.
 
-import { called, el } from './dom.js'
+import { called, el, redraw } from './dom.js'
 import { waiting, whole } from './waiting.js'
 
 /** @import { Parts } from './answers.js' */
@@ -66,11 +66,9 @@ export function waits(view, acts, above, says) {
         const its = parts.tasks?.tasks.find((one) => one.id === wait.task)
         task.textContent = its ? called(its) : ''
         const fresh = el('div', '', ...whole(wait, parts, wait.n === undefined ? undefined : acts.of(wait.n, item.open)), ...says.wait(wait))
-        // The same words stay as they are, and with them the focus on a link.
+        // The same words stay as they are.
         if (!fresh.isEqualNode(body)) {
-          const focused = body.contains(document.activeElement)
-          body.replaceChildren(...fresh.childNodes)
-          if (focused) (body.querySelector('button') ?? item.querySelector('summary'))?.focus({ preventScroll: true })
+          redraw(body, () => body.replaceChildren(...fresh.childNodes), () => item.querySelector('summary'))
         }
         if (place.children[i] !== item) place.insertBefore(item, place.children[i] ?? null)
         if (first && (named && keys.has(named) ? wait.key === named : i === 0)) item.open = true

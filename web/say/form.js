@@ -8,9 +8,6 @@ import { inSight } from './words.js'
 /** The most characters of one text. */
 const LONGEST = 4_000
 
-/** The words that can be taken back: the others have reached somebody by then. @type {Word['says'][]} */
-const BACK = ['orbit', 'later']
-
 /** A number that no other form has: the same form sent twice is written down once. */
 const draw = () => Array.from(crypto.getRandomValues(new Uint8Array(16)), (byte) => byte.toString(16).padStart(2, '0')).join('')
 
@@ -120,9 +117,9 @@ export function form(ask, send) {
         if ('refused' in answer) return edit(answer.refused)
         said?.()
         const end = button('Close', close)
-        const { id: word, sentence } = answer.said
+        const { id: word, sentence, undoable } = answer.said
         const undo = () => open({ title: 'Take it back?', make: () => ({ says: 'undo', word }) })
-        const undone = BACK.includes(sent.word.says) ? [button('Take it back', undo)] : []
+        const undone = undoable ? [button('Take it back', undo)] : []
         show(el('p', 'goes', ...inSight(sentence)), el('p', 'quiet', `Written down as ${word}.`), el('div', 'buttons', ...undone, end))
         end.focus()
       }

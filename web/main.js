@@ -1,7 +1,7 @@
 // The page: it holds the answers, reads again what changed, and shows what the address names.
 
 import { fill } from './card.js'
-import { clock, el } from './dom.js'
+import { clock, el, redraw } from './dom.js'
 import { map } from './map/map.js'
 import { buttons } from './press.js'
 import { priorities } from './priorities.js'
@@ -21,6 +21,7 @@ const PARTS = /** @type {const} */ ([
   ['waits', 'page.waits', ['waits', 'store']],
   ['tasks', 'page.tasks', ['store', 'prs']],
   ['members', 'page.members', ['staff']],
+  ['switches', 'page.switches', ['store', 'quiet']],
 ])
 /** The wait after a lost connection, which nothing announces the end of. */
 const AGAIN_MS = 5_000
@@ -42,7 +43,7 @@ const acts = buttons(press, look, draw, second)
 const several = el('div', 'several')
 const lists = together(several, askList, pressList, look, second)
 const says = forms(askWord, say)
-byId('say').append(...says.company())
+byId('say').append(...says.company)
 const list = waitsPage(byId('waits'), acts, several, says)
 const ranks = priorities(byId('priorities'), open)
 const pins = versions(byId('versions'))
@@ -84,6 +85,7 @@ function draw() {
   link.href = first ? `#waits/${first.key}` : ''
   link.replaceChildren(...(first ? [el('small', '', `1 of ${all}`), el('strong', '', first.what)] : []))
   shape.update(parts)
+  says.update(parts)
   acts.update(waits?.items ?? [])
   lists.update(waits)
   list.update(parts, named())
@@ -124,12 +126,13 @@ function drawCard() {
     // No text of a task that may no longer be shown stays in the page.
     return card.replaceChildren()
   }
-  // A new answer must not take the keyboard's place away: the card's one button gets it back.
-  const focused = card.contains(document.activeElement) && document.activeElement !== card
-  fill(card, task, parts, close)
-  card.append(says.task(task, parts))
+  const draw = () => {
+    fill(card, task, parts, close)
+    card.append(says.task(task, parts))
+  }
+  // The card's first button closes it.
+  redraw(card, draw, () => card.querySelector('button'))
   if (!card.open) card.showModal()
-  else if (focused) card.querySelector('button')?.focus({ preventScroll: true })
 }
 
 /** @param {string} task */

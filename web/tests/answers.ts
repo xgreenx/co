@@ -1,8 +1,9 @@
 // The sample company's answers, checked against the types the page reads.
 
-import type { Marks, Members, Roles, Tasks, Versions, Waits } from '../answers.js'
+import type { Marks, Members, Roles, Switches, Tasks, Versions, Waits } from '../answers.js'
 import { members } from './answers/page.members.js'
 import { roles } from './answers/page.roles.js'
+import { switches } from './answers/page.switches.js'
 import { tasks } from './answers/page.tasks.js'
 import { versions } from './answers/versions.read.js'
 import { waits } from './answers/page.waits.js'
@@ -13,10 +14,11 @@ export interface Answers {
   'page.members': Members
   'versions.read': Versions
   'page.roles': Roles
+  'page.switches': Switches
 }
 
 export const sample = (): Answers =>
-  structuredClone({ 'page.tasks': tasks, 'page.waits': waits, 'page.members': members, 'versions.read': versions, 'page.roles': roles })
+  structuredClone({ 'page.tasks': tasks, 'page.waits': waits, 'page.members': members, 'versions.read': versions, 'page.roles': roles, 'page.switches': switches })
 
 export const marks: Marks = {
   started: '2026-05-04T08:00:00Z',
@@ -26,4 +28,5 @@ export const marks: Marks = {
   waits: 1,
   prs: 1,
   unnamed: 1,
+  quiet: 1,
 }

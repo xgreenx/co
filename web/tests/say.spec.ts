@@ -8,7 +8,11 @@ const words = (company: Company) => company.sent.filter((sent): sent is Extract<
 
 /** A daemon that writes each word down as the sentence given here. */
 function writes(company: Company, sentence: string) {
-  company.press = (sent) => (sent.send === 'ask' ? { ask: { sentence, mark: 'c4' } } : { said: { id: 'W-0001', sentence } })
+  const back = ['orbit', 'later', 'free', 'pause', 'quiet']
+  company.press = (sent) => {
+    if (sent.send === 'ask') return { ask: { sentence, mark: 'c4' } }
+    if (sent.send === 'word') return { said: { id: 'W-0001', sentence, undoable: back.includes(sent.word.says) } }
+  }
 }
 
 test('an answer goes out only after its sentence was read, with the mark of the item', async ({ company, page }, info) => {
@@ -79,10 +83,83 @@ test('a role gets one more or one fewer, and red stays for what waits', async ({
   const edge = () => dialog(page).evaluate((shown) => getComputedStyle(shown).borderTopColor)
   const calm = await edge()
   await press(page, 'Yes, send it')
-  expect(words(company)[0]?.word).toEqual({ says: 'staff', role: 'developer', more: false })
   await press(page, 'Close')
+  expect(words(company)[0]?.word).toEqual({ says: 'staff', role: 'developer', more: false })
   await page.evaluate(() => (location.hash = '#waits/1'))
   await page.locator('#waits details[open]').getByRole('button', { name: 'Later' }).click()
   await expect(dialog(page)).toBeVisible()
   expect(await edge()).not.toBe(calm)
+})
+
+test('a task is paused and let go on, and the card says how it stands', async ({ company, page }) => {
+  writes(company, 'Nobody starts anything new in Garden shop.')
+  await company.open('/#task/T-0001')
+  const card = page.locator('#card')
+  await card.getByRole('button', { name: 'Pause it' }).click()
+  await press(page, 'Yes, send it')
+  await expect(dialog(page).getByRole('button', { name: 'Take it back' })).toBeVisible()
+  await press(page, 'Close')
+  const shop = company.answers['page.tasks']!.tasks[0]!
+  shop.paused = '2026-05-04T09:50:00Z'
+  shop.merges_without_owner = false
+  company.move('store')
+  await expect(card).toContainText('nothing new starts in it')
+  await expect(card).toContainText('Each of its requests waits for your yes.')
+  await card.getByRole('button', { name: 'Let it go on' }).click()
+  await press(page, 'Yes, send it')
+  await press(page, 'Close')
+  await card.getByRole('button', { name: 'Only critical requests need me' }).click()
+  await press(page, 'Yes, send it')
+  await expect(dialog(page)).toContainText('Written down as W-0001.')
+  expect(words(company).map(({ word }) => word)).toEqual([
+    { says: 'pause', task: 'T-0001', on: true },
+    { says: 'pause', task: 'T-0001', on: false },
+    { says: 'free', task: 'T-0001', on: true },
+  ])
+})
+
+test('the machine is made quiet where it can be, and a stop shows since when', async ({ company, page }, info) => {
+  writes(company, 'This machine builds one thing at a time, slowly.')
+  await company.open('/#roles')
+  const machine = page.locator('#machine')
+  await machine.scrollIntoViewIfNeeded()
+  await page.screenshot({ path: info.outputPath('machine.png') })
+  await machine.getByRole('button', { name: 'Build slowly' }).click()
+  await press(page, 'Yes, send it')
+  await press(page, 'Close')
+  expect(words(company)[0]?.word).toEqual({ says: 'quiet', on: true })
+  company.answers['page.switches'] = { stopped: '2026-05-04T09:50:00Z', quiet: { since: '2026-05-04T09:51:00Z' } }
+  company.move('quiet')
+  await expect(machine.getByRole('button')).toHaveText(['Build at full speed'])
+  await expect(page.locator('#say')).toContainText('All work stands still since')
+  await expect(page.getByRole('button', { name: 'Stop all work' })).toBeHidden()
+  await page.screenshot({ path: info.outputPath('stopped.png') })
+  company.answers['page.switches'] = { stopped: null, quiet: null }
+  company.move('quiet')
+  await expect(page.getByRole('button', { name: 'Stop all work' })).toBeVisible()
+  await expect(machine).toBeHidden()
+})
+
+test('an answer carries the mark of the item as it is now, and the keyboard never slips to another button', async ({ company, page }) => {
+  writes(company, 'yes')
+  await company.open('/#waits/1')
+  const item = page.locator('#waits details[open]')
+  const later = item.getByRole('button', { name: 'Later' })
+  await later.focus()
+  const first = company.answers['page.waits']!.items[0]!
+  first.mark = 'a2'
+  company.move('waits')
+  await expect(item.locator('.says')).toHaveAttribute('data-mark', 'a2')
+  await expect(later).toBeFocused()
+  await item.getByRole('button', { name: 'Another answer' }).click()
+  await dialog(page).getByRole('textbox').fill('yes')
+  await press(page, 'Send')
+  await press(page, 'Yes, send it')
+  await press(page, 'Close')
+  expect(words(company)[0]?.word).toMatchObject({ says: 'answer', mark: 'a2' })
+  await later.focus()
+  delete first.mark
+  company.move('waits')
+  await expect(later).toHaveCount(0)
+  await expect(item.locator('summary')).toBeFocused()
 })

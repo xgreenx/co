@@ -1,10 +1,10 @@
 // The forms the owner speaks with, each beside what it is about.
 
-import { called, el } from '../dom.js'
+import { called, el, moment } from '../dom.js'
 import { form } from './form.js'
 import { stamp } from './words.js'
 
-/** @import { Orbit, Parts, RoleSetup, Task } from '../answers.js' */
+/** @import { Orbit, Parts, RoleSetup, Task, Word } from '../answers.js' */
 /** @import { Wait } from '../waiting.js' */
 
 /** How far an item may be put off. */
@@ -96,24 +96,51 @@ export function forms(...way) {
     open({ title: `Somebody for ${called(task)}`, fields: [label], make: () => ({ says: 'assign', member: field.value, task: task.id }) })
   }
 
+  /** A form that turns something on or off. @param {string} words @param {string} note @param {Word} word */
+  const turn = (words, note, word) => button(words, () => open({ title: words, note, make: () => word }))
+
+  const create = button('New task', () => {
+    const { label, value, sent } = text('task', 'What it is about')
+    open({ title: 'A new task', fields: [label], make: () => (value() ? { says: 'task', text: value() } : null), said: sent })
+  })
+  const stop = turn('Stop all work', 'At once, for everybody. The manager lets it go on again, on your word.', { says: 'stop' })
+  const stopped = el('span', 'quiet')
+  stopped.hidden = true
+  const machine = /** @type {HTMLElement} */ (document.getElementById('machine'))
+  /** What the last answer said, so a new one with the same leaves the button that has the keyboard. */
+  let drawn = ''
+
   return {
     /** The forms about the whole company. */
-    company: () => [
-      button('New task', () => {
-        const { label, value, sent } = text('task', 'What it is about')
-        open({ title: 'A new task', fields: [label], make: () => (value() ? { says: 'task', text: value() } : null), said: sent })
-      }),
-      button('Stop all work', () =>
-        open({ title: 'Stop everything?', note: 'At once, for everybody. The manager lets it go on again, on your word.', make: () => ({ says: 'stop' }) }),
-      ),
-    ],
+    company: [create, stop, stopped],
+    /** Draws what stands still or runs slowly. @param {Parts} parts */
+    update({ switches }) {
+      const now = JSON.stringify(switches ?? null)
+      if (now === drawn) return
+      drawn = now
+      stop.hidden = !!switches?.stopped
+      stopped.hidden = !switches?.stopped
+      stopped.textContent = switches?.stopped ? `All work stands still since ${moment(switches.stopped)}` : ''
+      const quiet = switches?.quiet
+      machine.hidden = !quiet
+      if (!quiet) return machine.replaceChildren()
+      machine.replaceChildren(
+        el('span', 'quiet', quiet.since ? `This machine builds one thing at a time since ${moment(quiet.since)}` : 'This machine builds at full speed'),
+        quiet.since
+          ? turn('Build at full speed', 'What runs goes on.', { says: 'quiet', on: false })
+          : turn('Build slowly', 'One build at a time, on the slow cores. Nothing that runs stops.', { says: 'quiet', on: true }),
+      )
+    },
     /** The forms at one that waits; none for one that is off the list. @param {Wait} wait */
     wait(wait) {
       const { n, mark, details } = wait
       if (n === undefined || !mark) return []
       const choices = details?.choices.map(({ say }) => button(`Answer: ${say}`, () => answer(n, mark, wait, say))) ?? []
       const own = button(choices.length ? 'Another answer' : 'Answer', () => answer(n, mark, wait))
-      return [el('div', 'buttons says', ...choices, own, button('Later', () => later(n, wait)))]
+      const all = el('div', 'buttons says', ...choices, own, button('Later', () => later(n, wait)))
+      // An item whose question alone was edited has another mark behind the same buttons.
+      all.dataset.mark = mark
+      return [all]
     },
     /** The forms at a role. @param {RoleSetup} role */
     role({ id, title, members }) {
@@ -134,7 +161,13 @@ export function forms(...way) {
         ...(near.length ? [button('Write to a member', () => line(near))] : []),
         ...(free.length ? [button('Put somebody on it', () => assign(task, free))] : []),
       ]
-      return el('div', 'buttons says', ...moves, ...people)
+      const pause = task.paused
+        ? turn('Let it go on', 'Members may take its free pieces again.', { says: 'pause', task: task.id, on: false })
+        : turn('Pause it', 'Nobody starts anything new in it. What runs goes on to its end, its merges too.', { says: 'pause', task: task.id, on: true })
+      const own = task.merges_without_owner
+        ? turn('Show me every request first', 'Nothing of it merges without your yes.', { says: 'free', task: task.id, on: false })
+        : turn('Only critical requests need me', 'The others merge once their checks and reviews are done.', { says: 'free', task: task.id, on: true })
+      return el('div', 'buttons says', ...moves, ...people, pause, own)
     },
   }
 }

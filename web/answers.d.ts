@@ -18,6 +18,10 @@ export interface Task {
   orbit: Orbit | null
   /** Since when it is on that orbit. */
   placed: string | null
+  /** Since when nothing new starts in it; none while it goes on. */
+  paused: string | null
+  /** Whether only its critical requests need the owner. */
+  merges_without_owner: boolean
   rows: Row[]
   /** How many rows of its plan are done; none for a plan without rows. */
   filled: { done: number; all: number } | null
@@ -165,6 +169,11 @@ export type Word =
   | { says: 'orbit'; task: string; to: Orbit }
   | { says: 'stop' }
   | { says: 'later'; item: number; until: string }
+  /** Whether only critical requests of the task need the owner. */
+  | { says: 'free'; task: string; on: boolean }
+  | { says: 'pause'; task: string; on: boolean }
+  /** Whether this machine builds one thing at a time. */
+  | { says: 'quiet'; on: boolean }
   /** Sets back what stood there before the named word. */
   | { says: 'undo'; word: string }
 
@@ -179,7 +188,8 @@ export interface WordSent {
 
 /** A refusal is one line for the owner. */
 export type AskedWord = { ask: { sentence: string; mark: string } } | { refused: string }
-export type SaidWord = { said: { id: string; sentence: string } } | { refused: string }
+/** `undoable`: whether it can be taken back; the others have reached somebody by then. */
+export type SaidWord = { said: { id: string; sentence: string; undoable: boolean } } | { refused: string }
 
 /** `press.ask`: the question for several, with each of them in full, in the order they run. */
 export interface ReadyList {
@@ -270,6 +280,14 @@ export interface Member {
   since: string | null
 }
 
+/** `page.switches`: what the owner turned off for the whole company. */
+export interface Switches {
+  /** Since when all work stands still; none while it goes on. */
+  stopped: string | null
+  /** Since when this machine builds one thing at a time; none at all where it can't. */
+  quiet: { since: string | null } | null
+}
+
 /** `page.follow`: a mark for each part, which moves when the part does. */
 export interface Marks {
   started: string
@@ -279,11 +297,13 @@ export interface Marks {
   waits: number
   prs: number
   unnamed: number
+  quiet: number
 }
 
 /** A part of the page: its answer, or none when its route gave none. */
 export interface Parts {
   tasks?: Tasks | null
+  switches?: Switches | null
   waits?: Waits | null
   members?: Members | null
   versions?: Versions | null
