@@ -33,6 +33,7 @@ use co_messages::word::{self, Words};
 use co_page::day::Days;
 use co_page::follow::Follows;
 use co_page::members::Crews;
+use co_page::roles::RoleSetups;
 use co_page::switches::Switched;
 use co_page::tasks::OpenTasks;
 use co_page::waits::OwnerWaits;
@@ -287,6 +288,14 @@ impl<'d> Routes<'d> {
     /// The handlers of the company's views: the board, the queue, the staff list and the owner's page.
     fn views(&self) -> Handlers {
         let Daemon { home, store, id, .. } = self.daemon;
+        let setups = RoleSetups {
+            main: self.daemon.main.clone(),
+            routing: self.daemon.config.routing.clone(),
+            build: self.daemon.build.clone(),
+            skills: home.claude_skills(),
+            staff: self.staff.clone(),
+            screens: self.screens.clone(),
+        };
         let build = self.daemon.build.clone();
         let boards = Boards {
             store: store.clone(),
@@ -332,6 +341,7 @@ impl<'d> Routes<'d> {
             quiet: self.daemon.quiet_file(),
         };
         vec![
+            Arc::new(setups),
             Arc::new(boards),
             Arc::new(queues),
             Arc::new(standings),

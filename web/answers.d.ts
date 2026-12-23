@@ -308,6 +308,8 @@ export interface Parts {
   tasks?: Tasks | null
   waits?: Waits | null
   members?: Members | null
+  /** The messages, and since when they are counted. */
+  traffic?: (Moves & { since: string }) | null
   versions?: Versions | null
   roles?: Roles | null
 }
