@@ -4,7 +4,7 @@
 use std::fs::{self, File};
 use std::time::{Duration, SystemTime};
 
-use co_core::{Pid, Presence, Proc, SessionRecord, SessionRecords, Sessions, StaffList, StaffRow, Standing, Wakes};
+use co_core::{Attendance, Pid, Presence, Proc, SessionRecord, SessionRecords, Sessions, StaffList, StaffRow, Wakes};
 
 fn record(host: &str, session: &str, status: &str, updated: i64) -> SessionRecord {
     SessionRecord {
@@ -82,20 +82,23 @@ fn a_member_s_state_stands_since_its_sessions_records_say() {
         since("local_lead-1", "busy", 2_000),
     ]);
     let alive = |r: &SessionRecord| r.host_session_id.as_deref() != Some("local_lead-1");
-    let standing = |member: &str| sessions.standing(member, alive, false);
-    let at = |state: Presence, since: &str| Standing {
+    let attendance = |member: &str| sessions.attendance(member, alive, false);
+    let at = |state: Presence, since: &str| Attendance {
         state,
         since: Some(since.parse().expect("a moment")),
     };
 
     assert_eq!(
-        standing("local_dev-1"),
+        attendance("local_dev-1"),
         at(Presence::Working, "1970-01-01T00:00:05+00:00")
     );
-    assert_eq!(standing("local_rev-1"), at(Presence::Idle, "1970-01-01T00:00:04+00:00"));
-    let untimed = |state: Presence| Standing { state, since: None };
-    assert_eq!(standing("local_arch-1"), untimed(Presence::Idle));
-    assert_eq!(standing("local_lead-1"), untimed(Presence::Down));
+    assert_eq!(
+        attendance("local_rev-1"),
+        at(Presence::Idle, "1970-01-01T00:00:04+00:00")
+    );
+    let untimed = |state: Presence| Attendance { state, since: None };
+    assert_eq!(attendance("local_arch-1"), untimed(Presence::Idle));
+    assert_eq!(attendance("local_lead-1"), untimed(Presence::Down));
 }
 
 /// The conversation a wake continues is the resumed one, else the newest record's, else the one the member joined

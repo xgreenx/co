@@ -35,7 +35,7 @@ pub enum Presence {
 
 /// What a member does, and since when.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Standing {
+pub struct Attendance {
     /// What it does.
     pub state: Presence,
     /// Since when a live session of it works, or all of them wait; none where no record says.
@@ -153,12 +153,12 @@ impl Sessions {
     /// The state of the member whose session is `member`: working or idle by its live records, which `alive`
     /// tells, else headless when it `woke`, else down.
     pub fn presence(&self, member: &str, alive: impl Fn(&SessionRecord) -> bool, woke: bool) -> Presence {
-        self.standing(member, alive, woke).state
+        self.attendance(member, alive, woke).state
     }
 
     /// The member's [`Sessions::presence`] and since when: it works since the first of its busy sessions began, and
     /// waits since the last of its sessions ended a turn.
-    pub fn standing(&self, member: &str, alive: impl Fn(&SessionRecord) -> bool, woke: bool) -> Standing {
+    pub fn attendance(&self, member: &str, alive: impl Fn(&SessionRecord) -> bool, woke: bool) -> Attendance {
         let live: Vec<&SessionRecord> = self.0.iter().filter(|r| r.runs_for(member) && alive(r)).collect();
         let busy: Vec<&SessionRecord> = live.iter().copied().filter(|record| record.busy()).collect();
         let (state, since) = if live.is_empty() {
@@ -171,7 +171,7 @@ impl Sessions {
                 busy.into_iter().filter_map(SessionRecord::since).min(),
             )
         };
-        Standing { state, since }
+        Attendance { state, since }
     }
 }
 

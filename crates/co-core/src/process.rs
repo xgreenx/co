@@ -34,7 +34,7 @@ use crate::pattern;
 pub use launcher::{LauncherRecord, LauncherRoots, LimitWindow, PlanLimit};
 pub use own::{HoldError, Own, Owned};
 pub use run::{Command, CommandRunner, Done, Exited, RunError, System};
-pub use sessions::{Presence, Sessions, Standing, Wakes};
+pub use sessions::{Attendance, Presence, Sessions, Wakes};
 pub use start::ProcessStart;
 pub use unwound::{Unwound, Waiting};
 

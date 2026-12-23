@@ -3,7 +3,7 @@
 use std::sync::Arc;
 
 use co_core::daemon::Serves;
-use co_core::{Limit, Presence, SessionRecords, StaffLimits, StaffList, StaffRoute, StaffRow, Standing, Wakes};
+use co_core::{Attendance, Limit, Presence, SessionRecords, StaffLimits, StaffList, StaffRoute, StaffRow, Wakes};
 use co_messages::messages::room::Room;
 use co_store::roster::{CLAUDE, Member, Roster, RosterError};
 use co_store::store::Store;
@@ -47,13 +47,13 @@ impl Standings {
             .map(|(member, unread)| {
                 let woke = self.wakes.woken_at(&member.session);
                 let off = self.limits.off(&member.name).is_some();
-                let untimed = |state| Standing { state, since: None };
-                let Standing { state, since } = if off {
+                let untimed = |state| Attendance { state, since: None };
+                let Attendance { state, since } = if off {
                     untimed(Presence::Off)
                 } else if member.harness != CLAUDE {
                     untimed(self.launchers.state(&member.name))
                 } else {
-                    sessions.standing(&member.session, |r| r.alive(), woke.is_some())
+                    sessions.attendance(&member.session, |r| r.alive(), woke.is_some())
                 };
                 StaffRow {
                     session: member.session.clone(),
