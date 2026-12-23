@@ -2,6 +2,7 @@
 //! answers `GitHub` live, a test double from maps; a local checkout has its own trait in [`checkout`].
 
 pub mod actions;
+pub mod acts;
 mod api;
 pub mod checkout;
 pub mod error;
@@ -24,8 +25,8 @@ use co_core::{PrState, PullRequestRef, Repo, RunRef, Sha};
 use crate::github::actions::{ActionsRun, Annotation, Issue, IssueText, JobAttempt, RunStand, WorkflowRun};
 use crate::github::error::GitHubError;
 use crate::github::pull_request::{
-    Activity, Base, Ci, Compare, FileDiff, GitHubReview, Head, LinkState, MergeMethod, MergeState, Note, PostId,
-    PrText, PullRequest, SearchHit, SearchKind, Settlement,
+    Activity, Base, Ci, Compare, FileDiff, GitHubReview, Head, LinkState, MergeMethod, MergeState, Merged, Note,
+    PostId, PrText, PullRequest, SearchHit, SearchKind, Settlement,
 };
 
 /// A result of a GitHub or git read.
@@ -71,6 +72,8 @@ pub trait GitHub {
     fn merge_base(&self, repo: &Repo, base: &str, head: &str) -> Result<Sha>;
     /// The PR's commits, oldest first; GitHub lists at most 250.
     fn pr_commits(&self, pr: &PullRequestRef) -> Result<Vec<Sha>>;
+    /// The other merged PRs of its repository that the PR's last 100 commits belong to.
+    fn merged_below(&self, pr: &PullRequestRef) -> Result<Vec<Merged>>;
     /// The PR's GitHub reviews, oldest first.
     fn reviews(&self, pr: &PullRequestRef) -> Result<Vec<GitHubReview>>;
     /// The comments on the PR's conversation, oldest first.

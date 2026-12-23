@@ -12,12 +12,14 @@ use co_core::{PrState, PullRequestRef, Repo as RepoName, RunRef, Sha};
 use co_github::github::Result;
 use co_github::{
     ActionsRun, Activity, Annotation, Base, ByPr, Ci, Compare, FileDiff, Gh, GitHub, GitHubError, GitHubReview,
-    GitReads, Head, Issue, IssueText, JobAttempt, LinkState, Login, MergeMethod, MergeMethods, MergeState, Merger,
-    Note, PinState, PostId, PrText, PullRequest, RollupState, RunStand, SearchHit, SearchKind, Settlement, WorkflowRun,
+    GitReads, Head, Issue, IssueText, JobAttempt, LinkState, Login, MergeMethod, MergeMethods, MergeState, Merged,
+    Merger, Note, PR_FILES, PinState, PostId, PrText, PullRequest, RollupState, RunStand, SearchHit, SearchKind,
+    Settlement, WorkflowRun,
 };
 use tempfile::TempDir;
 
 use crate::prepared::Folder;
+use crate::tasks::BASE_TIP;
 use crate::{Prepared, Program, store, tasks};
 
 /// The repository every fake answer names.
@@ -85,6 +87,8 @@ pub struct FakeGitHub {
     pub main: BTreeSet<String>,
     /// Each PR's GitHub reviews by its link.
     pub posted: BTreeMap<String, Vec<GitHubReview>>,
+    /// The merged PRs that commits of each other one belong to.
+    pub landed: Vec<Merged>,
     /// Each PR's commits older than its head.
     pub older: BTreeMap<String, Vec<String>>,
     /// The comments on each PR's conversation by its link, oldest first; a test adds one with [`FakeGitHub::say`].
@@ -332,6 +336,7 @@ impl FakeGitHub {
         let reference: PullRequestRef = url.parse().expect("a PR link");
         let mut pr = opened(reference, head);
         pr.base = TRUNK.into();
+        pr.base_sha = BASE_TIP.into();
         pr.changed_count = files.len() as u64;
         self.prs.insert(url.to_owned(), pr);
         self.files
@@ -636,6 +641,13 @@ impl GitHub for FakeGitHub {
             .files
             .get(&url)
             .ok_or_else(|| Self::none(format!("no files of {url}")))?;
+        if files.len() >= PR_FILES {
+            return Err(GitHubError::Capped {
+                what: url,
+                listed: files.len(),
+                cap: PR_FILES,
+            });
+        }
         Ok(files
             .iter()
             .map(|path| {
@@ -729,6 +741,10 @@ impl GitHub for FakeGitHub {
         let mut commits = self.older.get(&url).cloned().unwrap_or_default();
         commits.push(head.head_sha.clone());
         commits.iter().map(|sha| Self::sha(sha)).collect()
+    }
+
+    fn merged_below(&self, _pr: &PullRequestRef) -> Result<Vec<Merged>> {
+        Ok(self.landed.clone())
     }
 
     fn reviews(&self, pr: &PullRequestRef) -> Result<Vec<GitHubReview>> {
