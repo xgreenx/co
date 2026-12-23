@@ -127,7 +127,7 @@ impl Waiting<'_> {
     /// A place, while fewer than [`FollowRoute::WAITS`] are taken.
     fn of(waiting: &AtomicUsize) -> Option<Waiting<'_>> {
         waiting
-            .fetch_update(Ordering::SeqCst, Ordering::SeqCst, |taken| {
+            .try_update(Ordering::SeqCst, Ordering::SeqCst, |taken| {
                 (taken < FollowRoute::WAITS).then_some(taken + 1)
             })
             .ok()
