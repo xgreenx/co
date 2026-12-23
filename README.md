@@ -93,9 +93,10 @@ A company is a git repository of its own, with a remote `origin` and a folder `b
 3. **Task store:** push the company's settings to `origin`'s branch `main`, then open the first task from a session in the repository. It makes the branch `tasks` and its folder `.tasks` (git 2.42 or later), and needs no daemon yet.
    ```sh
    co task new --repo your-org/your-repo "Set up the company"
+   git -C .tasks push -u origin tasks
    ```
 4. **Daemon:** keep `co daemon` running, for example with launchd or systemd. On GitHub it works through the [`gh`](https://cli.github.com) command.
-5. **Sessions:** in the company's `.claude/settings.json`, call `co hook prompt`, `co hook post`, `co hook failed` and `co hook stop` on the events their `--help` names. `co staff card` prints a member's role and how it works.
+5. **Sessions:** in the company's `.claude/settings.json`, call `co hook prompt`, `co hook post`, `co hook failed` and `co hook stop` on the events their `--help` names. In its `env`, name git's credential settings of your App (`GIT_CONFIG_COUNT` and its keys and values: an empty `credential.helper`, then one that runs `co gh-app git-credential`). Each write to the tasks then publishes itself; without them, push `.tasks` by hand. `co staff card` prints a member's role and how it works.
 
 ## Test
 
