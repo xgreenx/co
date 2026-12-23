@@ -2,19 +2,24 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
+use std::hash::{DefaultHasher, Hash, Hasher};
 use std::ops::Range;
 use std::str::FromStr;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, PoisonError};
 
 use regex::{Error as RegexError, RegexSet, SetMatches, escape};
 use serde::Deserialize;
 
 use crate::config::{Approvals, ConfigError, PAGE};
 use crate::ids::TaskId;
-use crate::line::readings;
+use crate::line::{Held, readings};
 use crate::refusal::Refusal;
 use crate::row_id::DecisionId;
 use crate::subject::{PullRequestRef, Repo};
+
+mod shapes;
+
+use shapes::Shapes;
 
 /// No letter or digit before what follows.
 const START: &str = "(?:^|[^A-Za-z0-9])";
@@ -34,7 +39,10 @@ const AFTER: &str = r"(?:(?:\s?[,/&+]\s?|\s)(?:(?:and|or)\s)?#?[0-9]+)*";
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct PageFile {
-    pub(crate) unnamed: Vec<Unnamed>,
+    unnamed: Vec<Unnamed>,
+    /// The words somebody's name stands beside, `x` for `x:name`, `/x/name` and `name.x`.
+    #[serde(default)]
+    platforms: Vec<String>,
 }
 
 /// One thing the page never shows, as `page.toml` spells it.
@@ -145,16 +153,22 @@ pub struct Stored {
 /// The list as `page.toml` holds it. It judges nothing yet: [`PageList::screen`] first reads what the store holds of
 /// its tasks.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct PageList(Vec<Unnamed>);
+pub struct PageList {
+    entries: Vec<Unnamed>,
+    platforms: Vec<String>,
+}
 
 impl PageList {
-    pub(crate) fn of(entries: Vec<Unnamed>) -> PageList {
-        PageList(entries)
+    pub(crate) fn of(file: PageFile) -> PageList {
+        PageList {
+            entries: file.unnamed,
+            platforms: file.platforms,
+        }
     }
 
     /// Its entries, in the file's order.
     pub fn entries(&self) -> &[Unnamed] {
-        &self.0
+        &self.entries
     }
 
     /// The judge of what the page shows: `stored` is what the store holds of each task its entries name, with no entry
@@ -165,7 +179,7 @@ impl PageList {
     pub fn screen(&self, stored: &BTreeMap<TaskId, Stored>, approvals: Approvals) -> Result<PageScreen, ConfigError> {
         let mut hidden = Hidden::default();
         let mut missing = Vec::new();
-        for entry in &self.0 {
+        for entry in &self.entries {
             hidden.add(entry);
             let Some(task) = entry.task() else { continue };
             let held = stored.get(task);
@@ -181,12 +195,20 @@ impl PageList {
                 missing.push(entry.clone());
             }
         }
-        hidden
-            .screen(missing, approvals)
-            .map_err(|source| ConfigError::Pattern {
-                place: format!("{PAGE}: unnamed"),
-                source,
-            })
+        let refused = |key: &str, source| ConfigError::Pattern {
+            place: format!("{PAGE}: {key}"),
+            source,
+        };
+        let shapes = Shapes::of(&self.platforms).map_err(|source| refused("platforms", source))?;
+        let (patterns, names) = hidden.patterns().map_err(|source| refused("unnamed", source))?;
+        Ok(PageScreen {
+            patterns,
+            names,
+            missing,
+            approvals,
+            shapes,
+            tally: Arc::default(),
+        })
     }
 }
 
@@ -227,7 +249,8 @@ impl Hidden {
         }
     }
 
-    fn screen(self, missing: Vec<Unnamed>, approvals: Approvals) -> Result<PageScreen, RegexError> {
+    /// Every pattern, and which of them name an entry.
+    fn patterns(self) -> Result<(RegexSet, Vec<Name>), RegexError> {
         let mut patterns = Vec::new();
         let mut names = Vec::new();
         let mut name = |all: Vec<String>, within: Option<Repo>| {
@@ -271,12 +294,7 @@ impl Hidden {
             let bare = format!("(?i)(?:^|[^A-Za-z0-9_.-])(?:#|{PR}{GAP}{{0,3}}){number}{END}");
             name(vec![bare], Some(repo));
         }
-        Ok(PageScreen {
-            patterns: RegexSet::new(patterns)?,
-            names,
-            missing,
-            approvals,
-        })
+        Ok((RegexSet::new(patterns)?, names))
     }
 
     /// A task by its id, by the word and its number, or as its folders and branches spell it, `t8`, `t8-fix`.
@@ -295,13 +313,32 @@ impl Hidden {
 }
 
 /// The judge of what the owner's page shows. A record that names what is unnamed stays out whole; a text that holds a
-/// credential leaves its field empty.
+/// credential, or says by its shape who somebody is, leaves its field empty.
 #[derive(Clone, Debug)]
 pub struct PageScreen {
     patterns: RegexSet,
     names: Vec<Name>,
     missing: Vec<Unnamed>,
     approvals: Approvals,
+    shapes: Shapes,
+    tally: Arc<Tally>,
+}
+
+/// The texts held so far by what holds them, each as its hash: a page asks for the same text again and again.
+#[derive(Debug, Default)]
+struct Tally(Mutex<BTreeMap<Held, BTreeSet<u64>>>);
+
+impl Tally {
+    /// Counts `text` once, and logs how many its kind has, without a word of it.
+    fn count(&self, held: Held, text: &str) {
+        let mut hash = DefaultHasher::new();
+        text.hash(&mut hash);
+        let mut counts = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        let texts = counts.entry(held).or_default();
+        if texts.insert(hash.finish()) {
+            tracing::info!(kind = %held, texts = texts.len(), "held back from the owner's page");
+        }
+    }
 }
 
 impl PageScreen {
@@ -321,9 +358,17 @@ impl PageScreen {
         })
     }
 
-    /// Whether `text` holds what looks like a credential.
-    pub(crate) fn secret(&self, text: &str) -> bool {
-        readings(text).any(|text| self.approvals.note_secret(&text).is_some())
+    /// What holds `text` back from the page, counted by its kind.
+    pub(crate) fn held(&self, text: &str, repos: &[Repo]) -> Option<Held> {
+        let held = if self.names([text], repos) {
+            Held::Unnamed
+        } else if readings(text).any(|text| self.approvals.note_secret(&text).is_some()) {
+            Held::Secret
+        } else {
+            readings(text).find_map(|text| self.shapes.found(&text))?
+        };
+        self.tally.count(held, text);
+        Some(held)
     }
 
     /// The entries the store holds nothing for, whose tasks are hidden whole: the manager puts them right.
