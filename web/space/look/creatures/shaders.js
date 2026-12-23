@@ -3,7 +3,7 @@
 /**
  * A point of a body, moved.
  * - `tissue`: what it is made of, its place along its part, how much later it moves, its side
- * - `limb`: a net, how a wing folds, sway or pulse, how thick a tube is there
+ * - `limb`: a net, how a wing folds, sway or pulse, half of how broad a tube is there
  * - `live`: the beat, how far it is folded, how far stretched, its light
  * - `self`: its own mark, whether it asks, a start, how wild its kind is
  */

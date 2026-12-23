@@ -5,6 +5,7 @@ import type { OpenAsk } from '../answers.js'
 import { crowd } from '../space/crowd.js'
 import { type Drawn, MEMBER } from '../space/look.js'
 import { creatures } from '../space/look/creatures.js'
+import { Body } from '../space/look/creatures/body.js'
 import { LAP } from '../space/look/creatures/herd.js'
 import { type InstancedMesh, Matrix4, PerspectiveCamera, Quaternion, Vector3 } from '../three/three.js'
 
@@ -53,6 +54,16 @@ test('every kind has a full body and a light one, within what a picture may cost
     const limb = body.geometry.getAttribute('limb')
     expect(Array.from({ length: limb.count }, (_, k) => limb.getW(k)).some((thick) => thick > 0)).toBe(true)
   }
+})
+
+// Break: take the narrow side, `Math.min(1, flat)`.
+test('a flat limb is as thick as its broad side', () => {
+  const body = new Body(1, 0)
+  body.tube({ at: [[0, 0, 0, 0.1], [1, 0, 0, 0.1]], flat: 4 })
+  const { position, limb } = body.list
+  const broad = Math.max(...position.filter((_, i) => i % 3 > 0).map(Math.abs))
+  expect(broad).toBeCloseTo(0.4, 2)
+  expect(Math.max(...limb)).toBeCloseTo(broad, 2)
 })
 
 // Break: leave `slice(0, MOST_NEAR)` out.
