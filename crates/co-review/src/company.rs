@@ -14,7 +14,7 @@ use co_github::{GitHubError, GitReads, PinState};
 use co_ledger::LogError;
 use co_store::roster::{Directory, DirectoryError, Roster, RosterError, Session};
 use co_store::store::{Store, StoreError, Write, Writer};
-use co_store::task::{Carries, CarryError, LoadError, Task, TaskFile, Tasks};
+use co_store::task::{Carries, CarryError, LoadError, MissingError, Task, TaskFile, Tasks};
 use thiserror::Error;
 
 use crate::plan::{HandFile, LastPlanned, Planned, Rewrite};
@@ -53,6 +53,15 @@ pub enum CompanyError {
     /// GitHub did not tell which earlier verdicts count, and the action rests on one of them.
     #[error(transparent)]
     Carry(#[from] CarryError),
+}
+
+impl From<MissingError> for CompanyError {
+    fn from(error: MissingError) -> CompanyError {
+        match error {
+            MissingError::Carry(error) => error.into(),
+            MissingError::GitHub(error) => error.into(),
+        }
+    }
 }
 
 impl From<CompanyError> for Refusal {

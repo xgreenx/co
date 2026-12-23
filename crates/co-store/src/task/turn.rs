@@ -406,6 +406,12 @@ impl Task {
         named.last().copied().flatten()
     }
 
+    /// The review groups of the tags standing on a PR.
+    pub(super) fn tagged_groups(&self, url: &str) -> Vec<&Group> {
+        let tagged = self.tagged.get(url).into_iter();
+        tagged.flat_map(|by| by.values().flatten()).collect()
+    }
+
     /// The review groups a PR requires at a commit: those the latest entry there that names any recorded, and the
     /// groups of the tags standing now; none while no entry there recorded any. A PR's merge takes no manager verdict
     /// so a manager group an entry recorded under the earlier rules is not required.
@@ -417,7 +423,7 @@ impl Task {
         else {
             return Vec::new();
         };
-        let tagged = self.tagged.get(url).into_iter().flat_map(|by| by.values().flatten());
+        let tagged = self.tagged_groups(url);
         let groups: Vec<Group> = recorded.required().iter().chain(tagged).cloned().collect();
         let pr = url.parse::<PullRequestRef>().is_ok();
         groups

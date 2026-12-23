@@ -656,7 +656,7 @@ impl Daemon {
             .map_err(started)?;
         let approved = Approved {
             staff: Arc::clone(&kept),
-            merge: self.config.approvals.merge.clone(),
+            config: self.config.clone(),
             github: self.github(),
             known: Known::home(&self.home),
         };

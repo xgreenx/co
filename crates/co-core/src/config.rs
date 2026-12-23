@@ -438,6 +438,15 @@ impl Config {
         groups.narrowest()
     }
 
+    /// The review groups every PR in `repo` needs whatever it changes, without those a path of `files` asks for too.
+    pub fn whatever_it_changes(&self, repo: &Repo, files: &[String]) -> Vec<&Group> {
+        let gate = self.approvals.gate(GateName::Merge);
+        let gate = gate.map_or(&[][..], |gate| gate.requires_for(repo.as_str()));
+        let asked: Vec<&Group> = self.routing.path_groups(repo.as_str(), files).collect();
+        let every = self.routing.always.iter().chain(gate);
+        every.filter(|group| !asked.contains(group)).collect()
+    }
+
     fn check(&self) -> Result<(), ConfigError> {
         let roles: BTreeSet<&String> = self.approvals.roles.iter().collect();
         let routing = &self.routing;

@@ -2,6 +2,7 @@
 
 mod file;
 mod judged;
+mod missing;
 mod owners;
 mod read;
 mod status;
@@ -25,6 +26,7 @@ use crate::roster::Session;
 pub use co_github::{Carries, CarryError, MergeState, NoCarry};
 pub use file::TaskFile;
 pub(crate) use judged::Judged;
+pub use missing::{MissingError, OwnChecks};
 pub use owners::{Merger, Merges, Moves, Owners, Staffing};
 pub use read::{Listing, LoadError, Tasks};
 pub use turn::{Cast, Entry, Round, Seat, Seated, SeatedError, SinceSize, Turn, Turns, Who};

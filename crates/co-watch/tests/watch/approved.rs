@@ -114,7 +114,7 @@ impl Merges {
         self.desk.at(now);
         let passed = self.desk.duties.turn(&mut Approved {
             staff: Arc::new(KeptStaff::of(Arc::clone(&self.desk.store))),
-            merge: Config::load(&Build::compiled()).unwrap().approvals.merge,
+            config: Config::load(&Build::compiled()).unwrap(),
             github: Arc::clone(&self.github),
             known: Known::new(self.desk.tasks.root().join("known")),
         });
@@ -246,6 +246,27 @@ fn a_pr_github_closed_is_not_told() {
     let mut merges = Merges::approved();
     merges.head().state = PrState::Closed;
     assert_eq!(merges.told(DUE), vec![]);
+}
+
+/// The notice counts as the merge does. Break: allow it to no task there, and it waits for the lead's verdict.
+#[test]
+fn a_pr_its_author_stands_for_waits_for_its_merge_line() {
+    let url = "https://github.com/acme-labs/plugins/pull/3";
+    let mut merges = Merges::new();
+    let linked = PrLinked {
+        url: url.into(),
+        author: String::new(),
+    };
+    merges.write("developer", linked);
+    let approve = Verdict {
+        subject: url.into(),
+        required: groups(&["developer", "team-lead"]),
+        ..verdict_of("developer", Decision::Approve)
+    };
+    merges.write("developer", approve);
+    merges.github().head_states.insert(url.into(), open());
+    merges.github().files.insert(url.into(), vec!["docs/flow.md".into()]);
+    assert_eq!(merges.waits(), "its merge line");
 }
 
 /// Break: tell drafts; keep no time a draft was seen, and its line goes out the hour it is marked ready.
