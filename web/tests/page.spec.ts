@@ -18,14 +18,15 @@ test('shows every task with its share, its people and what waits', async ({ comp
 })
 
 test('the card opens by a press, tells the task, and closes by "back"', async ({ company, page }, info) => {
+  await page.clock.setFixedTime('2026-05-04T12:00:00Z')
   await company.open()
   await page.getByRole('button', { name: garden }).click()
   const card = page.getByRole('dialog', { name: 'Garden shop' })
   await expect(card).toContainText('18 of 25 pieces done')
   await expect(card).toContainText('Offer delivery on Sundays?')
-  await expect(card).toContainText('The calendar shows the days without delivery.')
-  // A sentence said for another task does not stand here.
-  await expect(card).not.toContainText('The scans are sorted by year.')
+  await expect(card.locator('.pieces').first()).toHaveText(/^dev-1at work since \d\d:00dev-2at rest since 2 May, \d\d:00rev-1wakes for messages$/)
+  // A step has the question's whole width, not a column of the lists beside it.
+  await expect(card.locator('.ask ol li').first()).toHaveCSS('display', 'list-item')
   await expect(card.getByRole('link').first()).toHaveAttribute('href', 'https://github.com/acme/site/pull/12')
   await page.screenshot({ path: info.outputPath('card.png') })
   await page.goBack()
@@ -54,7 +55,7 @@ test('an address with a task opens its card, and closing it stays on the page', 
 
 test('markup in a text shows as text', async ({ company, page }) => {
   const title = '<img src=x onerror=alert(1)><b>Shop</b>'
-  company.answers['page.tasks']![0].title = title
+  company.answers['page.tasks']!.tasks[0].title = title
   await company.open('/#task/T-0001')
   await expect(page.getByRole('dialog').getByRole('heading', { level: 2 })).toHaveText(title)
   await expect(page.locator('img')).toHaveCount(0)
@@ -66,8 +67,8 @@ test('a change reads only its part, and the open card and focus stay', async ({ 
   await close.focus()
   await expect(page.locator('#read')).toContainText('Read at')
   company.reads()
-  company.answers['page.tasks']![0].filled = { done: 19, all: 25 }
-  company.move('store')
+  company.answers['page.tasks']!.tasks[0].filled = { done: 19, all: 25 }
+  company.move('prs')
   await expect(page.getByRole('dialog')).toContainText('19 of 25 pieces done')
   await expect(close).toBeFocused()
   expect(company.reads()).toEqual(['page.tasks'])
@@ -101,21 +102,53 @@ test('a move on a pull request reaches the card', async ({ company, page }) => {
   await company.open('/#task/T-0001')
   const card = page.getByRole('dialog')
   await expect(card).toContainText('ready to merge')
-  company.answers['page.tasks']![0].prs[0].move = 'author'
+  company.answers['page.tasks']!.tasks[0].prs[0].move = 'author'
   company.move('prs')
   await expect(card).toContainText('its author goes on')
 })
 
+test('a new blocker to the owner is counted, though his list stands', async ({ company, page }) => {
+  await company.open()
+  await expect(page.locator('#read')).toContainText('Read at')
+  const { blockers } = company.answers['page.waits']!
+  blockers.push({ ...blockers[0], blocker: { task: 'T-0002', id: 'B2' } })
+  company.move('store')
+  await expect(page.locator('#count b')).toHaveText('6')
+})
+
+test('a task shows its open pieces, and its id where the title may not be shown', async ({ company, page }) => {
+  const [, , , maps] = company.answers['page.tasks']!.tasks
+  maps.title = null
+  maps.rows.push({ id: null, label: null, owners: [], free_for: null, on_hold: 'the museum' })
+  await company.open('/#task/T-0004')
+  const card = page.getByRole('dialog', { name: 'T-0004' })
+  await expect(card.locator('.pieces li')).toHaveText([
+    'Scans: sorted by yearfree for a developer',
+    'A piece not shown hereon hold: the museum',
+  ])
+  await expect(page.locator('#unread')).toHaveText('1 task not read whole')
+})
+
+test('a blocker stands on the card once, whoever it waits for', async ({ company, page }) => {
+  const [, buses] = company.answers['page.tasks']!.tasks
+  buses.blockers.push({ id: null, by: null, what: null, to: null, since: '2026-05-04T10:35:00Z' })
+  buses.blockers.push({ id: 'B2', by: 'rev-1', what: 'The list of stops', to: 'dev-2', since: '2026-05-04T10:40:00Z' })
+  await company.open('/#task/T-0002')
+  const card = page.getByRole('dialog', { name: 'Bus times' })
+  await expect(card.getByText('Which town comes second?')).toHaveCount(1)
+  await expect(card.locator('.pieces').last()).toHaveText('Not shown hereThe list of stopswaits for dev-2')
+})
+
 test('only a task that nobody and nothing moves stands still', async ({ company, page }) => {
-  const [garden, buses, , maps] = company.answers['page.tasks']!
+  const [garden, buses, , maps] = company.answers['page.tasks']!.tasks
   for (const task of [garden, buses]) for (const row of task.rows) row.owners = []
   garden.prs = []
   await company.open()
   const bubble = (name: string) => page.locator('#shape').getByRole('button', { name })
   // It waits on the owner; its pull request is read; nothing of either.
-  await expect(bubble(garden.title)).toHaveClass('bubble work')
-  await expect(bubble(buses.title)).toHaveClass('bubble review')
-  await expect(bubble(maps.title)).toHaveClass('bubble stale')
+  await expect(bubble(garden.title!)).toHaveClass('bubble work')
+  await expect(bubble(buses.title!)).toHaveClass('bubble review')
+  await expect(bubble(maps.title!)).toHaveClass('bubble stale')
 })
 
 test('a card that is read further down stays there when an answer comes', async ({ company, page }) => {
@@ -125,7 +158,7 @@ test('a card that is read further down stays there when an answer comes', async 
   await expect(page.locator('#read')).toContainText('Read at')
   await card.getByRole('button', { name: 'Close' }).focus()
   await card.evaluate((dialog) => dialog.scrollTo(0, 150))
-  company.answers['page.tasks']![0].filled = { done: 19, all: 25 }
+  company.answers['page.tasks']!.tasks[0].filled = { done: 19, all: 25 }
   company.move('store')
   await expect(card).toContainText('19 of 25 pieces done')
   expect(await card.evaluate((dialog) => dialog.scrollTop)).toBe(150)

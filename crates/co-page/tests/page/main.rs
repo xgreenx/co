@@ -2,4 +2,5 @@
 
 mod day;
 mod follow;
+mod parts;
 mod tasks;
