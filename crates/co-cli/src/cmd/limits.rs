@@ -103,6 +103,7 @@ impl Cut<'_> {
         // says the last of them came: so one wait to the settle deadline, then the cuts read again.
         let left = self.staff(&directory)?.at(self.now(), &reads).settles(me);
         if !left.is_zero() {
+            #[expect(clippy::disallowed_methods, reason = "no event says the last marker of a cut came")]
             thread::sleep(left);
         }
         let label = |member: &str| directory.label(member).to_owned();

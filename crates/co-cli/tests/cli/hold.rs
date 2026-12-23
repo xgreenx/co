@@ -19,6 +19,7 @@ use co_core::company::OWNER;
 use co_core::daemon::{Request, Route as _};
 use co_core::{At, Build, Env, Home, MemberName, StaffLimits, SystemClock};
 use co_fixtures::tasks::{AT, Stopped, TaskFolder};
+use co_fixtures::transcript::StopMark;
 use co_messages::envelope::{HeldRoute, MessageId, Recipient, SentTo, Told};
 use co_messages::members::KeptStaff;
 use co_store::roster::{Change, FOLDER, Roster};
@@ -153,11 +154,8 @@ impl Case {
         fs::write(home.join(".claude/sessions/2.json"), record).expect("a record");
         let project = home.join(".claude/projects/-dev");
         fs::create_dir_all(&project).expect("a project");
-        let at = (Timestamp::now() - ago).strftime("%Y-%m-%dT%H:%M:%S%.3fZ");
-        let marker = format!(
-            r#"{{"type":"user","uuid":"0b1c2d3e-4f50-4617-8293-a4b5c6d7e8f9","timestamp":"{at}","isSidechain":false,"message":{{"content":[{{"type":"text","text":"[Request interrupted by user]"}}]}}}}"#
-        );
-        fs::write(project.join(format!("{DEV_CLAUDE}.jsonl")), marker + "\n").expect("a transcript");
+        let mark = StopMark::at(Timestamp::now() - ago);
+        fs::write(project.join(format!("{DEV_CLAUDE}.jsonl")), format!("{mark}\n")).expect("a transcript");
     }
 
     /// The hearing the daemon's waits use, over this case's home and store.

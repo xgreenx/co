@@ -15,10 +15,11 @@ use co_cli::Command as _;
 use co_cli::cmd::company::CompanyArgs;
 use co_core::company::{CHECKOUT, OWNER};
 use co_core::daemon::{Request, Route as _};
-use co_core::{At, Body, Build, Env, MemberName, PrLinked, PrSettled, Refusal, SystemClock};
+use co_core::{At, Body, Build, Env, MemberName, PrLinked, PrSettled, Refusal, SessionRecord, SystemClock};
 use co_fixtures::github::FakeGitHub;
 use co_fixtures::name;
 use co_fixtures::tasks::{HEAD, REPO, TaskFolder, URL, session};
+use co_fixtures::transcript::StopMark;
 use co_github::PrState;
 use co_messages::envelope::{Kind, MessageId, Outgoing, Recipient, SendRoute, SentTo, StandsRoute};
 use co_messages::queue::{Item, QueueCheck, Resolve, ResolveRoute, Resolved, ReviewAsk, Stop};
@@ -249,21 +250,20 @@ impl Case {
     /// writes in the transcript when a turn is cut.
     fn stop(&self, key: &str) {
         let claude = "7d0c1f9e-5b2a-4c3d-8e4f-a1b2c3d4e5f6";
-        let record = serde_json::json!({"sessionId": claude, "hostSessionId": format!("local_{key}"), "updatedAt": 1});
+        let record = SessionRecord {
+            session_id: Some(claude.to_owned()),
+            host_session_id: Some(format!("local_{key}")),
+            updated_at: Some(1),
+            ..SessionRecord::default()
+        };
+        let record = serde_json::to_string(&record).expect("a record");
         let sessions = self.home.path().join(".claude/sessions");
         fs::create_dir_all(&sessions).expect("the records' folder");
-        fs::write(sessions.join("1.json"), record.to_string()).expect("a record");
-        let at = Timestamp::now() - SignedDuration::from_mins(2);
-        let marker = serde_json::json!({
-            "type": "user",
-            "uuid": "0b1c2d3e-4f50-4617-8293-a4b5c6d7e8f9",
-            "timestamp": at.strftime("%Y-%m-%dT%H:%M:%S%.3fZ").to_string(),
-            "isSidechain": false,
-            "message": {"content": [{"type": "text", "text": "[Request interrupted by user]"}]},
-        });
+        fs::write(sessions.join("1.json"), record).expect("a record");
+        let mark = StopMark::at(Timestamp::now() - SignedDuration::from_mins(2));
         let projects = self.home.path().join(".claude/projects/-dev");
         fs::create_dir_all(&projects).expect("the transcripts' folder");
-        fs::write(projects.join(format!("{claude}.jsonl")), format!("{marker}\n")).expect("a transcript");
+        fs::write(projects.join(format!("{claude}.jsonl")), format!("{mark}\n")).expect("a transcript");
     }
 
     /// `text` written as the task's plan by `key`, built from the plan it holds: what `co plan` printed.

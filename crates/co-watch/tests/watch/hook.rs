@@ -343,7 +343,7 @@ fn heads_with_no_body_hold_no_room_from_a_delivery() {
             sender
         })
         .collect();
-    // Nothing announces that the listener read a head, so the delivery goes after a bounded wait for both.
+    #[expect(clippy::disallowed_methods, reason = "nothing says that the listener read a head")]
     thread::sleep(HEADS_READ);
 
     assert_eq!(hook.deliver("pull_request", PULL_REQUEST), Status::Accepted.answer());
@@ -386,6 +386,10 @@ fn a_redelivery_while_the_first_is_being_handed_is_not_handed_again() {
     hook.taken.hold.entered();
     let second = hook.clone();
     let redelivered = thread::spawn(move || second.deliver("pull_request", PULL_REQUEST));
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "nothing says that the second delivery waits for the first"
+    )]
     thread::sleep(WAITING);
 
     hook.taken.hold.open();
@@ -405,6 +409,10 @@ fn a_redelivery_waiting_on_a_hand_off_that_fails_hands_it_on_itself() {
     hook.taken.hold.entered();
     let second = hook.clone();
     let redelivered = thread::spawn(move || second.deliver("pull_request", PULL_REQUEST));
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "nothing says that the second delivery waits for the first"
+    )]
     thread::sleep(WAITING);
 
     hook.taken.refuse_next.store(true, Ordering::SeqCst);

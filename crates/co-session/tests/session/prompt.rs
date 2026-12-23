@@ -415,6 +415,7 @@ fn a_transcript_removed_during_a_read_reads_without_an_error() {
             while !removed.load(Ordering::Relaxed) {
                 fs::write(&whole, &text).unwrap();
                 fs::rename(&whole, &path).unwrap();
+                #[expect(clippy::disallowed_methods, reason = "reads race the file's removal")]
                 thread::sleep(Duration::from_micros(100));
                 fs::remove_file(&path).unwrap();
             }
