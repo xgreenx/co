@@ -26,6 +26,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::Context;
 use crate::cmd::hook::lines::Lines;
+use crate::cmd::hook::mac::Mac;
 use crate::cmd::hook::notes::{Brought, Showable};
 use crate::cmd::hook::rules::{Rules, ToolCall};
 use crate::cmd::memory::intake::Intake;
@@ -303,7 +304,12 @@ impl PostHook {
                 let lines = Lines::of(&home);
                 let refused = lines.refused(&conversation, text);
                 let calls: Vec<&ToolCall> = refused.iter().chain(&call).collect();
-                added.extend(lines.added(ctx.company.build(), &conversation, &calls, home.path()));
+                added.extend(lines.added(
+                    ctx.company.build(),
+                    &conversation,
+                    &calls,
+                    &Mac::of(&ctx.company, &home),
+                ));
                 let mut room = HookRoom::hook();
                 for part in &added {
                     room.take(&format!("{part}{GAP}"));

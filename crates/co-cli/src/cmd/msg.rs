@@ -22,7 +22,7 @@ use co_messages::queue::QueueCheck;
 use co_staff::wake::CLAUDE_CHILD;
 use co_store::roster::{Session, SessionError};
 use co_store::store::Store;
-use std::ffi::OsStr;
+use std::ffi::{OsStr, OsString};
 use std::fmt;
 use std::io::{self, Write};
 use std::path::PathBuf;
@@ -95,17 +95,13 @@ impl Desk {
     pub fn of(env: &Env, build: &Build) -> Result<Desk, Refusal> {
         let var = |key: &str| env.0.get(OsStr::new(key)).filter(|value| !value.is_empty());
         let unnamed = |e: SessionError| Refusal::new(e.to_string());
-        let copy = var(COMPANY_TASKS);
-        let (tasks, session) = match copy {
-            Some(tasks) => (PathBuf::from(tasks), Session::from_env(env, None).map_err(unnamed)?),
+        let copy = Desk::copy(env);
+        let tasks = Desk::tasks(env, build)?;
+        let session = match copy {
+            Some(_) => Session::from_env(env, None).map_err(unnamed)?,
             None => {
-                Company::serves_one()?;
                 let user = Home::of_user().map_err(|e| Refusal::new(format!("no home folder: {e}")))?;
-                let session = Session::of_process(&user).map_err(unnamed)?;
-                let main = build
-                    .main_checkout(&System::default())
-                    .map_err(|e| Refusal::new(format!("no main checkout: {e}")))?;
-                (Store::company_folder(&main), session)
+                Session::of_process(&user).map_err(unnamed)?
             }
         };
         let session = session
@@ -122,6 +118,23 @@ impl Desk {
             session,
             home,
         })
+    }
+
+    /// The store's folder: the plain one `COMPANY_TASKS` names, else the company's in the main checkout of `build`.
+    pub fn tasks(env: &Env, build: &Build) -> Result<PathBuf, Refusal> {
+        if let Some(copy) = Desk::copy(env) {
+            return Ok(PathBuf::from(copy));
+        }
+        Company::serves_one()?;
+        let main = build
+            .main_checkout(&System::default())
+            .map_err(|e| Refusal::new(format!("no main checkout: {e}")))?;
+        Ok(Store::company_folder(&main))
+    }
+
+    /// The folder `COMPANY_TASKS` names; none where it is unset or empty.
+    fn copy(env: &Env) -> Option<&OsString> {
+        env.0.get(OsStr::new(COMPANY_TASKS)).filter(|value| !value.is_empty())
     }
 
     /// The store's daemon, at the socket [`Socket::of`] names for it.
