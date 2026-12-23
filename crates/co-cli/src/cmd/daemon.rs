@@ -2,6 +2,7 @@
 
 pub mod hearing;
 pub mod managers;
+pub mod now;
 pub mod routes;
 pub mod spent;
 pub mod staffed;
