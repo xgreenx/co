@@ -1,7 +1,7 @@
 //! The board's sections the company's store answers: questions and blockers addressed to the owner, and our PRs with
 //! their approvals in.
 
-use co_core::company::OWNER_WORD;
+use co_core::company::{BOARD_ACCOUNTS, OWNER_WORD};
 use co_core::{At, PullRequestRef, SubjectError, TEAM_LEAD, pattern};
 use co_store::roster::Roster;
 use co_store::store::Store;
@@ -12,7 +12,7 @@ use serde::Serialize;
 use std::fmt;
 use std::sync::LazyLock;
 
-use super::{ANSWERED, NeedsError, OWNERS};
+use super::{ANSWERED, NeedsError};
 
 /// A question's heading, which starts its section.
 static SECTION: LazyLock<Regex> = pattern!(r"(?m)^## ");
@@ -42,7 +42,7 @@ impl Project {
             .repos
             .first()
             .map(|repo| repo.split('/').next().unwrap_or_default().to_lowercase());
-        OWNERS
+        BOARD_ACCOUNTS
             .iter()
             .copied()
             .find(|account| owner.as_deref() == Some(*account))
