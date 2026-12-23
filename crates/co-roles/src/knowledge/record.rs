@@ -24,9 +24,8 @@ const KEY_CHARS: usize = 100;
 const STATEMENT_CHARS: usize = 300;
 /// How much of a key a refusal quotes, in characters.
 const QUOTED_CHARS: usize = 60;
-/// Who may write a record.
-const ROLES: [&str; 10] = [
-    OWNER_WORD,
+/// The roles that may write a record, as the owner may.
+const ROLES: [&str; 9] = [
     "manager",
     "team-lead",
     "architect",
@@ -166,7 +165,7 @@ impl Record {
         if Date::strptime("%Y-%m-%d", &raw.date).is_err() {
             problems.push(FieldError::Date(raw.date));
         }
-        if !ROLES.contains(&raw.author.as_str()) {
+        if raw.author != OWNER_WORD.text() && !ROLES.contains(&raw.author.as_str()) {
             problems.push(FieldError::Author(raw.author));
         }
         if raw.citations.is_empty() {

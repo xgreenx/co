@@ -393,7 +393,7 @@ fn the_roster_of_a_store_is_its_staff_log() {
 fn no_mark_is_read_before_the_first_pass_or_from_a_file_that_is_none() {
     let suite = Suite::open().expect("a folder");
     let mark = RevokesMark::of(&Home::at(suite.root()));
-    assert_eq!(mark.path(), suite.root().join(WORK).join("watcher/revokes-read"));
+    assert_eq!(mark.path(), suite.root().join(WORK.text()).join("watcher/revokes-read"));
     assert!(mark.load().is_none());
     fs::create_dir_all(mark.path().parent().expect("its folder")).expect("the watcher's folder");
     for text in [

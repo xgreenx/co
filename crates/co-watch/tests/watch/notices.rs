@@ -118,7 +118,7 @@ fn issue_watch() -> IssueWatch {
     IssueWatch {
         repo: REPO.parse().expect("a repo"),
         label: "bug-report".into(),
-        creator: OWNER_LOGIN.into(),
+        creator: OWNER_LOGIN.text().into(),
         to: "team-lead".into(),
         task: "T-0002".into(),
         brief: "Copy none of its words.".into(),
@@ -299,7 +299,7 @@ impl Worker {
         let unlinked = Unlinked {
             reviews: on.reviewing.clone().map(|task| Reviews {
                 task,
-                owners: vec![OWNER_LOGIN.into()],
+                owners: vec![OWNER_LOGIN.text().into()],
             }),
             reports: Some(Reports {
                 rows: vec![issue_watch()],
@@ -760,7 +760,7 @@ fn request(login: &str, at: Option<&str>) -> Asked {
 /// [`asking`], the owner's review requested at `at` when GitHub gives its time.
 fn asking_at(at: Option<&str>) -> Head {
     Head {
-        asked: vec![request("dee", Some(ASKED_AGAIN)), request(OWNER_LOGIN, at)],
+        asked: vec![request("dee", Some(ASKED_AGAIN)), request(OWNER_LOGIN.text(), at)],
         ..asking()
     }
 }
@@ -778,7 +778,7 @@ fn asking() -> Head {
         member: true,
         base: "main".into(),
         deleted_base: None,
-        asked: vec![request("dee", Some(ASKED)), request(OWNER_LOGIN, Some(ASKED))],
+        asked: vec![request("dee", Some(ASKED)), request(OWNER_LOGIN.text(), Some(ASKED))],
     }
 }
 
@@ -861,7 +861,7 @@ fn settlement(state: PrState) -> Settlement {
     Settlement {
         state,
         at: None,
-        by: OWNER_LOGIN.into(),
+        by: OWNER_LOGIN.text().into(),
         branch: BRANCH.into(),
         fork: false,
         head: HEAD.into(),
@@ -1944,7 +1944,7 @@ fn a_new_issue_waits_for_its_first_comment() {
     assert_eq!(watched.next(), watched.reviewed());
 
     let url = pr(60).to_string();
-    watched.ground.github.say(&url, comment(OWNER_LOGIN, 1));
+    watched.ground.github.say(&url, comment(OWNER_LOGIN.text(), 1));
     watched.event(Kind::IssueComment, Some(60));
 
     assert!(staffs(&watched.next(), 60));
@@ -2077,7 +2077,7 @@ fn the_newest_review_is_told_once_with_no_word_of_its_text() {
             URL.to_owned(),
             vec![
                 review("bo", 7, ReviewState::ChangesRequested),
-                review(OWNER_LOGIN, 3, ReviewState::Approved),
+                review(OWNER_LOGIN.text(), 3, ReviewState::Approved),
             ],
         )]
         .into(),
@@ -2129,7 +2129,7 @@ fn the_company_s_own_reviews_are_not_told() {
     let agent = GitHubReview {
         body: "Changes requested by the security-auditor agent: see the PR's thread.".into(),
         association: "OWNER".into(),
-        ..review(OWNER_LOGIN, 9, ReviewState::ChangesRequested)
+        ..review(OWNER_LOGIN.text(), 9, ReviewState::ChangesRequested)
     };
     let github = FakeGitHub {
         posted: [(URL.to_owned(), vec![app, agent])].into(),
@@ -2217,10 +2217,10 @@ fn each_new_comment_is_told_in_its_turn() {
     watched.event(Kind::IssueComment, Some(9));
     assert_eq!(watched.next(), watched.commented("bo", 1));
 
-    watched.ground.github.say(URL, comment(OWNER_LOGIN, 2));
+    watched.ground.github.say(URL, comment(OWNER_LOGIN.text(), 2));
     watched.event(Kind::IssueComment, Some(9));
 
-    assert_eq!(watched.next(), watched.commented(OWNER_LOGIN, 2));
+    assert_eq!(watched.next(), watched.commented(OWNER_LOGIN.text(), 2));
 }
 
 /// Break: drop news whose GitHub read failed, and the comment is never told.
@@ -2436,11 +2436,11 @@ fn the_company_s_own_comments_are_not_told() {
     let agent = Note {
         agent: true,
         text: "Answered by the developer agent: see the diff.".into(),
-        ..comment(OWNER_LOGIN, 2)
+        ..comment(OWNER_LOGIN.text(), 2)
     };
     let before_the_app = Note {
         at: "2026-10-31T23:59:00+00:00".parse().expect("co's form of a time"),
-        ..comment(OWNER_LOGIN, 3)
+        ..comment(OWNER_LOGIN.text(), 3)
     };
     let github = FakeGitHub {
         conversations: conversation(vec![before_the_app, app, agent]),

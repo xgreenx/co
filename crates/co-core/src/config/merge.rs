@@ -27,7 +27,7 @@ impl TryFrom<String> for Account {
     fn try_from(word: String) -> Result<Account, UnknownWord> {
         match word.as_str() {
             "app" => Ok(Account::App),
-            OWNER_WORD => Ok(Account::Owner),
+            owner if owner == OWNER_WORD.text() => Ok(Account::Owner),
             _ => Err(UnknownWord { word, other: "app" }),
         }
     }
@@ -49,7 +49,7 @@ impl TryFrom<String> for MergedBy {
     fn try_from(word: String) -> Result<MergedBy, UnknownWord> {
         match word.as_str() {
             "company" => Ok(MergedBy::Company),
-            OWNER_WORD => Ok(MergedBy::Owner),
+            owner if owner == OWNER_WORD.text() => Ok(MergedBy::Owner),
             _ => Err(UnknownWord { word, other: "company" }),
         }
     }

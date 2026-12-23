@@ -38,7 +38,7 @@ impl Login {
 
     /// The App's login.
     pub fn app() -> Self {
-        Self(APP_LOGIN.into())
+        Self(APP_LOGIN.text().into())
     }
 
     /// The login without case, `app/` or `[bot]`.
@@ -60,12 +60,12 @@ impl Login {
 
     /// Whether it is the owner's.
     pub fn is_owner(&self) -> bool {
-        self.same(OWNER_LOGIN)
+        self.same(OWNER_LOGIN.text())
     }
 
     /// Whether it is the App's.
     pub fn is_app(&self) -> bool {
-        self.same(APP_LOGIN)
+        self.same(APP_LOGIN.text())
     }
 
     /// Whether a PR it opened is the company's: the App's, or the owner's, from which agents open some repos' PRs.

@@ -74,7 +74,12 @@ impl Intake {
             "{id}, {OWNER}'s words: \"{}\"\nSettles: {}",
             decision.words, decision.settles
         );
-        let mut origin = Origin::of(OriginKind::Decision, Some(OWNER.to_owned()), said, vec![source.clone()]);
+        let mut origin = Origin::of(
+            OriginKind::Decision,
+            Some(OWNER.text().to_owned()),
+            said,
+            vec![source.clone()],
+        );
         origin.task = decision.task.clone();
         origin.turn = Some(decision.source.to_string());
         self.send(source.to_string(), &text, origin)

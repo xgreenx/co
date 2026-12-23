@@ -3,7 +3,7 @@
 //! long its caller waits for the answer, so the daemon names an answer that came after it.
 
 use super::Request;
-use crate::company::{LAUNCHD_PREFIX, SAMPLE};
+use crate::company::LAUNCHD_PREFIX;
 use serde::{Deserialize, Serialize};
 use std::time::Duration;
 
@@ -13,8 +13,6 @@ pub const BUILD: Option<&str> = match option_env!("CO_TREE") {
     Some(tree) if tree.is_empty() => None,
     tree => tree,
 };
-/// `co update` installs no binary of the sample's settings, which would refuse the company's store to every member.
-const _: () = assert!(!SAMPLE || BUILD.is_none(), "CO_SETTINGS names the sample");
 
 /// A request line as a client sends it: the request, the build of the binary that sent it and how long it waits.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]

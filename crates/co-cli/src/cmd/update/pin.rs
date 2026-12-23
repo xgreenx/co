@@ -110,7 +110,7 @@ impl Pin {
             .strip_prefix("https://github.com/")
             .and_then(|name| name.parse::<Repo>().ok());
         match (repo, rev.parse()) {
-            (Some(repo), Ok(_)) if repo.as_str() != PROGRAM_REPOSITORY => Err(PinError::Elsewhere(repo)),
+            (Some(repo), Ok(_)) if repo.as_str() != PROGRAM_REPOSITORY.text() => Err(PinError::Elsewhere(repo)),
             (Some(repo), Ok(rev)) => Ok(Some(Pin { repo, rev })),
             _ => Err(PinError::Line),
         }

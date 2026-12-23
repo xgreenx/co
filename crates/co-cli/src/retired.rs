@@ -65,7 +65,7 @@ impl Retired {
 
 impl fmt::Display for Retired {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let instead = self.instead.replace("{CHECKOUT}", CHECKOUT);
+        let instead = self.instead.replace("{CHECKOUT}", CHECKOUT.text());
         write!(f, "co: `co {}` is retired: {instead}.", self.words.join(" "))
     }
 }

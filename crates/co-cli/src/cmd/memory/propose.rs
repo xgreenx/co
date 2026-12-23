@@ -154,7 +154,7 @@ impl fmt::Display for Nearest {
 impl fmt::Display for Questions<'_> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         writeln!(f, "{}{}", self.nearest, self.already)?;
-        f.write_str(&QUESTIONS.replace("{OWNER}", OWNER).replace("{text}", self.note))
+        f.write_str(&QUESTIONS.replace("{OWNER}", OWNER.text()).replace("{text}", self.note))
     }
 }
 

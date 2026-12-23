@@ -129,7 +129,11 @@ impl Routing {
                 ConfigError::Invalid(format!("no escalation topic {topic:?}; topics: {topics:?}"))
             });
         }
-        Ok(self.next.get(role).cloned().unwrap_or_else(|| OWNER_WORD.to_owned()))
+        Ok(self
+            .next
+            .get(role)
+            .cloned()
+            .unwrap_or_else(|| OWNER_WORD.text().to_owned()))
     }
 }
 

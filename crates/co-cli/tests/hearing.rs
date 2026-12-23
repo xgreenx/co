@@ -300,7 +300,7 @@ fn a_managers_line_the_owners_panel_an_answer_and_the_word_of_a_hold_end_the_win
     let company = Company::new();
     let hearing = company.hearing();
     assert!(hearing.look().rushes(&Company::sent(MANAGER, "merge it")));
-    assert!(hearing.look().rushes(&Company::sent(PANEL, "what is next?")));
+    assert!(hearing.look().rushes(&Company::sent(PANEL.text(), "what is next?")));
     assert!(hearing.look().rushes(&Company::sent(WATCHER, &HELD)));
     assert!(hearing.look().rushes(&Company::sent(WATCHER, &LIFTED)));
     let answer = Sent {

@@ -31,8 +31,8 @@ const REVIEW_NEW: &str = "https://github.com/acme-labs/Engine/pull/17";
 const REVIEW_OLD: &str = "https://github.com/acme/app/pull/85";
 const MAINNET_P0: &str = "https://github.com/acme/infra/issues/8";
 const MAINNET_OLD: &str = "https://github.com/acme/infra/issues/7";
-static FIXTURE: LazyLock<String> = LazyLock::new(|| format!("https://github.com/{}/pull/3", BOARD_FIXTURES[0]));
-const APP: &str = APP_LOGIN;
+static FIXTURE: LazyLock<String> = LazyLock::new(|| format!("https://github.com/{}/pull/3", BOARD_FIXTURES.texts()[0]));
+static APP: LazyLock<&str> = LazyLock::new(|| APP_LOGIN.text());
 const STACKED: &str = "https://github.com/ada/company/pull/10";
 
 /// A clock a test sets.
@@ -221,7 +221,7 @@ fn hit(url: &str, created: f64, updated: f64) -> Hit {
         url: url.into(),
         title: format!("title of {}", url.rsplit('/').nth(2).unwrap_or_default()),
         author: Account {
-            login: Login::from(OWNER_LOGIN),
+            login: Login::from(OWNER_LOGIN.text()),
         },
         created_at: ago(created),
         updated_at: ago(updated),
@@ -282,7 +282,7 @@ fn activity(notes: &[Note]) -> Activity {
     Activity {
         pushed: Some(ago(28.0)),
         notes: notes.to_vec(),
-        opener: Login::from(APP),
+        opener: Login::from(*APP),
     }
 }
 
@@ -700,7 +700,7 @@ fn every_approved_pr_a_person_merges_shows_once_in_merge_with_what_blocks_it() -
     case.found(
         SearchKind::Prs,
         &format!("--author={APP_LOGIN}"),
-        hits([hit(URL, 1.0, 0.2).by(APP)]),
+        hits([hit(URL, 1.0, 0.2).by(*APP)]),
     );
     let approved = hits([
         hit(theirs, 4.0, 1.0).by("bo"),
@@ -708,7 +708,7 @@ fn every_approved_pr_a_person_merges_shows_once_in_merge_with_what_blocks_it() -
         hit(red, 2.0, 1.0).by("cy"),
         hit(parked, 3.0, 1.0).labelled(&["parked"]).by("bo"),
         hit(draft, 3.0, 1.0).draft().by("bo"),
-        hit(URL, 1.0, 0.2).by(APP),
+        hit(URL, 1.0, 0.2).by(*APP),
         hit(&FIXTURE, 9.0, 1.0),
     ]);
     case.found(SearchKind::Prs, "--review=approved", approved);
@@ -741,7 +741,7 @@ fn every_approved_pr_a_person_merges_shows_once_in_merge_with_what_blocks_it() -
         })
         .collect();
     let expected = [
-        (ours, OWNER_LOGIN.to_owned(), "a required check".to_owned()),
+        (ours, OWNER_LOGIN.text().to_owned(), "a required check".to_owned()),
         (theirs, "bo".to_owned(), String::new()),
         (red, "cy".to_owned(), "CI red".to_owned()),
         (URL, case.task.clone(), "needs an approval".to_owned()),
@@ -771,7 +771,7 @@ fn a_draft_at_its_merge_turn_shows_with_its_authors_move() -> Outcome {
     case.found(
         SearchKind::Prs,
         &format!("--author={APP_LOGIN}"),
-        hits([hit(URL, 1.0, 0.2).draft().by(APP)]),
+        hits([hit(URL, 1.0, 0.2).draft().by(*APP)]),
     );
     case.merge_state(URL, MergeStatus::Draft, Some(ReviewDecision::Approved), None);
     let needs = case.needs()?;
@@ -789,11 +789,15 @@ fn a_draft_at_its_merge_turn_shows_with_its_authors_move() -> Outcome {
 #[test]
 fn an_approved_pr_an_open_task_links_waits_for_its_gate_turn_even_where_a_person_merges() -> Outcome {
     let mut case = Case::new();
-    case.found(SearchKind::Prs, "--review=approved", hits([hit(URL, 1.0, 0.2).by(APP)]));
+    case.found(
+        SearchKind::Prs,
+        "--review=approved",
+        hits([hit(URL, 1.0, 0.2).by(*APP)]),
+    );
     case.found(
         SearchKind::Prs,
         &format!("--author={APP_LOGIN}"),
-        hits([hit(URL, 1.0, 0.2).by(APP)]),
+        hits([hit(URL, 1.0, 0.2).by(*APP)]),
     );
     // Approved on GitHub, but the company's reviews have not passed: no merge turn yet, so it does not show.
     assert!(case.needs()?.merge.is_empty());
@@ -805,7 +809,7 @@ fn an_approved_pr_an_open_task_links_waits_for_its_gate_turn_even_where_a_person
     case.found(
         SearchKind::Prs,
         &format!("--author={APP_LOGIN}"),
-        hits([hit(URL, 1.0, 0.2).by(APP).labelled(&["parked"])]),
+        hits([hit(URL, 1.0, 0.2).by(*APP).labelled(&["parked"])]),
     );
     assert!(case.needs()?.merge.is_empty());
     Ok(())
@@ -827,9 +831,9 @@ fn our_prs_waiting_on_an_answer_show_with_their_owner_and_leave_stale() -> Outco
     case.found(
         SearchKind::Prs,
         &format!("--author={APP_LOGIN}"),
-        hits([hit(URL, 30.0, 20.0).by(APP)]),
+        hits([hit(URL, 30.0, 20.0).by(*APP)]),
     );
-    let (asked, own) = (note("bo", 20.0), note(OWNER_LOGIN, 0.5));
+    let (asked, own) = (note("bo", 20.0), note(OWNER_LOGIN.text(), 0.5));
     for (url, notes) in [
         (STALE_PR, vec![asked.clone()]),
         (OTHER_PR, Vec::new()),
@@ -861,7 +865,7 @@ fn our_prs_waiting_on_an_answer_show_with_their_owner_and_leave_stale() -> Outco
         answer,
         [
             (STALE_PR, "", "bo", asked.url.as_str()),
-            (URL, case.task.as_str(), OWNER_LOGIN, own.url.as_str())
+            (URL, case.task.as_str(), OWNER_LOGIN.text(), own.url.as_str())
         ]
     );
     let stale: Vec<(&str, &str)> = needs.stale.iter().map(|i| (i.url.as_str(), owning_task(i))).collect();
@@ -884,8 +888,8 @@ fn open_questions_and_blockers_addressed_to_the_owner_show_answered_ones_do_not(
         - **Example**: b\n- **Answer**:\n\n\
         ## Q3\n\n- **Situation**:\n- **Choice**:\n- **Example**:\n- **Answer**:\n";
     fs::write(case.folder.root().join(&case.task).join("questions.md"), questions)?;
-    case.block("manager", "Mainnet deploy key", OWNER_WORD, "rotate it")?;
-    case.block("manager", "Old question", OWNER_WORD, "drop it")?;
+    case.block("manager", "Mainnet deploy key", OWNER_WORD.text(), "rotate it")?;
+    case.block("manager", "Old question", OWNER_WORD.text(), "drop it")?;
     case.resolve(2)?;
     case.block("developer", "Which crate", "team-lead", "serde")?;
 

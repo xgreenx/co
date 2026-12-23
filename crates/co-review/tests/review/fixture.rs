@@ -199,9 +199,15 @@ impl Desk {
 fn merges() -> Outcome<MergeTable> {
     let table = BTreeMap::from([
         ("opener", BTreeMap::from([("*", "app")])),
-        ("merger", BTreeMap::from([("*", "company"), (SECOND_REPO, OWNER_WORD)])),
+        (
+            "merger",
+            BTreeMap::from([("*", "company"), (SECOND_REPO, OWNER_WORD.text())]),
+        ),
         ("method", BTreeMap::from([("*", "rebase"), (REPO, "squash")])),
-        ("retargeter", BTreeMap::from([("*", "app"), (SECOND_REPO, OWNER_WORD)])),
+        (
+            "retargeter",
+            BTreeMap::from([("*", "app"), (SECOND_REPO, OWNER_WORD.text())]),
+        ),
     ]);
     Ok(serde_json::from_str(&serde_json::to_string(&table)?)?)
 }

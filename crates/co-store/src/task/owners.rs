@@ -160,7 +160,7 @@ impl<'t, C: Carries + ?Sized> Turns<'t, '_, C> {
         let blockers = task.open_blockers();
         let to_owner: Vec<&str> = blockers
             .iter()
-            .filter(|b| b.to == OWNER_WORD)
+            .filter(|b| b.to == OWNER_WORD.text())
             .map(|b| b.id.as_str())
             .collect();
         if !to_owner.is_empty() {

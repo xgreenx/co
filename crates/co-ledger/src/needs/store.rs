@@ -125,7 +125,7 @@ impl Question {
             });
         }
         for (id, blocker) in &task.blockers {
-            if task.resolutions.contains_key(id) || blocker.body.to != OWNER_WORD {
+            if task.resolutions.contains_key(id) || blocker.body.to != OWNER_WORD.text() {
                 continue;
             }
             let mut choice = blocker.body.options.join(" / ");

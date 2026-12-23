@@ -866,7 +866,7 @@ fn an_open_blocker_is_its_addressees() {
 #[test]
 fn a_blocker_to_the_owner_holds_the_task() {
     let bodies = [
-        (MGR, blocker("B1", "manager", "merge 306?", OWNER_WORD)),
+        (MGR, blocker("B1", "manager", "merge 306?", OWNER_WORD.text())),
         (DEV, blocker("B2", "developer", "?", "team-lead")),
     ];
     let task_ = task(steps(&[Step::Execution]).into_iter().chain(bodies));

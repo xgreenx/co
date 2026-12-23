@@ -14,7 +14,7 @@ use crate::github::state::{MergeStatus, ReviewDecision, ReviewState, RollupState
 
 /// Agents posted under the owner's login until the App took every GitHub write; from then an unsigned note from
 /// that login is the owner's own.
-pub static APP_SINCE: LazyLock<At> = LazyLock::new(|| company::APP_SINCE.parse().expect("co's form of a time"));
+pub static APP_SINCE: LazyLock<At> = LazyLock::new(|| company::APP_SINCE.text().parse().expect("co's form of a time"));
 /// The author associations of a repo's own people: a note from anyone else asks the company for nothing.
 const MEMBERS: [&str; 3] = ["OWNER", "MEMBER", "COLLABORATOR"];
 
@@ -275,7 +275,8 @@ pub struct GitHubReview {
 impl GitHubReview {
     /// A review the App posted, or one an agent posted under the owner's login, signed in its first line.
     pub fn from_agent(&self) -> bool {
-        self.author == BOT_LOGIN || (self.author == OWNER_LOGIN && FirstLine::of(&self.body).signed_by_agent())
+        self.author == BOT_LOGIN.text()
+            || (self.author == OWNER_LOGIN.text() && FirstLine::of(&self.body).signed_by_agent())
     }
 
     /// Whether one of the repo's own people wrote it, and no bot.

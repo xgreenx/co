@@ -373,7 +373,7 @@ impl Reader<'_> {
             source,
         })?;
         let dollars = self.config.dollars.to_string();
-        let prompt = PROMPT.replace("{owner}", OWNER);
+        let prompt = PROMPT.replace("{owner}", OWNER.text());
         let program = self.program.display().to_string();
         Ok([
             program.as_str(),

@@ -293,7 +293,7 @@ impl Writer<'_> {
     pub fn write(&self, memory: &Memory) -> Result<Written, ChatError> {
         let text = format!(
             "{}=== {}\n{}",
-            FACTS_JOB.replace("{owner}", OWNER),
+            FACTS_JOB.replace("{owner}", OWNER.text()),
             memory.source,
             memory.numbered()
         );

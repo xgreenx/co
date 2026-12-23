@@ -213,11 +213,11 @@ fn a_manager_reads_what_is_open_and_the_decisions_in_force() -> Outcome {
     let hall = Hall::open().holding(Ok(vec![ask, unread]));
     hall.decide("2026-12-10", "keep the old list for two hours")?;
     hall.decide("2026-11-01", "an old word still in force")?;
-    hall.block("B1", OWNER_WORD, "the mainnet key")?;
+    hall.block("B1", OWNER_WORD.text(), "the mainnet key")?;
     hall.block("B2", MANAGER, "which release\ntakes it")?;
     hall.block("B3", "architect", "the shape of the index")?;
     let card = CardText {
-        text: include_str!("../staff/manager.txt").replace("OWNER", OWNER),
+        text: include_str!("../staff/manager.txt").replace("OWNER", OWNER.text()),
         standing: false,
         role: Some(MANAGER.to_owned()),
     };

@@ -307,11 +307,11 @@ impl Checkout {
         for run in &runs {
             github
                 .attempts
-                .insert((PROGRAM_REPOSITORY.to_owned(), run.id), jobs(run));
+                .insert((PROGRAM_REPOSITORY.text().to_owned(), run.id), jobs(run));
         }
         github
             .head_runs_at
-            .insert((PROGRAM_REPOSITORY.to_owned(), rev.to_owned()), runs);
+            .insert((PROGRAM_REPOSITORY.text().to_owned(), rev.to_owned()), runs);
         github
     }
 
@@ -466,7 +466,7 @@ fn sha(text: &str) -> Sha {
 fn checked(rev: &str) -> ActionsRun {
     ActionsRun {
         path: ".github/workflows/ci.yml".to_owned(),
-        head_repo: PROGRAM_REPOSITORY.to_owned(),
+        head_repo: PROGRAM_REPOSITORY.text().to_owned(),
         head_branch: "main".to_owned(),
         head_sha: sha(rev),
         status: "completed".to_owned(),
@@ -713,7 +713,7 @@ impl Squashed {
 
     /// The runs at `sha`.
     fn runs(&mut self, sha: &str) -> &mut Vec<ActionsRun> {
-        let at = (PROGRAM_REPOSITORY.to_owned(), sha.to_owned());
+        let at = (PROGRAM_REPOSITORY.text().to_owned(), sha.to_owned());
         self.github.head_runs_at.entry(at).or_default()
     }
 
@@ -727,7 +727,7 @@ impl Squashed {
         });
         self.github
             .attempts
-            .insert((PROGRAM_REPOSITORY.to_owned(), run), jobs.collect());
+            .insert((PROGRAM_REPOSITORY.text().to_owned(), run), jobs.collect());
     }
 
     /// An update that pins the commit.
@@ -945,7 +945,7 @@ fn a_commit_of_another_repository_is_not_built() {
         step: Step::Unproven,
     };
     assert_eq!(ran.told(), [stopped], "{}", ran.err);
-    assert!(ran.err.contains(PROGRAM_REPOSITORY), "{}", ran.err);
+    assert!(ran.err.contains(PROGRAM_REPOSITORY.text()), "{}", ran.err);
     assert_eq!(checkout.builds(), 0);
 }
 

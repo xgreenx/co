@@ -161,7 +161,10 @@ fn a_route_answers_every_question_in_order() {
 fn a_role_with_no_row_escalates_to_the_owner() {
     let routing = config().routing;
     assert_eq!(routing.escalate("developer", None).expect("a role"), "team-lead");
-    assert_eq!(routing.escalate("no-such-role", None).expect("a role"), OWNER_WORD);
+    assert_eq!(
+        routing.escalate("no-such-role", None).expect("a role"),
+        OWNER_WORD.text()
+    );
 }
 
 /// A pinned build keeps the text it read, whatever a merge writes or unlinks after, under a folder reached through a

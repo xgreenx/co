@@ -392,7 +392,7 @@ impl NeedsArgs {
         let reads = Reads {
             store: office.store,
             github,
-            accounts: OWNERS,
+            accounts: *OWNERS,
         };
         let needs = Needs::of(&reads, office.now, |pr| office.owner_merges(pr))?;
         Ok(match self.json {

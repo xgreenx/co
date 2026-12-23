@@ -275,7 +275,7 @@ fn hit(url: &str, labels: &[&str]) -> Result<SearchHit, Box<dyn Error>> {
         url: url.into(),
         title: format!("title of {}", url.rsplit('/').nth(2).unwrap_or_default()),
         author: Account {
-            login: Login::from(APP_LOGIN),
+            login: Login::from(APP_LOGIN.text()),
         },
         created_at: at,
         updated_at: at,

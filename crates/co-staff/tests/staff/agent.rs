@@ -397,8 +397,8 @@ fn the_home_folder_a_folder_that_holds_it_and_its_hidden_folders_are_refused() {
 #[test]
 fn a_folder_inside_the_home_folder_that_is_not_hidden_is_read() {
     let desk = Desk::new();
-    fs::create_dir_all(desk.folder("home").join(CHECKOUT)).expect("a clone");
-    let clone = desk.folder("home").join(CHECKOUT);
+    fs::create_dir_all(desk.folder("home").join(CHECKOUT.text())).expect("a clone");
+    let clone = desk.folder("home").join(CHECKOUT.text());
 
     let folders = Folders::of(&[clone], &desk.home());
 

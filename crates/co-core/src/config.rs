@@ -11,7 +11,7 @@ use toml::de::Error as TomlError;
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
 
-use crate::company::OWNER_WORD;
+use crate::company::{OWNER_WORD, folder};
 use crate::git_dir::GitDir;
 use crate::process::{Command, CommandRunner, Env, RunError};
 use crate::realpath::Realpath;
@@ -104,9 +104,9 @@ impl Build {
         }
     }
 
-    /// The build folder this crate was compiled for: the main checkout's in the binary `co update` installs.
+    /// The build folder of the company this program serves: the one beside its own folder, or cargo's for its own builds.
     pub fn compiled() -> Build {
-        Build::at(env!("CO_BUILD"))
+        Build::at(folder())
     }
 
     /// The folder itself.
@@ -318,8 +318,8 @@ impl Config {
                 .filter(|a| !a.is_empty()),
         );
         named.extend(routing.next.keys());
-        named.extend(routing.next.values().filter(|v| *v != OWNER_WORD));
-        named.extend(routing.topic.values().filter(|v| *v != OWNER_WORD));
+        named.extend(routing.next.values().filter(|v| *v != OWNER_WORD.text()));
+        named.extend(routing.topic.values().filter(|v| *v != OWNER_WORD.text()));
         for gate in self.approvals.gates.values() {
             named.extend(&gate.owners);
             named.extend(gate.requires.values().flatten().flatten());

@@ -11,7 +11,7 @@ mod store;
 pub use item::{Asked, Blocked, Item, Owner, Priority};
 pub use store::{Approved, Project, Question};
 
-use co_core::company::{APP_LOGIN, BOARD_ACCOUNTS, BOARD_FIXTURES, OWNER_LOGIN};
+use co_core::company::{APP_LOGIN, BOARD_ACCOUNTS, BOARD_FIXTURES, OWNER_LOGIN, Setting};
 use co_core::{At, PullRequestRef, PythonJson, SubjectError};
 use co_github::{GitHub, GitHubError, PrState, SearchKind};
 use co_store::roster::{Roster, RosterError};
@@ -37,7 +37,7 @@ pub(crate) static ANSWERED: LazyLock<Regex> = LazyLock::new(|| {
 });
 
 /// The accounts the board searches.
-pub const OWNERS: &[&str] = BOARD_ACCOUNTS;
+pub static OWNERS: LazyLock<&[&str]> = LazyLock::new(|| BOARD_ACCOUNTS.texts());
 /// The label of an issue that blocks mainnet.
 const MAINNET: &str = "mainnet";
 /// The search for open PRs that request the owner's review, in person or through a team.
@@ -45,7 +45,7 @@ pub static REVIEW_REQUESTED: LazyLock<String> = LazyLock::new(|| format!("--revi
 /// The search for open PRs GitHub reports approved.
 const APPROVED: &str = "--review=approved";
 /// Whom the company's PRs open from: one search each.
-const OURS: [&str; 2] = [OWNER_LOGIN, APP_LOGIN];
+const OURS: [Setting; 2] = [OWNER_LOGIN, APP_LOGIN];
 /// A PR with its approvals in waits on its team lead this long after its last verdict or message.
 const LEAD: SignedDuration = SignedDuration::from_mins(30);
 /// Our PR with no activity for this long is stale.
@@ -182,7 +182,7 @@ impl Needs {
     pub fn of(reads: &Reads<'_>, now: At, owner_merges: impl Fn(&PullRequestRef) -> bool) -> Result<Needs, NeedsError> {
         let searches = Searches::of(reads)?;
         let age = |at: &At| Timestamp::from(now).duration_since(Timestamp::from(*at));
-        let fixture = |pr: &PullRequestRef| BOARD_FIXTURES.contains(&pr.repo.as_str());
+        let fixture = |pr: &PullRequestRef| BOARD_FIXTURES.texts().contains(&pr.repo.as_str());
 
         // The company's PRs open from the App or the owner's account, so these two searches hold every open one: a
         // merge turn whose PR is not among them is merged or closed, whatever the store says. Each PR is kept where it

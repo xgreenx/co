@@ -23,7 +23,7 @@ use crate::text::Words;
 pub(crate) static OWNER_QUOTE: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(&format!(
         r#"{}\b[^"\n]{{0,80}}?\b(20\d\d-\d\d-\d\d)[^"\n]{{0,60}}?"([^"\n]{{2,}})""#,
-        regex::escape(OWNER)
+        regex::escape(OWNER.text())
     ))
     .expect("the quote pattern is a valid regex")
 });

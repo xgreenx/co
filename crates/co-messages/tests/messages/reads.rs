@@ -316,7 +316,7 @@ fn the_caller_s_open_items_are_its_unread_messages_from_any_sender() {
             ..sent(1, LEAD, &[ME], "an ask")
         },
         sent(2, WATCHER, &[ME], "a notice"),
-        sent(3, PANEL, &[ME], &format!("from {OWNER}'s panel")),
+        sent(3, PANEL.text(), &[ME], &format!("from {OWNER}'s panel")),
         sent(4, LEAD, &[OTHER], "not mine"),
         sent(5, LEAD, &[ME], "read already"),
         Sent {
@@ -338,7 +338,7 @@ fn the_caller_s_open_items_are_its_unread_messages_from_any_sender() {
         [
             unread(1, "lead-1", Wake::Now),
             unread(2, WATCHER, Wake::Now),
-            unread(3, PANEL, Wake::Now),
+            unread(3, PANEL.text(), Wake::Now),
             unread(6, LEAD, Wake::Ride),
         ]
     );

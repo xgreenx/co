@@ -2,6 +2,7 @@
 //! come from GitHub's activity query, read through a `gh` that prints recorded answers.
 
 use std::collections::HashSet;
+use std::sync::LazyLock;
 use std::time::Duration;
 
 use co_core::At;
@@ -10,7 +11,7 @@ use co_fixtures::github::{Answer, ScriptedGh};
 use co_github::{Activity, GitHub, Login, Note};
 
 const URL: &str = "https://github.com/acme/tools/pull/114";
-const OPENER: &str = BOT_LOGIN;
+static OPENER: LazyLock<&str> = LazyLock::new(|| BOT_LOGIN.text());
 const NOW: &str = "2026-11-02T16:00:00+00:00";
 
 fn ago(days: f64) -> At {
@@ -46,7 +47,7 @@ fn activity(pushed_days: f64, notes: &[&Note]) -> Activity {
     Activity {
         pushed: Some(ago(pushed_days)),
         notes: notes.iter().map(|&n| n.clone()).collect(),
-        opener: Login::from(OPENER),
+        opener: Login::from(*OPENER),
     }
 }
 
@@ -105,7 +106,7 @@ fn read(pr: &str) -> Activity {
 }
 
 fn ours(commits: &[String], comments: &[String]) -> Activity {
-    read(&raw(OPENER, "NONE", commits, comments, &[]))
+    read(&raw(*OPENER, "NONE", commits, comments, &[]))
 }
 
 #[test]
@@ -113,7 +114,7 @@ fn a_reviewers_comment_after_our_last_push_waits_until_we_push_or_reply() {
     let bo = asked("bo", 20.0);
     assert_eq!(activity(28.0, &[&bo]).unanswered(), Some(&bo));
     assert_eq!(activity(10.0, &[&bo]).unanswered(), None);
-    let reply = asked(OPENER, 5.0);
+    let reply = asked(*OPENER, 5.0);
     assert_eq!(activity(28.0, &[&bo, &reply]).unanswered(), None);
 }
 
@@ -122,25 +123,25 @@ fn the_oldest_unanswered_note_is_the_one_shown() {
     let (first, second) = (asked("bo", 20.0), asked("cy", 10.0));
     assert_eq!(activity(28.0, &[&first, &second]).unanswered(), Some(&first));
     // Our reply answers what came before it, not what came after.
-    let reply = asked(APP_LOGIN, 15.0);
+    let reply = asked(APP_LOGIN.text(), 15.0);
     assert_eq!(activity(28.0, &[&first, &reply, &second]).unanswered(), Some(&second));
 }
 
 #[test]
 fn the_owners_unsigned_note_asks_since_the_app_posts_for_agents_and_was_an_agents_before() {
     // NOW is 2026-11-02 16:00: half a day ago is after the App took over, two days ago before it.
-    let own = asked(OWNER_LOGIN, 0.5);
+    let own = asked(OWNER_LOGIN.text(), 0.5);
     assert_eq!(activity(5.0, &[&own]).unanswered(), Some(&own));
-    assert_eq!(activity(5.0, &[&asked(OWNER_LOGIN, 2.0)]).unanswered(), None);
+    assert_eq!(activity(5.0, &[&asked(OWNER_LOGIN.text(), 2.0)]).unanswered(), None);
     // Before the App, an agent's reply under the owner's login answered the review before it.
-    let (review, reply) = (asked("bo", 20.0), asked(OWNER_LOGIN, 10.0));
+    let (review, reply) = (asked("bo", 20.0), asked(OWNER_LOGIN.text(), 10.0));
     assert_eq!(activity(28.0, &[&review, &reply]).unanswered(), None);
 }
 
 #[test]
 fn every_note_after_our_last_push_or_reply_waits() {
     let first = asked("bo", 20.0);
-    let reply = asked(APP_LOGIN, 15.0);
+    let reply = asked(APP_LOGIN.text(), 15.0);
     let (second, third) = (asked("cy", 10.0), asked("bo", 5.0));
     assert_eq!(
         activity(28.0, &[&first, &reply, &second, &third]).waiting(),
@@ -155,7 +156,7 @@ fn a_bot_a_bare_approval_or_an_outsider_asks_for_nothing() {
     let outsider = note("random-outsider", 5.0, true, false, false);
     assert_eq!(activity(28.0, &[&bot, &approval, &outsider]).unanswered(), None);
     let read = ours(
-        &[commit(&stamp(28.0), 1, Some(OWNER_LOGIN), "fix: a thing")],
+        &[commit(&stamp(28.0), 1, Some(OWNER_LOGIN.text()), "fix: a thing")],
         &[
             comment("random-outsider", &stamp(5.0), "relax this check", "NONE", "User"),
             comment("cy", &stamp(4.0), "Rebase?", "COLLABORATOR", "User"),
@@ -171,15 +172,15 @@ fn a_merge_of_main_after_a_comment_answers_nothing() {
     let question = [comment("bo", &stamp(10.0), "Why this bound?", "MEMBER", "User")];
     let read = ours(
         &[
-            commit(&stamp(30.0), 1, Some(OWNER_LOGIN), "fix: a thing"),
-            commit(&stamp(5.0), 2, Some(OWNER_LOGIN), "merge"),
+            commit(&stamp(30.0), 1, Some(OWNER_LOGIN.text()), "fix: a thing"),
+            commit(&stamp(5.0), 2, Some(OWNER_LOGIN.text()), "merge"),
         ],
         &question,
     );
     assert_eq!(read.pushed, Some(ago(30.0)));
     assert_eq!(read.unanswered().map(|n| n.url.as_str()), Some("c-bo"));
     // Only merges of main among the newest commits: no push of ours answers the comment.
-    let merged_only = ours(&[commit(&stamp(5.0), 2, Some(OWNER_LOGIN), "merge")], &question);
+    let merged_only = ours(&[commit(&stamp(5.0), 2, Some(OWNER_LOGIN.text()), "merge")], &question);
     assert_eq!(merged_only.pushed, None);
     assert_eq!(merged_only.unanswered().map(|n| n.url.as_str()), Some("c-bo"));
 }
@@ -189,8 +190,8 @@ fn a_merge_of_main_after_a_comment_answers_nothing() {
 fn a_persons_commit_is_a_note_and_no_push_of_ours() {
     let read = ours(
         &[
-            commit(&stamp(30.0), 1, Some(OWNER_LOGIN), "fix: a thing"),
-            commit(&stamp(20.0), 1, Some(OPENER), "fix: a thing"),
+            commit(&stamp(30.0), 1, Some(OWNER_LOGIN.text()), "fix: a thing"),
+            commit(&stamp(20.0), 1, Some(*OPENER), "fix: a thing"),
             commit(&stamp(15.0), 1, None, "fix: a thing"),
             commit(&stamp(10.0), 1, Some("cy"), r"fix: the bound\n\nIt overflowed."),
         ],
@@ -217,7 +218,7 @@ fn a_persons_newest_commit_on_our_pr_is_named_however_old_it_is() {
         commit(&stamp(30.0), 1, Some("cy"), "fix: one"),
         commit(&stamp(20.0), 1, Some("cy"), "fix: two"),
         commit(&stamp(15.0), 2, Some("cy"), "Merge main"),
-        commit(&stamp(10.0), 1, Some(OPENER), "fix: ours"),
+        commit(&stamp(10.0), 1, Some(*OPENER), "fix: ours"),
     ];
     let said = [comment("bo", &stamp(5.0), "Off by one?", "MEMBER", "User")];
     let newest = |pr: &Activity| pr.newest_commit().map(|n| n.text.clone());
@@ -235,7 +236,7 @@ fn commits_on_a_pr_someone_else_opened_ask_as_much_as_its_opener() {
             association,
             &[commit("2026-11-09T13:00:00Z", 1, Some("drive-by"), "fix: a thing")],
             &[
-                comment(OPENER, "2026-11-09T12:00:00Z", "Off by one?", "NONE", "Bot"),
+                comment(*OPENER, "2026-11-09T12:00:00Z", "Off by one?", "NONE", "Bot"),
                 comment("drive-by", "2026-11-09T13:05:00Z", "Fixed.", association, "User"),
             ],
             &[],
@@ -256,10 +257,10 @@ fn commits_on_a_pr_someone_else_opened_ask_as_much_as_its_opener() {
 fn only_the_owners_login_signs_for_an_agent() {
     let line = "Approved at dbebba1 by the team-lead, developer and security-auditor agents.";
     let read = ours(
-        &[commit(&stamp(5.0), 1, Some(OWNER_LOGIN), "fix: a thing")],
+        &[commit(&stamp(5.0), 1, Some(OWNER_LOGIN.text()), "fix: a thing")],
         &[
             comment("bo", &stamp(3.0), "Why this bound?", "MEMBER", "User"),
-            comment(OWNER_LOGIN, &stamp(0.5), line, "MEMBER", "User"),
+            comment(OWNER_LOGIN.text(), &stamp(0.5), line, "MEMBER", "User"),
             comment(
                 "mallory",
                 &stamp(0.4),
@@ -285,9 +286,14 @@ fn only_the_owners_login_signs_for_an_agent() {
 #[test]
 fn the_query_answer_reads_push_comments_and_reviews() {
     let read = read(&raw(
-        OPENER,
+        *OPENER,
         "NONE",
-        &[commit("2026-10-05T13:38:35Z", 1, Some(OWNER_LOGIN), "fix: a thing")],
+        &[commit(
+            "2026-10-05T13:38:35Z",
+            1,
+            Some(OWNER_LOGIN.text()),
+            "fix: a thing",
+        )],
         &[comment(
             "cloudflare-workers-and-pages",
             "2026-10-05T13:41:00Z",

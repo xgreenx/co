@@ -150,7 +150,14 @@ fn a_member_flags_a_fact_and_lists_the_queue() {
     let listed = company.printed(&["flags"]);
     let heads: Vec<&str> = listed.lines().filter(|line| !line.starts_with("  ")).collect();
     assert_eq!(heads, ["F148, 2 flags:", r#""The bot authors commits.", 1 flag:"#]);
-    assert!(company.home.path().join(WORK).join("memory/flags.jsonl").is_file());
+    assert!(
+        company
+            .home
+            .path()
+            .join(WORK.text())
+            .join("memory/flags.jsonl")
+            .is_file()
+    );
 }
 
 /// Break: a flag with no memory, or with both an id and words, written to the queue.
@@ -192,7 +199,7 @@ fn the_shipped_intake_sends_nothing() {
 
     company.printed(&["flag", "F148", "--reason", "D-116"]);
     // Claude Code names a project's folder by its path, with a dash for each other character.
-    let checkout = env::home_dir().expect("a home").join(CHECKOUT);
+    let checkout = env::home_dir().expect("a home").join(CHECKOUT.text());
     let project = checkout
         .display()
         .to_string()
@@ -252,7 +259,7 @@ fn a_store_check_counts_a_store_and_names_a_line_it_cannot_read() {
 #[test]
 fn a_note_is_not_held_against_the_memory_store() {
     let company = Company::hired();
-    let store = company.home.path().join(WORK).join("memory").join("store");
+    let store = company.home.path().join(WORK.text()).join("memory").join("store");
     fs::create_dir_all(&store).expect("the store");
     let same = "The kiln cools for nine hours before anybody opens it.";
     let fact = format!(r#"{{"type": "fact", "id": 9, "kind": "rule", "text": "{same}", "about": [], "cites": []}}"#);

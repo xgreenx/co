@@ -423,7 +423,7 @@ fn a_decision_reaches_the_curator_in_the_owner_s_words() {
             task: Some(live.task.clone()),
             level: None,
             turn: Some("a.md:1".into()),
-            who: Some(OWNER.into()),
+            who: Some(OWNER.text().into()),
             said: "2026-12-18T23:59:59Z".parse().expect("a source time"),
             sources: vec![source(&id)],
             revises: None,

@@ -20,7 +20,7 @@ fn a_blocker_goes_up_its_roles_chain_or_to_its_topics_owner() -> Outcome {
     for (key, topic, id, to) in [
         ("developer", None, "B1", "team-lead"),
         ("developer", Some("design"), "B2", "architect"),
-        ("manager", None, "B3", OWNER_WORD),
+        ("manager", None, "B3", OWNER_WORD.text()),
     ] {
         let options = ["lock the store".to_owned(), "wait".to_owned()];
         let task = desk.co(key).block(&desk.task, "stuck", &options, "wait", topic)?;

@@ -156,7 +156,7 @@ impl<'a> SmallTask<'a> {
                 plan.with_row(
                     HEADING,
                     &COLUMNS,
-                    &[&label, "free (developer)", PROGRAM_REPOSITORY, "open"],
+                    &[&label, "free (developer)", PROGRAM_REPOSITORY.text(), "open"],
                 )
             }
         }

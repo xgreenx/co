@@ -302,7 +302,7 @@ impl Checkout {
     fn names_nobody(&self, build: &Build, changed: Option<&Changed>, env: &Env) -> Result<(), Refusal> {
         let unread = |e: &dyn fmt::Display| Refusal::new(format!("co check: the company's names: {e}, nothing ran"));
         let words = build.text(names::FILE).map_err(|e| unread(&e))?;
-        let names = Names::of(&words, PROGRAM_REPOSITORY).map_err(|e| unread(&e))?;
+        let names = Names::of(&words, PROGRAM_REPOSITORY.text()).map_err(|e| unread(&e))?;
         let mut found: Vec<Named> = Vec::new();
         let mut read = |file: &Path, added: Result<Added, Unread>| -> Result<(), Refusal> {
             let told = |e: Unread| unread(&format!("{}: {e}", file.display()));

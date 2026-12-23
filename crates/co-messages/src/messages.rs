@@ -118,7 +118,7 @@ impl Sent {
     /// Whether it ends its recipient's quiet window at once: a line from the owner's panel or a manager, an
     /// answer to the recipient's own ask, which unblocks it, or the watcher's word of the owner's hold or lift.
     pub fn rushes(&self, directory: &Directory) -> bool {
-        self.sender == PANEL
+        self.sender == PANEL.text()
             || self.answer
             || self.sender == WATCHER && (self.text == *HELD || self.text == *LIFTED)
             || directory.holds(MANAGER, &self.sender)
@@ -133,7 +133,7 @@ impl Sent {
     /// Whether the turn it summons owes its sender a private answer: a notice, a meeting's message, the watcher's and
     /// the panel's ask none.
     pub fn asks_answer(&self) -> bool {
-        !self.notice && self.meeting.is_none() && self.sender != WATCHER && self.sender != PANEL
+        !self.notice && self.meeting.is_none() && self.sender != WATCHER && self.sender != PANEL.text()
     }
 
     /// Whether it is an ask of `member`'s: a message to it from another member that owes a private answer,
