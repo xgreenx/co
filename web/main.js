@@ -5,8 +5,9 @@ import { clock, el } from './dom.js'
 import { map } from './map/map.js'
 import { buttons } from './press.js'
 import { priorities } from './priorities.js'
+import { ring } from './ring/ring.js'
 import { roles } from './roles.js'
-import { follow, press, read } from './source.js'
+import { follow, lately, press, read } from './source.js'
 import { versions } from './versions.js'
 import { waiting } from './waiting.js'
 import { waits as waitsPage } from './waits.js'
@@ -18,6 +19,7 @@ const PARTS = /** @type {const} */ ([
   ['waits', 'page.waits', ['waits', 'store']],
   ['tasks', 'page.tasks', ['store', 'prs']],
   ['members', 'page.members', ['staff']],
+  ['traffic', 'msg.traffic', ['mail']],
 ])
 /** The wait after a lost connection, which nothing announces the end of. */
 const AGAIN_MS = 5_000
@@ -46,6 +48,7 @@ const send = (sent) =>
 const acts = buttons(send, look, draw)
 const list = waitsPage(byId('waits'), acts)
 const ranks = priorities(byId('priorities'), open)
+const together = ring(byId('ring'), open)
 const pins = versions(byId('versions'))
 const setups = roles(byId('roles'))
 
@@ -54,6 +57,7 @@ const VIEWS = /** @type {const} */ ([
   ['shape', 'to-tasks'],
   ['waits', 'to-waits'],
   ['priorities', 'to-priorities'],
+  ['ring', 'to-ring'],
   ['versions', 'to-versions'],
   ['roles', 'to-roles'],
 ])
@@ -88,6 +92,7 @@ function draw() {
   acts.update(waits?.items ?? [])
   list.update(parts, named())
   ranks.update(parts)
+  together.update(parts)
   pins.update(parts)
   drawRole()
   drawView()
@@ -212,7 +217,7 @@ addEventListener('popstate', () => {
  */
 async function take(part, route, signal) {
   const mine = ++began
-  const answer = await read(route, signal).catch(() => null)
+  const answer = await (part === 'traffic' ? lately(signal) : read(route, signal)).catch(() => null)
   signal.throwIfAborted()
   if (part === 'waits') {
     if (mine <= old) return take(part, route, signal)

@@ -3,7 +3,7 @@
 import { el } from '../dom.js'
 import { ORBITS } from '../orbits.js'
 import { point } from './places.js'
-import { svg, set } from './svg.js'
+import { svg, set } from '../svg.js'
 
 /** @import { camera, Point } from './camera.js' */
 /** @import { Places } from './places.js' */

@@ -248,7 +248,7 @@ Each folder in `crates` is one crate; its `Cargo.toml` says in a line what it do
 
 ## The owner's page
 
-`web/` is a page for the owner's browser: the open tasks, who is on them, and what waits on the owner. A browser runs its files as they stand. Node checks and tests them, against the sample company's answers in `web/tests/answers`:
+`web/` is a page for the owner's browser: the open tasks, who is on them, who works with whom, and what waits on the owner. A browser runs its files as they stand. Node checks and tests them, against the sample company's answers in `web/tests/answers`:
 
 ```sh
 cd web

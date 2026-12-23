@@ -47,6 +47,7 @@ impl Page {
             source: "chat:1".parse().expect("a source"),
             supersedes: None,
             reach: Some(reach),
+            word: None,
         };
         let approvals = Config::load(&Build::compiled()).expect("the settings").approvals;
         let checked = draft.checked(&approvals, &*self.store()).expect("a decision");
