@@ -20,8 +20,8 @@ use co_core::PullRequestRef;
 use crate::github::actions::{ActionsRun, Annotation, Issue, IssueText, Job, JobAttempt, WorkflowRun};
 use crate::github::error::GitHubError;
 use crate::github::pull_request::{
-    Activity, Ci, Compare, GitHubReview, Head, LinkState, ListedPr, MergeMethod, MergeMethods, MergeState, Merged,
-    Note, PinState, PrFile, PrState, PullRequest, SearchHit, SearchKind, Settlement,
+    Activity, Ci, Compare, FileDiff, GitHubReview, Head, LinkState, ListedPr, MergeMethod, MergeMethods, MergeState,
+    Merged, Note, PinState, PrState, PullRequest, SearchHit, SearchKind, Settlement,
 };
 
 /// A result of a GitHub or git read.
@@ -54,7 +54,7 @@ pub trait GitHub {
     /// Every path the PR changes at its head, with the old path of each rename.
     fn changed_files(&self, pr: &PullRequest) -> Result<Vec<String>>;
     /// The PR's own file list, at most 3000; a list at that cap is an error.
-    fn pr_files(&self, pr: &PullRequestRef) -> Result<Vec<PrFile>>;
+    fn pr_files(&self, pr: &PullRequestRef) -> Result<Vec<FileDiff>>;
     /// A commit's parents, first parent first.
     fn parents(&self, repo: &str, sha: &str) -> Result<Vec<String>>;
     /// The tree of a commit: two commits of one tree hold the same files.

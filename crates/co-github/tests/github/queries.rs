@@ -53,39 +53,30 @@ fn quoted(name: &str) -> String {
     name.replace('\n', "\\n")
 }
 
-/// GitHub's compare: each file a path and the old path of a rename.
-fn compared(entries: &[(&str, Option<&str>)]) -> String {
-    let rows: Vec<String> = entries
-        .iter()
-        .map(|(name, old)| {
-            let status = if old.is_some() { "renamed" } else { "modified" };
-            format!(
-                r#"{{"filename": "{}", {}"status": "{status}", "patch": "@@ -1 +1 @@\n-a\n+b", "changes": 2}}"#,
-                quoted(name),
-                before(*old)
-            )
-        })
-        .collect();
-    format!(
-        r#"{{"status": "ahead", "files": [{}], "merge_base_commit": {{"sha": "{}"}}}}"#,
-        rows.join(", "),
-        "f".repeat(40)
-    )
-}
-
-/// The field of a renamed file's old path, which GitHub leaves out of any other.
-fn before(old: Option<&str>) -> String {
-    old.map(|old| format!(r#""previous_filename": "{old}", "#))
-        .unwrap_or_default()
-}
-
-/// A PR's own file list.
+/// GitHub's list of files, each a path and the old path of a rename.
 fn listed(entries: &[(&str, Option<&str>)]) -> String {
     let rows: Vec<String> = entries
         .iter()
-        .map(|(name, old)| format!(r#"{{{}"filename": "{}"}}"#, before(*old), quoted(name)))
+        .map(|(name, old)| {
+            let (status, old) = old.map_or(("modified", String::new()), |old| {
+                ("renamed", format!(r#""previous_filename": "{old}", "#))
+            });
+            format!(
+                r#"{{"filename": "{}", {old}"status": "{status}", "patch": "@@ -1 +1 @@\n-a\n+b", "changes": 2}}"#,
+                quoted(name)
+            )
+        })
         .collect();
     format!("[{}]", rows.join(", "))
+}
+
+/// GitHub's compare over the files of `entries`.
+fn compared(entries: &[(&str, Option<&str>)]) -> String {
+    format!(
+        r#"{{"status": "ahead", "files": {}, "merge_base_commit": {{"sha": "{}"}}}}"#,
+        listed(entries),
+        "f".repeat(40)
+    )
 }
 
 /// Break: read the batch's data only from a call that exits 0.

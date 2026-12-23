@@ -4,7 +4,7 @@ use super::{ANSWER, Mail, Opener, Print as _, asks::Unexpected};
 use clap::Args;
 use co_core::daemon::ask;
 use co_core::{AskedMethod, MergeTable, PullRequestRef, Refusal};
-use co_github::{GitHubError, PrFile};
+use co_github::{FileDiff, GitHubError};
 use co_messages::envelope::{Kind, MergeAsk, MessageId, Outgoing, SendRoute, SentTo};
 use co_messages::queue::{QueueCheck, Resolve, ResolveRoute, Resolved};
 use std::convert::Infallible;
@@ -213,7 +213,7 @@ impl Unnamed {
         }
         Ok(match github()?.pr_files(pr) {
             Ok(files) => {
-                let paths: Vec<&str> = files.iter().flat_map(PrFile::paths).collect();
+                let paths: Vec<&str> = files.iter().flat_map(FileDiff::paths).collect();
                 Unnamed::Runs(table.unnamed_runs(&pr.repo, &paths, text))
             }
             Err(e) => Unnamed::Unread(e),

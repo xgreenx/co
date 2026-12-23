@@ -2,12 +2,11 @@
 //! person, a failed check, a hold, a head that moved.
 
 use std::fmt::{self, Display, Formatter};
-use std::iter;
 
 use co_core::company::OWNER;
 use co_core::{Decision, GateName, MANAGER, MergedBy, PullRequestRef, Refusal};
 use co_github::{
-    GitHub, GitHubError, GitHubReview, MergeMethod, MergeStatus, Merger, Note, PrFile, PrState, RollupState,
+    FileDiff, GitHub, GitHubError, GitHubReview, MergeMethod, MergeStatus, Merger, Note, PrState, RollupState,
 };
 use co_ledger::needs::Blocked;
 use co_store::task::Tasks;
@@ -69,12 +68,11 @@ impl Guarded {
     }
 
     /// Why a PR's `files`, by their new and old paths, stop its merge until read: a line for each kind it changes.
-    fn stops(files: &[PrFile]) -> impl Iterator<Item = String> {
+    fn stops(files: &[FileDiff]) -> impl Iterator<Item = String> {
         [Guarded::Reviewers, Guarded::Ci].into_iter().filter_map(|kind| {
             let paths: Vec<&str> = files
                 .iter()
-                .flat_map(|PrFile(path, old)| iter::once(path).chain(old))
-                .map(String::as_str)
+                .flat_map(FileDiff::paths)
                 .filter(|path| Guarded::of(path) == Some(kind))
                 .collect();
             (!paths.is_empty()).then(|| format!("{kind}: {}", paths.join(", ")))
