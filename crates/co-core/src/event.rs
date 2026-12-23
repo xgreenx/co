@@ -544,6 +544,26 @@ pub struct Blocker {
     pub details: Option<Details>,
 }
 
+impl Blocker {
+    /// Each text it holds, those of its details too.
+    pub fn texts(&self) -> impl Iterator<Item = &str> {
+        // Every field is named: a new one does not build before its texts are here.
+        let Blocker {
+            id,
+            role,
+            what,
+            to,
+            options,
+            recommend,
+            details,
+        } = self;
+        let written = [id, role, what, to, recommend].into_iter().chain(options);
+        written
+            .map(String::as_str)
+            .chain(details.iter().flat_map(Details::texts))
+    }
+}
+
 /// The company's commit a task's prompts come from, for its whole life.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Pinned {
