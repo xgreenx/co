@@ -154,7 +154,7 @@ fn a_command_names_the_requests_it_works_on() {
         ),
         ("cat > note.md <<'E'\nhttps://github.com/acme/site/pull/202\nE", &[]),
         ("sleep 30; tail -5 run.log", &[]),
-        ("co msg show M-200202", &[]),
+        ("co msg show 202", &[]),
     ];
     for (command, requests) in cases {
         assert_eq!(

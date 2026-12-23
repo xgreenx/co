@@ -296,7 +296,7 @@ fn one_free_member_gets_one_of_two() {
 #[test]
 fn an_ask_on_a_decision_or_to_several_stays() {
     let mut asks = Asks::new();
-    asks.ask(AUTHOR, &[FIRST], &format!("Please review {URL}, yours by P-0042."));
+    asks.ask(AUTHOR, &[FIRST], &format!("Please review {URL}, yours by P-{:04}.", 42));
     asks.told("2026-12-18T10:00:00Z");
     assert_eq!(asks.told("2026-12-18T10:10:00Z"), [FIRST, AUTHOR]);
     assert_eq!(asks.queues(), vec![holding(FIRST, AUTHOR, None)]);
