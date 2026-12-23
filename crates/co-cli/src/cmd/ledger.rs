@@ -188,7 +188,7 @@ impl Command for LedgerArgs {
         };
         let printed = match self {
             LedgerArgs::Decision(DecisionCommand::Add(add)) => {
-                let recorded = match add.run(&office)? {
+                let recorded = match add.run(&office, company.daemon()?)? {
                     Added::Asked(asked) => {
                         ctx.out.write_all(asked.to_string().as_bytes()).ok();
                         return Ok(ExitCode::FAILURE);

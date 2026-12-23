@@ -45,7 +45,7 @@ pub use merge::{
 pub use notes::ClosedTasks;
 use notes::NotesFile;
 use page::PageFile;
-pub use page::{PageList, PageScreen, Screens, Stored, Unnamed, UnnamedError};
+pub use page::{PageList, PageScreen, Screens, Stored, Unnamed, UnnamedError, VersionsReport};
 pub use projects::{ProjectName, ProjectNameError, Projects};
 use roles::Roles;
 pub use roles::{Effort, RoleSettings};
@@ -295,6 +295,11 @@ impl Build {
     /// The file that lists what the owner wished for, by its path among the tasks, as `page.toml` names it.
     pub fn wishes(&self) -> Result<Option<String>, ConfigError> {
         Ok(self.toml::<PageFile>(PAGE)?.wishes)
+    }
+
+    /// Where the page's versions are reported, as `page.toml` says; none where it names no report.
+    pub fn versions_report(&self) -> Result<Option<VersionsReport>, ConfigError> {
+        Ok(self.toml::<PageFile>(PAGE)?.versions)
     }
 
     /// The company's own texts that `co recall` searches, as `recall.toml` lists them; none without the file.
