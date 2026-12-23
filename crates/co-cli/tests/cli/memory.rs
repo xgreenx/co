@@ -12,9 +12,6 @@ use co_core::company::{CHECKOUT, OWNER, WORK};
 use co_store::roster::FOLDER;
 use tempfile::TempDir;
 
-/// The conversation dev-8 sends a note from.
-const CONVERSATION: &str = "0f0e0d0c-0b0a-4908-8706-050403020100";
-
 /// A test store with one standing developer, and the home its work folder is under.
 struct Company {
     tasks: TempDir,
@@ -47,28 +44,6 @@ impl Company {
             .env("HOME", self.home.path())
             .output()
             .expect("co memory runs")
-    }
-
-    /// What `co memory propose` prints as dev-8 sends `text` alone, from a conversation of its own.
-    fn asked(&self, text: &str) -> String {
-        let projects = self.home.path().join(".claude/projects/-w");
-        fs::create_dir_all(&projects).expect("the project's folder");
-        fs::write(projects.join(format!("{CONVERSATION}.jsonl")), "").expect("the transcript");
-        let body = self.home.path().join("note.txt");
-        fs::write(&body, text).expect("the note");
-        let output = Command::new(env!("CARGO_BIN_EXE_co"))
-            .args(["memory", "propose", "--body-file"])
-            .arg(&body)
-            .env_clear()
-            .env("COMPANY_TASKS", self.tasks.path())
-            .env("CLAUDE_CODE_HOST_SESSION_ID", "local_dev-8")
-            .env("CLAUDE_CODE_SESSION_ID", CONVERSATION)
-            .env("HOME", self.home.path())
-            .output()
-            .expect("co memory propose runs");
-        let stderr = String::from_utf8_lossy(&output.stderr);
-        assert!(output.status.success(), "{stderr}");
-        String::from_utf8(output.stdout).expect("text")
     }
 
     /// `co hook post` as dev-8, given Claude Code's PostToolUse input for `tool` on `file`: whether it succeeded.
