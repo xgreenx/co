@@ -1,7 +1,9 @@
 //! Workflow runs as Actions lists them: each row a run, and an answer of another shape an error.
 
 use co_fixtures::github::{Answer, ScriptedGh};
-use co_github::{ActionsRun, Conclusion, Gate, GitHub, GitHubError, JobAttempt, RunEvent, RunStand, RunStatus, Tested};
+use co_github::{
+    ActionsRun, Conclusion, Gate, GitHub, GitHubError, JobAttempt, Landed, RunEvent, RunStand, RunStatus, Tested,
+};
 
 use crate::{repo, sha};
 
@@ -224,7 +226,33 @@ mod jobs {
             let script = ScriptedGh::new(&[Answer::ok(answer)]);
             let jobs = script.gh().job_attempts(&repo("o/r"), 5).expect("the attempts");
             assert_eq!(Gate("macos").tested(1, &jobs), tested, "{case}");
+            let failed = Gate("macos").failed(1, &jobs);
+            let red = failed.first().map(|job| Tested::Red(job.name.clone()));
+            assert_eq!(
+                red,
+                Some(tested).filter(|tested| matches!(tested, Tested::Red(_))),
+                "{case}"
+            );
         }
+    }
+
+    /// Break: keep the commit of the last pass, and what passed is named among what may have broken the branch.
+    #[test]
+    fn the_commits_merged_since_one_name_their_pull_requests() {
+        let answer = include_str!("fixtures/merged.json");
+        let merged = |after: Option<&str>| {
+            let script = ScriptedGh::new(&[Answer::ok(answer)]);
+            let head = "d".repeat(40).parse().expect("a sha");
+            let after = after.map(|after| after.repeat(40).parse().expect("a sha"));
+            let landed = script
+                .gh()
+                .merged(&repo("o/r"), &head, after.as_ref())
+                .expect("the commits");
+            landed.iter().map(Landed::to_string).collect::<Vec<_>>()
+        };
+        let (newest, own) = ("https://github.com/o/r/pull/12", "c".repeat(40));
+        assert_eq!(merged(Some("b")), [newest, &own]);
+        assert_eq!(merged(None), [newest, &own, "https://github.com/o/r/pull/10"]);
     }
 
     #[test]

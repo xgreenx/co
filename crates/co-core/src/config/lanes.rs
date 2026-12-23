@@ -184,6 +184,13 @@ impl<'c> Cargo<'c> {
         }
         Some(cargo)
     }
+
+    /// Whether no option changes which tests run or how.
+    fn plain(&self) -> bool {
+        self.options
+            .iter()
+            .all(|(option, value)| QUIET.contains(option) || *option == "--test" && value.is_some())
+    }
 }
 
 /// The tests of one crate that a command calls by name.
@@ -204,18 +211,12 @@ impl NamedTests {
         let [package] = cargo.crates[..] else {
             return None;
         };
-        let mut suites = Vec::new();
-        for (option, value) in &cargo.options {
-            match (*option, value) {
-                ("--test", Some(suite)) => suites.push(*suite),
-                (option, _) if QUIET.contains(&option) => {}
-                _ => return None,
-            }
-        }
-        let plain = cargo.verb == "test" && !cargo.whole && suites.len() < 2;
+        let mut suites = cargo.options.iter().filter_map(|(_, value)| *value);
+        let suite = suites.next().map(str::to_owned);
+        let plain = cargo.plain() && cargo.verb == "test" && !cargo.whole && suites.next().is_none();
         (plain && !cargo.names.is_empty()).then(|| NamedTests {
             package: package.to_owned(),
-            suite: suites.first().map(|suite| (*suite).to_owned()),
+            suite,
             names: cargo.names.iter().map(|name| (*name).to_owned()).collect(),
         })
     }
@@ -254,7 +255,8 @@ impl Lanes {
     /// The jobs on GitHub that answer `command` for `repo`; none where only a run does.
     pub fn ci(&self, repo: &Repo, command: &[String]) -> Option<&Ci> {
         let ci = self.repo.get(repo)?.ci.as_ref()?;
-        let covers = ci.covers.iter().any(|program| program.starts(command));
+        let covers = ci.covers.iter().any(|program| program.starts(command))
+            && Cargo::of(command).is_none_or(|cargo| cargo.plain());
         covers.then_some(ci)
     }
 }

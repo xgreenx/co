@@ -63,7 +63,7 @@ use co_watch::power::{Pmset, Power};
 use co_watch::reminders::DueReminders;
 use co_watch::ring::RingState;
 use co_watch::runends::RunEnds;
-use co_watch::runwatch::{Runs, Watched};
+use co_watch::runwatch::{MainRow, Runs, Watched};
 use co_watch::safeguards::Safeguards;
 use co_watch::storelink::StoreLink;
 use co_watch::unnamed::{LostEntries, StoreScreens};
@@ -433,6 +433,7 @@ impl Daemon {
         let unlinked = Unlinked {
             reviews: self.reviews(),
             reports: self.reports(room, clock.clone())?,
+            mains: self.mains(),
         };
         let notify = Arc::new(RoomNotices {
             room: Arc::clone(room),
@@ -484,6 +485,18 @@ impl Daemon {
         Some(Reviews {
             task,
             owners: app.installations.into_keys().collect(),
+        })
+    }
+
+    /// The main branches `runs.toml` has watched, for the company's daemon alone. None where the file does not read; the
+    /// log says why.
+    fn mains(&self) -> Vec<MainRow> {
+        if !self.company {
+            return Vec::new();
+        }
+        MainRow::load(&self.main.join(RUNS)).unwrap_or_else(|error| {
+            tracing::error!(%error, "co daemon: no main branch is watched");
+            Vec::new()
         })
     }
 

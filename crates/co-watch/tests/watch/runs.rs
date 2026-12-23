@@ -100,6 +100,7 @@ impl Actions {
 fn live_run(i: u64, conclusion: &str, workflow: &str) -> WorkflowRun {
     WorkflowRun {
         id: i,
+        head: "a".repeat(40).parse().expect("a sha"),
         workflow: workflow.into(),
         url: format!("https://github.com/{REPO}/actions/runs/{i}"),
         started: at("2026-10-31T13:58:27Z") + Duration::from_secs(i * 86_400),
@@ -512,6 +513,7 @@ mod held {
             listed.retain(|run| run.id != i);
             listed.push(WorkflowRun {
                 id: i,
+                head: "a".repeat(40).parse().expect("a sha"),
                 workflow,
                 url: format!("https://github.com/{SITE}/actions/runs/{i}"),
                 started: at(&format!("2026-12-04T{i:02}:21:00Z")),
@@ -580,6 +582,65 @@ mod held {
         );
     }
 
+    /// Lines as nextest, cargo's own runner, Playwright and clippy print them. Break: read the summary's `error: test run failed`, or
+    /// a test that passed, as a name.
+    #[test]
+    fn a_log_names_its_failed_tests_and_lints() {
+        let log = "2026-12-23T18:05:10.1234567Z \u{1b}[32;1m        PASS\u{1b}[0m [   0.004s] (  11/2802) co-core::suite at::reads\n\
+            2026-12-23T18:05:10.1234567Z \u{1b}[31;1m        FAIL\u{1b}[0m [   0.006s] (2798/2802) co-web::web served::whole\n\
+            2026-12-23T18:05:10.1234567Z      TIMEOUT [  60.006s] (2799/2802) co-watch waits\n\
+            2026-12-23T18:05:10.1234567Z test links::name_a_link ... FAILED\n\
+            2026-12-23T18:05:10.1234567Z   1) [android] › tests/map.spec.ts:26:1 › tell @everyone, https://example.com \n\
+            2026-12-23T18:05:10.1234567Z   = help: for further information visit \
+            https://rust-lang.github.io/rust-clippy/rust-1.100.0/index.html#too_many_arguments\n\
+            2026-12-23T18:05:10.1234567Z error: test run failed\n";
+        let named = [
+            "co-watch waits",
+            "co-web::web served::whole",
+            "links::name_a_link",
+            "tests/map.spec.ts in android",
+            "too_many_arguments",
+        ];
+        assert_eq!(JobLog(log).failures(), named.map(str::to_owned).into());
+    }
+
+    /// A pull request's own test prints what it likes. Break: take any word as a test's binary, or a name of any length.
+    #[test]
+    fn a_log_names_nothing_that_is_no_name() {
+        let long = "a".repeat(201);
+        for name in [
+            "https://example.com/x reads",
+            "@name reads",
+            "\u{7}bell reads",
+            &format!("{long} reads"),
+            &long,
+        ] {
+            let log = format!("        FAIL [   0.006s] (1/2) {name}\ntest {name} ... FAILED\n");
+            assert_eq!(JobLog(&log).failures(), BTreeSet::new(), "{name:?}");
+        }
+        assert_eq!(
+            JobLog(&format!("error: could not compile `{long}`\n")).failures(),
+            BTreeSet::new()
+        );
+    }
+
+    /// Cargo's last line of a crate stands under a lint's too, where the lint says more. Break: name no crate, and two
+    /// changes that each break the build look like one failure.
+    #[test]
+    fn a_log_without_a_test_or_lint_names_the_crates_that_do_not_compile() {
+        let unbuilt = "2026-12-23T19:42:10.1234567Z \u{1b}[1m\u{1b}[91merror\u{1b}[0m: could not compile `co-review` \
+            (test \"review\") due to 1 previous error\n";
+        assert_eq!(
+            JobLog(unbuilt).failures(),
+            ["co-review does not compile".to_owned()].into()
+        );
+        let lint = "2026-12-23T19:42:09.1234567Z https://rust-lang.github.io/rust-clippy/rust-1.100.0/index.html#unused_self\n";
+        assert_eq!(
+            JobLog(&format!("{lint}{unbuilt}")).failures(),
+            ["unused_self".to_owned()].into()
+        );
+    }
+
     /// Break: quote every failing line.
     #[test]
     fn a_run_quotes_twenty_failing_lines_at_most() {
@@ -587,6 +648,7 @@ mod held {
             watched: uptime(),
             run: WorkflowRun {
                 id: 20,
+                head: "a".repeat(40).parse().expect("a sha"),
                 workflow: "uptime.yml".into(),
                 url: "u".into(),
                 started: at("2026-12-04T20:21:00Z"),
@@ -688,7 +750,7 @@ mod held {
             watch.pass();
             watch.hour(20, conclusion);
             let attempts = jobs.iter().map(|(name, machine, how)| JobAttempt {
-                id: 1,
+                id: 0,
                 name: (*name).into(),
                 attempt: 1,
                 machine: *machine,

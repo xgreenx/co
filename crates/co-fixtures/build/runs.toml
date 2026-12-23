@@ -25,3 +25,10 @@ event = "push"
 branch = "main"
 to = "team-lead"
 held = true
+
+# The checks on a main branch: who broke them hears at once, and the team lead again when nobody repaired them.
+[[main]]
+repo = "acme/site"
+branch = "main"
+workflows = { "site.yml" = "site" }
+repair = "30m"

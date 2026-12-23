@@ -236,6 +236,7 @@ impl Run {
         WorkflowRun {
             id: self.id,
             workflow: workflow.to_owned(),
+            head: self.head_sha,
             url: self.html_url,
             started: self.run_started_at.0,
             conclusion: self.conclusion,

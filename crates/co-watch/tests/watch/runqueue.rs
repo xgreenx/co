@@ -133,6 +133,19 @@ fn a_named_test_has_its_answer_before_the_other_jobs_end() {
     assert_eq!(case.said(WHOLE), Said::Going(case.link(10)));
 }
 
+/// Break: take the passed check for the answer before the log is read, and a mistyped name has passed.
+#[test]
+fn a_name_that_no_test_has_never_passed() {
+    let mut case = Case::new();
+    let passed = Some(Conclusion::Success);
+    let jobs = [("Tests", 1, passed.clone()), ("ci", 1, passed)];
+    case.run(10, RunEvent::PullRequest, &jobs);
+    case.log(10, LOG);
+    assert_eq!(case.said("cargo test -p engine brakes"), case.answered(10, &[]));
+    assert_eq!(case.said("cargo test -p engine wheels"), Said::Silent(case.link(10)));
+    assert_eq!(case.said(WHOLE), case.answered(10, &[]));
+}
+
 #[test]
 fn a_whole_run_hears_which_jobs_failed() {
     let mut case = Case::new();
