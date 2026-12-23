@@ -40,7 +40,7 @@ git clone https://github.com/xgreenx/co && cd co
 cargo build --locked -p co-cli
 ```
 
-The program is `target/debug/co`. A company's settings are compiled in. This build has those of the sample company, Ada's, in `crates/co-fixtures/build`.
+The program is `target/debug/co`. It reads a company's settings from the file beside it that has its name and `.toml`. Without one it has those of the sample company, Ada's, in `crates/co-fixtures/build`.
 
 On ARM Linux, one dependency needs two processor features named:
 
@@ -116,16 +116,16 @@ A company is a git repository of its own, with a remote `origin` and a folder `b
    - **The sample's tasks:** write `T-0001`, your first one, for `task` in `reviews.toml` and `history_task` in `company.toml`. In `notes.toml` write `task = ""` and `closed = []`.
    - **The roles:** `co` knows nine by name, so keep them in `roles.toml`: `manager`, `team-lead`, `developer`, `reviewer`, `architect`, `security-auditor`, `performance-engineer`, `code-owner` and `release-operator`. Any other role is yours to name.
    - **What is left:** `grep -rnwiE 'ada|acme' build` finds it. The `commit` in `roles.toml` comes with the role prompts, step 3.
-2. **Program:** in your clone of `co`, build it with your settings and put it into the company's `bin`, where the members' texts name it. It reads the other files from the folder `CO_BUILD` at run time, so keep that folder in place. Its path is built in: no session needs the variable.
+2. **Program:** build it in your clone of `co` and put it into the company's `bin`, where the members' texts name it. The link beside it gives it your settings; it finds the other files in the company's `build`.
    ```sh
-   export CO_SETTINGS=/path/to/company/build/company.toml CO_BUILD=/path/to/company/build
    cargo build --release --locked -p co-cli
    mkdir -p /path/to/company/bin && cp target/release/co /path/to/company/bin/co
+   ln -s ../build/company.toml /path/to/company/bin/co.toml
    /path/to/company/bin/co settings
    ```
-   `co settings` names the first setting that is wrong. With all of them right it prints the files that the daemon reads at its start. It does not look at the role prompts or the App's key, which come later. Build again after a change of `company.toml`.
+   `co settings` names the first setting that is wrong. With all of them right it prints the files that the daemon reads at its start. It does not look at the role prompts or the App's key, which come later. A program that already runs, such as the daemon, reads a change of `company.toml` when it starts again.
 
-   Keep the program and the prompts' exports out of git: put `/bin/co`, `/personality/` and `/.tasks/` into `.gitignore`.
+   Keep the program and the prompts' exports out of git: put `/bin/co`, `/bin/co.toml`, `/personality/` and `/.tasks/` into `.gitignore`.
 3. **Role prompts:** each role's prompt is made from `templates/agent.md`, its row in `docs/org.md` and a text that says what this member does and how. The shortest way keeps those texts in your company's repository. In `roles.toml`:
    - **Each role with a `card`** gets a `text`, such as `text = "build/roles/developer.md"`, and loses its `read`. The card stays: it names the row in `docs/org.md`.
    - **`[common]`** gets `read = []`.
