@@ -38,6 +38,7 @@ use co_messages::server::Server;
 use co_reader::{ReaderToml, ReportReader};
 use co_review::company::Company;
 use co_review::step::Seen;
+use co_run::Runs as Queue;
 use co_session::conversation::Reads;
 use co_staff::harness::Launchers;
 use co_staff::staff::Standings;
@@ -61,6 +62,7 @@ use co_watch::pace::{Budget, Pace};
 use co_watch::power::{Pmset, Power};
 use co_watch::reminders::DueReminders;
 use co_watch::ring::RingState;
+use co_watch::runends::RunEnds;
 use co_watch::runwatch::{Runs, Watched};
 use co_watch::safeguards::Safeguards;
 use co_watch::storelink::StoreLink;
@@ -688,6 +690,13 @@ impl Daemon {
                 },
             )
             .map_err(started)?;
+        match Queue::home(&self.home) {
+            Ok(runs) => {
+                let staff = Arc::clone(&kept);
+                running.start(&duties, RunEnds { runs, staff }).map_err(started)?;
+            }
+            Err(error) => tracing::error!(%error, "co daemon: no member is told how its run ended"),
+        }
         running
             .start(&duties, DueRows { staff: kept, store })
             .map_err(started)?;

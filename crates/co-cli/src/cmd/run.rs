@@ -20,8 +20,6 @@ use jiff::Timestamp;
 
 use crate::{Checked, Command as CliCommand, Company, Context};
 
-/// The queue's folder, among the members' clones.
-const RUNS: &str = "runs";
 /// The hidden command a run's own process is started with.
 const TURN: &str = "turn";
 
@@ -177,7 +175,7 @@ impl<'c, 'e> Queue<'c, 'e> {
     fn of(company: &'c Company<'e>) -> Result<Queue<'c, 'e>, Refusal> {
         Ok(Queue {
             company,
-            runs: Runs::at(company.home()?.work().join(RUNS))?,
+            runs: Runs::home(company.home()?)?,
         })
     }
 
