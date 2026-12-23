@@ -1,7 +1,7 @@
 //! The weekly budget's duty: tells the manager while the accounts a file lists have used more of their week's budget
 //! than of the week has passed, with the tasks that used the most. It stops nothing.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::{self, Display, Formatter};
 use std::fs;
 use std::io;
@@ -55,6 +55,12 @@ pub enum PaceError {
         /// Why.
         source: serde_json::Error,
     },
+    /// The list of the accounts that count names none.
+    #[error("{path} names no account that counts")]
+    NoneCount {
+        /// The file.
+        path: PathBuf,
+    },
 }
 
 impl PaceError {
@@ -73,6 +79,9 @@ impl PaceError {
 pub struct Budget {
     /// The file of the accounts, under the home folder; none for a company without one.
     pub accounts: Option<PathBuf>,
+    /// The file that names the accounts that count, under the home folder, with white space between two names; every
+    /// account counts without one.
+    pub counted: Option<PathBuf>,
 }
 
 impl Budget {
@@ -124,6 +133,8 @@ enum Uncounted {
     NoWeek,
     /// The week the file has is over, so its use says nothing of the one that runs.
     Over,
+    /// The file does not hold it.
+    Absent,
 }
 
 impl Display for Uncounted {
@@ -131,6 +142,7 @@ impl Display for Uncounted {
         f.write_str(match self {
             Uncounted::NoWeek => "no week",
             Uncounted::Over => "its week is over",
+            Uncounted::Absent => "its use is not known",
         })
     }
 }
@@ -169,13 +181,18 @@ struct Standing {
 }
 
 impl Standing {
-    /// Of `accounts` at `now`.
-    fn of(accounts: Accounts, now: Timestamp) -> Standing {
+    /// Of `accounts` at `now`: of those `named` alone where there is a list.
+    fn of(Accounts { mut accounts }: Accounts, named: Option<BTreeSet<String>>, now: Timestamp) -> Standing {
         let mut standing = Standing {
             counted: Vec::new(),
             uncounted: Vec::new(),
         };
-        for (name, account) in accounts.accounts {
+        if let Some(named) = named {
+            accounts.retain(|name, _| named.contains(name));
+            let absent = named.into_iter().filter(|name| !accounts.contains_key(name));
+            standing.uncounted.extend(absent.map(|name| (name, Uncounted::Absent)));
+        }
+        for (name, account) in accounts {
             match account.shares(now) {
                 Ok(shares) => standing.counted.push((name, shares)),
                 Err(why) => standing.uncounted.push((name, why)),
@@ -218,6 +235,8 @@ pub trait Spending: Send + 'static {
 pub struct Pace<S> {
     /// The accounts' file.
     pub file: PathBuf,
+    /// The file that names the accounts that count; every one counts without it.
+    pub counted: Option<PathBuf>,
     /// The tasks' use.
     pub spending: S,
 }
@@ -231,6 +250,18 @@ pub struct PaceTold {
 }
 
 impl<S: Spending> Pace<S> {
+    /// The names of the accounts that count; none where every one does.
+    fn named(&self) -> Result<Option<BTreeSet<String>>, PaceError> {
+        let Some(path) = &self.counted else {
+            return Ok(None);
+        };
+        let named: BTreeSet<String> = PaceError::text(path)?.split_whitespace().map(str::to_owned).collect();
+        if named.is_empty() {
+            return Err(PaceError::NoneCount { path: path.clone() });
+        }
+        Ok(Some(named))
+    }
+
     /// The tasks that used the most in the last seven days, a line each, as a paragraph; why there is none where they
     /// do not read.
     fn tasks(&self, now: Timestamp) -> String {
@@ -273,7 +304,8 @@ impl<S: Spending> Duty for Pace<S> {
     }
 
     fn follows(&self) -> Vec<PathBuf> {
-        vec![self.file.clone()]
+        let files = [Some(&self.file), self.counted.as_ref()];
+        files.into_iter().flatten().cloned().collect()
     }
 
     fn pass(&mut self, told: &mut PaceTold, now: Timestamp) -> Result<Vec<Tell>, PaceError> {
@@ -282,7 +314,7 @@ impl<S: Spending> Duty for Pace<S> {
                 path: self.file.clone(),
                 source,
             })?;
-        let standing = Standing::of(accounts, now);
+        let standing = Standing::of(accounts, self.named()?, now);
         let Some(Shares { used, passed }) = standing.mean().filter(|mean| mean.used > mean.passed) else {
             return Ok(Vec::new());
         };

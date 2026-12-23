@@ -197,7 +197,7 @@ impl Company<'_> {
                 "the name {name:?} is not lowercase letters, digits and dashes."
             )));
         }
-        let held = |position: &str| self.config.approvals.positions.iter().any(|held| held == position);
+        let held = |position: &str| self.config.approvals.roles.iter().any(|held| held == position);
         let Some(on_behalf) = on_behalf else {
             if !held(role) {
                 return Err(Refusal::new(format!(
@@ -611,14 +611,14 @@ impl Company<'_> {
     /// Refused unless a member may be assigned `role`: one of the company's positions or a role on a company brief,
     /// never the manager.
     fn assignable(&self, role: &str) -> Result<(), CompanyError> {
-        let positioned = self.config.approvals.positions.iter().any(|held| held == role);
+        let positioned = self.config.approvals.roles.iter().any(|held| held == role);
         if role != MANAGER && (positioned || self.build.briefed(role)?) {
             return Ok(());
         }
         let mut positions: Vec<&str> = self
             .config
             .approvals
-            .positions
+            .roles
             .iter()
             .map(String::as_str)
             .filter(|position| *position != MANAGER)

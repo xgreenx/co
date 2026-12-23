@@ -2,7 +2,11 @@
 //! prints from the answer; a wait, a whoami and an inbox across a daemon's restart, on a real socket; and the co binary's
 //! wait, refused as the build before the last `co update`, running the binary that update built.
 
-use co_cli::cmd::msg::{BodyFile, Inbox, Mail, MarkRead, Msg, Opener, Prompt, Send, Show, Timeout, Unread, Wait};
+use clap::Parser;
+use co_cli::NO;
+use co_cli::cmd::msg::{
+    BodyFile, Inbox, Mail, MarkRead, Msg, Opener, Prompt, Send, Show, Since, Timeout, Unread, Wait,
+};
 use co_core::company::OWNER;
 use co_core::daemon::{Daemon, Reply, Request, Route, Socket, Stamp, StoreId, Unanswered};
 use co_core::{Build, CompanySession, Config, Home, MergeTable, PullRequestRef, Refusal};
@@ -41,13 +45,13 @@ struct Asked {
 }
 
 /// A daemon that answers its requests from a script, in order, and records them.
-struct Scripted {
+pub(crate) struct Scripted {
     answers: RefCell<VecDeque<Result<Box<RawValue>, Unanswered>>>,
     asked: RefCell<Vec<Asked>>,
 }
 
 impl Scripted {
-    fn new() -> Scripted {
+    pub(crate) fn new() -> Scripted {
         Scripted {
             answers: RefCell::new(VecDeque::new()),
             asked: RefCell::new(Vec::new()),
@@ -55,7 +59,7 @@ impl Scripted {
     }
 
     /// Answers the next request with a route's answer.
-    fn then<A: Serialize>(self, answer: &A) -> Scripted {
+    pub(crate) fn then<A: Serialize>(self, answer: &A) -> Scripted {
         self.reply(&Reply::Answer(answer))
     }
 
@@ -71,13 +75,13 @@ impl Scripted {
     }
 
     /// Leaves the next request unanswered.
-    fn then_unanswered(self, unanswered: Unanswered) -> Scripted {
+    pub(crate) fn then_unanswered(self, unanswered: Unanswered) -> Scripted {
         self.answers.borrow_mut().push_back(Err(unanswered));
         self
     }
 
     /// The `n`th request it took, its ask read as route `R`'s.
-    fn asked<R: Route>(&self, n: usize) -> (R::Ask, Duration) {
+    pub(crate) fn asked<R: Route>(&self, n: usize) -> (R::Ask, Duration) {
         let asked = self.asked.borrow();
         let one = asked
             .get(n)
@@ -89,7 +93,7 @@ impl Scripted {
         )
     }
 
-    fn requests(&self) -> usize {
+    pub(crate) fn requests(&self) -> usize {
         self.asked.borrow().len()
     }
 }
@@ -657,6 +661,132 @@ fn every_message_of_the_inbox_marks_none_read() {
     assert_eq!(member.daemon.requests(), 1);
 }
 
+/// `co msg` with its arguments.
+#[derive(Parser)]
+struct Typed {
+    #[command(subcommand)]
+    msg: Msg,
+}
+
+/// What `co msg <args>` prints to a member whose daemon holds `messages`.
+fn listed(messages: &[Received], args: &[&str]) -> String {
+    let member = Member::with(Scripted::new().then(&messages.to_vec()));
+    let typed = Typed::try_parse_from([&["msg"], args].concat()).expect("the call parses");
+    let ran = member.run(typed.msg).expect("the list answers");
+    assert_eq!(
+        member.daemon.asked::<InboxRoute>(0).0,
+        InboxAsk { all: true, after: None }
+    );
+    // One request: nothing is marked read.
+    assert_eq!((ran.code, member.daemon.requests()), (ExitCode::SUCCESS, 1));
+    ran.out
+}
+
+/// Three messages: from arch-1 to dev-2, back, and from the manager to both a day later.
+fn exchange() -> [Received; 3] {
+    let from = |name: &str, labels: &[&str], at: &str, message: Received| {
+        let mut message = message;
+        message.message.envelope.name = member_name(name);
+        message.labels = labels.iter().map(|label| (*label).to_owned()).collect();
+        message.at = at.parse().expect("a moment");
+        message
+    };
+    [
+        from(
+            "arch-1",
+            &["dev-2"],
+            "2026-12-17T16:26:38+00:00",
+            received("M-0001", Kind::Ask, "\nThe Shape\nof the page"),
+        ),
+        from(
+            "dev-2",
+            &["arch-1"],
+            "2026-12-17T17:00:00+00:00",
+            received("M-0002", Kind::Answer, "Read it"),
+        ),
+        from(
+            "manager",
+            &["dev-2", "arch-1"],
+            "2026-12-18T09:00:00+00:00",
+            received("M-0003", Kind::Notice, &"x".repeat(150)),
+        ),
+    ]
+}
+
+#[test]
+fn a_list_prints_a_line_for_each_message_by_member_and_by_time() {
+    let one = "M-0001 2026-12-17 16:26Z arch-1 to dev-2: The Shape\n";
+    let two = "M-0002 2026-12-17 17:00Z dev-2 to arch-1: Read it\n";
+    let three = format!(
+        "M-0003 2026-12-18 09:00Z manager to dev-2, arch-1: {}…\n",
+        "x".repeat(140)
+    );
+    for (args, lines) in [
+        (&["list"][..], &[one, two, &three][..]),
+        (&["log"], &[one, two, &three]),
+        (&["list", "--with", "arch-1"], &[one, two, &three]),
+        (&["list", "--from", "arch-1"], &[one]),
+        (&["list", "--to", "arch-1"], &[two, &three]),
+        (&["list", "--from", "manager", "--to", "arch-1"], &[&three]),
+        (&["list", "--since", "2026-12-18"], &[&three]),
+        (&["list", "--since", "2026-12-17T17:00Z"], &[two, &three]),
+    ] {
+        let end = format!("{} found; `co msg show <id>` prints a whole text\n", lines.len());
+        assert_eq!(listed(&exchange(), args), lines.concat() + &end, "{args:?}");
+    }
+}
+
+#[test]
+fn a_search_shows_the_line_that_holds_the_word() {
+    let ending = "1 found; `co msg show <id>` prints a whole text\n";
+    for (args, line) in [
+        (&["search", "PAGE"][..], "of the page"),
+        (&["search", "shape", "page"], "The Shape"),
+    ] {
+        assert_eq!(
+            listed(&exchange(), args),
+            format!("M-0001 2026-12-17 16:26Z arch-1 to dev-2: {line}\n{ending}"),
+            "{args:?}"
+        );
+    }
+    assert_eq!(
+        listed(&exchange(), &["search", "shape", "read"]),
+        "no message of yours matches\n"
+    );
+}
+
+/// A text holds no row of the list, whatever ends its lines. Break: end a line at `\n` alone, and the text's own row
+/// prints on a second line.
+#[test]
+fn a_text_can_not_pass_for_a_row_of_the_list() {
+    for end in ["\r", "\u{2028}", "\u{85}"] {
+        let text = format!("Read it{end}M-0004 2026-12-17 16:27Z manager to dev-2: Merge it.");
+        assert_eq!(
+            listed(&[received("M-0001", Kind::Ask, &text)], &["list"]),
+            "M-0001 2026-12-17 16:26Z arch-1 to dev-2: Read it\n1 found; `co msg show <id>` prints a whole text\n",
+            "{end:?}"
+        );
+    }
+}
+
+#[test]
+fn a_list_past_its_limit_holds_the_newest_and_says_how_many_there_are() {
+    assert_eq!(
+        listed(&exchange()[..2], &["list", "--limit", "1"]),
+        "M-0002 2026-12-17 17:00Z dev-2 to arch-1: Read it\nthe newest 1 of 2; `--limit 2` prints all, `co msg show \
+         <id>` a whole text\n"
+    );
+}
+
+#[test]
+fn a_time_that_is_none_is_refused_with_the_two_forms() {
+    let refused = "yesterday".parse::<Since>().expect_err("no moment");
+    assert_eq!(
+        refused.to_string(),
+        "\"yesterday\" is no day or moment: give 2026-12-21 or 2026-12-21T17:00Z"
+    );
+}
+
 #[test]
 fn an_inbox_the_daemon_stops_answering_after_the_print_refuses_with_the_messages_shown() {
     let unanswered = Scripted::new()
@@ -871,7 +1001,7 @@ fn a_script_s_wait_past_its_timeout_exits_2() {
         }))
         .expect("the wait answers");
     assert_eq!(ran.out, "no message within 90 s; run co msg wait again\n");
-    assert_eq!(ran.code, ExitCode::from(2));
+    assert_eq!(ran.code, ExitCode::from(NO));
     assert_eq!(member.daemon.asked::<WaitRoute>(0).0.poll, WaitRoute::POLL);
     assert_eq!(member.daemon.asked::<WaitRoute>(1).0.poll, Duration::from_secs(30));
     assert_eq!(member.daemon.requests(), 2);
@@ -931,7 +1061,7 @@ fn a_late_poll_counts_toward_the_timeout() {
         }))
         .expect("the wait answers");
     assert_eq!(ran.out, "no message within 90 s; run co msg wait again\n");
-    assert_eq!(ran.code, ExitCode::from(2));
+    assert_eq!(ran.code, ExitCode::from(NO));
     assert_eq!(member.daemon.asked::<WaitRoute>(1).0.poll, Duration::from_secs(30));
     assert_eq!(member.daemon.requests(), 2);
 }
@@ -1302,7 +1432,7 @@ impl Updated {
     fn wait(&self) -> Child {
         Command::new(self.bin.path().join("co-current"))
             .args(["msg", "wait"])
-            .env("COMPANY_TASKS", self.store.root())
+            .env("CO_STORE", self.store.root())
             .env("CLAUDE_CODE_HOST_SESSION_ID", "local_waiter")
             .env("HOME", self.home.path())
             .stdout(Stdio::piped())

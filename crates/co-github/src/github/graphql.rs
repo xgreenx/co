@@ -58,6 +58,8 @@ enum AuthorKind {
 pub(crate) struct Author {
     pub(crate) login: Login,
     bot: bool,
+    /// GitHub's number of the account, which the REST API gives.
+    pub(crate) id: Option<u64>,
 }
 
 /// An author with its kind, which GraphQL names `__typename` and the REST API `type`.
@@ -66,15 +68,18 @@ struct AuthorRaw {
     login: Login,
     #[serde(rename = "__typename", alias = "type")]
     kind: AuthorKind,
+    #[serde(default)]
+    id: Option<u64>,
 }
 
 impl From<AuthorRaw> for Author {
     /// GraphQL names an app without the mark of one, so its type gives it.
-    fn from(AuthorRaw { login, kind }: AuthorRaw) -> Self {
+    fn from(AuthorRaw { login, kind, id }: AuthorRaw) -> Self {
         let bot = kind == AuthorKind::Bot;
         Self {
             login: if bot { login.of_app() } else { login },
             bot,
+            id,
         }
     }
 }
@@ -85,6 +90,7 @@ impl Author {
         Self {
             login: Login::ghost(),
             bot: false,
+            id: None,
         }
     }
 

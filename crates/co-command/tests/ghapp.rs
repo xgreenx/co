@@ -13,15 +13,16 @@ use std::os::unix::fs::{DirBuilderExt, FileTypeExt, PermissionsExt, symlink};
 use std::os::unix::net::UnixListener;
 use std::path::{Path, PathBuf};
 use std::process::{Command as Process, Output, Stdio};
+use std::sync::mpsc::SyncSender;
 use std::sync::{Arc, LazyLock, Mutex, mpsc};
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use co_command::ghapp::{
     Answer, App, AppConfig, AppError, AppKey, Asked, Claims, Curl, GhApp, Http, InstallationToken, JwtHead, LEFT, Mint,
-    Operation, Permissions, Scoped, TokenAsk,
+    Operation, Permissions, Scoped, Signals, TokenAsk, Waits,
 };
 use co_command::git::GitSettings;
 use co_core::company::{CHECKOUT, OWNER};
@@ -940,6 +941,10 @@ struct Deliveries {
     down: RefCell<usize>,
     pages: RefCell<usize>,
     asked: RefCell<Vec<u64>>,
+    /// When each ask read the first page.
+    asks: RefCell<Vec<Instant>>,
+    /// Told that events were missed at each of the first so many asks.
+    missing: RefCell<(usize, Option<SyncSender<()>>)>,
 }
 
 const DELIVERIES: &str = "https://api.github.com/app/hook/deliveries";
@@ -961,6 +966,8 @@ impl Deliveries {
             down: RefCell::default(),
             pages: RefCell::default(),
             asked: RefCell::default(),
+            asks: RefCell::default(),
+            missing: RefCell::default(),
         }
     }
 
@@ -1025,6 +1032,17 @@ impl Http for &Deliveries {
         let start = rest
             .split_once("cursor=")
             .map_or(0, |(_, cursor)| cursor.parse().expect("a cursor"));
+        if start == 0 {
+            self.asks.borrow_mut().push(Instant::now());
+            let (left, missing) = &mut *self.missing.borrow_mut();
+            match left.checked_sub(1) {
+                Some(rest) => {
+                    *left = rest;
+                    let _ = missing.as_ref().expect("whom to tell").try_send(());
+                }
+                None => *missing = None,
+            }
+        }
         let end = self.listed.len().min(start + 2);
         Ok(Answer {
             body: serde_json::to_string(&self.listed[start..end]).expect("a page"),
@@ -1104,6 +1122,72 @@ fn an_ask_that_reached_no_github_runs_again_at_each_event_until_one_ends() {
     drop(arriving);
     app.bring(&asked, &arrived);
     assert_eq!(*github.down.borrow(), 0, "it asked once, and no event can come");
+}
+
+/// Break: ask at each word of missed events, and a hundred of them are a hundred asks; ask once for good, and the event
+/// that failed after the start's ask never comes.
+#[test]
+fn a_hundred_words_of_missed_events_are_one_ask_after_the_wait() {
+    let key = Key::new();
+    let github = Deliveries::of(&[(1, "missed", 2, 503)]);
+    let (app, asked) = github.app(&key, 1);
+    let (missing, missed) = mpsc::sync_channel(1);
+    let (_arriving, arrived) = mpsc::channel();
+    for _ in 0..100 {
+        let _ = missing.try_send(());
+    }
+    drop(missing);
+    let waits = Waits {
+        first: Duration::from_millis(20),
+        longest: Duration::from_millis(20),
+    };
+
+    app.follow(&asked, &Signals { arrived, missed }, waits);
+
+    let asks = github.asks.borrow();
+    assert_eq!(asks.len(), 2, "the start's and one more");
+    assert!(asks[1] - asks[0] >= waits.first);
+}
+
+/// Break: wait the first wait each time, and an ask runs at each word.
+#[test]
+fn the_wait_doubles_up_to_the_longest_while_events_go_on_being_missed() {
+    let key = Key::new();
+    let github = Deliveries::of(&[]);
+    let (app, asked) = github.app(&key, 1);
+    let (missing, missed) = mpsc::sync_channel(1);
+    let (_arriving, arrived) = mpsc::channel();
+    *github.missing.borrow_mut() = (4, Some(missing));
+    let waits = Waits {
+        first: Duration::from_millis(10),
+        longest: Duration::from_millis(40),
+    };
+
+    app.follow(&asked, &Signals { arrived, missed }, waits);
+
+    let asks = github.asks.borrow();
+    let waited = asks.windows(2).map(|pair| pair[1] - pair[0]);
+    let least = [10, 20, 40, 40].map(Duration::from_millis);
+    assert_eq!(asks.len(), least.len() + 1);
+    assert!(waited.zip(least).all(|(wait, least)| wait >= least), "{asks:?}");
+}
+
+/// Break: move the time kept to the ask itself, and an attempt GitHub still waits for then is never asked for.
+#[test]
+fn an_attempt_still_unanswered_at_one_ask_is_asked_for_at_the_next() {
+    let key = Key::new();
+    let github = Deliveries::of(&[]);
+    let (app, asked) = github.app(&key, 10);
+    assert_eq!(app.redeliver(&asked).expect("the ask"), 0);
+
+    let mut later = Deliveries::of(&[(1, "late", 0, 502)]);
+    later.listed[0].delivered_at = github.now - SignedDuration::from_secs(9);
+    let app = App::with(
+        key.config.clone(),
+        &later,
+        Fixed(github.now + SignedDuration::from_secs(10)),
+    );
+    assert_eq!(app.redeliver(&asked).expect("the next ask"), 1);
 }
 
 /// Break: name every failure of curl a refusal, and an ask with no network counts as ended.

@@ -20,7 +20,7 @@ use co_messages::members::{Reach, Staff};
 use co_messages::messages::mailroom::{History, Mailroom};
 use co_messages::messages::record::{Record, Sent, Wake};
 use co_messages::messages::room::Room;
-use co_messages::messages::{PANEL, WATCHER};
+use co_messages::messages::{HELD, PANEL, WATCHER};
 use co_messages::msg::delivered::Deliveries;
 use co_messages::msg::reads::Reading;
 use co_messages::queue::{Item, OpenRoute, Owing};
@@ -331,21 +331,22 @@ fn the_caller_s_open_items_are_its_unread_messages_from_any_sender() {
     ]);
     desk.ask::<ReadRoute>(&vec![id(5)]).unwrap_or_else(|e| panic!("{e}"));
     let open = desk.ask::<OpenRoute>(&()).unwrap_or_else(|e| panic!("{e}"));
-    let unread = |n: u32, from: &str, wake: Wake| Item::Unread {
+    let unread = |n: u32, from: &str, wake: Wake, quiet: bool| Item::Unread {
         id: id(n),
         from: member_name(from),
         at: at(),
         wake,
+        quiet,
         landed: None,
     };
     assert_eq!(
         open,
         [
-            unread(1, "lead-1", Wake::Now),
-            unread(2, WATCHER, Wake::Now),
-            unread(3, PANEL, Wake::Now),
-            unread(6, LEAD, Wake::Ride),
-            unread(7, LEAD, Wake::Now),
+            unread(1, "lead-1", Wake::Now, false),
+            unread(2, WATCHER, Wake::Now, false),
+            unread(3, PANEL, Wake::Now, false),
+            unread(6, LEAD, Wake::Ride, true),
+            unread(7, LEAD, Wake::Now, false),
         ]
     );
     assert_eq!(
@@ -355,6 +356,38 @@ fn the_caller_s_open_items_are_its_unread_messages_from_any_sender() {
     desk.ask::<ReadRoute>(&vec![id(1), id(2), id(3), id(6), id(7)])
         .unwrap_or_else(|e| panic!("{e}"));
     assert_eq!(desk.ask::<OpenRoute>(&()), Ok(Vec::new()));
+}
+
+/// An unread message holds its recipient's step and its turn's end where it asks for something: an ask, the owner's
+/// panel, an answer that is no notice, and the watcher's word of the owner's hold. A notice and an offer hold neither.
+/// Break: hold on every unread message, and the watcher's notice refuses a step; drop the hold's word from what holds,
+/// and a step runs over it.
+#[test]
+fn an_unread_notice_or_offer_holds_neither_a_step_nor_a_turn() {
+    let notice = |n: u32, sender: &str, text: &str| Sent {
+        notice: true,
+        ..sent(n, sender, &[ME], text)
+    };
+    let desk = Desk::new(&[
+        sent(1, LEAD, &[ME], "an ask"),
+        sent(2, PANEL, &[ME], "the owner's words"),
+        Sent {
+            answer: true,
+            ..sent(3, LEAD, &[ME], "an answer")
+        },
+        notice(4, WATCHER, HELD.as_str()),
+        notice(5, WATCHER, "a check passed"),
+        notice(6, LEAD, "main moved"),
+        Sent {
+            offer: true,
+            ..sent(7, LEAD, &[ME], "a free row")
+        },
+    ]);
+    let open = desk.ask::<OpenRoute>(&()).unwrap_or_else(|e| panic!("{e}"));
+    let held = |holds: fn(&Item) -> bool| open.iter().map(holds).collect::<Vec<_>>();
+    let expected = [true, true, true, true, false, false, false];
+    assert_eq!(held(Item::holds_a_step), expected);
+    assert_eq!(held(Item::holds_a_turn), expected);
 }
 
 /// After its unread messages and asks, the caller's open items name each closed task it owes its answer on,
@@ -374,6 +407,7 @@ fn the_caller_s_open_items_end_with_the_closed_tasks_it_owes_its_answer_on() {
         from: member_name(LEAD),
         at: at(),
         wake: Wake::Now,
+        quiet: false,
         landed: None,
     };
     assert_eq!(open, [unread, learned("T-0002"), learned("T-0004")]);

@@ -12,11 +12,11 @@ use std::sync::LazyLock;
 use std::time::Duration;
 
 use co_core::company::OWNER;
-use co_core::{At, CompanySession, MANAGER, MemberName, StoreJson};
+use co_core::{At, CompanySession, MANAGER, MemberName, PullRequestRef, StoreJson};
 use co_store::roster::Directory;
 use serde::Serialize;
 
-use record::{Merge, MergeLine, MessageId, Sent, Wake};
+use record::{Awaited, Ending, Merge, MergeLine, MessageId, Sent, Wake};
 
 use crate::envelope::Received;
 
@@ -95,6 +95,24 @@ impl MergeLine {
     }
 }
 
+impl Awaited {
+    /// The watcher's message to `by`, who added `items`, that `ending` of `pr` at `at` took them off the owner's list.
+    /// It prompts: what waited on the owner goes on now.
+    pub(crate) fn ended(by: &str, items: &[&Awaited], pr: &PullRequestRef, ending: &Ending, at: At) -> WatcherNotice {
+        let mut text = format!("{pr} {ending} at {at}. Off the owner's list:");
+        for item in items {
+            text.push_str(&format!("\n- {}: {}", item.n, item.what));
+        }
+        WatcherNotice {
+            address: by.to_owned(),
+            to: vec![by.to_owned()],
+            text,
+            at,
+            wake: Wake::Now,
+        }
+    }
+}
+
 impl Sent {
     /// When it reaches its recipient: as logged, or for an older line as it did then, at once for a
     /// message, an answer and any notice of the watcher's.
@@ -148,6 +166,12 @@ impl Sent {
     /// parks it.
     pub fn asks(&self, member: &str) -> bool {
         self.reaches(member) && self.sender != member && self.asks_answer() && !self.offer
+    }
+
+    /// Whether it asks its recipient for nothing: a notice or an offer, but for the watcher's word of the owner's hold,
+    /// which no step may run over unread.
+    pub fn quiet(&self) -> bool {
+        (self.notice || self.offer) && !(self.sender == WATCHER && self.text == *HELD)
     }
 
     /// The message as `co msg inbox` and `co msg show` print it: its head line, its text, and for a meeting's message

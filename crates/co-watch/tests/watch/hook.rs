@@ -1,4 +1,4 @@
-//! `co hook-listen`: deliveries sent over TCP to a listener on an ephemeral port, signed with a secret written to a
+//! `co webhook`: deliveries sent over TCP to a listener on an ephemeral port, signed with a secret written to a
 //! temp folder, handed to a daemon that records each event it takes.
 
 use std::fs::{self, Permissions};
@@ -12,8 +12,10 @@ use std::sync::{Arc, Condvar, Mutex, mpsc};
 use std::thread;
 use std::time::{Duration, Instant};
 
+use co_core::company::APP_LOGIN;
 use co_core::daemon::{Caller, Daemon, Handler, Reply, Route, Unanswered};
-use co_watch::event::{GitHubEvent, GitHubRoute};
+use co_github::PostId;
+use co_watch::event::{By, GitHubEvent, GitHubRoute, MissedRoute, OutsidePost};
 use co_watch::hook::{
     Arrivals, BODIES, BODY_MAX, CONNECTIONS, HEAD_DEADLINE, Kind, Listener, READ_DEADLINE, Secret, SecretError, Status,
 };
@@ -39,14 +41,34 @@ const WAITING: Duration = Duration::from_millis(500);
 /// the test.
 const UNANSWERED: Duration = Duration::from_secs(30);
 
-/// The daemon's side: each event it took, whether it is down or refuses its next ask, and the hold its first ask can
-/// wait in.
+/// The daemon's side: each event it took, how often it was told of missed deliveries, whether it is down or refuses its
+/// next ask, and the hold its first ask can wait in.
 #[derive(Clone, Default)]
 struct Taken {
     events: Arc<Mutex<Vec<GitHubEvent>>>,
+    missed: Arc<Misses>,
     down: Arc<AtomicBool>,
     refuse_next: Arc<AtomicBool>,
     hold: Arc<Hold>,
+}
+
+/// How often the daemon was told of missed deliveries, and the signal of each.
+#[derive(Default)]
+struct Misses {
+    told: Mutex<usize>,
+    came: Condvar,
+}
+
+impl Misses {
+    /// Returns once the daemon was told `times` times.
+    fn wait(&self, times: usize) {
+        let told = self.told.lock().unwrap();
+        let (told, _) = self
+            .came
+            .wait_timeout_while(told, UNANSWERED, |told| *told < times)
+            .unwrap();
+        assert!(*told >= times, "{told}");
+    }
 }
 
 /// Keeps one ask in flight while the test sends more: while closed, the first ask to arrive waits in it.
@@ -99,6 +121,11 @@ impl Hold {
 impl Daemon for Taken {
     /// The trait carries the ask and the reply as JSON lines, so the event is read back into its type here.
     fn ask_line(&self, route: &str, ask: &RawValue, _deadline: Duration) -> Result<Box<RawValue>, Unanswered> {
+        if route == MissedRoute::NAME {
+            *self.missed.told.lock().unwrap() += 1;
+            self.missed.came.notify_all();
+            return Ok(to_raw_value(&Reply::Answer(())).unwrap());
+        }
         assert_eq!(route, "watch.github");
         self.hold.pass();
         if self.down.load(Ordering::SeqCst) || self.refuse_next.swap(false, Ordering::SeqCst) {
@@ -352,6 +379,34 @@ fn heads_with_no_body_hold_no_room_from_a_delivery() {
     drop(held);
 }
 
+/// Break: tell the daemon of requests alone whose time ran out, and it never hears of a delivery refused for room.
+#[test]
+fn a_delivery_the_bodies_leave_no_room_for_answers_503_and_the_daemon_is_told() {
+    let hook = Hook::start();
+    let half = BODIES / 2;
+    let head = format!(
+        "POST /github HTTP/1.1\r\nX-GitHub-Event: pull_request\r\nX-GitHub-Delivery: {DELIVERY}\r\n\
+         X-Hub-Signature-256: {}\r\nContent-Length: {half}\r\n\r\n",
+        Sent::github("pull_request", "").signature(),
+    );
+    let held: Vec<TcpStream> = (0..2)
+        .map(|_| {
+            let mut sender = TcpStream::connect(hook.addr).unwrap();
+            sender.write_all(head.as_bytes()).unwrap();
+            sender.write_all(&vec![b' '; half - 1]).unwrap();
+            sender
+        })
+        .collect();
+    #[expect(clippy::disallowed_methods, reason = "nothing says that the listener read a body")]
+    thread::sleep(HEADS_READ);
+
+    assert_eq!(hook.deliver("pull_request", PULL_REQUEST), Status::Unavailable.answer());
+
+    // The two bodies end before their time does, so the word is of the delivery.
+    drop(held);
+    hook.taken.missed.wait(1);
+}
+
 #[test]
 fn a_header_given_twice_is_refused() {
     let hook = Hook::start();
@@ -437,6 +492,7 @@ fn a_delivery_the_daemon_does_not_take_answers_503_and_its_redelivery_is_handed_
     hook.taken.down.store(true, Ordering::SeqCst);
 
     assert_eq!(hook.deliver("pull_request", PULL_REQUEST), Status::Unavailable.answer());
+    hook.taken.missed.wait(1);
     hook.taken.down.store(false, Ordering::SeqCst);
     assert_eq!(hook.deliver("pull_request", PULL_REQUEST), Status::Accepted.answer());
 
@@ -473,6 +529,7 @@ fn a_connection_past_the_limit_waits_for_a_slot_and_is_answered() {
 
     assert_eq!(answer, Status::Accepted.answer());
     assert_eq!(hook.taken().len(), 1);
+    hook.taken.missed.wait(1);
     drop(held);
 }
 
@@ -491,6 +548,7 @@ fn a_head_sent_too_slowly_is_refused_at_the_head_deadline() {
     // Without a deadline of its own the head is refused with the body, at the read deadline.
     let elapsed = started.elapsed();
     assert!((HEAD_DEADLINE..READ_DEADLINE).contains(&elapsed), "{elapsed:?}");
+    hook.taken.missed.wait(1);
 }
 
 #[test]
@@ -509,6 +567,49 @@ fn a_body_sent_too_slowly_is_refused_at_the_read_deadline_and_handed_to_no_one()
     let elapsed = started.elapsed();
     assert!(elapsed > READ_DEADLINE - Duration::from_secs(1), "{elapsed:?}");
     assert_eq!(hook.taken(), []);
+    hook.taken.missed.wait(1);
+}
+
+/// Break: take the author's type for none, and our App's comment is one from outside; read no `private`, and in a
+/// private repository a member who shows the membership to nobody is one.
+#[test]
+fn a_comment_from_outside_a_public_repository_is_handed_on_by_its_number_and_its_writer_s_tie() {
+    let hook = Hook::start();
+    let comment = |private: bool, login: &str, kind: &str, association: &str| {
+        format!(
+            r#"{{"repository": {{"full_name": "ada/company", "private": {private}}}, "issue": {{"number": 67}},
+                "comment": {{"id": 5, "user": {{"login": "{login}", "type": "{kind}", "id": 41}},
+                "author_association": "{association}", "body": "words"}}}}"#
+        )
+    };
+    let from = |by: By| {
+        Some(OutsidePost {
+            posted: PostId::Comment(5),
+            by,
+        })
+    };
+    let app = APP_LOGIN.trim_start_matches("app/");
+    let cases = [
+        (comment(false, "bo", "User", "MEMBER"), None),
+        (comment(false, &format!("{app}[bot]"), "Bot", "NONE"), None),
+        (comment(false, app, "User", "NONE"), from(By::Other)),
+        (comment(false, "tool[bot]", "Bot", "CONTRIBUTOR"), from(By::Bot)),
+        (comment(false, "cy", "User", "CONTRIBUTOR"), from(By::Contributor(41))),
+        (comment(false, "cy", "User", "NONE"), from(By::Other)),
+        (comment(true, "cy", "User", "NONE"), None),
+    ];
+    for (turn, (body, outside)) in cases.iter().enumerate() {
+        let delivery = format!("72d3162e-cc78-11e3-81ab-4c9367dc09{turn:02}");
+        let sent = Sent {
+            delivery: &delivery,
+            ..Sent::github("issue_comment", body)
+        };
+        assert_eq!(hook.send(sent.request().as_bytes()), Status::Accepted.answer());
+        let taken = hook.taken();
+        let event = taken.last().unwrap();
+        assert_eq!((event.number, event.outside), (Some(67), *outside), "{body}");
+    }
+    assert_eq!(hook.taken().len(), cases.len());
 }
 
 #[test]
@@ -634,6 +735,7 @@ fn events_are_announced_as_one_until_heard_and_each_still_reaches_its_route() {
         repo: "ada/company".parse().expect("a repo"),
         number: Some(9),
         head: None,
+        outside: None,
     };
     hand(to_raw_value(&event).expect("an event's JSON"));
     assert_eq!(*prs.0.lock().expect("an unpoisoned list"), [event]);

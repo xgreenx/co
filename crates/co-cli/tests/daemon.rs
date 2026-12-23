@@ -155,7 +155,7 @@ fn a_copy_s_daemon_binds_where_its_commands_with_the_same_home_ask() {
     let daemon =
         Daemon::at(&Build::compiled(), Home::at(home), Some(store.root().to_owned())).unwrap_or_else(|e| panic!("{e}"));
     let env = Env([
-        ("COMPANY_TASKS", store.root().as_os_str()),
+        ("CO_STORE", store.root().as_os_str()),
         ("HOME", home.as_os_str()),
         ("CLAUDE_CODE_HOST_SESSION_ID", OsStr::new("local_dev")),
     ]
@@ -501,7 +501,7 @@ impl Asker {
         let outgoing = Outgoing {
             address: "dev-2".to_owned(),
             text,
-            kind: Kind::Notice,
+            kind: Kind::Ask,
             no_deadline: false,
             merge: None,
         };
@@ -520,7 +520,7 @@ impl Asker {
         let mut child = Command::new(env!("CARGO_BIN_EXE_co"))
             .args(&args)
             .env("HOME", home)
-            .env("COMPANY_TASKS", tasks)
+            .env("CO_STORE", tasks)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
@@ -822,9 +822,9 @@ fn a_daemon_keeps_each_session_s_deliveries_across_a_restart() {
 }
 
 /// Through the co binary and a real daemon: dev-2's forward step is refused while a message to it is unread,
-/// naming it; a read, a stop and a resolution run over it; once `co msg read` marks it the step runs, and a message
-/// that arrives after the read refuses the next step. Break: no `queue.open` route; every step refuses "cannot read
-/// your queue".
+/// naming it; a read, a stop and a resolution run over it; once `co msg read` marks it the step runs, over an unread
+/// notice too, and a message that arrives after the read refuses the next step. Breaks: no `queue.open` route; every
+/// step refuses "cannot read your queue"; hold a step on any unread message, and the notice refuses it.
 #[test]
 fn a_forward_step_runs_only_once_its_caller_read_its_messages() {
     if let (Some(home), Some(socket), Some(tasks), Ok(args)) = (
@@ -850,9 +850,21 @@ fn a_forward_step_runs_only_once_its_caller_read_its_messages() {
     assert_eq!((block.code, block.err), (Some(1), no_task));
     let read = co(&["msg", "read", &first.id.to_string()]);
     assert_eq!((read.code, read.out), (Some(0), format!("marked read: {}\n", first.id)));
-    let ran = co(&forward);
-    let own = format!("co: reminders for {OWNER} belong to the manager\n");
-    assert_eq!((ran.code, ran.err), (Some(1), own));
+    let runs = || {
+        let ran = co(&forward);
+        let own = format!("co: reminders for {OWNER} belong to the manager\n");
+        assert_eq!((ran.code, ran.err), (Some(1), own));
+    };
+    runs();
+    let file = lab.home.path().join("notice.md");
+    fs::write(&file, "main moved\n").unwrap_or_else(|e| panic!("{e}"));
+    let file = file.to_str().unwrap_or_else(|| panic!("a path in UTF-8"));
+    let notice = lab.run_as("local_dev", &["msg", "send", "dev-2", "--notice", "--body-file", file]);
+    let notice = notice.sent();
+    runs();
+    let unread = co(&["msg", "unread"]);
+    assert!(unread.out.contains(&notice), "{}", unread.out);
+    assert_eq!(co(&["msg", "read", &notice]).code, Some(0));
     let (_, second) = lab.send("second");
     co(&forward).refused_over(second.id);
     serving.crash();

@@ -11,6 +11,7 @@ use indexmap::IndexMap;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
 use crate::at::{At, AtError};
+use crate::company::read_role_or_owner;
 use crate::config::Group;
 use crate::pr_state::PrState;
 use crate::row_id::{DecisionId, NoteId};
@@ -511,6 +512,7 @@ pub struct Blocker {
     /// What blocks.
     pub what: String,
     /// Whom it goes to.
+    #[serde(deserialize_with = "read_role_or_owner")]
     pub to: String,
     /// The options it names.
     #[serde(default)]

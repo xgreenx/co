@@ -6,6 +6,7 @@ use std::io::Write as _;
 use std::path::{Path, PathBuf};
 
 use co_core::At;
+use co_fixtures::logs::Warnings;
 use co_messages::messages::mailroom::{History, Mailroom, MailroomError};
 use co_messages::messages::record::{Called, Decided, Genesis, Imported, MessageId, Read, Record, Sent};
 use co_messages::messages::room::Room;
@@ -97,11 +98,15 @@ impl Daemon {
 
     /// `record` appended to the mailroom's file with its chain, as a writer other than `append` would.
     fn chain(&self, record: &Record) {
+        self.chain_line(&record.line().expect("a line"));
+    }
+
+    /// `body`, a line without its end, appended to the mailroom's file with its chain.
+    fn chain_line(&self, body: &str) {
         let own = self.own();
         let text = fs::read_to_string(&own).expect("the mailroom's file");
         let last = text.lines().last().expect("a line");
         let previous = &last[last.len() - 66..last.len() - 2];
-        let body = record.line().expect("a line");
         let open = body.strip_suffix('}').expect("an object");
         let mut chain = Sha256::new();
         chain.update(hex::decode(previous).expect("a chain"));
@@ -176,6 +181,37 @@ fn a_mailroom_whose_imported_line_holds_a_genesis_does_not_open() {
     assert!(matches!(
         Mailroom::open(&daemon.folder),
         Err(MailroomError::ImportKind { kind: "genesis" })
+    ));
+}
+
+/// A later co wrote kinds this one does not know. Break: refuse such a line, and one of them keeps every earlier co from
+/// the log; or leave it out of the chain, and the next append breaks it.
+#[test]
+fn a_line_of_a_kind_nobody_knows_is_skipped_named_once_and_keeps_its_place_in_the_chain() {
+    let daemon = Daemon::started();
+    let postcard = r#"{"v": 1, "kind": "postcard", "to": ["local_dev"], "at": 3}"#;
+    daemon.chain_line(postcard);
+    daemon.chain_line(postcard);
+    daemon.import(r#"{"v": 1, "kind": "stamp"}"#);
+
+    let (room, logged) = Warnings::during(|| daemon.room());
+    assert_eq!(logged.lines().count(), 1, "{logged}");
+    assert!(logged.contains("kinds=postcard 2, stamp 1"), "{logged}");
+    room.add(vec![sent(200_003, LEAD, DEV, "three")]).expect("an append");
+    drop(room);
+
+    let unread = daemon.room().read(|mailroom| mailroom.inbox(DEV).unread().count());
+    assert_eq!(unread, 2, "two and three; one was read");
+}
+
+/// Break: take every line that does not read for one of an unknown kind, and a damaged message is lost unsaid.
+#[test]
+fn a_line_of_a_known_kind_that_does_not_read_still_stops_the_start() {
+    let daemon = Daemon::started();
+    daemon.chain_line(r#"{"v": 1, "kind": "read", "id": 7}"#);
+    assert!(matches!(
+        Mailroom::open(&daemon.folder),
+        Err(MailroomError::Line { line: 2, .. })
     ));
 }
 

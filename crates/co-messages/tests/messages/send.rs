@@ -18,7 +18,7 @@ use co_messages::envelope::{Kind, MergeAsk, Outgoing, SendRoute, SentTo};
 use co_messages::members::{Reach, Staff};
 use co_messages::messages::WatcherNotice;
 use co_messages::messages::mailroom::{History, Mailroom};
-use co_messages::messages::record::{Merge, MessageId, Record, Sent, Wake};
+use co_messages::messages::record::{Ending, Merge, MessageId, Record, Sent, Wake};
 use co_messages::messages::room::Room;
 use co_messages::msg::wait::{Heard, Hearing};
 use co_messages::send::{Secrets, Sending, Settlements};
@@ -113,8 +113,8 @@ impl Secrets for Tokens {
 struct OpenPrs;
 
 impl Settlements for OpenPrs {
-    fn settled(&self, _: &PullRequestRef) -> Result<bool, Refusal> {
-        Ok(false)
+    fn settled(&self, _: &PullRequestRef) -> Result<Option<Ending>, Refusal> {
+        Ok(None)
     }
 }
 

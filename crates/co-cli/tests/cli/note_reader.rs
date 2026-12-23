@@ -143,7 +143,7 @@ impl Desk {
         Ok(Command::new(env!("CARGO_BIN_EXE_co"))
             .args(["memory", "read", note])
             .env_clear()
-            .env("COMPANY_TASKS", self.folder("tasks"))
+            .env("CO_STORE", self.folder("tasks"))
             .env("HOME", self.folder("home"))
             .env("PATH", format!("{}:/bin:/usr/bin", self.folder("bin").display()))
             .env("CLAUDE_CODE_HOST_SESSION_ID", "local_desk")

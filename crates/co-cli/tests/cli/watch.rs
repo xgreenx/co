@@ -1,4 +1,4 @@
-//! `co next` on the command line, over co-fixtures' staffed task in a `COMPANY_TASKS` folder: the caller's moves as the
+//! `co next` on the command line, over co-fixtures' staffed task in a `CO_STORE` folder: the caller's moves as the
 //! owner watch reads them and the asks its daemon names, with no GitHub read.
 
 use std::process::Command;
@@ -55,7 +55,7 @@ impl Case {
             .env_clear()
             .env("PATH", std::env::var_os("PATH").unwrap_or_default())
             .env("HOME", self.home.path())
-            .env("COMPANY_TASKS", self.folder.root())
+            .env("CO_STORE", self.folder.root())
             .env("CLAUDE_CODE_HOST_SESSION_ID", format!("local_{key}"))
             .output()
             .expect("co runs");

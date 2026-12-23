@@ -103,10 +103,7 @@ impl Live {
     /// The environment of the member `local_<key>` on this company's store and home.
     fn env(&self, key: &str) -> Env {
         Env(BTreeMap::from([
-            (
-                OsString::from("COMPANY_TASKS"),
-                self.folder.root().as_os_str().to_owned(),
-            ),
+            (OsString::from("CO_STORE"), self.folder.root().as_os_str().to_owned()),
             (OsString::from("HOME"), self.home.path().as_os_str().to_owned()),
             (
                 OsString::from("CLAUDE_CODE_HOST_SESSION_ID"),
