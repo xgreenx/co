@@ -5,7 +5,8 @@ use co_cli::cmd::ledger::Office;
 use co_cli::cmd::ledger::decision::{Added, DecisionAdd, ReachFlags, Replaces};
 use co_cli::cmd::staff::{CardArgs, CardText, Desk, Stands};
 use co_core::company::{OWNER, OWNER_WORD};
-use co_core::{At, Blocker, Config, Home, HookRoom, Joined, MANAGER, MemberName, Refusal};
+use co_core::{At, Blocker, Config, Home, HookRoom, Joined, MANAGER, Refusal};
+use co_fixtures::member_name;
 use co_fixtures::tasks::{TaskFolder, session, step};
 use co_messages::messages::record::Wake;
 use co_messages::queue::Item;
@@ -126,8 +127,8 @@ impl Hall {
     /// A decision of the task that the owner took on `said`, as the manager gives it.
     fn decision(&self, said: &str, words: &str) -> DecisionAdd {
         DecisionAdd {
-            said: said.to_owned(),
-            source: format!("chat:{}", said.replace('-', "")),
+            said: said.parse().expect("a day"),
+            source: format!("chat:{}", said.replace('-', "")).parse().expect("a place"),
             settles: format!("{said} settles it"),
             task: self.task.parse().ok(),
             reach: ReachFlags {
@@ -191,12 +192,12 @@ impl Hall {
 }
 
 /// A manager off the staff reads the recall rule, its queue, the blocks it answers, what waits on the owner, and
-/// the owner's decisions in force on the open tasks, and is no standing member, so the Rust rules never reach it.
+/// the owner's decisions in force on the open tasks, and is no standing member.
 /// Break: list the blocks of every role; the architect's shows.
 #[test]
 fn a_manager_reads_what_is_open_and_the_decisions_in_force() -> Outcome {
     let at: At = "2026-12-18T02:00:00+00:00".parse()?;
-    let from = MemberName("dev-4".to_owned());
+    let from = member_name("dev-4");
     let ask = Item::Ask {
         id: "M-200007".parse()?,
         from: from.clone(),
@@ -208,6 +209,7 @@ fn a_manager_reads_what_is_open_and_the_decisions_in_force() -> Outcome {
         from,
         at,
         wake: Wake::Now,
+        quiet: false,
         landed: None,
     };
     let hall = Hall::open().holding(Ok(vec![ask, unread]));
@@ -411,7 +413,7 @@ fn a_member_reads_its_card_while_a_task_log_does_not_read() -> Outcome {
     Ok(())
 }
 
-/// A manager on the staff reads a card and is told apart from the standing members, whose Rust rules it is not due.
+/// A manager on the staff reads a card and is told apart from the standing members.
 /// Break: take a manager on the staff for a standing member.
 #[test]
 fn a_manager_on_the_staff_manages_and_is_no_standing_member() -> Outcome {
@@ -454,9 +456,7 @@ fn a_session_off_the_staff_reads_nothing_and_is_refused_without_the_hook() -> Ou
     let refused = hall.card("developer", false).err().map(|r| r.reason().to_owned());
     assert_eq!(
         refused.as_deref(),
-        Some(
-            "this session is not on the staff, and co hires no one: the manager gives its work to a member on the staff"
-        )
+        Some("this session is not on the staff: its manager puts it there with `co staff hire`")
     );
     Ok(())
 }

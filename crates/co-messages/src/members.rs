@@ -1,7 +1,7 @@
 //! Who the daemon's callers and recipients are: the store's tasks and roster, read with no mailroom lock held, the
 //! member each caller runs as, and the closed tasks each member still owes its answer on.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 use std::fmt;
 use std::fs;
 use std::io;
@@ -11,9 +11,9 @@ use std::sync::{Arc, Mutex, PoisonError, TryLockError};
 use std::time::Instant;
 
 use co_core::daemon::Caller;
-use co_core::{At, Callers, Clock, MemberName, Pid, Refusal, TaskId};
+use co_core::{Callers, CompanySession, Pid, Refusal, TaskId};
 use co_store::index::Index;
-use co_store::roster::{Directory, FOLDER as ROSTER, Pause, Roster, Session};
+use co_store::roster::{Directory, FOLDER as ROSTER, Roster, Session};
 use co_store::store::{CURRENT, JournalPlace, Journaled, Store};
 use co_store::task::{Task, Tasks};
 use co_sys::Process;
@@ -21,36 +21,32 @@ use co_sys::Process;
 use crate::answer::{Asking, Identify};
 use crate::queue::Owing;
 
-/// Who a message can reach at one instant: the members the tasks and the roster name, and the paused ones.
+/// Who a message can reach at one instant: the members the tasks and the roster name.
 #[derive(Clone, Debug, Default)]
 pub struct Reach {
     /// The members.
     pub directory: Arc<Directory>,
-    /// Each paused member's pause, by its session.
-    pub paused: BTreeMap<String, Pause>,
 }
 
 /// Where the daemon reads who its callers and recipients are.
 pub trait Staff: Send + Sync {
-    /// Who a message can reach at `now`.
-    fn reach(&self, now: At) -> Result<Reach, Refusal>;
+    /// Who a message can reach now.
+    fn reach(&self) -> Result<Reach, Refusal>;
 }
 
 impl Staff for Store {
-    /// The store's readable tasks and its roster, read again for each ask, so a member hired or paused a moment ago
-    /// counts.
-    fn reach(&self, now: At) -> Result<Reach, Refusal> {
+    /// The store's readable tasks and its roster, read again for each ask, so a member hired a moment ago counts.
+    fn reach(&self) -> Result<Reach, Refusal> {
         let roster = Roster::of(self).map_err(Reach::unread)?;
         let listing = self.tasks().map_err(Reach::unread)?;
         Ok(Reach {
             directory: Arc::new(Directory::of(&listing.tasks, &roster)),
-            paused: Reach::paused(&roster, now),
         })
     }
 }
 
 /// The store's staff kept between asks: each ask reads again only the task logs the store's journal names as written
-/// since the ask before, and the roster when its file changed, so it counts a member hired or paused a moment ago, as
+/// since the ask before, and the roster when its file changed, so it counts a member hired a moment ago, as
 /// a read of the whole store would, at the cost of a look at the journal. A log changed outside the store's writes
 /// counts once a write to its task, or a journal the ask has not read, has it read again. An ask of the members while
 /// another ask reads the store takes what the last finished members ask found, with no wait for that one.
@@ -228,25 +224,13 @@ impl Owing for KeptStaff {
 }
 
 impl Staff for KeptStaff {
-    fn reach(&self, now: At) -> Result<Reach, Refusal> {
-        let Members { directory, roster } = self.members()?;
-        Ok(Reach {
-            directory,
-            paused: Reach::paused(&roster, now),
-        })
+    fn reach(&self) -> Result<Reach, Refusal> {
+        let Members { directory, .. } = self.members()?;
+        Ok(Reach { directory })
     }
 }
 
 impl Reach {
-    /// Each pause of `roster`'s that stands at `now`, by session.
-    fn paused(roster: &Roster, now: At) -> BTreeMap<String, Pause> {
-        roster
-            .pauses(now.into())
-            .into_iter()
-            .map(|(session, pause)| (session.to_owned(), pause.clone()))
-            .collect()
-    }
-
     fn unread(error: impl fmt::Display) -> Refusal {
         Refusal::new(format!("the daemon cannot read the staff: {error}"))
     }
@@ -264,11 +248,12 @@ impl Reach {
                 |left| left.refusal(),
             )
         })?;
+        let member: CompanySession = member
+            .parse()
+            .map_err(|e| Refusal::new(format!("member {member} has no session id: {e}")))?;
         Ok(Asking {
-            name: MemberName(self.directory.label(member).to_owned()),
-            member: member
-                .parse()
-                .map_err(|e| Refusal::new(format!("member {member} has no session id: {e}")))?,
+            name: self.directory.name_of(&member),
+            member,
             session: session
                 .id
                 .parse()
@@ -283,13 +268,12 @@ impl Reach {
 pub struct Walk {
     callers: Callers,
     staff: Arc<dyn Staff>,
-    clock: Arc<dyn Clock + Send + Sync>,
 }
 
 impl Walk {
     /// A walk over `callers`, naming members from `staff`.
-    pub fn of(callers: Callers, staff: Arc<dyn Staff>, clock: Arc<dyn Clock + Send + Sync>) -> Walk {
-        Walk { callers, staff, clock }
+    pub fn of(callers: Callers, staff: Arc<dyn Staff>) -> Walk {
+        Walk { callers, staff }
     }
 }
 
@@ -308,10 +292,7 @@ impl Identify for Walk {
             )));
         }
         let walked = began.elapsed();
-        let asking = self
-            .staff
-            .reach(self.clock.now().into())?
-            .asking(&Session { id, claude });
+        let asking = self.staff.reach()?.asking(&Session { id, claude });
         tracing::debug!(
             pid = caller.pid,
             walk_ms = walked.as_millis(),

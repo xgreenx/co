@@ -3,9 +3,11 @@
 use std::time::{Duration, Instant};
 
 use co_core::company::OWNER_LOGIN;
-use co_core::{At, RunError};
-use co_fixtures::github::{Answer, ScriptedGh};
-use co_github::{Compare, FileDiff, GitHub, GitHubError, MergeMethod, Merger, PrState, PullRequest, SearchKind};
+use co_core::{At, PrState, RunError};
+use co_fixtures::github::{Answer, ScriptedGh, opened};
+use co_github::{Compare, FileDiff, GitHub, GitHubError, MergeMethod, Merger, PullRequest, SearchKind};
+
+use crate::{repo, sha};
 
 const HEAD: &str = "cccccccccccccccccccccccccccccccccccccccc";
 const MERGE: &str = "dddddddddddddddddddddddddddddddddddddddd";
@@ -27,7 +29,7 @@ fn compare_answer(files: &[(String, &str)]) -> String {
 }
 
 fn open_pr(base: &str) -> PullRequest {
-    let mut pr = PullRequest::open(URL.parse().expect("a PR link"), HEAD);
+    let mut pr = opened(URL.parse().expect("a PR link"), HEAD);
     pr.base = base.into();
     pr.base_sha = "b".repeat(40);
     pr
@@ -38,7 +40,7 @@ mod reads {
 
     #[test]
     fn a_search_hit_reads_github_s_z_times() {
-        let answer = r#"[{"url": "https://github.com/o/r/pull/1", "title": "t", "author": {"login": "a"},
+        let answer = r#"[{"url": "https://github.com/o/r/pull/1", "title": "t", "author": {"login": "a"}, "authorAssociation": "NONE",
             "createdAt": "2026-11-02T16:00:00Z", "updatedAt": "2026-11-03T08:30:00Z", "labels": [], "assignees": [],
             "isDraft": false}]"#;
         let script = ScriptedGh::new(&[Answer::ok(answer)]);
@@ -58,10 +60,28 @@ mod reads {
             "b".repeat(40)
         ))]);
         assert_eq!(
-            script.gh().parents("o/r", HEAD).expect("the parents"),
-            vec!["a".repeat(40), "b".repeat(40)]
+            script.gh().parents(&repo("o/r"), &sha(HEAD)).expect("the parents"),
+            [sha(&"a".repeat(40)), sha(&"b".repeat(40))]
         );
         assert!(script.calls()[0].contains(&format!("repos/o/r/git/commits/{HEAD}")));
+    }
+
+    /// Break: any compare GitHub answers read as contained, and a pin that is not on main passes for one that is.
+    #[test]
+    fn a_head_contains_a_commit_only_where_it_lacks_none_of_its_history() {
+        for (status, held) in [
+            ("ahead", true),
+            ("identical", true),
+            ("behind", false),
+            ("diverged", false),
+        ] {
+            let script = ScriptedGh::new(&[Answer::ok(format!(r#"{{"status": "{status}"}}"#))]);
+            let contains = script
+                .gh()
+                .contains(&repo("o/r"), &sha(MERGE), "main")
+                .expect("an answer");
+            assert_eq!(contains, held, "{status}");
+        }
     }
 
     #[test]
@@ -72,7 +92,7 @@ mod reads {
         )
         .replace('\n', "\\n");
         let script = ScriptedGh::new(&[Answer::ok(answer)]);
-        let found = script.gh().compare("o/r", "main", HEAD).expect("a compare");
+        let found = script.gh().compare(&repo("o/r"), "main", HEAD).expect("a compare");
         let files = vec![
             FileDiff {
                 filename: "b.py".into(),
@@ -92,7 +112,6 @@ mod reads {
         assert_eq!(
             found,
             Compare {
-                status: "ahead".into(),
                 files,
                 merge_base: "f".repeat(40)
             }
@@ -103,7 +122,7 @@ mod reads {
     fn a_compare_at_githubs_cap_is_an_error() {
         let files: Vec<(String, &str)> = (0..300).map(|n| (format!("{n}.py"), "@@ -0,0 +1 @@\\n+x")).collect();
         let script = ScriptedGh::new(&[Answer::ok(compare_answer(&files))]);
-        let found = script.gh().compare("o/r", "main", HEAD);
+        let found = script.gh().compare(&repo("o/r"), "main", HEAD);
         assert!(
             matches!(
                 found,
@@ -129,8 +148,10 @@ mod changed_files {
     }
 
     fn listed(count: usize) -> String {
-        let mut rows: Vec<String> = (0..count - 1).map(|n| format!(r#"{{"filename": "{n}.py"}}"#)).collect();
-        rows.push(r#"{"filename": "new.py", "previous_filename": "old.py"}"#.into());
+        let mut rows: Vec<String> = (0..count - 1)
+            .map(|n| format!(r#"{{"filename": "{n}.py", "status": "added", "changes": 1}}"#))
+            .collect();
+        rows.push(r#"{"filename": "new.py", "status": "renamed", "previous_filename": "old.py", "changes": 0}"#.into());
         format!("[{}]", rows.join(", "))
     }
 
@@ -231,7 +252,7 @@ fn a_hung_call_ends_at_its_deadline() {
     let found = script
         .gh()
         .with_deadline(Duration::from_millis(300))
-        .parents("o/r", HEAD);
+        .parents(&repo("o/r"), &sha(HEAD));
     assert!(
         matches!(
             found,
@@ -249,7 +270,7 @@ fn a_hung_call_ends_at_its_deadline() {
 #[test]
 fn a_failing_call_is_an_error_with_its_stderr() {
     let script = ScriptedGh::new(&[Answer::failed("HTTP 502")]);
-    let found = script.gh().parents("o/r", HEAD);
+    let found = script.gh().parents(&repo("o/r"), &sha(HEAD));
     assert!(
         matches!(&found, Err(GitHubError::Failed { stderr, .. }) if stderr.contains("HTTP 502")),
         "{found:?}"
@@ -259,8 +280,8 @@ fn a_failing_call_is_an_error_with_its_stderr() {
 /// GitHub writes its times with a `Z` and co keeps them as `At`, which writes `+00:00`.
 mod times {
     use super::*;
-    use co_core::{At, PullRequestRef};
-    use co_github::{Login, Note, PrState, Settlement};
+    use co_core::{At, PrState, PullRequestRef};
+    use co_github::{Login, Note, Settlement};
 
     fn at(text: &str) -> At {
         text.parse().expect("co's form of a time")
@@ -299,7 +320,7 @@ mod times {
         ] {
             let script = ScriptedGh::new(&[Answer::ok("")]);
             let pr = URL.parse().expect("a PR link");
-            script.gh().merge(&pr, HEAD, method).expect("the merge");
+            script.gh().merge(&pr, &sha(HEAD), method).expect("the merge");
             assert_eq!(
                 script.calls(),
                 [["pr", "merge", URL, flag, "--match-head-commit", HEAD]]
@@ -333,7 +354,7 @@ mod file_text {
 
     fn read(answer: &str) -> (ScriptedGh, Result<Option<String>, GitHubError>) {
         let script = ScriptedGh::new(&[Answer::ok(answer)]);
-        let found = script.gh().file_text("o/r", "docs/a b.md", "HEAD");
+        let found = script.gh().file_text(&repo("o/r"), "docs/a b.md", "HEAD");
         (script, found)
     }
 

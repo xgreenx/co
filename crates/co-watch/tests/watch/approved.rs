@@ -4,10 +4,10 @@
 use std::sync::Arc;
 
 use co_core::company::{APP_LOGIN, OWNER};
-use co_core::{Blocker, Body, Build, Config, Decision, Group, PrHeld, PrLinked, Resolved, Verdict};
+use co_core::{Blocker, Body, Build, Config, Decision, Group, PrLinked, PrState, Resolved, Verdict};
 use co_fixtures::github::FakeGitHub;
 use co_fixtures::tasks::{HEAD, URL, session, verdict_of};
-use co_github::{Head, Known, MergeState, MergeStatus, PrState};
+use co_github::{Head, Known, MergeState, MergeStatus};
 use co_messages::members::KeptStaff;
 use co_messages::messages::record::Wake;
 use co_watch::approved::Approved;
@@ -25,8 +25,6 @@ const LEAD: &str = "local_team-lead";
 const MANAGER: &str = "local_manager";
 /// A PR of a repo the owner merges by `build/approvals.toml`.
 const OWNERS: &str = "https://github.com/acme/site/pull/7";
-/// Another open PR.
-const FIRST: &str = "https://github.com/ada/company/pull/8";
 
 /// A PR the App opened, open at [`HEAD`].
 fn open() -> Head {
@@ -284,25 +282,4 @@ fn a_block_that_links_the_pr_keeps_its_line_back_until_it_is_resolved() {
         },
     );
     assert_eq!(merges.told(DUE).len(), 1);
-}
-
-/// Break: read no holds.
-#[test]
-fn a_pr_held_until_another_open_pr_is_not_told() {
-    let merges = Merges::approved();
-    merges.write(
-        "developer",
-        PrLinked {
-            url: FIRST.into(),
-            author: String::new(),
-        },
-    );
-    merges.write(
-        "team-lead",
-        PrHeld {
-            url: URL.into(),
-            until: FIRST.into(),
-        },
-    );
-    assert_eq!(merges.told(DUE), vec![]);
 }

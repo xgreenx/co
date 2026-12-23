@@ -3,17 +3,59 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
+use std::sync::Arc;
 
-use co_core::{MergeTable, MergedBy, Plan, PullRequestRef, Row, TaskId};
-use co_github::{ByPr, GitHub};
-use co_messages::queue::Item;
+use co_core::daemon::Route;
+use co_core::{MergeTable, MergedBy, Plan, PullRequestRef, Refusal, Repo, Row, TaskId};
+use co_github::{ByPr, GitHub, KeptCarry};
+use co_messages::answer::{Answer, Asking};
+use co_messages::queue::{Item, OpenRoute};
 use co_store::roster::{Roster, RosterError};
 use co_store::store::{Snapshot, Store, StoreError};
 use co_store::task::{Carries, MergeState, Merger, Merges, Moves, Step, Task, TaskFile, Tasks as _};
+use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
+/// `watch.next`: what waits on the caller.
+pub struct NextRoute;
+
+impl Route for NextRoute {
+    const NAME: &'static str = "watch.next";
+    type Ask = ();
+    type Answer = Next;
+    const WRITES: bool = false;
+}
+
+/// The daemon's answer to [`NextRoute`]: its store folded at each ask, with the daemon's one carry.
+pub struct Nexts {
+    /// The store.
+    pub store: Arc<Store>,
+    /// Who merges each repo's PRs.
+    pub merge: MergeTable,
+    /// Where the merge states and CI of the caller's PRs are read.
+    pub github: Arc<dyn GitHub + Send + Sync>,
+    /// What the daemon has read of GitHub to tell which earlier verdicts count.
+    pub carry: Arc<KeptCarry>,
+    /// The caller's open items.
+    pub items: Arc<dyn Answer<OpenRoute>>,
+}
+
+impl Answer<NextRoute> for Nexts {
+    fn answer(&self, asking: &Asking, (): ()) -> Result<Next, Refusal> {
+        let items = self.items.answer(asking, ())?;
+        let reads = Reads {
+            store: &self.store,
+            merge: &self.merge,
+            github: Some(&*self.github),
+        };
+        self.carry
+            .lend(|carry| Next::of(asking.session.as_str(), &reads, carry, items))
+            .map_err(|error| Refusal::new(error.to_string()))
+    }
+}
+
 /// A move a member owes on an open task, on one of its PRs or on the task itself.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Move {
     /// The task's id.
     pub task: String,
@@ -24,7 +66,8 @@ pub struct Move {
 }
 
 /// What GitHub did not tell of a PR, so `co next` cannot say whether it waits on the member.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum Unknown {
     /// Its merge state, which says whether its merge or its author moves next.
     Merge,
@@ -45,7 +88,7 @@ impl fmt::Display for Unknown {
 }
 
 /// A PR of an open task whose state GitHub did not tell.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Unread {
     /// The task's id.
     pub task: String,
@@ -55,9 +98,10 @@ pub struct Unread {
     pub unknown: Unknown,
 }
 
-/// A member's next moves, the asks waiting on it, the answers it owes on what it learned, its move PRs red at their head, and the PRs
+/// A member's next moves, the asks waiting on it, the answers it owes on what it
+/// learned, its move PRs red at their head, and the PRs
 /// GitHub did not tell.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Next {
     /// The moves, task by task in id order, each in the order the owner watch lists them.
     pub moves: Vec<Move>,
@@ -117,6 +161,7 @@ impl Next {
         if around.roster.by_session(member).is_none() && !open.iter().any(joined) {
             return Err(NextError::Stranger(member.to_owned()));
         }
+        carry.expect(&open.iter().flat_map(|task| task.unsettled()).collect::<Vec<_>>());
         let merging = Merging::read(reads, &open, carry);
         let mut next = Next::default();
         for item in queue {
@@ -215,7 +260,7 @@ impl fmt::Display for Next {
         }
         for ask in &self.asks {
             if let Item::Ask { id, from, .. } = ask {
-                writeln!(f, "ask: {id} from {}, unanswered", from.0)?;
+                writeln!(f, "ask: {id} from {from}, unanswered")?;
             }
         }
         for task in &self.learned {
@@ -252,14 +297,12 @@ impl Around<'_> {
 }
 
 /// What GitHub and the merge table tell the owner watch: the merge state of each PR at its merge turn, read in one
-/// batch; who merges it, by its repo; and whether the PR a hold waits on is still open.
+/// batch, and who merges it, by its repo.
 struct Merging<'r> {
     table: &'r MergeTable,
     states: ByPr<MergeState>,
     /// The PRs at their merge turn whose merge state GitHub did not tell.
     untold: BTreeSet<String>,
-    /// Every PR an open task links and has not settled.
-    open: BTreeSet<String>,
 }
 
 impl<'r> Merging<'r> {
@@ -270,13 +313,11 @@ impl<'r> Merging<'r> {
             table: reads.merge,
             states: ByPr::new(),
             untold: BTreeSet::new(),
-            open: BTreeSet::new(),
         };
         let mut at_merge = Vec::new();
         for task in open {
             let mut turns = task.turns(carry);
             for url in task.prs.keys().filter(|url| !task.settled.contains_key(*url)) {
-                merging.open.insert(url.clone());
                 if turns.complete(url).unwrap_or(false) {
                     at_merge.push(url.clone());
                 }
@@ -304,10 +345,10 @@ impl<'r> Merging<'r> {
     /// merges by rebase alone, as the gate's merge method does: elsewhere a merge commit or a squash lands it, and so
     /// it does where the methods do not read.
     fn methods(&mut self, github: &dyn GitHub) {
-        let mut alone: BTreeMap<String, bool> = BTreeMap::new();
+        let mut alone: BTreeMap<Repo, bool> = BTreeMap::new();
         for (pr, state) in self.states.iter_mut().filter(|(_, state)| !state.rebaseable) {
-            let repo = pr.repo.as_str();
-            let rebase_alone = *alone.entry(repo.to_owned()).or_insert_with(|| {
+            let repo = &pr.repo;
+            let rebase_alone = *alone.entry(repo.clone()).or_insert_with(|| {
                 github
                     .merge_methods(repo)
                     .inspect_err(|error| {
@@ -349,9 +390,5 @@ impl Merges for Merging<'_> {
 
     fn state(&self, url: &str) -> Option<MergeState> {
         self.states.get(&url.parse::<PullRequestRef>().ok()?).cloned()
-    }
-
-    fn pending(&self, until: &str) -> bool {
-        self.open.contains(until)
     }
 }

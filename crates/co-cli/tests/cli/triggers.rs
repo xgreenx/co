@@ -8,7 +8,7 @@ use co_core::Build;
 
 /// A table of one rule named `rule`, fired by `when` and delivering one fact.
 fn table(when: &str) -> Table {
-    format!("[[rule]]\nname = \"rule\"\nwhen = [{when}]\ndeliver = [{{ fact = \"Clean up.\", source = \"P-0789\" }}]\n")
+    format!("[[rule]]\nname = \"rule\"\nwhen = [{when}]\ndeliver = [{{ fact = \"Clean up.\", source = \"P-0005\" }}]\n")
         .parse()
         .unwrap()
 }
@@ -21,7 +21,7 @@ fn fire(line: usize, delivered: usize) -> Fire {
         delivered,
         deliver: vec![Fact {
             fact: "Clean up.".to_owned(),
-            source: Some("P-0789".to_owned()),
+            source: Some("P-0005".to_owned()),
         }],
     }
 }

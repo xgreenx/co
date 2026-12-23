@@ -37,14 +37,15 @@ pub struct Socket {
     restart: Duration,
 }
 
-/// Which store a co daemon serves, which names the home its socket and its folders are under: the daemon binds by it and
+/// Which store a co daemon serves, which names the home its socket and its folders are
+/// under: the daemon binds by it and
 /// every client asks by it.
 #[derive(Clone, Copy, Debug)]
 pub enum StoreKind<'h> {
     /// The company's store: its daemon is under the home the user database records, so a command that sets `HOME`
     /// reaches no other daemon.
     Company,
-    /// A copy of it (`co daemon --tasks`, a `COMPANY_TASKS` folder): its daemon is under the `HOME` of the command
+    /// A copy of it (`co daemon --tasks`, a `CO_STORE` folder): its daemon is under the `HOME` of the command
     /// naming the copy, so a member with a home of its own reaches the daemon started with that home.
     Copy(&'h Home),
 }

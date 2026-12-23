@@ -1,4 +1,4 @@
-//! test_task.py's Take: a standing member takes an open plan row marked free for its role, and holds that role on the
+//! `co take`: a standing member takes an open plan row marked free for its role, and holds that role on the
 //! task in the repos the row works in.
 
 use std::fs;
@@ -44,7 +44,7 @@ fn desk() -> Outcome<Desk> {
     Ok(desk)
 }
 
-/// test_a_free_row_names_its_taker_who_holds_its_role_in_the_repos_it_names. Breaks: drop the `Taken` append, and the
+/// A free row names its taker who holds its role in the repos it names. Breaks: drop the `Taken` append, and the
 /// taker holds no role; drop the cell rewrite, and the row stays free for a second taker.
 #[test]
 fn a_free_row_names_its_taker_who_holds_its_role_in_the_repos_it_names() -> Outcome {
@@ -79,25 +79,21 @@ fn a_free_row_names_its_taker_who_holds_its_role_in_the_repos_it_names() -> Outc
     Ok(())
 }
 
-/// test_a_row_naming_no_repo_of_a_multi_repo_task_is_refused_unwritten.
+/// A row naming no repo of a multi repo task gives its taker every repo of the task. Break: scope it to the repos its
+/// files cell names, and the taker works in none.
 #[test]
-fn a_row_naming_no_repo_of_a_multi_repo_task_is_refused_unwritten() -> Outcome {
+fn a_row_naming_no_repo_of_a_multi_repo_task_gives_its_taker_all_of_them() -> Outcome {
     let desk = desk()?;
-    assert_eq!(
-        desk.co("dev-9").take(&desk.task, "F").refused(),
-        format!(
-            "row F of {task} names none of its repos ({REPO}, {SECOND_REPO}) in its files cell: ask the team lead to \
-             name the repo there first.\nFree for a developer in {task}:\n- co take {task} A: A. the gate\n- co take \
-             {task} B: B. the docs",
-            task = desk.task
-        )
+    let (task, _) = desk.co("dev-9").take(&desk.task, "F")?;
+    assert_eq!(task.repos_of(&member("dev-9")), [REPO, SECOND_REPO]);
+    assert!(
+        desk.file("plan.md")
+            .contains("| F. the notes | dev-9 (took; was free (developer)) | notes.md | open |")
     );
-    assert_eq!(desk.file("plan.md"), PLAN);
-    assert_eq!(desk.store().load(&desk.task)?.role_of(&member("dev-9")), None);
     Ok(())
 }
 
-/// test_a_single_repo_task_scopes_any_row_to_its_one_repo and test_a_further_take_records_its_rows_repos.
+/// A one-repo task scopes any row to its repo, and a further take records its row's repos.
 #[test]
 fn a_single_repo_task_scopes_any_row_to_its_one_repo() -> Outcome {
     let desk = desk()?;
@@ -121,7 +117,7 @@ fn a_single_repo_task_scopes_any_row_to_its_one_repo() -> Outcome {
 }
 
 /// Names: a take of a row someone took lists the rows a take gives the caller, as the commands that take them, and
-/// says so when none is left: rows of other roles, closed rows and a row naming no repo of the task are left out.
+/// says so when none is left: rows of other roles and closed rows are left out.
 /// Break: the refusal alone.
 #[test]
 fn a_take_of_a_taken_row_lists_the_rows_free_for_the_caller() -> Outcome {
@@ -136,16 +132,20 @@ fn a_take_of_a_taken_row_lists_the_rows_free_for_the_caller() -> Outcome {
     let refused = desk.co("dev-8").take(task, "A").refused();
     assert_eq!(
         refused,
-        format!("{taken}\nFree for a developer in {task}:\n- co take {task} B: B. the docs")
+        format!(
+            "{taken}\nFree for a developer in {task}:\n- co take {task} B: B. the docs\n- co take {task} F: F. the notes"
+        )
     );
 
-    desk.co("dev-9").take(task, "B")?;
+    for row in ["B", "F"] {
+        desk.co("dev-9").take(task, row)?;
+    }
     let refused = desk.co("dev-8").take(task, "A").refused();
     assert_eq!(refused, format!("{taken}\nNo row of {task} is free for a developer."));
     Ok(())
 }
 
-/// test_a_reviewer_takes_a_reviewer_row_as_the_developer, and test_a_reviewer_takes_no_developer_row.
+/// A reviewer takes a reviewer row as the developer, and no developer row.
 #[test]
 fn a_reviewer_takes_a_reviewer_row_as_the_developer_and_no_developer_row() -> Outcome {
     let desk = desk()?;
@@ -172,7 +172,7 @@ fn a_reviewer_takes_a_reviewer_row_as_the_developer_and_no_developer_row() -> Ou
     Ok(())
 }
 
-/// test_a_code_owner_takes_a_row_of_one_repo_only. Breaks: drop the check, and it owns two with row H; check the row
+/// A code owner takes a row of one repo only. Breaks: drop the check, and it owns two with row H; check the row
 /// alone, and row J widens it to two.
 #[test]
 fn a_code_owner_takes_a_row_of_one_repo_only() -> Outcome {
@@ -207,7 +207,7 @@ fn a_code_owner_takes_a_row_of_one_repo_only() -> Outcome {
     Ok(())
 }
 
-/// test_a_peer_bound_to_review_an_author_takes_no_row: a bound peer records no push self-review, so a row it took could
+/// A bound peer records no push self-review, so a row it took could
 /// never be pushed.
 #[test]
 fn a_peer_bound_to_review_an_author_takes_no_row() -> Outcome {
@@ -225,7 +225,7 @@ fn a_peer_bound_to_review_an_author_takes_no_row() -> Outcome {
     Ok(())
 }
 
-/// test_a_member_known_by_another_name_takes_under_that_name: the cell carries the name the task knows its taker by.
+/// The cell carries the name the task knows its taker by.
 #[test]
 fn a_member_known_by_another_name_takes_under_that_name() -> Outcome {
     let desk = desk()?;
@@ -248,8 +248,8 @@ fn a_member_known_by_another_name_takes_under_that_name() -> Outcome {
     Ok(())
 }
 
-/// test_a_further_row_of_the_same_role_adds_its_repos, and test_a_member_assigned_with_every_repo_keeps_them_when_it_
-/// takes_a_row.
+/// A further row of the same role adds its repos, and a member assigned with every repo keeps them when it takes a
+/// row.
 #[test]
 fn a_further_row_adds_its_repos_and_a_member_with_every_repo_keeps_them() -> Outcome {
     let desk = desk()?;
@@ -269,7 +269,7 @@ fn a_further_row_adds_its_repos_and_a_member_with_every_repo_keeps_them() -> Out
     Ok(())
 }
 
-/// test_a_session_off_the_staff_in_another_harness_another_role_or_a_closed_task_is_refused; the role refusal names
+/// A session off the staff, in another harness or role, or for a closed task, is refused; the role refusal names
 /// the member by its roster name. Breaks: drop each check, and its case takes the row.
 #[test]
 fn a_session_off_the_staff_in_another_harness_another_role_or_a_closed_task_is_refused() -> Outcome {
@@ -283,7 +283,7 @@ fn a_session_off_the_staff_in_another_harness_another_role_or_a_closed_task_is_r
     let not_free = |row: &str, cell: &str| {
         format!(
             "row {row} of {task} is not free for a developer: its owner cell reads '{cell}'.\nFree for a developer in \
-             {task}:\n- co take {task} A: A. the gate\n- co take {task} B: B. the docs"
+             {task}:\n- co take {task} A: A. the gate\n- co take {task} B: B. the docs\n- co take {task} F: F. the notes"
         )
     };
     for (key, row, refusal) in [
@@ -316,7 +316,7 @@ fn a_session_off_the_staff_in_another_harness_another_role_or_a_closed_task_is_r
     Ok(())
 }
 
-/// test_a_plan_body_built_before_a_take_is_refused: the take writes its cell under the store lock, so a lead's stale
+/// The take writes its cell under the store lock, so a lead's stale
 /// body cannot revert it.
 #[test]
 fn a_plan_body_built_before_a_take_is_refused() -> Outcome {
@@ -336,7 +336,7 @@ fn a_plan_body_built_before_a_take_is_refused() -> Outcome {
     Ok(())
 }
 
-/// test_flow.py's test_a_bold_or_italic_label_names_the_row_by_its_plain_id, on its one-repo task: a take names a row
+/// A take names a row
 /// by its plain id, whatever marks the label or the argument carries.
 #[test]
 fn a_bold_or_italic_label_names_the_row_by_its_plain_id() -> Outcome {
@@ -431,7 +431,7 @@ fn a_first_word_a_closed_row_shares_takes_the_open_one() -> Outcome {
     Ok(())
 }
 
-/// test_gate.py's header and rows A and B, which `co plan` writes before each committed take.
+/// A header and rows A and B, which `co plan` writes before each committed take.
 const COMMITTED: &str = concat!(
     "| task | owner | files it owns | state |\n|---|---|---|---|\n\
 | A. ci | free (developer) | parser: ci | open |\n\
@@ -442,7 +442,7 @@ const COMMITTED: &str = concat!(
     ": docs | open |\n"
 );
 
-/// test_gate.py's `Committed` setup for a take: the task on its branch, `COMMITTED` written by the manager's `co plan`,
+/// The task on its branch, `COMMITTED` written by the manager's `co plan`,
 /// and dev-9 a standing developer.
 fn committed() -> Outcome<Desk> {
     let desk = Desk::committed()?;
@@ -452,7 +452,7 @@ fn committed() -> Outcome<Desk> {
     Ok(desk)
 }
 
-/// test_a_take_and_its_unassign_count_as_the_plan_co_last_wrote: the push gate's author reads `planned`, so a take
+/// The push gate's author reads `planned`, so a take
 /// writes plan.md as `co plan` does. Break: write it under another kind, and the plan keeps the free cell.
 #[test]
 fn a_take_counts_as_the_plan_co_last_wrote() -> Outcome {
@@ -465,7 +465,7 @@ fn a_take_counts_as_the_plan_co_last_wrote() -> Outcome {
     Ok(())
 }
 
-/// test_a_take_reads_the_plan_as_co_plan_last_wrote_it: plan.md is hand-editable, and a take commits the whole file as
+/// `plan.md` is hand-editable, and a take commits the whole file as
 /// co's plan, so a row written or changed by hand, the taken one or another, or a header edit, grants nothing. Break:
 /// check only the taken row, and dev-9's hand edit of row B becomes the plan the push gate reads.
 #[test]

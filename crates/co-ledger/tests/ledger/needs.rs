@@ -5,13 +5,13 @@ use std::error::Error;
 use std::fs;
 use std::sync::{Arc, LazyLock, Mutex, PoisonError};
 
-use co_core::company::{APP_LOGIN, BOARD_FIXTURES, OWNER, OWNER_LOGIN, OWNER_WORD};
-use co_core::{At, Blocker, Body, Clock, Decision, Message, PrLinked, PullRequestRef, Resolved, Verdict};
+use co_core::company::{APP_LOGIN, BLOCKING_LABEL, BOARD_FIXTURES, OWNER, OWNER_LOGIN, OWNER_NAME_WORD, OWNER_WORD};
+use co_core::{At, Blocker, Body, Clock, Decision, Message, PrLinked, PrState, PullRequestRef, Resolved, Verdict};
 use co_fixtures::github::{Batch, FakeGitHub, Read, Together};
 use co_fixtures::tasks::{AT as STOPPED, TaskFolder, URL, session, step, verdict_of};
 use co_github::github::pull_request::{Account, Label};
-use co_github::{Activity, Login, MergeState, MergeStatus, Note, PrState, ReviewDecision, SearchHit, SearchKind};
-use co_ledger::needs::{Blocked, Item, Needs, OWNERS, Project, Question, Reads};
+use co_github::{Activity, Association, Login, MergeState, MergeStatus, Note, ReviewDecision, SearchHit, SearchKind};
+use co_ledger::needs::{Blocked, Item, Needs, OWNERS, Project, Question, Reads, Title};
 use co_ledger::reminders::{LOG, Reminders};
 use co_store::store::{Store, Writer};
 use co_store::task::{LoadError, NoCarry, Step, Task, Tasks as _};
@@ -29,8 +29,8 @@ const STALE_PR: &str = "https://github.com/acme-labs/Engine/pull/13";
 const OTHER_PR: &str = "https://github.com/acme-labs/station/pull/8";
 const REVIEW_NEW: &str = "https://github.com/acme-labs/Engine/pull/17";
 const REVIEW_OLD: &str = "https://github.com/acme/app/pull/85";
-const MAINNET_P0: &str = "https://github.com/acme/infra/issues/8";
-const MAINNET_OLD: &str = "https://github.com/acme/infra/issues/7";
+const BLOCKING_P0: &str = "https://github.com/acme/infra/issues/8";
+const BLOCKING_OLD: &str = "https://github.com/acme/infra/issues/7";
 static FIXTURE: LazyLock<String> = LazyLock::new(|| format!("https://github.com/{}/pull/3", BOARD_FIXTURES[0]));
 const APP: &str = APP_LOGIN;
 const STACKED: &str = "https://github.com/ada/company/pull/10";
@@ -223,6 +223,7 @@ fn hit(url: &str, created: f64, updated: f64) -> Hit {
         author: Account {
             login: Login::from(OWNER_LOGIN),
         },
+        author_association: Association::Member,
         created_at: ago(created),
         updated_at: ago(updated),
         labels: Vec::new(),
@@ -237,6 +238,11 @@ struct Hit(SearchHit);
 impl Hit {
     fn by(mut self, author: &str) -> Hit {
         self.0.author.login = Login::from(author);
+        self
+    }
+
+    fn outside(mut self) -> Hit {
+        self.0.author_association = Association::Outside;
         self
     }
 
@@ -320,18 +326,18 @@ fn each_search_lands_in_its_section_p0_first_then_oldest() -> Outcome {
         &format!("--author={APP_LOGIN}"),
         hits([hit(URL, 1.0, 0.2)]),
     );
-    let mainnet = hits([
-        hit(MAINNET_OLD, 33.0, 33.0).labelled(&["mainnet"]),
-        hit(MAINNET_P0, 30.0, 30.0).labelled(&["mainnet", "P0"]),
+    let blocking = hits([
+        hit(BLOCKING_OLD, 33.0, 33.0).labelled(&[BLOCKING_LABEL]),
+        hit(BLOCKING_P0, 30.0, 30.0).labelled(&[BLOCKING_LABEL, "P0"]),
     ]);
-    case.found(SearchKind::Issues, "--label=mainnet", mainnet);
+    case.found(SearchKind::Issues, &format!("--label={BLOCKING_LABEL}"), blocking);
 
     let needs = case.needs()?;
 
     let merge: Vec<(&str, &str)> = needs.merge.iter().map(|i| (i.url.as_str(), owning_task(i))).collect();
     assert_eq!(merge, [(URL, case.task.as_str())]);
-    assert_eq!(urls(&needs.mainnet), [MAINNET_P0, MAINNET_OLD]);
-    assert_eq!(needs.mainnet[0].priority.map(|p| p.to_string()).as_deref(), Some("P0"));
+    assert_eq!(urls(&needs.blocking), [BLOCKING_P0, BLOCKING_OLD]);
+    assert_eq!(needs.blocking[0].priority.map(|p| p.to_string()).as_deref(), Some("P0"));
     assert_eq!(urls(&needs.review), [REVIEW_NEW]);
     assert_eq!(urls(&needs.old_review), [REVIEW_OLD]);
     // A PR waiting on the owner's merge is no stale PR of ours, however quiet; one updated a day ago is not stale; an
@@ -572,6 +578,23 @@ mod approved_ours {
             (urls(&needs.merge), approved, urls(&needs.stale)),
             (vec![], vec![URL.to_owned()], vec![URL])
         );
+        Ok(())
+    }
+
+    /// Break: read the approvals from the store alone, and the parked one stays the lead's to merge.
+    #[test]
+    fn a_parked_one_is_not_listed() -> Outcome {
+        let mut case = Case::new();
+        case.to_merge()?;
+        case.github.states.insert(URL.into(), PrState::Open);
+        for (labels, listed) in [(vec![], 1), (vec!["parked"], 0)] {
+            case.found(
+                SearchKind::Prs,
+                &format!("--author={APP_LOGIN}"),
+                hits([hit(URL, 30.0, 28.0).labelled(&labels)]),
+            );
+            assert_eq!(after(&case, 60)?.approved.len(), listed, "{labels:?}");
+        }
         Ok(())
     }
 
@@ -878,15 +901,16 @@ fn our_prs_waiting_on_an_answer_show_with_their_owner_and_leave_stale() -> Outco
 fn open_questions_and_blockers_addressed_to_the_owner_show_answered_ones_do_not() -> Outcome {
     let case = Case::new();
     let questions = "# questions\n\n\
-        ## Q1 Phone\n\n- **Situation**: the pane is desktop only.\n- **Choice**: a\n- **Example**: b\n\
-        - **Answer**: desktop only.\n\n\
-        ## Q2 Labels\n\n- **Situation**: no repo marks mainnet blockers.\n- **Choice**: label them mainnet and P0-P2\n\
+        ## Q1 Lamp\n\n- **Situation**: the lamp is for indoors only.\n- **Choice**: a\n- **Example**: b\n\
+        - **Answer**: indoors only.\n\n\
+        ## Q2 Crates\n\n- **Situation**: no crate says which way is up.\n- **Choice**: paint an arrow on each\n\
         - **Example**: b\n- **Answer**:\n\n\
         ## Q3\n\n- **Situation**:\n- **Choice**:\n- **Example**:\n- **Answer**:\n";
     fs::write(case.folder.root().join(&case.task).join("questions.md"), questions)?;
-    case.block("manager", "Mainnet deploy key", OWNER_WORD, "rotate it")?;
+    case.block("manager", "Shed door key", OWNER_WORD, "rotate it")?;
     case.block("manager", "Old question", OWNER_WORD, "drop it")?;
     case.resolve(2)?;
+    case.block("manager", "Which lamp", OWNER_NAME_WORD, "the small one")?;
     case.block("developer", "Which crate", "team-lead", "serde")?;
 
     let questions = case.needs()?.questions;
@@ -912,16 +936,23 @@ fn open_questions_and_blockers_addressed_to_the_owner_show_answered_ones_do_not(
             (
                 "company".to_owned(),
                 task,
-                "Q2 Labels",
-                "no repo marks mainnet blockers.",
-                "label them mainnet and P0-P2"
+                "Q2 Crates",
+                "no crate says which way is up.",
+                "paint an arrow on each"
             ),
             (
                 "company".to_owned(),
                 task,
-                "B1: Mainnet deploy key",
+                "B1: Shed door key",
                 "",
                 "recommended: rotate it"
+            ),
+            (
+                "company".to_owned(),
+                task,
+                "B3: Which lamp",
+                "",
+                "recommended: the small one"
             ),
         ]
     );
@@ -945,14 +976,14 @@ fn a_question_waits_since_its_utc_day() -> Outcome {
         project: Project::Company,
         task: "T-0001".to_owned(),
         task_title: "Board".to_owned(),
-        what: "Q1 Phone".to_owned(),
+        what: "Q1 Lamp".to_owned(),
         situation: String::new(),
         choice: String::new(),
         example: String::new(),
         since: at("2026-12-17T23:30:00-05:00"),
     }];
     let text = needs.text();
-    assert!(text.contains("\n  company  T-0001  Q1 Phone  2026-12-18\n"), "{text}");
+    assert!(text.contains("\n  company  T-0001  Q1 Lamp  2026-12-18\n"), "{text}");
     Ok(())
 }
 
@@ -963,8 +994,8 @@ fn a_question_the_owner_answered_on_a_later_answer_line_leaves() -> Outcome {
     let questions = &format!(
         "# questions\n\n\
         ## Q4 Courier door-bell\n\n- **Situation**: a new neighbour has no bell.\n- **Choice**: A or B\n\
-        - **Example**: b\n- **Answer**:\n- **{OWNER} (2026-11-26 ~21:45 UTC, chat):** \"a new bell can be hung, no?\"\n\
-        - **Answer ({OWNER}, 2026-11-26 ~22:35 UTC):** \"Yes, let's ask the porter\".\n\n\
+        - **Example**: b\n- **Answer**:\n- **{OWNER} (2026-11-26 ~09:15 UTC, chat):** \"a new bell can be hung, no?\"\n\
+        - **Answer ({OWNER}, 2026-11-26 ~10:05 UTC):** \"Yes, let's ask the porter\".\n\n\
         ## Q5 Open\n\n- **Situation**: still open.\n- **Choice**: a\n- **Example**: b\n- **Answer**:\n\
         - **Answer ({OWNER}):**\n"
     );
@@ -998,10 +1029,41 @@ fn a_reminder_shows_on_the_board() -> Outcome {
     let (reminder, line) = Reminders::of(&case.store)?.add(
         "2026-10-07".parse()?,
         "Decide who opens the shop on Monday",
-        "",
+        None,
         at(STOPPED),
     )?;
     fs::write(log.join("events.jsonl"), format!("{line}\n"))?;
     assert_eq!(case.needs()?.reminders, [reminder]);
+    Ok(())
+}
+
+/// Break: take each title as it comes, or tell the App and the owner by their tie to the repository.
+#[test]
+fn a_title_from_outside_is_named_as_one_and_every_other_stands() -> Outcome {
+    let mut case = Case::new();
+    let review = [
+        hit(REVIEW_NEW, 1.0, 1.0).by("someone").outside(),
+        hit(REVIEW_OLD, 208.0, 100.0).by("someone").outside(),
+        hit(STALE_PR, 1.0, 1.0).by("cy"),
+        hit(OTHER_PR, 1.0, 1.0).by(APP).outside(),
+        hit(STACKED, 1.0, 1.0).by(OWNER_LOGIN).outside(),
+    ];
+    case.found(
+        SearchKind::Prs,
+        &format!("--review-requested={OWNER_LOGIN}"),
+        hits(review),
+    );
+    let needs = case.needs()?;
+    let outside: Vec<&str> = needs
+        .review
+        .iter()
+        .chain(&needs.old_review)
+        .filter(|item| item.title == Title::Outside)
+        .map(|item| item.url.as_str())
+        .collect();
+    assert_eq!(outside, [REVIEW_NEW, REVIEW_OLD]);
+    let text = needs.text();
+    assert_eq!(text.matches("from outside").count(), 2, "{text}");
+    assert_eq!(text.matches("title of").count(), 3, "{text}");
     Ok(())
 }

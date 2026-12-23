@@ -1,4 +1,7 @@
 # The sample company's trigger rules: when each fires, and the line it says or the fact it delivers.
+#
+# A rule can add a text file to its line: `say = { live = true, line = "The rules:", file = "~/rules/rust.md" }`. A
+# conversation gets the file whole, once, at a call or a company message that fires the rule.
 
 # The commands whose failure is no news.
 tried = ["co", "cargo", "grep", "ls", "git diff", "git merge"]
@@ -12,6 +15,27 @@ say = { live = true, line = "That sleep held your turn. Start the slow command b
 name = "cut-variable"
 when = ["cut_variable"]
 say = { live = true, line = "zsh cut the word after `$VAR:`. Write `${VAR}:` with braces." }
+
+# While the Mac runs on its battery, a conversation hears once at each of these percents, and once when power is back.
+[[rule]]
+name = "battery"
+when = [{ battery = [100, 90, 80, 70] }]
+say = { live = true, line = "The Mac runs on its battery." }
+
+[[rule]]
+name = "battery-half"
+when = [{ battery = [60, 50, 40] }]
+say = { live = true, line = "The Mac runs on its battery: start no long run." }
+
+[[rule]]
+name = "battery-low"
+when = [{ battery = [30, 20, 10] }]
+say = { live = true, line = "The Mac runs on its battery: push what is committed and stop." }
+
+[[rule]]
+name = "power-back"
+when = ["power_back"]
+say = { live = true, line = "The Mac has power again: go on as before." }
 
 [[rule]]
 name = "long-output"
@@ -33,7 +57,10 @@ say = { live = true, line = "Write each pull request as its full link." }
 
 [[rule]]
 name = "refused-sed"
-when = [{ output = '(?s)^Permission to use Bash with command .*\bsed\s+-n\b.* has been denied\.' }]
+when = [
+  { output = '(?s)^Permission to use Bash with command .*\bsed\s+-n\b.* has been denied\.' },
+  { output = "^sed to '.*' was blocked by a deny rule\\.$" },
+]
 say = { live = true, line = "A rule refused the whole line. Read the file with Read, `cat` or `tail`." }
 
 [[rule]]
@@ -48,7 +75,9 @@ say = { live = true, line = "A pull request of the site is reviewed by the manag
 
 [[rule]]
 name = "rust"
+roles = ["developer"]
 when = ["rust"]
+say = { live = true, line = "The Rust rules:", file = "~/.claude/skills/rust-code-quality/SKILL.md" }
 deliver = [{ fact = "Read the Rust rules before you write Rust." }]
 
 [[rule]]

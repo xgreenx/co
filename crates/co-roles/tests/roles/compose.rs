@@ -2,10 +2,11 @@
 
 use std::fs;
 
+use co_fixtures::roles::ORG;
 use co_roles::roles::Member;
 
 use super::fixture::Outcome;
-use super::pinned::{Files, ORG, Pinned};
+use super::pinned::{Files, Pinned};
 
 /// The pin a brief names.
 const PIN: &str = "cccccccccccccccccccccccccccccccccccccccc";
@@ -133,11 +134,6 @@ fn a_role_with_its_own_text_carries_it_in_place_of_core_and_card() -> Outcome {
     }
     let developer = compose.agent(catalog.role("developer")?, &personality)?;
     assert!(developer.contains("**LN-59** Answer first."), "{developer}");
-    let loaded = compose.loaded();
-    assert!(
-        loaded.contains("agents/developer.md") && !loaded.contains("agents/reviewer.md"),
-        "{loaded:?}"
-    );
     Ok(())
 }
 
@@ -168,14 +164,13 @@ fn a_role_with_a_company_brief_carries_the_brief_and_none_of_the_owners_text() -
     ] {
         assert!(!text.contains(owned), "{owned}");
     }
-    assert!(!compose.loaded().contains("agents/process-contractor.md"));
     let member = Member {
         task: "T-0001",
         name: "proc",
         manager: "local_abc",
         reports: "lead-9",
         runs: 10,
-        about: "",
+        about: None,
         pin: PIN,
     };
     let refused = compose

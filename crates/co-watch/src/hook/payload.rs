@@ -1,17 +1,22 @@
 //! A signed delivery's body, read only for the repository, the number and the head commit its kind names. Every
-//! other field is skipped unread, so no title, body, branch name or login leaves the listener.
+//! other field is skipped unread, but for who wrote a comment or a review, so no title, body, branch name or login
+//! leaves the listener.
 
-use crate::event::GitHubEvent;
-use crate::hook::delivery::{Delivery, Kind, Sha};
-use co_core::Repo;
+use crate::event::{By, GitHubEvent, OutsidePost};
+use crate::hook::delivery::{Delivery, Kind};
+use co_core::{Repo, Sha};
+use co_github::{Conclusion, PostId, WrittenBy};
 use serde::Deserialize;
 
 /// The fields of a delivery's JSON body the listener reads.
 #[derive(Deserialize)]
 pub(crate) struct Payload {
+    action: Option<Action>,
     repository: Option<Repository>,
     pull_request: Option<PullRequest>,
     issue: Option<Numbered>,
+    comment: Option<Wrote>,
+    review: Option<Wrote>,
     check_suite: Option<Suite>,
     check_run: Option<Suite>,
     workflow_run: Option<Suite>,
@@ -19,9 +24,40 @@ pub(crate) struct Payload {
     after: Option<Sha>,
 }
 
+/// What happened to what a delivery is of.
+#[derive(Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum Action {
+    /// A suite, a check or a run ended.
+    Completed,
+    /// Any other, such as `created`.
+    #[serde(other)]
+    Other,
+}
+
 #[derive(Deserialize)]
 struct Repository {
     full_name: Repo,
+    #[serde(default)]
+    private: bool,
+}
+
+/// A comment or a review: GitHub's number for it and who wrote it.
+#[derive(Deserialize)]
+struct Wrote {
+    id: u64,
+    #[serde(flatten)]
+    writer: WrittenBy,
+}
+
+impl Wrote {
+    /// What it is to the daemon as `posted` on a repository, unless one of the repository's own people wrote it.
+    fn outside(&self, posted: impl FnOnce(u64) -> PostId) -> Option<OutsidePost> {
+        (!self.writer.inside()).then(|| OutsidePost {
+            posted: posted(self.id),
+            by: By::of(&self.writer),
+        })
+    }
 }
 
 #[derive(Deserialize)]
@@ -40,13 +76,15 @@ struct Numbered {
     number: u64,
 }
 
-/// A check suite, a check run or a workflow run: the commit it ran on, and the pull requests of the same repository
-/// whose head that commit is.
+/// A check suite, a check run or a workflow run: the commit it ran on, the pull requests of the same repository whose
+/// head that commit is, and how it ended.
 #[derive(Deserialize)]
 struct Suite {
     head_sha: Sha,
     #[serde(default)]
     pull_requests: Vec<Numbered>,
+    /// How it ended; none before.
+    conclusion: Option<Conclusion>,
 }
 
 impl Suite {
@@ -58,13 +96,35 @@ impl Suite {
         };
         (number, Some(self.head_sha))
     }
+
+    /// Whether it ended and failed.
+    fn failed(&self) -> bool {
+        self.conclusion.as_ref().is_some_and(Conclusion::failed)
+    }
 }
 
 impl Payload {
     /// The event this delivery names for the daemon, or none when the body lacks the repository or the object its
     /// kind carries.
     pub(crate) fn event(self, delivery: Delivery, kind: Kind) -> Option<GitHubEvent> {
-        let repo = self.repository?.full_name;
+        let Repository {
+            full_name: repo,
+            private,
+        } = self.repository?;
+        // Only its own people reach a private repository.
+        let outside = match kind {
+            _ if private => None,
+            Kind::IssueComment => self.comment?.outside(PostId::Comment),
+            Kind::PullRequestReviewComment => self.comment?.outside(PostId::Inline),
+            Kind::PullRequestReview => self.review?.outside(PostId::Review),
+            _ => None,
+        };
+        let ended = self.action == Some(Action::Completed);
+        let going = match kind {
+            Kind::CheckSuite | Kind::WorkflowRun => !ended,
+            Kind::CheckRun => !(ended && self.check_run.as_ref().is_some_and(Suite::failed)),
+            _ => false,
+        };
         let (number, head) = match kind {
             Kind::PullRequest | Kind::PullRequestReview | Kind::PullRequestReviewComment => {
                 self.pull_request.map(|pr| (Some(pr.number), Some(pr.head.sha)))?
@@ -76,11 +136,13 @@ impl Payload {
             Kind::Push => (None, Some(self.after?)),
         };
         Some(GitHubEvent {
-            delivery,
+            delivery: Some(delivery),
             kind,
             repo,
             number,
             head,
+            outside,
+            going,
         })
     }
 }

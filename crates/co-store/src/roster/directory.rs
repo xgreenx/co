@@ -4,7 +4,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::time::Duration;
 
-use co_core::{MANAGER, Refusal, SessionRecord, SessionRecords};
+use co_core::{CompanySession, MANAGER, MemberName, Refusal, SessionRecord, SessionRecords};
 use indexmap::IndexMap;
 use thiserror::Error;
 
@@ -12,15 +12,13 @@ use super::{Left, Roster, RosterError, Session};
 use crate::store::{Store, StoreError};
 use crate::task::{Task, Tasks};
 
-/// How long a member of each role stays quiet after its first unread line, so a burst of lines is one delivery; a
-/// member of no listed role keeps [`QUIET_DEFAULT`].
+/// How long a member of each role stays quiet after its first unread line, so a burst of lines is one delivery. A line
+/// wakes a member of no listed role at once, and the rest of its burst comes with that turn's tool results.
 const QUIET: [(&str, Duration); 1] = [(MANAGER, Duration::from_secs(300))];
 
-/// The quiet window of a member whose roles [`QUIET`] does not list.
-const QUIET_DEFAULT: Duration = Duration::from_secs(60);
-
 /// The company's members, as the tasks and the roster name them. A session that left the staff is no member, whatever
-/// task still names it. That stops a mistake, not a forger: a caller's session is read from Claude Code's records, which
+/// task still names it. That stops a mistake, not a forger: a caller's session is read
+/// from Claude Code's records, which
 /// any process of the same user can write.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Directory {
@@ -46,6 +44,12 @@ pub enum DirectoryError {
     /// The roster could not be read.
     #[error(transparent)]
     Roster(#[from] RosterError),
+}
+
+impl From<DirectoryError> for Refusal {
+    fn from(error: DirectoryError) -> Refusal {
+        Refusal::new(error.to_string())
+    }
 }
 
 impl Directory {
@@ -149,6 +153,18 @@ impl Directory {
         staff.find(|member| self.names.get(*member).is_some_and(|held| held == name))
     }
 
+    /// The session, other than `session`, that has `name` in an open task and no place on the staff: a hire under the
+    /// name would take its messages.
+    pub fn loses(&self, name: &str, session: &str) -> Option<&str> {
+        let at_work = |member: &String| self.roles.values().any(|members| members.contains(member));
+        self.names
+            .iter()
+            .filter(|(member, held)| *held == name && *member != session)
+            .map(|(member, _)| member)
+            .find(|member| !self.staff.contains(*member) && at_work(member))
+            .map(String::as_str)
+    }
+
     /// The session that answers for `member` now: when it left the staff, the standing member that has its name, if any
     /// does; else its own.
     pub fn heir<'a>(&'a self, member: &'a str) -> &'a str {
@@ -158,12 +174,19 @@ impl Directory {
 
     /// Whether a session runs as a manager: of an open task, or the standing one.
     pub fn manages(&self, session: &Session) -> bool {
-        self.member(session)
-            .is_some_and(|me| self.roles.get(MANAGER).is_some_and(|managers| managers.contains(me)))
+        self.member(session).is_some_and(|me| self.is_manager(me))
+    }
+
+    /// Whether the member with this key is a manager: of an open task, or the standing one.
+    pub fn is_manager(&self, member: &str) -> bool {
+        self.roles
+            .get(MANAGER)
+            .is_some_and(|managers| managers.contains(member))
     }
 
     /// The members an address names: a standing member's name, a session id, a session name, a role or `manager`;
-    /// refused when none, and for a session that left the staff. The staff's names come first, since an old task row may
+    /// refused when none, and for a session that left the staff. The staff's names come
+    /// first, since an old task row may
     /// hold a name as its session id.
     pub fn resolve(&self, address: &str) -> Result<Vec<String>, Refusal> {
         if let Some(member) = self.standing(address) {
@@ -210,14 +233,19 @@ impl Directory {
             .map_or(member, String::as_str)
     }
 
-    /// The member's quiet window: the longest of its roles', or [`QUIET_DEFAULT`].
+    /// The member's name as [`Directory::label`] gives it; its session where a task recorded a text that is no name.
+    pub fn name_of(&self, member: &CompanySession) -> MemberName {
+        self.label(member.as_str()).parse().unwrap_or_else(|_| member.into())
+    }
+
+    /// The member's quiet window: the longest of its roles', or none.
     pub fn quiet(&self, member: &str) -> Duration {
         QUIET
             .iter()
             .filter(|(role, _)| self.holds(role, member))
             .map(|(_, quiet)| *quiet)
             .max()
-            .unwrap_or(QUIET_DEFAULT)
+            .unwrap_or_default()
     }
 
     /// Whether `member` holds `role` in an open task, or as a standing member.

@@ -16,11 +16,11 @@ use std::process;
 use std::sync::LazyLock;
 use std::time::Duration;
 
-use co_core::{Command, CommandRunner, Env, PyLines, PythonJson, Replace as _, RunError, System};
+use co_core::{Command, CommandRunner, Env, Replace as _, RunError, StoreJson, System, pattern};
 use globset::{Glob, GlobBuilder, GlobMatcher};
 use indexmap::IndexMap;
 use regex::Regex;
-use serde::{Deserialize, Serialize};
+use serde::Serialize;
 use sha1::{Digest, Sha1};
 use thiserror::Error;
 
@@ -38,9 +38,8 @@ pub const KEEP: &str = ".keep";
 pub const PROMPTS: &str = ".agents";
 /// Under the SessionStart hook's 120 s, so a stuck fetch fails with a message instead of being killed.
 const DEADLINE: Duration = Duration::from_secs(90);
-static GITHUB_SSH: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"^(?:git@github\.com:|ssh://git@github\.com/)").expect("a valid pattern"));
-static SHA: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^[0-9a-f]{40}$").expect("a valid pattern"));
+static GITHUB_SSH: LazyLock<Regex> = pattern!(r"^(?:git@github\.com:|ssh://git@github\.com/)");
+static SHA: LazyLock<Regex> = pattern!(r"^[0-9a-f]{40}$");
 
 /// Why a personality export, a keep list or a task pin cannot be served.
 #[derive(Debug, Error)]
@@ -53,9 +52,6 @@ pub enum PersonalityError {
         /// What it said, trimmed, or that it did not answer.
         why: String,
     },
-    /// `gh` comparing the pin with the personality repository's main.
-    #[error("gh api compare: {0}")]
-    Compare(String),
     /// The export folder is a link or a file.
     #[error("{} is a symlink or a file, not the export folder; remove it", .0.display())]
     NotAFolder(PathBuf),
@@ -344,7 +340,7 @@ impl Checkout {
             Err(e) => return Err(PersonalityError::io(&path)(e)),
         };
         let mut pins: IndexMap<String, Vec<String>> = IndexMap::new();
-        for line in text.py_lines() {
+        for line in text.lines() {
             let (commit, task) = line.split_once(' ').unwrap_or((line, ""));
             if SHA.is_match(commit) {
                 pins.entry(commit.to_owned()).or_default().push(task.to_owned());
@@ -353,7 +349,8 @@ impl Checkout {
         Ok(pins)
     }
 
-    /// Records that `task` reads `commit` here from now: its lines for earlier pins go, so an earlier pin's export stays
+    /// Records that `task` reads `commit` here from now: its lines for earlier pins go,
+    /// so an earlier pin's export stays
     /// only while another task or member keeps it, and the export of `commit` until the task is released.
     pub fn keep(&self, commit: &str, task: &str) -> Result<(), PersonalityError> {
         if self.keeps_only(commit, task)? {
@@ -473,19 +470,6 @@ impl Checkout {
 struct Stamp<'p> {
     commit: &'p str,
     paths: &'p [String],
-}
-
-/// How `gh api compare` answers, the fields read.
-#[derive(Deserialize)]
-struct Compare {
-    ahead_by: u64,
-    files: Vec<Changed>,
-}
-
-/// One file a comparison changes.
-#[derive(Deserialize)]
-struct Changed {
-    filename: String,
 }
 
 /// One personality commit: its cache objects and its export. Nothing runs git until a read needs a file the export
@@ -617,7 +601,7 @@ impl Personality {
     /// The heading's text up to the next heading of the same or a higher level, or a `---` rule.
     pub fn section(&self, section: &Section) -> Result<String, PersonalityError> {
         let text = self.read(&section.file)?;
-        let lines = text.py_lines();
+        let lines: Vec<&str> = text.lines().collect();
         let Some(start) = lines.iter().position(|line| *line == section.heading) else {
             return Err(PersonalityError::NoHeading {
                 file: section.file.clone(),
@@ -636,36 +620,13 @@ impl Personality {
         Ok(format!("{}\n", lines[start..end].join("\n").trim()))
     }
 
-    /// Commits by which the personality repo's main is ahead of the pin, and the files they change.
-    pub fn behind(&self) -> Result<(u64, Vec<String>), PersonalityError> {
-        let api = format!("repos/{}/compare/{}...main", self.pin.repo, self.pin.commit);
-        let argv = ["gh", "api", &api].map(str::to_owned);
-        let done = System::default()
-            .run(&Command::new(argv, DEADLINE))
-            .map_err(|e| match e {
-                RunError::Timeout { .. } => PersonalityError::Compare(format!("no answer in {} s", DEADLINE.as_secs())),
-                e => PersonalityError::Compare(e.to_string()),
-            })?;
-        if !done.succeeded() {
-            return Err(PersonalityError::Compare(
-                String::from_utf8_lossy(&done.stderr).trim().to_owned(),
-            ));
-        }
-        let compare: Compare =
-            serde_json::from_slice(&done.stdout).map_err(|e| PersonalityError::Compare(e.to_string()))?;
-        Ok((
-            compare.ahead_by,
-            compare.files.into_iter().map(|f| f.filename).collect(),
-        ))
-    }
-
     /// The stamp an export at the pin holds, in the layout of Python's `json.dumps`.
     fn stamp(&self) -> Result<String, PersonalityError> {
         let stamp = Stamp {
             commit: &self.pin.commit,
             paths: &self.pin.paths,
         };
-        PythonJson { ascii: true }
+        StoreJson { ascii: true }
             .write(&stamp)
             .map(|json| json + "\n")
             .map_err(|e| PersonalityError::Pin(format!("the stamp of {}: {e}", self.pin.short())))

@@ -3,7 +3,7 @@
 use std::path::Path;
 use std::sync::LazyLock;
 
-use co_core::{Build, ConfigError, PyLines};
+use co_core::{Build, ConfigError, Refusal, pattern};
 use indexmap::IndexMap;
 use regex::Regex;
 use serde::Deserialize;
@@ -16,17 +16,14 @@ const ORG: &str = "../docs/org.md";
 /// The role catalog, in the build folder.
 const ROLES: &str = "roles.toml";
 
-static SHA: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^[0-9a-f]{40}$").expect("a valid pattern"));
+static SHA: LazyLock<Regex> = pattern!(r"^[0-9a-f]{40}$");
 /// `| **Team lead** (one per feature) | `feature-lead` | manager | 3 discovery, … | merges for its feature; … |`
-static ROW: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(
-        r"^\|\s*\*\*(?P<name>[^*]+)\*\*[^|]*\|(?P<cards>[^|]*)\|(?P<reports>[^|]*)\|(?P<steps>[^|]*)\|(?P<approves>[^|]*)\|\s*$",
-    )
-    .expect("a valid pattern")
-});
-static CARD: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"`([a-z-]+)`").expect("a valid pattern"));
+static ROW: LazyLock<Regex> = pattern!(
+    r"^\|\s*\*\*(?P<name>[^*]+)\*\*[^|]*\|(?P<cards>[^|]*)\|(?P<reports>[^|]*)\|(?P<steps>[^|]*)\|(?P<approves>[^|]*)\|\s*$"
+);
+static CARD: LazyLock<Regex> = pattern!(r"`([a-z-]+)`");
 /// "8 review of important parts" among a position's flow steps.
-static REVIEW_STEP: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?:^|,\s*)8\b").expect("a valid pattern"));
+static REVIEW_STEP: LazyLock<Regex> = pattern!(r"(?:^|,\s*)8\b");
 
 /// Why the catalog cannot load, or a role cannot be found in it.
 #[derive(Debug, Error)]
@@ -37,6 +34,12 @@ pub enum CatalogError {
     /// `roles.toml` and `docs/org.md` disagree, or a value breaks a rule.
     #[error("{0}")]
     Invalid(String),
+}
+
+impl From<CatalogError> for Refusal {
+    fn from(error: CatalogError) -> Refusal {
+        Refusal::new(error.to_string())
+    }
 }
 
 /// A section of a personality file a session reads at start.
@@ -89,7 +92,7 @@ impl Position {
     /// The positions of `org`'s table that name a card, by name, in table order.
     pub fn table(org: &str) -> IndexMap<String, Position> {
         let mut found = IndexMap::new();
-        for row in org.py_lines().into_iter().filter_map(|line| ROW.captures(line)) {
+        for row in org.lines().filter_map(|line| ROW.captures(line)) {
             let cards: Vec<String> = CARD.captures_iter(&row["cards"]).map(|c| c[1].to_owned()).collect();
             if cards.is_empty() {
                 continue;
@@ -153,7 +156,8 @@ pub struct Role {
     pub layer: String,
     /// The company's own text of the role, in place of the owner's core and card: `card` then only names his file.
     pub text: String,
-    /// A company brief in place of a personality card: the role is no copy of the owner, and `card` is the brief's name.
+    /// A company brief in place of a personality card: the role is no copy of the
+    /// owner, and `card` is the brief's name.
     pub brief: String,
 }
 

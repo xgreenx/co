@@ -4,25 +4,26 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsString;
 use std::fs;
-use std::io::{BufRead, BufReader, Write};
+use std::io::Write;
 use std::os::unix::fs::symlink;
-use std::os::unix::net::UnixListener;
 use std::path::PathBuf;
-use std::process::{Command, Stdio};
+use std::process::{Command, ExitCode, Stdio};
 use std::sync::{Arc, Mutex};
-use std::thread;
 
 use clap::Parser;
-use co_cli::Command as _;
-use co_cli::cmd::company::CompanyArgs;
+use co_cli::cmd::company::{CompanyArgs, VerdictReads};
+use co_cli::{Command as _, Context};
 use co_core::company::{CHECKOUT, OWNER};
-use co_core::daemon::{Reply, Request, Route, StoreId};
-use co_core::{At, Body, Build, Env, Home, MemberName, PrLinked, PrSettled, Refusal, SystemClock};
+use co_core::daemon::{Request, Route as _};
+use co_core::{At, Body, Build, Env, PrLinked, PrSettled, PrState, Refusal, SessionRecord, SystemClock};
 use co_fixtures::github::FakeGitHub;
+use co_fixtures::member_name;
 use co_fixtures::name;
 use co_fixtures::tasks::{HEAD, REPO, TaskFolder, URL, session};
-use co_github::PrState;
+use co_fixtures::transcript::StopMark;
+use co_github::{Carry, Known};
 use co_messages::envelope::{Kind, MessageId, Outgoing, Recipient, SendRoute, SentTo, StandsRoute};
+use co_messages::messages::record::Wake;
 use co_messages::queue::{Item, QueueCheck, Resolve, ResolveRoute, Resolved, ReviewAsk, Stop};
 use co_store::roster::{Change, FOLDER};
 use co_store::store::{Store, StoreError};
@@ -30,6 +31,8 @@ use co_store::task::{Step, TaskFile, Tasks};
 use jiff::{SignedDuration, Timestamp};
 use serde::Deserialize;
 use tempfile::TempDir;
+
+use crate::stand_in::{Answer, StandIn};
 
 /// A plan with one row free for a developer.
 const PLAN: &str = concat!(
@@ -108,9 +111,10 @@ impl Post {
         let mut taken = self.0.lock().expect("the notices");
         taken.push(outgoing.clone());
         let recipient = Recipient {
-            name: MemberName(outgoing.address.replace("local_", "dry-")),
+            name: member_name(&outgoing.address.replace("local_", "dry-")),
             session: outgoing.address.parse().expect("a session"),
             rang: true,
+            due: None,
             deaf: None,
         };
         SentTo {
@@ -172,38 +176,22 @@ impl Case {
     /// one is named, else takes it, takes each resolution, and names the queue it holds, empty until a test fills it,
     /// for every other route: the notices it took.
     fn post(&self, stands: Option<&str>, refusal: Option<&str>) -> Post {
-        let id = StoreId::of(self.folder.root()).expect("the store's id");
-        let path = Home::at(self.home.path()).daemon_socket(&id);
-        fs::create_dir_all(path.parent().expect("a folder")).expect("the socket's folder");
-        let listener = UnixListener::bind(&path).expect("the socket binds");
+        let stand_in = StandIn {
+            home: self.home.path(),
+            tasks: self.folder.root(),
+        };
         let post = Post::default();
         let (taken, stands, refusal) = (post.clone(), stands.map(str::to_owned), refusal.map(str::to_owned));
-        thread::spawn(move || {
-            for stream in listener.incoming().map_while(Result::ok) {
-                let mut line = String::new();
-                if BufReader::new(&stream).read_line(&mut line).is_err() {
-                    continue;
-                }
-                // A notice's ask is the message and a resolution's the resolution; every other route asks nothing.
-                let asked: Request<Option<Written>> = serde_json::from_str(&line).expect("a request");
-                let reply = match (asked.route.as_str(), asked.ask, &refusal) {
-                    (StandsRoute::NAME, _, _) => serde_json::to_string(&Reply::Answer(stands.clone())),
-                    (SendRoute::NAME, Some(_), Some(refusal)) => {
-                        serde_json::to_string(&Reply::<SentTo>::Refused(refusal.clone()))
-                    }
-                    (SendRoute::NAME, Some(Written::Message(outgoing)), None) => {
-                        serde_json::to_string(&Reply::Answer(taken.take(outgoing)))
-                    }
-                    (ResolveRoute::NAME, Some(Written::Resolution(resolve)), None) => {
-                        serde_json::to_string(&Reply::Answer(taken.resolve(resolve)))
-                    }
-                    _ => serde_json::to_string(&Reply::Answer(&taken.1.lock().expect("the queue").open)),
-                };
-                (&stream)
-                    .write_all(format!("{}\n", reply.expect("a reply")).as_bytes())
-                    .ok();
-            }
-        });
+        // A notice's ask is the message and a resolution's the resolution; every other route asks nothing.
+        stand_in.serve(
+            move |asked: Request<Option<Written>>| match (asked.route.as_str(), asked.ask, &refusal) {
+                (StandsRoute::NAME, _, _) => Answer::of(&stands),
+                (SendRoute::NAME, Some(_), Some(refusal)) => Answer::refused(refusal),
+                (SendRoute::NAME, Some(Written::Message(outgoing)), None) => Answer::of(&taken.take(outgoing)),
+                (ResolveRoute::NAME, Some(Written::Resolution(resolve)), None) => Answer::of(&taken.resolve(resolve)),
+                _ => Answer::of(&taken.1.lock().expect("the queue").open),
+            },
+        );
         post
     }
 
@@ -214,7 +202,7 @@ impl Case {
             .env_clear()
             .env("PATH", std::env::var_os("PATH").unwrap_or_default())
             .env("HOME", self.home.path())
-            .env("COMPANY_TASKS", self.folder.root())
+            .env("CO_STORE", self.folder.root())
             .env("CLAUDE_CODE_HOST_SESSION_ID", format!("local_{key}"))
             .env("CLAUDE_CODE_SESSION_ID", format!("claude-{key}"))
             .stdin(Stdio::piped())
@@ -264,21 +252,20 @@ impl Case {
     /// writes in the transcript when a turn is cut.
     fn stop(&self, key: &str) {
         let claude = "7d0c1f9e-5b2a-4c3d-8e4f-a1b2c3d4e5f6";
-        let record = serde_json::json!({"sessionId": claude, "hostSessionId": format!("local_{key}"), "updatedAt": 1});
+        let record = SessionRecord {
+            session_id: Some(claude.to_owned()),
+            host_session_id: Some(format!("local_{key}")),
+            updated_at: Some(1),
+            ..SessionRecord::default()
+        };
+        let record = serde_json::to_string(&record).expect("a record");
         let sessions = self.home.path().join(".claude/sessions");
         fs::create_dir_all(&sessions).expect("the records' folder");
-        fs::write(sessions.join("1.json"), record.to_string()).expect("a record");
-        let at = Timestamp::now() - SignedDuration::from_mins(2);
-        let marker = serde_json::json!({
-            "type": "user",
-            "uuid": "0b1c2d3e-4f50-4617-8293-a4b5c6d7e8f9",
-            "timestamp": at.strftime("%Y-%m-%dT%H:%M:%S%.3fZ").to_string(),
-            "isSidechain": false,
-            "message": {"content": [{"type": "text", "text": "[Request interrupted by user]"}]},
-        });
+        fs::write(sessions.join("1.json"), record).expect("a record");
+        let mark = StopMark::at(Timestamp::now() - SignedDuration::from_mins(2));
         let projects = self.home.path().join(".claude/projects/-dev");
         fs::create_dir_all(&projects).expect("the transcripts' folder");
-        fs::write(projects.join(format!("{claude}.jsonl")), format!("{marker}\n")).expect("a transcript");
+        fs::write(projects.join(format!("{claude}.jsonl")), format!("{mark}\n")).expect("a transcript");
     }
 
     /// `text` written as the task's plan by `key`, built from the plan it holds: what `co plan` printed.
@@ -352,7 +339,8 @@ impl Case {
 
 /// Breaks: print nothing on a take, and the taker reads neither its row nor who agrees the route; write no name in the
 /// owner cell, and the row stays free; print no open question, and the taker codes past what waits on the owner; tell
-/// nobody, and the team lead does not learn who took the row.
+/// nobody, and the team lead does not learn who took the row; hold the take on an ask its taker has not answered, and
+/// the free row waits; let a step or an unread message past too, and the taker goes on without reading what may stop it.
 #[test]
 fn a_take_names_its_taker_in_the_row_prints_what_to_read_before_code_and_tells_the_lead() {
     let case = Case::new();
@@ -360,6 +348,27 @@ fn a_take_names_its_taker_in_the_row_prints_what_to_read_before_code_and_tells_t
     case.hire("dev-9", "developer");
     fs::write(case.path("plan.md"), PLAN).expect("a plan");
     fs::write(case.path("questions.md"), QUESTIONS.replace("OWNER", OWNER)).expect("questions");
+    let held = |args: &[&str], open: Item| {
+        post.1.lock().expect("the queue").open = vec![open];
+        let ran = case.co("dev-9", args, "");
+        assert_eq!(ran.code, Some(1), "{args:?}");
+        assert!(
+            ran.err.starts_with("co: your queue has 1 open item(s);"),
+            "{args:?}: {}",
+            ran.err
+        );
+        assert_eq!(case.file("plan.md"), PLAN);
+    };
+    let unread = Item::Unread {
+        id: "M-0012".parse::<MessageId>().expect("an id"),
+        from: member_name("manager"),
+        at: "2026-12-17T11:00:00+00:00".parse::<At>().expect("a moment"),
+        wake: Wake::Now,
+        quiet: false,
+        landed: None,
+    };
+    held(&["take", &case.task, "A"], unread);
+    held(&["step", &case.task, "planning"], review_ask("M-0011", "manager", URL));
     let ran = case.co("dev-9", &["take", &case.task, "A"], "");
     assert_eq!(ran.code, Some(0), "{}", ran.err);
     let taken = concat!(
@@ -383,6 +392,10 @@ fn a_take_names_its_taker_in_the_row_prints_what_to_read_before_code_and_tells_t
     assert!(case.file("plan.md").contains(taken));
     assert_eq!(post.inbox("team-lead"), [format!("{}: dev-9 took row A.", case.task)]);
     assert_eq!(post.waiting(), 0, "only the team lead hears");
+    assert!(
+        post.1.lock().expect("the queue").resolved.is_empty(),
+        "the ask stays open"
+    );
 }
 
 /// `co take` reads every word after the task as the row's name, so a row whose first word others share is taken by its
@@ -390,7 +403,7 @@ fn a_take_names_its_taker_in_the_row_prints_what_to_read_before_code_and_tells_t
 #[test]
 fn a_take_reads_the_row_s_name_from_every_word_after_the_task() {
     let case = Case::new();
-    let _post = case.daemon();
+    case.daemon();
     case.hire("dev-9", "developer");
     let plan = concat!(
         "| row | owner | files | state |\n|---|---|---|---|\n| **alert: the fee page** | free (developer) | ",
@@ -585,6 +598,13 @@ fn a_row_closed_as_done_asks_its_owner_and_prints_the_writers() {
         .filter(|(kind, text)| *kind == Kind::Notice && text.starts_with(&asked));
     assert_eq!(asks.count(), 1, "{mail:?}");
     assert_eq!(post.waiting(), 0, "{}", ran.out);
+    let last = format!("{}: dev-ring owns no open row. Free rows that fit: none.", case.task);
+    let said: Vec<&str> = ran
+        .out
+        .lines()
+        .filter(|line| line.contains(" owns no open row"))
+        .collect();
+    assert_eq!(said, [last], "the lead who writes reads of dev-ring, and not of itself");
 }
 
 /// test_a_write_that_frees_a_row_offers_it_to_each_member_who_can_take_it_once and test_editing_a_free_row_s_text
@@ -718,28 +738,19 @@ fn a_ledger_that_does_not_read_marks_no_offer_and_still_offers_the_row() {
     assert!(!ran.err.contains("the offers"), "the write frees nothing: {}", ran.err);
 }
 
-/// test_an_offer_skips_a_member_a_person_stopped, and one its usage limit paused. Breaks: drop the stop from the
-/// filter, and dev-a gets row C while a person's stop stands; drop the pause, and dev-b gets it while paused.
+/// test_an_offer_skips_a_member_a_person_stopped. Break: drop the stop from the filter, and dev-a gets row C while a
+/// person's stop stands.
 #[test]
-fn an_offer_skips_a_member_a_person_stopped_or_its_limit_paused() {
+fn an_offer_skips_a_member_a_person_stopped() {
     let case = Case::new();
     let post = case.daemon();
-    for key in ["dev-a", "dev-b", "dev-c"] {
+    for key in ["dev-a", "dev-c"] {
         case.hire(key, "developer");
     }
     case.stop("dev-a");
-    let now = Timestamp::now();
-    case.staff(Change::Paused {
-        at: At::from(now),
-        name: "dev-b".into(),
-        until: At::from(now + SignedDuration::from_hours(1)),
-        reason: "the five-hour limit".into(),
-        asking: Vec::new(),
-    });
     let row = "| C. ring | free (developer) | `build/co/cli.py` |";
     case.plan(&format!("{OWNED}{row}\n"));
     assert_eq!(post.inbox("dev-a"), Vec::<String>::new(), "a person stopped it");
-    assert_eq!(post.inbox("dev-b"), Vec::<String>::new(), "its limit paused it");
     assert_eq!(post.inbox("dev-c"), [case.offer("", "C", row)]);
 }
 
@@ -1057,7 +1068,7 @@ impl Desk {
         }
         let roles = case.folder.suite().root().join(".claude");
         symlink(shipped.path().join("..").join(".claude"), roles).expect("the shipped roles");
-        fs::write(build.join("reviews.toml"), "seats = []\n").expect("no typed seats");
+        fs::write(build.join("reviews.toml"), "roles = []\n").expect("no typed seats");
         let mut github = FakeGitHub::new();
         github.add(URL, HEAD, &["build/approvals.toml"]);
         let sent = case.post(None, refusal);
@@ -1074,7 +1085,7 @@ impl Desk {
     fn env(&self, key: &str) -> Env {
         Env(BTreeMap::from([
             (
-                OsString::from("COMPANY_TASKS"),
+                OsString::from("CO_STORE"),
                 self.case.folder.root().as_os_str().to_owned(),
             ),
             (OsString::from("HOME"), self.case.home.path().as_os_str().to_owned()),
@@ -1094,9 +1105,17 @@ impl Desk {
         let env = self.env(key);
         let company = co_cli::Company::new(&env, Build::at(&self.build), SystemClock);
         let mut out = Vec::new();
-        // The store `co verdict` writes through: the folder `COMPANY_TASKS` names, on the system clock.
+        // The store `co verdict` writes through: the folder `CO_STORE` names, on the system clock.
         let store = Store::folder(self.case.folder.root());
-        verdict.record(&company, &store, &self.github, &mut out)?;
+        let reads = VerdictReads {
+            github: &self.github,
+            carry: Some(Carry::new(
+                &self.github,
+                Known::home(company.home()?),
+                Carry::monotonic(),
+            )),
+        };
+        verdict.record(&company, &store, reads, &mut out)?;
         Ok(String::from_utf8(out).expect("text"))
     }
 
@@ -1484,17 +1503,27 @@ fn a_message_that_fails_leaves_the_verdict_and_names_whom_to_wake() {
     );
 }
 
-/// A verdict whose PR's carry GitHub does not tell is recorded and exits well, naming nobody's turn. Break: return the
-/// failed read as the command's refusal, and the member reruns a verdict that landed.
+/// A verdict whose PR's carry GitHub does not tell is recorded and exits well, naming nobody's turn; a `changes` says
+/// that the developer was not told, and how to tell it. Breaks: return the failed read as the command's refusal, and the
+/// member reruns a verdict that landed; leave `untold` out, and the reviewer takes the developer for told.
 #[test]
 fn a_carry_github_does_not_tell_leaves_the_verdict() {
     let mut desk = Desk::answering(None);
     desk.github.parents_fail = true;
+    let recorded = |out: &str, decision: &str| {
+        let thread = desk.thread();
+        let line = format!(
+            "recorded: developer {decision} on {URL} at {HEAD}\nthread: {}\n",
+            thread.display()
+        );
+        out.strip_prefix(&line).map(str::to_owned)
+    };
+    let out = desk.judge("peer", &["approve"]);
+    assert_eq!(recorded(&out, "approve").as_deref(), Some(""), "{out}");
     let out = desk.judge("peer", &["changes", "--note", "a name"]);
-    assert!(
-        out.starts_with(&format!("recorded: developer changes on {URL} at {HEAD}\n")),
-        "{out}"
-    );
+    let untold = "local_developer (dry-developer) was not told of your changes: write to it with `co msg send \
+                  local_developer --body-file -`\n";
+    assert_eq!(recorded(&out, "changes").as_deref(), Some(untold), "{out}");
     let task = desk.case.folder.store().load(&desk.case.task).expect("the task");
     let last = task.verdicts.last().expect("a verdict");
     assert_eq!(last.session, "local_peer");
@@ -1509,7 +1538,7 @@ fn a_late_verdict_on_a_merged_pr_wakes_no_one() {
     desk.approve(&["developer", "team-lead"]);
     let settled = Body::PrSettled(PrSettled {
         url: URL.to_owned(),
-        state: "merged".to_owned(),
+        state: PrState::Merged,
     });
     desk.case
         .folder
@@ -1538,8 +1567,8 @@ fn a_verdict_on_a_pr_github_reports_merged_records_it_settled_and_wakes_no_one()
     assert!(!out.contains("notify"), "{out}");
     assert!(out.contains("\nmerged: no one to wake\n"), "{out}");
     let task = desk.case.folder.store().load(&desk.case.task).expect("the task");
-    let settled = task.settled.get(URL).map(|settled| settled.body.state.as_str());
-    assert_eq!(settled, Some("merged"));
+    let settled = task.settled.get(URL).map(|settled| settled.body.state);
+    assert_eq!(settled, Some(PrState::Merged));
 }
 
 /// Breaks: drop the checks from the `recorded:` line, and the member cannot see which it recorded; split `--checks`
@@ -1594,13 +1623,13 @@ fn a_changes_verdict_stops_at_once_an_approve_waits_on_the_queue_and_a_diff_read
     .expect("findings");
     let typed = changes.display().to_string();
     let cases: [(&[&str], QueueCheck); 5] = [
-        (&["verdict", "T-1", URL, "approve"], QueueCheck::Forward),
-        (&["verdict", "T-1", URL, "changes"], QueueCheck::Stop(Stop::Changes)),
+        (&["verdict", "T-0001", URL, "approve"], QueueCheck::Forward),
+        (&["verdict", "T-0001", URL, "changes"], QueueCheck::Stop(Stop::Changes)),
         (
-            &["verdict", "T-1", URL, "--findings", &typed],
+            &["verdict", "T-0001", URL, "--findings", &typed],
             QueueCheck::Stop(Stop::Changes),
         ),
-        (&["verdict", "T-1", "route", "approve"], QueueCheck::Forward),
+        (&["verdict", "T-0001", "route", "approve"], QueueCheck::Forward),
         (&["pr", "diff", URL], QueueCheck::Read),
     ];
     for (args, check) in cases {
@@ -1608,11 +1637,42 @@ fn a_changes_verdict_stops_at_once_an_approve_waits_on_the_queue_and_a_diff_read
     }
 }
 
+/// A misspelt task, link or subject is refused as the command line is read, before any store is opened.
+///
+/// Break: take one of them as text, and its misspelling reaches the store.
+#[test]
+fn a_misspelt_task_or_link_is_no_command() {
+    let cases: [(&[&str], &str); 7] = [
+        (&["verdict", "t-0001", URL, "approve"], "not a task id"),
+        (
+            &["verdict", "T-0001", "http://github.com/o/r/pull/9", "approve"],
+            "not a PR link, a release",
+        ),
+        (
+            &["verdict", "T-0001", "release:one", "approve"],
+            "not a PR link, a release",
+        ),
+        (&["take", "T-0001/..", "Core"], "not a task id"),
+        (&["pr", "link", "T-1", URL], "not a task id"),
+        (&["pr", "diff", "9"], "not a PR link"),
+        (&["pr", "link", "T-0001", URL, "--branch", "b"], "--head <HEAD>"),
+    ];
+    for (args, why) in cases {
+        let refused = Line::try_parse_from(["co"].iter().chain(args))
+            .err()
+            .map(|e| e.to_string());
+        assert!(
+            refused.as_ref().is_some_and(|said| said.contains(why)),
+            "{args:?}: {refused:?}"
+        );
+    }
+}
+
 /// The open ask `id` of the member `local_<key>`, for a review of `pr`.
 fn review_ask(id: &str, key: &str, pr: &str) -> Item {
     Item::Ask {
         id: id.parse::<MessageId>().expect("an id"),
-        from: MemberName(format!("dry-{key}")),
+        from: member_name(&format!("dry-{key}")),
         at: "2026-12-17T18:00:00+00:00".parse::<At>().expect("a moment"),
         review: Some(ReviewAsk {
             pr: pr.parse().expect("a pull request"),
@@ -1638,6 +1698,7 @@ fn a_verdict_answers_the_author_s_ask_for_it_and_no_other() {
             to: "local_developer".to_owned(),
             text: format!("{}: recorded: developer {decision} on {URL} at {HEAD}", desk.case.task),
             notice: true,
+            ask: false,
         };
         assert_eq!(desk.sent.1.lock().expect("the queue").resolved, [answer], "{decision}");
         assert_eq!(settled(&printed), [SETTLED], "{decision}");
@@ -1684,4 +1745,52 @@ fn a_verdict_at_an_earlier_commit_leaves_the_author_s_ask_open() {
     assert!(settled(&printed).is_empty(), "{printed}");
     assert!(desk.sent.1.lock().expect("the queue").resolved.is_empty());
     assert_eq!(settled(&desk.judge("peer", &["changes"])), [SETTLED]);
+}
+
+/// Breaks: ask with no line in the routing table; ask before the plan is saved.
+#[test]
+fn a_plan_s_save_asks_what_an_opened_row_waits_for_where_the_routing_table_says_so() {
+    let desk = Desk::new();
+    let head = "| task | owner | files it owns | after |\n|---|---|---|---|\n";
+    let core = "| A. core | dry-developer | `a.rs` | |\n";
+    let saves = |row: &str| {
+        let held = desk
+            .case
+            .folder
+            .store()
+            .text(&desk.case.task, TaskFile::Plan)
+            .expect("the held plan");
+        let text = format!("{head}{core}{row}");
+        let (base, body) = (desk.case.saved("base.md", &held), desk.case.saved("body.md", &text));
+        let line = [
+            "plan",
+            &desk.case.task,
+            "plan.md",
+            "--body-file",
+            &body,
+            "--base-file",
+            &base,
+        ];
+        let env = desk.env("manager");
+        let mut out = Vec::new();
+        let mut ctx = Context {
+            company: co_cli::Company::new(&env, Build::at(&desk.build), SystemClock),
+            out: &mut out,
+        };
+        let code = ctx.run(action(&line)).expect("a saved plan");
+        assert_eq!(code, ExitCode::SUCCESS);
+        let saved = desk.case.folder.store().text(&desk.case.task, TaskFile::Plan);
+        assert_eq!(saved.expect("the saved plan"), text);
+        String::from_utf8(out).expect("text")
+    };
+    assert!(!saves("| B. api | dry-developer | `b.rs` | A |\n").contains("waits for"));
+
+    let routing = desk.build.join("routing.toml");
+    let shipped = fs::read_to_string(&routing).expect("the shipped table");
+    fs::remove_file(&routing).expect("the link to it");
+    fs::write(&routing, format!("ask_waits = true\n{shipped}")).expect("a table that asks");
+    let out = saves("| C. page | dry-developer | `c.rs` | A |\n");
+
+    let question = "`C` waits for `A`. What does it need from it: a type, a trait, an endpoint?";
+    assert_eq!(out.matches(question).count(), 1, "{out}");
 }

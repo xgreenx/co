@@ -1,7 +1,7 @@
 //! Dated reminders for the owner: the manager adds them and marks them done, and the board shows the open ones. One log
 //! outside every task, `reminders/events.jsonl` on the tasks branch.
 
-use co_core::{At, Refusal, ReminderId};
+use co_core::{At, Refusal, ReminderId, pattern};
 use co_store::task::Tasks;
 use regex::Regex;
 use serde::{Deserialize, Serialize};
@@ -18,9 +18,7 @@ pub const LOG: Log = Log { folder: "reminders" };
 
 /// A link written into a reminder's text, as reminders written before they kept one apart carry it: "…: <url>" or
 /// "… (<url>)".
-static LINK_IN_TEXT: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"\s*(?::\s*|\(\s*)(https://\S+?)\s*\)?\s*$").expect("the link pattern is a valid regex")
-});
+static LINK_IN_TEXT: LazyLock<Regex> = pattern!(r"\s*(?::\s*|\(\s*)(https://\S+?)\s*\)?\s*$");
 
 /// A reminder: when it is due, its short text, the link it is about, when it was added, and how often it was
 /// postponed.
@@ -154,7 +152,7 @@ impl Reminders {
 
     /// A new reminder due on `due` about `link`, added `now`, and the line that records it; its id counts every
     /// reminder ever added, so a done one's id is never given again.
-    pub fn add(&self, due: Day, text: &str, link: &str, now: At) -> Result<(Reminder, String), Refusal> {
+    pub fn add(&self, due: Day, text: &str, link: Option<&str>, now: At) -> Result<(Reminder, String), Refusal> {
         let text = text.trim();
         if text.is_empty() {
             return Err(Refusal::new("a reminder needs its text"));
@@ -167,7 +165,7 @@ impl Reminders {
                 id,
                 due,
                 text: text.to_owned(),
-                link: Some(link.to_owned()),
+                link: Some(link.unwrap_or_default().to_owned()),
             }),
         });
         let reminder = Reminder {
@@ -175,7 +173,7 @@ impl Reminders {
             due,
             text: text.to_owned(),
             at: now,
-            link: Some(link.to_owned()).filter(|link| !link.is_empty()),
+            link: link.filter(|link| !link.is_empty()).map(str::to_owned),
             postponed: 0,
         };
         Ok((reminder, line))

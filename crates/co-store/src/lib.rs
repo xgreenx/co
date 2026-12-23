@@ -3,11 +3,18 @@
 
 #![deny(dead_code)]
 #![deny(missing_docs)]
-#![deny(clippy::panic, clippy::print_stderr, clippy::print_stdout, clippy::unwrap_used)]
+#![deny(
+    clippy::expect_used,
+    clippy::panic,
+    clippy::print_stderr,
+    clippy::print_stdout,
+    clippy::unwrap_used
+)]
 
 pub mod board;
 pub mod index;
 pub mod lookup;
+pub mod page;
 pub mod publish;
 pub mod queue;
 pub mod rank;

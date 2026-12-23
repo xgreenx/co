@@ -12,8 +12,8 @@ use co_core::daemon::{self, Caller, Daemon, Handler, Unanswered};
 use co_core::{
     Assigned, Body, Created, Decision, Event, Joined, PrLinked, StepTaken, Unassigned, Verdict, WindowGranted,
 };
-use co_core::{IdError, MemberName, TaskId};
-use co_fixtures::Suite;
+use co_core::{IdError, TaskId};
+use co_fixtures::{Suite, member_name};
 use co_store::index::{Holder, Index, IndexError, Lookups};
 use co_store::lookup::{Found, Lookup, LookupRoute, Membership};
 use co_store::store::Store;
@@ -297,10 +297,10 @@ fn the_tasks_citing_an_id_are_found_by_any_line() -> Outcome {
         "T-0001",
         &[(
             "local_manager",
-            noted("triage", "per P-0044 and M-74154; not XP-0001, T-0311x or D-"),
+            noted("triage", "per P-0002 and M-74154; not XP-0001, T-0311x or D-"),
         )],
     )?;
-    let escaped = "findings:\nP-0663 says\tP-0664 and\u{1}P-0665; not a\\nP-0666";
+    let escaped = "findings:\nP-0004 says\tP-0005 and\u{1}P-0006; not a\\nP-0007";
     logs.write(
         "T-0004",
         &[
@@ -310,16 +310,16 @@ fn the_tasks_citing_an_id_are_found_by_any_line() -> Outcome {
     )?;
     logs.add(
         "T-0003",
-        "{\"v\": 1, \"kind\": \"a-kind-to-come\", \"at\": \"x\", \"session\": \"s\", \"why\": \"P-0044\", \"refs\": [1, null, \"D-0031\"]}\n",
+        "{\"v\": 1, \"kind\": \"a-kind-to-come\", \"at\": \"x\", \"session\": \"s\", \"why\": \"P-0002\", \"refs\": [1, null, \"D-0031\"]}\n",
     )?;
     let index = Index::of(&logs.store)?;
-    assert_eq!(ids(index.citing("P-0044")), ["T-0001", "T-0003"]);
+    assert_eq!(ids(index.citing("P-0002")), ["T-0001", "T-0003"]);
     assert_eq!(ids(index.citing("M-74154")), ["T-0001"]);
     assert_eq!(ids(index.citing("D-0031")), ["T-0003"]);
-    for id in ["P-0663", "P-0664", "P-0665"] {
+    for id in ["P-0004", "P-0005", "P-0006"] {
         assert_eq!(ids(index.citing(id)), ["T-0004"], "{id}");
     }
-    for none in ["P-0001", "T-0071", "D-", "P-064", "P-0666"] {
+    for none in ["P-0001", "T-0071", "D-", "P-064", "P-0007"] {
         assert_eq!(ids(index.citing(none)), Vec::<&str>::new(), "{none}");
     }
     Ok(())
@@ -571,7 +571,7 @@ fn the_index_kept_from_offsets_equals_a_whole_fold_after_any_appends() -> Outcom
                     7 => window(),
                     8 => noted(
                         "execution",
-                        ["P-0044", "a T-0001 note", "M-1x", "D-126."][picks.next(4)],
+                        ["P-0002", "a T-0001 note", "M-1x", "D-126."][picks.next(4)],
                     ),
                     _ => Joined {
                         claude_session: format!("claude-{}", picks.next(3)),
@@ -632,11 +632,19 @@ fn each_lookup_is_answered_from_the_index() -> Outcome {
     logs.write(
         "T-0001",
         &[
-            ("local_manager", noted("triage", "per P-0044")),
+            ("local_manager", noted("triage", "per P-0002")),
             ("local_manager", assigned("developer", "local_rev-1")),
         ],
     )?;
-    logs.write("T-0003", &[("local_manager", noted("done", "per P-0044"))])?;
+    logs.write("T-0003", &[("local_manager", noted("done", "per P-0002"))])?;
+    let odd = Assigned {
+        role: "reviewer".into(),
+        member: "local_odd".into(),
+        name: "../odd".into(),
+        repo: None,
+        reviews: String::new(),
+    };
+    logs.write("T-0004", &[("local_manager", created()), ("local_manager", odd.into())])?;
     let lookups = logs.lookups()?;
     assert_eq!(
         lookups.ask(&Lookup::TaskOf(URL.parse()?))?,
@@ -646,19 +654,24 @@ fn each_lookup_is_answered_from_the_index() -> Outcome {
         lookups.ask(&Lookup::TaskOf("https://github.com/ada/company/pull/10".parse()?))?,
         Found::Task(None)
     );
-    let names = |names: &[&str]| Found::Members(names.iter().map(|name| MemberName((*name).to_owned())).collect());
+    let names = |names: &[&str]| Found::Members(names.iter().map(|name| member_name(name)).collect());
     assert_eq!(
         lookups.ask(&Lookup::Holders("developer".into()))?,
         names(&["member", "rev-1"])
     );
     assert_eq!(lookups.ask(&Lookup::Holders("manager".into()))?, names(&["manager"]));
+    assert_eq!(
+        lookups.ask(&Lookup::Holders("reviewer".into()))?,
+        names(&["local_odd"]),
+        "a holder whose name is no name goes by its session"
+    );
     assert_eq!(lookups.ask(&Lookup::Holders("architect".into()))?, names(&[]));
     assert_eq!(
-        lookups.ask(&Lookup::Citing("P-0044".into()))?,
+        lookups.ask(&Lookup::Citing("P-0002".into()))?,
         Found::Tasks(task_ids(&["T-0001", "T-0003"])?)
     );
     assert_eq!(
-        lookups.ask(&Lookup::Memberships(MemberName("member".into())))?,
+        lookups.ask(&Lookup::Memberships(member_name("member")))?,
         Found::Memberships(vec![Membership {
             task: "T-0001".parse::<TaskId>()?,
             role: "developer".into(),
@@ -688,7 +701,7 @@ fn a_holder_on_two_tasks_is_named_once() -> Outcome {
         ],
     )?;
     let found = logs.lookups()?.ask(&Lookup::Holders("developer".into()))?;
-    assert_eq!(found, Found::Members(vec![MemberName("member".into())]));
+    assert_eq!(found, Found::Members(vec![member_name("member")]));
     Ok(())
 }
 
@@ -712,7 +725,7 @@ fn the_handler_refuses_with_its_reason() -> Outcome {
         assert!(said.contains("is no P-, D-, M- or T- id"), "{id}: {said}");
     }
     logs.add("T-0003", "{not json\n{\"v\": 1, \"name\": \"member\"}\n")?;
-    let said = match logs.lookups()?.ask(&Lookup::Memberships(MemberName("member".into()))) {
+    let said = match logs.lookups()?.ask(&Lookup::Memberships(member_name("member"))) {
         Err(Unanswered::Refused(said)) => said,
         other => return Err(format!("not refused: {other:?}").into()),
     };

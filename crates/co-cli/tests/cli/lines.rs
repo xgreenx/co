@@ -1,18 +1,23 @@
 //! The lines the trigger rules say in a running conversation: what fires each kind of condition and what does not,
 //! once per conversation, and the line a reply to the owner owes when it names a pull request without its link.
 
+use std::convert::Infallible;
 use std::error::Error;
-use std::fs::OpenOptions;
+use std::fs::{self, OpenOptions};
 use std::io::{self, Write as _};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
+use co_cli::cmd::hook::call::{ToolCall, ToolInput, ToolResponse};
 use co_cli::cmd::hook::lines::Lines;
 use co_cli::cmd::hook::post::Conversation;
-use co_cli::cmd::hook::rules::{ToolCall, ToolInput, ToolResponse};
 use co_cli::cmd::hook::shell::{Ran, Then};
 use co_cli::cmd::hook::triggers::Table;
+use co_core::daemon::StoreId;
 use co_core::{Build, Home, HookRoom, MANAGER};
+use co_watch::duty::{Duty, News, Records};
+use co_watch::power::{Charge, Power, PowerTold, Supply};
+use jiff::Timestamp;
 use tempfile::TempDir;
 
 /// The conversation the calls belong to.
@@ -37,7 +42,14 @@ impl Desk {
     /// The line `call` adds to `conversation`.
     fn take(&self, conversation: &str, call: &ToolCall) -> Vec<String> {
         let conversation: Conversation = conversation.parse().expect("a conversation");
-        let line = self.lines().take(&self.table, &conversation, call, self.home.path());
+        self.take_in(&conversation, call, HookRoom::hook())
+    }
+
+    /// The line `call` adds to `conversation` in what is left of `room`.
+    fn take_in(&self, conversation: &Conversation, call: &ToolCall, mut room: HookRoom) -> Vec<String> {
+        let lines = self.lines();
+        lines.read(&self.table, conversation, call);
+        let line = lines.take(conversation, self.table.said_on(call, self.home.path()), &mut room);
         line.into_iter().collect()
     }
 
@@ -55,7 +67,7 @@ impl Desk {
         let mut child = Command::new(env!("CARGO_BIN_EXE_co"))
             .args(["hook", hook])
             .env("HOME", self.home.path())
-            .env("COMPANY_TASKS", self.home.path())
+            .env("CO_STORE", self.home.path())
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::null())
@@ -90,7 +102,8 @@ fn fired(call: &ToolCall) -> Vec<String> {
     let table = Table::of(&Build::compiled()).expect("the build's table");
     table
         .said_on(call, Path::new("/no/such/disk"))
-        .map(|(rule, _)| rule.to_owned())
+        .filter(|said| said.file.is_none())
+        .map(|said| said.rule.to_owned())
         .collect()
 }
 
@@ -219,6 +232,179 @@ fn one_result_brings_one_line_the_first_not_said_yet() {
     assert_eq!(desk.take(CONVERSATION, &sed), Vec::<String>::new());
 }
 
+/// A rule that says the file `skills/rust/SKILL.md` at a call on Rust.
+const RULE: &str = "[[rule]]\nname = \"rust\"\nwhen = [\"rust\"]\n\
+                    say = { live = true, line = \"The rules:\", file = \"~/skills/rust/SKILL.md\" }\n";
+
+/// A home whose file `skills/rust/SKILL.md` holds `text`, and the table of [`RULE`].
+fn with_file(text: &str) -> Desk {
+    let desk = Desk::open(RULE.parse().expect("a table"));
+    let folder = desk.home.path().join("skills/rust");
+    fs::create_dir_all(&folder).expect("the file's folder");
+    fs::write(folder.join("SKILL.md"), text).expect("the file");
+    desk
+}
+
+/// Break: say the line alone, or the file at each call; the first lacks the text, the second brings it again.
+#[test]
+fn a_rule_says_a_file_whole_once_a_conversation_and_again_after_a_compaction() {
+    let desk = with_file("---\nname: rust\n---\n\n- No `unwrap`.\n");
+    let cargo = shell("cargo check", "");
+    let whole = ["The rules:\n\n- No `unwrap`.\n"];
+    assert_eq!(desk.take(CONVERSATION, &cargo), whole);
+    assert_eq!(desk.take(CONVERSATION, &cargo), Vec::<String>::new());
+    desk.lines().renew(CONVERSATION, None).expect("it starts over");
+    assert_eq!(desk.take(CONVERSATION, &cargo), whole);
+}
+
+/// Break: mark the rule before its text is known to fit; the next call, with room for it, says nothing.
+#[test]
+fn a_file_that_does_not_fit_waits_for_the_next_call() {
+    let desk = with_file(&"x".repeat(HookRoom::KEPT / 2));
+    let conversation: Conversation = CONVERSATION.parse().expect("a conversation");
+    let cargo = shell("cargo check", "");
+    assert!(desk.take_in(&conversation, &cargo, HookRoom::hook().half()).is_empty());
+    assert_eq!(desk.take(CONVERSATION, &cargo).len(), 1);
+}
+
+/// Break: say the text whatever its length, and the session reads its first 2 KB.
+#[test]
+fn a_file_no_hook_can_hold_is_named() {
+    let desk = with_file(&"x".repeat(HookRoom::KEPT));
+    let file = desk.home.path().join("skills/rust/SKILL.md");
+    let said = desk.take(CONVERSATION, &shell("cargo check", ""));
+    assert_eq!(said, [format!("The rules: Read it whole: {}", file.display())]);
+}
+
+/// Break: leave the rule unmarked where its file is missing; each call says so.
+#[test]
+fn a_missing_file_is_told_once() {
+    let desk = Desk::open(RULE.parse().expect("a table"));
+    let cargo = shell("cargo check", "");
+    let said = desk.take(CONVERSATION, &cargo);
+    assert!(
+        said.len() == 1 && said[0].ends_with("SKILL.md did not read."),
+        "{said:?}"
+    );
+    assert_eq!(desk.take(CONVERSATION, &cargo), Vec::<String>::new());
+}
+
+/// Break: leave the rule unmarked at a read of its file; the next call brings a second copy. Mark it at a read that
+/// failed, and the conversation holds none.
+#[test]
+fn a_conversation_that_read_the_file_itself_gets_no_second_copy() {
+    let desk = with_file("- No `unwrap`.\n");
+    let cat = shell("cat ~/skills/rust/SKILL.md", "- No `unwrap`.\n");
+    let refused = ToolCall {
+        error: Some("Exit code 1".to_owned()),
+        ..cat.clone()
+    };
+    let cargo = shell("cargo check", "");
+    assert!(desk.take("a", &refused).is_empty());
+    assert_eq!(desk.take("a", &cargo).len(), 1);
+    let read = ToolCall {
+        tool_name: "Read".to_owned(),
+        tool_input: ToolInput {
+            file_path: Some("/home/a/skills/rust/SKILL.md".to_owned()),
+            ..ToolInput::default()
+        },
+        ..ToolCall::default()
+    };
+    let skill = ToolCall {
+        tool_name: "Skill".to_owned(),
+        tool_input: ToolInput {
+            skill: Some("rust".to_owned()),
+            ..ToolInput::default()
+        },
+        ..ToolCall::default()
+    };
+    for (conversation, itself) in [("b", &cat), ("c", &read), ("d", &skill)] {
+        assert!(desk.take(conversation, itself).is_empty(), "{itself:?}");
+        assert!(desk.take(conversation, &cargo).is_empty(), "after {itself:?}");
+    }
+}
+
+/// Break: take any command that names the file; after `wc` the conversation never gets the text.
+#[test]
+fn a_command_that_names_the_file_without_showing_it_is_no_read() {
+    let desk = with_file("- No `unwrap`.\n");
+    let cargo = shell("cargo check", "");
+    for (at, command) in [
+        "cat ~/skills/other/SKILL.md",
+        "wc -c ~/skills/rust/SKILL.md",
+        "ls -l ~/skills/rust/SKILL.md",
+        "cat ~/skills/rust/SKILL.md | head -3",
+        "cat ~/skills/rust/SKILL.md > copy.md",
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let conversation = format!("a-{at}");
+        assert!(desk.take(&conversation, &shell(command, "")).is_empty(), "{command}");
+        assert_eq!(desk.take(&conversation, &cargo).len(), 1, "after {command}");
+    }
+    let mut long = shell("cat ~/skills/rust/SKILL.md", "");
+    long.tool_response = Some(ToolResponse {
+        persisted_output_path: Some("/tool-results/b1.txt".to_owned()),
+        ..ToolResponse::default()
+    });
+    assert!(desk.take("b", &long).is_empty());
+    assert_eq!(
+        desk.take("b", &cargo).len(),
+        1,
+        "the conversation holds the output's start alone"
+    );
+}
+
+/// Break: take any path, or a trigger that brings no file; the table reads a file outside the home folder, or holds a
+/// rule that never says its file.
+#[test]
+fn a_file_outside_the_home_folder_or_never_said_is_refused() {
+    let reads = |when: &str, file: &str| {
+        let text = format!(
+            "[[rule]]\nname = \"a\"\nwhen = [{when}]\nsay = {{ live = true, line = \"b\", file = {file:?} }}\n"
+        );
+        text.parse::<Table>().is_ok()
+    };
+    assert!(reads("\"rust\"", "~/rust/SKILL.md"));
+    assert!(reads("{ message = \"a\" }", "~/rust/SKILL.md"));
+    for file in [
+        "rust/SKILL.md",
+        "/etc/passwd",
+        "~/../a",
+        "~/a/../../b",
+        "~/",
+        "~//etc/passwd",
+        "",
+    ] {
+        assert!(!reads("\"rust\"", file), "{file:?}");
+    }
+    for when in [
+        "\"bare_number\"",
+        "\"power_back\"",
+        "{ battery = [50] }",
+        "{ prompt = \"a\" }",
+    ] {
+        assert!(!reads(when, "~/rust/SKILL.md"), "{when}");
+        assert!(
+            !reads(&format!("\"rust\", {when}"), "~/rust/SKILL.md"),
+            "{when} beside another"
+        );
+    }
+}
+
+/// Break: stop at the first rule that fires; one that waits for room holds back the next one's line.
+#[test]
+fn a_file_that_waits_lets_the_next_rule_speak() {
+    let mut desk = with_file(&"x".repeat(HookRoom::KEPT / 2));
+    let table =
+        format!("{RULE}[[rule]]\nname = \"next\"\nwhen = [\"rust\"]\nsay = {{ live = true, line = \"next\" }}\n");
+    desk.table = table.parse().expect("a table");
+    let conversation: Conversation = CONVERSATION.parse().expect("a conversation");
+    let cargo = shell("cargo check", "");
+    assert_eq!(desk.take_in(&conversation, &cargo, HookRoom::hook().half()), ["next"]);
+}
+
 /// Break: leave `also` or `unless` unread; the text without the second word, or the one with the barred word, fires.
 #[test]
 fn a_pattern_holds_with_all_it_needs_and_none_of_what_it_bars() {
@@ -264,6 +450,90 @@ fn a_rule_for_a_tool_leaves_the_others_alone() {
     assert_eq!((said("Write"), said("Read")), (1, 0));
 }
 
+/// Break: look for the pattern in the whole command line; the read of the file fires, and the script's test does not.
+#[test]
+fn a_wrote_pattern_finds_the_file_a_call_wrote() {
+    let table = rules(&[("rule", r#"when = [{ wrote = "(^|/)tests/" }]"#)]);
+    for (command, fires) in [
+        ("cat > tests/a.rs <<'EOF'\nfn a() {}\nEOF", true),
+        ("cd /w && cp /tmp/a.rs /w/tests/a.rs", true),
+        ("sed -i '' 's/a/b/' /w/tests/a.rs", true),
+        ("python3 - <<'EOF'\nopen('/w/tests/a.rs', 'w').write(text)\nEOF", true),
+        ("cat /w/tests/a.rs", false),
+        ("cat > /w/notes.md <<'EOF'\nsee /w/tests/a.rs\nEOF", false),
+        ("cargo test --test tests/a.rs 2>/dev/null", false),
+    ] {
+        let said = table.said_on(&shell(command, ""), Path::new("/")).count();
+        assert_eq!(said == 1, fires, "{command}");
+    }
+    let said = |tool: &str| {
+        let mut call = shell("", "");
+        call.tool_name = tool.to_owned();
+        call.tool_input.command = None;
+        call.tool_input.file_path = Some("/w/tests/a.rs".to_owned());
+        table.said_on(&call, Path::new("/")).count()
+    };
+    assert_eq!((said("Write"), said("Edit"), said("Read")), (1, 1, 0));
+}
+
+/// Break: match the text of any file a call writes, a note's too.
+#[test]
+fn a_program_pattern_finds_the_text_of_a_program() {
+    let table = rules(&[(
+        "rule",
+        r#"when = [{ program = { find = "import torch", unless = ["cuda"] } }]"#,
+    )]);
+    for (command, fires) in [
+        ("cat > /w/run.py <<'EOF'\nimport torch\nEOF\npython3 /w/run.py", true),
+        ("python3 - <<'EOF'\nimport torch\nEOF", true),
+        ("python3 -c 'import torch'", true),
+        (
+            "cat > /w/a.txt <<'A'\nplain\nA\npython3.12 - <<'B'\nimport torch\nB",
+            true,
+        ),
+        (
+            "cat > /w/run.py <<'EOF'\nimport torch\ntorch.device('cuda')\nEOF",
+            false,
+        ),
+        ("cat > /w/python/notes.md <<'EOF'\nimport torch\nEOF", false),
+        ("grep -rn 'import torch' /w/run.py", false),
+        ("grep -e 'import torch' /w/run.py", false),
+        ("sh <<'E'\npython3 -c 'import torch'\nE", true),
+        ("zsh -c \"python3 -c 'import torch'\"", true),
+        (
+            "cat <<'A' > /w/a.md && python3 - <<'B'\nplain\nA\nimport torch\nB",
+            true,
+        ),
+        (
+            "cat <<'A' > /w/a.md && python3 - <<'B'\nimport torch\nA\nplain\nB",
+            false,
+        ),
+        ("cat <<'E' | tee /w/log | python3 -\nimport torch\nE", true),
+        ("python3 x.py; cat > /w/notes.md <<'E'\nimport torch\nE", false),
+        ("python3 x.py | tail; git commit -F - <<'E'\nimport torch\nE", false),
+        ("cat > /w/notes.md <<'E'; python3 x.py\nimport torch\nE", false),
+    ] {
+        let said = table.said_on(&shell(command, ""), Path::new("/")).count();
+        assert_eq!(said == 1, fires, "{command}");
+    }
+    let said = |tool: &str, path: &str| {
+        let text = Some("import torch\n".to_owned());
+        let call = ToolCall {
+            tool_name: tool.to_owned(),
+            tool_input: ToolInput {
+                file_path: Some(path.to_owned()),
+                content: text.clone().filter(|_| tool == "Write"),
+                new_string: text.filter(|_| tool == "Edit"),
+                ..ToolInput::default()
+            },
+            ..ToolCall::default()
+        };
+        table.said_on(&call, Path::new("/")).count()
+    };
+    assert_eq!((said("Write", "/w/run.py"), said("Edit", "/w/run.py")), (1, 1));
+    assert_eq!(said("Write", "/w/notes.md"), 0);
+}
+
 /// Break: let a rule for a role speak where the role is unknown.
 #[test]
 fn a_rule_for_a_role_speaks_to_it_alone() {
@@ -278,7 +548,7 @@ fn a_rule_for_a_role_speaks_to_it_alone() {
         .for_role(role);
         let call = shell("ls", "");
         let said = table.said_on(&call, Path::new("/"));
-        said.map(|(rule, _)| rule.to_owned()).collect::<Vec<_>>()
+        said.map(|said| said.rule.to_owned()).collect::<Vec<_>>()
     };
     assert_eq!(said(Some("developer")), ["developers", "all"]);
     assert_eq!(said(Some("team-lead")), ["all"]);
@@ -462,6 +732,165 @@ fn the_hooks_say_the_lines() -> Result<(), Box<dyn Error>> {
     Ok(())
 }
 
+/// A Mac whose power a test sets.
+struct Scripted(Charge);
+
+impl Supply for Scripted {
+    type Error = Infallible;
+
+    fn charge(&self) -> Result<Charge, Infallible> {
+        Ok(self.0)
+    }
+
+    fn news(&self) -> io::Result<Box<dyn News>> {
+        Err(io::ErrorKind::Unsupported.into())
+    }
+}
+
+/// The power duty over it, and what each conversation is told of its record.
+struct Outages {
+    desk: Desk,
+    told: PowerTold,
+    passes: i64,
+}
+
+impl Outages {
+    /// What a call adds to `conversation` once the Mac holds `percent`, on its battery or not.
+    fn told(
+        &mut self,
+        conversation: &str,
+        battery: bool,
+        percent: Option<u8>,
+    ) -> Result<Option<String>, Box<dyn Error>> {
+        let supply = Scripted(Charge {
+            battery,
+            percent,
+            minutes: None,
+        });
+        self.passes += 60;
+        Power { supply }.pass(&mut self.told, Timestamp::from_second(self.passes)?)?;
+        let conversation = conversation.parse().map_err(|_| "no conversation")?;
+        Ok(self.desk.lines().power(&self.desk.table, &conversation, &self.told)?)
+    }
+}
+
+/// From 100% to 5% and back, each number read once more after the next lower one. Break: mark the percent for the step.
+#[test]
+fn a_conversation_hears_each_step_of_the_battery_once_and_that_power_is_back() -> Result<(), Box<dyn Error>> {
+    let mut mac = Outages {
+        desk: Desk::open(Table::of(&Build::compiled())?),
+        told: PowerTold::default(),
+        passes: 0,
+    };
+    assert_eq!(mac.told(CONVERSATION, false, Some(100))?, None, "with power");
+    let mut heard = Vec::new();
+    for percent in (5..=100).rev() {
+        for read in [percent, percent + 1, percent] {
+            heard.extend(mac.told(CONVERSATION, true, Some(read.min(100)))?);
+        }
+    }
+    let said = |line: &str, percent: u8| format!("The Mac runs on its battery{line} {percent}% is left.");
+    let low = ": push what is committed and stop.";
+    let half = ": start no long run.";
+    let steps = [
+        (".", 100),
+        (".", 90),
+        (".", 80),
+        (".", 70),
+        (half, 60),
+        (half, 50),
+        (half, 40),
+        (low, 30),
+        (low, 20),
+        (low, 10),
+    ];
+    assert_eq!(heard, steps.map(|(line, percent)| said(line, percent)));
+    assert_eq!(
+        mac.told("late", true, Some(5))?,
+        Some(said(low, 5)),
+        "the step it is at, and none before it"
+    );
+    let back = "The Mac has power again: go on as before.";
+    assert_eq!(mac.told(CONVERSATION, false, Some(5))?.as_deref(), Some(back));
+    assert_eq!(mac.told(CONVERSATION, false, Some(6))?, None, "once");
+    assert_eq!(mac.told("unaware", false, Some(6))?, None, "never told of the battery");
+    assert_eq!(
+        mac.told(CONVERSATION, true, Some(57))?,
+        Some(said(half, 57)),
+        "the next outage"
+    );
+    Ok(())
+}
+
+/// A compacted conversation hears the step again, and that power is back even where that comes first. Break: let `renew`
+/// drop the battery's mark; a session told to stop is never told to go on.
+#[test]
+fn a_compacted_conversation_still_hears_that_power_is_back() -> Result<(), Box<dyn Error>> {
+    let mut mac = Outages {
+        desk: Desk::open(Table::of(&Build::compiled())?),
+        told: PowerTold::default(),
+        passes: 0,
+    };
+    let low = "The Mac runs on its battery: push what is committed and stop. 9% is left.";
+    assert_eq!(mac.told(CONVERSATION, true, Some(9))?.as_deref(), Some(low));
+    mac.desk.lines().renew(CONVERSATION, None)?;
+    assert_eq!(mac.told(CONVERSATION, true, Some(9))?.as_deref(), Some(low), "again");
+    mac.desk.lines().renew(CONVERSATION, None)?;
+    let back = "The Mac has power again: go on as before.";
+    assert_eq!(mac.told(CONVERSATION, false, Some(9))?.as_deref(), Some(back));
+    mac.desk.lines().renew(CONVERSATION, None)?;
+    assert_eq!(mac.told(CONVERSATION, false, Some(9))?, None, "once");
+    Ok(())
+}
+
+/// A battery that gives no percent is at the first step. Break: read it as empty.
+#[test]
+fn a_battery_without_a_percent_is_told_once() -> Result<(), Box<dyn Error>> {
+    let mut mac = Outages {
+        desk: Desk::open(Table::of(&Build::compiled())?),
+        told: PowerTold::default(),
+        passes: 0,
+    };
+    let line = "The Mac runs on its battery. What is left is not known.";
+    assert_eq!(mac.told(CONVERSATION, true, None)?.as_deref(), Some(line));
+    assert_eq!(mac.told(CONVERSATION, true, None)?, None);
+    Ok(())
+}
+
+/// `co hook post` and `co hook failed` read the record the store's daemon saved. A record that does not read says
+/// nothing, that power is back least of all. Break: take an unread record for power.
+#[test]
+fn the_hooks_read_the_daemon_s_record_of_the_power() -> Result<(), Box<dyn Error>> {
+    let desk = Desk::open(Table::of(&Build::compiled())?);
+    let records = Records::of(&Home::at(desk.home.path()), &StoreId::of(desk.home.path())?);
+    fs::create_dir_all(&records.folder)?;
+    let save = |record: &str| fs::write(records.folder.join("power.json"), record);
+    let call = |event: &str, answer: &str| {
+        format!(
+            r#"{{"session_id":"{CONVERSATION}","hook_event_name":"{event}","tool_name":"Bash","tool_input":{{"command":"ls"}},{answer}}}"#
+        )
+    };
+    let post = call("PostToolUse", r#""tool_response":{"stdout":""}"#);
+    let failed = call("PostToolUseFailure", r#""error":"Exit code 1\nno""#);
+    let outage = |percent: u8| {
+        format!(r#"{{"told":{{"outage":{{"since":"2026-12-23T02:05:00Z","percent":{percent},"minutes":70}}}}}}"#)
+    };
+    assert_eq!(desk.hook("post", &post)?, "", "no record");
+    save(&outage(57))?;
+    let told = desk.hook("post", &post)?;
+    assert!(told.contains("start no long run. 57% is left, about 1:10 h."), "{told}");
+    assert_eq!(desk.hook("post", &post)?, "", "once");
+    save(&outage(29))?;
+    let told = desk.hook("failed", &failed)?;
+    assert!(told.contains("push what is committed and stop. 29% is left"), "{told}");
+    save("{")?;
+    assert_eq!(desk.hook("post", &post)?, "", "unread");
+    save(r#"{"told":{"outage":null}}"#)?;
+    let told = desk.hook("post", &post)?;
+    assert!(told.contains("The Mac has power again"), "{told}");
+    Ok(())
+}
+
 /// Claude Code's transcript of one conversation, as its hooks name it.
 struct Recorded {
     desk: Desk,
@@ -480,6 +909,13 @@ impl Recorded {
     fn answer(command: &str, error: bool) -> String {
         format!(
             r#"{{"type":"user","message":{{"role":"user","content":[{{"type":"tool_result","content":"Permission to use Bash with command {command} has been denied.","is_error":{error},"tool_use_id":"toolu_01"}}]}}}}"#
+        ) + "\n"
+    }
+
+    /// The line that answers a failed call with `text`, as JSON writes it.
+    fn failed(text: &str) -> String {
+        format!(
+            r#"{{"type":"user","message":{{"role":"user","content":[{{"type":"tool_result","content":"{text}","is_error":true,"tool_use_id":"toolu_02"}}]}}}}"#
         ) + "\n"
     }
 
@@ -538,6 +974,21 @@ fn a_refused_first_call_is_told() -> Result<(), Box<dyn Error>> {
     Ok(())
 }
 
+/// Break: read the first wording alone; the call refused for its path is told nothing. Break: take each answer that ends
+/// so; the output of a failed command is told as a refusal.
+#[test]
+fn a_call_refused_for_a_path_is_told_too() -> Result<(), Box<dyn Error>> {
+    let conversation = Recorded::open()?;
+    assert_eq!(conversation.next()?, "", "no transcript yet");
+    let answer = "sed to '/home/ada/company/plan.md' was blocked by a deny rule.";
+    conversation.write(&Recorded::failed(&format!("Exit code 1\\n{answer}")))?;
+    assert_eq!(conversation.next()?, "", "printed by a command that failed");
+    conversation.write(&Recorded::failed(answer))?;
+    let told = conversation.next()?;
+    assert!(told.contains("Read the file with Read, `cat` or `tail`."), "{told}");
+    Ok(())
+}
+
 /// Breaks: ask at the first failure; keep the marks of a command that worked; ask each time; count a check.
 #[test]
 fn a_command_that_works_after_two_failures_asks_for_a_note_once() -> Result<(), Box<dyn Error>> {
@@ -577,7 +1028,7 @@ fn a_command_that_works_after_two_failures_asks_for_a_note_once() -> Result<(), 
     Ok(())
 }
 
-/// Claude Code drops what a hook adds to a mod's own call, so a call of the board's or of title-status's takes nothing
+/// Claude Code drops what a hook adds to a mod's own call, so a call of the board's or of a rename's takes nothing
 /// that the model's next result owes. Break: take a mod's call for the model's; the line goes to it and is lost.
 #[test]
 fn a_mods_call_takes_no_line() -> Result<(), Box<dyn Error>> {

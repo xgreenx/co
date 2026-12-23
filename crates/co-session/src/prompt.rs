@@ -7,6 +7,7 @@ use std::path::{Path, PathBuf};
 use std::sync::LazyLock;
 use std::time::SystemTime;
 
+use co_core::pattern;
 use memchr::memmem;
 use regex::Regex;
 use regex::bytes::Regex as BytesRegex;
@@ -30,20 +31,13 @@ const HUMAN: &str = "human";
 const COMMAND: &str = "<command-";
 
 /// The app's notes inside a prompt: from the first opening tag to the last closing one, or to the end.
-static REMINDER: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"(?s)<system-reminder>(?:.*</system-reminder>|.*)").expect("REMINDER is a valid pattern")
-});
+static REMINDER: LazyLock<Regex> = pattern!(r"(?s)<system-reminder>(?:.*</system-reminder>|.*)");
 /// A block the app marks as pasted, closed or running to the end.
-static PASTED: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"(?s)<pasted_content\b[^>]*>(?:.*?</pasted_content>|.*)").expect("PASTED is a valid pattern")
-});
+static PASTED: LazyLock<Regex> = pattern!(r"(?s)<pasted_content\b[^>]*>(?:.*?</pasted_content>|.*)");
 /// An entry's own id and time pair, as Claude Code writes them next to each other.
-static OWN_TIMESTAMP: LazyLock<BytesRegex> = LazyLock::new(|| {
-    BytesRegex::new(r#"(?-u)"uuid":"[0-9a-f-]{36}","timestamp":"([^"]+)""#).expect("OWN_TIMESTAMP is a valid pattern")
-});
+static OWN_TIMESTAMP: LazyLock<BytesRegex> = pattern!(bytes r#"(?-u)"uuid":"[0-9a-f-]{36}","timestamp":"([^"]+)""#);
 /// A JSON text, or a bracket that opens or closes an object or a list.
-static NESTING: LazyLock<BytesRegex> =
-    LazyLock::new(|| BytesRegex::new(r#"(?-u)"(?:[^"\\]|\\.)*"|[{}\[\]]"#).expect("NESTING is a valid pattern"));
+static NESTING: LazyLock<BytesRegex> = pattern!(bytes r#"(?-u)"(?:[^"\\]|\\.)*"|[{}\[\]]"#);
 
 /// A prompt that started a turn or was queued into one: its id, when it was sent, whether a person typed it, and then
 /// its words, all its text outside the app's `<system-reminder>` blocks with white space folded; empty for an app's
@@ -147,7 +141,7 @@ impl Unparsed {
     }
 
     /// Dates a line without a time of its own by the nearest line before it that is an entry with one, read
-    /// backwards from the line in `transcript`, its open file, as co's Python `_written_at` dates it.
+    /// backwards from the line in `transcript`, its open file.
     pub(crate) fn date(&mut self, transcript: &File) -> io::Result<()> {
         if self.own.is_some() {
             return Ok(());
@@ -429,12 +423,11 @@ impl Said {
     }
 }
 
-/// A prompt's text read as words, as Python's `str.split` splits it.
+/// A prompt's text read as words, split at white space.
 struct Words<'a>(&'a str);
 
 impl Words<'_> {
-    /// Whether a character is white space as Python's `str.split` reads it: Unicode's, and the four separators below
-    /// a space.
+    /// Whether a character parts two words: Unicode's white space, and the four separators below a space.
     fn spaced(c: char) -> bool {
         c.is_whitespace() || ('\x1c'..='\x1f').contains(&c)
     }

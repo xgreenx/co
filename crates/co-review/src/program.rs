@@ -7,10 +7,10 @@ use std::collections::BTreeSet;
 use std::sync::LazyLock;
 
 use co_core::company::PROGRAM_REPOSITORY;
-use co_core::{NoteId, Plan, Row};
-use co_ledger::notes::{Ending, LOG, Move, Note, Notes, Program, State, Without};
+use co_core::{NoteId, Plan, Row, pattern};
+use co_ledger::Signature;
+use co_ledger::notes::{Ending, LOG, Move, Moving, Note, Notes, Program, State, Without};
 use co_store::store::Write;
-use jiff::Timestamp;
 use regex::Regex;
 
 use crate::company::{Company, CompanyError};
@@ -26,9 +26,7 @@ const FIRST: &str = "First look whether it is worth a program: count it over 7 d
                      the row is `done`, and stay if it is `dropped`.";
 /// A row's text: the note it was made for, its command and all its notes, with whatever a lead wrote between them or
 /// after. A row whose command or list a lead took out is still the first note's.
-static ROW: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"^\*\*(N-\d+)\.\*\*(?:.*? `([^`]+)`: .* Notes: (N-\d+(?:, N-\d+)*)\.)?").expect("a valid pattern")
-});
+static ROW: LazyLock<Regex> = pattern!(r"^\*\*(N-\d+)\.\*\*(?:.*? `([^`]+)`: .* Notes: (N-\d+(?:, N-\d+)*)\.)?");
 
 /// What a note says of the program that could take its place.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -123,7 +121,8 @@ impl<'a> SmallTask<'a> {
     }
 
     /// `text`, a plan, with this small task in it: as it is where a row already names the note, whatever its state;
-    /// in the open row on the same command, whose text it leaves as it is where that says the same of the program; else in a row of its own, free for a developer.
+    /// in the open row on the same command, whose text it leaves as it is where that says the same of the program;
+    /// else in a row of its own, free for a developer.
     pub fn into_plan(&self, text: &str) -> String {
         let plan = Plan::from(text);
         let asked: Vec<(Row, Asked)> = plan
@@ -215,10 +214,16 @@ impl Company<'_> {
                 .note(id)
                 .is_ok_and(|standing| !matches!(standing.state, State::Ended(_)))
             {
-                let why = Move::Ended { why: Ending::Built };
                 let because = format!("its row of {task_id} is done");
-                let (_, line) =
-                    notes.move_to(id, why, &because, by, Timestamp::now().into(), &self.config.approvals)?;
+                let moving = Moving {
+                    to: Move::Ended { why: Ending::Built },
+                    because: &because,
+                };
+                let signature = Signature {
+                    by,
+                    at: write.now().into(),
+                };
+                let (_, line) = notes.move_to(id, moving, signature, &self.config.approvals)?;
                 write.add_lines(LOG.folder, &[line], &format!("{id} built"))?;
             }
         }

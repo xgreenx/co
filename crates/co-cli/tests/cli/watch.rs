@@ -1,18 +1,18 @@
-//! `co next` on the command line, over co-fixtures' staffed task in a `COMPANY_TASKS` folder: the caller's moves as the
+//! `co next` on the command line, over co-fixtures' staffed task in a `CO_STORE` folder: the caller's moves as the
 //! owner watch reads them and the asks its daemon names, with no GitHub read.
 
-use std::fs;
-use std::io::{BufRead, BufReader, Write};
-use std::os::unix::net::UnixListener;
 use std::process::Command;
-use std::thread;
 
-use co_core::daemon::{Reply, StoreId};
-use co_core::{At, Decision, Home, MemberName, Verdict};
+use co_core::daemon::Request;
+use co_core::{At, Decision, Verdict};
+use co_fixtures::member_name;
 use co_fixtures::tasks::{TaskFolder, URL, session, verdict_of};
 use co_messages::envelope::MessageId;
 use co_messages::queue::Item;
+use serde::de::IgnoredAny;
 use tempfile::TempDir;
+
+use crate::stand_in::{Answer, StandIn};
 
 /// What one `co` run ended in.
 struct Ran {
@@ -41,19 +41,11 @@ impl Case {
 
     /// A stand-in daemon at the store's socket that answers every request with `queue`.
     fn daemon(&self, queue: Vec<Item>) {
-        let id = StoreId::of(self.folder.root()).expect("the store's id");
-        let path = Home::at(self.home.path()).daemon_socket(&id);
-        fs::create_dir_all(path.parent().expect("a folder")).expect("the socket's folder");
-        let listener = UnixListener::bind(&path).expect("the socket binds");
-        let reply = serde_json::to_string(&Reply::Answer(queue)).expect("a reply");
-        thread::spawn(move || {
-            for stream in listener.incoming().map_while(Result::ok) {
-                let mut line = String::new();
-                if BufReader::new(&stream).read_line(&mut line).is_ok() {
-                    (&stream).write_all(format!("{reply}\n").as_bytes()).ok();
-                }
-            }
-        });
+        let stand_in = StandIn {
+            home: self.home.path(),
+            tasks: self.folder.root(),
+        };
+        stand_in.serve(move |_: Request<IgnoredAny>| Answer::of(&queue));
     }
 
     /// `co next` run by the member `local_<key>`.
@@ -63,7 +55,7 @@ impl Case {
             .env_clear()
             .env("PATH", std::env::var_os("PATH").unwrap_or_default())
             .env("HOME", self.home.path())
-            .env("COMPANY_TASKS", self.folder.root())
+            .env("CO_STORE", self.folder.root())
             .env("CLAUDE_CODE_HOST_SESSION_ID", format!("local_{key}"))
             .output()
             .expect("co runs");
@@ -89,7 +81,7 @@ fn next_prints_the_callers_moves_and_asks() {
         .expect("the self-review");
     let ask = Item::Ask {
         id: "M-0042".parse::<MessageId>().expect("an id"),
-        from: MemberName("dev-4".to_owned()),
+        from: member_name("dev-4"),
         at: "2026-12-18T10:00:00+00:00".parse::<At>().expect("a moment"),
         review: None,
     };

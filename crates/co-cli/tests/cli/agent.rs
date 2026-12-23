@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 
 use co_core::daemon::StoreId;
-use co_core::{Build, Home, StaffRow};
+use co_core::{Build, Home, Presence, StaffRow};
 use co_usage::{Ask, Document, JobSpend, Jobs, Places, Tally, Tokens};
 use jiff::Timestamp;
 use tempfile::TempDir;
@@ -62,7 +62,7 @@ impl Desk {
             .args(["agent", "--dir"])
             .arg(self.folder("repo"))
             .env_clear()
-            .env("COMPANY_TASKS", self.folder("tasks"))
+            .env("CO_STORE", self.folder("tasks"))
             .env("HOME", self.folder("home"))
             .env("PATH", format!("{}:/bin:/usr/bin", self.folder("bin").display()))
             .envs(session.map(|session| ("CLAUDE_CODE_HOST_SESSION_ID", session)))
@@ -102,9 +102,8 @@ impl Desk {
             name: "dev-1".to_owned(),
             role: "developer".to_owned(),
             hired: String::new(),
-            state: "idle".to_owned(),
+            state: Presence::Idle,
             unread: 0,
-            paused: None,
             woke: None,
             limits: Vec::new(),
         };

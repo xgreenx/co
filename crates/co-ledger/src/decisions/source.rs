@@ -1,7 +1,7 @@
 //! The line that records a decision.
 
+use co_core::Refusal;
 use co_core::company::OWNER;
-use co_core::{PyLines, Refusal};
 use co_store::task::{Task, Tasks};
 use serde::{Deserialize, Serialize};
 use std::fmt;
@@ -49,7 +49,7 @@ impl Source {
     /// Whether the line it cites in `text`, the cited file's whole text, holds the first line of `words`, compared
     /// folded.
     pub fn quotes(&self, text: &str, words: &str) -> bool {
-        let lines = text.py_lines();
+        let lines: Vec<&str> = text.lines().collect();
         let line = lines.get(self.line.get() - 1).copied().unwrap_or_default();
         line.folded().contains(&first(words).folded())
     }

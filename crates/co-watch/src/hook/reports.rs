@@ -1,7 +1,8 @@
 //! The issues `build/issues.toml` watches: an open one with a row's label that the row's account opened. The row's
 //! address is told once to staff each: at a webhook event of an issue in the row's repository, and as the daemon
 //! starts, for what no webhook said while none ran. The watcher's own log says what was told, so a restart repeats
-//! nothing. Every word in the issue is a visitor's, so the message carries none of them: a session with no tool sums them
+//! nothing. Every word in the issue is a visitor's, so the message carries none of
+//! them: a session with no tool sums them
 //! up in fixed fields, and where it does not, the message says that a report came.
 
 use crate::hook::logged::Logged;
@@ -197,13 +198,10 @@ impl<G: GitHub> Watch<G> {
             })
         };
         for row in rows.iter().filter(|row| repo.is_none_or(|repo| row.repo == *repo)) {
-            let issues = self
-                .github
-                .issues(row.repo.as_str(), &row.label, &row.creator)
-                .map_err(|e| {
-                    tracing::warn!(repo = %row.repo, error = %e, "co watch.github: the watched issues were not read");
-                    Untold
-                })?;
+            let issues = self.github.issues(&row.repo, &row.label, &row.creator).map_err(|e| {
+                tracing::warn!(repo = %row.repo, error = %e, "co watch.github: the watched issues were not read");
+                Untold
+            })?;
             let mut untold = Vec::new();
             for issue in issues.iter().rev() {
                 let report = Report { row, issue };

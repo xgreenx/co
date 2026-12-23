@@ -2,7 +2,7 @@
 //! and what a message says of itself: when it wakes, whom it asks, how it shows, what it repeats.
 
 use co_core::At;
-use co_messages::messages::record::{Called, Decided, MessageId, Read, Record, Sent, Wake};
+use co_messages::messages::record::{Called, Decided, MessageId, Read, Record, Sent, Until, Wake};
 use co_messages::messages::{Prompt, WATCHER};
 use std::collections::HashSet;
 use std::mem;
@@ -17,6 +17,25 @@ fn at(s: u32) -> At {
     format!("2026-12-17T{:02}:{:02}:{:02}+00:00", 10 + s / 3600, s / 60 % 60, s % 60)
         .parse()
         .unwrap()
+}
+
+/// Names: a park's moment is any full RFC 3339 time, kept in co's own form of it. Breaks: read co's form alone, and a
+/// time that ends in Z is refused; read a time without its zone, and nobody can say which moment it is.
+#[test]
+fn a_park_s_moment_is_any_full_time() {
+    let read = |text: &str| text.parse::<Until>().map(|until| until.to_string()).ok();
+    for text in [
+        "2026-12-22T09:15:00Z",
+        "2026-12-22 09:15:00Z",
+        "2026-12-22T09:15:00+00:00",
+    ] {
+        assert_eq!(read(text).as_deref(), Some("2026-12-22T09:15:00+00:00"), "{text}");
+    }
+    let east = "2026-12-22T09:15:00+03:00";
+    assert_eq!(read(east).as_deref(), Some(east));
+    for text in ["2026-12-22T09:15:00", "2026-12-22", "tomorrow", "09:15Z"] {
+        assert_eq!(read(text), None, "{text}");
+    }
 }
 
 /// Message `n`, sent `s` seconds after 10:00 from `sender` to `to`, the first recipient its address.
@@ -34,6 +53,8 @@ fn sent(n: u32, s: u32, sender: &str, to: &[&str]) -> Sent {
         no_deadline: false,
         answer: false,
         reply: None,
+        asks_back: false,
+        follows: None,
         offer: false,
         wake: None,
     }
@@ -51,7 +72,7 @@ fn a_line_of_each_kind_comes_out_byte_equal() {
         assert_eq!(record.line().unwrap(), line);
         kinds.insert(mem::discriminant(&record));
     }
-    assert_eq!(kinds.len(), 12, "a line of each kind");
+    assert_eq!(kinds.len(), 14, "a line of each kind");
 }
 
 #[test]
@@ -76,6 +97,8 @@ fn a_sent_line_keeps_python_spacing_and_its_characters_past_ascii() {
             no_deadline: false,
             answer: false,
             reply: None,
+            asks_back: false,
+            follows: None,
             offer: false,
             wake: Some(Wake::Ride),
         })

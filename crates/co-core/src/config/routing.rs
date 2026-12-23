@@ -5,7 +5,7 @@ use std::collections::BTreeSet;
 use indexmap::IndexMap;
 use serde::Deserialize;
 
-use crate::company::OWNER_WORD;
+use crate::company::{OWNER_WORD, role_or_owner};
 use crate::event::RouteName;
 use crate::globs::Globs;
 
@@ -72,6 +72,8 @@ pub struct Routing {
     pub next: IndexMap<String, String>,
     /// Whom each topic escalates to.
     pub topic: IndexMap<String, String>,
+    /// Whether a plan's save asks what each row it opens needs from the open rows it waits for.
+    pub ask_waits: bool,
 }
 
 impl Routing {
@@ -80,9 +82,11 @@ impl Routing {
         let keys: Vec<&str> = self.questions.iter().map(|q| q.key.as_str()).collect();
         let unknown: Vec<&String> = yes.iter().filter(|y| !keys.contains(&y.as_str())).collect();
         if !unknown.is_empty() {
-            return Err(ConfigError::Invalid(format!(
-                "no triage question {unknown:?}; questions: {keys:?}"
-            )));
+            return Err(ConfigError::Unknown {
+                what: "triage question",
+                named: unknown.into_iter().cloned().collect(),
+                known: keys.into_iter().map(str::to_owned).collect(),
+            });
         }
         let answers: IndexMap<String, bool> = self
             .questions
@@ -124,9 +128,13 @@ impl Routing {
     pub fn escalate(&self, role: &str, topic: Option<&str>) -> Result<String, ConfigError> {
         if let Some(topic) = topic {
             return self.topic.get(topic).cloned().ok_or_else(|| {
-                let mut topics: Vec<&String> = self.topic.keys().collect();
+                let mut topics: Vec<String> = self.topic.keys().cloned().collect();
                 topics.sort();
-                ConfigError::Invalid(format!("no escalation topic {topic:?}; topics: {topics:?}"))
+                ConfigError::Unknown {
+                    what: "escalation topic",
+                    named: vec![topic.to_owned()],
+                    known: topics,
+                }
             });
         }
         Ok(self.next.get(role).cloned().unwrap_or_else(|| OWNER_WORD.to_owned()))
@@ -135,6 +143,9 @@ impl Routing {
 
 #[derive(Deserialize)]
 pub(crate) struct RoutingFile {
+    /// Off where the file does not hold it.
+    #[serde(default)]
+    ask_waits: bool,
     triage: Triage,
     review: Review,
     escalation: Escalation,
@@ -176,8 +187,10 @@ impl TryFrom<RoutingFile> for Routing {
             .path
             .into_iter()
             .map(|p| {
-                let globs =
-                    Globs::new(p.globs).map_err(|e| ConfigError::Invalid(format!("a review path glob: {e}")))?;
+                let globs = Globs::new(p.globs).map_err(|source| ConfigError::Glob {
+                    place: "a review path".to_owned(),
+                    source,
+                })?;
                 Ok(PathRule {
                     repo: p.repo.to_lowercase(),
                     globs,
@@ -185,14 +198,17 @@ impl TryFrom<RoutingFile> for Routing {
                 })
             })
             .collect::<Result<_, ConfigError>>()?;
+        let named =
+            |rows: IndexMap<String, String>| rows.into_iter().map(|(key, to)| (key, role_or_owner(to))).collect();
         Ok(Routing {
             questions: raw.triage.question,
             always: raw.review.always,
             importance: raw.review.importance,
             paths,
             rounds: raw.escalation.rounds,
-            next: raw.escalation.next,
-            topic: raw.escalation.topic,
+            next: named(raw.escalation.next),
+            topic: named(raw.escalation.topic),
+            ask_waits: raw.ask_waits,
         })
     }
 }

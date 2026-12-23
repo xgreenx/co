@@ -1,9 +1,9 @@
-//! test_task.py's Unassign, with the Take and test_gate.py cases that give a taken row back: the manager ends one
+//! `co unassign`: the manager ends one
 //! member's role on a running task, and the free cells of the rows it took come back in the same write.
 
 use std::fs;
 
-use co_core::{Assigned, PrLinked, PrSettled, StepTaken};
+use co_core::{Assigned, PrLinked, PrSettled, PrState, StepTaken};
 use co_fixtures::store::git;
 use co_fixtures::tasks::URL;
 use co_fixtures::{account, name, pr};
@@ -12,7 +12,7 @@ use co_store::task::{Step, Tasks};
 
 use crate::fixture::{Desk, Outcome, Refused, member};
 
-/// test_an_unassigned_member_leaves_the_task_by_name_and_by_its_joined_conversation. Break: drop the append, and the
+/// An unassigned member leaves the task by name and by its joined conversation. Break: drop the append, and the
 /// architect still holds its role.
 #[test]
 fn an_unassigned_member_leaves_the_task_by_name() -> Outcome {
@@ -34,7 +34,7 @@ fn an_unassigned_member_leaves_the_task_by_name() -> Outcome {
     Ok(())
 }
 
-/// test_a_name_in_an_owner_cell_s_notes_owns_no_row. Break: match the name anywhere in the cell, and the unassign is
+/// A name in an owner cell's notes owns no row. Break: match the name anywhere in the cell, and the unassign is
 /// refused for K1, Moved and Begun.
 #[test]
 fn a_name_in_an_owner_cells_notes_owns_no_row() -> Outcome {
@@ -77,7 +77,7 @@ fn a_name_in_an_owner_cells_notes_owns_no_row() -> Outcome {
     Ok(())
 }
 
-/// test_an_owner_in_any_form_a_lead_writes_still_owns_the_row.
+/// An owner in any form a lead writes still owns the row.
 #[test]
 fn an_owner_in_any_form_a_lead_writes_still_owns_the_row() -> Outcome {
     let desk = Desk::open()?;
@@ -105,7 +105,7 @@ fn an_owner_in_any_form_a_lead_writes_still_owns_the_row() -> Outcome {
     Ok(())
 }
 
-/// test_only_the_manager_unassigns. Break: drop the manager check, and a team lead takes a member off its own task.
+/// Only the manager unassigns. Break: drop the manager check, and a team lead takes a member off its own task.
 #[test]
 fn only_the_manager_unassigns() -> Outcome {
     let desk = Desk::open()?;
@@ -124,7 +124,7 @@ fn only_the_manager_unassigns() -> Outcome {
     Ok(())
 }
 
-/// test_a_name_not_on_the_task_the_manager_a_row_owner_an_unsettled_pr_s_opener_or_a_closed_task_is_refused. Breaks:
+/// A name not on the task the manager a row owner an unsettled pr's opener or a closed task is refused. Breaks:
 /// drop each check, and its case writes an `Unassigned`.
 #[test]
 fn a_stranger_the_manager_a_row_owner_an_unsettled_prs_opener_or_a_closed_task_is_refused() -> Outcome {
@@ -168,7 +168,7 @@ fn a_stranger_the_manager_a_row_owner_an_unsettled_prs_opener_or_a_closed_task_i
         "manager",
         PrSettled {
             url: URL.into(),
-            state: "merged".into(),
+            state: PrState::Merged,
         },
     )?;
     desk.co("manager").unassign(&task, "local_developer")?;
@@ -207,7 +207,7 @@ fn taken() -> Outcome<Desk> {
     Ok(desk)
 }
 
-/// test_unassign_puts_the_free_cell_back_and_ends_the_role_in_one_write: a closed row keeps who did it. Break: drop
+/// A closed row keeps who did it. Break: drop
 /// the restore, and the taker's own row refuses its unassign.
 #[test]
 fn unassign_puts_the_free_cell_back_and_ends_the_role() -> Outcome {
@@ -244,7 +244,7 @@ fn unassign_puts_the_free_cell_back_and_ends_the_role() -> Outcome {
     Ok(())
 }
 
-/// test_a_refused_unassign_leaves_the_taken_cell. Break: land the restore in its own write before the checks, and the
+/// A refused unassign leaves the taken cell. Break: land the restore in its own write before the checks, and the
 /// refusal frees the row anyway.
 #[test]
 fn a_refused_unassign_leaves_the_taken_cell() -> Outcome {
@@ -269,7 +269,7 @@ fn a_refused_unassign_leaves_the_taken_cell() -> Outcome {
     Ok(())
 }
 
-/// test_a_member_known_by_another_name_takes_under_that_name: an unassign by the task's name gives the row back.
+/// An unassign by the task's name gives the row back.
 #[test]
 fn an_unassign_by_the_tasks_name_gives_the_row_back() -> Outcome {
     let desk = taken()?;
@@ -292,7 +292,7 @@ fn an_unassign_by_the_tasks_name_gives_the_row_back() -> Outcome {
     Ok(())
 }
 
-/// test_gate.py's header and rows A and B, which `co plan` writes before the take an unassign undoes.
+/// A header and rows A and B, which `co plan` writes before the take an unassign undoes.
 const COMMITTED: &str = concat!(
     "| task | owner | files it owns | state |\n|---|---|---|---|\n\
 | A. ci | free (developer) | parser: ci | open |\n\
@@ -303,7 +303,7 @@ const COMMITTED: &str = concat!(
     ": docs | open |\n"
 );
 
-/// test_gate.py's `Committed` setup: the task on its branch, `COMMITTED` written by the manager's `co plan`, and row
+/// The task on its branch, `COMMITTED` written by the manager's `co plan`, and row
 /// A taken by dev-9.
 fn committed() -> Outcome<Desk> {
     let desk = Desk::committed()?;
@@ -314,8 +314,7 @@ fn committed() -> Outcome<Desk> {
     Ok(desk)
 }
 
-/// test_a_take_and_its_unassign_count_as_the_plan_co_last_wrote, and test_unassign_puts_the_free_cell_back_and_ends_
-/// the_role_in_one_write: the restore and the `Unassigned` land in one commit, written as `co plan`'s. Breaks: write
+/// The restore and the `Unassigned` land in one commit, written as `co plan`'s. Breaks: write
 /// the plan under another kind, and the committed plan keeps the taken cell; land the restore in its own write, and
 /// the unassign makes two commits.
 #[test]
@@ -330,7 +329,7 @@ fn an_unassign_counts_as_the_plan_co_last_wrote_in_one_commit() -> Outcome {
     Ok(())
 }
 
-/// test_an_unassign_restores_rows_only_from_the_plan_co_last_wrote: the restore commits plan.md as co's plan, so it
+/// The restore commits plan.md as co's plan, so it
 /// refuses while the file reads otherwise, in another row or the header. Break: restore from the file alone, and the
 /// hand edit becomes the plan.
 #[test]

@@ -2,26 +2,26 @@
 //! person, a failed check, a hold, a head that moved.
 
 use std::fmt::{self, Display, Formatter};
-use std::iter;
 
 use co_core::company::OWNER;
-use co_core::{Decision, GateName, MANAGER, MergedBy, PullRequestRef, Refusal};
-use co_github::{
-    GitHub, GitHubError, GitHubReview, MergeMethod, MergeStatus, Merger, Note, PrFile, PrState, RollupState,
-};
+use co_core::{AskedMethod, Decision, GateName, MANAGER, MergedBy, PrState, PullRequestRef, Refusal, Sha};
+use co_github::{FileDiff, GitHub, GitHubReview, MergeMethod, MergeStatus, Merger, Note, RollupState};
 use co_ledger::needs::Blocked;
 use co_store::task::Tasks;
 
 use crate::company::{Company, CompanyError};
-use crate::state::{Quoted, Standing, State};
+use crate::state::{LastVerdict, Quoted, Standing, State};
 
-/// What `co pr merge` is asked.
-#[derive(Clone, Debug)]
-pub struct MergeRequest<'a> {
+/// One merge `co pr merge` is asked.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct MergeRequest {
     /// The PR.
-    pub pr: &'a PullRequestRef,
+    pub pr: PullRequestRef,
     /// The head to merge.
-    pub sha: &'a str,
+    pub sha: Sha,
+    /// Whether it is a joint request, which merges by a merge commit whatever the repo's method: the heads it joins
+    /// then count as merged.
+    pub joint: bool,
     /// Whether its merger read the points and the checks a call without it stopped on.
     pub read: bool,
 }
@@ -29,7 +29,7 @@ pub struct MergeRequest<'a> {
 /// A PR `co pr merge` may merge, every check passed.
 #[derive(Clone, Debug)]
 pub struct Mergeable<'a> {
-    request: MergeRequest<'a>,
+    request: &'a MergeRequest,
     method: MergeMethod,
 }
 
@@ -48,6 +48,17 @@ impl Mergeable<'_> {
             ))
         })
     }
+}
+
+/// What became of one request.
+#[derive(Debug)]
+pub struct Attempt<'a> {
+    /// The request.
+    pub request: &'a MergeRequest,
+    /// Where its PR stood before any request merged; none when it did not read.
+    pub state: Option<State>,
+    /// How it merged, or why it did not.
+    pub merged: Result<MergeMethod, Refusal>,
 }
 
 /// The files a change to which the owner may have to allow first.
@@ -69,12 +80,11 @@ impl Guarded {
     }
 
     /// Why a PR's `files`, by their new and old paths, stop its merge until read: a line for each kind it changes.
-    fn stops(files: &[PrFile]) -> impl Iterator<Item = String> {
+    fn stops(files: &[FileDiff]) -> impl Iterator<Item = String> {
         [Guarded::Reviewers, Guarded::Ci].into_iter().filter_map(|kind| {
             let paths: Vec<&str> = files
                 .iter()
-                .flat_map(|PrFile(path, old)| iter::once(path).chain(old))
-                .map(String::as_str)
+                .flat_map(FileDiff::paths)
                 .filter(|path| Guarded::of(path) == Some(kind))
                 .collect();
             (!paths.is_empty()).then(|| format!("{kind}: {}", paths.join(", ")))
@@ -150,6 +160,52 @@ impl State {
 }
 
 impl Company<'_> {
+    /// Merges each of `requests` on its own as the answer is iterated, in their order: one refused stops no other. Every
+    /// PR is read before the first merges, so no merge leaves GitHub still working out whether the next one does; what
+    /// the company's store holds against one is read again right before it merges.
+    pub fn merge<'r>(
+        &self,
+        github: &(impl GitHub + Merger),
+        requests: &'r [MergeRequest],
+    ) -> impl Iterator<Item = Attempt<'r>> {
+        let looked: Vec<(Option<State>, Result<Mergeable<'_>, Refusal>)> = requests
+            .iter()
+            .map(|request| match self.state(github, &request.pr) {
+                Ok(state) => {
+                    let mergeable = self.mergeable(github, request, &state);
+                    (Some(state), mergeable.map_err(Refusal::from))
+                }
+                Err(unread) => (None, Err(unread.into())),
+            })
+            .collect();
+        requests.iter().zip(looked).map(|(request, (state, mergeable))| {
+            let merged = mergeable.and_then(|mergeable| {
+                self.unstopped(request)?;
+                let method = mergeable.method();
+                mergeable.merge(github).map(|()| method)
+            });
+            Attempt { request, state, merged }
+        })
+    }
+
+    /// Refused when the store holds what stops `request` by now, though it held nothing when its PR was read.
+    fn unstopped(&self, request: &MergeRequest) -> Result<(), CompanyError> {
+        let MergeRequest { pr, sha, read, .. } = request;
+        self.may_merge(pr)?;
+        let changes = self.reviews(pr)?.into_iter().flat_map(|(_, verdicts)| verdicts);
+        let mut stops = changes.filter(|verdict| {
+            let held = verdict.role == MANAGER && verdict.sha == sha.as_str();
+            verdict.decision == Decision::Changes && (held || !read)
+        });
+        match stops.next() {
+            Some(LastVerdict { role, by, .. }) => Err(Refusal::new(format!(
+                "{pr} is not merged: {role} {by} asked for changes while the merges ran."
+            ))
+            .into()),
+            None => Ok(()),
+        }
+    }
+
     /// Whether this session may merge `request`'s PR now, from `state` and what `github` tells of its reviews and its
     /// repository. Refused for a session that is no owner of the merge gate, in a repo the owner merges, for a PR held
     /// back, stacked or into a branch that is not the repo's default, at another head than `state`'s, while GitHub
@@ -159,10 +215,10 @@ impl Company<'_> {
     pub fn mergeable<'r>(
         &self,
         github: &impl GitHub,
-        request: MergeRequest<'r>,
+        request: &'r MergeRequest,
         state: &State,
     ) -> Result<Mergeable<'r>, CompanyError> {
-        let MergeRequest { pr, sha, read } = request;
+        let MergeRequest { pr, sha, joint, read } = request;
         let repo = &pr.repo;
         self.may_merge(pr)?;
         let refused = |why: String| Err(Refusal::new(why).into());
@@ -170,7 +226,7 @@ impl Company<'_> {
         if merge.state != PrState::Open {
             return refused(format!("{pr} is {}.", merge.state));
         }
-        if ci.head != sha {
+        if ci.head != sha.as_str() {
             return refused(format!("{pr} is at {}, not {sha}: read what changed first.", ci.head));
         }
         if ci.draft {
@@ -195,8 +251,7 @@ impl Company<'_> {
         if let Some(blocked) = Blocked::of(Some(merge)).filter(|blocked| *blocked != Blocked::CiRed) {
             return refused(format!("{pr} does not merge: {blocked}."));
         }
-        let failed = |e: GitHubError| Refusal::new(e.to_string());
-        let reviews = github.reviews(pr).map_err(failed)?;
+        let reviews = github.reviews(pr)?;
         let vetoers = GitHubReview::vetoers(&reviews);
         if !vetoers.is_empty() {
             return refused(format!(
@@ -217,7 +272,7 @@ impl Company<'_> {
                     .map(|reviewers| format!("changes asked, with no verdict since: {reviewers}")),
             );
             why.extend(state.owed_checks());
-            let files = github.pr_files(pr).map_err(failed)?;
+            let files = github.pr_files(pr)?;
             why.extend(Guarded::stops(&files));
             if !why.is_empty() {
                 return refused(format!(
@@ -226,16 +281,19 @@ impl Company<'_> {
                 ));
             }
         }
-        let methods = github.merge_methods(repo.as_str()).map_err(failed)?;
-        let asked = self.config.approvals.merge.method_of(repo);
+        let methods = github.merge_methods(repo)?;
+        let (asked, by) = match joint {
+            true => (AskedMethod::Merge, "a joint request"),
+            false => (self.config.approvals.merge.method_of(repo), "build/approvals.toml"),
+        };
         match methods.choose(asked, merge.rebaseable) {
             Some(method) => Ok(Mergeable { request, method }),
-            None => refused(format!("{repo} allows no {asked}; build/approvals.toml asks for one.")),
+            None => refused(format!("{repo} allows no {asked}; {by} asks for one.")),
         }
     }
 
     /// Refused unless the company merges in `pr`'s repo, and this session holds a position in the PR's task that owns
-    /// the merge gate; and while the task holds the PR back.
+    /// the merge gate.
     fn may_merge(&self, pr: &PullRequestRef) -> Result<(), CompanyError> {
         let approvals = &self.config.approvals;
         if approvals.merge.merger_of(&pr.repo) == MergedBy::Owner {
@@ -249,9 +307,6 @@ impl Company<'_> {
         let owners = approvals.gate(GateName::Merge).map(|gate| gate.owners.as_slice());
         let owners: Vec<&str> = owners.unwrap_or_default().iter().map(String::as_str).collect();
         self.member(task, &owners)?;
-        match task.holds.get(&url) {
-            Some(until) => Err(Refusal::new(format!("{pr} is held until {until} settles.")).into()),
-            None => Ok(()),
-        }
+        Ok(())
     }
 }

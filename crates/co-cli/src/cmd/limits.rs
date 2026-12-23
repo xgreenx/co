@@ -18,12 +18,12 @@ use thiserror::Error;
 
 use crate::cmd::msg::Print;
 use crate::cmd::msg::ring::Machine;
-use crate::{Checked, Command, Company, Context};
+use crate::{Checked, Command, Company, Context, NO};
 
 /// `cut`: the staff-cut judge over sessions' usage stops.
 #[derive(Debug, Subcommand)]
 pub enum LimitsArgs {
-    /// Whether this session's turn was cut with the staff's (exit 0: go on) or waits for the owner (exit 1).
+    /// Whether this session's turn was cut with the staff's (exit 0: go on) or waits for the owner (exit 3).
     Cut,
 }
 
@@ -43,7 +43,7 @@ impl Command for LimitsArgs {
                 Ok(if verdict.on {
                     ExitCode::SUCCESS
                 } else {
-                    ExitCode::FAILURE
+                    ExitCode::from(NO)
                 })
             }
         }
@@ -73,7 +73,7 @@ struct Cut<'a> {
 }
 
 impl Cut<'_> {
-    /// Python's `_cut` for the session running the command, read from `store`. What does not read says wait: the
+    /// The verdict on the session running the command, read from `store`. What does not read says wait: the
     /// owner lifts a wait, while a member that went on past a stop of its own would act against it.
     fn of(company: &Company<'_>, store: &Store) -> Result<Verdict, Refusal> {
         let cut = Cut {
@@ -100,9 +100,10 @@ impl Cut<'_> {
         };
         let reads = Reads::default();
         // The other members' markers of the same cut are written within the settle time of this one, and no event
-        // says the last of them came: so one wait to the settle deadline, then the cuts read again, as Python's do.
+        // says the last of them came: so one wait to the settle deadline, then the cuts read again.
         let left = self.staff(&directory)?.at(self.now(), &reads).settles(me);
         if !left.is_zero() {
+            #[expect(clippy::disallowed_methods, reason = "no event says the last marker of a cut came")]
             thread::sleep(left);
         }
         let label = |member: &str| directory.label(member).to_owned();

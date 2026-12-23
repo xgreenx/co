@@ -9,7 +9,7 @@
 //! ```json
 //! {"decision": "changes",
 //!  "read": "whole",
-//!  "findings": [{"where": "build/co/cli.py:120", "text": "…", "trigger": "realistic", "fix": "small", "rule": "RC-21"}],
+//!  "findings": [{"where": "src/lib.rs:120", "text": "…", "trigger": "realistic", "fix": "small", "rule": "AB-01"}],
 //!  "components": [{"name": "co verdict's callers", "held": true, "why": "…"}],
 //!  "prior": [{"finding": 1, "fixed": true}, {"finding": 2, "fixed": false, "again": 1}]}
 //! ```
@@ -20,13 +20,15 @@ use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 
-use co_core::{Decision, Fix, PyLines, PythonText, Scope, Tags, Trigger, VerdictText};
+use co_core::{Decision, Fix, Refusal, Scope, Tags, Trigger, VerdictText};
 use serde::de::{DeserializeOwned, IntoDeserializer};
 use serde::{Deserialize, Deserializer};
 use thiserror::Error;
 
 /// What separates the paths a `where` names, besides white space: `a.py:12, b.py:30 (its caller)`.
 const SEPARATORS: &str = ",;()`'\"";
+/// The characters after which Unicode begins a new line.
+const BREAKS: [char; 7] = ['\n', '\u{b}', '\u{c}', '\r', '\u{85}', '\u{2028}', '\u{2029}'];
 /// The tags the thread prints under a finding's text, which a line of the text must not forge.
 const TAGS: [&str; 2] = ["Trigger:", "Fix:"];
 
@@ -76,8 +78,8 @@ pub enum TextError {
     Tag(String),
 }
 
-/// A text the thread prints on one line of its own, so a line break there, any of Python's `splitlines` boundaries,
-/// would read as another finding or tag.
+/// A text the thread prints on one line of its own, so a line break there, any of [`BREAKS`], would read as another
+/// finding or tag.
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
 #[serde(try_from = "String")]
 pub struct Line(String);
@@ -87,7 +89,7 @@ impl TryFrom<String> for Line {
 
     fn try_from(value: String) -> Result<Line, TextError> {
         let Text(value) = Text::try_from(value)?;
-        if value.lines_with_ends().iter().any(|(_, end)| !end.is_empty()) {
+        if value.contains(BREAKS) {
             return Err(TextError::Break);
         }
         Ok(Line(value))
@@ -100,14 +102,14 @@ impl fmt::Display for Line {
     }
 }
 
-/// A text that is not blank, as Python's `str.strip()` reads it.
+/// A text that holds more than white space and control characters.
 struct Text(String);
 
 impl TryFrom<String> for Text {
     type Error = TextError;
 
     fn try_from(value: String) -> Result<Text, TextError> {
-        if value.trim_python().is_empty() {
+        if value.chars().all(|c| c.is_whitespace() || c.is_control()) {
             return Err(TextError::Blank);
         }
         Ok(Text(value))
@@ -128,12 +130,11 @@ impl TryFrom<String> for Body {
         if let Some(fence) = VerdictText::new(&value).unpaired() {
             return Err(TextError::Unpaired(fence.trim_end().to_owned()));
         }
-        let lines = value.py_lines();
-        if let Some(line) = lines
-            .iter()
+        if let Some(line) = value
+            .split(BREAKS)
             .find(|line| TAGS.iter().any(|tag| line.trim_start().starts_with(tag)))
         {
-            return Err(TextError::Tag((*line).to_owned()));
+            return Err(TextError::Tag(line.to_owned()));
         }
         Ok(Body(value))
     }
@@ -142,7 +143,8 @@ impl TryFrom<String> for Body {
 impl Body {
     /// The text as the thread prints it: trimmed, each line after the first indented under the finding's number.
     fn indented(&self) -> String {
-        self.0.trim_python().py_lines().join("\n   ")
+        let text = self.0.trim().replace("\r\n", "\n");
+        text.split(BREAKS).collect::<Vec<_>>().join("\n   ")
     }
 }
 
@@ -183,7 +185,7 @@ impl Place<'_> {
         named.min_by_key(|(at, _)| *at).map(|(_, file)| file)
     }
 
-    /// Its first word before a `:line`, as findings.py's `_files` splits it.
+    /// Its first word before a `:line`.
     fn word(&self) -> Option<&str> {
         let separates = |c: char| c.is_whitespace() || SEPARATORS.contains(c);
         let word = self.0.split(separates).find(|word| !word.is_empty())?;
@@ -302,24 +304,26 @@ impl Findings {
 
     /// Why these findings cannot be recorded on a diff changing `files`, after the reviewer's own last verdict held
     /// the findings `before` (none unless it was a `changes`), or none.
-    pub fn refusal(&self, files: &[String], before: &[Tags]) -> Option<String> {
+    pub fn refusal(&self, files: &[String], before: &[Tags]) -> Option<Refusal> {
         if self.components.is_empty() {
-            return Some("components is empty: list each component the diff can affect".to_owned());
+            return Some(Refusal::new(
+                "components is empty: list each component the diff can affect",
+            ));
         }
         if let Some(fence) = VerdictText::new(&self.text(None)).unpaired() {
-            return Some(format!(
+            return Some(Refusal::new(format!(
                 "the thread text opens a fence it never closes: {:?}: close it in the finding or component that \
                  opens it",
                 fence.trim_end()
-            ));
+            )));
         }
         for (number, finding) in (1..).zip(&self.findings) {
             if !finding.reaches(files) {
-                return Some(format!(
-                    "finding {number}: where {} names no file of the diff: name the file:line, or the file of the \
+                return Some(Refusal::new(format!(
+                    "finding {number}: where {:?} names no file of the diff: name the file:line, or the file of the \
                      diff whose caller reaches the code",
-                    finding.place.0.repr()
-                ));
+                    finding.place.0
+                )));
             }
         }
         if let Some(why) = self.unjudged(files, before) {
@@ -327,56 +331,55 @@ impl Findings {
         }
         let kept = self.findings.iter().filter(|finding| finding.tags().kept()).count();
         match self.decision.0 {
-            Decision::Approve if kept > 0 => Some(format!(
+            Decision::Approve if kept > 0 => Some(Refusal::new(format!(
                 "approve with {kept} finding(s) that count (realistic, or a small fix): the decision is changes"
+            ))),
+            Decision::Changes if kept == 0 => Some(Refusal::new(
+                "changes with no finding that counts (realistic, or a small fix): name one, or the decision is approve",
             )),
-            Decision::Changes if kept == 0 => Some(
-                "changes with no finding that counts (realistic, or a small fix): name one, or the decision is approve"
-                    .to_owned(),
-            ),
             _ => None,
         }
     }
 
     /// Why `prior` does not judge each finding of `before` once, or an open one is carried on by no finding of this
     /// review in its file, or two by one.
-    fn unjudged(&self, files: &[String], before: &[Tags]) -> Option<String> {
+    fn unjudged(&self, files: &[String], before: &[Tags]) -> Option<Refusal> {
         let numbers: Vec<usize> = self.prior.iter().map(|p| p.finding).collect();
         let stray = Numbers::distinct(numbers.iter().copied().filter(|n| !(1..=before.len()).contains(n)));
         if !stray.is_empty() {
-            return Some(format!(
+            return Some(Refusal::new(format!(
                 "prior names finding(s) {}, and your own last verdict on the PR holds {} typed finding(s)",
                 stray,
                 before.len()
-            ));
+            )));
         }
         let twice = Numbers::repeated(numbers.iter().copied());
         if !twice.is_empty() {
-            return Some(format!("prior judges finding(s) {twice} more than once"));
+            return Some(Refusal::new(format!("prior judges finding(s) {twice} more than once")));
         }
         let unjudged = Numbers((1..=before.len()).filter(|n| !numbers.contains(n)).collect());
         if !unjudged.is_empty() {
-            return Some(format!(
+            return Some(Refusal::new(format!(
                 "prior does not judge finding(s) {unjudged} of your own last changes: one entry each, fixed or not"
-            ));
+            )));
         }
         for p in &self.prior {
             if p.fixed && p.again.is_some() {
-                return Some(format!(
+                return Some(Refusal::new(format!(
                     "prior finding {} is fixed: it names no finding again",
                     p.finding
-                ));
+                )));
             }
             if p.fixed {
                 continue;
             }
             let Some(again) = p.again.filter(|again| (1..=self.findings.len()).contains(again)) else {
-                return Some(format!(
+                return Some(Refusal::new(format!(
                     "prior finding {} is not fixed: name the finding of this review that carries it on, again: 1 to \
                      {}",
                     p.finding,
                     self.findings.len()
-                ));
+                )));
             };
             let old = Place(&before[p.finding - 1].place);
             let file = old.first(files).or_else(|| old.word());
@@ -384,16 +387,18 @@ impl Findings {
             if let Some(file) = file
                 && carried.names(file).is_none()
             {
-                return Some(format!(
+                return Some(Refusal::new(format!(
                     "prior finding {} was in {file}, and finding {again} names no place there: name the finding \
                      that carries it on",
                     p.finding
-                ));
+                )));
             }
         }
         let twice = Numbers::repeated(self.prior.iter().filter(|p| !p.fixed).filter_map(|p| p.again));
         if !twice.is_empty() {
-            return Some(format!("prior carries more than one finding on as finding(s) {twice}"));
+            return Some(Refusal::new(format!(
+                "prior carries more than one finding on as finding(s) {twice}"
+            )));
         }
         None
     }

@@ -409,28 +409,12 @@ dependencies = [
 ]
 
 [[package]]
-name = "co-check"
-version = "0.1.0"
-dependencies = [
- "co-core",
- "co-fixtures",
- "co-github",
- "jiff",
- "regex",
- "serde",
- "serde_json",
- "thiserror 2.0.21",
- "toml",
-]
-
-[[package]]
 name = "co-cli"
 version = "0.1.0"
 dependencies = [
  "cargo_metadata",
  "clap",
  "co-adapters",
- "co-check",
  "co-command",
  "co-core",
  "co-fidelity",
@@ -451,14 +435,12 @@ dependencies = [
  "hex",
  "jiff",
  "nix",
- "proc-macro2",
  "regex",
  "rustix",
  "serde",
  "serde_json",
  "sha2",
  "shlex",
- "syn 3.0.10",
  "tempfile",
  "thiserror 2.0.21",
  "toml",
@@ -547,6 +529,8 @@ dependencies = [
  "indexmap",
  "jiff",
  "rustix",
+ "serde",
+ "serde_json",
  "tempfile",
  "tracing",
  "tracing-subscriber",
@@ -595,15 +579,10 @@ dependencies = [
  "candle-nn",
  "candle-transformers",
  "co-core",
- "co-fixtures",
- "hex",
  "indexmap",
- "jiff",
- "regex",
  "serde",
  "serde_json",
  "sha2",
- "tempfile",
  "thiserror 2.0.21",
  "tokenizers",
  "toml",
@@ -797,6 +776,7 @@ dependencies = [
  "co-session",
  "co-store",
  "co-sys",
+ "co-usage",
  "hex",
  "hmac",
  "httparse",
@@ -1281,7 +1261,6 @@ dependencies = [
  "js-sys",
  "libc",
  "r-efi 7.2.0",
- "rand_core 0.10.1",
  "wasm-bindgen",
 ]
 
@@ -1920,7 +1899,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "c3c39e495a89562f371647a166266ac5e2e5e1734a9961edbf41222eab2697d7"
 dependencies = [
  "chacha20",
- "getrandom 0.4.4",
  "rand_core 0.10.1",
 ]
 

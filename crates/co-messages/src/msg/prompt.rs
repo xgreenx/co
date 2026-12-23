@@ -1,4 +1,4 @@
-//! `msg.prompt`: whether the inbox-push mod prompts the calling session now, or what a harness launcher hands its
+//! `msg.prompt`: whether a mod that delivers prompts the calling session now, or what a harness launcher hands its
 //! member. `msg.post`: what a hook adds to a session's prompt, to its next tool result or to the block that keeps its
 //! turn going, recorded, so `msg.prompt` leaves it to that turn. Each first settles what went before.
 
@@ -118,7 +118,7 @@ impl Answer<PromptRoute> for Prompting {
             Ok(heard) => heard,
             Err(delivery) => return Ok(delivery),
         };
-        let reach = self.staff.reach(now.into())?;
+        let reach = self.staff.reach()?;
         Ok(Delivery::Carries(Reading::received(&reach, &heard)?))
     }
 }
@@ -167,7 +167,7 @@ impl Prompting {
         if fresh.is_empty() {
             return Ok(posted);
         }
-        let reach = self.staff.reach(now.into())?;
+        let reach = self.staff.reach()?;
         let received = Reading::received(&reach, &fresh)?;
         let (shown, left) = Shown::fitting(received, ask.room, HookRoom::hook());
         posted.pending |= left > 0 || !shown.is_empty();

@@ -6,17 +6,21 @@ mod known;
 
 use self::decision::{Added, DecisionCommand};
 use self::known::Known;
+use super::awaited::Listed;
 use super::msg::ANSWER;
 use super::note::NoteCommand;
 use clap::{Args, Subcommand};
 use co_core::company::OWNER;
-use co_core::daemon::{self, Daemon};
-use co_core::{At, Build, Config, Home, MANAGER, MergedBy, PullRequestRef, Refusal, ReminderId, Repo, System};
+use co_core::daemon::{self, Daemon, ask};
+use co_core::{
+    At, Build, Config, Home, MANAGER, MergedBy, PullRequestRef, Refusal, ReminderId, Repo, StoreJson, System,
+};
 use co_github::{Gh, GitHub};
 use co_ledger::Day;
 use co_ledger::decisions::{Asker, Ledger, Moment, Recall, Unit};
 use co_ledger::needs::{Needs, OWNERS, Reads};
 use co_ledger::reminders::{self, Reminders};
+use co_messages::awaited::{Item, ListRoute};
 use co_messages::envelope::{InboxAsk, InboxRoute, Received};
 use co_messages::queue::QueueCheck;
 use co_store::roster::{Directory, Session};
@@ -25,6 +29,7 @@ use co_store::task::{TaskFile, Tasks};
 use jiff::Timestamp;
 use jiff::civil::Date;
 use jiff::tz::TimeZone;
+use serde::Serialize;
 use std::collections::{BTreeMap, HashSet};
 use std::error::Error;
 use std::fs;
@@ -32,7 +37,6 @@ use std::io;
 use std::path::PathBuf;
 use std::process::ExitCode;
 
-use crate::cmd::memory::intake::Intake;
 use crate::{Checked, Command, Context};
 
 /// `decision`, `recall`, `needs`, `remind` and `note`.
@@ -43,7 +47,7 @@ pub enum LedgerArgs {
     Decision(DecisionCommand),
     /// What the owner already decided about these terms, word for word, before anyone asks again.
     Recall(RecallArgs),
-    /// What waits on the owner: merges, mainnet issues, reminders, questions, reviews and our stale PRs.
+    /// What waits on the owner: merges, blocking issues, reminders, questions, reviews and our stale PRs.
     Needs(NeedsArgs),
     /// Dated reminders for the owner (manager).
     #[command(subcommand)]
@@ -102,8 +106,8 @@ pub struct RemindAdd {
     /// What to do.
     pub text: String,
     /// The issue or PR it is about.
-    #[arg(long, default_value = "")]
-    pub link: String,
+    #[arg(long)]
+    pub link: Option<String>,
 }
 
 /// `co remind move`.
@@ -130,7 +134,7 @@ const TASK_FILES: [TaskFile; 4] = [
     TaskFile::Questions,
 ];
 
-/// Python's messages log, which `recall --all` reads before the daemon's mail; nothing writes it now.
+/// The store's own messages, older than the daemon's log, which `recall --all` reads before it; nothing writes them.
 const MESSAGES: &str = "messages";
 
 /// How many records a search prints, best first.
@@ -174,7 +178,7 @@ impl Command for LedgerArgs {
             home: company.home()?,
             config: company.config()?,
             build: company.build(),
-            decisions_md: company.build().path().join("..").join("docs").join("decisions.md"),
+            decisions_md: company.build().decisions_md(),
             now: At::from(company.now()),
         };
         let printed = match self {
@@ -186,15 +190,8 @@ impl Command for LedgerArgs {
                     }
                     Added::Recorded(recorded) => recorded,
                 };
-                let sent = Intake::live(company)
-                    .and_then(|live| live.map(|intake| intake.decision(&recorded.decision)).transpose());
-                Intake::said("decision add", sent);
                 let mut printed = recorded.to_string();
-                for member in recorded
-                    .heard
-                    .iter()
-                    .filter(|_| company.var(crate::COMPANY_TASKS).is_none())
-                {
+                for member in recorded.heard.iter().filter(|_| company.copy_folder().is_none()) {
                     printed.push_str(&match recorded.tell(member, company) {
                         Ok(sent) => format!("told {sent}\n"),
                         Err(error) => format!("not told: {member}: {error}\n"),
@@ -215,7 +212,7 @@ impl Command for LedgerArgs {
                     .map_err(|e| Refusal::new(format!("no main checkout: {e}")))?;
                 let real = company.env().clone().real();
                 let tool = |name: &str| real.which_real(name, &main).unwrap_or_else(|| PathBuf::from(name));
-                needs.run(&office, &Gh::new(tool("gh"), tool("git")))?
+                needs.run(&office, &Gh::new(tool("gh")), company.daemon()?)?
             }
             LedgerArgs::Remind(remind) => remind.run(&office)?,
             LedgerArgs::Note(note) => note.run(&office)?,
@@ -288,7 +285,7 @@ impl Office<'_> {
     }
 
     /// The units recall searches, in the order ties keep: `docs/decisions.md`, each task's files, each task's
-    /// meetings, then with `mail` the messages, Python's log and then each of `mail` the log does not hold, and each
+    /// meetings, then with `mail` the messages, the store's own and then each of `mail` it does not hold, and each
     /// task's review threads; and each task's title.
     fn units(&self, mail: Option<&[Received]>) -> Result<(Vec<Unit>, BTreeMap<String, String>), LedgerError> {
         let tasks: Vec<String> = self
@@ -327,7 +324,7 @@ impl Office<'_> {
                 mail.iter()
                     .map(|received| {
                         let envelope = &received.message.envelope;
-                        let heading = format!("{} to {}", envelope.name.0, envelope.address);
+                        let heading = format!("{} to {}", envelope.name, envelope.address);
                         Unit::of_message(&envelope.id.to_string(), &heading, &received.message.text)
                     })
                     .filter(|unit| !held.contains(&unit.file)),
@@ -360,8 +357,9 @@ impl Office<'_> {
 }
 
 impl RecallArgs {
-    /// The records that carry the owner's words on these terms, best first, `limit` of them; with `all`, the caller's
-    /// mail too, every message to or from it that `daemon` holds. Then the members' live notes nearest to them.
+    /// The member's live note nearest to these terms. Then the records that carry the owner's words on them, best first,
+    /// `limit` of them; with `all`, the caller's mail too, every message to or from it that `daemon` holds. Then the
+    /// other notes near them.
     pub fn run(self, office: &Office<'_>, daemon: &dyn Daemon) -> Result<String, LedgerError> {
         let known = Known::of(office.store, office.session, office.home)?;
         if self.topics {
@@ -377,27 +375,51 @@ impl RecallArgs {
         let ledger = Ledger::of(office.store)?;
         let title = |task: &str| titles.get(task).cloned().unwrap_or_default();
         let hits = recall.search(&ledger, &units, title, &office.asker()?);
-        let mut printed = hits.text(self.limit);
+        let notes = known.answer(&self.terms.join(" "), self.limit, self.repo.as_ref());
+        let mut printed = notes.nearest + &hits.text(self.limit);
         if self.all && hits.is_empty() {
             printed.push_str(OWN_MAIL_ONLY);
         }
-        printed.push_str(&known.answer(&self.terms.join(" "), self.limit, self.repo.as_ref()));
+        printed.push_str(&notes.rest);
         Ok(printed)
     }
 }
 
+/// `co needs --json`: the owner's list, null when the daemon did not give it, then the board's sections.
+#[derive(Serialize)]
+struct Pane<B> {
+    waits: Option<Vec<Item>>,
+    #[serde(flatten)]
+    board: B,
+}
+
 impl NeedsArgs {
-    /// What waits on the owner now, as JSON for the pane or as text for a chat, read from `github`.
-    pub fn run(self, office: &Office<'_>, github: &(dyn GitHub + Sync)) -> Result<String, LedgerError> {
+    /// What waits on the owner now, as JSON for the pane or as text for a chat: the owner's list, as `daemon` holds it,
+    /// first, then what `github` and the store say.
+    pub fn run(
+        self,
+        office: &Office<'_>,
+        github: &(dyn GitHub + Sync),
+        daemon: &dyn Daemon,
+    ) -> Result<String, LedgerError> {
         let reads = Reads {
             store: office.store,
             github,
             accounts: OWNERS,
         };
         let needs = Needs::of(&reads, office.now, |pr| office.owner_merges(pr))?;
+        let waits = ask::<ListRoute>(daemon, &(), ANSWER)
+            .inspect_err(|error| tracing::warn!(%error, "co needs: the owner's list was not read"))
+            .ok();
         Ok(match self.json {
-            true => format!("{}\n", needs.to_json()?),
-            false => needs.text(),
+            true => {
+                let pane = Pane {
+                    waits,
+                    board: needs.board(),
+                };
+                format!("{}\n", StoreJson { ascii: false }.write(&pane)?)
+            }
+            false => format!("{}{}", Listed(waits.as_deref()), needs.text()),
         })
     }
 }
@@ -410,7 +432,7 @@ impl RemindCommand {
             let open = write.read_log(reminders::LOG.folder)?.parse::<Reminders>()?;
             let (said, line, kind) = match self {
                 RemindCommand::Add(add) => {
-                    let (r, line) = open.add(add.due, &add.text, &add.link, office.now)?;
+                    let (r, line) = open.add(add.due, &add.text, add.link.as_deref(), office.now)?;
                     (format!("{} due {}: {}\n", r.id, r.due, r.text), line, "reminder")
                 }
                 RemindCommand::Move(moved) => {

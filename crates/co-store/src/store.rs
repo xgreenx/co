@@ -27,7 +27,7 @@ use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::thread::{self, ThreadId};
 use std::time::{Duration, Instant};
 
-use co_core::{Approvals, Clock, CommandRunner, Done, Env, Fold as _, RunError, System, SystemClock};
+use co_core::{Approvals, Clock, CommandRunner, Done, Env, Fold as _, Refusal, RunError, System, SystemClock};
 use jiff::Timestamp;
 use thiserror::Error;
 
@@ -153,7 +153,8 @@ pub enum StoreError {
         /// This store's checkout.
         here: PathBuf,
     },
-    /// The store's work tree is gone from its checkout while git still has its branch or its entry, and a read of a file
+    /// The store's work tree is gone from its checkout while git still has its branch
+    /// or its entry, and a read of a file
     /// never makes it again.
     #[error(
         "the task store {root} is gone, and git still has it. Unless `git worktree list` shows its branch elsewhere, bring it back: \
@@ -252,6 +253,12 @@ pub enum StoreError {
         /// Why.
         source: io::Error,
     },
+}
+
+impl From<StoreError> for Refusal {
+    fn from(error: StoreError) -> Refusal {
+        Refusal::new(error.to_string())
+    }
 }
 
 /// Which checkout may write a store, if any: two clones that both wrote a git-backed one would give out the same ids.
@@ -436,6 +443,11 @@ impl Store {
         }
     }
 
+    /// Now, as the store's clock tells it for each event.
+    pub fn now(&self) -> Timestamp {
+        self.clock.now()
+    }
+
     /// This store with its events' times told by `clock`.
     pub fn with_clock(self, clock: impl Clock + Send + Sync + 'static) -> Store {
         Store {
@@ -464,6 +476,17 @@ impl Store {
     /// Its folder.
     pub fn root(&self) -> &Path {
         &self.root
+    }
+
+    /// Whether the store holds nothing yet: no task, no message and no other log.
+    pub fn is_new(&self) -> Result<bool, StoreError> {
+        for entry in fs::read_dir(&self.root).map_err(|e| self.io("", e))? {
+            let name = entry.map_err(|e| self.io("", e))?.file_name();
+            if !name.as_encoded_bytes().starts_with(b".") {
+                return Ok(false);
+            }
+        }
+        Ok(true)
     }
 
     /// Whether only co writes `path`, in any spelling a disk that ignores case finds it by.
@@ -786,7 +809,7 @@ impl Store {
         let Ok(Some(waiting)) = self.unpublished() else {
             return;
         };
-        if waiting.age(self.clock.now()) > UNPUBLISHED {
+        if waiting.age(self.now()) > UNPUBLISHED {
             tracing::warn!(commits = waiting.count, since = %waiting.since, "co-store: commits wait for co publish");
         }
         if let Some(publish) = &self.publish {
@@ -836,13 +859,15 @@ impl Store {
     }
 
     /// Makes the store writable: a plain folder, the branch, or a new branch when origin has none. The work tree is made
-    /// under the checkout's start lock, so two writers of a new clone make it once.
-    fn start(&self) -> Result<(), StoreError> {
+    /// under the checkout's start lock, so two writers of a new clone make it once. Nothing is made where this store may
+    /// not write.
+    pub fn start(&self) -> Result<(), StoreError> {
+        if self.git && self.present()? {
+            return Ok(());
+        }
+        self.may_write()?;
         if !self.git {
             return fs::create_dir_all(&self.root).map_err(|e| self.io("", e));
-        }
-        if self.present()? {
-            return Ok(());
         }
         let starting = self.start_lock()?;
         let started = self.start_held();
@@ -867,14 +892,28 @@ impl Store {
             self.make_tree(Remake::Yes)?;
             return Ok(());
         }
+        let first = self.first_commit(&main)?;
         self.exclude()?;
         let root = self.root.display().to_string();
         self.git_in(&main)
-            .run(&["worktree", "add", "-q", "--orphan", "-b", BRANCH, &root], None)?;
-        fs::write(self.root.join(".gitignore"), ".lock\n").map_err(|e| self.io(".gitignore", e))?;
-        self.run(&["add", ".gitignore"], None)?;
-        self.run(&["commit", "-q", "-m", "Start the task store"], None)?;
+            .run(&["worktree", "add", "-q", "-b", BRANCH, &root, &first], None)?;
         Ok(())
+    }
+
+    /// The commit a new store starts from, on no branch yet: when git refuses it, as it does without a user name, no
+    /// branch and no work tree stand.
+    fn first_commit(&self, main: &Path) -> Result<String, StoreError> {
+        let git = self.git_in(main);
+        let object = |args: &[&str], input: String| -> Result<String, RunError> {
+            let made = git.bytes(args, input.into_bytes())?;
+            Ok(String::from_utf8_lossy(&made).trim().to_owned())
+        };
+        let ignored = object(&["hash-object", "-w", "--stdin"], ".lock\n".to_owned())?;
+        let tree = object(&["mktree"], format!("100644 blob {ignored}\t.gitignore\n"))?;
+        Ok(object(
+            &["commit-tree", &tree, "-m", "Start the task store"],
+            String::new(),
+        )?)
     }
 
     /// Whether the store's work tree stands: only "not found" means that it does not, so a store this process may not
@@ -1160,7 +1199,8 @@ impl Store {
         }
     }
 
-    /// `task_id` when it is spelt as task folders are (`T-` and at least four digits); else no task. A disk that ignores
+    /// `task_id` when it is spelt as task folders are (`T-` and at least four digits);
+    /// else no task. A disk that ignores
     /// case, the Mac's, opens `t-0001` as T-0001's folder, so a lookup under another spelling would read or write
     /// T-0001 under a name it never had.
     fn spelt<'a>(&self, task_id: &'a str) -> Result<&'a str, StoreError> {

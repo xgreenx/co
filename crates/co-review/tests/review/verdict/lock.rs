@@ -1,5 +1,5 @@
 //! A verdict reads GitHub's carry for the PR it judges before it takes the store lock, and reuses those answers under
-//! the lock however long it waited for it (Python's `Store.warm` and `Carry.steady`), so no co command waiting on the
+//! the lock however long it waited for it, so no co command waiting on the
 //! lock waits on GitHub too.
 
 use std::cell::Cell;
@@ -68,6 +68,10 @@ impl Carries for Watched<'_> {
     fn hold(&mut self, held: bool) {
         self.carry.hold(held);
     }
+
+    fn expect(&mut self, urls: &[&str]) {
+        self.carry.expect(urls);
+    }
 }
 
 /// The GitHub reads the carry took under the store lock for `key`'s `decision` at `sha`, after the peer's `earlier`
@@ -79,7 +83,6 @@ fn read_under_lock(earlier: Verdict, key: &str, decision: Decision, sha: &str) -
     bench.github.older.insert(URL.into(), vec![OLD.into()]);
     bench.github.parents_fail = true;
     bench.github.compare_any = Some(Compare {
-        status: "ahead".into(),
         files: Vec::new(),
         merge_base: String::new(),
     });

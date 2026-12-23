@@ -7,7 +7,8 @@
                 "baseRefName": "main",
                 "isCrossRepository": false,
                 "author": {
-                    "login": "acme-agent"
+                    "login": "acme-agent",
+                    "__typename": "Bot"
                 },
                 "isDraft": false,
                 "head": {
@@ -21,39 +22,21 @@
                                         "nodes": [
                                             {
                                                 "__typename": "CheckRun",
+                                                "id": "run-1",
                                                 "name": "Unit tests",
-                                                "conclusion": "FAILURE",
-                                                "annotations": {
-                                                    "nodes": [
-                                                        {
-                                                            "message": "The job was not started because recent account payments have failed or your spending limit needs to be increased. Please check the 'Billing & plans' section in your settings"
-                                                        }
-                                                    ]
-                                                }
+                                                "conclusion": "FAILURE"
                                             },
                                             {
                                                 "__typename": "CheckRun",
+                                                "id": "run-2",
                                                 "name": "Benchmarks",
-                                                "conclusion": "FAILURE",
-                                                "annotations": {
-                                                    "nodes": [
-                                                        {
-                                                            "message": "The job was not started because recent account payments have failed or your spending limit needs to be increased. Please check the 'Billing & plans' section in your settings"
-                                                        }
-                                                    ]
-                                                }
+                                                "conclusion": "FAILURE"
                                             },
                                             {
                                                 "__typename": "CheckRun",
+                                                "id": "run-3",
                                                 "name": "Release build",
-                                                "conclusion": "FAILURE",
-                                                "annotations": {
-                                                    "nodes": [
-                                                        {
-                                                            "message": "The job was not started because recent account payments have failed or your spending limit needs to be increased. Please check the 'Billing & plans' section in your settings"
-                                                        }
-                                                    ]
-                                                }
+                                                "conclusion": "FAILURE"
                                             }
                                         ]
                                     }

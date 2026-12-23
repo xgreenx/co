@@ -3,53 +3,39 @@
 use std::collections::BTreeSet;
 use std::sync::LazyLock;
 
+use co_core::pattern;
 use regex::Regex;
 
-static TASK_ID: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\bT-\d{4,}\b").expect("TASK_ID is a valid pattern"));
+static TASK_ID: LazyLock<Regex> = pattern!(r"\bT-\d{4,}\b");
 /// A PR's link: its `owner/repo` and number.
-pub(crate) static PR_URL: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"github\.com/([\w.-]+/[\w.-]+)/pull/(\d+)").expect("PR_URL is a valid pattern"));
-static PR_NUMBER: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"\bPR[ #]+(\d+)\b").expect("PR_NUMBER is a valid pattern"));
+pub(crate) static PR_URL: LazyLock<Regex> = pattern!(r"github\.com/([\w.-]+/[\w.-]+)/pull/(\d+)");
+static PR_NUMBER: LazyLock<Regex> = pattern!(r"\bPR[ #]+(\d+)\b");
 /// The reminders the harness adds to a prompt: they name what the harness saw, not what the prompt asks.
-pub(crate) static REMINDER: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"(?s)<system-reminder>.*?</system-reminder>").expect("REMINDER is a valid pattern"));
+pub(crate) static REMINDER: LazyLock<Regex> = pattern!(r"(?s)<system-reminder>.*?</system-reminder>");
 /// A request a standing member takes: the messages `co msg inbox` prints, each under its header line. `co` is matched
 /// by its subcommands: a session may run it from a branch's build. `msg inbox --all` prints the history, read messages
 /// too, and asks for nothing.
-static INBOX: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\bmsg\s+inbox\b").expect("INBOX is a valid pattern"));
-pub(crate) static MESSAGE: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"(?m)^M-\d+ from ").expect("MESSAGE is a valid pattern"));
+static INBOX: LazyLock<Regex> = pattern!(r"\bmsg\s+inbox\b");
+pub(crate) static MESSAGE: LazyLock<Regex> = pattern!(r"(?m)^M-\d+ from ");
 /// A message as co's hooks and prompts carry it to a session: its header line, then its text with every line quoted. A
 /// header line quoted in another's text is none, and one too long to carry has no text under it.
-static CARRIED: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"(?m)^(M-\d+) from .*((?:\n> .*)+)").expect("CARRIED is a valid pattern"));
+static CARRIED: LazyLock<Regex> = pattern!(r"(?m)^(M-\d+) from .*((?:\n> .*)+)");
 /// The task of a verdict or thread entry a member writes.
-pub(crate) static VERDICT: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"\b(?:verdict|thread)\s+(T-\d{4,})\b").expect("VERDICT is a valid pattern"));
+pub(crate) static VERDICT: LazyLock<Regex> = pattern!(r"\b(?:verdict|thread)\s+(T-\d{4,})\b");
 /// What ties a transcript to the app id `co`'s log names: the messages its own `co msg send` reports and its `co msg
 /// read` marks. A send's other output, a message quoted in a body, names nothing.
-pub(crate) static SEND: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"\bmsg\s+send\b").expect("SEND is a valid pattern"));
-pub(crate) static SENT: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"(?m)^sent (M-\d+) to ").expect("SENT is a valid pattern"));
-pub(crate) static READ: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"\bmsg\s+read((?:\s+M-\d+)+)").expect("READ is a valid pattern"));
-pub(crate) static MESSAGE_ID: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"M-\d+").expect("MESSAGE_ID is a valid pattern"));
+pub(crate) static SEND: LazyLock<Regex> = pattern!(r"\bmsg\s+send\b");
+pub(crate) static SENT: LazyLock<Regex> = pattern!(r"(?m)^sent (M-\d+) to ");
+pub(crate) static READ: LazyLock<Regex> = pattern!(r"\bmsg\s+read((?:\s+M-\d+)+)");
+pub(crate) static MESSAGE_ID: LazyLock<Regex> = pattern!(r"M-\d+");
 /// A turn the session did not start on a person's or a session's word: an agent or a command finished, CI moved, a
 /// linked session reported.
-pub(crate) static NOTICE: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"<(?:task-notification|side-sessions-event|ci-monitor-event)\b").expect("NOTICE is a valid pattern")
-});
+pub(crate) static NOTICE: LazyLock<Regex> = pattern!(r"<(?:task-notification|side-sessions-event|ci-monitor-event)\b");
 /// Records a person's slash command leaves: they continue the turn before them.
-pub(crate) static COMMAND: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"^\s*<(?:local-command-caveat|command-name|local-command-stdout|local-command-stderr)\b")
-        .expect("COMMAND is a valid pattern")
-});
+pub(crate) static COMMAND: LazyLock<Regex> =
+    pattern!(r"^\s*<(?:local-command-caveat|command-name|local-command-stdout|local-command-stderr)\b");
 /// A subagent launched to review.
-pub(crate) static REVIEW: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"(?i)\breview|\bre-?check|\baudit|\bverdict").expect("REVIEW is a valid pattern"));
+pub(crate) static REVIEW: LazyLock<Regex> = pattern!(r"(?i)\breview|\bre-?check|\baudit|\bverdict");
 
 /// Task ids, PR links as `owner/repo#n` and bare PR numbers as `#n`, sorted.
 pub fn refs(text: &str) -> Vec<String> {

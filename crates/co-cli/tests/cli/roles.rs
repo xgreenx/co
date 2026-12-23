@@ -16,6 +16,7 @@ use co_cli::main_head::MainHead;
 use co_core::company::CHECKOUT;
 use co_core::{At, Build, Env};
 use co_fixtures::github::Repo;
+use co_fixtures::roles::{ORG, REVIEWER, ROLES, THINKING};
 use co_fixtures::tasks::{TaskFolder, session};
 use co_fixtures::{Prepared, Program};
 use co_roles::roles::{Catalog, Checkout, Compose, EXPORT, PROMPTS, Personality};
@@ -24,14 +25,6 @@ use tempfile::TempDir;
 
 type Outcome<T = ()> = Result<T, Box<dyn Error>>;
 
-/// The developer's role, the personality pin and the common reads.
-const ROLES: &str = include_str!("../../../co-roles/tests/fixtures/roles/roles.toml");
-/// The reviewer's role, which the positions table's developer row names.
-const REVIEWER: &str = include_str!("../../../co-roles/tests/fixtures/roles/reviewer.toml");
-/// A positions table whose developer row names `developer` and `reviewer`.
-const ORG: &str = include_str!("../../../co-roles/tests/fixtures/roles/org.md");
-/// `roles/THINKING.md`, holding the sections every session reads at start.
-const THINKING: &str = include_str!("../../../co-roles/tests/fixtures/roles/THINKING.md");
 /// The commit the fixture's `build/roles.toml` names, replaced with the personality remote's.
 const FIXTURE_PIN: &str = "cccccccccccccccccccccccccccccccccccccccc";
 /// A launcher that names its checkout and runs that checkout's binary.
@@ -174,15 +167,20 @@ impl World {
 
     /// `co <args>` as a member runs it in the company checkout on the task store.
     fn co(&self, args: &[&str]) -> Outcome<Done> {
+        self.co_in(&self.root, args)
+    }
+
+    /// `co <args>` of the company checkout as a member runs it in `folder`.
+    fn co_in(&self, folder: &Path, args: &[&str]) -> Outcome<Done> {
         let output = Command::new(env!("CARGO_BIN_EXE_co"))
             .args(args)
             .env_clear()
             .env("PATH", self.path())
             .env("HOME", self.dir.path().join("home"))
             .env("CO_CHECKOUT", &self.root)
-            .env("COMPANY_TASKS", self.tasks.root())
+            .env("CO_STORE", self.tasks.root())
             .env("CLAUDE_CODE_HOST_SESSION_ID", "local_dev")
-            .current_dir(&self.root)
+            .current_dir(folder)
             .output()?;
         Done::of(output)
     }
@@ -237,7 +235,7 @@ impl World {
             .env("PATH", self.path())
             .env("HOME", self.dir.path().join("home"))
             .env("CLAUDE_PROJECT_DIR", &self.root)
-            .env("COMPANY_TASKS", self.tasks.root())
+            .env("CO_STORE", self.tasks.root())
             .env("CLAUDE_CODE_HOST_SESSION_ID", format!("local_{key}"))
             .current_dir(&self.root)
             .output()?;
@@ -347,6 +345,83 @@ fn a_second_sync_at_the_same_pin_starts_no_git_process_and_writes_nothing() -> O
     assert_eq!(second.stdout, held, "{second}");
     assert_eq!(world.gits()?, Vec::<String>::new());
     assert_eq!(snapshot(&world.root)?, before);
+    Ok(())
+}
+
+/// A pin without role prompts serves none: the sync names what main lacks and says of no folder that it holds them.
+/// Break: name every kept pin's folder.
+#[test]
+fn a_pin_without_role_prompts_is_named_and_never_as_served() -> Outcome {
+    let world = World::open()?;
+    world.root.run(&["rm", "-rq", "--cached", ".claude/agents"]);
+    world.root.run(&["commit", "-qm", "no prompts"]);
+    world.root.run(&["fetch", "-q", "origin"]);
+    let bare = world.root.run(&["rev-parse", "HEAD"]);
+    let synced = world.sync_as(&bare, &world.task)?;
+    assert_eq!(synced.code, Some(1), "{synced}");
+    let lacks = format!(".claude/agents is missing at {}: `co roles gen` writes it", &bare[..7]);
+    assert!(synced.stdout.contains(&lacks), "{synced}");
+    assert!(!synced.stdout.contains("holds the prompts"), "{synced}");
+    assert!(!world.prompts(&bare).exists(), "{synced}");
+    Ok(())
+}
+
+/// `co roles check` and `co roles gen` work on the checkout they are called in, though the main one's `bin/co` starts
+/// them; outside the company's repository they take the main one. Break: read `CO_CHECKOUT` alone.
+#[test]
+fn check_and_gen_take_the_checkout_they_are_called_in() -> Outcome {
+    let world = World::open()?;
+    let first = world.sync()?;
+    assert_eq!(first.code, Some(0), "{first}");
+    let tree = fs::canonicalize(world.dir.path())?.join("branch");
+    world
+        .root
+        .run(&["worktree", "add", "-q", "-b", "branch", &tree.display().to_string()]);
+    let card = tree.join(".claude/agents/developer.md");
+    let composed = fs::read_to_string(&card)?;
+    write(&card, &format!("{composed}<<<<<<< a conflict mark\n"))?;
+
+    let drifted = world.co_in(&tree.join("docs"), &["roles", "check"])?;
+    assert_eq!(drifted.code, Some(3), "{drifted}");
+    assert!(
+        drifted
+            .stdout
+            .starts_with(&format!("company checkout: {}\n", tree.display())),
+        "{drifted}"
+    );
+    assert!(drifted.stdout.contains("developer.md"), "{drifted}");
+
+    let written = world.co_in(&tree, &["roles", "gen"])?;
+    assert_eq!(written.code, Some(0), "{written}");
+    assert_eq!(fs::read_to_string(&card)?, composed);
+    let clean = world.co_in(&tree, &["roles", "check"])?;
+    assert_eq!(clean.code, Some(0), "{clean}");
+
+    write(&card, "drifted again\n")?;
+    let outside = world.co_in(world.dir.path(), &["roles", "check"])?;
+    assert_eq!(outside.code, Some(0), "{outside}");
+    let main = format!("company checkout: {}\n", world.root.display());
+    assert!(outside.stdout.starts_with(&main), "{outside}");
+    Ok(())
+}
+
+/// `co roles show` reads the checkout of its `bin/co` and names it on standard error to a caller who stands in another
+/// one, its output unchanged. Break: drop the line; the caller takes the file for its branch's.
+#[test]
+fn show_names_the_checkout_it_reads_to_a_caller_in_another() -> Outcome {
+    let world = World::open()?;
+    let tree = fs::canonicalize(world.dir.path())?.join("branch");
+    world
+        .root
+        .run(&["worktree", "add", "-q", "-b", "branch", &tree.display().to_string()]);
+    let show = ["roles", "show", "agents/developer.md"];
+    let here = world.co(&show)?;
+    assert_eq!((here.code, here.stderr.as_str()), (Some(0), ""), "{here}");
+    let there = world.co_in(&tree, &show)?;
+    assert_eq!((there.code, &there.stdout), (Some(0), &here.stdout), "{there}");
+    let (read, own) = (world.root.display(), tree.display());
+    let told = format!("co roles: this reads {read}; for {own}, where you stand, run {own}/bin/co\n");
+    assert_eq!(there.stderr, told);
     Ok(())
 }
 

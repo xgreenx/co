@@ -1,13 +1,14 @@
-//! `next`, what waits on the caller, and `hook-listen`, the server for GitHub's webhook deliveries.
+//! `next`, what waits on the caller, and `webhook`, the server for GitHub's webhook deliveries.
 
 use clap::Subcommand;
-use co_core::Refusal;
-use co_github::GitHub;
+use co_core::{Refusal, daemon};
+use co_github::NoCarry;
 use co_messages::queue::QueueCheck;
 use co_watch::hook::{Listener, PORT, Secret};
-use co_watch::next::{Next, Reads};
+use co_watch::next::{Next, NextRoute, Reads};
 use std::io::Write;
 use std::process::ExitCode;
+use std::time::Duration;
 
 use crate::cmd::msg::Print;
 use crate::{Checked, Command, Company, Context};
@@ -15,7 +16,10 @@ use crate::{Checked, Command, Company, Context};
 /// The file the owner writes the App's webhook secret to, in the watcher's folder: mode 600, 64 hex characters.
 const WEBHOOK_SECRET: &str = "github-webhook-secret";
 
-/// `next` and `hook-listen`.
+/// How long `co next` waits for the daemon: it folds every task's log and asks GitHub how the caller's PRs stand.
+const NEXT: Duration = Duration::from_secs(50);
+
+/// `next` and `webhook`.
 #[derive(Debug, Subcommand)]
 pub enum WatchArgs {
     /// What waits on you: your moves on open tasks, the asks you owe an answer, and the PRs of your moves whose CI
@@ -23,21 +27,22 @@ pub enum WatchArgs {
     Next,
     /// Listen on 127.0.0.1:18795, behind a tunnel at /github, for the GitHub App's webhook deliveries, and
     /// hand each signed one to the co daemon.
-    HookListen,
+    #[command(alias = "hook-listen")]
+    Webhook,
 }
 
 impl Command for WatchArgs {
     fn queue(&self) -> QueueCheck {
         match self {
             // A read, and a server launchd starts, which waits on no one's queue.
-            WatchArgs::Next | WatchArgs::HookListen => QueueCheck::Read,
+            WatchArgs::Next | WatchArgs::Webhook => QueueCheck::Read,
         }
     }
 
     fn run(self, ctx: &mut Context<'_>, _checked: Checked<Self>) -> Result<ExitCode, Refusal> {
         match self {
             WatchArgs::Next => ctx.company.print_next(&mut *ctx.out),
-            WatchArgs::HookListen => ctx.company.hook_listen(),
+            WatchArgs::Webhook => ctx.company.webhook(),
         }
     }
 }
@@ -45,28 +50,32 @@ impl Command for WatchArgs {
 impl Company<'_> {
     /// Reads the secret, binds the port and serves until accepting fails. It runs as a launchd agent, which restarts
     /// it.
-    fn hook_listen(&self) -> Result<ExitCode, Refusal> {
+    fn webhook(&self) -> Result<ExitCode, Refusal> {
         let secret = Secret::read(&self.home()?.watcher().join(WEBHOOK_SECRET))
-            .map_err(|e| Refusal::new(format!("co hook-listen: {e}")))?;
+            .map_err(|e| Refusal::new(format!("co webhook: {e}")))?;
         let daemon = self.socket()?.clone();
         let stopped = Listener::new(secret, daemon).listen();
-        Err(Refusal::new(format!("co hook-listen: 127.0.0.1:{PORT}: {stopped}")))
+        Err(Refusal::new(format!("co webhook: 127.0.0.1:{PORT}: {stopped}")))
     }
 
-    /// Prints what waits on the caller, read from the store as committed and from GitHub, which a `COMPANY_TASKS`
-    /// folder's PRs are not on.
+    /// Prints what waits on the caller.
     fn print_next(&self, out: &mut dyn Write) -> Result<ExitCode, Refusal> {
-        let github = self.pr_states()?;
-        let mut carry = github.as_ref().map(|github| self.carry(github)).transpose()?;
-        let config = self.config()?;
+        out.print(self.next()?)?;
+        Ok(ExitCode::SUCCESS)
+    }
+
+    /// What waits on the caller: folded here with no carry on a `CO_STORE` folder, whose PRs GitHub does not hold, else
+    /// the daemon's.
+    fn next(&self) -> Result<Next, Refusal> {
+        let refused = |error: String| Refusal::new(format!("co next: {error}"));
+        if self.copy_folder().is_none() {
+            return daemon::ask::<NextRoute>(self.daemon()?, &(), NEXT).map_err(|error| refused(error.to_string()));
+        }
         let reads = Reads {
             store: self.reader()?,
-            merge: &config.approvals.merge,
-            github: github.as_ref().map(|github| github as &dyn GitHub),
+            merge: &self.config()?.approvals.merge,
+            github: None,
         };
-        let next = Next::of(&self.session()?.id, &reads, &mut carry, self.queue()?)
-            .map_err(|error| Refusal::new(format!("co next: {error}")))?;
-        out.print(next)?;
-        Ok(ExitCode::SUCCESS)
+        Next::of(&self.session()?.id, &reads, &mut NoCarry, self.queue()?).map_err(|error| refused(error.to_string()))
     }
 }

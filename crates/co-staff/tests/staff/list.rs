@@ -6,9 +6,9 @@ use std::fs;
 use std::sync::Arc;
 
 use co_core::{
-    At, LauncherRecord, Limit, MemberName, Never, Pid, ProcessStart, SessionRecords, StaffLimits, StaffList, Wakes,
+    At, LauncherRecord, Limit, Never, Pid, Presence, ProcessStart, SessionRecords, StaffLimits, StaffList, Wakes,
 };
-use co_fixtures::Suite;
+use co_fixtures::{Suite, member_name};
 use co_messages::messages::mailroom::{History, Mailroom};
 use co_messages::messages::record::{MessageId, Record, Sent};
 use co_messages::messages::room::Room;
@@ -29,7 +29,7 @@ struct Staff {
 
 impl Staff {
     /// dev-1, down with two unread; rev-1, a reviewer the watcher woke; kimi-1, a developer in another harness whose
-    /// launcher never ran; lead-1, paused at its plan's limit.
+    /// launcher never ran; lead-1, down.
     fn open() -> Result<Staff, Box<dyn Error>> {
         let suite = Suite::open()?;
         let store = Store::folder(suite.root().join("tasks"));
@@ -41,19 +41,11 @@ impl Staff {
             role: role.into(),
             harness: harness.into(),
         };
-        let paused = Change::Paused {
-            at,
-            name: "lead-1".into(),
-            until: "2026-12-18T05:00:00+00:00".parse()?,
-            reason: "five-hour limit".into(),
-            asking: Vec::new(),
-        };
         let changes = [
             hire("dev-1", "developer", "claude"),
             hire("rev-1", "reviewer", "claude"),
             hire("kimi-1", "developer", "kimi"),
             hire("lead-1", "team-lead", "claude"),
-            paused,
         ];
         let lines = changes.iter().map(Change::line).collect::<Result<Vec<_>, _>>()?;
         store.write(|write| write.add_lines("staff", &lines, "hire"))?;
@@ -80,7 +72,7 @@ impl Staff {
             launchers: Launchers(suite.root().join("co-harness")),
             limits: StaffLimits {
                 limits: vec![Limit {
-                    member: MemberName("dev-1".into()),
+                    member: member_name("dev-1"),
                     never: Never::Reviews,
                     reason: "a test".into(),
                 }],
@@ -104,15 +96,17 @@ impl Staff {
             no_deadline: false,
             answer: false,
             reply: None,
+            asks_back: false,
+            follows: None,
             offer: false,
             wake: None,
         }))
     }
 }
 
-/// Each member's state, unread count, pause, last wake and limits, by role then name, as the board reads them.
+/// Each member's state, unread count, last wake and limits, by role then name, as the board reads them.
 #[test]
-fn the_list_gives_each_member_s_state_queue_and_pause() -> Outcome {
+fn the_list_gives_each_member_s_state_and_queue() -> Outcome {
     let staff = Staff::open()?;
     let list = staff.standings.list()?;
     let woke = staff
@@ -126,14 +120,13 @@ fn the_list_gives_each_member_s_state_queue_and_pause() -> Outcome {
         concat!(
             r#"{{"v": 1, "staff": ["#,
             r#"{{"session": "local_dev-1", "name": "dev-1", "role": "developer", "hired": "{at}", "state": "down", "#,
-            r#""unread": 2, "paused": null, "woke": null, "limits": ["takes no reviews (a test)"]}}, "#,
+            r#""unread": 2, "woke": null, "limits": ["takes no reviews (a test)"]}}, "#,
             r#"{{"session": "local_kimi-1", "name": "kimi-1", "role": "developer", "hired": "{at}", "state": "down", "#,
-            r#""unread": 0, "paused": null, "woke": null}}, "#,
+            r#""unread": 0, "woke": null}}, "#,
             r#"{{"session": "local_rev-1", "name": "rev-1", "role": "reviewer", "hired": "{at}", "#,
-            r#""state": "headless", "unread": 0, "paused": null, "woke": "{woke}"}}, "#,
+            r#""state": "headless", "unread": 0, "woke": "{woke}"}}, "#,
             r#"{{"session": "local_lead-1", "name": "lead-1", "role": "team-lead", "hired": "{at}", "#,
-            r#""state": "paused until 2026-12-18 05:00 UTC", "unread": 0, "#,
-            r#""paused": {{"until": "2026-12-18T05:00:00+00:00", "reason": "five-hour limit"}}, "woke": null}}]}}"#
+            r#""state": "down", "unread": 0, "woke": null}}]}}"#
         ),
         at = AT,
         woke = woke,
@@ -157,7 +150,7 @@ fn the_table_prints_a_member_a_line() -> Outcome {
                 "dev-1                developer              down     2 unread, takes no reviews (a test)\n",
                 "kimi-1               developer              down     0 unread\n",
                 "rev-1                reviewer               headless 0 unread, woke {}\n",
-                "lead-1               team-lead              paused until 2026-12-18 05:00 UTC 0 unread\n",
+                "lead-1               team-lead              down     0 unread\n",
             ),
             woke
         )
@@ -179,14 +172,14 @@ fn a_launcher_reads_idle_between_summons_and_working_during_one() -> Outcome {
         ..LauncherRecord::default()
     };
     between.save(&folder)?;
-    assert_eq!(launchers.state("kimi-1"), "idle");
+    assert_eq!(launchers.state("kimi-1"), Presence::Idle);
     LauncherRecord {
         harness: Some(me.clone()),
         busy: true,
         ..between.clone()
     }
     .save(&folder)?;
-    assert_eq!(launchers.state("kimi-1"), "working");
+    assert_eq!(launchers.state("kimi-1"), Presence::Working);
     LauncherRecord {
         launcher: Some(ProcessStart {
             started: "never".to_owned(),
@@ -195,19 +188,19 @@ fn a_launcher_reads_idle_between_summons_and_working_during_one() -> Outcome {
         ..LauncherRecord::default()
     }
     .save(&folder)?;
-    assert_eq!(launchers.state("kimi-1"), "down");
+    assert_eq!(launchers.state("kimi-1"), Presence::Down);
     Ok(())
 }
 
-/// A member that is off reads `off` with its reason, whatever its sessions or pause say, and nothing waits on it.
+/// A member that is off reads `off` with its reason, whatever its sessions say, and nothing waits on it.
 ///
-/// Break: count its unread messages, and the line reads 2 unread; take the pause first, and lead-1 reads paused.
+/// Break: count its unread messages, and the line reads 2 unread.
 #[test]
 fn a_member_that_is_off_lists_as_off_with_nothing_unread() -> Outcome {
     let mut staff = Staff::open()?;
     staff.standings.limits.limits = ["dev-1", "lead-1"]
         .map(|name| Limit {
-            member: MemberName(name.into()),
+            member: member_name(name),
             never: Never::Anything,
             reason: "a test".into(),
         })

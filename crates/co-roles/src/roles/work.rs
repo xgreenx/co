@@ -12,7 +12,7 @@ use std::path::{Path, PathBuf};
 use std::sync::LazyLock;
 use std::time::Duration;
 
-use co_core::{Command, CommandRunner, Env, PyLines, Realpath, System};
+use co_core::{Command, CommandRunner, Env, Realpath, System, pattern};
 use percent_encoding::percent_decode_str;
 use regex::Regex;
 use thiserror::Error;
@@ -21,18 +21,15 @@ use thiserror::Error;
 const REMOTE: Duration = Duration::from_secs(60);
 /// A git in the folder that runs this long is hung.
 const LOCAL: Duration = Duration::from_secs(3600);
-static NAME: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^[A-Za-z0-9][A-Za-z0-9._-]*$").expect("a valid pattern"));
+static NAME: LazyLock<Regex> = pattern!(r"^[A-Za-z0-9][A-Za-z0-9._-]*$");
 /// What a build tool's cache starts its CACHEDIR.TAG with: cargo's downloads and targets, scarb's targets.
 const CACHE: &[u8] = b"Signature: 8a477f597d28d172789f06886806bc55";
 /// What git keeps in a repository's own folder besides `modules` and `worktrees`.
 const INTERNAL: [&str; 7] = ["branches", "hooks", "info", "lfs", "logs", "objects", "refs"];
 /// What a clone's config holds that names no command; an unpacked tree's folder may look bare and name one.
-static PLAIN: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(
-        r"^(?:core\.(bare|filemode|ignorecase|precomposeunicode|repositoryformatversion|symlinks)|remote\..+\.(fetch|mirror|tagopt|url)|branch\..+\.(merge|remote)|user\.(email|name))$",
-    )
-    .expect("a valid pattern")
-});
+static PLAIN: LazyLock<Regex> = pattern!(
+    r"^(?:core\.(bare|filemode|ignorecase|precomposeunicode|repositoryformatversion|symlinks)|remote\..+\.(fetch|mirror|tagopt|url)|branch\..+\.(merge|remote)|user\.(email|name))$"
+);
 
 /// Why a work folder stays.
 #[derive(Debug, Error)]
@@ -171,7 +168,7 @@ impl Repo {
             "--is-bare-repository",
         ];
         let out = path.git(&args)?;
-        let lines = out.py_lines();
+        let lines: Vec<&str> = out.lines().collect();
         let [git_dir, common, bare] = lines[..] else {
             return Err(WorkError::Git {
                 cwd: path.to_path_buf(),
@@ -200,7 +197,7 @@ impl Repo {
                 "--name-only",
                 "--list",
             ])?;
-            if let Some(odd) = names.py_lines().into_iter().find(|name| !PLAIN.is_match(name)) {
+            if let Some(odd) = names.lines().find(|name| !PLAIN.is_match(name)) {
                 return Err(WorkError::Config {
                     path: path.to_path_buf(),
                     name: odd.to_owned(),
@@ -245,7 +242,7 @@ impl Repo {
             "--untracked-files=normal",
             "--ignore-submodules=none",
         ])?;
-        Ok(out.py_lines().into_iter().map(str::to_owned).collect())
+        Ok(out.lines().map(str::to_owned).collect())
     }
 
     fn stashes(&self) -> Result<u64, WorkError> {
@@ -274,8 +271,7 @@ impl Repo {
     fn worktrees(&self) -> Result<Vec<PathBuf>, WorkError> {
         let out = self.git(&["worktree", "list", "--porcelain"])?;
         Ok(out
-            .py_lines()
-            .into_iter()
+            .lines()
             .filter_map(|line| line.strip_prefix("worktree "))
             .map(PathBuf::from)
             .collect())
@@ -285,8 +281,7 @@ impl Repo {
     fn remotes(&self) -> Result<Vec<(String, String)>, WorkError> {
         let names = self.git(&["remote"])?;
         names
-            .py_lines()
-            .into_iter()
+            .lines()
             .map(|name| {
                 Ok((
                     name.to_owned(),
@@ -606,7 +601,7 @@ impl Audit<'_> {
         listed.extend(known[1..].iter().map(String::as_str));
         listed.push("--stdin");
         let out = repo.git_fed(&listed, &at_remote, LOCAL)?;
-        let found = out.py_lines();
+        let found: Vec<&str> = out.lines().collect();
         let Some(newest) = found.first() else {
             return Ok(None);
         };
@@ -629,8 +624,7 @@ impl Audit<'_> {
             .or_insert_with(|| {
                 let out = repo.git_fed(&["ls-remote", "--quiet", "--", name], "", REMOTE).ok()?;
                 Some(
-                    out.py_lines()
-                        .into_iter()
+                    out.lines()
                         .filter_map(|line| line.split('\t').next())
                         .map(str::to_owned)
                         .collect(),

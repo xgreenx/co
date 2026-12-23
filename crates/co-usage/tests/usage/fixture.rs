@@ -5,7 +5,7 @@ use std::fs::{self, OpenOptions};
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
 
-use co_core::{At, Build, Pid, SessionRecord, SessionRecords, StaffRow};
+use co_core::{At, Build, Pid, Presence, SessionRecord, SessionRecords, StaffRow};
 use co_store::board::{Listed, ListedStep, Member, Pr};
 use co_store::task::{Step, Turn, Who};
 use co_usage::document::TaskSpend;
@@ -335,20 +335,25 @@ pub(crate) struct Spent {
     pub(crate) at: String,
     pub(crate) model: String,
     pub(crate) asked: Vec<String>,
+    #[serde(flatten)]
+    pub(crate) tokens: SpentTokens,
+}
+
+/// The tokens of a [`Spent`] turn.
+#[derive(Clone, Copy, Default, Serialize)]
+pub(crate) struct SpentTokens {
     pub(crate) input: u64,
     pub(crate) cache_read: u64,
     pub(crate) output: u64,
 }
 
 impl Spent {
-    pub(crate) fn of(at: &str, model: &str, asked: &[&str], input: u64, cache_read: u64, output: u64) -> Spent {
+    pub(crate) fn of(at: &str, model: &str, asked: &[&str], tokens: SpentTokens) -> Spent {
         Spent {
             at: at.to_owned(),
             model: model.to_owned(),
             asked: asked.iter().map(|id| (*id).to_owned()).collect(),
-            input,
-            cache_read,
-            output,
+            tokens,
         }
     }
 }
@@ -570,7 +575,6 @@ pub(crate) fn linked(url: &str) -> Pr {
         },
         seats: Vec::new(),
         rounds: Vec::new(),
-        held_until: None,
     }
 }
 
@@ -581,9 +585,8 @@ pub(crate) fn standing(session: &str, role: &str) -> StaffRow {
         name: session.strip_prefix("local_").unwrap_or(session).to_owned(),
         role: role.to_owned(),
         hired: String::new(),
-        state: "idle".to_owned(),
+        state: Presence::Idle,
         unread: 0,
-        paused: None,
         woke: None,
         limits: Vec::new(),
     }

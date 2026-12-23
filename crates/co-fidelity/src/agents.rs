@@ -16,7 +16,7 @@ use std::path::{Path, PathBuf};
 use std::sync::LazyLock;
 use std::time::{Duration, SystemTime};
 
-use co_core::{Command, CommandRunner, Env, Lenient, PyLines, PythonText};
+use co_core::{Command, CommandRunner, Env, Lenient, pattern};
 use co_roles::roles::Catalog;
 use co_session::transcript::Transcript;
 use indexmap::{IndexMap, IndexSet};
@@ -28,34 +28,27 @@ use serde_json::value::RawValue;
 
 /// A card a member or subagent reads: `personality/<pin>.agents/<role>.md`, the composed prompt at a commit of the
 /// company; in older tasks, `personality/<personality sha>/agents/<role>.md`.
-static CARD: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"personality/(?:([0-9a-f]{40})[./])?agents/([a-z-]+)\.md").expect("a valid pattern"));
+static CARD: LazyLock<Regex> = pattern!(r"personality/(?:([0-9a-f]{40})[./])?agents/([a-z-]+)\.md");
 /// A task id.
-static TASK: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\bT-\d{4}\b").expect("a valid pattern"));
+static TASK: LazyLock<Regex> = pattern!(r"\bT-\d{4}\b");
 /// The brief file a manager or team lead writes for one role: `brief-<task or PR>-<role>.md`.
-static BRIEF: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"brief-[\w.]*?-([a-z]+(?:-[a-z]+)*)\.md").expect("a valid pattern"));
+static BRIEF: LazyLock<Regex> = pattern!(r"brief-[\w.]*?-([a-z]+(?:-[a-z]+)*)\.md");
 /// The pin a session's assignment gave it: `co roles sync --pin <commit> --task <name>`, or Python's `bin/roles sync`.
-static SYNC: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"\broles sync\b.*--pin[ =]([0-9a-f]{40})").expect("a valid pattern"));
+static SYNC: LazyLock<Regex> = pattern!(r"\broles sync\b.*--pin[ =]([0-9a-f]{40})");
 /// An issue GitHub answered with.
-static ISSUE: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"https://github\.com/[\w.-]+/[\w.-]+/issues/\d+").expect("a valid pattern"));
+static ISSUE: LazyLock<Regex> = pattern!(r"https://github\.com/[\w.-]+/[\w.-]+/issues/\d+");
 /// A PR a brief links.
-static PULL: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"https://github\.com/[\w.-]+/[\w.-]+/pull/\d+").expect("a valid pattern"));
+static PULL: LazyLock<Regex> = pattern!(r"https://github\.com/[\w.-]+/[\w.-]+/pull/\d+");
 /// What ends one step of a shell command; a card read is judged on the step that names the card.
-static STEP: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"&&|\|\||;|\n").expect("a valid pattern"));
+static STEP: LazyLock<Regex> = pattern!(r"&&|\|\||;|\n");
 /// A step that reads a card whole: `cat`, not piped on.
-static WHOLE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^\s*cat\s+[^|]*$").expect("a valid pattern"));
+static WHOLE: LazyLock<Regex> = pattern!(r"^\s*cat\s+[^|]*$");
 /// A step that reads part of a card, unless its line range covers the whole card: `sed`, `head` or `tail`.
-static PART: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"^\s*(?:cat\s[^|]*\|\s*)?(?:sed|head|tail)\b").expect("a valid pattern"));
+static PART: LazyLock<Regex> = pattern!(r"^\s*(?:cat\s[^|]*\|\s*)?(?:sed|head|tail)\b");
 /// `sed -n 1,348p`'s line range.
-static SED: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r#"\bsed\s+-n\s+['"]?(\d+),(\d+)p"#).expect("a valid pattern"));
+static SED: LazyLock<Regex> = pattern!(r#"\bsed\s+-n\s+['"]?(\d+),(\d+)p"#);
 /// `head -n 400`'s line count.
-static HEAD: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\bhead\s+(?:-n\s*)?-?(\d+)\b").expect("a valid pattern"));
+static HEAD: LazyLock<Regex> = pattern!(r"\bhead\s+(?:-n\s*)?-?(\d+)\b");
 /// How long a `git show` of a card may take.
 const GIT_DEADLINE: Duration = Duration::from_secs(30);
 
@@ -93,7 +86,7 @@ impl<'r> Cards<'r> {
         let main = self.main.as_deref()?;
         let Some(pin) = pin else {
             let path = main.join("personality").join("agents").join(format!("{role}.md"));
-            return fs::read_to_string(path).ok().map(|text| text.py_lines().len());
+            return fs::read_to_string(path).ok().map(|text| text.lines().count());
         };
         [
             (main.join(".git"), format!(".claude/agents/{role}.md")),
@@ -113,7 +106,7 @@ impl<'r> Cards<'r> {
                 .ok()?
                 .checked()
                 .ok()?;
-            Some(String::from_utf8_lossy(&shown.stdout).py_lines().len())
+            Some(String::from_utf8_lossy(&shown.stdout).lines().count())
         })
     }
 }
@@ -156,7 +149,8 @@ pub struct CardRead {
 }
 
 impl CardRead {
-    /// The card read a Read or Bash call makes, if any; a path in a grep or a diff reads no card. A read of a line range
+    /// The card read a Read or Bash call makes, if any; a path in a grep or a diff
+    /// reads no card. A read of a line range
     /// is whole when the range starts at the first line and reaches the card's last, which `cards` counts.
     pub fn of_tool(name: &str, input: &Input, cards: &dyn CardLines) -> Option<CardRead> {
         // A bound past i64 reads as the largest.
@@ -232,7 +226,9 @@ impl Roles {
                             regex::escape(key),
                             regex::escape(&title.to_lowercase())
                         );
-                        Regex::new(&called).expect("escaped words make a valid pattern")
+                        #[expect(clippy::expect_used, reason = "escaped words always make a pattern")]
+                        let called = Regex::new(&called).expect("escaped words make a valid pattern");
+                        called
                     });
                     (key.to_owned(), called)
                 })
@@ -535,7 +531,7 @@ impl Agent {
         };
         if line.is("assistant") {
             let said = content.text();
-            let said = said.trim_python();
+            let said = said.trim();
             if !said.is_empty() {
                 self.last = Some(said.to_owned());
             }

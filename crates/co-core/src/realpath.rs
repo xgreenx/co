@@ -1,12 +1,12 @@
-//! A path with its links followed, as Python's `os.path.realpath` gives it.
+//! A path with its links followed.
 
 use std::env;
 use std::ffi::OsString;
 use std::fs;
 use std::path::{Component, Path, PathBuf};
 
-/// Python's `os.path.realpath`, non-strict: each link is followed, to a target that does not exist too, and the rest
-/// is kept as written.
+/// A path resolved without asking that it exists: each link is followed, to a target that does not exist too, and the
+/// rest is kept as written.
 pub trait Realpath {
     /// The path resolved.
     fn realpath(&self) -> PathBuf;
@@ -44,7 +44,7 @@ impl Realpath for Path {
     }
 }
 
-/// How many links one [`Realpath::realpath`] follows; past it the link stays as written, as Python keeps a link loop.
+/// How many links one [`Realpath::realpath`] follows; past it the link stays as written, so a loop of links ends.
 const LINK_HOPS: usize = 40;
 
 /// A part of a path still to resolve.

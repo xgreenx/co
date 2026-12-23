@@ -1,16 +1,18 @@
-//! test_task.py's link, hold and tag cases: which checkout and member link a PR, the base where only the owner's
+//! `co pr link`, `hold` and `tag`: which checkout and member link a PR, the base where only the owner's
 //! account moves one, the review group only its author holds, a hold's order, and a tag's groups.
 
 use std::collections::BTreeSet;
 
 use co_core::company::{APP_LOGIN, OWNER, OWNER_LOGIN};
 use co_core::{
-    Assigned, Build, Config, Decision, GateName, PrLinked, PrSettled, PullRequestRef, ReposAdded, Scope, Verdict,
+    Assigned, Build, Config, Decision, GateName, PrLinked, PrSettled, PrState, PullRequestRef, ReposAdded, Scope,
+    Verdict,
 };
+use co_fixtures::github::opened;
 use co_fixtures::pr;
 use co_fixtures::tasks::{HEAD, REPO, URL, step, verdict_of};
-use co_github::{Login, PullRequest};
-use co_review::link::{Checkout, Link, Linking};
+use co_github::Login;
+use co_review::link::{Link, LinkedFrom, Linking};
 use co_store::task::{NoCarry, Step, Task, Tasks};
 
 use crate::fixture::{Desk, Outcome, Refused, SECOND_REPO};
@@ -38,15 +40,15 @@ impl Pr {
 
     /// `url` at `HEAD` from `branch`, which the App opened on `main` changing `files`, linked from that branch.
     fn on(url: &str, branch: &str, files: &[&str]) -> Outcome<Link> {
-        let mut pr = PullRequest::open(url.parse()?, HEAD);
+        let mut pr = opened(url.parse()?, HEAD);
         pr.head_branch = branch.to_owned();
         Ok(Link {
             pr,
             files: files.iter().map(|file| (*file).to_owned()).collect(),
-            default: String::new(),
-            checkout: Checkout {
-                branch: branch.to_owned(),
-                head: HEAD.to_owned(),
+            default: None,
+            from: LinkedFrom {
+                branch: Some(branch.to_owned()),
+                head: Some(HEAD.to_owned()),
             },
         })
     }
@@ -57,7 +59,7 @@ impl Pr {
         link.pr.author = Login::from(author);
         link.pr.bot = false;
         link.pr.base = base.to_owned();
-        link.default = "main".to_owned();
+        link.default = Some("main".to_owned());
         Ok(link)
     }
 
@@ -76,7 +78,7 @@ impl Pr {
     }
 }
 
-/// test_link_rejects_foreign_repo_and_second_task: a PR of a repo the task does not work in does not link. Break: drop
+/// A PR of a repo the task does not work in does not link. Break: drop
 /// the repo check, and the foreign PR links.
 #[test]
 fn a_pr_of_another_repo_does_not_link() -> Outcome {
@@ -198,7 +200,7 @@ fn a_settled_pr_and_an_outside_author_s_keep_their_entry() -> Outcome {
     assert_eq!(outside.refused(), already(OTHER));
     let settled = PrSettled {
         url: URL.to_owned(),
-        state: "merged".to_owned(),
+        state: PrState::Merged,
     };
     desk.write_as("manager", settled)?;
     let merged = desk.co("architect").link(&desk.task, &Pr::at(URL)?);
@@ -237,13 +239,13 @@ fn a_closed_task_takes_no_link() -> Outcome {
     Ok(())
 }
 
-/// test_link_from_the_prs_own_branch: a checkout of another branch is not the PR's author's. Break: drop the branch
+/// A checkout of another branch is not the PR's author's. Break: drop the branch
 /// check, and the peer's review checkout links the PR as its author.
 #[test]
 fn a_pr_links_from_its_own_branch() -> Outcome {
     let desk = Desk::open()?;
     let mut link = Pr::on(OTHER, "feature-b", &[])?;
-    link.checkout.branch = "peer-review".to_owned();
+    link.from.branch = Some("peer-review".to_owned());
     let refusal = desk.co("peer").link(&desk.task, &link).refused();
     assert_eq!(
         refusal,
@@ -260,7 +262,7 @@ fn a_pr_links_from_its_own_branch() -> Outcome {
 fn a_detached_checkout_links_no_pr_of_the_company_s_own() -> Outcome {
     let desk = Desk::open()?;
     let mut link = Pr::on(OTHER, "feature-b", &[])?;
-    link.checkout.branch = String::new();
+    link.from.branch = None;
     let refusal = desk.co("security-auditor").link(&desk.task, &link).refused();
     assert_eq!(
         refusal,
@@ -273,7 +275,7 @@ fn a_detached_checkout_links_no_pr_of_the_company_s_own() -> Outcome {
     Ok(())
 }
 
-/// test_link_from_a_detached_checkout_of_the_prs_head: an outside author's PR, whose linker is not its author, links
+/// An outside author's PR, whose linker is not its author, links
 /// from a detached checkout only at its head commit, and not from a checkout of another branch at that commit. Break:
 /// let a detached checkout at any commit link, and the unread or other head links.
 #[test]
@@ -281,16 +283,16 @@ fn a_detached_checkout_links_an_outside_author_s_pr_only_at_its_head() -> Outcom
     let desk = Desk::open()?;
     let mut link = Pr::by(OTHER, "someone", "main")?;
     link.pr.head_sha = "2".repeat(40);
-    let checkout = |branch: &str, head: &str| Checkout {
-        branch: branch.to_owned(),
-        head: head.to_owned(),
+    let checkout = |branch: Option<&str>, head: Option<&str>| LinkedFrom {
+        branch: branch.map(str::to_owned),
+        head: head.map(str::to_owned),
     };
     for (here, on) in [
-        (checkout("", ""), "no branch at an unknown commit"),
-        (checkout("", &"1".repeat(40)), "no branch at 1111111"),
-        (checkout("main", &"2".repeat(40)), "main"),
+        (checkout(None, None), "no branch at an unknown commit"),
+        (checkout(None, Some(&"1".repeat(40))), "no branch at 1111111"),
+        (checkout(Some("main"), Some(&"2".repeat(40))), "main"),
     ] {
-        link.checkout = here;
+        link.from = here;
         let refusal = desk.co("developer").link(&desk.task, &link).refused();
         let asked = format!(
             "link {OTHER} from the checkout of its branch feature, or a detached checkout of its head 2222222; this \
@@ -298,7 +300,7 @@ fn a_detached_checkout_links_an_outside_author_s_pr_only_at_its_head() -> Outcom
         );
         assert_eq!(refusal, asked);
     }
-    link.checkout = checkout("", &"2".repeat(40));
+    link.from = checkout(None, Some(&"2".repeat(40)));
     let task = desk.co("developer").link(&desk.task, &link)?.task;
     assert_eq!(task.outside.get(OTHER).map(String::as_str), Some("someone"));
     Ok(())
@@ -322,7 +324,7 @@ fn only_the_link_that_routes_a_task_says_it_routed_it() -> Outcome {
     Ok(())
 }
 
-/// test_a_pr_an_open_task_links_cannot_link_to_another: an open task keeps its PR. Break: look the PR up in the
+/// An open task keeps its PR. Break: look the PR up in the
 /// linking task alone, and the peer links PR 9 to the later task too.
 #[test]
 fn a_pr_an_open_task_links_cannot_link_to_another() -> Outcome {
@@ -333,7 +335,7 @@ fn a_pr_an_open_task_links_cannot_link_to_another() -> Outcome {
     Ok(())
 }
 
-/// test_a_closed_tasks_pr_links_to_a_new_task_which_then_owns_it: once its task closes, a PR links to a new one,
+/// Once its task closes, a PR links to a new one,
 /// which then owns it. Break: refuse a PR any task links, and the later task's link is refused.
 #[test]
 fn a_closed_tasks_pr_links_to_a_new_task_which_then_owns_it() -> Outcome {
@@ -351,7 +353,7 @@ fn a_closed_tasks_pr_links_to_a_new_task_which_then_owns_it() -> Outcome {
     Ok(())
 }
 
-/// test_the_only_staffed_release_operator_cannot_link_its_own_release_pr: rel opened the release, so
+/// The operator rel opened the release, so
 /// no release-operator but its author was left to review it. Break: drop the only-reviewer check,
 /// and rel links its own release PR.
 #[test]
@@ -388,7 +390,7 @@ fn the_only_staffed_release_operator_cannot_link_its_own_release_pr() -> Outcome
     Ok(())
 }
 
-/// test_the_only_staffed_architect_cannot_link_its_own_pr_on_a_design_path: a design path needs an architect, and the
+/// A design path needs an architect, and the
 /// only one is the author; a path without one links. Break: drop the only-reviewer check, and the design path links.
 #[test]
 fn the_only_staffed_architect_cannot_link_its_own_pr_on_a_design_path() -> Outcome {
@@ -409,7 +411,7 @@ fn the_only_staffed_architect_cannot_link_its_own_pr_on_a_design_path() -> Outco
     Ok(())
 }
 
-/// test_the_only_staffed_architect_links_an_outside_authors_pr_on_a_design_path: an outside author's PR has no
+/// An outside author's PR has no
 /// self-review, so its linker's review counts; its login is recorded. Break: run the only-reviewer check on an outside
 /// PR, and the architect's link is refused.
 #[test]
@@ -423,7 +425,7 @@ fn the_only_staffed_architect_links_an_outside_authors_pr_on_a_design_path() -> 
     Ok(())
 }
 
-/// test_a_second_staffed_holder_of_the_position_lets_the_link_through: a reviewer holds the developer position too,
+/// A reviewer holds the developer position too,
 /// so a second holder leaves a developer's PR reviewable. Break: match the reviewer's role as is, and the link stays
 /// refused after rev-9's hire.
 #[test]
@@ -454,9 +456,8 @@ fn where_only_the_owners_account_moves_a_base_a_stacked_pr_does_not_link() -> Ou
     let refusal = desk.co("developer").link(&desk.task, &link).refused();
     let asked = format!(
         "{SECOND} is based on t1-base, and only {OWNER}'s account moves a base in {SECOND_REPO}, so nothing is \
-         stacked there: open it from main; the team lead orders its merge after another PR with co pr hold {} \
-         {SECOND} --until <that PR>.",
-        desk.task
+         stacked there: open it from main; while another PR lands before it, it stays a draft (gh pr ready --undo \
+         {SECOND})."
     );
     assert_eq!(refusal, asked);
     link.pr.base = "main".to_owned();
@@ -481,66 +482,20 @@ fn the_owners_and_an_outside_authors_stacked_prs_link_where_only_the_owners_acco
     Ok(())
 }
 
-/// test_a_stacked_pr_links_where_its_author_moves_the_base: in the company's repo the App moves its own bases.
+/// In the company's repo the App moves its own bases.
 /// Break: refuse every stacked PR, and this one is refused.
 #[test]
 fn a_stacked_pr_links_where_its_author_moves_the_base() -> Outcome {
     let desk = Desk::open()?;
     let mut link = Pr::at(OTHER)?;
     link.pr.base = "t1-base".to_owned();
-    link.default = "main".to_owned();
+    link.default = Some("main".to_owned());
     let task = desk.co("developer").link(&desk.task, &link)?.task;
     assert!(task.prs.contains_key(OTHER));
     Ok(())
 }
 
-/// test_a_hold_names_another_linked_pr_that_is_not_held_itself: a hold waits on another PR an open task links, one
-/// not held itself, and only the team lead or the manager holds. Break: drop the held-itself check, and PR 10 is held
-/// until PR 9, which waits on PR 10.
-#[test]
-fn a_hold_names_another_linked_pr_that_is_not_held_itself() -> Outcome {
-    let desk = Desk::open()?;
-    desk.co("developer").link(&desk.task, &Pr::at(OTHER)?)?;
-    let (pr, other, stray) = (Pr::of(URL)?, Pr::of(OTHER)?, Pr::of(STRAY)?);
-    let refusal = desk.co("team-lead").hold(&desk.task, &pr, &stray).refused();
-    let asked = format!("{STRAY} is not linked to an open task, so nothing reads when it settles; link it first.");
-    assert_eq!(refusal, asked);
-    let refusal = desk.co("team-lead").hold(&desk.task, &pr, &pr).refused();
-    assert_eq!(refusal, format!("{URL} waits on itself; name the PR that lands first."));
-    let refusal = desk.co("developer").hold(&desk.task, &pr, &other).refused();
-    assert!(refusal.starts_with("this belongs to team-lead or manager"), "{refusal}");
-    let refusal = desk.co("team-lead").hold(&desk.task, &stray, &other).refused();
-    assert_eq!(refusal, format!("{STRAY} is no open PR of {}.", desk.task));
-    let task = desk.co("team-lead").hold(&desk.task, &pr, &other)?;
-    assert_eq!(task.holds.get(URL).map(String::as_str), Some(OTHER));
-    let refusal = desk.co("manager").hold(&desk.task, &other, &pr).refused();
-    assert_eq!(
-        refusal,
-        format!("{URL} is held until {OTHER}; hold {OTHER} until {OTHER} instead.")
-    );
-    Ok(())
-}
-
-/// A hold on a PR that already settled would never end in a merge order; the held PR merges now. Break: drop the
-/// settled check, and PR 9 waits on a merged PR.
-#[test]
-fn a_hold_on_a_settled_pr_is_refused() -> Outcome {
-    let desk = Desk::open()?;
-    desk.co("developer").link(&desk.task, &Pr::at(OTHER)?)?;
-    let settled = PrSettled {
-        url: OTHER.to_owned(),
-        state: "merged".to_owned(),
-    };
-    desk.write_as("manager", settled)?;
-    let refusal = desk
-        .co("team-lead")
-        .hold(&desk.task, &Pr::of(URL)?, &Pr::of(OTHER)?)
-        .refused();
-    assert_eq!(refusal, format!("{OTHER} has already settled; merge {URL}."));
-    Ok(())
-}
-
-/// test_a_tag_only_its_authors_position_could_review_is_refused_and_an_untag_takes_its_groups_back.
+/// A tag only its authors position could review is refused and an untag takes its groups back.
 /// `link` refused this through a path, and `tag` let it through. A tag joins its groups to the ones a verdict
 /// recorded, and an untag takes them back. Break: drop the only-reviewer check from `tag`, and the design tag goes
 /// through.

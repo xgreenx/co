@@ -1,10 +1,18 @@
-//! Member messages: posts, mailboxes, meetings, deliveries and each member's queue of asks.
+//! Member messages: posts, mailboxes, meetings, deliveries and each member's queue of asks, and
+//! the list of what waits on the owner.
 
 #![deny(dead_code)]
 #![deny(missing_docs)]
-#![deny(clippy::panic, clippy::print_stderr, clippy::print_stdout, clippy::unwrap_used)]
+#![deny(
+    clippy::expect_used,
+    clippy::panic,
+    clippy::print_stderr,
+    clippy::print_stdout,
+    clippy::unwrap_used
+)]
 
 pub mod answer;
+pub mod awaited;
 pub mod envelope;
 pub mod members;
 pub mod messages;

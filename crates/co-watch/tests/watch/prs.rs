@@ -1,10 +1,10 @@
 //! `prs.read`: which PRs GitHub is asked about, in how many reads and when, and what is answered when it does not.
 
 use co_core::daemon::Serves as _;
-use co_core::{At, Clock, PrSettled, PullRequestRef};
-use co_fixtures::github::{Batch, FakeGitHub};
+use co_core::{At, Clock, PrSettled, PrState, PullRequestRef};
+use co_fixtures::github::{Batch, FakeGitHub, ci_at};
 use co_fixtures::tasks::{AT, REPO, TaskFolder, URL, session};
-use co_github::{Ci, PrState, RollupState, Settlement};
+use co_github::{Ci, RollupState, Settlement};
 use co_messages::members::KeptStaff;
 use co_watch::event::GitHubEvent;
 use co_watch::hook::Kind;
@@ -105,11 +105,13 @@ impl Board {
     /// GitHub announces `kind` on the task's repo, naming a PR by `number` or by `head`.
     fn hears(&self, kind: Kind, number: Option<u64>, head: Option<&str>) {
         self.prs.hear(&GitHubEvent {
-            delivery: "72d3162e-cc78-11e3-81ab-4c9367dc0958".parse().expect("a delivery id"),
+            delivery: Some("72d3162e-cc78-11e3-81ab-4c9367dc0958".parse().expect("a delivery id")),
             kind,
             repo: REPO.parse().expect("a repo"),
             number,
             head: head.map(|head| head.parse().expect("a sha")),
+            outside: None,
+            going: false,
         });
     }
 
@@ -129,7 +131,7 @@ fn pr(url: &str) -> PullRequestRef {
 
 /// CI on `head` in `state`, no check named.
 fn checks(head: &str, state: Option<RollupState>) -> Ci {
-    Ci::at(head, state, "t010-board-prs", "main")
+    ci_at(head, state, "t010-board-prs", "main")
 }
 
 fn standing(state: PrState, ci: Checks, failing: &[&str]) -> Standing {
@@ -167,13 +169,34 @@ fn a_board_s_prs_are_read_together() {
     assert_eq!(document, expected);
 }
 
+/// Break: print the state in lowercase, as a task's log has it, and the board takes no PR for an open one.
+#[test]
+fn the_document_prints_a_state_in_capitals() {
+    for (state, word) in [
+        (PrState::Open, "OPEN"),
+        (PrState::Merged, "MERGED"),
+        (PrState::Closed, "CLOSED"),
+    ] {
+        let stands = standing(state, Checks::None, &[]);
+        let printed = serde_json::to_string(&stands).expect("a standing prints");
+        assert_eq!(
+            printed,
+            format!(r#"{{"state":"{word}","ci":"none","failing":[],"since":null}}"#)
+        );
+        assert_eq!(
+            serde_json::from_str::<Standing>(&printed).expect("a standing reads"),
+            stands
+        );
+    }
+}
+
 /// A PR its task records as merged is answered from the store. Break: ask GitHub for every PR.
 #[test]
 fn a_pr_its_task_records_as_merged_is_not_read() {
     let board = Board::open();
     let merged = PrSettled {
         url: URL.to_owned(),
-        state: "merged".to_owned(),
+        state: PrState::Merged,
     };
     let settled = board
         .folder

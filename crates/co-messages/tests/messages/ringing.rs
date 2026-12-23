@@ -1,14 +1,15 @@
 //! `msg.due` through its handler: every member's due set by id, an ask that waits for the mailroom's next record with
 //! its lock let go, and an ask whose time passed answering at once.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 
 use co_core::daemon::{Caller, Handler, Reply, Route};
-use co_core::{At, Clock, MemberName, Refusal, SystemClock};
+use co_core::{At, Clock, Refusal, SystemClock};
+use co_fixtures::member_name;
 use co_messages::envelope::{Due, DueAsk, DueRoute, DueSet, MessageId, Prompting, Seq};
 use co_messages::members::{Reach, Staff};
 use co_messages::messages::mailroom::{History, Mailroom};
@@ -22,6 +23,8 @@ use tempfile::TempDir;
 
 const ME: &str = "local_me";
 const LEAD: &str = "local_lead";
+/// Whose first unread line opens a quiet window.
+const MANAGER: &str = "local_manager";
 const GONE: &str = "local_gone";
 /// A recipient key from before members had ids.
 const LEGACY: &str = "dev-1";
@@ -34,25 +37,30 @@ const LONG: Duration = Duration::from_secs(10);
 /// Within this an ask has answered on a loaded machine too, and one that waits out [`LONG`] has not.
 const WOKEN: Duration = Duration::from_secs(5);
 
-/// A developer and its lead, standing; `local_gone` left the staff.
+/// A developer, its lead and the manager, standing; `local_gone` left the staff.
 fn directory() -> Directory {
-    let names = [(ME, "me"), (LEAD, "lead-1")];
+    let names = [(ME, "me"), (LEAD, "lead-1"), (MANAGER, "manager-1")];
     Directory {
         names: names
             .iter()
             .map(|(id, name)| (id.to_string(), name.to_string()))
             .collect(),
-        roles: [("developer".to_owned(), [ME].map(str::to_owned).into())].into(),
+        roles: [("developer", ME), ("manager", MANAGER)]
+            .map(|(role, member)| (role.to_owned(), [member.to_owned()].into()))
+            .into(),
         aliases: Default::default(),
         former: Default::default(),
-        staff: [ME, LEAD].map(str::to_owned).into_iter().collect::<BTreeSet<_>>(),
+        staff: [ME, LEAD, MANAGER]
+            .map(str::to_owned)
+            .into_iter()
+            .collect::<BTreeSet<_>>(),
     }
 }
 
 struct Fixed(Reach);
 
 impl Staff for Fixed {
-    fn reach(&self, _: At) -> Result<Reach, Refusal> {
+    fn reach(&self) -> Result<Reach, Refusal> {
         Ok(self.0.clone())
     }
 }
@@ -91,6 +99,8 @@ fn sent(n: u32, sender: &str, to: &str) -> Sent {
         no_deadline: false,
         answer: false,
         reply: None,
+        asks_back: false,
+        follows: None,
         offer: false,
         wake: None,
     }
@@ -163,7 +173,6 @@ impl Desk {
             room: Arc::clone(&room),
             staff: Arc::new(Fixed(Reach {
                 directory: Arc::new(directory()),
-                paused: BTreeMap::new(),
             })),
             clock: Arc::new(Told(Mutex::new(Some(told)))),
         });
@@ -194,7 +203,7 @@ impl Desk {
 /// The messages kept under `session` that a ring is due for, the session labelled `name`.
 fn due(session: &str, name: &str, ids: Vec<Prompting>) -> Due {
     Due {
-        name: MemberName(name.to_owned()),
+        name: member_name(name),
         session: session.parse().unwrap_or_else(|e| panic!("{e}")),
         ids,
     }
@@ -322,19 +331,20 @@ fn with_nothing_new_an_ask_answers_at_its_time_and_not_before() {
     assert_eq!(answer.seq, seq);
 }
 
-/// A member's lines are due once the first one's quiet window ends; until then the answer says when it does.
+/// A manager's lines are due once the first one's quiet window ends; until then the answer says when it does. A
+/// developer has no window, so the same line is due at once.
 #[test]
-fn a_member_is_due_only_once_its_window_ends() {
-    let window = Duration::from_secs(60);
+fn a_manager_is_due_only_once_its_window_ends_and_a_developer_at_once() {
+    let window = Duration::from_secs(300);
     let lines = |first: At| {
         vec![
             Sent {
                 at: first,
-                ..sent(1, LEAD, ME)
+                ..sent(1, LEAD, MANAGER)
             },
             Sent {
                 at: first + Duration::from_secs(10),
-                ..sent(2, LEAD, ME)
+                ..sent(2, LEAD, MANAGER)
             },
         ]
     };
@@ -357,8 +367,16 @@ fn a_member_is_due_only_once_its_window_ends() {
     let answer = ask(&closed);
     assert_eq!(
         answer.due,
-        [due(ME, "me", vec![prompting(1, true), prompting(2, true)])]
+        [due(MANAGER, "manager-1", vec![prompting(1, true), prompting(2, true)])]
     );
+    assert_eq!(answer.opens, None);
+
+    let developer = Desk::of(vec![Sent {
+        at: first,
+        ..sent(1, LEAD, ME)
+    }]);
+    let answer = ask(&developer);
+    assert_eq!(answer.due, [due(ME, "me", vec![prompting(1, true)])]);
     assert_eq!(answer.opens, None);
 }
 

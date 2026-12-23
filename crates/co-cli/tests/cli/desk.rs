@@ -2,7 +2,8 @@
 
 use co_cli::cmd::msg::Desk;
 use co_core::daemon::{Reply, Request, StoreId};
-use co_core::{Build, CompanySession, Env, Home, MemberName};
+use co_core::{Build, CompanySession, Env, Home};
+use co_fixtures::member_name;
 use co_messages::envelope::{Kind, MessageId, Outgoing, Recipient, SentTo};
 use std::error::Error;
 use std::ffi::OsString;
@@ -57,7 +58,7 @@ fn co_msg(args: &[&str], tasks: &Path, home: &Path, input: &str) -> Result<Outpu
         .arg("msg")
         .args(args)
         .env_clear()
-        .env("COMPANY_TASKS", tasks)
+        .env("CO_STORE", tasks)
         .env("CLAUDE_CODE_HOST_SESSION_ID", "local_desk")
         .env("HOME", home)
         .stdin(Stdio::piped())
@@ -78,7 +79,7 @@ fn a_test_store_runs_with_the_session_and_home_its_environment_names() {
     let home = home();
     let desk = Desk::of(
         &env(&[
-            ("COMPANY_TASKS", &tasks),
+            ("CO_STORE", &tasks),
             ("CLAUDE_CODE_HOST_SESSION_ID", Path::new("local_beside")),
             ("HOME", home.path()),
         ]),
@@ -101,7 +102,7 @@ fn a_test_store_runs_with_the_session_and_home_its_environment_names() {
 #[test]
 fn a_test_store_without_a_session_is_refused() {
     let tasks = folder("tasks");
-    let refused = Desk::of(&env(&[("COMPANY_TASKS", &tasks)]), &no_checkout()).expect_err("no session");
+    let refused = Desk::of(&env(&[("CO_STORE", &tasks)]), &no_checkout()).expect_err("no session");
     assert_eq!(refused.reason(), "no session id: run inside a Claude Code session");
 }
 
@@ -110,7 +111,7 @@ fn a_session_that_is_no_company_session_is_refused() {
     let tasks = folder("tasks");
     let refused = Desk::of(
         &env(&[
-            ("COMPANY_TASKS", &tasks),
+            ("CO_STORE", &tasks),
             ("CLAUDE_CODE_HOST_SESSION_ID", Path::new("not one")),
         ]),
         &no_checkout(),
@@ -119,13 +120,13 @@ fn a_session_that_is_no_company_session_is_refused() {
     assert_eq!(refused.reason(), r#"not a company session: "not one""#);
 }
 
-/// An empty `COMPANY_TASKS` names no copy, and a binary of the sample's settings sends nothing in a company's store.
+/// An empty `CO_STORE` names no copy, and a binary of the sample's settings sends nothing in a company's store.
 /// Break: leave the settings out of the desk's question, and a build of a worktree writes the company real messages.
 #[test]
 fn an_empty_company_tasks_names_no_copy_and_the_sample_reaches_no_company() {
     let refused = Desk::of(
         &env(&[
-            ("COMPANY_TASKS", Path::new("")),
+            ("CO_STORE", Path::new("")),
             ("CLAUDE_CODE_HOST_SESSION_ID", Path::new("local_beside")),
         ]),
         &no_checkout(),
@@ -209,9 +210,10 @@ fn msg_send_on_the_binary_asks_the_store_s_daemon_and_prints_its_answer() -> Res
     let sent = SentTo {
         id: "M-0001".parse::<MessageId>()?,
         to: vec![Recipient {
-            name: MemberName("dev-1".to_owned()),
+            name: member_name("dev-1"),
             session: session("local_dev-1"),
             rang: true,
+            due: None,
             deaf: None,
         }],
         unopened: Vec::new(),

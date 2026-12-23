@@ -7,7 +7,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
-use co_cli::cmd::hook::rules::{ToolCall, ToolInput};
+use co_cli::cmd::hook::call::{ToolCall, ToolInput};
 use co_cli::cmd::hook::write::{LINE, WriteHook};
 use co_cli::{Company, Context};
 use co_core::{Build, Env, SystemClock};
@@ -47,11 +47,12 @@ struct Switch(TempDir);
 
 impl Switch {
     fn new(only_way: bool) -> Switch {
+        Switch::of(&format!("only_way = {only_way}\n"))
+    }
+
+    /// The build folder whose `memory.toml` is `text`.
+    fn of(text: &str) -> Switch {
         let build = TempDir::new().expect("a build folder");
-        let text = format!(
-            "[intake]\nlive = false\nonly_way = {only_way}\n\
-             queue = \"q.jsonl\"\nprojects = []\n"
-        );
         fs::write(build.path().join("memory.toml"), text).expect("the switch");
         Switch(build)
     }
@@ -188,6 +189,19 @@ fn nothing_is_refused_while_the_switch_is_off() {
     let off = Switch::new(false);
     assert!(!off.refuses_file("Write", &format!("{HOME}/{FOLDER}/a.md")));
     assert!(!off.refuses_line("echo x > ~/.claude/projects/-tmp-repo/memory/a.md"));
+}
+
+/// Break: the switch read at the top alone, so an older file's guard falls silently.
+#[test]
+fn an_older_file_holds_the_switch_in_its_intake_block() {
+    let older = |only_way: &str| {
+        Switch::of(&format!(
+            "[intake]\nlive = false\n{only_way}queue = \"q.jsonl\"\nprojects = []\n"
+        ))
+    };
+    let file = format!("{HOME}/{FOLDER}/a.md");
+    assert!(older("only_way = true\n").refuses_file("Write", &file));
+    assert!(!older("").refuses_file("Write", &file));
 }
 
 /// Break: an input that does not read refuses the call.

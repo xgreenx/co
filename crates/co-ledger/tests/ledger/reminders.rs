@@ -26,7 +26,7 @@ impl Log {
     }
 
     fn remind(&mut self, due: &str, text: &str, link: &str) -> Result<Reminder, Box<dyn Error>> {
-        let added = self.reminders()?.add(due.parse()?, text, link, now()?)?;
+        let added = self.reminders()?.add(due.parse()?, text, Some(link), now()?)?;
         Ok(self.kept(added))
     }
 

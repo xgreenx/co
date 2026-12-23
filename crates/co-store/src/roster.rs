@@ -12,7 +12,7 @@ use std::time::SystemTime;
 
 use co_core::company::OWNER;
 use co_core::{
-    At, Build, ConfigError, DEVELOPER, Home, MANAGER, PythonJson, REVIEWER, Refusal, Replace as _, StaffLimits,
+    At, Build, ConfigError, DEVELOPER, Home, MANAGER, REVIEWER, Refusal, Replace as _, StaffLimits, StoreJson,
     TEAM_LEAD, json_lines,
 };
 use co_session::place::Place;
@@ -25,10 +25,12 @@ use crate::store::{Store, StoreError};
 use crate::task::{Staffing, Task};
 
 mod directory;
+mod hire;
 mod seating;
 mod session;
 
 pub use directory::{Directory, DirectoryError};
+pub use hire::Hire;
 pub use seating::{Seating, Sitter};
 pub use session::{Session, SessionError};
 
@@ -74,27 +76,6 @@ pub enum Change {
     },
     /// A member left the staff.
     Fired {
-        /// When.
-        at: At,
-        /// Its name.
-        name: String,
-    },
-    /// A member its plan's usage limit stopped.
-    Paused {
-        /// When.
-        at: At,
-        /// Its name.
-        name: String,
-        /// When its plan's window refreshes.
-        until: At,
-        /// The limit and what the vendor said.
-        reason: String,
-        /// The messages the stopped turns were summoned for, by id.
-        #[serde(default)]
-        asking: Vec<String>,
-    },
-    /// A member's pause ended.
-    Resumed {
         /// When.
         at: At,
         /// Its name.
@@ -187,13 +168,13 @@ fn in_claude(harness: &str) -> bool {
 
 impl Change {
     /// The change as its line in the staff log's layout, without the line end: the members' changes escape every
-    /// character past `~`, the owner's words and a pause's reason are written as typed.
+    /// character past `~`, the owner's words are written as typed.
     pub fn line(&self) -> Result<String, serde_json::Error> {
         let ascii = matches!(
             self,
-            Change::Hired { .. } | Change::Persona { .. } | Change::Fired { .. } | Change::Resumed { .. }
+            Change::Hired { .. } | Change::Persona { .. } | Change::Fired { .. }
         );
-        PythonJson { ascii }.write(&Line {
+        StoreJson { ascii }.write(&Line {
             v: VERSION,
             change: self,
         })
@@ -215,40 +196,6 @@ pub struct Member {
     pub persona: String,
     /// The harness it runs in.
     pub harness: String,
-}
-
-/// A member its plan's usage limit stopped: nobody sends it work until it resumes.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Pause {
-    /// The member's name.
-    pub name: String,
-    /// The harness it runs in.
-    pub harness: String,
-    /// When its plan's window refreshes.
-    pub until: At,
-    /// The limit and what the vendor said.
-    pub reason: String,
-    /// The messages the stopped turns were summoned for, by id: a stopped turn may have read them, and the resume's
-    /// prompt carries them again.
-    pub asking: Vec<String>,
-}
-
-impl Pause {
-    /// Why the member hears nothing: its pause and until when.
-    pub fn deaf(&self) -> String {
-        format!(
-            "paused until {} UTC: its {} usage limit",
-            Timestamp::from(self.until).strftime("%Y-%m-%d %H:%M"),
-            self.harness
-        )
-    }
-}
-
-impl fmt::Display for Pause {
-    /// What a sender reads instead of a delivery.
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "held: {} {}", self.name, self.deaf())
-    }
 }
 
 /// The owner's stop of all work: when the manager recorded it, and the prompt that says it with its words.
@@ -300,6 +247,12 @@ pub enum RosterError {
     Store(#[from] StoreError),
 }
 
+impl From<RosterError> for Refusal {
+    fn from(error: RosterError) -> Refusal {
+        Refusal::new(error.to_string())
+    }
+}
+
 /// A session that left the staff.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Left<'r> {
@@ -332,10 +285,10 @@ impl fmt::Display for Left<'_> {
 }
 
 /// Who is on the staff now: each hire, less each fire, in the order hired; the sessions that left it and were not hired
-/// again; the name each session was last hired under; the hold that stands; the prompts that lifted a hold or a stop; by
-/// session, when the owner last said that its stop is lifted; when the latest hold began, lifted or not; by name, each
-/// member's pause that stands, and when its last pause ended; and each revoke the watcher read in a member's
-/// conversation.
+/// again; the name each session was last hired under; the hold that stands; the prompts
+/// that lifted a hold or a stop; by
+/// session, when the owner last said that its stop is lifted; when the latest hold began, lifted or not; and each
+/// revoke the watcher read in a member's conversation.
 #[derive(Clone, Default, PartialEq)]
 pub struct Roster {
     members: Vec<Member>,
@@ -349,10 +302,6 @@ pub struct Roster {
     pub lifts: BTreeSet<String>,
     /// By session, when the owner last said that its stop is lifted.
     pub lifted: BTreeMap<String, At>,
-    /// By name, each pause that stands, whether or not its window has refreshed.
-    pub paused: BTreeMap<String, Pause>,
-    /// By name, when its last pause ended.
-    pub resumed: BTreeMap<String, At>,
     /// The owner's revokes, each prompt once, in the order first read.
     pub revokes: Vec<Prompted>,
     /// When the owner's latest hold began, lifted or not.
@@ -420,31 +369,8 @@ impl Roster {
             Change::Fired { name, .. } => {
                 if let Some(at) = self.members.iter().position(|m| m.name == name) {
                     let gone = self.members.remove(at);
-                    self.paused.remove(&gone.name);
                     self.leaves(gone.session);
                 }
-            }
-            Change::Paused {
-                name,
-                until,
-                reason,
-                asking,
-                ..
-            } => {
-                if let Some(member) = self.member(&name) {
-                    let pause = Pause {
-                        harness: member.harness.clone(),
-                        name: name.clone(),
-                        until,
-                        reason,
-                        asking,
-                    };
-                    self.paused.insert(name, pause);
-                }
-            }
-            Change::Resumed { at, name } => {
-                self.paused.remove(&name);
-                self.resumed.insert(name, at);
             }
             Change::Held { at, entry, words } => {
                 self.hold = Some(Hold { at, entry, words });
@@ -634,16 +560,6 @@ impl Roster {
             .collect()
     }
 
-    /// Each pause that stands at `now`, by the paused member's session. A pause past its refresh time has ended for
-    /// senders even when no launcher resumed it, as when the launcher died while the member was paused.
-    pub fn pauses(&self, now: Timestamp) -> BTreeMap<&str, &Pause> {
-        self.paused
-            .values()
-            .filter(|pause| Timestamp::from(pause.until) > now)
-            .filter_map(|pause| Some((self.member(&pause.name)?.session.as_str(), pause)))
-            .collect()
-    }
-
     /// Whether `session` runs in Claude Code: every session but a standing member's in another harness.
     pub fn is_claude(&self, session: &str) -> bool {
         self.by_session(session).is_none_or(|m| m.harness == CLAUDE)
@@ -764,7 +680,7 @@ impl RevokesMark {
                         seal: hex::encode(&place.seal),
                     })
                     .collect();
-                PythonJson { ascii: true }.write(&Marked {
+                StoreJson { ascii: true }.write(&Marked {
                     at: mark.at,
                     places: placed,
                 })?

@@ -10,7 +10,7 @@ use std::time::Duration;
 
 use co_core::company::REPOSITORY;
 use co_core::{Approvals, Command, CommandRunner, DecisionId, Env, PullRequestRef, RunError};
-use co_github::{GitHub, GitHubError, Head, PrFile, SearchHit, SearchKind};
+use co_github::{GitHub, GitHubError, Head, SearchHit, SearchKind};
 use co_ledger::LogError;
 use co_ledger::decisions::{Decision, Ledger};
 use co_store::store::Store;
@@ -238,7 +238,8 @@ struct Place<'p> {
 struct Lines<I>(I);
 
 impl<I: Iterator<Item = S>, S: AsRef<str>> Lines<I> {
-    /// The first lines that fit in `most` characters, each cut at [`LINE`]; the last says how many `what` are left, and none says so.
+    /// The first lines that fit in `most` characters, each cut at [`LINE`]; the last
+    /// says how many `what` are left, and none says so.
     fn cut(self, what: &str, most: usize) -> String {
         let mut text = String::new();
         let mut lines = self.0;
@@ -509,10 +510,11 @@ impl World<'_> {
         let path = Self::inside(pull.path.as_deref())?;
         let files = self.github.pr_files(&pull.link)?;
         let mut text = format!("{link} is {state}\n");
-        for PrFile(name, patch) in &files {
+        for file in &files {
+            let name = &file.filename;
             match &path {
                 Some(path) if name == path => {
-                    let patch = patch.as_deref().unwrap_or("(GitHub gives no diff of it)");
+                    let patch = file.patch.as_deref().unwrap_or("(GitHub gives no diff of it)");
                     writeln!(text, "{name}\n{patch}").ok();
                 }
                 Some(_) => {}

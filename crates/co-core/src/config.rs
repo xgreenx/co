@@ -15,6 +15,7 @@ use crate::company::OWNER_WORD;
 use crate::git_dir::GitDir;
 use crate::process::{Command, CommandRunner, Env, RunError};
 use crate::realpath::Realpath;
+use crate::refusal::Refusal;
 use crate::role::MANAGER;
 use crate::subject::Repo;
 
@@ -82,9 +83,69 @@ pub enum ConfigError {
         /// Why.
         source: Box<TomlError>,
     },
-    /// A file whose content breaks a rule of the company's.
-    #[error("{0}")]
-    Invalid(String),
+    /// Names no table of the files holds.
+    #[error("no {what} {}; known: {}", quoted(.named), quoted(.known))]
+    Unknown {
+        /// What they would name.
+        what: &'static str,
+        /// The names.
+        named: Vec<String>,
+        /// The names there are.
+        known: Vec<String>,
+    },
+    /// A setting that holds nothing where the company needs a value.
+    #[error("{place} is empty")]
+    Empty {
+        /// The file and the setting.
+        place: String,
+    },
+    /// A regular expression that does not compile.
+    #[error("{place}: {source}")]
+    Pattern {
+        /// The file and the setting.
+        place: String,
+        /// Why.
+        source: regex::Error,
+    },
+    /// A path glob that does not compile.
+    #[error("{place}: {source}")]
+    Glob {
+        /// The file and the setting.
+        place: String,
+        /// Why.
+        source: globset::Error,
+    },
+    /// A list of roles a file holds twice.
+    #[error("{file} holds both `roles` and `{former}`, its former key: keep `roles`")]
+    Twice {
+        /// The file.
+        file: &'static str,
+        /// The former key.
+        former: &'static str,
+    },
+    /// A name that would leave the folder it stands in.
+    #[error("{place} {named:?} is no folder name")]
+    NoFolder {
+        /// The file and the setting.
+        place: String,
+        /// The name.
+        named: String,
+    },
+}
+
+/// Names as an error lists them, each in quotes.
+fn quoted(names: &[String]) -> String {
+    names
+        .iter()
+        .map(|name| format!("{name:?}"))
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
+impl From<ConfigError> for Refusal {
+    fn from(error: ConfigError) -> Refusal {
+        Refusal::new(error.to_string())
+    }
 }
 
 /// The `build/` folder of a company checkout, with the launcher's files as it read them at its start where it
@@ -112,6 +173,16 @@ impl Build {
     /// The folder itself.
     pub fn path(&self) -> &Path {
         &self.root
+    }
+
+    /// The checkout the folder stands in.
+    pub fn checkout(&self) -> PathBuf {
+        self.root.join("..")
+    }
+
+    /// The checkout's `docs/decisions.md`, the rulings by their `D-…` ids.
+    pub fn decisions_md(&self) -> PathBuf {
+        self.checkout().join("docs").join("decisions.md")
     }
 
     fn read(name: &str, path: &Path) -> Result<String, ConfigError> {
@@ -162,7 +233,12 @@ impl Build {
 
     /// The roles whose review is a `co pr review` run, as `reviews.toml` lists them, developer first.
     pub fn seats(&self) -> Result<Vec<String>, ConfigError> {
-        Ok(self.toml::<Reviews>(REVIEWS)?.seats)
+        let reviews: Reviews = self.toml(REVIEWS)?;
+        let former = FormerKey {
+            file: REVIEWS,
+            key: "seats",
+        };
+        Ok(former.or(reviews.roles, reviews.seats)?.unwrap_or_default())
     }
 
     /// The standing task that reviews the PRs requesting the owner's review, as `reviews.toml` names it; none when
@@ -187,7 +263,10 @@ impl Build {
     /// The tasks whose texts no other member and no note's reader is shown, as `notes.toml` lists them.
     pub fn closed_tasks(&self) -> Result<ClosedTasks, ConfigError> {
         let closed = self.toml::<NotesFile>(NOTES)?.closed;
-        ClosedTasks::of(closed).map_err(|e| ConfigError::Invalid(format!("{NOTES}: closed: {e}")))
+        ClosedTasks::of(closed).map_err(|source| ConfigError::Pattern {
+            place: format!("{NOTES}: closed"),
+            source,
+        })
     }
 
     /// The projects and their repositories, as `projects.toml` lists them.
@@ -306,7 +385,7 @@ impl Config {
     }
 
     fn check(&self) -> Result<(), ConfigError> {
-        let roles: BTreeSet<&String> = self.approvals.positions.iter().collect();
+        let roles: BTreeSet<&String> = self.approvals.roles.iter().collect();
         let routing = &self.routing;
         let mut named: BTreeSet<&String> = routing.always.iter().flatten().collect();
         named.extend(routing.importance.values().flatten().flatten());
@@ -326,29 +405,54 @@ impl Config {
         }
         let unknown: Vec<&&String> = named.iter().filter(|r| !roles.contains(**r)).collect();
         if !unknown.is_empty() {
-            return Err(ConfigError::Invalid(format!(
-                "roles {unknown:?} are not in approvals.toml"
-            )));
+            return Err(ConfigError::Unknown {
+                what: "role of approvals.toml",
+                named: unknown.into_iter().map(|role| (*role).clone()).collect(),
+                known: roles.into_iter().cloned().collect(),
+            });
         }
         if let Some(rule) = routing
             .paths
             .iter()
             .find(|r| !routing.importance.contains_key(&r.importance))
         {
-            return Err(ConfigError::Invalid(format!(
-                "path rule {:?} names unknown importance {:?}",
-                rule.globs.globs, rule.importance
-            )));
+            return Err(ConfigError::Unknown {
+                what: "importance of a path rule",
+                named: vec![rule.importance.clone()],
+                known: routing.importance.keys().cloned().collect(),
+            });
         }
         Ok(())
     }
 }
 
-/// `reviews.toml`: the review seats and the standing review task.
+/// The key a file held its list of roles under before `roles`.
+pub(crate) struct FormerKey {
+    /// The file.
+    pub(crate) file: &'static str,
+    /// The key.
+    pub(crate) key: &'static str,
+}
+
+impl FormerKey {
+    /// The list `roles` holds, else the one under this key; refused when the file holds both.
+    pub(crate) fn or<T>(&self, roles: Option<T>, former: Option<T>) -> Result<Option<T>, ConfigError> {
+        match (roles, former) {
+            (Some(_), Some(_)) => Err(ConfigError::Twice {
+                file: self.file,
+                former: self.key,
+            }),
+            (roles, former) => Ok(roles.or(former)),
+        }
+    }
+}
+
+/// `reviews.toml`: the roles that review and the standing review task.
 #[derive(Deserialize)]
 struct Reviews {
-    #[serde(default)]
-    seats: Vec<String>,
+    roles: Option<Vec<String>>,
+    /// The former key of `roles`.
+    seats: Option<Vec<String>>,
     #[serde(default)]
     task: String,
 }

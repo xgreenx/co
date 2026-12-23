@@ -5,44 +5,38 @@ use co_core::{CODE_OWNER, Plan, Refusal, Row, StaffLimits, Work};
 use co_store::roster::{CLAUDE, Member, Roster, Session};
 use co_store::task::Task;
 
+/// A standing member taking a row.
+#[derive(Clone, Copy, Debug)]
+pub struct Taker<'a> {
+    /// The member.
+    pub member: &'a Member,
+    /// The session it runs as.
+    pub session: &'a Session,
+    /// The limits that keep a member from the rows it never takes.
+    pub limits: &'a StaffLimits,
+}
+
 /// A task's answer to a take of one of its plan rows.
 pub trait Takes {
-    /// Why a take refuses `row` to every member taking it as `role`, whoever it is: a files cell naming none of a
-    /// multi-repo task's repos, or a code owner's row across more than one.
+    /// Why a take refuses `row` to every member taking it as `role`, whoever it is: a code owner's row across more
+    /// than one repo.
     fn row_refusal(&self, row: &Row, role: &str) -> Option<Refusal>;
 
-    /// Why a take refuses `member`, running as `session`, every row of the task: no standing Claude Code member, a
-    /// closed task, another role held in it, or a peer bound to review an author.
-    fn member_refusal(&self, member: &Member, session: &Session) -> Option<Refusal>;
+    /// Why a take refuses `taker` every row of the task: no standing Claude Code member, a closed task, another role
+    /// held in it, or a peer bound to review an author.
+    fn member_refusal(&self, taker: &Taker<'_>) -> Option<Refusal>;
 
-    /// Why a take refuses `member`, running as `session`, the open `row`; none where it gives it. `limits` keep a
-    /// member from the rows it never takes.
-    fn take_refusal(&self, member: &Member, session: &Session, row: &Row, limits: &StaffLimits) -> Option<Refusal>;
+    /// Why a take refuses `taker` the open `row`; none where it gives it.
+    fn take_refusal(&self, taker: &Taker<'_>, row: &Row) -> Option<Refusal>;
 
-    /// `refused`, a take's refusal of `member`, followed by the open rows of `plan` a take gives it, as the command
-    /// that takes each, or that it has none; `refused` alone where the member takes no row of the task at all.
-    fn refused_take(
-        &self,
-        refused: Refusal,
-        plan: &Plan,
-        member: &Member,
-        session: &Session,
-        limits: &StaffLimits,
-    ) -> Refusal;
+    /// `refused`, a take's refusal of `taker`, followed by the open rows of `plan` a take gives it, as the command that
+    /// takes each, or that it has none; `refused` alone where the member takes no row of the task at all.
+    fn refused_take(&self, refused: Refusal, plan: &Plan, taker: &Taker<'_>) -> Refusal;
 }
 
 impl Takes for Task {
     fn row_refusal(&self, row: &Row, role: &str) -> Option<Refusal> {
         let reach = row.repos_in(&self.repos);
-        if reach.is_empty() {
-            return Some(Refusal::new(format!(
-                "row {} of {} names none of its repos ({}) in its files cell: ask the team lead to name the repo there \
-                 first.",
-                row.id(),
-                self.id,
-                self.repos.join(", ")
-            )));
-        }
         if role == CODE_OWNER && reach.len() != 1 {
             return Some(Refusal::new(format!(
                 "a code owner owns one repo; row {} of {} works in {}.",
@@ -54,7 +48,8 @@ impl Takes for Task {
         None
     }
 
-    fn member_refusal(&self, member: &Member, session: &Session) -> Option<Refusal> {
+    fn member_refusal(&self, taker: &Taker<'_>) -> Option<Refusal> {
+        let Taker { member, session, .. } = *taker;
         if member.harness != CLAUDE {
             return Some(Refusal::new(format!(
                 "session {} is no standing Claude Code member, and only a standing member takes a row.",
@@ -84,10 +79,15 @@ impl Takes for Task {
         None
     }
 
-    fn take_refusal(&self, member: &Member, session: &Session, row: &Row, limits: &StaffLimits) -> Option<Refusal> {
-        if let Some(refusal) = self.member_refusal(member, session) {
+    fn take_refusal(&self, taker: &Taker<'_>, row: &Row) -> Option<Refusal> {
+        if let Some(refusal) = self.member_refusal(taker) {
             return Some(refusal);
         }
+        let Taker {
+            member,
+            session,
+            limits,
+        } = *taker;
         let role = Roster::position_of(&member.role);
         let held = self.role_of(session);
         let known = self.member_of(session).unwrap_or(&session.id);
@@ -113,9 +113,6 @@ impl Takes for Task {
                 self.id
             )));
         }
-        if reach.is_empty() {
-            return self.row_refusal(row, role);
-        }
         let mut works = held.map(|_| self.repos_of(session)).unwrap_or_default();
         for repo in &reach {
             if !works.contains(&repo.as_str()) {
@@ -133,26 +130,20 @@ impl Takes for Task {
         None
     }
 
-    fn refused_take(
-        &self,
-        refused: Refusal,
-        plan: &Plan,
-        member: &Member,
-        session: &Session,
-        limits: &StaffLimits,
-    ) -> Refusal {
-        if self.member_refusal(member, session).is_some() {
+    fn refused_take(&self, refused: Refusal, plan: &Plan, taker: &Taker<'_>) -> Refusal {
+        if self.member_refusal(taker).is_some() {
             return refused;
         }
         let free: Vec<String> = plan
             .open_rows()
             .iter()
-            .filter(|row| self.take_refusal(member, session, row, limits).is_none())
+            .filter(|row| self.take_refusal(taker, row).is_none())
             .map(|row| format!("- co take {} {}: {}", self.id, row.id(), Row::cut(&row.label)))
             .collect();
+        let role = &taker.member.role;
         let then = match free.is_empty() {
-            true => format!("No row of {} is free for a {}.", self.id, member.role),
-            false => format!("Free for a {} in {}:\n{}", member.role, self.id, free.join("\n")),
+            true => format!("No row of {} is free for a {role}.", self.id),
+            false => format!("Free for a {role} in {}:\n{}", self.id, free.join("\n")),
         };
         Refusal::new(format!("{}\n{then}", refused.reason()))
     }

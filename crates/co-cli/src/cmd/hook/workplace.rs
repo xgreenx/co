@@ -1,4 +1,5 @@
-//! The repository a member works in, as its last calls show it. The folder of its shell tells little: Claude Code sets it
+//! The repository a member works in, as its last calls show it. The folder of its shell
+//! tells little: Claude Code sets it
 //! back to the session's own checkout after each call.
 
 use std::collections::VecDeque;
@@ -9,8 +10,8 @@ use std::path::{Path, PathBuf};
 
 use co_core::{GitDir, Home, PullRequestRef, Repo};
 
+use crate::cmd::hook::call::ToolCall;
 use crate::cmd::hook::heard::{Tail, commands};
-use crate::cmd::hook::rules::ToolCall;
 use crate::cmd::hook::triggers::Told;
 
 /// The last calls that count. The place changes about 3.2 times in 100 calls, once in 31.

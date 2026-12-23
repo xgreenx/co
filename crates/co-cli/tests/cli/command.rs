@@ -1,26 +1,28 @@
 //! How a command meets its caller's queue, which the daemon names.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsString;
 use std::fs::{self, OpenOptions};
-use std::io::{BufRead, BufReader, Write};
-use std::os::unix::net::UnixListener;
+use std::io::Write;
 use std::path::PathBuf;
 use std::process::ExitCode;
 use std::sync::mpsc::{self, Receiver};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use clap::Parser;
+use clap::{CommandFactory as _, Parser};
 use co_cli::{Area, Checked, Command, Company, Context};
-use co_core::daemon::{Reply, Request, StoreId};
-use co_core::{At, Build, Env, Home, MemberName, PrLinked, Refusal, SystemClock, TaskId};
+use co_core::daemon::Request;
+use co_core::{At, Build, Env, PrLinked, Refusal, SystemClock, TaskId};
+use co_fixtures::member_name;
 use co_fixtures::tasks::{REPO, TaskFolder, URL, session};
 use co_messages::envelope::MessageId;
 use co_messages::messages::record::Wake;
 use co_messages::queue::{Item, QueueCheck, ReviewAsk, Stop};
 use co_store::store::StoreError;
 use tempfile::TempDir;
+
+use crate::stand_in::{Answer, StandIn};
 
 /// How long a test waits for the fake daemon to be asked; a step that never asks fails the test rather than hang it.
 const ASKED: Duration = Duration::from_secs(10);
@@ -104,13 +106,14 @@ struct Case {
 impl Case {
     fn new(session: &str) -> Case {
         let folder = TaskFolder::open();
-        fs::create_dir_all(folder.root()).expect("the store's folder");
+        // A store in use: the first write of an empty one asks no daemon.
+        fs::create_dir_all(folder.root().join("T-0001")).expect("the store's folder");
         let home = tempfile::Builder::new()
             .prefix("co")
             .tempdir_in("/tmp")
             .expect("a short home");
         let env = Env(BTreeMap::from([
-            (OsString::from("COMPANY_TASKS"), folder.root().as_os_str().to_owned()),
+            (OsString::from("CO_STORE"), folder.root().as_os_str().to_owned()),
             (OsString::from("HOME"), home.path().as_os_str().to_owned()),
             (OsString::from("CLAUDE_CODE_HOST_SESSION_ID"), OsString::from(session)),
         ]));
@@ -141,34 +144,26 @@ impl Case {
         )
     }
 
-    /// A daemon at the store's socket under this case's home that answers one request with `open`, and hands back
-    /// the request it read.
+    /// A daemon at the store's socket under this case's home that answers each request with `open`: the
+    /// requests it read.
     fn daemon(&self, open: Vec<Item>) -> Receiver<Request<()>> {
-        self.serve(1, move |_| open.clone())
+        self.serve(move |_| open.clone())
     }
 
-    /// A daemon as [`Case::daemon`], that answers `asks` requests, each with what `open` says of its number from 1.
-    fn serve(&self, asks: usize, mut open: impl FnMut(usize) -> Vec<Item> + Send + 'static) -> Receiver<Request<()>> {
-        let id = StoreId::of(self.folder.root()).expect("the store's id");
-        let path = Home::at(self.home.path()).daemon_socket(&id);
-        fs::create_dir_all(path.parent().expect("a folder")).expect("the socket's folder");
-        let listener = UnixListener::bind(&path).expect("the socket binds");
-        let (asked, request) = mpsc::channel();
-        thread::spawn(move || {
-            for ask in 1..=asks {
-                let (stream, _) = listener.accept().expect("a connection");
-                let mut line = String::new();
-                BufReader::new(&stream).read_line(&mut line).expect("a request line");
-                let reply = serde_json::to_string(&Reply::Answer(open(ask))).expect("a reply");
-                (&stream)
-                    .write_all(format!("{reply}\n").as_bytes())
-                    .expect("the reply is written");
-                asked
-                    .send(serde_json::from_str(&line).expect("a request"))
-                    .expect("the test waits");
-            }
+    /// A daemon as [`Case::daemon`], that answers each request with what `open` says of its number from 1.
+    fn serve(&self, mut open: impl FnMut(usize) -> Vec<Item> + Send + 'static) -> Receiver<Request<()>> {
+        let stand_in = StandIn {
+            home: self.home.path(),
+            tasks: self.folder.root(),
+        };
+        let (asked, requests) = mpsc::channel();
+        let mut ask = 0;
+        stand_in.serve(move |request| {
+            ask += 1;
+            asked.send(request).ok();
+            Answer::of(&open(ask))
         });
-        request
+        requests
     }
 }
 
@@ -180,15 +175,16 @@ fn a_forward_step_is_refused_while_its_caller_has_an_open_item() {
     let daemon = case.daemon(vec![
         Item::Ask {
             id: "M-0001".parse::<MessageId>().expect("an id"),
-            from: MemberName("dev-2".to_owned()),
+            from: member_name("dev-2"),
             at: "2026-12-17T18:00:00+00:00".parse::<At>().expect("a moment"),
             review: None,
         },
         Item::Unread {
             id: "M-0002".parse::<MessageId>().expect("an id"),
-            from: MemberName("co-watch".to_owned()),
+            from: member_name("co-watch"),
             at: "2026-12-17T18:01:00+00:00".parse::<At>().expect("a moment"),
             wake: Wake::Now,
+            quiet: false,
             landed: None,
         },
         Item::Learned {
@@ -208,6 +204,24 @@ fn a_forward_step_is_refused_while_its_caller_has_an_open_item() {
     );
 }
 
+/// An unread notice is shown, never waited on. Break: refuse on every open item, and the step waits for a read.
+#[test]
+fn a_forward_step_runs_over_an_unread_notice() {
+    let case = Case::new("local_developer");
+    let daemon = case.daemon(vec![Item::Unread {
+        id: "M-0001".parse::<MessageId>().expect("an id"),
+        from: member_name("co-watch"),
+        at: "2026-12-17T18:00:00+00:00".parse::<At>().expect("a moment"),
+        wake: Wake::Now,
+        quiet: true,
+        landed: None,
+    }]);
+    let (code, _) = case.run(Step(QueueCheck::Forward)).expect("a queue that holds no step");
+    assert_eq!(code, ExitCode::from(3));
+    let request = daemon.recv_timeout(ASKED).expect("the daemon was asked");
+    assert_eq!(request.route, "queue.open");
+}
+
 /// A forward step that settles the ask `.0`.
 struct Settling(MessageId);
 
@@ -216,7 +230,7 @@ impl Command for Settling {
         QueueCheck::Forward
     }
 
-    fn settles(&self, item: &Item, _company: &Company<'_>) -> bool {
+    fn passes(&self, item: &Item, _company: &Company<'_>) -> bool {
         matches!(item, Item::Ask { id, .. } if *id == self.0)
     }
 
@@ -230,7 +244,7 @@ impl Command for Settling {
 fn ask_of(id: &str, from: &str, review: Option<ReviewAsk>) -> Item {
     Item::Ask {
         id: id.parse::<MessageId>().expect("an id"),
-        from: MemberName(from.to_owned()),
+        from: member_name(from),
         at: "2026-12-17T18:00:00+00:00".parse::<At>().expect("a moment"),
         review,
     }
@@ -266,7 +280,7 @@ fn a_verdict_settles_only_the_author_s_ask_for_a_review_of_its_pr() {
     let settles = |subject: &str, item: &Item| {
         let words = ["co", "verdict", &task, subject, "approve"];
         let area = Words::try_parse_from(words).expect("a verdict").area;
-        area.settles(item, &company)
+        area.passes(item, &company)
     };
     let of = |pr: &str, sender: &str| {
         let review = ReviewAsk {
@@ -298,6 +312,32 @@ fn a_verdict_settles_only_the_author_s_ask_for_a_review_of_its_pr() {
     );
     assert!(!settles("route", &of(URL, "local_developer")), "a verdict on the route");
     assert!(!settles(URL, &ask_of("M-0001", "dev-2", None)), "no PR of its own");
+}
+
+/// Break: let a merge wait on its merger's asks, and no merge line can be merged while it, an ask itself, is open; let
+/// it pass an unread message, and one that says the PR must not merge is missed.
+#[test]
+fn a_merge_passes_its_merger_s_asks_and_no_unread_message() {
+    let case = Case::new("local_manager");
+    let company = Company::new(&case.env, Build::compiled(), SystemClock);
+    let unread = Item::Unread {
+        id: "M-0002".parse().expect("an id"),
+        from: member_name("dev-2"),
+        at: "2026-12-17T18:01:00+00:00".parse().expect("a moment"),
+        wake: Wake::Now,
+        quiet: false,
+        landed: None,
+    };
+    let ask = ask_of("M-0001", "dev-2", None);
+    let passes = |words: &[&str], item: &Item| {
+        let words = ["co", "pr"].iter().chain(words);
+        let area = Words::try_parse_from(words).expect("a command").area;
+        area.passes(item, &company)
+    };
+    let merge = ["merge", "--re", "M-0001"];
+    assert!(passes(&merge, &ask));
+    assert!(!passes(&merge, &unread));
+    assert!(!passes(&["tag", URL, "security"], &ask), "another step on a PR");
 }
 
 /// A transcript that holds the message `M-0002`, whose answer the model has not written there yet.
@@ -332,9 +372,10 @@ impl Transcript {
     fn landed(&self) -> Item {
         Item::Unread {
             id: "M-0002".parse::<MessageId>().expect("an id"),
-            from: MemberName("dev-2".to_owned()),
+            from: member_name("dev-2"),
             at: "2026-12-17T18:01:00+00:00".parse::<At>().expect("a moment"),
             wake: Wake::Now,
+            quiet: false,
             landed: Some(self.0.clone()),
         }
     }
@@ -351,7 +392,7 @@ fn a_forward_step_waits_for_the_answer_to_the_messages_its_transcript_holds() {
     let transcript = Transcript::of(&case);
     let (looked, twice) = mpsc::channel();
     let served = Transcript(transcript.0.clone());
-    let daemon = case.serve(3, move |ask| {
+    let daemon = case.serve(move |ask| {
         let open = served.open();
         if ask == 2 {
             looked.send(()).expect("the test appends");
@@ -369,7 +410,7 @@ fn a_forward_step_waits_for_the_answer_to_the_messages_its_transcript_holds() {
         .expect("a step past its deadline is refused");
     assert_eq!(out, "ran\n");
     line.join().expect("the line was written");
-    assert_eq!(daemon.iter().count(), 3);
+    assert_eq!(daemon.try_iter().count(), 3);
 }
 
 /// Break: look again only at the transcript's next write, and a line written while the step subscribed is missed.
@@ -377,7 +418,7 @@ fn a_forward_step_waits_for_the_answer_to_the_messages_its_transcript_holds() {
 fn a_line_written_before_a_forward_step_hears_its_transcript_is_seen() {
     let case = Case::new("local_developer");
     let transcript = Transcript::of(&case);
-    let daemon = case.serve(2, move |_| {
+    let daemon = case.serve(move |_| {
         let open = transcript.open();
         transcript.append(Transcript::ANSWER);
         open
@@ -386,7 +427,7 @@ fn a_line_written_before_a_forward_step_hears_its_transcript_is_seen() {
         .run(Step(QueueCheck::Forward))
         .expect("a step past its deadline is refused");
     assert_eq!(out, "ran\n");
-    assert_eq!(daemon.iter().count(), 2);
+    assert_eq!(daemon.try_iter().count(), 2);
 }
 
 /// Break: run the step at the deadline, and it runs past a message that came during the model's answer.
@@ -394,12 +435,12 @@ fn a_line_written_before_a_forward_step_hears_its_transcript_is_seen() {
 fn a_forward_step_whose_messages_stay_unanswered_is_refused_at_the_deadline() {
     let case = Case::new("local_developer");
     let transcript = Transcript::of(&case);
-    let daemon = case.serve(2, move |_| transcript.open());
+    let daemon = case.serve(move |_| transcript.open());
     let started = Instant::now();
     let refused = case.run(Step(QueueCheck::Forward)).expect_err("no answer").to_string();
     assert!(refused.contains("- unread M-0002 from dev-2"), "{refused}");
     assert!(started.elapsed() >= ANSWERED, "{:?}", started.elapsed());
-    assert_eq!(daemon.iter().count(), 2);
+    assert_eq!(daemon.try_iter().count(), 2);
 }
 
 /// Break: wait while any message has landed, and an ask no line of the model's clears costs the step its deadline.
@@ -506,7 +547,7 @@ fn a_stop_s_check_runs_no_forward_step() {
     }
 }
 
-/// Break: check the queue again in `hand`, and the forward step asks a daemon that answers once.
+/// Break: check the queue again in `hand`, and the daemon is asked twice.
 #[test]
 fn a_check_handed_at_its_own_level_runs_the_part_once_checked() {
     let case = Case::new("local_developer");
@@ -514,7 +555,8 @@ fn a_check_handed_at_its_own_level_runs_the_part_once_checked() {
     let (code, out) = case
         .run(Hands(QueueCheck::Forward, Step(QueueCheck::Forward)))
         .expect("one check");
-    assert_eq!(daemon.recv_timeout(ASKED).expect("asked once").route, "queue.open");
+    assert_eq!(daemon.recv_timeout(ASKED).expect("an ask").route, "queue.open");
+    assert!(daemon.try_recv().is_err(), "one ask");
     assert_eq!(code, ExitCode::from(3));
     assert_eq!(out, "ran\n");
 }
@@ -526,122 +568,216 @@ struct Words {
     area: Area,
 }
 
-/// Each served command meets the queue as its own `queue` says. A msg send and `co memory learned`, which clears a closed
-/// task's owed row, resolve, and the other msg commands read; gh-app, staff card, recall and needs read; the
-/// daemon, hook-listen and msg ring, servers launchd starts, never wait on one; a decision or reminder written to the
-/// ledger, every `pr` task action, an approve and the manager's task order are forward steps. Break: answer
-/// `Forward` for the msg area, `co memory learned`, the daemon, hook-listen, msg ring or staff card, or `Read` for the
-/// ledger's writes, `pr` or `task rank`.
+/// The commands of a command line, each by its words.
+trait Paths {
+    /// Every command that has none under it.
+    fn paths(&self) -> Vec<String>;
+    /// The command `words` name, their first the program's.
+    fn path(&self, words: &[&str]) -> String;
+}
+
+impl Paths for clap::Command {
+    fn paths(&self) -> Vec<String> {
+        let under = |command: &clap::Command| -> Vec<String> {
+            let name = command.get_name();
+            match command.has_subcommands() {
+                true => command.paths().iter().map(|path| format!("{name} {path}")).collect(),
+                false => vec![name.to_owned()],
+            }
+        };
+        self.get_subcommands().flat_map(under).collect()
+    }
+
+    fn path(&self, words: &[&str]) -> String {
+        let mut at = self;
+        let mut path = Vec::new();
+        for word in &words[1..] {
+            let Some(under) = at.find_subcommand(word) else { break };
+            path.push(*word);
+            at = under;
+        }
+        path.join(" ")
+    }
+}
+
+/// Each command meets the queue as its own `queue` says. Whatever answers or hands on an ask resolves it; what reads, a
+/// hook, and a server launchd starts never wait on one; a write to the store or the ledger is a forward step. Break:
+/// answer `Forward` for `msg send`, `memory learned`, the daemon or `staff card`, or `Read` for `decision add` or
+/// `task rank`; or take a row away, and its command is named as having none.
 #[test]
-fn each_served_command_meets_the_queue_as_it_says() {
-    for (words, check) in [
+fn each_command_meets_the_queue_as_it_says() {
+    let mut met = BTreeSet::new();
+    let table = [
         (
-            &["co", "msg", "send", "dev-2", "--body-file", "-"][..],
             QueueCheck::Resolve,
+            &[
+                "msg send dev-2 --body-file -",
+                "msg hand M-0001 dev-2 --body-file -",
+                "msg park M-0001 --until M-0002 --reason later",
+                "resolve T-0001 B-1 done",
+                "memory learned T-0001 nothing",
+                "memory read N-0001",
+                "memory propose --body-file -",
+                "wait add ask --recommend yes",
+                "wait done 1",
+            ][..],
         ),
-        (&["co", "msg", "inbox"][..], QueueCheck::Read),
-        (&["co", "msg", "unread"][..], QueueCheck::Read),
-        (&["co", "msg", "show", "M-0001"][..], QueueCheck::Read),
-        (&["co", "msg", "read", "M-0001"][..], QueueCheck::Read),
-        (&["co", "msg", "wait"][..], QueueCheck::Read),
-        (&["co", "msg", "ring"][..], QueueCheck::Read),
-        (&["co", "gh-app", "token", "ada/company"][..], QueueCheck::Read),
-        (&["co", "timeout", "30", "gh", "pr", "merge", "1"][..], QueueCheck::Read),
         (
-            &["co", "gh-app", "gh", "pr", "comment", "1", "--body", "b"][..],
             QueueCheck::Read,
-        ),
-        (&["co", "daemon"][..], QueueCheck::Read),
-        (&["co", "hook-listen"][..], QueueCheck::Read),
-        (&["co", "staff", "card", "--hook"][..], QueueCheck::Read),
-        (&["co", "staff", "list", "--json"][..], QueueCheck::Read),
-        (&["co", "task", "list"][..], QueueCheck::Read),
-        (&["co", "task", "rank", "feature", "T-0001"][..], QueueCheck::Forward),
-        (
-            &["co", "task", "repos", "T-0001", "add", "a/b"][..],
-            QueueCheck::Forward,
-        ),
-        (
-            &["co", "task", "new", "Postcards", "--repo", "a/b"][..],
-            QueueCheck::Forward,
-        ),
-        (
-            &["co", "assign", "T-0001", "team-lead", "local_x", "--name", "x"][..],
-            QueueCheck::Forward,
-        ),
-        (&["co", "recall", "release"][..], QueueCheck::Read),
-        (
-            &["co", "memory", "learned", "T-0001", "nothing"][..],
-            QueueCheck::Resolve,
-        ),
-        (
             &[
-                "co",
-                "verdict",
-                "T-0001",
-                "https://github.com/ada/company/pull/9",
-                "approve",
-                "--body-file",
-                "-",
+                "msg inbox",
+                "msg list --with dev-2 word",
+                "msg unread",
+                "msg show M-0001",
+                "msg prompt",
+                "msg read M-0001",
+                "msg wait",
+                "msg ring",
+                "wait list --follow",
+                "next",
+                "webhook",
+                "hook-listen",
+                "hook stop",
+                "hook post",
+                "hook failed",
+                "hook prompt",
+                "hook write",
+                "hook triggers --transcript a.jsonl",
+                "hook settings",
+                "gh-app token ada/company",
+                "gh-app git-credential get",
+                "gh-app gh pr comment 1 --body b",
+                "timeout 30 gh pr merge 1",
+                "shims",
+                "cut",
+                "daemon",
+                "update",
+                "commands",
+                "settings",
+                "staff card --hook",
+                "staff list --json",
+                "harness run dev-2",
+                "harness usage",
+                "task list",
+                "task show T-0001",
+                "queue",
+                "publish",
+                "recall release",
+                "needs",
+                "decision list T-0001",
+                "decision show P-0001",
+                "pr diff https://github.com/ada/company/pull/9",
+                "pr state https://github.com/ada/company/pull/9",
+                "roles hook",
+                "roles sync",
+                "roles release --task T-0001",
+                "roles gen",
+                "roles check",
+                "roles show agents/developer.md",
+                "roles brief developer --task T-0001 --name dev --pin 0123456789abcdef0123456789abcdef01234567",
+                "roles review https://github.com/ada/company/pull/9 --name peer --pin 0123456789abcdef0123456789abcdef01234567",
+                "knowledge check",
+                "knowledge pairs",
+                "knowledge load",
+                "fidelity judge",
+                "fidelity misses --since 2026-12-18",
+                "fidelity spot",
+                "fidelity mark c1 agree",
+                "fidelity gold",
+                "usage --json",
+                "prs --json",
+                "agent",
+                "memory look",
             ][..],
-            QueueCheck::Forward,
         ),
-        (&["co", "needs"][..], QueueCheck::Read),
         (
+            QueueCheck::Forward,
             &[
-                "co",
-                "decision",
-                "add",
-                "--said",
-                "2026-12-18",
-                "--source",
-                "a.md:1",
-                "--settles",
-                "s",
-                "--words",
-                "w",
+                "task rank feature T-0001",
+                "task repos T-0001 add a/b",
+                "task new Postcards --repo a/b",
+                "assign T-0001 team-lead local_x --name x",
+                "take T-0001 Core",
+                "unassign T-0001 local_x",
+                "handover local_x local_y",
+                "plan T-0001 plan.md --body-file - --base-file a.md",
+                "route T-0001",
+                "step T-0001 done",
+                "verdict T-0001 https://github.com/ada/company/pull/9 approve --body-file -",
+                "decision add --said 2026-12-18 --source a.md:1 --settles s --words w",
+                "decision fix P-0001 --said 2026-12-18",
+                "decision sort P-0001",
+                "decision end P-0001 --why w",
+                "remind add 2026-12-19 ask",
+                "remind move R-0001 2026-12-20",
+                "remind done R-0001",
+                "note recheck N-0001 --because w",
+                "note end N-0001 --why wrong --because w",
+                "staff hire local_a1 developer --name dev-1",
+                "staff fire dev-1",
+                "pr link T-0001 https://github.com/ada/company/pull/9",
+                "pr merge https://github.com/ada/company/pull/9 --at 0123456789abcdef0123456789abcdef01234567",
+                "pr merge --re M-0001 M-0002",
+                "pr tag https://github.com/ada/company/pull/9 security",
+                "pr tag https://github.com/ada/company/pull/9 security --off",
             ][..],
-            QueueCheck::Forward,
+        ),
+        (QueueCheck::Stop(Stop::Gate), &["msg gate on"][..]),
+        (QueueCheck::Stop(Stop::Block), &["block T-0001 w --recommend r"][..]),
+        (
+            QueueCheck::Stop(Stop::Changes),
+            &["verdict T-0001 https://github.com/ada/company/pull/9 changes --body-file -"][..],
         ),
         (
-            &["co", "remind", "add", "2026-12-19", "ask the owner"][..],
-            QueueCheck::Forward,
+            QueueCheck::Stop(Stop::Hold),
+            &["staff hold --body-file -", "staff lift --body-file -"][..],
+        ),
+    ];
+    for (check, lines) in table {
+        for line in lines {
+            let words: Vec<&str> = ["co"].into_iter().chain(line.split(' ')).collect();
+            let parsed = Words::try_parse_from(&words).unwrap_or_else(|e| panic!("{line}: {e}"));
+            assert_eq!(parsed.area.queue(), check, "{line}");
+            met.insert(Words::command().path(&words));
+        }
+    }
+    let unmet: Vec<String> = Words::command()
+        .paths()
+        .into_iter()
+        .filter(|path| !met.contains(path))
+        .collect();
+    assert_eq!(unmet, Vec::<String>::new(), "commands the table has no row of");
+}
+
+/// A day, a place or a commit that does not read, and a pin with no task to keep it, are refused as the command line is
+/// read. Break: take one of them as text, and it reaches the ledger or the checkout.
+#[test]
+fn a_misspelt_day_place_or_pin_is_no_command() {
+    for (line, why) in [
+        (
+            "decision add --said today --source a.md:1 --settles s --words w",
+            "no date or time",
         ),
         (
-            &["co", "remind", "move", "R-0001", "2026-12-20"][..],
-            QueueCheck::Forward,
+            "decision add --said 2026-12-18 --source a.md --settles s --words w",
+            "no file:line",
         ),
-        (&["co", "remind", "done", "R-0001"][..], QueueCheck::Forward),
+        ("remind add tomorrow ask", "invalid value 'tomorrow'"),
         (
-            &["co", "note", "recheck", "N-0001", "--because", "w"][..],
-            QueueCheck::Forward,
-        ),
-        (
-            &["co", "pr", "link", "T-0001", "https://github.com/ada/company/pull/9"][..],
-            QueueCheck::Forward,
+            "roles brief developer --task T-0001 --name dev --pin 0a1b2c3",
+            "a full 40-character company commit",
         ),
         (
-            &[
-                "co",
-                "pr",
-                "hold",
-                "T-0001",
-                "https://github.com/ada/company/pull/9",
-                "--until",
-                "https://github.com/ada/company/pull/8",
-            ][..],
-            QueueCheck::Forward,
+            "roles show agents/developer.md --personality 0a1b2c3",
+            "invalid value '0a1b2c3'",
         ),
         (
-            &["co", "pr", "tag", "https://github.com/ada/company/pull/9", "security"][..],
-            QueueCheck::Forward,
-        ),
-        (
-            &["co", "pr", "untag", "https://github.com/ada/company/pull/9", "security"][..],
-            QueueCheck::Forward,
+            "roles sync --pin 0123456789abcdef0123456789abcdef01234567",
+            "--task <TASK>",
         ),
     ] {
-        let parsed = Words::try_parse_from(words).unwrap_or_else(|e| panic!("{words:?}: {e}"));
-        assert_eq!(parsed.area.queue(), check, "{words:?}");
+        let refused = Words::try_parse_from(["co"].into_iter().chain(line.split(' ')));
+        let said = refused.err().map(|e| e.to_string());
+        assert!(said.as_ref().is_some_and(|said| said.contains(why)), "{line}: {said:?}");
     }
 }

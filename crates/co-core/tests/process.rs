@@ -1,11 +1,11 @@
-//! test_process.py: a session stops only a process it started, recorded by pid and start time; a command given up
+//! A session stops only a process it started, recorded by pid and start time; a command given up
 //! on is told to end before it is killed.
 //!
 //! A child these tests start is this test binary again, running one of the ignored entry points below by name.
 
 use std::collections::BTreeMap;
 use std::fs::File;
-use std::io::{BufRead, BufReader, Write};
+use std::io::{self, BufRead, BufReader, Write};
 use std::os::fd::{AsFd, AsRawFd};
 use std::os::unix::process::ExitStatusExt;
 use std::path::Path;
@@ -14,6 +14,7 @@ use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
 use co_core::{Command, CommandRunner, Exited, HoldError, Own, Pid, Proc, ProcessStart, RunError, System};
+use co_fixtures::ExitsWithin as _;
 use rustix::fs::{FlockOperation, flock};
 use rustix::process::{Pid as RawPid, Signal, WaitId, WaitIdOptions, waitid};
 
@@ -61,14 +62,7 @@ impl Helper {
 
     /// The signal that ended it, waiting at most ten seconds; none when it ran on.
     fn ended_by(&mut self) -> Option<i32> {
-        let pid = RawPid::from_child(&self.child);
-        let (send, exited) = mpsc::channel();
-        std::thread::spawn(move || {
-            // NOWAIT leaves the child for `wait` below; a receiver gone at its deadline wants no answer.
-            send.send(exited_unreaped(pid)).ok();
-        });
-        exited.recv_timeout(Duration::from_secs(10)).ok()?;
-        self.child.wait().expect("the child is ours").signal()
+        self.child.exits_within(Duration::from_secs(10))?.signal()
     }
 
     fn runs(&mut self) -> bool {
@@ -85,23 +79,19 @@ impl Drop for Helper {
     }
 }
 
-/// Waits until the child exits, leaving it for its parent to reap; whether it exited.
-fn exited_unreaped(pid: RawPid) -> bool {
-    waitid(WaitId::Pid(pid), WaitIdOptions::EXITED | WaitIdOptions::NOWAIT).is_ok()
-}
-
 fn argument() -> String {
     std::env::var(ARGUMENT).expect("started by a test of this file")
 }
 
-/// The child of the `Own` cases: records itself at the path it is given and sleeps until it is stopped.
+/// The child of the `Own` cases: records itself at the path it is given and runs until it is stopped or its parent is
+/// gone.
 #[test]
 #[ignore = "the child the Own cases start"]
 fn held_child() {
     let own = Own::new(argument());
     let held = own.hold().expect("the record is written");
     writeln!(std::io::stdout(), "ready:").expect("the parent reads");
-    std::thread::sleep(Duration::from_secs(60));
+    io::copy(&mut io::stdin(), &mut io::sink()).expect("its input reads");
     drop(held);
 }
 
@@ -243,13 +233,13 @@ fn the_recorded_process_holds_again() {
 fn a_process_that_exited_is_gone_before_its_parent_waits_on_it() {
     let mut child = Spawn::new("/bin/sh").args(["-c", "exit 0"]).spawn().expect("it starts");
     let pid = RawPid::from_child(&child);
-    assert!(exited_unreaped(pid));
+    waitid(WaitId::Pid(pid), WaitIdOptions::EXITED | WaitIdOptions::NOWAIT).expect("it ended, not reaped");
     assert_eq!(Pid(pid.as_raw_nonzero().get()).read(), None);
     assert!(Pid::own().read().is_some());
     child.wait().expect("reaped");
 }
 
-/// task.py `pass_fds`: a command run holding the store lock keeps it locked after the process that took it is
+/// A command run holding the store lock keeps it locked after the process that took it is
 /// killed, until the command ends, and no other command inherits it. Break: drop `.hold(&lock)` in `locking_child`,
 /// and the lock is free the moment the parent dies.
 #[test]

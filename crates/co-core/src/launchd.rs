@@ -6,6 +6,7 @@ use std::time::Duration;
 use nix::unistd::Uid;
 use regex::Regex;
 
+use crate::pattern;
 use crate::process::{Command, CommandRunner, Done, Pid, RunError};
 
 /// The program that asks launchd about a job.
@@ -15,8 +16,7 @@ const LAUNCHCTL: &str = "/bin/launchctl";
 const PRINT: Duration = Duration::from_secs(30);
 
 /// The job's process as `launchctl print` names it: the first `pid = ` line.
-static PID_LINE: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"(?m)^\s*pid = ([0-9]+)$").expect("the pid pattern compiles"));
+static PID_LINE: LazyLock<Regex> = pattern!(r"(?m)^\s*pid = ([0-9]+)$");
 
 /// A launchd job of this user's GUI domain, by its label.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

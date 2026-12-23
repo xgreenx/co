@@ -21,13 +21,16 @@ co-messages.workspace = true
 co-reader.workspace = true
 co-session.workspace = true
 co-store.workspace = true
+# co-sys: the space a file has for itself; the notification macOS posts at a change of the power.
+co-sys.workspace = true
+co-usage.workspace = true
 # hex: the webhook secret and `X-Hub-Signature-256`, both hex.
 hex.workspace = true
 # hmac and sha2: the webhook's HMAC-SHA256 over a delivery's body, checked in constant time.
 hmac.workspace = true
 # httparse: the head of a webhook delivery's HTTP/1.1 request.
 httparse.workspace = true
-jiff.workspace = true
+jiff = { workspace = true, features = ["serde"] }
 # libc: the pid_t type, the ESRCH constant, and the open flags O_NOFOLLOW, O_NONBLOCK and O_EVTONLY; the workspace
 # forbids `unsafe` calls.
 libc.workspace = true
@@ -48,8 +51,6 @@ toml.workspace = true
 tracing.workspace = true
 
 [target.'cfg(target_os = "macos")'.dependencies]
-# co-sys: the notification macOS posts at a change of the power.
-co-sys.workspace = true
 # kqueue: the watcher sleeps until a file it reads changes or a member's process exits (EVFILT_VNODE, EVFILT_PROC).
 kqueue.workspace = true
 

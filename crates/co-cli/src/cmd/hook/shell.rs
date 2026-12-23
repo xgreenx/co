@@ -1,12 +1,15 @@
-//! The commands a Bash line runs, each a program and its arguments, for a hook that looks at what a member ran. It reads
+//! The commands a Bash line runs, each a program and its arguments, for a hook that
+//! looks at what a member ran. It reads
 //! words, not a whole shell: quotes, escapes, comments and heredoc bodies are honoured, and a command inside a quoted
 //! substitution is not seen.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::fmt;
 use std::iter;
+use std::mem;
 use std::sync::LazyLock;
 
+use co_core::pattern;
 use co_core::shlex::Lexer;
 use regex::{Captures, Regex};
 
@@ -19,21 +22,18 @@ const BEFORE: [&str; 13] = [
 /// The programs that run the command after them, past options of their own.
 const RUNNERS: [&str; 2] = ["nice", "env"];
 /// A heredoc's operator and its end word.
-static HEREDOC: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r#"(?:^|[^<])<<-?\s*['"]?(\w+)['"]?"#).expect("a valid pattern"));
+static HEREDOC: LazyLock<Regex> = pattern!(r#"(?:^|[^<])<<-?\s*['"]?(\w+)['"]?"#);
 /// Standard error or output sent where the other goes, as in `2>&1`.
-static REDIRECT: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\d?>&\d").expect("a valid pattern"));
+static REDIRECT: LazyLock<Regex> = pattern!(r"\d?>&\d");
 /// Output and errors sent to one file, as in `&> log`, and a file written over whatever the shell's options say, as in
 /// `>| log`: operators the lexer would split.
-static WHOLE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"&>|>\|").expect("a valid pattern"));
+static WHOLE: LazyLock<Regex> = pattern!(r"&>|>\|");
 /// A variable set before a program, as in `CI=1 cargo test`.
-static SET: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^\w+=").expect("a valid pattern"));
+static SET: LazyLock<Regex> = pattern!(r"^\w+=");
 /// A variable set on a line, and its value.
-static ASSIGNED: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r#"(?m)(?:^|[\s;&|(])(\w+)=("[^"\n]*"|'[^'\n]*'|[^\s;&|)]*)"#).expect("a valid pattern")
-});
+static ASSIGNED: LazyLock<Regex> = pattern!(r#"(?m)(?:^|[\s;&|(])(\w+)=("[^"\n]*"|'[^'\n]*'|[^\s;&|)]*)"#);
 /// A variable read, as `$NAME` or `${NAME}`.
-static VARIABLE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\$\{?(\w+)\}?").expect("a valid pattern"));
+static VARIABLE: LazyLock<Regex> = pattern!(r"\$\{?(\w+)\}?");
 
 /// One command of a line.
 #[derive(Debug, PartialEq, Eq)]
@@ -189,22 +189,72 @@ impl Ran {
 
     /// `line` without the bodies of its heredocs and without its comment lines, whose apostrophes open no quote.
     pub fn without_heredocs(line: &str) -> String {
-        let mut script = String::new();
-        let mut ends: Vec<String> = Vec::new();
+        Script::from(line).commands
+    }
+}
+
+/// A line's heredoc.
+#[derive(Debug, PartialEq, Eq)]
+pub struct Heredoc {
+    /// The text line that opens it.
+    line: String,
+    /// Where on that line its operator stands.
+    at: usize,
+    /// Its text.
+    pub body: String,
+}
+
+impl Heredoc {
+    /// The commands that read it: the one it is opened on, and those its pipe leads to.
+    pub fn readers(&self) -> Vec<Ran> {
+        let opener = Ran::all(&self.line[..self.at]).len().saturating_sub(1);
+        let mut piped = true;
+        Ran::all(&self.line)
+            .into_iter()
+            .skip(opener)
+            .take_while(|ran| mem::replace(&mut piped, ran.then == Then::Pipe))
+            .collect()
+    }
+}
+
+/// A command line taken apart.
+#[derive(Debug, Default)]
+pub struct Script {
+    /// Its commands, without heredocs' bodies and comment lines.
+    pub commands: String,
+    /// Its heredocs, in order.
+    pub heredocs: Vec<Heredoc>,
+}
+
+impl From<&str> for Script {
+    fn from(line: &str) -> Script {
+        let mut script = Script::default();
+        let mut open: VecDeque<(String, Heredoc)> = VecDeque::new();
         for text in line.lines() {
-            match ends.first() {
-                Some(end) if text.trim() == end => {
-                    ends.remove(0);
+            if let Some((end, heredoc)) = open.front_mut() {
+                if text.trim() != end {
+                    heredoc.body.push_str(text);
+                    heredoc.body.push('\n');
+                    continue;
                 }
-                Some(_) => {}
-                None if text.trim_start().starts_with('#') => {}
-                None => {
-                    ends.extend(HEREDOC.captures_iter(text).map(|found| found[1].to_owned()));
-                    script.push_str(text);
-                    script.push('\n');
-                }
+                script.heredocs.extend(open.pop_front().map(|(_, heredoc)| heredoc));
+                continue;
             }
+            if text.trim_start().starts_with('#') {
+                continue;
+            }
+            open.extend(HEREDOC.captures_iter(text).map(|found| {
+                let heredoc = Heredoc {
+                    line: text.to_owned(),
+                    at: found.get_match().start(),
+                    body: String::new(),
+                };
+                (found[1].to_owned(), heredoc)
+            }));
+            script.commands.push_str(text);
+            script.commands.push('\n');
         }
+        script.heredocs.extend(open.into_iter().map(|(_, heredoc)| heredoc));
         script
     }
 }

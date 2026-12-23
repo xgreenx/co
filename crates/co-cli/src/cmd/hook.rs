@@ -1,18 +1,21 @@
 //! `hook`: Claude Code's hooks into co. `hook stop` keeps a member's turn from ending, once, while its queue holds an
-//! unread line that prompts, an ask it owes or a closed task's answer it owes, and lets the turn end at once under
-//! the owner's hold or a person's stop. Its block carries the unread messages' text. A line that rides, a member's
-//! notice, waits for the next wake on its own. `hook prompt` adds the member's unread messages beside its next prompt,
+//! unread message that asks for something, an ask it owes or a closed task's answer it owes, and lets the turn end at
+//! once under the owner's hold or a person's stop. Its block carries the unread messages' text. A notice or an offer
+//! waits for the next wake on its own. `hook prompt` adds the member's unread messages beside its next prompt,
 //! and `hook post` to its next tool result. `hook failed` says when a failed command's output lost its end.
 //! `hook write` refuses a write into Claude Code's own memory folders. `hook triggers` prints where the plain trigger
-//! rules of `build/triggers.toml` fire in a conversation's transcript.
+//! rules of `build/triggers.toml` fire in a conversation's transcript. `hook settings` prints the settings that call
+//! them.
 
+pub mod call;
 pub mod failed;
 pub mod heard;
 pub mod lines;
+pub mod mac;
 pub mod notes;
 pub mod post;
 pub mod refused;
-pub mod rules;
+pub mod settings;
 pub mod shell;
 pub mod triggers;
 pub mod workplace;
@@ -25,14 +28,15 @@ use co_messages::envelope::{EndedRoute, PostAsk, PostRoute, StandsRoute};
 use co_messages::msg::shown::Shown;
 use co_messages::queue::{Item, OpenRoute, QueueCheck};
 use serde::{Deserialize, Serialize};
-use std::fmt;
 use std::io::{self, Read as _, Write as _};
 use std::process::ExitCode;
 use std::time::Duration;
+use thiserror::Error;
 
 use crate::cmd::hook::failed::FailedHook;
 use crate::cmd::hook::lines::Lines;
 use crate::cmd::hook::post::{Conversation, GAP, PostHook};
+use crate::cmd::hook::settings::SettingsHook;
 use crate::cmd::hook::triggers::{Table, TriggersHook};
 use crate::cmd::hook::write::WriteHook;
 use crate::cmd::msg::Desk;
@@ -53,9 +57,9 @@ pub enum HookArgs {
 /// `co hook`'s subcommands.
 #[derive(Debug, Subcommand)]
 pub enum Hook {
-    /// Claude Code's Stop hook: reads its input on standard input and, while an unread line that prompts, an owed ask
-    /// or an owed answer on what it learned holds the turn, prints a block with the unread messages and each other open item; else
-    /// nothing.
+    /// Claude Code's Stop hook: reads its input on standard input and, while an unread message that asks for
+    /// something, an owed ask or an owed answer on what it learned holds the turn, prints a block with the unread
+    /// messages and each other open item; else nothing.
     Stop(StopHook),
     /// Claude Code's PostToolUse hook: reads its input on standard input and prints, as text added to the tool result,
     /// the caller's unread messages that this conversation holds no delivery of, each recorded as posted to it; else
@@ -67,12 +71,15 @@ pub enum Hook {
     /// Claude Code's UserPromptSubmit hook: `hook post`'s answer, as text added beside the prompt. A co without this
     /// name records no message as posted: Claude Code refuses a prompt's text that names a tool's event.
     Prompt(PostHook),
-    /// Claude Code's PreToolUse hook: reads its input on standard input and, while `build/memory.toml`'s `[intake]` has
+    /// Claude Code's PreToolUse hook: reads its input on standard input and, while `build/memory.toml` has
     /// `only_way = true`, refuses a call that writes into Claude Code's own memory folders; else nothing.
     Write(WriteHook),
     /// Reads a Claude Code transcript and prints, one JSON line each, where each rule of `build/triggers.toml` first
     /// fires in the lines asked: the line that fired it, the line its facts reach the conversation at, and the facts.
     Triggers(TriggersHook),
+    /// Prints what `.claude/settings.json` holds so that Claude Code calls co: each hook, and git's settings as
+    /// variables.
+    Settings(SettingsHook),
 }
 
 impl Command for HookArgs {
@@ -87,6 +94,7 @@ impl Command for HookArgs {
             HookArgs::Hook(Hook::Failed(failed)) => failed.run(ctx),
             HookArgs::Hook(Hook::Write(write)) => write.run(ctx),
             HookArgs::Hook(Hook::Triggers(triggers)) => triggers.run(ctx),
+            HookArgs::Hook(Hook::Settings(settings)) => settings.run(ctx),
         }
     }
 }
@@ -118,40 +126,28 @@ struct Block {
 }
 
 /// Why the hook let a turn end without the caller's queue.
-#[derive(Debug)]
+#[derive(Debug, Error)]
 pub enum Allowed {
     /// Standard input did not read.
-    Unread(io::Error),
+    #[error("standard input did not read: {0}")]
+    Unread(#[source] io::Error),
     /// Standard input is no Stop hook input.
-    Garbled(serde_json::Error),
+    #[error("standard input is no Stop hook input: {0}")]
+    Garbled(#[source] serde_json::Error),
     /// Standard input names another conversation than the one the process walk finds.
+    #[error("standard input names conversation {given}, but this process runs in {walked}")]
     Elsewhere {
         /// The conversation standard input names.
         given: String,
         /// The conversation the walk finds.
         walked: String,
     },
-    /// No store or session names the caller's daemon: why.
-    Unplaced(String),
+    /// No store or session names the caller's daemon.
+    #[error(transparent)]
+    Unplaced(#[from] Refusal),
     /// The daemon did not answer.
-    Unanswered(Unanswered),
-}
-
-impl fmt::Display for Allowed {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Allowed::Unread(e) => write!(f, "standard input did not read: {e}"),
-            Allowed::Garbled(e) => write!(f, "standard input is no Stop hook input: {e}"),
-            Allowed::Elsewhere { given, walked } => {
-                write!(
-                    f,
-                    "standard input names conversation {given}, but this process runs in {walked}"
-                )
-            }
-            Allowed::Unplaced(why) => write!(f, "{why}"),
-            Allowed::Unanswered(e) => write!(f, "the daemon did not say what your queue holds: {e}"),
-        }
-    }
+    #[error("the daemon did not say what your queue holds: {0}")]
+    Unanswered(#[source] Unanswered),
 }
 
 impl StopHook {
@@ -201,7 +197,7 @@ impl StopHook {
             .and_then(|home| {
                 let table = Table::of(ctx.company.build())?;
                 let kept = Lines::of(&home).replied(&table, &conversation, &reply);
-                kept.map_err(|e| Refusal::new(e.to_string()))
+                kept.map_err(Refusal::from)
             });
         if let Err(error) = kept {
             tracing::warn!(%error, "co hook stop: the reply's line was not kept");
@@ -218,12 +214,8 @@ impl StopHook {
                 .and_then(|records| records.conversation(&Pid::own().ancestors()));
             input.matches(walked.as_deref())?;
         }
-        let unplaced = |e: &dyn fmt::Display| Allowed::Unplaced(e.to_string());
-        let desk = Desk::of(ctx.company.env(), ctx.company.build()).map_err(|e| unplaced(&e))?;
-        let daemon = desk
-            .daemon()
-            .map_err(|e| unplaced(&e))?
-            .restarting_within(Duration::ZERO);
+        let desk = Desk::of(ctx.company.env(), ctx.company.build())?;
+        let daemon = desk.daemon()?.restarting_within(Duration::ZERO);
         // This turn ended normally, so its plan answers: the ringer rings again the sessions a usage limit stopped, and
         // no ring wakes this one for a message the turn read. A daemon that cannot count it fails the queue's ask below
         // too, which says so.
@@ -239,7 +231,7 @@ impl StopHook {
             return Ok(None);
         }
         let open = ask::<OpenRoute>(&daemon, &(), DEADLINE).map_err(Allowed::Unanswered)?;
-        // A riding line alone waits for the next wake; once a prompting one blocks, the block carries it too.
+        // A notice or an offer alone waits for the next wake; once another item blocks, the block carries it too.
         if !open.iter().any(Item::holds_a_turn) {
             return Ok(None);
         }

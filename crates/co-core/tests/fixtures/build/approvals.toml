@@ -1,5 +1,5 @@
 # The same company's approvals: every repository merges on its team lead, and `acme/site` on its code owner.
-positions = [
+roles = [
   "manager", "team-lead", "architect", "developer", "code-owner", "security-auditor", "release-operator",
 ]
 
@@ -17,7 +17,7 @@ requires = []
 owners = ["team-lead"]
 requires = { "*" = [["team-lead"]], "acme/site" = [["code-owner"]] }
 opener = { "*" = "app" }
-merger = { "*" = "company", "acme/infra" = "ada" }
+merger = { "*" = "company", "acme/infra" = "owner" }
 retargeter = { "*" = "app" }
 method = { "*" = "rebase", "acme/site" = "squash" }
 

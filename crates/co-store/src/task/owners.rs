@@ -3,11 +3,11 @@
 use std::collections::BTreeSet;
 
 use co_core::company::{OWNER, OWNER_WORD};
-use co_core::{MANAGER, Row, TEAM_LEAD};
+use co_core::{MANAGER, PrState, Row, TEAM_LEAD};
 use co_github::{MergeStatus, ReviewDecision};
 use indexmap::{IndexMap, IndexSet};
 
-use super::{Carries, MergeState, PrState, Step, Turn, Turns, Who};
+use super::{Carries, MergeState, Step, Turn, Turns, Who};
 
 /// Whose move an open task waits on: each member that owns it, with why. With none, `held` says why the task rests: its
 /// step, a blocker to the owner, or PRs that wait on the owner's merge or an outside author; empty while nobody owns a
@@ -101,17 +101,13 @@ pub enum Merger {
     TeamLead,
 }
 
-/// What the gate and GitHub tell a task's owners: who merges an approved PR, its merge state, and whether the time a
-/// PR is held until is still pending.
+/// What the gate and GitHub tell a task's owners: who merges an approved PR, and its merge state.
 pub trait Merges {
     /// Who merges `url` at its merge turn, in GitHub's merge `state`.
     fn owner(&self, url: &str, state: Option<&MergeState>) -> Merger;
 
     /// GitHub's merge state of `url`; none where GitHub did not answer.
     fn state(&self, url: &str) -> Option<MergeState>;
-
-    /// Whether `until`, a PR a hold waits on, has not settled while an open task links it.
-    fn pending(&self, until: &str) -> bool;
 }
 
 /// The members a task's moves skip: the fired, who own nothing. [`Roster::staffing`](crate::roster::Roster::staffing)
@@ -145,9 +141,10 @@ impl<'t, C: Carries + ?Sized> Turns<'t, '_, C> {
     /// Whose move the task waits on, from its events alone. An open blocker to the owner holds it; another open blocker
     /// is its addressee's. Otherwise by step: intake and triage are the managers', or at triage the members whose route
     /// agreement is missing; discovery, planning and knowledge the team leads'; execution each open PR's turn, else
-    /// with no open PR the team leads', naming each open plan row; learning the managers'. Clarification rests but for its open PRs' turns, done rests, and so does a PR only the owner merges,
+    /// with no open PR the team leads', naming each open plan row; learning the managers'. Clarification rests but
+    /// for its open PRs' turns, done rests, and so does a PR only the owner merges,
     /// except a covered one whose manager approve naming the covers is missing, which is the managers' move. A PR rests
-    /// too while it is held until a time that has not settled, while it is the open PR whose head is its base, or, once
+    /// too while its base is another open PR's head, or, once
     /// reviewed or approved, on an outside author. A PR whose GitHub merge state conflicts, is behind or asks for
     /// changes is its author's. Fired members own nothing: a move only they held falls to the managers, and a team
     /// lead's move falls to the managers when the task has none.
@@ -191,6 +188,9 @@ impl<'t, C: Carries + ?Sized> Turns<'t, '_, C> {
                     [Found::new(&task.holding(&roles, gone), "agree the route", "")],
                     &managers,
                 )
+            }
+            Step::Triage if task.route.is_some() => {
+                Owners::of([Found::new(&managers, "move triage on", "")], &managers)
             }
             Step::Intake | Step::Triage => Owners::of([Found::new(&managers, "route it", "")], &managers),
             Step::Execution => {
@@ -262,12 +262,8 @@ impl<'t, C: Carries + ?Sized> Turns<'t, '_, C> {
             Who::Author => found.push(Found::new(&developer, format!("{url}: its author"), url)),
             Who::Merge if outside => held.push(format!("{url} waits on its outside author's merge")),
             Who::Merge => {
-                if let Some(until) = task.holds.get(url).filter(|until| moves.merges.pending(until)) {
-                    held.push(format!("{url} waits on {until}"));
-                    return Ok((found, held));
-                }
                 let state = moves.merges.state(url);
-                match Self::merge_stop(url, state.as_ref()) {
+                match Self::merge_stop(state.as_ref()) {
                     Some(Stop::Rests(rest)) => held.push(format!("{url} {rest}")),
                     Some(Stop::Authors(fix)) => found.push(Found::new(&developer, format!("{url}: {fix}"), url)),
                     None => match moves.merges.owner(url, state.as_ref()) {
@@ -331,12 +327,11 @@ impl<'t, C: Carries + ?Sized> Turns<'t, '_, C> {
 
     /// What keeps GitHub's merge button from working on an approved PR, when its author or nobody can act on it; none
     /// for the merge owner's move, or for [`Merges::owner`] to judge an approval GitHub still needs. A draft is its
-    /// author's to mark ready, whoever merges it; a held one rests before this is asked. A PR whose base is another open
-    /// PR's head waits on that PR: merged now, it would land in that PR's branch. GitHub reports BEHIND only where a
-    /// branch rule requires an up-to-date branch, the one case a PR merges main. `rebaseable` is false only
-    /// for a PR GitHub cannot rebase in a repo that merges by rebase alone, and counts once GitHub has computed the
-    /// state: while it reads UNKNOWN, `canBeRebased` is false too.
-    fn merge_stop(url: &str, state: Option<&MergeState>) -> Option<Stop> {
+    /// author's, whoever merges it. A PR whose base is another open PR's head waits on that PR: merged now, it would
+    /// land in that PR's branch. GitHub reports BEHIND only where a branch rule requires an up-to-date branch, the one
+    /// case a PR merges main. `rebaseable` is false only for a PR GitHub cannot rebase in a repo that merges by rebase
+    /// alone, and counts once GitHub has computed the state: while it reads UNKNOWN, `canBeRebased` is false too.
+    fn merge_stop(state: Option<&MergeState>) -> Option<Stop> {
         let state = state?;
         let settled = match state.state {
             PrState::Merged => Some("merged"),
@@ -347,7 +342,7 @@ impl<'t, C: Carries + ?Sized> Turns<'t, '_, C> {
             // GitHub settles it before co's next sync records it: without this a merged PR rings "your merge".
             Stop::Rests(format!("waits on co's sync: GitHub reports it {settled}"))
         } else if state.status == MergeStatus::Draft {
-            Stop::Authors(format!("mark it ready (gh pr ready {url})"))
+            Stop::Authors("on hold or unfinished: read its last comment first".to_owned())
         } else if let Some(base) = &state.stacked_on {
             Stop::Rests(format!("waits on {base}, its base, to merge first"))
         } else if matches!(state.status, MergeStatus::Dirty | MergeStatus::Behind) {

@@ -5,11 +5,11 @@ use std::fs;
 use std::os::unix::fs::symlink;
 use std::path::PathBuf;
 
+use co_fixtures::knowledge::{BOOK, LIB};
 use co_roles::knowledge::{Check, Finding, Level, Outside, Scope, Sentence, Verdict};
 
 use crate::fixture::{
-    BOOK, GATEWAY_BOOK, LIB, LISTENS, OTHER, Opts, Outcome, PAGES, READS, REPO, Repo, RuleLine, World, outside,
-    problems, record,
+    GATEWAY_BOOK, LISTENS, OTHER, Opts, Outcome, PAGES, READS, REPO, Repo, RuleLine, World, outside, problems, record,
 };
 
 #[test]
@@ -294,7 +294,7 @@ fn rule_and_decision_ids_come_from_the_files_that_own_them() -> Outcome {
     fs::write(w.base().join("rules.jsonl"), serde_json::to_string(&line)? + "\n")?;
     fs::write(
         w.base().join("decisions.md"),
-        "## Log\n\n- **D-122 Findings (the owner, 2026-11-03).** See D-021.\n",
+        "## Log\n\n- **D-122 Findings (the owner, 2026-11-03).** See D-002.\n",
     )?;
     let rules = [w.base().join("*.jsonl").to_string_lossy().into_owned()];
     let texts = [w.base().join("decisions.md").to_string_lossy().into_owned()];

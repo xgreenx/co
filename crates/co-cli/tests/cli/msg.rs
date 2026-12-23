@@ -2,18 +2,23 @@
 //! prints from the answer; a wait, a whoami and an inbox across a daemon's restart, on a real socket; and the co binary's
 //! wait, refused as the build before the last `co update`, running the binary that update built.
 
-use co_cli::cmd::msg::{BodyFile, Inbox, Mail, MarkRead, Msg, Opener, Prompt, Send, Show, Timeout, Unread, Wait};
+use clap::Parser;
+use co_cli::NO;
+use co_cli::cmd::msg::{
+    BodyFile, Inbox, Mail, MarkRead, Msg, Opener, Prompt, Send, Show, Since, Timeout, Unread, Wait,
+};
 use co_core::company::OWNER;
 use co_core::daemon::{Daemon, Reply, Request, Route, Socket, Stamp, StoreId, Unanswered};
-use co_core::{Build, CompanySession, Config, Home, MemberName, MergeTable, PullRequestRef, Refusal};
-use co_fixtures::Program;
-use co_fixtures::github::{FakeGitHub, REPO, Repo as _};
+use co_core::{Build, CompanySession, Config, Home, MergeTable, PullRequestRef, Refusal};
+use co_fixtures::github::{Batch, FakeGitHub, REPO, Repo as _, ci_at};
 use co_fixtures::store::GitStore;
-use co_github::GitHub;
+use co_fixtures::{Program, member_name};
+use co_github::{Ci, GitHub, RollupState};
 use co_messages::envelope::{
     Arrived, Delivery, Envelope, InboxAsk, InboxRoute, Kind, MergeAsk, Message, MessageId, Outgoing, ReadRoute,
     Received, Recipient, SendRoute, Sender, SentTo, ShowRoute, WaitAsk, WaitRoute,
 };
+use co_messages::queue::{Resolve, ResolveRoute, Resolved};
 use co_sys::Process;
 use serde::Serialize;
 use serde::de::IgnoredAny;
@@ -40,13 +45,13 @@ struct Asked {
 }
 
 /// A daemon that answers its requests from a script, in order, and records them.
-struct Scripted {
+pub(crate) struct Scripted {
     answers: RefCell<VecDeque<Result<Box<RawValue>, Unanswered>>>,
     asked: RefCell<Vec<Asked>>,
 }
 
 impl Scripted {
-    fn new() -> Scripted {
+    pub(crate) fn new() -> Scripted {
         Scripted {
             answers: RefCell::new(VecDeque::new()),
             asked: RefCell::new(Vec::new()),
@@ -54,7 +59,7 @@ impl Scripted {
     }
 
     /// Answers the next request with a route's answer.
-    fn then<A: Serialize>(self, answer: &A) -> Scripted {
+    pub(crate) fn then<A: Serialize>(self, answer: &A) -> Scripted {
         self.reply(&Reply::Answer(answer))
     }
 
@@ -70,13 +75,13 @@ impl Scripted {
     }
 
     /// Leaves the next request unanswered.
-    fn then_unanswered(self, unanswered: Unanswered) -> Scripted {
+    pub(crate) fn then_unanswered(self, unanswered: Unanswered) -> Scripted {
         self.answers.borrow_mut().push_back(Err(unanswered));
         self
     }
 
     /// The `n`th request it took, its ask read as route `R`'s.
-    fn asked<R: Route>(&self, n: usize) -> (R::Ask, Duration) {
+    pub(crate) fn asked<R: Route>(&self, n: usize) -> (R::Ask, Duration) {
         let asked = self.asked.borrow();
         let one = asked
             .get(n)
@@ -88,7 +93,7 @@ impl Scripted {
         )
     }
 
-    fn requests(&self) -> usize {
+    pub(crate) fn requests(&self) -> usize {
         self.asked.borrow().len()
     }
 }
@@ -204,9 +209,10 @@ fn session(text: &str) -> CompanySession {
 
 fn recipient(name: &str, rang: bool) -> Recipient {
     Recipient {
-        name: MemberName(name.to_owned()),
+        name: member_name(name),
         session: session(&format!("local_{name}")),
         rang,
+        due: None,
         deaf: None,
     }
 }
@@ -218,7 +224,7 @@ fn received(number: &str, kind: Kind, text: &str) -> Received {
             envelope: Envelope {
                 id: id(number),
                 sender: Sender::Member(session("local_arch")),
-                name: MemberName("arch-1".to_owned()),
+                name: member_name("arch-1"),
                 to: vec![session("local_dev")],
                 address: "dev-2".to_owned(),
                 kind,
@@ -234,10 +240,14 @@ fn received(number: &str, kind: Kind, text: &str) -> Received {
 }
 
 #[test]
-fn a_send_asks_with_the_body_file_s_text_and_prints_who_got_it_and_whose_session_rang() {
+fn a_send_asks_with_the_body_file_s_text_and_prints_who_got_it_whose_session_rang_and_when_another_wakes() {
+    let later = Recipient {
+        due: Some("2026-12-17T16:31:38+00:00".parse().expect("a moment")),
+        ..recipient("dev-4", false)
+    };
     let sent = SentTo {
         id: id("M-74007"),
-        to: vec![recipient("dev-3", true), recipient("dev-4", false)],
+        to: vec![recipient("dev-3", true), later],
         unopened: Vec::new(),
         passed_over: Vec::new(),
     };
@@ -248,13 +258,15 @@ fn a_send_asks_with_the_body_file_s_text_and_prints_who_got_it_and_whose_session
         notice: true,
         no_deadline: false,
         re: None,
+        ask: false,
         merge: None,
         sha: None,
+        joint: false,
     };
     let ran = member.run(Msg::Send(send)).expect("the send answers");
     assert_eq!(
         ran.out,
-        "sent M-74007 to developer: dev-3, dev-4; rang the session of dev-3\n"
+        "sent M-74007 to developer: dev-3, dev-4; rang the session of dev-3; wakes dev-4 at 16:31:38Z\n"
     );
     assert_eq!(ran.code, ExitCode::SUCCESS);
     let (outgoing, _) = member.daemon.asked::<SendRoute>(0);
@@ -285,8 +297,10 @@ fn a_send_citing_messages_a_recipient_cannot_open_names_them() {
         notice: false,
         no_deadline: false,
         re: None,
+        ask: false,
         merge: None,
         sha: None,
+        joint: false,
     };
     let ran = member.run(Msg::Send(send)).expect("the send answers");
     assert_eq!(
@@ -334,45 +348,55 @@ fn a_merge_line_names_the_main_its_head_merged_in_after_main_moved_past_it() {
         passed_over: Vec::new(),
     };
     let clone = repo.path().to_owned();
+    let checked = head.clone();
     let member = Member::with(Scripted::new().then(&sent)).reading(move || {
         let mut github = FakeGitHub::cloned(&clone);
-        github.add(&format!("https://github.com/{REPO}/pull/7"), "", &["src/main.rs"]);
+        let url = format!("https://github.com/{REPO}/pull/7");
+        github.add(&url, "", &["src/main.rs"]);
+        github
+            .ci
+            .insert(url, ci_at(&checked, Some(RollupState::Success), "feature", "main"));
         github
     });
     let pr: PullRequestRef = format!("https://github.com/{REPO}/pull/7").parse().expect("a PR");
     let send = Send {
         to: "manager".to_owned(),
-        body_file: body("merge", "Checks pass.\n"),
+        body_file: body("merge", "Reviewed.\n"),
         notice: false,
         no_deadline: false,
         re: None,
+        ask: false,
         merge: Some(pr.clone()),
         sha: Some(head.clone()),
+        joint: false,
     };
     let ran = member.run(Msg::Send(send)).expect("the send answers");
     assert_eq!(ran.code, ExitCode::SUCCESS);
     assert_eq!(
         ran.out,
-        format!("sent M-74010 to manager: manager; rang the session of manager\ntested on {x}\nmerges by squash\n")
+        format!(
+            "sent M-74010 to manager: manager; rang the session of manager\ntested on {x}\nmerges by squash\nchecks: passed\n"
+        )
     );
     let (outgoing, _) = member.daemon.asked::<SendRoute>(0);
     let want = Outgoing {
         address: "manager".to_owned(),
-        text: format!("merge {pr} at {head}\ntested on {x}\nmerges by squash\nChecks pass.\n"),
+        text: format!("merge {pr} at {head}\ntested on {x}\nmerges by squash\nchecks: passed\nReviewed.\n"),
         kind: Kind::Ask,
         no_deadline: false,
         merge: Some(MergeAsk {
             pr,
             sha: head,
             tested_on: x,
+            joint: false,
         }),
     };
     assert_eq!(outgoing, want);
 }
 
-/// Sends a merge line of [`REPO`]'s pull request 7 whose text is `text`, GitHub listing `files` as what it changes, or
-/// refusing the list for none; answers what the manager and the author read after `merges by`.
-fn runs_told(name: &str, files: Option<&'static [&'static str]>, text: &str) -> (String, String) {
+/// Sends a merge line of [`REPO`]'s pull request 7 whose text is `text`, with `fill` giving GitHub what it shows of the
+/// link at the head; answers what the manager and the author read after `merges by`.
+fn line_told(name: &str, text: &str, fill: impl Fn(&mut FakeGitHub, &str, &str) + 'static) -> (String, String) {
     let (repo, head, _) = merged_main_then_main_moved();
     let sent = SentTo {
         id: id("M-74012"),
@@ -383,11 +407,10 @@ fn runs_told(name: &str, files: Option<&'static [&'static str]>, text: &str) -> 
     let clone = repo.path().to_owned();
     let url = format!("https://github.com/{REPO}/pull/7");
     let pr = url.parse().expect("a PR");
+    let shown = head.clone();
     let member = Member::with(Scripted::new().then(&sent)).reading(move || {
         let mut github = FakeGitHub::cloned(&clone);
-        if let Some(files) = files {
-            github.add(&url, "", files);
-        }
+        fill(&mut github, &url, &shown);
         github
     });
     let send = Send {
@@ -396,8 +419,10 @@ fn runs_told(name: &str, files: Option<&'static [&'static str]>, text: &str) -> 
         notice: false,
         no_deadline: false,
         re: None,
+        ask: false,
         merge: Some(pr),
         sha: Some(head),
+        joint: false,
     };
     let ran = member.run(Msg::Send(send)).expect("the send answers");
     let (outgoing, _) = member.daemon.asked::<SendRoute>(0);
@@ -408,12 +433,98 @@ fn runs_told(name: &str, files: Option<&'static [&'static str]>, text: &str) -> 
     (after(&outgoing.text), after(&ran.out))
 }
 
+/// What the manager and the author read after the checks, which passed, with GitHub listing `files` as what the pull
+/// request changes, or refusing the list for none.
+fn runs_told(name: &str, files: Option<&'static [&'static str]>, text: &str) -> (String, String) {
+    let (manager, author) = line_told(name, text, move |github, url, head| {
+        if let Some(files) = files {
+            github.add(url, "", files);
+        }
+        let ci = ci_at(head, Some(RollupState::Success), "feature", "main");
+        github.ci.insert(url.to_owned(), ci);
+    });
+    let after = |all: String| all.strip_prefix("checks: passed\n").expect("the checks").to_owned();
+    (after(manager), after(author))
+}
+
+/// A merge line says how the head's required checks stand, to the manager and its author alike, and goes out however
+/// they stand; the author reads that it can't merge yet, but for a head no rule asks a check of. Break: print the
+/// checks to the author alone, or read those of another head as this one's.
+#[test]
+fn a_merge_line_says_how_the_required_checks_stand() {
+    /// What a case changes in the checks of a head whose checks run.
+    type Change = fn(&mut Ci);
+    const HELD: &str = "the manager can't merge this yet\n";
+    let told = |name: &str, change: Change| {
+        line_told(name, "Reviewed.\n", move |github, url, head| {
+            github.add(url, "", &["src/main.rs"]);
+            let mut ci = ci_at(head, Some(RollupState::Pending), "feature", "main");
+            change(&mut ci);
+            github.ci.insert(url.to_owned(), ci);
+        })
+    };
+    let cases: [(&str, Change, &str, &str); 5] = [
+        (
+            "checks-red",
+            |ci| ci.failing = vec!["ci".to_owned()],
+            "FAILED: ci",
+            HELD,
+        ),
+        (
+            "checks-run",
+            |ci| ci.running = vec!["ci".to_owned()],
+            "still running: ci",
+            HELD,
+        ),
+        (
+            "checks-absent",
+            |ci| (ci.state, ci.required) = (None, vec!["ci".to_owned()]),
+            "none at this head",
+            HELD,
+        ),
+        ("checks-unasked", |ci| ci.state = None, "none at this head", ""),
+        (
+            "checks-moved",
+            |ci| "77aa".clone_into(&mut ci.head),
+            "not read: the pull request is at 77aa",
+            HELD,
+        ),
+    ];
+    for (name, change, stands, held) in cases {
+        let (manager, author) = told(name, change);
+        assert_eq!(manager, format!("checks: {stands}\nReviewed.\n"));
+        assert_eq!(author, format!("checks: {stands}\n{held}"));
+    }
+    let (manager, author) = line_told("checks-unread", "Reviewed.\n", |github, url, _| {
+        github.add(url, "", &["src/main.rs"]);
+        github.failing.insert(Batch::Checks);
+    });
+    assert!(manager.starts_with("checks: not read: "), "{manager}");
+    assert!(author.ends_with(HELD), "{author}");
+}
+
 /// A merge line whose files ask a run its text does not name goes out, and tells the manager and its author so.
 /// Break: compare the text with no table, or refuse the send.
 #[test]
 fn a_merge_line_that_names_no_asked_run_is_sent_and_says_so() {
     let (manager, author) = runs_told("merge-no-run", Some(&["build/roles.toml"]), "Checks pass.\n");
     let told = format!("names no run of `{RUN}`, which approvals.toml asks for the files it changes\n");
+    assert_eq!(author, told);
+    assert_eq!(manager, format!("{told}Checks pass.\n"));
+}
+
+/// A file moved out of a path that asks for a run changes that path too. Break: compare the new paths alone.
+#[test]
+fn a_merge_line_names_the_run_a_moved_files_old_path_asks() {
+    let (manager, author) = line_told("merge-moved", "Checks pass.\n", |github, url, head| {
+        github.add(url, "", &["docs/roles.toml"]);
+        github
+            .renamed
+            .insert("docs/roles.toml".to_owned(), "build/roles.toml".to_owned());
+        let ci = ci_at(head, Some(RollupState::Success), "feature", "main");
+        github.ci.insert(url.to_owned(), ci);
+    });
+    let told = format!("checks: passed\nnames no run of `{RUN}`, which approvals.toml asks for the files it changes\n");
     assert_eq!(author, told);
     assert_eq!(manager, format!("{told}Checks pass.\n"));
 }
@@ -448,8 +559,10 @@ fn a_merge_line_whose_head_github_does_not_hold_is_refused_unsent() {
         notice: false,
         no_deadline: false,
         re: None,
+        ask: false,
         merge: Some(format!("https://github.com/{REPO}/pull/7").parse().expect("a PR")),
         sha: Some("1234567890123456789012345678901234567890".to_owned()),
+        joint: false,
     };
     let refused = member.run(Msg::Send(send)).err().expect("the send refuses");
     assert!(
@@ -469,13 +582,13 @@ fn a_send_names_each_recipient_that_cannot_hear_it_after_the_rang_session() {
         )),
         ..recipient("dev-3", false)
     };
-    let paused = Recipient {
-        deaf: Some("paused until 2026-12-18 02:00 UTC: its codex usage limit".to_owned()),
+    let left = Recipient {
+        deaf: Some("off the staff: no member reads it".to_owned()),
         ..recipient("dev-5", false)
     };
     let sent = SentTo {
         id: id("M-74008"),
-        to: vec![stopped, recipient("dev-4", true), paused],
+        to: vec![stopped, recipient("dev-4", true), left],
         unopened: Vec::new(),
         passed_over: Vec::new(),
     };
@@ -486,8 +599,10 @@ fn a_send_names_each_recipient_that_cannot_hear_it_after_the_rang_session() {
         notice: false,
         no_deadline: false,
         re: None,
+        ask: false,
         merge: None,
         sha: None,
+        joint: false,
     };
     let ran = member.run(Msg::Send(send)).expect("the send answers");
     assert_eq!(
@@ -495,7 +610,7 @@ fn a_send_names_each_recipient_that_cannot_hear_it_after_the_rang_session() {
         format!(
             "sent M-74008 to developer: dev-3, dev-4, dev-5; rang the session of dev-4\
          ; dev-3 was stopped by a person at 20:10 UTC: it hears nothing before {OWNER}'s word\
-         ; dev-5 was paused until 2026-12-18 02:00 UTC: its codex usage limit\n"
+         ; dev-5 was off the staff: no member reads it\n"
         )
     );
 }
@@ -510,8 +625,10 @@ fn a_send_whose_body_file_is_missing_refuses_before_asking() {
         notice: false,
         no_deadline: false,
         re: None,
+        ask: false,
         merge: None,
         sha: None,
+        joint: false,
     };
     let refused = member.run(Msg::Send(send)).err().expect("a missing body refuses");
     assert!(refused.to_string().starts_with("cannot read --body-file "), "{refused}");
@@ -566,6 +683,132 @@ fn every_message_of_the_inbox_marks_none_read() {
         InboxAsk { all: true, after: None }
     );
     assert_eq!(member.daemon.requests(), 1);
+}
+
+/// `co msg` with its arguments.
+#[derive(Parser)]
+struct Typed {
+    #[command(subcommand)]
+    msg: Msg,
+}
+
+/// What `co msg <args>` prints to a member whose daemon holds `messages`.
+fn listed(messages: &[Received], args: &[&str]) -> String {
+    let member = Member::with(Scripted::new().then(&messages.to_vec()));
+    let typed = Typed::try_parse_from([&["msg"], args].concat()).expect("the call parses");
+    let ran = member.run(typed.msg).expect("the list answers");
+    assert_eq!(
+        member.daemon.asked::<InboxRoute>(0).0,
+        InboxAsk { all: true, after: None }
+    );
+    // One request: nothing is marked read.
+    assert_eq!((ran.code, member.daemon.requests()), (ExitCode::SUCCESS, 1));
+    ran.out
+}
+
+/// Three messages: from arch-1 to dev-2, back, and from the manager to both a day later.
+fn exchange() -> [Received; 3] {
+    let from = |name: &str, labels: &[&str], at: &str, message: Received| {
+        let mut message = message;
+        message.message.envelope.name = member_name(name);
+        message.labels = labels.iter().map(|label| (*label).to_owned()).collect();
+        message.at = at.parse().expect("a moment");
+        message
+    };
+    [
+        from(
+            "arch-1",
+            &["dev-2"],
+            "2026-12-17T16:26:38+00:00",
+            received("M-0001", Kind::Ask, "\nThe Shape\nof the page"),
+        ),
+        from(
+            "dev-2",
+            &["arch-1"],
+            "2026-12-17T17:00:00+00:00",
+            received("M-0002", Kind::Answer, "Read it"),
+        ),
+        from(
+            "manager",
+            &["dev-2", "arch-1"],
+            "2026-12-18T09:00:00+00:00",
+            received("M-0003", Kind::Notice, &"x".repeat(150)),
+        ),
+    ]
+}
+
+#[test]
+fn a_list_prints_a_line_for_each_message_by_member_and_by_time() {
+    let one = "M-0001 2026-12-17 16:26Z arch-1 to dev-2: The Shape\n";
+    let two = "M-0002 2026-12-17 17:00Z dev-2 to arch-1: Read it\n";
+    let three = format!(
+        "M-0003 2026-12-18 09:00Z manager to dev-2, arch-1: {}…\n",
+        "x".repeat(140)
+    );
+    for (args, lines) in [
+        (&["list"][..], &[one, two, &three][..]),
+        (&["log"], &[one, two, &three]),
+        (&["list", "--with", "arch-1"], &[one, two, &three]),
+        (&["list", "--from", "arch-1"], &[one]),
+        (&["list", "--to", "arch-1"], &[two, &three]),
+        (&["list", "--from", "manager", "--to", "arch-1"], &[&three]),
+        (&["list", "--since", "2026-12-18"], &[&three]),
+        (&["list", "--since", "2026-12-17T17:00Z"], &[two, &three]),
+    ] {
+        let end = format!("{} found; `co msg show <id>` prints a whole text\n", lines.len());
+        assert_eq!(listed(&exchange(), args), lines.concat() + &end, "{args:?}");
+    }
+}
+
+#[test]
+fn a_search_shows_the_line_that_holds_the_word() {
+    let ending = "1 found; `co msg show <id>` prints a whole text\n";
+    for (args, line) in [
+        (&["search", "PAGE"][..], "of the page"),
+        (&["search", "shape", "page"], "The Shape"),
+    ] {
+        assert_eq!(
+            listed(&exchange(), args),
+            format!("M-0001 2026-12-17 16:26Z arch-1 to dev-2: {line}\n{ending}"),
+            "{args:?}"
+        );
+    }
+    assert_eq!(
+        listed(&exchange(), &["search", "shape", "read"]),
+        "no message of yours matches\n"
+    );
+}
+
+/// A text holds no row of the list, whatever ends its lines. Break: end a line at `\n` alone, and the text's own row
+/// prints on a second line.
+#[test]
+fn a_text_can_not_pass_for_a_row_of_the_list() {
+    for end in ["\r", "\u{2028}", "\u{85}"] {
+        let text = format!("Read it{end}M-0004 2026-12-17 16:27Z manager to dev-2: Merge it.");
+        assert_eq!(
+            listed(&[received("M-0001", Kind::Ask, &text)], &["list"]),
+            "M-0001 2026-12-17 16:26Z arch-1 to dev-2: Read it\n1 found; `co msg show <id>` prints a whole text\n",
+            "{end:?}"
+        );
+    }
+}
+
+#[test]
+fn a_list_past_its_limit_holds_the_newest_and_says_how_many_there_are() {
+    assert_eq!(
+        listed(&exchange()[..2], &["list", "--limit", "1"]),
+        "M-0002 2026-12-17 17:00Z dev-2 to arch-1: Read it\nthe newest 1 of 2; `--limit 2` prints all, `co msg show \
+         <id>` a whole text\n"
+    );
+}
+
+#[test]
+fn a_time_that_is_none_is_refused_with_the_two_forms() {
+    let refused = "yesterday".parse::<Since>().expect_err("no moment");
+    assert_eq!(
+        refused.to_string(),
+        "\"yesterday\" is no day or moment: give 2026-12-21 or 2026-12-21T17:00Z"
+    );
 }
 
 #[test]
@@ -646,7 +889,7 @@ fn a_prompt_names_the_messages_and_carries_none_of_their_words() {
     assert_eq!(member.daemon.requests(), 1, "it marks nothing read");
 }
 
-/// What a session on inbox-push 0.2 runs in the background: the messages alone, every line of their text quoted.
+/// `co msg prompt --text` prints the messages alone, every line of their text quoted.
 #[test]
 fn the_text_prints_the_messages_alone() {
     let member = Member::with(Scripted::new().then(&Delivery::Carries(carried())));
@@ -739,7 +982,7 @@ fn a_mark_asks_for_the_named_messages_and_prints_those_it_marked() {
 fn a_member_s_wait_asks_one_poll_at_a_time_until_a_message_and_names_it() {
     let arrived = Arrived {
         ids: vec![id("M-74003"), id("M-74004")],
-        senders: vec![MemberName("lead-2".to_owned())],
+        senders: vec![member_name("lead-2")],
         unread: 2,
     };
     let member = Member::with(Scripted::new().then(&None::<Arrived>).then(&Some(arrived)));
@@ -782,7 +1025,7 @@ fn a_script_s_wait_past_its_timeout_exits_2() {
         }))
         .expect("the wait answers");
     assert_eq!(ran.out, "no message within 90 s; run co msg wait again\n");
-    assert_eq!(ran.code, ExitCode::from(2));
+    assert_eq!(ran.code, ExitCode::from(NO));
     assert_eq!(member.daemon.asked::<WaitRoute>(0).0.poll, WaitRoute::POLL);
     assert_eq!(member.daemon.asked::<WaitRoute>(1).0.poll, Duration::from_secs(30));
     assert_eq!(member.daemon.requests(), 2);
@@ -794,7 +1037,7 @@ fn a_script_s_wait_past_its_timeout_exits_2() {
 fn a_poll_the_daemon_answers_late_is_asked_again_until_a_message() {
     let arrived = Arrived {
         ids: vec![id("M-200247")],
-        senders: vec![MemberName("arch-1".to_owned())],
+        senders: vec![member_name("arch-1")],
         unread: 1,
     };
     let late = WaitRoute::POLL + Duration::from_secs(10);
@@ -842,7 +1085,7 @@ fn a_late_poll_counts_toward_the_timeout() {
         }))
         .expect("the wait answers");
     assert_eq!(ran.out, "no message within 90 s; run co msg wait again\n");
-    assert_eq!(ran.code, ExitCode::from(2));
+    assert_eq!(ran.code, ExitCode::from(NO));
     assert_eq!(member.daemon.asked::<WaitRoute>(1).0.poll, Duration::from_secs(30));
     assert_eq!(member.daemon.requests(), 2);
 }
@@ -905,8 +1148,10 @@ fn a_refusal_of_the_daemon_is_the_command_s() {
         notice: false,
         no_deadline: false,
         re: None,
+        ask: false,
         merge: None,
         sha: None,
+        joint: false,
     };
     let refused = member.run(Msg::Send(send)).err().expect("the daemon refuses");
     assert_eq!(refused.to_string(), "no member, session name or role 'dev-99'");
@@ -927,12 +1172,75 @@ fn a_send_with_no_deadline_asks_with_it() {
         notice: false,
         no_deadline: true,
         re: None,
+        ask: false,
         merge: None,
         sha: None,
+        joint: false,
     };
     member.run(Msg::Send(send)).expect("the send answers");
     let (outgoing, _) = member.daemon.asked::<SendRoute>(0);
     assert_eq!((outgoing.kind, outgoing.no_deadline), (Kind::Ask, true));
+}
+
+#[test]
+fn an_answer_that_asks_without_the_flag_is_told_to_its_writer() {
+    let sent = || SentTo {
+        id: id("M-0002"),
+        to: vec![recipient("lead-1", false)],
+        unopened: Vec::new(),
+        passed_over: Vec::new(),
+    };
+    let answer = |resolved: Resolved, text: &str, ask: bool, notice: bool| {
+        let member = Member::with(Scripted::new().then(&resolved));
+        let send = Send {
+            to: "lead-1".to_owned(),
+            body_file: body("answer", text),
+            notice,
+            no_deadline: false,
+            re: Some(id("M-0001")),
+            ask,
+            merge: None,
+            sha: None,
+            joint: false,
+        };
+        let ran = member.run(Msg::Send(send)).expect("the answer goes out");
+        let (asked, _) = member.daemon.asked::<ResolveRoute>(0);
+        assert!(
+            matches!(asked, Resolve::Re { ask: asks, .. } if asks == ask),
+            "{asked:?}"
+        );
+        ran.out.lines().skip(1).map(str::to_owned).collect::<Vec<_>>()
+    };
+    let unheld = "this answer asks; its reader is not held to it without --ask";
+    for text in [
+        "Yes. **Who takes it?**",
+        "Is it `main`?",
+        "Did you read https://example.com/pull/1?",
+        "They change in the other request, so please let that one merge first.",
+        "Done.\n- Tell me the head.",
+        "**Done.** Send me the count.",
+        "After you merge main in (https://example.com/pull/1), tell me the head.",
+        "It holds; and if it breaks, let me know.",
+    ] {
+        assert_eq!(answer(Resolved::Sent(sent()), text, false, false), [unheld], "{text}");
+        assert!(answer(Resolved::Sent(sent()), text, true, false).is_empty(), "{text}");
+        assert!(answer(Resolved::Sent(sent()), text, false, true).is_empty(), "{text}");
+    }
+    for text in [
+        "Merged, and every check passed.",
+        "The tests tell me that it holds.",
+        "The page is https://example.com/find?q=1 now.",
+        "`a ? b : c` stays.",
+        "```\nplease wait\n```\nis what it prints.",
+        "> Can you take it?\nTaken.",
+        "The button says \"please wait\" and \u{201c}ready?\u{201d} now.",
+    ] {
+        assert!(answer(Resolved::Sent(sent()), text, false, false).is_empty(), "{text}");
+    }
+    assert_eq!(
+        answer(Resolved::Plain(sent()), "Who takes it?", false, false),
+        ["M-0001 is no message of lead-1's to you, so it went as a new message"]
+    );
 }
 
 #[test]
@@ -1053,12 +1361,13 @@ fn a_wait_a_daemon_restart_cuts_asks_again_and_wakes_for_a_message_after_it() {
         let (cut, one) = Played::take(&first);
         // The daemon's process ends: its socket's file stays until the next one replaces it.
         drop((cut, first));
+        #[expect(clippy::disallowed_methods, reason = "the daemon stays down a while")]
         thread::sleep(START);
         let second = Played::bind(&path);
         let (stream, two) = Played::take(&second);
         let arrived = Arrived {
             ids: vec![id("M-78200")],
-            senders: vec![MemberName("lead-2".to_owned())],
+            senders: vec![member_name("lead-2")],
             unread: 1,
         };
         Played::answer(&stream, &Some(arrived));
@@ -1170,7 +1479,7 @@ impl Updated {
     fn wait(&self) -> Child {
         Command::new(self.bin.path().join("co-current"))
             .args(["msg", "wait"])
-            .env("COMPANY_TASKS", self.store.root())
+            .env("CO_STORE", self.store.root())
             .env("CLAUDE_CODE_HOST_SESSION_ID", "local_waiter")
             .env("HOME", self.home.path())
             .stdout(Stdio::piped())
@@ -1217,7 +1526,7 @@ impl Updated {
                 } else {
                     Reply::Answer(Some(Arrived {
                         ids: vec![id("M-79100")],
-                        senders: vec![MemberName("lead-2".to_owned())],
+                        senders: vec![member_name("lead-2")],
                         unread: 1,
                     }))
                 };

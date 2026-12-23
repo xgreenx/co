@@ -12,7 +12,8 @@ use std::fmt;
 use std::str::FromStr;
 
 use co_core::{
-    At, Blocker, Body, Decision, Event, Group, MANAGER, NoteId, PrSettled, Resolved, Route, Row, TEAM_LEAD, Verdict,
+    At, Blocker, Body, Decision, Event, Group, MANAGER, NoteId, PrSettled, PrState, Refusal, Resolved, Route, Row,
+    TEAM_LEAD, Verdict,
 };
 use indexmap::IndexMap;
 use serde::{Deserialize, Serialize};
@@ -20,7 +21,7 @@ use thiserror::Error;
 
 use crate::roster::Session;
 
-pub use co_github::{Carries, CarryError, MergeState, NoCarry, PrState};
+pub use co_github::{Carries, CarryError, MergeState, NoCarry};
 pub use file::TaskFile;
 pub(crate) use judged::Judged;
 pub use owners::{Merger, Merges, Moves, Owners, Staffing};
@@ -167,6 +168,12 @@ pub enum TaskError {
     },
 }
 
+impl From<TaskError> for Refusal {
+    fn from(error: TaskError) -> Refusal {
+        Refusal::new(error.to_string())
+    }
+}
+
 /// What a task's log folds to: its title and repos, who holds which role in it and the repos each works in, the PRs
 /// it links and their state, the verdicts and blockers recorded on it, and every event in order. Each map keeps the
 /// order its keys were first written in, as the log has them.
@@ -213,9 +220,6 @@ pub struct Task {
     pub outside: IndexMap<String, String>,
     /// Each linked PR GitHub reported merged or closed and not reopened since, with the event that recorded it.
     pub settled: IndexMap<String, Recorded<PrSettled>>,
-    /// Each linked PR the team lead holds back until another PR, named by URL, settles: a landing order across repos
-    /// or bases that stacking cannot express.
-    pub holds: IndexMap<String, String>,
     /// Each linked PR's importances its team lead tagged it with, in order: their review groups join its paths'.
     pub tags: IndexMap<String, Vec<String>>,
     /// Each tagged PR's review groups by importance, as routing.toml gave them at the tag: the turn adds those of the
@@ -351,14 +355,11 @@ impl Task {
             Body::PrOutside(outside) => {
                 self.outside.insert(outside.url.clone(), outside.author.clone());
             }
-            Body::PrSettled(settled) if settled.state == "open" => {
+            Body::PrSettled(settled) if settled.state == PrState::Open => {
                 self.settled.shift_remove(&settled.url);
             }
             Body::PrSettled(settled) => {
                 self.settled.insert(settled.url.clone(), Recorded::of(&event, settled));
-            }
-            Body::PrHeld(held) => {
-                self.holds.insert(held.url.clone(), held.until.clone());
             }
             Body::PrTagged(tagged) => {
                 let tags = self.tags.entry(tagged.url.clone()).or_default();
@@ -390,7 +391,8 @@ impl Task {
             Body::Standing(_) => self.standing = true,
             Body::ReposAdded(added) => self.repos.extend(added.repos.iter().cloned()),
             Body::ReposRemoved(removed) => self.repos.retain(|r| !removed.repos.contains(r)),
-            // A grant, a window and what they ran stay in `events`; the task's state does not turn on them.
+            // A grant, a window, what they ran, what its leads heard and an old landing order stay in `events`; the
+            // task's state does not turn on them.
             Body::Granted(_)
             | Body::Dispatched(_)
             | Body::Merged(_)
@@ -399,6 +401,8 @@ impl Task {
             | Body::WindowGranted(_)
             | Body::DispatchStarted(_)
             | Body::ActGranted(_)
+            | Body::PrHeld(_)
+            | Body::LastRows(_)
             | Body::Message(_) => {}
         }
         self.events.push(event);
@@ -415,6 +419,12 @@ impl Task {
         self.step() != Step::Done
     }
 
+    /// The link of each PR of it that neither merged nor closed.
+    pub fn unsettled(&self) -> impl Iterator<Item = &str> {
+        let urls = self.prs.keys().filter(|url| !self.settled.contains_key(*url));
+        urls.map(String::as_str)
+    }
+
     /// Whether its close left the member with session `member` owing its answer on what it learned, not given since.
     pub fn left_owing(&self, member: &str) -> bool {
         !self.open()
@@ -426,7 +436,7 @@ impl Task {
     pub fn merged(&self, url: &str) -> bool {
         self.settled
             .get(url)
-            .is_some_and(|settled| settled.body.state.parse() == Ok(PrState::Merged))
+            .is_some_and(|settled| settled.body.state == PrState::Merged)
     }
 
     /// The PRs linked after its last step.

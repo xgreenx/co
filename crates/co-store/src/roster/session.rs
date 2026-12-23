@@ -3,12 +3,10 @@
 use std::ffi::OsStr;
 use std::sync::Arc;
 
-use co_core::{Env, Home, LauncherRoots, Pid, SessionRecords, System};
+use co_core::{Env, HOST_SESSION, Home, LauncherRoots, Pid, Refusal, SessionRecords, System};
 use co_session::session::SessionId;
 use thiserror::Error;
 
-/// The variable the desktop app starts a claude with: the member id of its session.
-const HOST: &str = "CLAUDE_CODE_HOST_SESSION_ID";
 /// The variable Claude Code gives its commands: the conversation's id.
 const CLAUDE: &str = "CLAUDE_CODE_SESSION_ID";
 /// The prefix of a desktop session's id.
@@ -35,6 +33,12 @@ pub enum SessionError {
     NoClaude,
 }
 
+impl From<SessionError> for Refusal {
+    fn from(error: SessionError) -> Refusal {
+        Refusal::new(error.to_string())
+    }
+}
+
 impl Session {
     /// The forms [`Session::is_id`] takes, for a refusal to name.
     pub const ID_FORMS: &str = "a local_… id from the desktop app or a headless Claude session's id";
@@ -53,6 +57,16 @@ impl Session {
         }
     }
 
+    /// The form [`Session::is_name`] takes, for a refusal to name.
+    pub const NAME_FORM: &str = "lowercase letters, digits and dashes, as in the sidebar";
+
+    /// Whether `value` is spelt as a session's name in the sidebar: lowercase letters, digits and dashes, opening with
+    /// a letter or digit.
+    pub fn is_name(value: &str) -> bool {
+        let spelt = |c: char| c.is_ascii_lowercase() || c.is_ascii_digit();
+        value.starts_with(spelt) && value.chars().all(|c| spelt(c) || c == '-')
+    }
+
     /// The session `env` names: its host id, else its conversation's or `claude`; an empty one names none.
     pub fn from_env(env: &Env, claude: Option<&str>) -> Result<Session, SessionError> {
         let named = |key: &str| {
@@ -63,7 +77,9 @@ impl Session {
                 .map(str::to_owned)
         };
         let claude = named(CLAUDE).or_else(|| claude.filter(|claude| !claude.is_empty()).map(str::to_owned));
-        let id = named(HOST).or_else(|| claude.clone()).ok_or(SessionError::Unnamed)?;
+        let id = named(HOST_SESSION)
+            .or_else(|| claude.clone())
+            .ok_or(SessionError::Unnamed)?;
         Ok(Session { id, claude })
     }
 

@@ -2,6 +2,7 @@
 //! them. The log's own lines are [`Record`](crate::messages::record::Record)'s.
 
 use std::fmt;
+use std::ops::Not;
 use std::path::PathBuf;
 use std::str::FromStr;
 use std::time::Duration;
@@ -105,6 +106,9 @@ pub struct Envelope {
 pub enum Kind {
     /// It wakes each recipient and waits in its queue until answered, handed on or parked.
     Ask,
+    /// It answers a message of its recipient's and asks nothing back: it wakes the recipient and enters no queue. One
+    /// that names no such message is an ask.
+    Answer,
     /// It needs no answer and enters no queue. A member's notice rides with the recipient's next prompt, an answer
     /// sent as one (an acknowledgement) included. The watcher's reaches its recipient as its producer says.
     Notice,
@@ -162,22 +166,23 @@ impl Received {
             Kind::Notice
         } else if sent.offer {
             Kind::Offer
+        } else if sent.closes() {
+            Kind::Answer
         } else {
             Kind::Ask
         };
-        let name = sent.sender_name();
         Ok(Received {
             at: sent.at,
             message: Message {
                 envelope: Envelope {
                     id: sent.id,
                     sender,
-                    name: MemberName(name.to_owned()),
+                    name: sent.member().ok_or_else(|| SenderError(sent.sender.clone()))?,
                     to,
                     address: sent.address.clone(),
                     kind,
                     no_deadline: sent.no_deadline,
-                    re: sent.reply,
+                    re: sent.reply.or(sent.follows),
                     answer: sent.answer,
                     meeting: sent.meeting,
                 },
@@ -219,6 +224,9 @@ pub struct MergeAsk {
     /// The main commit the head last merged in, where its author's checks ran: the merge base of the head and the
     /// repository's main when the line was sent.
     pub tested_on: String,
+    /// `--joint`: a joint request, which merges by a merge commit whatever the repository's method.
+    #[serde(default, skip_serializing_if = "Not::not")]
+    pub joint: bool,
 }
 
 /// One recipient of a sent message.
@@ -228,14 +236,18 @@ pub struct Recipient {
     pub name: MemberName,
     /// Its session.
     pub session: CompanySession,
-    /// Whether its session had a `co msg wait` parked in the daemon as the send was answered. That wait looks at the
-    /// message then and ends once it is due, a quiet window later. Only a message that prompts now counts, not one that
-    /// rides with the session's next wake, and from `msg.send` none that the owner's hold, a person's stop or a watcher's
-    /// wake keeps from the wait; `co msg send` prints these as `rang the session of …`.
+    /// Whether its session had a `co msg wait` parked in the daemon as the send was answered, for a message due now.
+    /// Only a message that prompts now counts, not one that rides with the session's
+    /// next wake, and from `msg.send` none
+    /// that the owner's hold, a person's stop, a watcher's wake or its quiet window keeps from the wait; `co msg send`
+    /// prints these as `rang the session of …`.
     pub rang: bool,
+    /// When its quiet window ends, where that alone keeps the message from its parked wait; `co msg send` prints it as
+    /// `wakes … at …`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub due: Option<At>,
     /// What the sender reads for a recipient that hears nothing yet, printed as `<name> was <this>`: co-session's
-    /// `Stopped::deaf` for a person's stop, its usage pause's `deaf` text (`paused until … usage limit`), never the
-    /// pause's `held: …` line, or that it left the staff.
+    /// `Stopped::deaf` for a person's stop, or that it left the staff.
     pub deaf: Option<String>,
 }
 
@@ -396,7 +408,7 @@ pub struct WaitAsk {
     pub first: bool,
 }
 
-/// `msg.prompt`: whether the inbox-push mod prompts the caller's session now and with which messages, or what a harness
+/// `msg.prompt`: whether a mod that delivers prompts the caller's session now and with which messages, or what a harness
 /// launcher hands its member. It writes nothing: the prompt's own hook posts the messages, [`PostRoute`].
 pub struct PromptRoute;
 

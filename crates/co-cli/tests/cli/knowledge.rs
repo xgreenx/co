@@ -7,14 +7,13 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
 use co_fixtures::github::Repo as _;
+use co_fixtures::knowledge::{BOOK, LIB};
 use co_fixtures::{Prepared, Suite};
 
 type Outcome<T = ()> = Result<T, Box<dyn Error>>;
 
-const LIB: &str = include_str!("../../../co-roles/tests/fixtures/knowledge/lib.rs.txt");
-const BOOK: &str = include_str!("../../../co-roles/tests/fixtures/knowledge/playbook.md");
 /// A record superseding one that does not exist: an error for `check`.
-const SUPERSEDES_UNKNOWN: &str = include_str!("../../../co-roles/tests/fixtures/knowledge/supersedes-unknown.json");
+const SUPERSEDES_UNKNOWN: &str = include_str!("../fixtures/knowledge/supersedes-unknown.json");
 const GATEWAY_BOOK: &str = "# acme/gateway\n\nServes the gateway.\n\n## Style\n\n- **Quiet:** no logs [LT-15].\n";
 const NO_BASE: &str = "`nosuch`: no such ref here, or no commit shared with HEAD";
 
@@ -24,26 +23,13 @@ struct Repo<'a>(&'a Path);
 impl Repo<'_> {
     /// git's trimmed standard output; a failing git fails the test.
     fn git(&self, args: &[&str]) -> Outcome<String> {
-        let done = Command::new("git").arg("-C").arg(self.0).args(args).output()?;
-        if !done.status.success() {
-            return Err(format!("git {args:?}: {}", String::from_utf8_lossy(&done.stderr)).into());
-        }
-        Ok(String::from_utf8(done.stdout)?.trim().to_owned())
+        Ok(self.0.git(args)?.trim().to_owned())
     }
 
     /// Everything committed.
     fn commit_all(&self, message: &str) -> Outcome {
         self.git(&["add", "-A"])?;
-        self.git(&[
-            "-c",
-            "user.name=t",
-            "-c",
-            "user.email=t@t",
-            "commit",
-            "-q",
-            "-m",
-            message,
-        ])?;
+        self.git(&["commit", "-q", "-m", message])?;
         Ok(())
     }
 }
@@ -253,10 +239,10 @@ fn load_says_when_there_is_no_playbook() -> Outcome {
 
 /// test_cli_check_exits_non_zero_on_an_error
 #[test]
-fn check_exits_1_on_an_error() -> Outcome {
+fn check_exits_3_on_an_error() -> Outcome {
     let w = World::new()?;
     w.put("repos/acme/station/a", SUPERSEDES_UNKNOWN)?;
-    assert_eq!(w.co(&["check"], None)?.code, Some(1));
+    assert_eq!(w.co(&["check"], None)?.code, Some(3));
     Ok(())
 }
 
@@ -266,7 +252,7 @@ fn check_prints_every_finding_beside_a_base_it_lacks() -> Outcome {
     let w = World::new()?;
     w.put("repos/acme/station/a", SUPERSEDES_UNKNOWN)?;
     let done = w.co(&["check", "--base", "nosuch"], None)?;
-    assert_eq!(done.code, Some(1));
+    assert_eq!(done.code, Some(3));
     assert!(
         done.stdout.contains("supersedes unknown repos/acme/station/x"),
         "{}",
@@ -285,7 +271,7 @@ fn check_prints_every_finding_beside_a_base_it_lacks() -> Outcome {
 fn pairs_refuses_a_base_it_lacks() -> Outcome {
     let w = World::new()?;
     let done = w.co(&["pairs", "--base", "nosuch"], None)?;
-    assert_eq!((done.code, done.stdout.as_str()), (Some(2), ""));
+    assert_eq!((done.code, done.stdout.as_str()), (Some(1), ""));
     assert!(done.stderr.contains(NO_BASE), "{}", done.stderr);
     Ok(())
 }

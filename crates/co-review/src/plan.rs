@@ -6,17 +6,17 @@ use std::fmt;
 use std::str::FromStr;
 
 use co_core::{
-    DecisionId, HookRoom, MANAGER, PassedOver, Plan, PullRequestRef, PyLines, Refusal, Row, StaffLimits, TEAM_LEAD,
+    DecisionId, HookRoom, MANAGER, PassedOver, Plan, PrState, PullRequestRef, Refusal, Row, StaffLimits, TEAM_LEAD,
     Work,
 };
-use co_github::{GitHub, PrState};
+use co_github::GitHub;
 use co_store::roster::{Member, Roster, Session};
 use co_store::task::{Task, TaskFile, Tasks};
 use jiff::civil::Date;
 use similar::{ChangeTag, TextDiff};
 
 use crate::company::{Company, CompanyError};
-use crate::take::Takes;
+use crate::take::{Taker, Takes};
 
 /// The rows a `plan.md` write added or changed that name one member of its task.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -29,8 +29,8 @@ pub struct Changed {
     pub new: bool,
 }
 
-/// A row a `plan.md` write turned `free (<role>)`: the decisions the owner took lately that it cites, and the members `co
-/// take` gives it, or why it gives it to nobody.
+/// A row a `plan.md` write turned `free (<role>)`: the decisions the owner took lately
+/// that it cites, and the members `co take` gives it, or why it gives it to nobody.
 #[derive(Clone, Debug)]
 pub struct Freed {
     /// The row.
@@ -83,12 +83,17 @@ impl Changed {
 
 impl Freed {
     /// Whether `co take` gives `member` the free `row` of `task`.
-    fn to(member: &Member, row: &Row, task: &Task, limits: &StaffLimits) -> bool {
+    pub(crate) fn to(member: &Member, row: &Row, task: &Task, limits: &StaffLimits) -> bool {
         let session = Session {
             id: member.session.clone(),
             claude: None,
         };
-        task.take_refusal(member, &session, row, limits).is_none()
+        let taker = Taker {
+            member,
+            session: &session,
+            limits,
+        };
+        task.take_refusal(&taker, row).is_none()
     }
 
     /// Whether `line` cites the decision `id`: its id with no digit after it, as `P-\d{4,}` finds an id in a row.
@@ -249,26 +254,19 @@ impl Rewrite<'_> {
     }
 }
 
-/// A text's lines as Python's `str.splitlines` reads them, `co task show` reading a file the same way.
+/// A text's lines.
 #[derive(PartialEq, Eq)]
 struct Lines<'a>(Vec<&'a str>);
 
 impl<'a> Lines<'a> {
     /// Each line without its end.
     fn of(text: &'a str) -> Lines<'a> {
-        Lines(text.py_lines())
+        Lines(text.lines().collect())
     }
 
-    /// Each line with the end Python's `str.splitlines(keepends=True)` gives it.
+    /// Each line with its end.
     fn ended(text: &'a str) -> Lines<'a> {
-        let mut start = 0;
-        let mut lines = Vec::new();
-        for (line, end) in text.lines_with_ends() {
-            let next = start + line.len() + end.len();
-            lines.push(&text[start..next]);
-            start = next;
-        }
-        Lines(lines)
+        Lines(text.split_inclusive('\n').collect())
     }
 
     /// The lines that differ in `now`, each `-` line of this text before the `+` line put in its place, the first
@@ -290,7 +288,7 @@ impl<'a> Lines<'a> {
 
 /// A task's `plan.md` as `co plan` last wrote it. A take or an unassign writes the whole file as co's plan, and the
 /// push gate's authors come from it, so either writes only while the file reads exactly so.
-pub struct LastPlanned<'a> {
+pub(crate) struct LastPlanned<'a> {
     /// The task.
     pub task_id: &'a str,
     /// The text `co plan` last wrote; empty when it wrote none.
@@ -368,15 +366,26 @@ impl Planned {
     }
 
     /// What the write leaves undone in the open rows it added or changed, once for each cause: a state that holds more
-    /// than `done` or `dropped`, and a member of `roster` it newly gives as an owner who is not on `task`, whom no
-    /// brief reaches.
+    /// than `done` or `dropped`, a free row that names none of the task's repositories, a member of `roster` it newly
+    /// gives as an owner who is not on `task`, whom no brief reaches, and a name it gives to a further row, whose free
+    /// rows are then offered to nobody.
     pub fn undone(&self, task: &Task, roster: &Roster) -> Vec<String> {
         if self.file != HandFile::Plan {
             return Vec::new();
         }
-        let (added, before) = (self.added(), Plan::from(self.before.as_str()).rows());
-        let mut said = Vec::new();
-        for row in Plan::from(self.after.as_str()).open_rows() {
+        let (after, held) = (Plan::from(self.after.as_str()), Plan::from(self.before.as_str()));
+        let (added, before) = (self.added(), held.rows());
+        let mut said: Vec<String> = after
+            .repeated_since(&held)
+            .iter()
+            .map(|rows| {
+                format!(
+                    "rows share the name {rows}. A free one is offered to nobody until its label starts with another \
+                     word"
+                )
+            })
+            .collect();
+        for row in after.open_rows() {
             if !added.contains(&row.line) {
                 continue;
             }
@@ -385,6 +394,14 @@ impl Planned {
             if row.half_closed() && !held(&|old| old.state == row.state) {
                 said.push(format!(
                     "{id} stays open: write its state as `done` or `dropped` alone, and the rest into its text"
+                ));
+            }
+            let nowhere = |row: &Row| row.free_for().is_some() && row.names_none_of(&task.repos);
+            if task.repos.len() > 1 && nowhere(&row) && !held(&nowhere) {
+                said.push(format!(
+                    "{id} names none of the task's repositories in its files cell, so whoever takes it works in all of \
+                     them ({}): name the ones it changes",
+                    task.repos.join(", ")
                 ));
             }
             let off_task = roster.members().iter().filter(|member| {
@@ -400,6 +417,24 @@ impl Planned {
             }));
         }
         said
+    }
+
+    /// What each row the write opened needs from the open rows it waits for ([`Plan::waiting_since`]), one question a
+    /// row.
+    pub fn waits(&self) -> Vec<String> {
+        if self.file != HandFile::Plan {
+            return Vec::new();
+        }
+        let waiting = Plan::from(self.after.as_str()).waiting_since(&Plan::from(self.before.as_str()));
+        let asked = waiting.iter().map(|(row, first)| {
+            format!(
+                "`{}` waits for `{}`. What does it need from it: a type, a trait, an endpoint? Make that a small first \
+                 row with the simplest working body, and start both now. If it must wait, write why.",
+                row.id(),
+                first.iter().map(String::as_str).collect::<Vec<_>>().join("`, `")
+            )
+        });
+        asked.collect()
     }
 
     /// The lines the write added or changed, trimmed.
@@ -437,14 +472,13 @@ impl Planned {
     }
 
     /// The rows the write turned `free (<role>)` ([`Plan::freed_since`]), those citing a decision of `asked` first,
-    /// each with the members of `roster` but those of `skip` that `co take` gives it, or why it gives it to nobody.
-    /// `asked` is read only when the write freed a row; `limits` keep a member from the rows it never takes.
+    /// each with the members of `roster` that `co take` gives it, or why it gives it to nobody. `asked` is read only
+    /// when the write freed a row; `limits` keep a member from the rows it never takes.
     pub fn freed(
         &self,
         task: &Task,
         roster: &Roster,
         asked: impl FnOnce() -> BTreeSet<DecisionId>,
-        skip: &[&str],
         limits: &StaffLimits,
     ) -> Vec<Freed> {
         let rows = Plan::from(self.after.as_str()).freed_since(&Plan::from(self.before.as_str()));
@@ -461,7 +495,6 @@ impl Planned {
                     None => Ok(roster
                         .members()
                         .iter()
-                        .filter(|member| !skip.contains(&member.session.as_str()))
                         .filter(|member| Freed::to(member, &row, task, limits))
                         .cloned()
                         .collect()),
@@ -612,7 +645,8 @@ impl Company<'_> {
         Ok(brief(&self.decisions_for(&task, &rows, fits)?))
     }
 
-    /// What a member hears when rows of `plan.md` that name it change and none is new to it: those rows, and the owner's
+    /// What a member hears when rows of `plan.md` that name it change and none is new
+    /// to it: those rows, and the owner's
     /// decisions that name them.
     pub fn rows_changed(&self, task: &Task, rows: &[String]) -> Result<String, CompanyError> {
         let task_id = &task.id;

@@ -4,22 +4,27 @@
 use std::sync::Arc;
 
 use co_core::{
-    Approvals, At, Clock, CompanySession, MANAGER, MemberName, PERFORMANCE_ENGINEER, PassedOver, PullRequestRef,
-    REVIEWER, Refusal, StaffLimits, Work,
+    Approvals, At, Clock, CompanySession, MANAGER, PERFORMANCE_ENGINEER, PassedOver, PullRequestRef, REVIEWER, Refusal,
+    RunRef, StaffLimits, Work,
 };
 
 use crate::answer::{Answer, Asking};
 use crate::envelope::{Kind, Outgoing, Recipient, SendRoute, SentTo};
 use crate::members::{Reach, Staff};
 use crate::messages::mailroom::Mailroom;
-use crate::messages::record::{MergeLine, MessageId, Record, Sent, Wake};
+use crate::messages::record::{Ending, MergeLine, MessageId, Record, RunNow, Sent, Wake};
 use crate::messages::room::Room;
 use crate::msg::wait::Hearing;
+use crate::msg::window::Window;
 
-/// What reads whether a pull request merged or closed: an ask parked until one that has would wait for nothing.
+/// What reads whether a pull request merged or closed, and how a workflow run stands: an ask parked until one that ended,
+/// or an item on the owner's list, would wait for nothing.
 pub trait Settlements: Send + Sync {
-    /// Whether `pr` merged or closed, as GitHub reads it now.
-    fn settled(&self, pr: &PullRequestRef) -> Result<bool, Refusal>;
+    /// How `pr` merged or closed, as GitHub reads it now; none while it is open.
+    fn settled(&self, pr: &PullRequestRef) -> Result<Option<Ending>, Refusal>;
+
+    /// How `run` stands, as GitHub reads it now.
+    fn run(&self, run: &RunRef) -> Result<RunNow, Refusal>;
 }
 
 /// What finds a credential in a message's text.
@@ -86,6 +91,9 @@ pub(crate) struct Resolves {
     /// The session the answer to it goes to, which returns asks parked until its answer; none for a hand, which goes to
     /// the member its address names.
     pub(crate) answers: Option<String>,
+    /// Whether it is the recipient's own message to the sender: an answer to it asks nothing back even where it is no
+    /// open ask.
+    pub(crate) own: bool,
 }
 
 /// A message as it was logged.
@@ -106,7 +114,7 @@ impl Sending {
             return Err(Refusal::new("a merge line is an ask: send it without --notice."));
         }
         let at: At = self.clock.now().into();
-        let reach = self.staff.reach(at)?;
+        let reach = self.staff.reach()?;
         let answers = resolves.as_ref().and_then(|resolves| resolves.answers.clone());
         let answer = answers.is_some();
         let to = match answers {
@@ -117,9 +125,14 @@ impl Sending {
             Kind::Prompt => Some(Wake::Now),
             // An answer sent as a notice is an acknowledgement: it rides, where any other answer prompts its asker.
             Kind::Notice if answer => Some(Wake::Ride),
-            Kind::Ask | Kind::Notice | Kind::Offer => None,
+            Kind::Ask | Kind::Answer | Kind::Notice | Kind::Offer => None,
         };
         let merge = ask.merge;
+        let asks_back = answer && matches!(ask.kind, Kind::Ask);
+        let follows = resolves
+            .as_ref()
+            .filter(|resolves| resolves.own && matches!(ask.kind, Kind::Answer))
+            .map(|resolves| resolves.id);
         let sent = self.room.append(
             |mailroom| {
                 let holds = resolves
@@ -130,7 +143,7 @@ impl Sending {
                     id: mailroom.next_id(),
                     at,
                     sender: asking.member.to_string(),
-                    name: asking.name.0.clone(),
+                    name: asking.name.to_string(),
                     to: Vec::new(),
                     address: ask.address,
                     text: ask.text,
@@ -139,12 +152,14 @@ impl Sending {
                     no_deadline: ask.no_deadline,
                     answer,
                     reply: resolves.map(|resolves| resolves.id),
+                    asks_back,
+                    follows: None,
                     offer: matches!(ask.kind, Kind::Offer),
                     wake,
                 };
                 let earlier = mailroom.repeated(&linked);
                 let draft = match holds {
-                    Some(false) if earlier.is_none() => linked.unlinked(),
+                    Some(false) if earlier.is_none() => linked.unlinked(follows),
                     _ => linked,
                 };
                 match earlier.or_else(|| mailroom.repeated(&draft)) {
@@ -160,6 +175,7 @@ impl Sending {
                                 pr: merge.pr,
                                 sha: merge.sha,
                                 tested_on: Some(merge.tested_on),
+                                joint: merge.joint,
                             })
                         });
                         let records = [Record::Sent(sent.clone())].into_iter().chain(line).collect();
@@ -180,25 +196,37 @@ impl Sending {
             sent.map_err(|e| e.or(|e| Refusal::new(format!("the message did not log: {e}"))))?;
         // Judged with no lock held, and only for a parked wait: a stop is read from the members' transcripts.
         let company = parked.contains(&true).then(|| self.hearing.look());
-        let hears = |member: &CompanySession| {
-            company
+        // When `member`'s parked wait has the message due; none where something but a quiet window keeps it back.
+        let opens = |member: &CompanySession| {
+            let company = company
                 .as_ref()
-                .is_some_and(|company| company.heard(&sent) && !company.kept(member))
+                .filter(|company| company.heard(&sent) && !company.kept(member))?;
+            let window = Window {
+                quiet: company.quiet(member),
+                rushes: |sent: &Sent| company.rushes(sent),
+            };
+            self.room
+                .read(|mailroom| window.due(mailroom.inbox(member.as_str()).unread()))
+                .or(Some(at))
         };
         let unopened = self.unopened(&sent);
         let to = sessions
             .into_iter()
             .zip(parked)
-            .map(|(session, parked)| Recipient {
-                name: MemberName(reach.directory.label(session.as_str()).to_owned()),
-                rang: parked && hears(&session),
-                // A paused member was refused above; a stop is judged only for a parked wait, so none is named here.
-                deaf: reach
-                    .directory
-                    .former
-                    .contains_key(session.as_str())
-                    .then(|| "off the staff: no member reads it".to_owned()),
-                session,
+            .map(|(session, parked)| {
+                let opens = if parked { opens(&session) } else { None };
+                Recipient {
+                    name: reach.directory.name_of(&session),
+                    rang: opens.is_some_and(|opens| opens <= at),
+                    due: opens.filter(|opens| *opens > at),
+                    // A stop is judged only for a parked wait, so none is named here.
+                    deaf: reach
+                        .directory
+                        .former
+                        .contains_key(session.as_str())
+                        .then(|| "off the staff: no member reads it".to_owned()),
+                    session,
+                }
             })
             .collect();
         Ok(Logged {
@@ -259,10 +287,10 @@ impl Reach {
     }
 
     /// The recipients of `draft`'s address, which names the members `to`: a role with standing members takes its work
-    /// there, one free member at a time and never a paused one; a role without them still reaches every
+    /// there, one free member at a time; a role without them still reaches every
     /// holder in an open task. With no deadline, a review for a busy `reviewer` may go to a free performance engineer.
     /// A member of the role whose `limits` keep it from the message is passed over. Refused when a recipient,
-    /// or every standing member of the role, is paused or passed over. A member that is off gets no message, and one to
+    /// or every standing member of the role, is passed over. A member that is off gets no message, and one to
     /// it alone is refused; only an answer to its own ask goes to it, which closes that ask for the answerer.
     pub(crate) fn recipients(
         &self,
@@ -289,30 +317,21 @@ impl Reach {
                     kept.join("; ")
                 )));
             }
-            let free = |member: &&str| !self.paused.contains_key(*member);
-            let pool: Vec<&str> = able.iter().copied().filter(free).collect();
-            if pool.is_empty() {
-                return Err(self.held(able.into_iter()));
-            }
             let spare: Vec<&str> = if no_deadline && address == REVIEWER {
                 let performance = self.directory.roles.get(PERFORMANCE_ENGINEER).into_iter().flatten();
                 performance
                     .map(String::as_str)
                     .filter(|member| self.directory.staff.contains(*member))
-                    .filter(free)
                     .filter(|member| over(member).is_none())
                     .collect()
             } else {
                 Vec::new()
             };
-            let one = mailroom.dispatch(&pool, &spare, now);
+            let one = mailroom.dispatch(&able, &spare, now);
             return Ok(Dispatched {
                 to: one.map(str::to_owned).into_iter().collect(),
                 passed_over,
             });
-        }
-        if to.iter().any(|member| self.paused.contains_key(member)) {
-            return Err(self.held(to.iter().map(String::as_str)));
         }
         Ok(Dispatched {
             to,
@@ -326,21 +345,13 @@ impl Reach {
         let refused = to.iter().find_map(off).map(|limit| {
             Refusal::new(format!(
                 "{} is off ({}): no message goes to it.",
-                limit.member.0, limit.reason
+                limit.member, limit.reason
             ))
         });
         let on: Vec<String> = to.into_iter().filter(|member| off(member).is_none()).collect();
         match refused {
             Some(refused) if on.is_empty() => Err(refused),
             _ => Ok(on),
-        }
-    }
-
-    /// Refuses a send for the first paused member of `members`.
-    fn held<'a>(&self, mut members: impl Iterator<Item = &'a str>) -> Refusal {
-        match members.find_map(|member| self.paused.get(member)) {
-            Some(pause) => Refusal::new(format!("{pause}; send after it resumes")),
-            None => Refusal::new("a recipient is paused; send after it resumes"),
         }
     }
 }

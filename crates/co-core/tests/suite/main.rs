@@ -1,5 +1,5 @@
-//! co-core's suite of the types the other crates share: task ids and log lines, the build's files, JSON and text as
-//! Python writes and reads them, plans, verdicts and launchd's answers. The tests of the daemon's client, of real
+//! co-core's suite of the types the other crates share: task ids and log lines, the build's files, the
+//! stores' JSON, text, plans, verdicts and launchd's answers. The tests of the daemon's client, of real
 //! processes and of signals are programs of their own, beside this folder: a child holds a copy of every file open in
 //! its parent until it execs, a listener among them, and some of them start their own binary again at an entry point
 //! named on its command line.
@@ -15,6 +15,7 @@ mod json;
 mod launchd;
 mod launcher;
 mod plan;
+mod pr_state;
 mod realpath;
 mod refusal;
 mod replace;

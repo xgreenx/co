@@ -1,5 +1,5 @@
-//! `msg.inbox`, `msg.show`, `msg.read`, `msg.unread` and `queue.open`: what a member reads of its mail, and the
-//! answers its queue holds it to. The staff and the answers owed are read, and each message is shaped, with the
+//! `msg.inbox`, `msg.show`, `msg.read`, `msg.unread`, `queue.open` and `queue.merge_lines`: what a member reads of
+//! its mail, the answers its queue holds it to and the merges it is asked for. The staff and the answers owed are read, and each message is shaped, with the
 //! mailroom's lock let go; under it run only the fold's reads and the read marks' append.
 
 use std::sync::Arc;
@@ -11,10 +11,10 @@ use crate::envelope::{
     EndedRoute, InboxAsk, InboxRoute, MessageId, ReadRoute, Received, ShowRoute, Unread, UnreadRoute,
 };
 use crate::members::{Reach, Staff};
-use crate::messages::record::Sent;
+use crate::messages::record::{MergeLine, Sent};
 use crate::messages::room::Room;
 use crate::msg::delivered::{Deliveries, Seen};
-use crate::queue::{Item, OpenRoute, Owing};
+use crate::queue::{Item, MergeLinesRoute, OpenRoute, Owing};
 
 /// The answers that read a member's mail, over the daemon's mailroom.
 #[derive(Clone)]
@@ -34,7 +34,7 @@ pub struct Reading {
 impl Reading {
     /// Who a message can reach now: the staff, read before any lock.
     fn reach(&self) -> Result<Reach, Refusal> {
-        self.staff.reach(self.now())
+        self.staff.reach()
     }
 
     fn now(&self) -> At {
@@ -116,6 +116,18 @@ impl Answer<EndedRoute> for Reading {
     }
 }
 
+impl Answer<MergeLinesRoute> for Reading {
+    /// The lines in the order asked, for any caller: a line names a pull request and a head, never its author's words.
+    fn answer(&self, _asking: &Asking, ids: Vec<MessageId>) -> Result<Vec<MergeLine>, Refusal> {
+        Ok(self.room.read(|mailroom| {
+            ids.into_iter()
+                .filter_map(|id| mailroom.merge_line(id))
+                .cloned()
+                .collect()
+        }))
+    }
+}
+
 impl Answer<OpenRoute> for Reading {
     /// The caller's open items, each message once: those to it that it has not read, oldest first, a delivery its
     /// conversation holds by now being read; then, while the ask gate stands, each ask logged after the gate
@@ -130,21 +142,26 @@ impl Answer<OpenRoute> for Reading {
             let asks: Vec<Item> = inbox
                 .queue(now)
                 .filter(|ask| mailroom.gates(ask.id) && !unread.iter().any(|sent| sent.id == ask.id))
-                .map(|ask| Item::Ask {
-                    id: ask.id,
-                    from: MemberName(ask.sender_name().to_owned()),
-                    at: ask.at,
-                    review: mailroom.review_ask(ask),
+                .filter_map(|ask| {
+                    Some(Item::Ask {
+                        id: ask.id,
+                        from: ask.member()?,
+                        at: ask.at,
+                        review: mailroom.review_ask(ask),
+                    })
                 })
                 .collect();
             (unread, asks)
         });
-        let unread = unread.iter().map(|sent| Item::Unread {
-            id: sent.id,
-            from: MemberName(sent.sender_name().to_owned()),
-            at: sent.at,
-            wake: sent.wakes(),
-            landed: looked.transcript.clone().filter(|_| looked.landed.contains(&sent.id)),
+        let unread = unread.iter().filter_map(|sent| {
+            Some(Item::Unread {
+                id: sent.id,
+                from: sent.member()?,
+                at: sent.at,
+                wake: sent.wakes(),
+                quiet: sent.quiet(),
+                landed: looked.transcript.clone().filter(|_| looked.landed.contains(&sent.id)),
+            })
         });
         let learned = self.owing.learned(asking.member.as_str())?;
         let learned = learned.into_iter().map(|task| Item::Learned { task });
@@ -159,7 +176,7 @@ impl Answer<UnreadRoute> for Reading {
         let reach = self.reach()?;
         let members: Vec<(MemberName, Vec<String>)> = names
             .into_iter()
-            .map(|name| reach.directory.resolve(&name.0).map(|members| (name, members)))
+            .map(|name| reach.directory.resolve(name.as_str()).map(|members| (name, members)))
             .collect::<Result<_, _>>()?;
         Ok(self.room.read(|mailroom| {
             members

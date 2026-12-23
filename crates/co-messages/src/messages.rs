@@ -12,11 +12,11 @@ use std::sync::LazyLock;
 use std::time::Duration;
 
 use co_core::company::OWNER;
-use co_core::{At, CompanySession, MANAGER, PythonJson};
+use co_core::{At, CompanySession, MANAGER, MemberName, PullRequestRef, StoreJson};
 use co_store::roster::Directory;
 use serde::Serialize;
 
-use record::{Merge, MergeLine, MessageId, Sent, Wake};
+use record::{Awaited, Ending, Merge, MergeLine, MessageId, Sent, Wake};
 
 use crate::envelope::Received;
 
@@ -61,6 +61,8 @@ impl WatcherNotice {
             no_deadline: false,
             answer: false,
             reply: None,
+            asks_back: false,
+            follows: None,
             offer: false,
             wake: Some(self.wake),
         }
@@ -86,6 +88,29 @@ impl MergeLine {
         WatcherNotice {
             address: self.by.clone(),
             to: vec![self.by.clone()],
+            text,
+            at,
+            wake,
+        }
+    }
+}
+
+impl Awaited {
+    /// The watcher's message to `by`, who added `items`, that `ending` of `pr` at `at` took them off the owner's list.
+    /// It prompts: what waited on the owner goes on now.
+    pub(crate) fn ended(by: &str, items: &[&Awaited], pr: &PullRequestRef, ending: &Ending, at: At) -> WatcherNotice {
+        Awaited::off(by, items, format!("{pr} {ending} at {at}"), at, Wake::Now)
+    }
+
+    /// The watcher's message to `by`, who added `items`, that `what` took them off the owner's list at `at`.
+    pub(crate) fn off(by: &str, items: &[&Awaited], what: String, at: At, wake: Wake) -> WatcherNotice {
+        let mut text = format!("{what}. Off the owner's list:");
+        for item in items {
+            text.push_str(&format!("\n- {}: {}", item.n, item.what));
+        }
+        WatcherNotice {
+            address: by.to_owned(),
+            to: vec![by.to_owned()],
             text,
             at,
             wake,
@@ -124,23 +149,34 @@ impl Sent {
             || directory.holds(MANAGER, &self.sender)
     }
 
-    /// Whether it starts a harness member's turn: an answer never does, so two launchers never forward to each other
-    /// with no person between.
+    /// Whether it starts a harness member's turn: an answer that asks none back never does, so two launchers never
+    /// forward to each other with no person between.
     pub fn summons(&self) -> bool {
-        self.prompts() && !self.answer
+        self.prompts() && !self.closes()
     }
 
-    /// Whether the turn it summons owes its sender a private answer: a notice, a meeting's message, the watcher's and
-    /// the panel's ask none.
+    /// Whether it answers a message of its recipient's and asks nothing back: it closes as it is read.
+    pub fn closes(&self) -> bool {
+        self.follows.is_some() || self.answer && !self.asks_back
+    }
+
+    /// Whether the turn it summons owes its sender a private answer: a notice, an answer that closes, a meeting's
+    /// message, the watcher's and the panel's ask none.
     pub fn asks_answer(&self) -> bool {
-        !self.notice && self.meeting.is_none() && self.sender != WATCHER && self.sender != PANEL
+        !self.notice && !self.closes() && self.meeting.is_none() && self.sender != WATCHER && self.sender != PANEL
     }
 
     /// Whether it is an ask of `member`'s: a message to it from another member that owes a private answer,
-    /// and neither an offer nor an answer. It stays in the member's queue until the member answers it, hands it on or
+    /// and no offer. It stays in the member's queue until the member answers it, hands it on or
     /// parks it.
     pub fn asks(&self, member: &str) -> bool {
-        self.reaches(member) && self.sender != member && self.asks_answer() && !self.offer && !self.answer
+        self.reaches(member) && self.sender != member && self.asks_answer() && !self.offer
+    }
+
+    /// Whether it asks its recipient for nothing: a notice or an offer, but for the watcher's word of the owner's hold,
+    /// which no step may run over unread.
+    pub fn quiet(&self) -> bool {
+        (self.notice || self.offer) && !(self.sender == WATCHER && self.text == *HELD)
     }
 
     /// The message as `co msg inbox` and `co msg show` print it: its head line, its text, and for a meeting's message
@@ -174,16 +210,30 @@ impl Sent {
         if self.name.is_empty() { &self.sender } else { &self.name }
     }
 
+    /// Its sender as a member: [`Self::sender_name`], or its sender's session where that text is no name. None, with a
+    /// warning, where neither is one: no session reads such a message, so it holds nobody up.
+    pub(crate) fn member(&self) -> Option<MemberName> {
+        [self.sender_name(), &self.sender]
+            .into_iter()
+            .find_map(|text| text.parse().ok())
+            .or_else(|| {
+                tracing::warn!(id = %self.id, sender = ?self.sender, "co_messages::messages::Sent::member: no name");
+                None
+            })
+    }
+
     /// Whether it went to `member`.
     fn reaches(&self, member: &str) -> bool {
         self.to.iter().any(|to| to == member)
     }
 
-    /// The draft with no ask to resolve: a message of its own.
-    pub(crate) fn unlinked(self) -> Sent {
+    /// The draft with no ask to resolve: an answer to `follows`, or with none a message of its own.
+    pub(crate) fn unlinked(self, follows: Option<MessageId>) -> Sent {
         Sent {
             answer: false,
             reply: None,
+            asks_back: false,
+            follows,
             ..self
         }
     }
@@ -199,15 +249,10 @@ impl Sent {
             if m.sender == self.sender && m.address == self.address {
                 // `reply` too, unlike Python's: an answer resolves the ask it names, so the same text answering
                 // another ask is no repeat.
-                let same = (&m.text, m.notice, m.no_deadline, m.answer, &m.reply, m.offer)
-                    == (
-                        &self.text,
-                        self.notice,
-                        self.no_deadline,
-                        self.answer,
-                        &self.reply,
-                        self.offer,
-                    );
+                let flags = |m: &Sent| (m.notice, m.no_deadline, m.answer, m.asks_back, m.offer);
+                let same = m.text == self.text
+                    && flags(m) == flags(self)
+                    && (m.reply, m.follows) == (self.reply, self.follows);
                 return (same && m.to.iter().all(|to| !answering.contains(to.as_str()))).then_some(m);
             }
             if m.reaches(&self.sender) {
@@ -218,7 +263,7 @@ impl Sent {
     }
 }
 
-/// What the inbox-push mod prompts a session with: the unread messages it names, by id, and the prompt that names them
+/// What a mod that delivers prompts a session with: the unread messages it names, by id, and the prompt that names them
 /// and their senders; or, with none, how long the recipient's quiet window still runs. No message's text is in it: a
 /// plugin's prompt stands in the user's place, and a body there would read as the user's words.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -244,7 +289,7 @@ impl Prompt {
     pub fn naming(messages: &[Received]) -> Self {
         let envelopes = || messages.iter().map(|received| &received.message.envelope);
         let named: Vec<String> = envelopes()
-            .map(|envelope| format!("{} from {}", envelope.id, envelope.name.0))
+            .map(|envelope| format!("{} from {}", envelope.id, envelope.name))
             .collect();
         Self {
             ids: envelopes().map(|envelope| envelope.id).collect(),
@@ -268,7 +313,7 @@ impl Prompt {
     /// The JSON line `co msg prompt` prints for the mod, as the Python co prints it: whole seconds of wait, rounded up.
     pub fn line(&self) -> Result<String, serde_json::Error> {
         let wait_s = self.wait.as_secs() + u64::from(self.wait.subsec_nanos() > 0);
-        PythonJson { ascii: true }.write(&PromptLine {
+        StoreJson { ascii: true }.write(&PromptLine {
             ids: &self.ids,
             wait_s,
             reminder: &self.reminder,

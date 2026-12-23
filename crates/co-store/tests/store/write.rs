@@ -513,6 +513,18 @@ fn a_write_starts_no_upkeep() {
     );
 }
 
+/// A person who signs their own commits: git asks their key for a store's commit too, and the program that asks for its
+/// passphrase holds the write, which holds the store.
+#[test]
+fn a_write_asks_for_no_signature() {
+    let fixture = GitStore::opened();
+    for (key, value) in [("commit.gpgsign", "true"), ("gpg.program", "/usr/bin/false")] {
+        fixture.git(&["config", key, value]);
+    }
+    fixture.store().send_back().expect("the write");
+    assert_ne!(fixture.head(), fixture.base);
+}
+
 #[test]
 fn a_git_that_cannot_take_the_index_fails_the_write_and_names_why() {
     let fixture = GitStore::opened();
@@ -1577,6 +1589,10 @@ fn the_company_store_is_written_from_the_named_checkout_alone() {
             .contains(&format!("written from {} alone", main.display())),
         "{error}"
     );
+    clones
+        .store(&other, Writers::Only(Some(main.clone())))
+        .start()
+        .expect_err("another clone starts no store");
     assert!(!other.join(".tasks").exists());
     let error = write(&clones.store(&main, Writers::Only(None))).expect_err("no writer");
     assert!(
@@ -1588,6 +1604,45 @@ fn the_company_store_is_written_from_the_named_checkout_alone() {
     let nowhere = clones.dir().join("nowhere");
     let error = write(&clones.store(&main, Writers::Only(Some(nowhere)))).expect_err("a checkout gone");
     assert!(error.to_string().contains("written from"), "{error}");
+}
+
+/// Breaks: make the work tree before its first commit, and the second start finds a store with no commit; count a dot
+/// file as an entry, and the started store looks used.
+#[test]
+fn a_store_whose_first_commit_git_refuses_is_started_by_the_next_write() {
+    let clones = Clones::open();
+    let main = clones.clone("main");
+    let store = clones.store(&main, Writers::Only(Some(main.clone())));
+    git(&main, &["config", "user.name", ""]);
+    let error = store.start().expect_err("git commits for nobody");
+    assert!(error.to_string().contains("empty ident name"), "{error}");
+    assert!(!main.join(".tasks").exists());
+    git(&main, &["config", "--unset", "user.name"]);
+    store.start().expect("a store");
+    assert_eq!(
+        git(&main, &["ls-tree", "-r", "--name-only", "tasks"]).trim(),
+        ".gitignore"
+    );
+    assert!(
+        store.is_new().expect("the store's folder"),
+        "its own files are no first task"
+    );
+    store
+        .log("reminders", "reminder", |_| Ok::<_, StoreError>(vec!["{}".to_owned()]))
+        .expect("a write");
+}
+
+/// Break: make the folder before asking whether the store may write.
+#[test]
+fn a_store_open_to_read_starts_no_folder() {
+    let suite = Suite::open().expect("a folder");
+    let root = suite.root().join("tasks");
+    let error = Store::folder(&root).read_only().start().expect_err("open to read");
+    assert!(
+        matches!(&error, StoreError::ReadOnly { root: at } if *at == root),
+        "{error:?}"
+    );
+    assert!(!root.exists(), "the refused start made nothing");
 }
 
 /// It reads what another store writes. Break: let `Writers::Nobody` through `may_write`, or check it after `start`, and
@@ -1955,27 +2010,30 @@ fn the_variables_git_gives_a_hook_name_no_other_repository() {
 }
 #[test]
 fn a_writer_killed_while_its_git_runs_leaves_the_lock_to_that_git() {
-    // The commit runs a signing program that tells `signing` it began and ends once `go` is written: the writer is
-    // killed while it runs.
+    // The writer's git tells `commits` that a commit began and ends it once `go` is written: the writer is killed while
+    // it runs.
     let fixture = GitStore::opened();
-    let [signing, go, program] = ["signing", "go", "sign"].map(|name| fixture.outside().join(name));
-    let made = process::Command::new("mkfifo").args([&signing, &go]).status();
+    let [commits, go, tools] = ["commits", "go", "tools"].map(|name| fixture.outside().join(name));
+    let made = process::Command::new("mkfifo").args([&commits, &go]).status();
     assert!(made.expect("mkfifo runs").success());
-    program
+    let path = env::var("PATH").expect("the PATH");
+    fs::create_dir(&tools).expect("the tools' folder");
+    tools
+        .join("git")
         .script(&format!(
-            "#!/bin/sh\necho began > '{}'\nread _ < '{}'\nexit 1\n",
-            signing.display(),
+            "#!/bin/sh\ncase \" $* \" in *' commit '*) echo began > '{}'; read _ < '{}'; exit 1 ;; esac\n\
+             PATH='{path}' exec git \"$@\"\n",
+            commits.display(),
             go.display()
         ))
-        .expect("the program");
-    fixture.git(&["config", "commit.gpgSign", "true"]);
-    fixture.git(&["config", "gpg.program", &program.display().to_string()]);
+        .expect("the writer's git");
     let mut writer = fixture
         .cut_writer(usize::MAX, SEND_BACK)
+        .env("PATH", format!("{}:{path}", tools.display()))
         .spawn()
         .expect("the writer runs");
-    let began = in_time(move || fs::read_to_string(&signing));
-    assert_eq!(began.expect("the commit signs").expect("the pipe"), "began\n");
+    let began = in_time(move || fs::read_to_string(&commits));
+    assert_eq!(began.expect("the commit begins").expect("the pipe"), "began\n");
     writer.kill().expect("the writer is killed");
     writer.wait().expect("the writer ended");
     let lock = fs::OpenOptions::new()
@@ -1991,7 +2049,6 @@ fn a_writer_killed_while_its_git_runs_leaves_the_lock_to_that_git() {
         lock.lock()
     });
     freed.expect("the lock goes with the git").expect("the lock");
-    fixture.git(&["config", "--unset", "commit.gpgSign"]);
     fixture.next_write();
     assert!(!fixture.committed(LOG).contains(r#""changes""#));
 }
@@ -2070,8 +2127,11 @@ fn two_writers_start_a_new_clones_store_once() {
     let main = clones.clone("main");
     let slow = || {
         Watched::new(|call: &Call<'_>| {
-            // Nothing says that the other writer waits for the start's lock, so the start leaves it time to.
             if call.sub == "worktree" && call.names("add") {
+                #[expect(
+                    clippy::disallowed_methods,
+                    reason = "nothing says that the other writer waits for the start's lock"
+                )]
                 thread::sleep(Duration::from_millis(300));
             }
             call.run()

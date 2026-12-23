@@ -11,16 +11,18 @@ use co_cli::cmd::ledger::{
 use co_cli::cmd::msg::BodyFile;
 use co_cli::cmd::note::{NoteCommand, NoteEnd, NoteRecheck, Over};
 use co_core::NoteId;
-use co_core::company::{APP_LOGIN, OWNER};
+use co_core::company::{APP_LOGIN, BLOCKING_LABEL, OWNER};
 use co_core::daemon::{Daemon, Reply, Route, Unanswered};
-use co_core::{At, Body, Build, CompanySession, Config, Decision, Home, MemberName, PrLinked, Refusal, Verdict};
+use co_core::{At, Body, Build, CompanySession, Config, Decision, Home, PrLinked, Refusal, Verdict};
 use co_fixtures::github::FakeGitHub;
+use co_fixtures::member_name;
 use co_fixtures::tasks::{TaskFolder, URL, session, verdict_of};
 use co_github::github::pull_request::{Account, Label};
-use co_github::{Login, SearchHit, SearchKind};
-use co_ledger::Day;
+use co_github::{Association, Login, SearchHit, SearchKind};
 use co_ledger::decisions::{self, Draft, Ends, Ledger, Level, Reach};
-use co_ledger::notes::{self, Form, Move, Needed, Notes, Source, Topic, Without};
+use co_ledger::notes::{self, Form, Move, Moving, Needed, Notes, Source, Topic, Without};
+use co_ledger::{Day, Signature};
+use co_messages::awaited::{Item, Link, ListRoute, Recommend};
 use co_messages::envelope::{Envelope, InboxAsk, InboxRoute, Kind, Message, Received, Sender};
 use co_store::store::Writer;
 use co_store::task::{LoadError, NoCarry};
@@ -40,8 +42,8 @@ const NOW: &str = "2026-12-17T16:00:00+00:00";
 /// A PR of a repository the owner merges, by the build's merge table.
 const INFRA: &str = "https://github.com/acme/infra/pull/46";
 
-/// The issue the board lists before mainnet.
-const MAINNET_P0: &str = "https://github.com/acme/infra/issues/8";
+/// The issue the board lists as blocking.
+const BLOCKING_P0: &str = "https://github.com/acme/infra/issues/8";
 
 /// The review groups each PR's verdicts require.
 const GROUPS: [&[&str]; 2] = [&["developer"], &["security-auditor"]];
@@ -64,10 +66,16 @@ struct Desk {
 struct Mailbox {
     held: Vec<Received>,
     asked: RefCell<Vec<InboxAsk>>,
+    /// The owner's list; none for a daemon that does not answer for it.
+    listed: Option<Vec<Item>>,
 }
 
 impl Daemon for Mailbox {
     fn ask_line(&self, route: &str, ask: &RawValue, _deadline: Duration) -> Result<Box<RawValue>, Unanswered> {
+        if route == ListRoute::NAME {
+            let listed = self.listed.as_ref().ok_or(Unanswered::NotRunning)?;
+            return Ok(to_raw_value(&Reply::Answer(listed))?);
+        }
         assert_eq!(route, InboxRoute::NAME);
         self.asked.borrow_mut().push(serde_json::from_str(ask.get())?);
         Ok(to_raw_value(&Reply::Answer(&self.held))?)
@@ -169,7 +177,9 @@ impl Desk {
     }
 
     fn needs(&self, json: bool) -> Result<String, Refusal> {
-        self.by("developer", |office| NeedsArgs { json }.run(office, &self.github))
+        self.by("developer", |office| {
+            NeedsArgs { json }.run(office, &self.github, &self.mail)
+        })
     }
 
     /// A log of the store, `""` when none.
@@ -229,8 +239,8 @@ fn reach(whom: &str, rows: Option<&str>, ends: &str) -> ReachFlags {
 
 fn decision(words: &str) -> DecisionAdd {
     DecisionAdd {
-        said: "2026-11-26".into(),
-        source: "chat:1".into(),
+        said: "2026-11-26".parse().expect("a day"),
+        source: "chat:1".parse().expect("a place"),
         settles: "s".into(),
         task: None,
         reach: reach("company", None, "replaced"),
@@ -249,7 +259,7 @@ fn mail(id: &str, name: &str, address: &str, text: &str) -> Result<Received, Box
             envelope: Envelope {
                 id: id.parse()?,
                 sender: Sender::Member(session),
-                name: MemberName(name.to_owned()),
+                name: member_name(name),
                 to: vec![format!("local_{address}").parse()?],
                 address: address.to_owned(),
                 kind: Kind::Notice,
@@ -277,6 +287,7 @@ fn hit(url: &str, labels: &[&str]) -> Result<SearchHit, Box<dyn Error>> {
         author: Account {
             login: Login::from(APP_LOGIN),
         },
+        author_association: Association::Outside,
         created_at: at,
         updated_at: at,
         labels: labels.iter().map(|name| Label { name: (*name).into() }).collect(),
@@ -288,8 +299,10 @@ fn hit(url: &str, labels: &[&str]) -> Result<SearchHit, Box<dyn Error>> {
 /// The board as the pane reads it: the sections this test checks.
 #[derive(Deserialize)]
 struct Board {
+    waits: Option<Vec<Item>>,
     v: u32,
     merge: Vec<Row>,
+    blocking: Vec<Row>,
     mainnet: Vec<Row>,
     reminders: Vec<Reminded>,
 }
@@ -403,7 +416,7 @@ fn only_the_manager_writes_reminders() -> Outcome {
         RemindCommand::Add(RemindAdd {
             due: day("2026-11-05"),
             text: text.into(),
-            link: String::new(),
+            link: None,
         })
     };
     assert_eq!(
@@ -435,7 +448,7 @@ fn recall_reads_docs_decisions_meetings_and_with_all_threads() -> Outcome {
         &desk.decisions_md,
         format!(
             "# Company decisions\n\n- **D-122 The tea break** ({OWNER}, 2026-11-01): \"please switch the \
-         kettle off after lunch\".\n  - **Amended** ({OWNER}, 2026-11-04): \"when the biscuits are out, nit\".\n- **D-023 \
+         kettle off after lunch\".\n  - **Amended** ({OWNER}, 2026-11-04): \"when the biscuits are out, nit\".\n- **D-002 \
          Other** ({OWNER}, 2026-11-02): \"x\".\n"
         ),
     )?;
@@ -614,38 +627,67 @@ fn needs_prints_json_for_the_pane_and_a_summary_for_a_chat() -> Outcome {
         vec![hit(URL, &[])?, hit(INFRA, &[])?],
     );
     desk.github.found.insert(
-        (SearchKind::Issues, "--label=mainnet".into()),
-        vec![hit(MAINNET_P0, &["mainnet", "P0"])?],
+        (SearchKind::Issues, format!("--label={BLOCKING_LABEL}")),
+        vec![hit(BLOCKING_P0, &[BLOCKING_LABEL, "P0"])?],
     );
     let reminder = RemindCommand::Add(RemindAdd {
         due: day("2026-10-07"),
         text: "Decide who opens the shop on Monday".into(),
-        link: String::new(),
+        link: None,
     });
     desk.remind("manager", reminder)?;
 
     let board: Board = serde_json::from_str(&desk.needs(true)?)?;
     assert_eq!(board.v, 1);
+    assert_eq!(board.waits, None, "the daemon does not answer");
     assert_eq!(
         board.merge.iter().map(|row| row.url.as_str()).collect::<Vec<_>>(),
         [INFRA]
     );
-    assert_eq!(board.mainnet[0].labels, ["mainnet", "P0"]);
-    assert_eq!(board.mainnet[0].url, MAINNET_P0);
+    assert_eq!(board.blocking[0].labels, [BLOCKING_LABEL, "P0"]);
+    assert_eq!(board.blocking[0].url, BLOCKING_P0);
+    assert_eq!(board.mainnet[0].url, BLOCKING_P0);
     assert_eq!(board.reminders[0].text, "Decide who opens the shop on Monday");
 
     let text = desk.needs(false)?;
     assert!(
         text.starts_with(
-            "Needs you: 1 to merge · 1 before mainnet · 1 reminder · 0 questions · 0 to review · 0 to answer · 0 \
-             approved · 0 stale\n"
+            "Waits now: not read, the co daemon did not give it\nNeeds you: 1 to merge · 1 blocking · 1 reminder · 0 \
+             questions · 0 to review · 0 to answer · 0 approved · 0 stale\n"
         ),
         "{text}"
     );
-    assert!(text.contains(&format!("  {MAINNET_P0}  P0  title of infra")), "{text}");
+    assert!(text.contains(&format!("  {BLOCKING_P0}  P0  title of infra")), "{text}");
     assert!(
         text.contains("  R-0001  2026-10-07  Decide who opens the shop on Monday"),
         "{text}"
+    );
+    Ok(())
+}
+
+/// Break: read the list after the board's text, and what waits now stands below the old questions.
+#[test]
+fn needs_opens_with_the_owner_s_list() -> Outcome {
+    let mut desk = Desk::open();
+    let item = Item {
+        n: 3,
+        what: "Merge the menu.".to_owned(),
+        recommend: Recommend::Yes,
+        link: Some(Link::PullRequest(URL.parse()?)),
+        since: NOW.parse()?,
+    };
+    desk.mail.listed = Some(vec![item.clone()]);
+
+    let board: Board = serde_json::from_str(&desk.needs(true)?)?;
+    assert_eq!(board.waits, Some(vec![item]));
+    let text = desk.needs(false)?;
+    let opens = format!("Waits now\n3. Merge the menu. Recommended: yes. {URL} Since {NOW}.\nNeeds you: ");
+    assert!(text.starts_with(&opens), "{text}");
+
+    desk.mail.listed = Some(Vec::new());
+    assert!(
+        desk.needs(false)?.starts_with("Needs you: "),
+        "an empty list takes no line"
     );
     Ok(())
 }
@@ -681,7 +723,7 @@ fn resting(text: &str, question: &str, source: Source) -> Form {
 /// A source no decision is.
 fn flow() -> Source {
     Source::File {
-        repository: "ada/company".into(),
+        repository: "ada/company".parse().expect("a repo"),
         path: "docs/flow.md".into(),
         quote: "a hold".into(),
     }
@@ -699,13 +741,15 @@ impl Desk {
             .write(|write| write.add_lines(notes::LOG.folder, &[first], "note"))?;
         let (_, second) = Notes::of(self.folder.store())?.move_to(
             id,
-            Move::Live {
-                topic: None,
-                text: None,
+            Moving {
+                to: Move::Live {
+                    topic: None,
+                    found: None,
+                    text: None,
+                },
+                because: "it holds",
             },
-            "it holds",
-            "reader",
-            now,
+            Signature { by: "reader", at: now },
             &self.config.approvals,
         )?;
         self.folder
@@ -805,8 +849,9 @@ fn a_member_sends_a_note_back_or_ends_it() -> Outcome {
     Ok(())
 }
 
-/// A live note answers whoever asks, nearest first, with its roles and its source, beside the owner's decisions; its topic
-/// stands in the list of its roles' members alone; one that waits answers nobody. Break: look at the asker's roles.
+/// A live note answers whoever asks, with its roles and its source: the nearest before the owner's decisions, the others
+/// after them. Its topic stands in the list of its roles' members alone; one that waits answers nobody. Breaks: look at
+/// the asker's roles, or print every note first.
 #[test]
 fn recall_answers_everybody_from_the_live_notes() -> Outcome {
     let desk = Desk::open();
@@ -860,13 +905,18 @@ fn recall_answers_everybody_from_the_live_notes() -> Outcome {
                     let known = write.read_log(notes::LOG.folder)?.parse::<Notes>()?;
                     let (_, line) = known.move_to(
                         standing.note.id,
-                        Move::Live {
-                            topic: None,
-                            text: None,
+                        Moving {
+                            to: Move::Live {
+                                topic: None,
+                                found: None,
+                                text: None,
+                            },
+                            because: "read",
                         },
-                        "read",
-                        "reader-1",
-                        now,
+                        Signature {
+                            by: "reader-1",
+                            at: now,
+                        },
                         &desk.config.approvals,
                     )?;
                     write.add_lines(notes::LOG.folder, &[line], "note")?;
@@ -876,13 +926,11 @@ fn recall_answers_everybody_from_the_live_notes() -> Outcome {
         })
         .map_err(Refusal::from)?;
     let printed = desk.recall(&["what may I clean, the disk is full"], false)?;
-    let (_, answer) = printed.split_once("is no answer:\n").ok_or("no notes")?;
     let source = "  source: D-004, docs/decisions.md";
-    assert_eq!(
-        answer,
-        format!("N-0001 (manager) {disk}\n{source}\nN-0002 A full disk stops every build.\n{source}\n"),
-        "the parser's note shares `disk` alone"
-    );
+    let nearest = format!("the nearest note of members; it may not answer:\nN-0001 (manager) {disk}\n{source}\n\n");
+    let more = format!("\nmore notes of members, nearest first:\nN-0002 A full disk stops every build.\n{source}\n");
+    let decisions = printed.strip_prefix(&nearest).and_then(|rest| rest.strip_suffix(&more));
+    assert!(decisions.is_some_and(|text| !text.is_empty()), "{printed}");
     assert!(
         desk.topics("manager")?
             .ends_with("They are about:\n\nbuilds, disk, parser\n")
@@ -896,16 +944,16 @@ fn recall_answers_everybody_from_the_live_notes() -> Outcome {
         repo: Some("acme-labs/parser".parse()?),
     };
     let printed = desk.by("manager", |office| about.run(office, &desk.mail))?;
-    let kept = "is no answer:\nN-0005 (manager) [acme-labs/parser] The parser's disk holds its database.\n";
+    let kept = "may not answer:\nN-0005 (manager) [acme-labs/parser] The parser's disk holds its database.\n";
     assert!(printed.contains(kept), "{printed}");
     let resting = desk.recall(&["D-004"], false)?;
     assert!(
-        resting.contains(&format!("is no answer:\nN-0001 (manager) {disk}\n")),
+        resting.contains(&format!("may not answer:\nN-0001 (manager) {disk}\n")),
         "{resting}"
     );
     let lock = desk.recall(&["where does the lock of the lane live"], false)?;
     assert!(
-        lock.contains("is no answer:\nN-0003 (developer) The lane's lock lives on the disk.\n"),
+        lock.contains("may not answer:\nN-0003 (developer) The lane's lock lives on the disk.\n"),
         "{lock}"
     );
     let again = "No note shares two words with this. Ask it in other words, or see `co recall --topics`.";
@@ -974,8 +1022,8 @@ fn a_settles_line_that_only_asks_is_refused() -> Outcome {
     let desk = Desk::open();
     for settles in [
         "the board ships on Friday?",
-        "which text does the tab show",
-        "May a member merge",
+        "which train stops at the lake",
+        "May a passenger bring a bicycle",
     ] {
         let add = DecisionAdd {
             settles: settles.into(),
@@ -989,9 +1037,9 @@ fn a_settles_line_that_only_asks_is_refused() -> Outcome {
         );
     }
     for settles in [
-        "when the e2e tests log: now",
-        "When access is given, no second ask",
-        "Whose approval we want is asked as a reviewer.",
+        "when the lunch bell rings: at noon",
+        "When the kettle boils, no second cup",
+        "Whose cup is chipped is asked to bring another.",
     ] {
         let add = DecisionAdd {
             settles: settles.into(),

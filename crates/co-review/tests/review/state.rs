@@ -2,11 +2,11 @@
 
 use std::collections::BTreeMap;
 
-use co_core::{At, Decision, Verdict};
-use co_fixtures::github::FakeGitHub;
+use co_core::{At, Decision, PrState, Verdict};
+use co_fixtures::github::{FakeGitHub, ci_at};
 use co_fixtures::pr;
 use co_fixtures::tasks::{HEAD, URL, verdict_of};
-use co_github::{Activity, Ci, Login, MergeState, MergeStatus, Note, PrState, ReviewDecision, RollupState};
+use co_github::{Activity, Ci, Login, MergeState, MergeStatus, Note, ReviewDecision, RollupState};
 
 use crate::fixture::{Desk, Outcome, Refused};
 
@@ -27,7 +27,7 @@ struct Answers {
 impl Answers {
     /// An open PR of the App's at [`HEAD`] into `main`, one check passed, mergeable, with no note.
     fn passing() -> Answers {
-        let mut ci = Ci::at(HEAD, Some(RollupState::Success), "feature", "main");
+        let mut ci = ci_at(HEAD, Some(RollupState::Success), "feature", "main");
         ci.passed = vec!["tests".to_owned()];
         Answers {
             ci,
@@ -169,6 +169,31 @@ fn checks_name_each_failure_and_what_billing_kept_from_starting() -> Outcome {
     let mut answers = Answers::passing();
     answers.ci.state = None;
     assert!(answers.state(&desk, URL)?.contains("\nchecks: none\n"));
+    Ok(())
+}
+
+/// A try that was cancelled fails nothing once the required check passed, and is still named; before that it reads
+/// failed, and a check that failed reads failed beside it. Break: partition by `cancelled` alone.
+#[test]
+fn a_cancelled_try_fails_nothing_once_the_required_check_passed() -> Outcome {
+    let desk = Desk::open()?;
+    let checks = |passed: &[&str], failing: &[&str]| -> Outcome<String> {
+        let mut answers = Answers::passing();
+        answers.ci.state = Some(RollupState::Failure);
+        answers.ci.required = vec!["ci".to_owned()];
+        answers.ci.passed = passed.iter().map(ToString::to_string).collect();
+        answers.ci.failing = failing.iter().map(ToString::to_string).collect();
+        answers.ci.cancelled = vec!["macos".to_owned()];
+        let printed = answers.state(&desk, URL)?;
+        let line = printed.lines().find(|line| line.starts_with("checks: "));
+        Ok(line.unwrap_or_default().to_owned())
+    };
+    assert_eq!(
+        checks(&["ci", "linux"], &["macos"])?,
+        "checks: 2 passed; cancelled: macos"
+    );
+    assert_eq!(checks(&["linux"], &["macos"])?, "checks: failed: macos");
+    assert_eq!(checks(&["ci"], &["macos", "lint"])?, "checks: failed: lint");
     Ok(())
 }
 

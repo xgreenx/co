@@ -1,7 +1,7 @@
 //! `co pr diff`: a PR's change as a seat reviews it, from a clone: its base, head, merge base, files and tree
 //! diff, and none of its title, description or thread.
 
-use co_core::{PythonText, Refusal, Tags};
+use co_core::{Refusal, Tags};
 use co_github::PullRequest;
 
 use crate::change::{ChangeError, Checkout};
@@ -24,7 +24,8 @@ pub struct DiffAsk<'a> {
 impl Company<'_> {
     /// The change of a PR from a clone, as `co pr diff` prints it: its base, head, merge base, files and the tree diff,
     /// or with `since` only the change since the head of this member's own last typed verdict in its position there
-    /// (with `on_behalf`, the manager's subagent's), refused where [`Since::measure`] refuses it; then the findings of
+    /// (with `on_behalf`, the manager's subagent's), or the whole change under a line that says why where
+    /// [`Since::measure`] gives none; then the findings of
     /// that position's last verdict when it was a `changes`, which `prior` judges.
     pub fn diff(&self, asked: &DiffAsk<'_>) -> Result<String, CompanyError> {
         let DiffAsk {
@@ -64,12 +65,21 @@ impl Company<'_> {
                 head: &head,
                 base_sha: &pr.base_sha,
             };
-            start = read.measure(task, clone)?.sha;
-            lines.push(format!("since: {start}, the head of your last {role} verdict"));
+            match read.measure(task, clone) {
+                Ok(base) => {
+                    start = base.sha;
+                    lines.push(format!("since: {start}, the head of your last {role} verdict"));
+                }
+                Err(why) if why.leaves_the_whole() => {
+                    lines.insert(
+                        0,
+                        format!("the whole change, not the one since your last verdict: {why}"),
+                    );
+                }
+                Err(failed) => return Err(Refusal::from(failed).into()),
+            }
         }
-        let files = clone
-            .files(&start, &head)
-            .map_err(|why| Refusal::new(why.to_string()))?;
+        let files = clone.files(&start, &head).map_err(Refusal::from)?;
         lines.extend(["files:".to_owned(), files.trim_end_matches('\n').to_owned()]);
         if let Some(Reviewer { task, member, role }) = &reviewer {
             let before = task.prior(&url, member, role);
@@ -95,10 +105,6 @@ impl Company<'_> {
     /// One finding of a seat's last `changes` as `co pr diff` lists it: its number, place and text, a later line of the
     /// text indented under the first.
     fn held(n: usize, found: &Tags) -> String {
-        format!(
-            "{n}. {}: {}",
-            found.place,
-            found.text.trim_python().replace('\n', "\n   ")
-        )
+        format!("{n}. {}: {}", found.place, found.text.trim().replace('\n', "\n   "))
     }
 }

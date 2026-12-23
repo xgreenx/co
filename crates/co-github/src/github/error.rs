@@ -1,6 +1,7 @@
 //! How a read of GitHub or of the local checkout fails, one variant per remedy.
 
-use co_core::RunError;
+use co_core::{Refusal, Repo, RunError};
+use std::sync::Arc;
 use thiserror::Error;
 
 /// A read that failed. A caller retries a call that failed or timed out; any other variant is an answer the gate
@@ -69,22 +70,22 @@ pub enum GitHubError {
     /// Refs GitHub cannot resolve, or a repo it does not show.
     #[error("{repo} has no {refs}")]
     NoRef {
-        /// `owner/name`.
-        repo: String,
+        /// The repository.
+        repo: Repo,
         /// The refs, comma separated.
         refs: String,
     },
     /// A repository GitHub does not show.
     #[error("{repo} cannot be read")]
     Unreadable {
-        /// `owner/name`.
-        repo: String,
+        /// The repository.
+        repo: Repo,
     },
     /// A path whose text GitHub does not give: a folder, or a binary or too large file.
     #[error("GitHub gives no text of {path} in {repo}")]
     NoText {
-        /// `owner/name`.
-        repo: String,
+        /// The repository.
+        repo: Repo,
         /// The path.
         path: String,
     },
@@ -100,9 +101,9 @@ pub enum GitHubError {
         /// Up to five of the files, comma separated.
         files: String,
     },
-    /// A thing a test double does not hold.
-    #[error("no {0}")]
-    NotFound(String),
+    /// The failure of an earlier read that this one would repeat.
+    #[error(transparent)]
+    Kept(Arc<GitHubError>),
 }
 
 impl GitHubError {
@@ -111,8 +112,15 @@ impl GitHubError {
     pub fn answered(&self) -> bool {
         match self {
             Self::Failed { stderr, .. } => ["(HTTP 404)", "(HTTP 422)"].iter().any(|gone| stderr.contains(gone)),
+            Self::Kept(error) => error.answered(),
             Self::Run { .. } => false,
             _ => true,
         }
+    }
+}
+
+impl From<GitHubError> for Refusal {
+    fn from(error: GitHubError) -> Refusal {
+        Refusal::new(error.to_string())
     }
 }

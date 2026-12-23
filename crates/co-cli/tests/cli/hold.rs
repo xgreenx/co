@@ -1,31 +1,38 @@
 //! `co staff hold` and `co staff lift` on the command line: the owner's words checked against what a person typed into the
 //! manager's own conversation, the staff log's line that the ringer and the daemon read, and the daemon asked to tell
-//! the members.
+//! the members. `co staff hire` and `co staff fire` write the same log.
 
 use std::collections::BTreeMap;
 use std::ffi::OsString;
 use std::fs;
-use std::io::{BufRead, BufReader, Write};
-use std::os::unix::net::UnixListener;
+use std::io::Write;
 use std::path::Path;
-use std::process::{Command, Stdio};
+use std::process::{Command, ExitCode, Stdio};
 use std::sync::{Arc, Mutex};
-use std::thread;
 
+use clap::Parser;
+use co_cli::Context;
 use co_cli::cmd::daemon::hearing::StoreHearing;
 use co_cli::cmd::msg::ring::Company;
+use co_cli::cmd::staff::StaffArgs;
 use co_core::company::OWNER;
-use co_core::daemon::{Reply, Request, Route as _, StoreId};
-use co_core::{At, Build, Env, Home, MemberName, StaffLimits, SystemClock};
-use co_fixtures::tasks::TaskFolder;
+use co_core::daemon::{Request, Route as _};
+use co_core::{At, Build, Env, Home, StaffLimits, SystemClock};
+use co_fixtures::member_name;
+use co_fixtures::tasks::{AT, Stopped, TaskFolder};
+use co_fixtures::transcript::StopMark;
 use co_messages::envelope::{HeldRoute, MessageId, Recipient, SentTo, Told};
 use co_messages::members::KeptStaff;
-use co_store::roster::{Change, FOLDER, Roster};
+use co_messages::queue::{Item, OpenRoute};
+use co_staff::card::Card;
+use co_store::roster::{Change, Directory, FOLDER, Roster};
 use co_store::store::{Store, StoreError};
 use co_watch::ring::Staff as _;
 use jiff::{SignedDuration, Timestamp};
 use serde::de::IgnoredAny;
 use tempfile::TempDir;
+
+use crate::stand_in::{Answer, StandIn};
 
 /// The manager's Claude conversation.
 const CLAUDE: &str = "5e6f7a8b-9c0d-4e1f-8a2b-3c4d5e6f7a8b";
@@ -62,23 +69,21 @@ impl Case {
         }
     }
 
-    /// A stand-in daemon at the store's socket that answers `msg.held` with `told` and records each route asked.
+    /// A stand-in daemon at the store's socket that answers `msg.held` with `told` and an empty queue, and records each
+    /// route asked.
     fn daemon(&self, told: Option<Told>) {
-        let id = StoreId::of(self.folder.root()).expect("the store's id");
-        let path = Home::at(self.home.path()).daemon_socket(&id);
-        fs::create_dir_all(path.parent().expect("a folder")).expect("the socket's folder");
-        let listener = UnixListener::bind(&path).expect("the socket binds");
-        let reply = serde_json::to_string(&Reply::Answer(told)).expect("a reply");
+        let stand_in = StandIn {
+            home: self.home.path(),
+            tasks: self.folder.root(),
+        };
         let asked = Arc::clone(&self.asked);
-        thread::spawn(move || {
-            for stream in listener.incoming().map_while(Result::ok) {
-                let mut line = String::new();
-                if BufReader::new(&stream).read_line(&mut line).is_ok() {
-                    let request: Request<IgnoredAny> = serde_json::from_str(&line).expect("a request");
-                    asked.lock().expect("the routes").push(request.route);
-                    (&stream).write_all(format!("{reply}\n").as_bytes()).ok();
-                }
-            }
+        stand_in.serve(move |request: Request<IgnoredAny>| {
+            let answer = match request.route == OpenRoute::NAME {
+                true => Answer::of(&Vec::<Item>::new()),
+                false => Answer::of(&told),
+            };
+            asked.lock().expect("the routes").push(request.route);
+            answer
         });
     }
 
@@ -114,7 +119,7 @@ impl Case {
             .env_clear()
             .env("PATH", std::env::var_os("PATH").unwrap_or_default())
             .env("HOME", self.home.path())
-            .env("COMPANY_TASKS", self.folder.root())
+            .env("CO_STORE", self.folder.root())
             .env("CLAUDE_CODE_HOST_SESSION_ID", format!("local_{key}"))
             .env("CLAUDE_CODE_SESSION_ID", CLAUDE)
             .stdin(Stdio::piped())
@@ -157,11 +162,8 @@ impl Case {
         fs::write(home.join(".claude/sessions/2.json"), record).expect("a record");
         let project = home.join(".claude/projects/-dev");
         fs::create_dir_all(&project).expect("a project");
-        let at = (Timestamp::now() - ago).strftime("%Y-%m-%dT%H:%M:%S%.3fZ");
-        let marker = format!(
-            r#"{{"type":"user","uuid":"0b1c2d3e-4f50-4617-8293-a4b5c6d7e8f9","timestamp":"{at}","isSidechain":false,"message":{{"content":[{{"type":"text","text":"[Request interrupted by user]"}}]}}}}"#
-        );
-        fs::write(project.join(format!("{DEV_CLAUDE}.jsonl")), marker + "\n").expect("a transcript");
+        let mark = StopMark::at(Timestamp::now() - ago);
+        fs::write(project.join(format!("{DEV_CLAUDE}.jsonl")), format!("{mark}\n")).expect("a transcript");
     }
 
     /// The hearing the daemon's waits use, over this case's home and store.
@@ -181,14 +183,9 @@ impl Case {
     /// The ringer's view of the company: whether it reads the owner's hold, as it does before ending each running wake.
     fn ringer_held(&self) -> Option<bool> {
         let store = Arc::new(Store::folder(self.folder.root()));
-        Company::of(
-            store.clone(),
-            Arc::new(KeptStaff::of(store)),
-            Arc::new(SystemClock),
-            StaffLimits::default(),
-        )
-        .read()
-        .held()
+        Company::of(store.clone(), Arc::new(KeptStaff::of(store)), StaffLimits::default())
+            .read()
+            .held()
     }
 }
 
@@ -225,10 +222,46 @@ fn a_hold_from_words_typed_in_the_manager_s_session_stands() {
     assert_eq!(case.asked(), [HeldRoute::NAME]);
 }
 
+/// `co`'s staff commands alone.
+#[derive(Parser)]
+struct Line {
+    #[command(subcommand)]
+    staff: StaffArgs,
+}
+
+/// Break: stamp the hold with the machine's time.
+#[test]
+fn a_hold_is_stamped_by_the_company_s_clock() {
+    let case = Case::new();
+    case.daemon(None);
+    case.conversation(&[(
+        "0a1b2c3d-0000-4000-8000-000000000002",
+        "2026-12-17T09:59:00.000Z",
+        "stop all work",
+    )]);
+    let words = case.home.path().join("words");
+    fs::write(&words, "stop all work\n").expect("the words");
+    let env = Env(BTreeMap::from([
+        ("HOME".into(), case.home.path().into()),
+        ("CO_STORE".into(), case.folder.root().into()),
+        ("CLAUDE_CODE_HOST_SESSION_ID".into(), "local_manager".into()),
+        ("CLAUDE_CODE_SESSION_ID".into(), CLAUDE.into()),
+    ]));
+    let mut context = Context {
+        company: co_cli::Company::new(&env, Build::compiled(), Stopped),
+        out: &mut Vec::new(),
+    };
+    let words = words.to_str().expect("a UTF-8 path");
+    let line = Line::try_parse_from(["co", "staff", "hold", "--body-file", words]).expect("the command");
+    assert_eq!(context.run(line.staff), Ok(ExitCode::SUCCESS));
+    let hold = case.roster().hold.expect("the hold stands");
+    assert_eq!(hold.at, AT.parse().expect("a moment"));
+}
+
 /// The hold hears what a person typed into the manager's conversation under the records home: `HOME`'s beside a
-/// `COMPANY_TASKS` copy, else the user database's, so a `HOME` a command sets on the company's store forges no words.
+/// `CO_STORE` copy, else the user database's, so a `HOME` a command sets on the company's store forges no words.
 ///
-/// Break: hear them under `HOME` whatever `COMPANY_TASKS` says, and the words under the command's `HOME` are heard.
+/// Break: hear them under `HOME` whatever `CO_STORE` says, and the words under the command's `HOME` are heard.
 #[test]
 fn the_typed_words_are_heard_under_the_records_home() {
     let case = Case::new();
@@ -250,7 +283,7 @@ fn the_typed_words_are_heard_under_the_records_home() {
     };
     let home = case.home.path();
     assert_eq!(
-        heard(&[("HOME", home), ("COMPANY_TASKS", case.folder.root())]),
+        heard(&[("HOME", home), ("CO_STORE", case.folder.root())]),
         ["stop all work"]
     );
     assert_eq!(heard(&[("HOME", home)]), Vec::<String>::new());
@@ -292,9 +325,10 @@ fn a_lift_clears_the_hold() {
                 ("local_team-lead", "dry-team-lead", false),
             ]
             .map(|(session, name, rang)| Recipient {
-                name: MemberName(name.to_owned()),
+                name: member_name(name),
                 session: session.parse().expect("a session"),
                 rang,
+                due: None,
                 deaf: None,
             })
             .to_vec(),
@@ -406,6 +440,100 @@ fn a_developer_s_hold_is_refused() {
     );
     assert_eq!(case.roster().hold, None);
     assert_eq!(case.asked(), Vec::<String>::new());
+}
+
+/// A hired session is on the staff, with a card and a review seat, until it is fired; then `co staff card` has none for
+/// it. Break: write no line at the fire, and the seat stays.
+#[test]
+fn a_hired_session_has_a_card_and_a_seat_until_it_is_fired() {
+    let case = Case::new();
+    case.daemon(None);
+    let seats = |roster: &Roster| -> Vec<String> {
+        let seating = roster.seating(&StaffLimits::default());
+        seating.sitters.into_iter().map(|sitter| sitter.name).collect()
+    };
+    let hire = ["staff", "hire", "local_fresh-1", "reviewer", "--name", "rev-7"];
+    let ran = case.co("manager", &hire, "");
+    assert_eq!((ran.code, ran.err.as_str()), (Some(0), ""));
+    assert!(
+        ran.out
+            .starts_with("hired rev-7, reviewer, session local_fresh-1. In that session, run `"),
+        "{}",
+        ran.out
+    );
+    let roster = case.roster();
+    let member = roster.by_session("local_fresh-1").expect("on the staff");
+    let card = Card::of(member, case.folder.build()).expect("a card");
+    let text = card.text("0123456789abcdef0123456789abcdef01234567", "/opt/co", false);
+    assert!(text.contains("rev-7"), "{text}");
+    assert_eq!(seats(&roster), ["rev-7"]);
+
+    let ran = case.co("manager", &["staff", "fire", "rev-7"], "");
+    assert_eq!(
+        (ran.code, ran.out.as_str(), ran.err.as_str()),
+        (Some(0), "rev-7 left the staff\n", "")
+    );
+    assert_eq!(seats(&case.roster()), Vec::<String>::new());
+    let ran = case.co("fresh-1", &["staff", "card"], "");
+    assert_eq!(
+        (ran.code, ran.err.as_str()),
+        (
+            Some(1),
+            "co: this session is not on the staff: its manager puts it there with `co staff hire`\n"
+        )
+    );
+}
+
+/// A member who manages nothing neither hires nor fires, and a manager's session is never hired: a fire would leave the
+/// task without its manager. Break: drop the check of the hired session, and the manager joins the staff.
+#[test]
+fn only_a_manager_hires_and_never_itself() {
+    let case = Case::new();
+    case.daemon(None);
+    let hire = |session| ["staff", "hire", session, "developer", "--name", "dev-7"];
+    let refused = |ran: Ran| (ran.code, ran.err);
+    assert_eq!(
+        refused(case.co("developer", &hire("local_fresh-1"), "")),
+        (Some(1), "co: a hire belongs to the manager\n".to_owned())
+    );
+    assert_eq!(
+        refused(case.co("developer", &["staff", "fire", "dev-7"], "")),
+        (Some(1), "co: a fire belongs to the manager\n".to_owned())
+    );
+    assert_eq!(
+        refused(case.co("manager", &hire("local_manager"), "")),
+        (
+            Some(1),
+            "co: session local_manager is a manager's: hire another session\n".to_owned()
+        )
+    );
+    assert_eq!(case.roster().members(), []);
+}
+
+/// A name that another session has in an open task is not given away: its messages would go to the member. The session
+/// itself keeps its name at its hire. Break: hire without a look at the tasks.
+#[test]
+fn a_hire_takes_no_name_from_a_task_s_member() {
+    let case = Case::new();
+    case.daemon(None);
+    let hire = |session| ["staff", "hire", session, "developer", "--name", "dry-architect"];
+    let named = || {
+        let directory = Directory::load(case.folder.store()).expect("the members");
+        directory.resolve("dry-architect").expect("one member")
+    };
+    let ran = case.co("manager", &hire("local_fresh-1"), "");
+    assert_eq!(
+        (ran.code, ran.err.as_str()),
+        (
+            Some(1),
+            "co: dry-architect is session local_architect in an open task, whose messages the member would get: give \
+             another name\n"
+        )
+    );
+    assert_eq!(named(), ["local_architect"]);
+    let ran = case.co("manager", &hire("local_architect"), "");
+    assert_eq!((ran.code, ran.err.as_str()), (Some(0), ""));
+    assert_eq!(named(), ["local_architect"]);
 }
 
 /// A second from now, as a transcript writes a prompt's time: a prompt typed after a hold made now.

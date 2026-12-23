@@ -18,7 +18,7 @@ use std::thread;
 use std::time::Duration;
 
 use co_core::company::OWNER;
-use co_core::{At, Build, Command, CommandRunner, Env, PythonJson, RunError};
+use co_core::{At, Build, Command, CommandRunner, Env, Refusal, RunError, StoreJson};
 use co_store::store::{Store, StoreError};
 use co_store::task::Task;
 use indexmap::IndexMap;
@@ -122,6 +122,12 @@ pub enum JudgeError {
         /// Why main's head did not show it.
         source: RunError,
     },
+}
+
+impl From<JudgeError> for Refusal {
+    fn from(error: JudgeError) -> Refusal {
+        Refusal::new(error.to_string())
+    }
 }
 
 /// A judge's label on one decision.
@@ -490,7 +496,8 @@ impl Day {
         format!("{}; {}", self.report, self.score())
     }
 
-    /// The judges' score: `judge 12 agree, 3 contradict, 4 none of 20 (1 failed); contradicts: reviewer 2, team-lead 1`.
+    /// The judges' score: `judge 12 agree, 3 contradict, 4 none of 20 (1 failed);
+    /// contradicts: reviewer 2, team-lead 1`.
     fn score(&self) -> String {
         let judged = &self.judgements;
         let count = |label: Label| judged.iter().filter(|j| j.label == label).count();
@@ -645,7 +652,7 @@ impl Folder {
             return Err(JudgeError::Unjudged(id.to_owned()));
         }
         let path = self.0.join(MARKS);
-        let line = PythonJson { ascii: true }.write(&Mark {
+        let line = StoreJson { ascii: true }.write(&Mark {
             id: id.to_owned(),
             agrees,
         })?;
@@ -665,7 +672,7 @@ impl Folder {
         };
         let mut latest: IndexMap<String, bool> = IndexMap::new();
         for line in text.lines() {
-            let mark: Mark = PythonJson::loads(line.as_bytes()).map_err(|source| JudgeError::Json {
+            let mark: Mark = StoreJson::read(line.as_bytes()).map_err(|source| JudgeError::Json {
                 path: path.clone(),
                 source,
             })?;

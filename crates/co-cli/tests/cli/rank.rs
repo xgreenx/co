@@ -1,21 +1,21 @@
-//! `co task rank`, `co task repos` and `co task new` as `co` takes them on its command line: the order, the repos or
-//! the task each writes, what it prints after, and who may write it.
+//! `co task rank`, `co task repos`, `co task new` and `co task show` as `co` takes them on its command line: what each
+//! writes and prints, and who may run it.
 
 use std::collections::BTreeMap;
 use std::ffi::OsStr;
-use std::fs;
-use std::io::{BufRead, BufReader, Write};
-use std::os::unix::net::UnixListener;
 use std::process::Command;
-use std::thread;
 
-use co_core::Home;
-use co_core::daemon::{Reply, StoreId};
+use co_core::daemon::Request;
 use co_fixtures::tasks::{REPO, TaskFolder, session};
 use co_messages::queue::Item;
 use co_store::rank::{Kind, Ranks};
+use co_store::roster::{Change, FOLDER};
+use co_store::store::StoreError;
 use co_store::task::Tasks;
+use serde::de::IgnoredAny;
 use tempfile::TempDir;
+
+use crate::stand_in::{Answer, StandIn};
 
 /// A second repo the staffed task does not hold.
 const SECOND: &str = "acme/infra";
@@ -61,19 +61,11 @@ impl Case {
 
     /// A daemon at the store's socket that names an empty queue to every caller, for as long as the test runs.
     fn daemon(&self) {
-        let id = StoreId::of(self.folder.root()).expect("the store's id");
-        let path = Home::at(self.home.path()).daemon_socket(&id);
-        fs::create_dir_all(path.parent().expect("a folder")).expect("the socket's folder");
-        let listener = UnixListener::bind(&path).expect("the socket binds");
-        let reply = serde_json::to_string(&Reply::Answer(Vec::<Item>::new())).expect("a reply");
-        thread::spawn(move || {
-            for stream in listener.incoming().map_while(Result::ok) {
-                let mut line = String::new();
-                if BufReader::new(&stream).read_line(&mut line).is_ok() {
-                    (&stream).write_all(format!("{reply}\n").as_bytes()).ok();
-                }
-            }
-        });
+        let stand_in = StandIn {
+            home: self.home.path(),
+            tasks: self.folder.root(),
+        };
+        stand_in.serve(|_: Request<IgnoredAny>| Answer::of(&Vec::<Item>::new()));
     }
 
     /// The ids of the tasks `names` names, first to last.
@@ -103,7 +95,7 @@ impl Case {
             .args(args)
             .env_clear()
             .env("HOME", self.home.path())
-            .env("COMPANY_TASKS", self.folder.root())
+            .env("CO_STORE", self.folder.root())
             .env("CLAUDE_CODE_HOST_SESSION_ID", format!("local_{key}"))
             .env("CLAUDE_CODE_SESSION_ID", format!("claude-{key}"))
             .output()
@@ -113,6 +105,22 @@ impl Case {
             out: String::from_utf8_lossy(&done.stdout).into_owned(),
             err: String::from_utf8_lossy(&done.stderr).into_owned(),
         }
+    }
+
+    /// `session` hired onto the staff as the developer `name`, in the place of whoever had the name.
+    fn hire(&self, session: &str, name: &str) {
+        let hired = Change::Hired {
+            at: "2026-12-17T10:00:00+00:00".parse().expect("a moment"),
+            session: session.to_owned(),
+            name: name.to_owned(),
+            role: "developer".to_owned(),
+            harness: "claude".to_owned(),
+        };
+        let line = hired.line().expect("a roster line");
+        self.folder
+            .store()
+            .log(FOLDER, "staff", |_| Ok::<_, StoreError>(vec![line]))
+            .expect("hired");
     }
 
     /// The staffed task's repos as the store folds them now.
@@ -194,10 +202,39 @@ fn a_task_with_no_repo_opens_none() {
 
     let repoless = case.co(
         "manager",
-        &["task", "new", "Postcards", "--pin", "0123456"],
+        &["task", "new", "Postcards", "--pin", &"0".repeat(40)],
         &[] as &[&str],
     );
 
     assert_eq!(repoless.code, Some(2));
     assert_eq!(case.count(), before);
+}
+
+/// The build's `notes.toml` holds T-0008 as a task whose texts stay with its members. Break: show it to any caller,
+/// or to a member another session replaced on the staff.
+#[test]
+fn a_task_that_stays_with_its_members_shows_to_them_alone() {
+    let case = Case::new();
+    let manager = session("local_manager");
+    let mut last = String::new();
+    while last != "T-0008" {
+        last = case.folder.create("Sealed", &manager).id;
+    }
+
+    let refused = case.co("developer", &["task", "show"], &["T-0008"]);
+    assert_eq!(
+        (refused.code, refused.err.as_str(), refused.out.as_str()),
+        (Some(1), "co: co task show: T-0008 stays with its members\n", "")
+    );
+    let shown = case.co("manager", &["task", "show"], &["T-0008"]);
+    assert_eq!(shown.code, Some(0), "{}", shown.err);
+    assert!(shown.out.starts_with("T-0008  intake  Sealed\n"), "{}", shown.out);
+
+    case.hire("local_manager", "boss");
+    case.hire("local_heir", "boss");
+    let left = case.co("manager", &["task", "show"], &["T-0008"]);
+    assert_eq!(
+        (left.code, left.err, left.out),
+        (refused.code, refused.err, refused.out)
+    );
 }

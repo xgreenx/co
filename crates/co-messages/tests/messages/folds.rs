@@ -135,6 +135,8 @@ impl Log {
                 no_deadline: rng.random_bool(0.05),
                 answer: rng.random_bool(0.1),
                 reply: (last > 1 && rng.random_bool(0.15)).then(|| id(rng.random_range(1..=last + 1))),
+                asks_back: false,
+                follows: None,
                 offer: rng.random_bool(0.1),
                 wake: [None, Some(Wake::Now), Some(Wake::Ride)][rng.random_range(0..3)],
             }));
@@ -341,8 +343,13 @@ impl Queues {
                 | Record::Decided(_)
                 | Record::Genesis(_)
                 | Record::Imported(_)
+                | Record::Unknown
                 | Record::Gated(_)
-                | Record::Ungated(_) => {}
+                | Record::Ungated(_)
+                | Record::Awaited(_)
+                | Record::AwaitedDone(_)
+                | Record::AwaitedRunDone(_)
+                | Record::RunEnded(_) => {}
             }
         }
         queues

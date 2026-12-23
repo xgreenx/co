@@ -7,7 +7,8 @@
                 "baseRefName": "main",
                 "isCrossRepository": true,
                 "author": {
-                    "login": "bo"
+                    "login": "bo",
+                    "__typename": "User"
                 },
                 "isDraft": false,
                 "head": {
@@ -21,64 +22,38 @@
                                         "nodes": [
                                             {
                                                 "__typename": "CheckRun",
+                                                "id": "run-1",
                                                 "name": "Preview",
                                                 "conclusion": "FAILURE",
-                                                "completedAt": "2026-11-09T10:15:42Z",
-                                                "annotations": {
-                                                    "nodes": [
-                                                        {
-                                                            "message": "Node.js 20 is deprecated. The following actions target Node.js 20 but are being forced to run on Node.js 24: actions/checkout@v4. For more information see: https://github.blog/changelog/2025-09-19-deprecation-of-node-20-on-github-actions-runners/"
-                                                        }
-                                                    ]
-                                                }
+                                                "completedAt": "2026-11-09T10:15:42Z"
                                             },
                                             {
                                                 "__typename": "CheckRun",
+                                                "id": "run-2",
                                                 "name": "Unit tests",
                                                 "conclusion": "SUCCESS",
-                                                "completedAt": "2026-11-09T10:16:20Z",
-                                                "annotations": {
-                                                    "nodes": [
-                                                        {
-                                                            "message": "\"The ubuntu-latest label will migrate to Ubuntu 26 beginning October 19, 2026. For more information, see https://github.com/actions/runner-images/issues/14748\""
-                                                        }
-                                                    ]
-                                                }
+                                                "completedAt": "2026-11-09T10:16:20Z"
                                             },
                                             {
                                                 "__typename": "CheckRun",
+                                                "id": "run-3",
                                                 "name": "Workflow lint",
                                                 "conclusion": "SUCCESS",
-                                                "completedAt": "2026-11-09T10:14:03Z",
-                                                "annotations": {
-                                                    "nodes": []
-                                                }
+                                                "completedAt": "2026-11-09T10:14:03Z"
                                             },
                                             {
                                                 "__typename": "CheckRun",
+                                                "id": "run-4",
                                                 "name": "Integration tests",
                                                 "conclusion": "FAILURE",
-                                                "completedAt": "2026-11-09T10:15:11Z",
-                                                "annotations": {
-                                                    "nodes": [
-                                                        {
-                                                            "message": "Process completed with exit code 101."
-                                                        }
-                                                    ]
-                                                }
+                                                "completedAt": "2026-11-09T10:15:11Z"
                                             },
                                             {
                                                 "__typename": "CheckRun",
+                                                "id": "run-5",
                                                 "name": "Code style",
                                                 "conclusion": "FAILURE",
-                                                "completedAt": "2026-11-09T10:14:58Z",
-                                                "annotations": {
-                                                    "nodes": [
-                                                        {
-                                                            "message": "Process completed with exit code 1."
-                                                        }
-                                                    ]
-                                                }
+                                                "completedAt": "2026-11-09T10:14:58Z"
                                             }
                                         ]
                                     }

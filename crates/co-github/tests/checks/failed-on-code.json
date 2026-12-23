@@ -7,7 +7,8 @@
                 "baseRefName": "main",
                 "isCrossRepository": false,
                 "author": {
-                    "login": "acme-agent"
+                    "login": "acme-agent",
+                    "__typename": "Bot"
                 },
                 "isDraft": false,
                 "head": {
@@ -21,31 +22,21 @@
                                         "nodes": [
                                             {
                                                 "__typename": "CheckRun",
+                                                "id": "run-1",
                                                 "name": "Docs check",
-                                                "conclusion": "FAILURE",
-                                                "annotations": {
-                                                    "nodes": [
-                                                        {
-                                                            "message": "Process completed with exit code 1."
-                                                        }
-                                                    ]
-                                                }
+                                                "conclusion": "FAILURE"
                                             },
                                             {
                                                 "__typename": "CheckRun",
+                                                "id": "run-2",
                                                 "name": "Unit tests",
-                                                "conclusion": "SUCCESS",
-                                                "annotations": {
-                                                    "nodes": []
-                                                }
+                                                "conclusion": "SUCCESS"
                                             },
                                             {
                                                 "__typename": "CheckRun",
+                                                "id": "run-3",
                                                 "name": "Benchmarks",
-                                                "conclusion": "SUCCESS",
-                                                "annotations": {
-                                                    "nodes": []
-                                                }
+                                                "conclusion": "SUCCESS"
                                             }
                                         ]
                                     }

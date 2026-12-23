@@ -8,7 +8,7 @@ use std::sync::LazyLock;
 
 use regex::Regex;
 
-use crate::Repo;
+use crate::{Repo, Sha, pattern};
 
 /// A checkout's git entry: the git folder in the main checkout, a file naming it in a linked work tree.
 const DOT_GIT: &str = ".git";
@@ -21,13 +21,11 @@ const PACKED_REFS: &str = "packed-refs";
 /// The section of a git folder's `config` that says where `origin` is.
 const ORIGIN: &str = r#"[remote "origin"]"#;
 /// A GitHub address of a repository, as a remote's `url` writes it.
-static GITHUB: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"github\.com[:/]([\w.-]+)/([\w.-]+?)(?:\.git)?/?$").expect("a valid pattern"));
-/// A full commit id, as git prints it.
-static SHA1: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^[0-9a-f]{40}$").expect("a valid pattern"));
+static GITHUB: LazyLock<Regex> = pattern!(r"github\.com[:/]([\w.-]+)/([\w.-]+?)(?:\.git)?/?$");
 
-/// The git folder a checkout's work trees share, as the checkout's own files name it.
+/// A checkout's own folder and the git folder its work trees share, as the checkout's own files name them.
 pub struct GitDir {
+    top: PathBuf,
     common: PathBuf,
 }
 
@@ -41,13 +39,12 @@ impl GitDir {
             .ancestors()
             .map(|dir| (dir, dir.join(DOT_GIT)))
             .find(|(_, dot)| fs::symlink_metadata(dot).is_ok())?;
-        let git = match dot.is_dir() {
-            true => dot,
-            false => {
-                let text = fs::read_to_string(&dot).ok()?;
-                let named = text.trim_end().strip_prefix(GITDIR)?;
-                fs::canonicalize(top.join(named)).ok()?
-            }
+        let git = if dot.is_dir() {
+            dot
+        } else {
+            let text = fs::read_to_string(&dot).ok()?;
+            let named = text.trim_end().strip_prefix(GITDIR)?;
+            fs::canonicalize(top.join(named)).ok()?
         };
         if !git.join("HEAD").is_file() {
             return None;
@@ -57,7 +54,20 @@ impl GitDir {
             Err(e) if e.kind() == ErrorKind::NotFound => git,
             Err(_) => return None,
         };
-        Some(GitDir { common })
+        Some(GitDir {
+            top: top.to_path_buf(),
+            common,
+        })
+    }
+
+    /// The checkout itself, a linked work tree or a main one: the folder that holds its `.git`.
+    pub fn checkout(&self) -> &Path {
+        &self.top
+    }
+
+    /// Whether both are checkouts of one repository: work trees of one git folder, or clones of one `origin`.
+    pub fn same_repository(&self, other: &GitDir) -> bool {
+        self.common == other.common || self.origin().is_some_and(|origin| other.origin() == Some(origin))
     }
 
     /// The main checkout: the folder that holds the shared git folder.
@@ -82,19 +92,16 @@ impl GitDir {
     /// The commit a ref every work tree shares names, such as `refs/remotes/origin/main`, from its own file or else
     /// `packed-refs`. None where neither holds a commit id for it: a symbolic ref, an unreadable file, or a ref git
     /// keeps elsewhere.
-    pub fn commit(&self, reference: &str) -> Option<String> {
+    pub fn commit(&self, reference: &str) -> Option<Sha> {
         match fs::read_to_string(self.common.join(reference)) {
-            Ok(text) => {
-                let id = text.trim_end();
-                return SHA1.is_match(id).then(|| id.to_owned());
-            }
+            Ok(text) => return text.trim_end().parse().ok(),
             Err(e) if e.kind() != ErrorKind::NotFound => return None,
             Err(_) => {}
         }
         let packed = fs::read_to_string(self.common.join(PACKED_REFS)).ok()?;
         packed.lines().find_map(|line| {
             let (id, name) = line.split_once(' ')?;
-            (name == reference && SHA1.is_match(id)).then(|| id.to_owned())
+            (name == reference).then(|| id.parse().ok())?
         })
     }
 }

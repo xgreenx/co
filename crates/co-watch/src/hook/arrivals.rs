@@ -1,11 +1,12 @@
-//! What hears GitHub's events before the route that tells them: the board's PRs, and what waits for the next event, as
-//! each delivery the listener hands on proves the network is up.
+//! What hears the listener beside the route that tells GitHub's events: the board's PRs, what waits for the next event,
+//! as each delivery handed on proves the network is up, and what asks GitHub again for the deliveries that failed.
 
-use crate::event::GitHubEvent;
+use crate::event::{GitHubEvent, MissedRoute};
 use crate::hook::notices::Notices;
 use crate::prs::Hears;
-use co_core::daemon::{Caller, Handler, Reply};
+use co_core::daemon::{Caller, Handler, Reply, Serves};
 use serde_json::value::RawValue;
+use std::convert::Infallible;
 use std::sync::Arc;
 use std::sync::mpsc::SyncSender;
 
@@ -33,5 +34,20 @@ impl<H: Handler> Handler for Arrivals<H> {
             self.prs.hear(&event);
         }
         self.route.handle(caller, route, ask)
+    }
+}
+
+/// The `watch.missed` route, on a channel of one place, so what the listener tells while nobody waits for it is heard
+/// as one.
+pub struct Misses(pub SyncSender<()>);
+
+impl Serves for Misses {
+    type Route = MissedRoute;
+    type Error = Infallible;
+
+    fn serve(&self, (): ()) -> Result<(), Infallible> {
+        // A full channel already says so; a closed one has nobody waiting.
+        let _ = self.0.try_send(());
+        Ok(())
     }
 }

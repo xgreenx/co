@@ -8,7 +8,7 @@ use co_core::{At, MemberName, PullRequestRef, Refusal, TaskId};
 use serde::{Deserialize, Serialize};
 
 use crate::envelope::{MessageId, SentTo};
-use crate::messages::record::{Until, Wake};
+use crate::messages::record::{MergeLine, Until, Wake};
 
 /// One open item in a member's queue.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -35,6 +35,10 @@ pub enum Item {
         at: At,
         /// When it reaches the member's session: at once, or with its next wake.
         wake: Wake,
+        /// Whether it asks for nothing ([`Sent::quiet`](crate::messages::record::Sent::quiet)), so it is shown and
+        /// holds nothing back.
+        #[serde(default)]
+        quiet: bool,
         /// The transcript that holds it, in a request whose answer is not written there yet; none for a message that
         /// has not landed.
         landed: Option<PathBuf>,
@@ -48,13 +52,15 @@ pub enum Item {
 }
 
 impl Item {
-    /// Whether it keeps the member's turn from ending: an ask or an answer on what it learned that it owes, or an unread message that
-    /// prompts. A line that rides waits for the session's next wake.
+    /// Whether it refuses the member's forward step: every item but a quiet unread message.
+    pub fn holds_a_step(&self) -> bool {
+        !matches!(self, Item::Unread { quiet: true, .. })
+    }
+
+    /// Whether it keeps the member's turn from ending: what refuses a step, but for a line that rides, which waits for
+    /// the session's next wake.
     pub fn holds_a_turn(&self) -> bool {
-        match self {
-            Item::Ask { .. } | Item::Learned { .. } => true,
-            Item::Unread { wake, .. } => *wake == Wake::Now,
-        }
+        self.holds_a_step() && !matches!(self, Item::Unread { wake: Wake::Ride, .. })
     }
 }
 
@@ -69,12 +75,13 @@ pub struct ReviewAsk {
 
 /// Where the daemon reads which closed tasks a member owes its answer on what it learned.
 pub trait Owing: Send + Sync {
-    /// The closed tasks whose close left the member with session `member` owing its answer on what it learned, not given since.
+    /// The closed tasks whose close left the member with session `member` owing its
+    /// answer on what it learned, not given since.
     fn learned(&self, member: &str) -> Result<Vec<TaskId>, Refusal>;
 }
 
 /// How the caller resolves one ask of its own queue. The daemon refuses to hand on or park an ask that is not the
-/// caller's, and sends an answer to one as a plain message.
+/// caller's; an answer to one goes out and resolves nothing.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Resolve {
@@ -89,6 +96,9 @@ pub enum Resolve {
         /// An acknowledgement: it closes the ask and rides with the asker's next wake instead of prompting it.
         #[serde(default)]
         notice: bool,
+        /// The answer asks one back, so it waits in the asker's queue; any other closes as it is read.
+        #[serde(default)]
+        ask: bool,
     },
     /// Hand the ask on to another member of the staff, as a new ask in that member's queue.
     Hand {
@@ -116,7 +126,7 @@ pub enum Resolve {
 pub enum Resolved {
     /// The answer or the handed ask was sent.
     Sent(SentTo),
-    /// The answer was sent as a plain message: what it names is no open ask of the caller's.
+    /// The answer was sent as a message of its own: what it names is no message of its recipient's to the caller.
     Plain(SentTo),
     /// The ask is parked until the event.
     Parked(Until),
@@ -162,6 +172,16 @@ impl Route for OpenRoute {
     const WRITES: bool = false;
 }
 
+/// `queue.merge_lines`: of the messages asked, each that is a merge line whose pull request's merge is not logged.
+pub struct MergeLinesRoute;
+
+impl Route for MergeLinesRoute {
+    const NAME: &'static str = "queue.merge_lines";
+    type Ask = Vec<MessageId>;
+    type Answer = Vec<MergeLine>;
+    const WRITES: bool = false;
+}
+
 /// `queue.resolve`: resolve one of the caller's asks.
 pub struct ResolveRoute;
 
@@ -203,8 +223,8 @@ pub struct Gating {
 /// A member the gate's notice listed older asks to.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Listed {
-    /// The member, by name.
-    pub member: MemberName,
+    /// The member as the staff names it now: its name, else its session.
+    pub member: String,
     /// How many of its asks the notice listed.
     pub asks: usize,
 }

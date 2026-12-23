@@ -13,15 +13,15 @@ use jiff::tz::TimeZone;
 
 use crate::company::{Company, CompanyError};
 
-/// Today, as every end of a decision is held against it.
-fn today() -> Date {
-    Timestamp::now().to_zoned(TimeZone::UTC).date()
+/// The day of `now`, as every end of a decision is held against it.
+fn day(now: Timestamp) -> Date {
+    now.to_zoned(TimeZone::UTC).date()
 }
 
 /// How many decisions of its own hold in each open task of `store` that has one.
 pub fn holding_counts(store: &Store, projects: &Projects) -> Result<BTreeMap<String, usize>, CompanyError> {
     let ledger = Ledger::of(store)?;
-    let moment = Moment::at(store, today());
+    let moment = Moment::at(store, day(store.now()));
     let listing = store.tasks()?;
     let mut counts = BTreeMap::new();
     for task in listing.tasks.iter().filter(|task| task.open()) {
@@ -35,7 +35,8 @@ pub fn holding_counts(store: &Store, projects: &Projects) -> Result<BTreeMap<Str
 
 impl Company<'_> {
     /// Prints the page of `task_id`'s decisions as `write` leaves its plan, its log and the ledger, in that write. A
-    /// task no decision touches gets none, and a decision log that does not read leaves the page as it stands: the write
+    /// task no decision touches gets none, and a decision log that does not read leaves
+    /// the page as it stands: the write
     /// matters more.
     pub fn print_decisions(&self, write: &mut Write<'_>, task_id: &str) -> Result<(), CompanyError> {
         let ledger: Ledger = match write.read_log(LOG.folder)?.parse() {
@@ -47,7 +48,7 @@ impl Company<'_> {
         };
         let task = write.load(task_id)?;
         let page = {
-            let holding = ledger.holding(&task, &self.build.projects()?, &Moment::at(&*write, today()));
+            let holding = ledger.holding(&task, &self.build.projects()?, &Moment::at(&*write, day(write.now())));
             if holding == Holding::default() {
                 return Ok(());
             }
@@ -58,7 +59,8 @@ impl Company<'_> {
     }
 
     /// The decisions a member with the plan rows `lines` follows, a line each: the rows' own and, where the text `fits`
-    /// with them, the whole task's; and how many more there are, with the commands that print them. Empty when there are
+    /// with them, the whole task's; and how many more there are, with the commands that
+    /// print them. Empty when there are
     /// none; a log that does not read is said in their place.
     pub(crate) fn decisions_for(
         &self,
@@ -72,7 +74,7 @@ impl Company<'_> {
             ));
         };
         let projects = self.build.projects()?;
-        let holding = ledger.holding(task, &projects, &Moment::at(self.store, today()));
+        let holding = ledger.holding(task, &projects, &Moment::at(self.store, day(self.store.now())));
         let rows = self.names(task, lines)?;
         let (naming, whole): (Vec<_>, Vec<_>) = holding.for_rows(&rows).partition(|held| names_rows(held));
         let more = More::of(task, &holding, &rows);
@@ -103,7 +105,11 @@ impl Company<'_> {
         let Some(ledger) = self.ledger() else {
             return Ok(String::new());
         };
-        let holding = ledger.holding(task, &self.build.projects()?, &Moment::at(self.store, today()));
+        let holding = ledger.holding(
+            task,
+            &self.build.projects()?,
+            &Moment::at(self.store, day(self.store.now())),
+        );
         let rows = self.names(task, lines)?;
         let naming: Vec<_> = holding.for_rows(&rows).filter(|held| names_rows(held)).collect();
         Ok(listed("them", &naming))

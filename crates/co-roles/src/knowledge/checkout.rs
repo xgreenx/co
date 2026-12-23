@@ -7,7 +7,7 @@ use std::str::FromStr;
 use std::sync::LazyLock;
 use std::time::Duration;
 
-use co_core::{Command, CommandRunner, Env, Home, PyLines, System};
+use co_core::{Command, CommandRunner, Env, Home, System, pattern};
 use indexmap::IndexMap;
 use regex::Regex;
 use thiserror::Error;
@@ -17,8 +17,7 @@ use super::citation::Quote;
 /// How long one git read may take before it counts as failed.
 const GIT_DEADLINE: Duration = Duration::from_secs(60);
 
-static REMOTE: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"github\.com[:/]([\w.-]+)/([\w.-]+?)(?:\.git)?/?$").expect("a valid pattern"));
+static REMOTE: LazyLock<Regex> = pattern!(r"github\.com[:/]([\w.-]+)/([\w.-]+?)(?:\.git)?/?$");
 
 /// Why a knowledge root or its history cannot be read.
 #[derive(Clone, Debug, PartialEq, Eq, Error)]
@@ -278,8 +277,7 @@ impl Checkout {
         };
         let words = squeezed(&quote.quote);
         let nearest = text
-            .py_lines()
-            .into_iter()
+            .lines()
             .enumerate()
             .filter(|(_, line)| squeezed(line).contains(&words))
             .map(|(at, _)| at + 1)

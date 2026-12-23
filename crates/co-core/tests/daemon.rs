@@ -23,6 +23,8 @@ use tempfile::TempDir;
 
 const ID: &str = "0123456789abcdef0123456789abcdef";
 const SHORT: Duration = Duration::from_millis(300);
+/// A deadline that runs out on the reply alone: a loaded machine has sent the whole ask well before it.
+const LATE: Duration = Duration::from_secs(2);
 const LONG: Duration = Duration::from_secs(10);
 /// How long the test's daemon takes from its stop to its bind.
 const START: Duration = Duration::from_millis(200);
@@ -263,33 +265,34 @@ fn a_daemon_that_never_answers_the_whole_ask_is_late() {
         told
     });
     let started = Instant::now();
-    let unanswered = ask::<Echo>(&fake.socket(), &said("hi"), SHORT).expect_err("no answer");
+    let unanswered = ask::<Echo>(&fake.socket(), &said("hi"), LATE).expect_err("no answer");
     let took = started.elapsed();
     release.send(()).ok();
     assert!(server.join().expect("the server ran"), "the ask ended first");
     assert!(
-        matches!(unanswered, Unanswered::Late(deadline) if deadline == SHORT),
+        matches!(unanswered, Unanswered::Late(deadline) if deadline == LATE),
         "{unanswered:?}"
     );
-    assert!(took >= SHORT, "{took:?}");
+    assert!(took >= LATE, "{took:?}");
 }
 
 /// Break: poll with the whole deadline before each read rather than the time left, and the dripped reply arrives
-/// after some 2.5 s and answers.
+/// after some 10 s and answers.
 #[test]
 fn a_reply_dripped_past_the_deadline_runs_it_out() {
     let fake = Fake::new();
     let server = fake.serve(|stream| {
         let mut line = String::new();
         BufReader::new(&stream).read_line(&mut line).expect("a request line");
-        for byte in Fake::line(&Reply::Answer(said("x"))).bytes() {
+        for byte in Fake::line(&Reply::Answer(said(&"x".repeat(75)))).bytes() {
             if (&stream).write_all(&[byte]).is_err() {
                 return;
             }
+            #[expect(clippy::disallowed_methods, reason = "the daemon drips its reply")]
             thread::sleep(Duration::from_millis(100));
         }
     });
-    let unanswered = ask::<Echo>(&fake.socket(), &said("hi"), SHORT).expect_err("no answer in time");
+    let unanswered = ask::<Echo>(&fake.socket(), &said("hi"), LATE).expect_err("no answer in time");
     assert!(matches!(unanswered, Unanswered::Late(_)), "{unanswered:?}");
     server.join().expect("the server ran");
 }
@@ -304,6 +307,7 @@ fn a_daemon_that_takes_the_ask_slowly_runs_out_the_deadline() {
         let (mut piece, mut taken) = ([0; 4096], 0);
         while let Ok(read @ 1..) = (&stream).read(&mut piece) {
             taken += read;
+            #[expect(clippy::disallowed_methods, reason = "the daemon takes the ask slowly")]
             thread::sleep(Duration::from_millis(50));
         }
         taken
@@ -630,6 +634,7 @@ fn a_daemon_that_binds_after_the_ask_found_none_answers_it() {
     fake.stopped();
     let path = fake.path.clone();
     let server = thread::spawn(move || {
+        #[expect(clippy::disallowed_methods, reason = "the daemon stays down a while")]
         thread::sleep(START);
         let listener = Fake::bind(&path);
         let (stream, request) = Fake::take(&listener);
@@ -653,6 +658,7 @@ fn a_route_that_writes_nothing_cut_after_its_ask_is_asked_again_once_the_daemon_
     let server = thread::spawn(move || {
         let (cut, one) = Fake::take(&first);
         drop((cut, first));
+        #[expect(clippy::disallowed_methods, reason = "the daemon stays down a while")]
         thread::sleep(START);
         let second = Fake::bind(&path);
         let (stream, two) = Fake::take(&second);

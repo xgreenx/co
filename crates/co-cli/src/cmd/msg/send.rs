@@ -1,18 +1,22 @@
 //! `co msg send`: a message's text, its addresses and its merge line, and what the send prints.
 
-use super::{ANSWER, Mail, Opener, Print as _, asks::Unexpected};
+use super::asking::asks;
+use super::asks::Unexpected;
+use super::{ANSWER, Mail, Opener, Print as _};
 use clap::Args;
 use co_core::daemon::ask;
 use co_core::{AskedMethod, MergeTable, PullRequestRef, Refusal};
-use co_github::{GitHubError, PrFile};
+use co_github::{FileDiff, GitHubError, RequiredChecks};
 use co_messages::envelope::{Kind, MergeAsk, MessageId, Outgoing, SendRoute, SentTo};
 use co_messages::queue::{QueueCheck, Resolve, ResolveRoute, Resolved};
+use jiff::Timestamp;
 use std::convert::Infallible;
 use std::fmt;
 use std::fs;
 use std::io::{self, Read as _};
 use std::path::PathBuf;
 use std::process::ExitCode;
+use std::slice;
 use std::str::FromStr;
 
 /// Where a message's text comes from: a file, or standard input for `-`.
@@ -78,20 +82,27 @@ pub struct Send {
     /// A review sent to `reviewer` may go to a free performance engineer when no reviewer is free.
     #[arg(long)]
     pub no_deadline: bool,
-    /// The ask of yours, `M-…`, this message answers: it leaves your queue, and `to` must name its sender. One that is
-    /// no open ask of yours is answered by a plain message.
+    /// The message to you, `M-…`, this one answers: an open ask leaves your queue, and `to` must name its sender. The
+    /// answer asks nothing back, unless `--ask` does. One `to` never sent you is answered by a new message.
     #[arg(long, conflicts_with = "no_deadline")]
     pub re: Option<MessageId>,
-    /// A merge line: the pull request to merge, sent as `merge <link> at <sha>`, `tested on <commit>` and
-    /// `merges by <method>` above the body: the main commit the head last merged in, read from GitHub, and the method
-    /// approvals.toml gives the repository. A line more names each test run approvals.toml asks for the files the
-    /// pull request changes and the body does not name. Its merge answers it and tells
-    /// you with a notice that rides, or prompts when another head was merged.
+    /// With `--re`: the answer asks one back, such as new work, and stays open for its reader until answered.
+    #[arg(long, requires = "re", conflicts_with = "notice")]
+    pub ask: bool,
+    /// A merge line: the pull request to merge, sent as `merge <link> at <sha>`, `tested on <commit>`, `merges by
+    /// <method>` and `checks: <how they stand>` above the body: the main commit the head last merged in, read from
+    /// GitHub, the method approvals.toml gives the repository or a merge commit with `--joint`, and the head's required checks. A line more names each
+    /// test run approvals.toml asks for the files the pull request changes and the body does not name. Its merge
+    /// answers it and tells you with a notice that rides, or prompts when another head was merged.
     #[arg(long, requires = "sha", conflicts_with_all = ["notice", "re", "no_deadline"])]
     pub merge: Option<PullRequestRef>,
     /// With `--merge`: the head to merge.
     #[arg(long, requires = "merge")]
     pub sha: Option<String>,
+    /// With `--merge`: it is a joint request, which merges by a merge commit whatever the repository's method, so the
+    /// pull requests it joins count as merged.
+    #[arg(long, requires = "merge")]
+    pub joint: bool,
 }
 
 impl Send {
@@ -114,23 +125,33 @@ impl Send {
                 let table = (mail.merges)()?;
                 Some(Landing {
                     tested_on: merge.tested_on.clone(),
-                    method: table.method_of(&merge.pr.repo),
+                    method: match merge.joint {
+                        true => AskedMethod::Merge,
+                        false => table.method_of(&merge.pr.repo),
+                    },
+                    checks: HeadChecks::of(mail.github, merge)?,
                     unnamed: Unnamed::of(&table, mail.github, &merge.pr, &text)?,
                 })
             }
             None => None,
         };
-        let mut plain = None;
+        let mut told = None;
         let sent = match self.re {
             Some(item) => {
+                let unheld = !self.notice && !self.ask && asks(&text);
                 let answer = Resolve::Re {
                     item,
                     to: self.to.clone(),
                     text,
                     notice: self.notice,
+                    ask: self.ask,
                 };
                 let resolved = ask::<ResolveRoute>(mail.daemon, &answer, ANSWER)?;
-                plain = matches!(resolved, Resolved::Plain(_)).then_some(item);
+                told = match &resolved {
+                    Resolved::Plain(_) => Some(Told::New { item, to: &self.to }),
+                    Resolved::Sent(_) if unheld => Some(Told::Unheld),
+                    Resolved::Sent(_) | Resolved::Parked(_) => None,
+                };
                 resolved.sent().map_err(Unexpected::Parked)?
             }
             None => {
@@ -152,13 +173,14 @@ impl Send {
             address: &self.to,
             sent: &sent,
         })?;
-        if let Some(item) = plain {
-            mail.out.print(format_args!(
-                "{item} is no open ask of yours, so it went as a plain message\n"
-            ))?;
+        if let Some(told) = told {
+            mail.out.print(told)?;
         }
         if let Some(landing) = landing {
-            mail.out.print(landing)?;
+            mail.out.print(&landing)?;
+            if landing.checks.hold() {
+                mail.out.print("the manager can't merge this yet\n")?;
+            }
         }
         Ok(ExitCode::SUCCESS)
     }
@@ -169,13 +191,38 @@ impl Send {
         let Some((pr, sha)) = self.merge.clone().zip(self.sha.clone()) else {
             return Ok(None);
         };
-        let tested_on = github()?.merge_base(pr.repo.as_str(), MAIN, &sha).map_err(|e| {
-            Refusal::new(format!(
-                "cannot read the main commit {sha} was tested on, its merge base with {}'s {MAIN}: {e}",
-                pr.repo
-            ))
-        })?;
-        Ok(Some(MergeAsk { pr, sha, tested_on }))
+        let tested_on = github()?
+            .merge_base(&pr.repo, MAIN, &sha)
+            .map(String::from)
+            .map_err(|e| {
+                Refusal::new(format!(
+                    "cannot read the main commit {sha} was tested on, its merge base with {}'s {MAIN}: {e}",
+                    pr.repo
+                ))
+            })?;
+        Ok(Some(MergeAsk {
+            pr,
+            sha,
+            tested_on,
+            joint: self.joint,
+        }))
+    }
+}
+
+/// What the sender of an answer reads under the line of its send.
+enum Told<'a> {
+    /// It asks something, and its reader owes it no answer.
+    Unheld,
+    /// `to` never sent the sender `item`.
+    New { item: MessageId, to: &'a str },
+}
+
+impl fmt::Display for Told<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Told::Unheld => writeln!(f, "this answer asks; its reader is not held to it without --ask"),
+            Told::New { item, to } => writeln!(f, "{item} is no message of {to}'s to you, so it went as a new message"),
+        }
     }
 }
 
@@ -183,8 +230,10 @@ impl Send {
 struct Landing {
     /// The main commit the head's checks ran on.
     tested_on: String,
-    /// How the repository's pull requests merge, by approvals.toml.
+    /// How it merges: by the repository's method in approvals.toml, a joint request by a merge commit.
     method: AskedMethod,
+    /// How the head's required checks stand.
+    checks: HeadChecks,
     /// The test runs its author's words leave out.
     unnamed: Unnamed,
 }
@@ -192,7 +241,57 @@ struct Landing {
 impl fmt::Display for Landing {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         writeln!(f, "tested on {}\nmerges by {}", self.tested_on, self.method)?;
+        writeln!(f, "checks: {}", self.checks)?;
         write!(f, "{}", self.unnamed)
+    }
+}
+
+/// How the required checks of a merge line's head stand.
+enum HeadChecks {
+    /// As GitHub has them.
+    Read(RequiredChecks),
+    /// The pull request is at this other head.
+    Moved(String),
+    /// GitHub did not show the pull request.
+    Unshown,
+    /// GitHub did not answer.
+    Unread(GitHubError),
+}
+
+impl HeadChecks {
+    /// The checks of the head `merge` names, by one read of its pull request.
+    fn of(github: &Opener<'_>, merge: &MergeAsk) -> Result<HeadChecks, Refusal> {
+        Ok(match github()?.checks(slice::from_ref(&merge.pr)) {
+            Ok(mut read) => match read.remove(&merge.pr) {
+                Some(ci) if ci.head.starts_with(&merge.sha) => HeadChecks::Read(ci.required_checks()),
+                Some(ci) => HeadChecks::Moved(ci.head),
+                None => HeadChecks::Unshown,
+            },
+            Err(e) => HeadChecks::Unread(e),
+        })
+    }
+
+    /// Whether they keep the pull request from merging now; a head without checks merges where no rule requires one.
+    fn hold(&self) -> bool {
+        match self {
+            HeadChecks::Read(RequiredChecks::Passed) => false,
+            HeadChecks::Read(RequiredChecks::Absent(required)) => !required.is_empty(),
+            HeadChecks::Read(RequiredChecks::Failed(_) | RequiredChecks::Running(_))
+            | HeadChecks::Moved(_)
+            | HeadChecks::Unshown
+            | HeadChecks::Unread(_) => true,
+        }
+    }
+}
+
+impl fmt::Display for HeadChecks {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            HeadChecks::Read(checks) => write!(f, "{checks}"),
+            HeadChecks::Moved(head) => write!(f, "not read: the pull request is at {head}"),
+            HeadChecks::Unshown => f.write_str("not read: GitHub shows no such pull request"),
+            HeadChecks::Unread(e) => write!(f, "not read: {e}"),
+        }
     }
 }
 
@@ -213,7 +312,7 @@ impl Unnamed {
         }
         Ok(match github()?.pr_files(pr) {
             Ok(files) => {
-                let paths: Vec<&str> = files.iter().flat_map(PrFile::paths).collect();
+                let paths: Vec<&str> = files.iter().flat_map(FileDiff::paths).collect();
                 Unnamed::Runs(table.unnamed_runs(&pr.repo, &paths, text))
             }
             Err(e) => Unnamed::Unread(e),
@@ -240,9 +339,10 @@ impl fmt::Display for Unnamed {
     }
 }
 
-/// The line `co msg send` prints: the id, the address, who got it, whose session rang and who cannot hear it; then a
-/// line for each member its limits kept it from, and one naming the messages it cites that its sender or a recipient
-/// cannot open.
+/// The line `co msg send` prints: the id, the address, who got it, whose session rang, when a quiet window lets it wake
+/// the others and who cannot hear it; then a line for each member its limits kept it
+/// from, and one naming the messages it
+/// cites that its sender or a recipient cannot open.
 pub(crate) struct Sent<'a> {
     /// The address it was sent to.
     pub(crate) address: &'a str,
@@ -257,7 +357,7 @@ impl fmt::Display for Sent<'_> {
                 .to
                 .iter()
                 .filter(move |r| r.rang || !rang)
-                .map(|r| r.name.0.as_str())
+                .map(|r| r.name.as_str())
                 .collect::<Vec<_>>()
                 .join(", ")
         };
@@ -266,7 +366,10 @@ impl fmt::Display for Sent<'_> {
         if !rang.is_empty() {
             write!(f, "; rang the session of {rang}")?;
         }
-        for (name, deaf) in self.sent.to.iter().filter_map(|r| Some((&r.name.0, r.deaf.as_ref()?))) {
+        for (name, due) in self.sent.to.iter().filter_map(|r| Some((&r.name, r.due?))) {
+            write!(f, "; wakes {name} at {}", Timestamp::from(due).strftime("%H:%M:%SZ"))?;
+        }
+        for (name, deaf) in self.sent.to.iter().filter_map(|r| Some((&r.name, r.deaf.as_ref()?))) {
             write!(f, "; {name} was {deaf}")?;
         }
         writeln!(f)?;

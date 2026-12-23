@@ -63,7 +63,7 @@ pub struct PassedOver {
 impl StaffLimits {
     /// The limits of the member `name`.
     pub fn of(&self, name: &str) -> impl Iterator<Item = &Limit> {
-        self.limits.iter().filter(move |limit| limit.member.0 == name)
+        self.limits.iter().filter(move |limit| limit.member.as_str() == name)
     }
 
     /// The limit that keeps the member `name` off, taking nothing; none while it works.
@@ -120,6 +120,6 @@ impl fmt::Display for Limit {
 
 impl fmt::Display for PassedOver {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "{} {}", self.name.0, self.limit)
+        write!(f, "{} {}", self.name, self.limit)
     }
 }

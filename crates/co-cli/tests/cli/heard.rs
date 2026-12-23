@@ -4,8 +4,8 @@ use std::error::Error;
 use std::fs;
 use std::path::Path;
 
+use co_cli::cmd::hook::call::ToolCall;
 use co_cli::cmd::hook::heard::{Firings, Heard, Step, Transcripts};
-use co_cli::cmd::hook::rules::ToolCall;
 use co_cli::cmd::hook::workplace::{Shown as By, Workplace};
 use co_core::{Home, PullRequestRef};
 use co_ledger::notes::{AnyOf, Event, On, Shown};
@@ -44,7 +44,8 @@ fn event(on: On, has: &[&str]) -> Event {
 }
 
 /// A command counts where it runs, in a shell's `-c` too, and not where it is only named: in a here-document, a commit's
-/// message, a pattern, another program's code, or split over two commands. Break: hear the whole line's text.
+/// message, a pattern, another program's code, a question or message of `co`, or split over two commands. Break: hear the
+/// whole line's text.
 #[test]
 fn a_call_hears_the_words_of_one_command_that_ran() {
     let push = event(On::Call, &["git push", "--force"]);
@@ -66,9 +67,23 @@ fn a_call_hears_the_words_of_one_command_that_ran() {
         "echo git push --force",
         "python3 -c 'print(\"git push --force\")'",
         "cat > note.md <<'EOF'\ngit push --force\nEOF",
+        "co recall git push --force",
+        "/w/bin/co-current recall 'may I git push --force?' | head -5",
+        "co msg send dry-peer 'I ran git push --force'",
+        "co memory propose git push --force",
+        "bash -c 'co decision add git push --force'",
     ] {
         assert!(!Heard::call(&ran(command, "")).fires(&push), "{command}");
     }
+    let beside = "co recall git push; git push --force";
+    assert!(Heard::call(&ran(beside, "")).fires(&push), "{beside}");
+    let mut unsent = event(On::Answer, &["no member"]);
+    unsent.command = event(On::Call, &["co msg send"]).has;
+    let answered = Heard::call(&ran(
+        "co msg send dry-peer hello && co staff list",
+        "no member dry-peer",
+    ));
+    assert!(answered.fires(&unsent), "what it answered is an event");
     let mut looped = event(On::Call, &["for ", " in $"]);
     looped.lacks = vec!["bash -c".to_owned(), "in $(".to_owned()];
     for (command, fires) in [
@@ -226,6 +241,7 @@ fn a_written_file_is_heard_by_its_path() {
         "sed -i '' s/a/b/ migrations/a.sql",
         "make | tee migrations/a.sql",
         "cp /tmp/a.sql migrations/a.sql",
+        "cp /tmp/a.sql migrations/a.sql > out.txt",
         "python3 - <<'E'\np = 'migrations/a.sql'\nopen(p, 'w').write(open(p).read())\nE",
         "python3 -c \"Path('migrations/a.sql').write_text('x')\"",
     ] {

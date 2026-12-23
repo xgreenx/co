@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 use std::sync::LazyLock;
 
 use co_core::company::OWNER;
-use co_core::{Home, PyLines, json_lines};
+use co_core::{Home, json_lines, pattern};
 use globset::{GlobBuilder, GlobMatcher};
 use indexmap::IndexMap;
 use regex::Regex;
@@ -21,9 +21,9 @@ use super::scope::Scope;
 use super::words::{OVERLAP_MIN_WORDS, Words};
 
 /// What a line of markdown starts with that is no part of its sentence, and the cell bars inside it.
-static MARKUP: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^[\s>*#|-]+|\|").expect("a valid pattern"));
-static SPACE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\s+").expect("a valid pattern"));
-static DECISION: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?m)^- \*\*(D-\d{3})\b").expect("a valid pattern"));
+static MARKUP: LazyLock<Regex> = pattern!(r"^[\s>*#|-]+|\|");
+static SPACE: LazyLock<Regex> = pattern!(r"\s+");
+static DECISION: LazyLock<Regex> = pattern!(r"(?m)^- \*\*(D-\d{3})\b");
 /// The docs of a product repository a record may not restate.
 const DOCS: [&str; 3] = ["README.md", "CLAUDE.md", "AGENTS.md"];
 
@@ -92,7 +92,7 @@ impl Sentence {
     /// The sentences of `text` with enough content words to compare, line by line, each split after `.`, `!` or `?`.
     pub fn split(source: &str, scope: &Scope, text: &str) -> Vec<Sentence> {
         let mut found = Vec::new();
-        for line in text.py_lines() {
+        for line in text.lines() {
             let line = MARKUP.replace_all(line, " ");
             for piece in pieces(&line) {
                 let words = Words::of(piece);

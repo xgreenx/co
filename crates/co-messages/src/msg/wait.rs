@@ -18,15 +18,16 @@ use crate::messages::room::Room;
 use crate::msg::delivered::{Deliveries, Seen};
 use crate::msg::window::Window;
 
-/// How long past its recipient's quiet window a message that prompts waits before it ends a wait, so the inbox-push
-/// mod hands it to a session that is up first, and a session that read it is not woken again.
+/// How long past its recipient's quiet window a message that prompts waits before it ends a wait, so a mod
+/// that delivers hands it to a session that is up first, and a session that read it is not woken again.
 pub const GRACE: Duration = Duration::from_secs(60);
 
 /// How often a poll looks again at what the mailroom does not hold and other processes end: a stop lifted, a wake
 /// ended. A message logged, or a moment the clock makes one due, ends the wait sooner.
 pub const LOOK: Duration = Duration::from_secs(5);
 
-/// What a wait or a prompt reads beyond the mailroom: the owner's hold, quiet windows, stops and wakes. The answer asks it
+/// What a wait or a prompt reads beyond the mailroom: the owner's hold, quiet windows,
+/// stops and wakes. The answer asks it
 /// only with the mailroom's lock let go.
 pub trait Hearing: Send + Sync {
     /// The company as it stands now, read once for one look at a member's messages.
@@ -112,8 +113,7 @@ impl Wait {
         }
         let mut senders: Vec<MemberName> = Vec::new();
         for sent in &heard {
-            let from = MemberName(sent.sender_name().to_owned());
-            if !senders.contains(&from) {
+            if let Some(from) = sent.member().filter(|from| !senders.contains(from)) {
                 senders.push(from);
             }
         }

@@ -7,12 +7,14 @@ use std::process::ExitCode;
 use std::time::{Duration, Instant};
 
 use clap::{Args, Subcommand};
-use co_core::{At, Home, Refusal, daemon};
+use co_core::{At, Home, Refusal, TaskId, daemon};
 use co_github::Carry;
+use co_github::github::GitHub;
 use co_messages::envelope::{UnpublishedAsk, UnpublishedRoute};
 use co_messages::queue::QueueCheck;
-use co_review::company::{Company as Review, Pin};
+use co_review::company::{Company as Review, NewTask, Pin};
 use co_store::board::{BoardRoute, Form};
+use co_store::page::Page;
 use co_store::publish::{AppLogin, Pause, Publisher, Stall};
 use co_store::queue::{Queue, QueueRoute};
 use co_store::rank::{Kind, Ranks};
@@ -52,6 +54,8 @@ pub enum TaskArgs {
 pub enum TaskCommand {
     /// every task with its step, open ones in rank order
     List(ListArgs),
+    /// one task on one screen: its step, members, open PRs, blockers and open rows
+    Show(ShowArgs),
     /// the whole order of the feature or the tooling tasks, first to last (manager): the first open feature ranks 1,
     /// tooling 2.1, 2.2, …, the other features 3, 4, …
     Rank(RankArgs),
@@ -71,17 +75,16 @@ pub struct NewArgs {
     pub repos: Vec<String>,
     /// the company commit its prompts come from; default: origin's main, fetched now
     #[arg(long, value_name = "commit")]
-    pub pin: Option<String>,
+    pub pin: Option<Pin>,
 }
 
 impl NewArgs {
     /// Opens the task through `store` as the caller's, pinned to the commit named or to main's head fetched now, and
-    /// returns it.
-    fn write(&self, company: &Company<'_>, store: &Store) -> Result<Task, Refusal> {
-        let given = self.pin.as_deref().map(str::parse::<Pin>).transpose()?;
+    /// returns it with its pin.
+    fn write(self, company: &Company<'_>, store: &Store) -> Result<(Task, Pin), Refusal> {
         let main = company.main_checkout()?;
         let head = MainHead::of(company.env(), &main);
-        let pin = match given {
+        let pin = match self.pin {
             Some(pin) => pin,
             None => head.fetched()?.parse::<Pin>()?,
         };
@@ -92,8 +95,13 @@ impl NewArgs {
             session: company.session()?.clone(),
             carry: Box::new(None::<Carry<'_>>),
         };
-        co.new_task(&self.title, &self.repos, &pin, head.gh(), &main)
-            .map_err(|e| Refusal::new(e.to_string()))
+        let new = NewTask {
+            title: &self.title,
+            repos: &self.repos,
+            pin: &pin,
+        };
+        let task = co.new_task(&new, head.git(), &main)?;
+        Ok((task, pin))
     }
 }
 
@@ -101,7 +109,7 @@ impl NewArgs {
 #[derive(Debug, Args)]
 pub struct ReposArgs {
     /// the task
-    pub id: String,
+    pub id: TaskId,
     /// add or remove
     pub action: ReposAction,
     /// each `owner/name`
@@ -130,10 +138,9 @@ impl ReposArgs {
             carry: Box::new(None::<Carry<'_>>),
         };
         let task = match self.action {
-            ReposAction::Add => co.add_repos(&self.id, &self.repos),
-            ReposAction::Remove => co.remove_repos(&self.id, &self.repos),
-        }
-        .map_err(|e| Refusal::new(e.to_string()))?;
+            ReposAction::Add => co.add_repos(self.id.as_str(), &self.repos),
+            ReposAction::Remove => co.remove_repos(self.id.as_str(), &self.repos),
+        }?;
         Ok(task.repos)
     }
 }
@@ -146,6 +153,34 @@ pub struct ListArgs {
     pub json: bool,
 }
 
+/// `co task show`.
+#[derive(Debug, Args)]
+pub struct ShowArgs {
+    /// the task
+    pub id: TaskId,
+}
+
+impl ShowArgs {
+    /// The task's page. One whose texts stay with its members is refused to any other caller, a
+    /// member that left the staff too.
+    fn page(&self, company: &Company<'_>) -> Result<Page, Refusal> {
+        let refused = |e: &dyn fmt::Display| Refusal::new(format!("co task show: {e}"));
+        let store = company.reader()?;
+        let id = self.id.as_str();
+        let task = store.load(id).map_err(|e| refused(&e))?;
+        let closed = company.build().closed_tasks().map_err(|e| refused(&e))?;
+        if closed.named(id).is_some() {
+            let staff = Directory::load(store).map_err(|e| refused(&e))?;
+            let member = task.member_of(company.session()?);
+            if member.is_none_or(|member| staff.left(member).is_some()) {
+                return Err(refused(&format!("{id} stays with its members")));
+            }
+        }
+        let github = company.pr_states()?;
+        Page::of(store, &task, github.as_ref().map(|github| github as &dyn GitHub)).map_err(|e| refused(&e))
+    }
+}
+
 /// `co queue`.
 #[derive(Debug, Args)]
 pub struct QueueArgs {
@@ -155,10 +190,10 @@ pub struct QueueArgs {
 }
 
 impl QueueArgs {
-    /// The review queue: folded here with no carry on a `COMPANY_TASKS` folder, whose PRs GitHub does not hold, else
+    /// The review queue: folded here with no carry on a `CO_STORE` folder, whose PRs GitHub does not hold, else
     /// the daemon's, which reads each PR's carry from GitHub.
     fn read(&self, company: &Company<'_>) -> Result<Queue, Refusal> {
-        match company.var(crate::COMPANY_TASKS) {
+        match company.copy_folder() {
             Some(_) => {
                 let limits = company
                     .build()
@@ -195,14 +230,12 @@ impl RankArgs {
     /// Writes the order through `store` as the caller's, refused unless it runs as a manager, and returns the ranks
     /// after it.
     fn write(&self, company: &Company<'_>, store: &Store) -> Result<Ranked, Refusal> {
-        let directory = Directory::load(store).map_err(|e| Refusal::new(e.to_string()))?;
+        let directory = Directory::load(store)?;
         if !directory.manages(company.session()?) {
             return Err(Refusal::new("the order of tasks belongs to the manager"));
         }
-        let ranks = store
-            .rank(self.kind, &self.ids, At::from(company.now()))
-            .map_err(|e| Refusal::new(e.to_string()))?;
-        let open = store.tasks().map_err(|e| Refusal::new(e.to_string()))?.open();
+        let ranks = store.rank(self.kind, &self.ids, At::from(company.now()))?;
+        let open = store.tasks()?.open();
         Ok(Ranked { ranks, open })
     }
 }
@@ -232,6 +265,7 @@ impl Command for TaskArgs {
     fn queue(&self) -> QueueCheck {
         match self {
             TaskArgs::Task(TaskCommand::List(_)) => QueueCheck::Read,
+            TaskArgs::Task(TaskCommand::Show(_)) => QueueCheck::Read,
             TaskArgs::Queue(_) => QueueCheck::Read,
             TaskArgs::Task(TaskCommand::Rank(_)) => QueueCheck::Forward,
             TaskArgs::Task(TaskCommand::Repos(_)) => QueueCheck::Forward,
@@ -252,6 +286,13 @@ impl Command for TaskArgs {
                     .map_err(|e| Refusal::new(format!("co task list: {e}")))?;
                 Ok(ExitCode::SUCCESS)
             }
+            TaskArgs::Task(TaskCommand::Show(show)) => {
+                let page = show.page(&ctx.company)?;
+                ctx.out
+                    .write_all(page.to_string().as_bytes())
+                    .map_err(|e| Refusal::new(format!("co task show: {e}")))?;
+                Ok(ExitCode::SUCCESS)
+            }
             TaskArgs::Queue(args) => {
                 let printed = args.printed(&args.read(&ctx.company)?)?;
                 ctx.out
@@ -268,11 +309,10 @@ impl Command for TaskArgs {
             }
             TaskArgs::Task(TaskCommand::New(new)) => {
                 let store = ctx.company.store(&checked)?;
-                let task = new.write(&ctx.company, store)?;
+                let (task, pin) = new.write(&ctx.company, store)?;
                 let folder = store.root().join(&task.id);
-                let pin = task.pin.unwrap_or_default();
                 ctx.out
-                    .write_all(format!("{}  {}  pinned at {pin}\n", task.id, folder.display()).as_bytes())
+                    .write_all(format!("{}  {}  pinned at {}\n", task.id, folder.display(), pin.as_str()).as_bytes())
                     .map_err(|e| Refusal::new(format!("co task new: {e}")))?;
                 Ok(ExitCode::SUCCESS)
             }
@@ -283,34 +323,9 @@ impl Command for TaskArgs {
                     .map_err(|e| Refusal::new(format!("co task rank: {e}")))?;
                 Ok(ExitCode::SUCCESS)
             }
-            TaskArgs::Publish => publish(&ctx.company, ctx.company.store(&checked)?),
+            TaskArgs::Publish => Heard(Watch::new()).publish(&ctx.company, ctx.company.store(&checked)?),
         }
     }
-}
-
-/// Pushes `store`'s branch until origin's has every commit, waking on the branch's ref folder and on a retry's
-/// deadline, and tells the managers of a stall through the daemon. A refusal is a failing publish: each write starts
-/// a publisher that refuses the same way, and the daemon tells the managers once the backlog is late.
-fn publish(company: &Company<'_>, store: &Store) -> Result<ExitCode, Refusal> {
-    let daemon = company.daemon()?;
-    let mut tell = |stall: Stall| {
-        if let Err(e) = daemon::ask::<UnpublishedRoute>(daemon, &UnpublishedAsk { stall }, TELL_DEADLINE) {
-            tracing::warn!(?stall, "co publish: the managers were not told: {e}");
-        }
-    };
-    let mut heard = Heard(Watch::new());
-    let ran = heard.publisher(company, store).and_then(|(mut publisher, kernel)| {
-        let ran = publisher.run(&mut heard, &mut tell).map_err(|e| refused(&e));
-        drop(kernel);
-        ran
-    });
-    ran.inspect_err(|_| tell(Stall::Failing))?;
-    Ok(ExitCode::SUCCESS)
-}
-
-/// `e` as `co publish`'s refusal.
-fn refused(e: &dyn fmt::Display) -> Refusal {
-    Refusal::new(format!("co publish: {e}"))
 }
 
 /// The deadline of a failed push's next try.
@@ -321,16 +336,40 @@ struct Retry;
 struct Heard(Watch<Retry>);
 
 impl Heard {
+    /// Pushes `store`'s branch until origin's has every commit, waking on the branch's ref folder and on a retry's
+    /// deadline, and tells the managers of a stall through the daemon. A refusal is a failing publish: each write
+    /// starts a publisher that refuses the same way, and the daemon tells the managers once the backlog is late.
+    fn publish(mut self, company: &Company<'_>, store: &Store) -> Result<ExitCode, Refusal> {
+        let daemon = company.daemon()?;
+        let mut tell = |stall: Stall| {
+            if let Err(e) = daemon::ask::<UnpublishedRoute>(daemon, &UnpublishedAsk { stall }, TELL_DEADLINE) {
+                tracing::warn!(?stall, "co publish: the managers were not told: {e}");
+            }
+        };
+        let ran = self.publisher(company, store).and_then(|(mut publisher, kernel)| {
+            let ran = publisher.run(&mut self, &mut tell).map_err(|e| Heard::refused(&e));
+            drop(kernel);
+            ran
+        });
+        ran.inspect_err(|_| tell(Stall::Failing))?;
+        Ok(ExitCode::SUCCESS)
+    }
+
+    /// `e` as `co publish`'s refusal.
+    fn refused(e: &dyn fmt::Display) -> Refusal {
+        Refusal::new(format!("co publish: {e}"))
+    }
+
     /// `store`'s publisher on the App's login, and the kernel that tells this of its branch's ref folder.
     fn publisher<'s>(&self, company: &Company<'_>, store: &'s Store) -> Result<(Publisher<'s>, Kernel), Refusal> {
         let main = company.main_checkout()?;
-        let user = Home::of_user().map_err(|e| refused(&e))?;
-        let login = AppLogin::of(&main, user.path()).map_err(|e| refused(&e))?;
+        let user = Home::of_user().map_err(|e| Heard::refused(&e))?;
+        let login = AppLogin::of(&main, user.path()).map_err(|e| Heard::refused(&e))?;
         let publisher = Publisher::new(store, login);
-        let kernel = Kernel::start(self.0.sender()).map_err(|e| refused(&e))?;
+        let kernel = Kernel::start(self.0.sender()).map_err(|e| Heard::refused(&e))?;
         kernel
-            .follow(&publisher.ref_folder().map_err(|e| refused(&e))?)
-            .map_err(|e| refused(&e))?;
+            .follow(&publisher.ref_folder().map_err(|e| Heard::refused(&e))?)
+            .map_err(|e| Heard::refused(&e))?;
         Ok((publisher, kernel))
     }
 }

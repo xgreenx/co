@@ -3,16 +3,24 @@
 
 #![deny(dead_code)]
 #![deny(missing_docs)]
-#![deny(clippy::panic, clippy::print_stderr, clippy::print_stdout, clippy::unwrap_used)]
+#![deny(
+    clippy::expect_used,
+    clippy::panic,
+    clippy::print_stderr,
+    clippy::print_stdout,
+    clippy::unwrap_used
+)]
 
 #[cfg(target_os = "macos")]
 mod notifications;
 mod process;
 mod session;
+mod space;
 mod thread;
 
 #[cfg(target_os = "macos")]
 pub use notifications::Notifications;
 pub use process::{Entry, Process};
 pub use session::NewSession;
+pub use space::OwnSpace;
 pub use thread::ThisThread;

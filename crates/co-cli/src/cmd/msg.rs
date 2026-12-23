@@ -1,16 +1,20 @@
 //! `msg`: the company's messages, and the ringer that wakes their readers.
 
+mod asking;
 mod asks;
 mod filtered;
 mod inbox;
+mod list;
 pub mod ring;
 mod send;
 mod wait;
 
 pub use asks::{GateArg, GateSwitch, Hand, Park};
 pub use inbox::{Inbox, MarkRead, Prompt, Show, Unread};
+pub use list::{List, Since};
 pub(crate) use send::Sent;
 pub use send::{BodyFile, Send};
+pub(crate) use wait::ANSWER_MARGIN;
 pub use wait::{Timeout, Wait};
 
 use crate::Company;
@@ -20,16 +24,16 @@ use co_core::{Build, CompanySession, Env, Home, MergeTable, Refusal, System};
 use co_github::GitHub;
 use co_messages::queue::QueueCheck;
 use co_staff::wake::CLAUDE_CHILD;
-use co_store::roster::{Session, SessionError};
+use co_store::roster::Session;
 use co_store::store::Store;
-use std::ffi::OsStr;
+use std::ffi::{OsStr, OsString};
 use std::fmt;
 use std::io::{self, Write};
 use std::path::PathBuf;
 use std::process::ExitCode;
 use std::time::Duration;
 
-use crate::{COMPANY_TASKS, Checked, Command, Context};
+use crate::{CO_STORE, COMPANY_TASKS, Checked, Command, Context};
 use filtered::Filtered as _;
 
 /// `msg`: the company's messages.
@@ -67,7 +71,16 @@ impl Command for MsgArgs {
                 let github = || company.github().map(|gh| Box::new(gh) as Box<dyn GitHub>);
                 let merges = || company.config().map(|config| config.approvals.merge.clone());
                 let filtered = company.env().0.contains_key(OsStr::new(CLAUDE_CHILD)) && io::stdout().filtered();
-                desk.run(msg, &github, &merges, filtered, &mut *ctx.out)
+                let daemon = desk.daemon()?;
+                msg.run(&mut Mail {
+                    daemon: &daemon,
+                    github: &github,
+                    merges: &merges,
+                    home: &desk.home,
+                    session: &desk.session,
+                    filtered,
+                    out: &mut *ctx.out,
+                })
             }
             MsgArgs::Msg(MsgCommand::Ring(ring)) => ring.run(ctx.company.build()),
         }
@@ -88,33 +101,25 @@ pub struct Desk {
 }
 
 impl Desk {
-    /// The desk `env` names. A plain folder `COMPANY_TASKS` names is the store, and the session is the one the
+    /// The desk `env` names. A plain folder `CO_STORE` names is the store, and the session is the one the
     /// environment names beside it. Else the store is the company's, in the main checkout of `build`, and the session
     /// is the Claude Code process above, which a command cannot pose as by setting its variables. The home is `HOME`,
     /// else the user database's.
     pub fn of(env: &Env, build: &Build) -> Result<Desk, Refusal> {
         let var = |key: &str| env.0.get(OsStr::new(key)).filter(|value| !value.is_empty());
-        let unnamed = |e: SessionError| Refusal::new(e.to_string());
-        let copy = var(COMPANY_TASKS);
-        let (tasks, session) = match copy {
-            Some(tasks) => (PathBuf::from(tasks), Session::from_env(env, None).map_err(unnamed)?),
+        let copy = Desk::copy(env);
+        let tasks = Desk::tasks(env, build)?;
+        let session = match copy {
+            Some(_) => Session::from_env(env, None)?,
             None => {
-                Company::serves_one()?;
-                let user = Home::of_user().map_err(|e| Refusal::new(format!("no home folder: {e}")))?;
-                let session = Session::of_process(&user).map_err(unnamed)?;
-                let main = build
-                    .main_checkout(&System::default())
-                    .map_err(|e| Refusal::new(format!("no main checkout: {e}")))?;
-                (Store::company_folder(&main), session)
+                let user = Company::user_home()?;
+                Session::of_process(&user)?
             }
         };
-        let session = session
-            .id
-            .parse::<CompanySession>()
-            .map_err(|e| Refusal::new(e.to_string()))?;
+        let session = session.id.parse::<CompanySession>()?;
         let home = match var("HOME") {
             Some(home) => Home::at(home),
-            None => Home::of_user().map_err(|e| Refusal::new(format!("no home folder: {e}")))?,
+            None => Company::user_home()?,
         };
         Ok(Desk {
             tasks,
@@ -122,6 +127,24 @@ impl Desk {
             session,
             home,
         })
+    }
+
+    /// The store's folder: the plain one `CO_STORE` names, else the company's in the main checkout of `build`.
+    pub fn tasks(env: &Env, build: &Build) -> Result<PathBuf, Refusal> {
+        if let Some(copy) = Desk::copy(env) {
+            return Ok(PathBuf::from(copy));
+        }
+        Company::serves_one()?;
+        let main = build
+            .main_checkout(&System::default())
+            .map_err(|e| Refusal::new(format!("no main checkout: {e}")))?;
+        Ok(Store::company_folder(&main))
+    }
+
+    /// The folder `CO_STORE` names; none where it is unset or empty.
+    pub(crate) fn copy(env: &Env) -> Option<&OsString> {
+        let named = |key: &str| env.0.get(OsStr::new(key)).filter(|value| !value.is_empty());
+        named(CO_STORE).or_else(|| named(COMPANY_TASKS))
     }
 
     /// The store's daemon, at the socket [`Socket::of`] names for it.
@@ -132,34 +155,12 @@ impl Desk {
         };
         Ok(Socket::of(&StoreId::of(&self.tasks)?, kind)?)
     }
-
-    /// Runs `msg` against the store's daemon, with the GitHub `github` opens and the merge table `merges` reads where it
-    /// needs them, printing to `out`. `filtered` as [`Mail::filtered`] says.
-    pub fn run(
-        &self,
-        msg: Msg,
-        github: &Opener<'_>,
-        merges: &Merges<'_>,
-        filtered: bool,
-        out: &mut dyn Write,
-    ) -> Result<ExitCode, Refusal> {
-        let daemon = self.daemon()?;
-        msg.run(&mut Mail {
-            daemon: &daemon,
-            github,
-            merges,
-            home: &self.home,
-            session: &self.session,
-            filtered,
-            out,
-        })
-    }
 }
 
 /// How long a send, an inbox read or a mark waits for the daemon's answer.
 pub const ANSWER: Duration = Duration::from_secs(10);
 
-/// `co msg send`, `inbox`, `unread`, `show`, `read` and `wait`: the company's messages, asked of the co daemon.
+/// `co msg send`, `inbox`, `unread`, `show`, `list`, `read` and `wait`: the company's messages, asked of the co daemon.
 #[derive(Debug, Subcommand)]
 pub enum Msg {
     /// Send a message; it waits in the log until the recipient reads it, and until answered it is an ask.
@@ -170,10 +171,13 @@ pub enum Msg {
     Unread(Unread),
     /// Print one message this session sent or received.
     Show(Show),
-    /// The inbox-push mod's delivery as JSON: the unread messages it carries, its text and the reminder that names
+    /// Find this session's own messages, sent and received, by member, time or word: a line each; marks nothing.
+    #[command(aliases = ["log", "search"])]
+    List(List),
+    /// What a mod that delivers prompts the session with, as JSON: the unread messages it carries, its text and the reminder that names
     /// them, or the seconds left in this member's quiet window; marks nothing.
     Prompt(Prompt),
-    /// Mark these unread messages read: the session's own, once it acted on what the inbox-push mod delivered.
+    /// Mark these unread messages read: the session's own, once it acted on what a mod delivered.
     Read(MarkRead),
     /// Run in the background: exits when this session has unread messages.
     Wait(Wait),
@@ -217,6 +221,7 @@ impl Msg {
             Msg::Inbox(inbox) => inbox.queue(),
             Msg::Unread(unread) => unread.queue(),
             Msg::Show(show) => show.queue(),
+            Msg::List(list) => list.queue(),
             Msg::Prompt(prompt) => prompt.queue(),
             Msg::Read(read) => read.queue(),
             Msg::Wait(wait) => wait.queue(),
@@ -233,6 +238,7 @@ impl Msg {
             Msg::Inbox(inbox) => inbox.run(mail),
             Msg::Unread(unread) => unread.run(mail),
             Msg::Show(show) => show.run(mail),
+            Msg::List(list) => list.run(mail),
             Msg::Prompt(prompt) => prompt.run(mail),
             Msg::Read(read) => read.run(mail),
             Msg::Wait(wait) => wait.run(mail),

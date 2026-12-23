@@ -7,9 +7,12 @@ use std::collections::BTreeSet;
 use indexmap::{IndexMap, IndexSet};
 
 use co_core::{
-    Assigned, At, Body, Created, Decision, Event, Fix, Joined, Message, PrLinked, PrOutside, PrSettled, RouteName,
-    Routed, Scope, StepTaken, Tags, Trigger, Unassigned, Verdict,
+    Assigned, At, Body, Created, Decision, Event, Fix, Joined, Message, PrLinked, PrOutside, PrSettled, PrState,
+    RouteName, Routed, Scope, StepTaken, Tags, Trigger, Unassigned, Verdict,
 };
+use co_fixtures::Suite;
+use co_fixtures::github::{Batch, FakeGitHub};
+use co_github::{Carry, Known};
 use co_store::roster::{Directory, Roster, Seating, Session};
 use co_store::task::{NoCarry, SinceSize, Task, Turn, Who};
 
@@ -169,11 +172,8 @@ impl Case {
         self.by(who, linked)
     }
 
-    fn settle(&mut self, url: &str, state: &str) -> &mut Case {
-        let settled = PrSettled {
-            url: url.into(),
-            state: state.into(),
-        };
+    fn settle(&mut self, url: &str, state: PrState) -> &mut Case {
+        let settled = PrSettled { url: url.into(), state };
         self.by("manager", settled)
     }
 
@@ -275,7 +275,7 @@ impl Case {
             diff_bytes,
             patch_bytes: PATCH,
         };
-        self.task().since_refusal(&read)
+        self.task().since_refusal(&read).map(|why| why.to_string())
     }
 
     /// The peer's ballot at [`SECOND`].
@@ -550,8 +550,8 @@ fn a_pr_a_person_merged_is_no_ones_turn_once_synced() {
     }
     let merging = case.woken("team-lead").map(|(_, turn)| turn.who);
     assert_eq!(merging, Some(Who::Merge), "approved: the team lead merges");
-    case.settle(URL, "merged");
-    let merged = (Who::Settled("merged".into()), Vec::new());
+    case.settle(URL, PrState::Merged);
+    let merged = (Who::Settled(PrState::Merged), Vec::new());
     assert_eq!(case.who(), merged, "merged outside the gate, recorded by the sync");
     assert!(
         case.woken("team-lead").is_none(),
@@ -563,9 +563,9 @@ fn a_pr_a_person_merged_is_no_ones_turn_once_synced() {
 fn a_closed_pr_is_no_ones_turn_once_synced() {
     let mut case = Case::new();
     case.verdict("developer", Decision::Approve, On::pr(HEAD, &[&["developer"]]));
-    case.settle(URL, "closed");
+    case.settle(URL, PrState::Closed);
     assert!(case.woken("peer").is_none(), "a closed PR waits for no review");
-    case.settle(URL, "open");
+    case.settle(URL, PrState::Open);
     let reopened = case.woken("peer").map(|(_, turn)| turn.who);
     assert_eq!(reopened, Some(Who::Reviewers), "reopened: its review turns start again");
 }
@@ -1165,4 +1165,25 @@ fn the_linking_members_changes_on_an_outside_pr_is_a_round() {
     case.review("developer", HEAD, Decision::Changes);
     let by: Vec<Vec<String>> = case.task().rounds(URL).into_iter().map(|round| round.by).collect();
     assert_eq!(by, [["developer"]]);
+}
+
+/// Whether an earlier verdict counts at the head is not known while GitHub does not answer. Break: read a `kept` that
+/// fails as no, in `Turns::kept`, and the auditor's `changes` is gone from the ballots with no word.
+#[test]
+fn ballots_fail_while_github_does_not_tell_whether_an_earlier_verdict_counts() {
+    let mut case = Case::new();
+    let earlier = Verdict {
+        base_sha: Some(FIRST.to_owned()),
+        ..case.typed_verdict("security-auditor", OLD, Decision::Changes, None)
+    };
+    case.by("security-auditor", earlier);
+    case.review("developer", HEAD, Decision::Approve);
+    let github = FakeGitHub {
+        failing: [Batch::Bases].into(),
+        ..FakeGitHub::new()
+    };
+    let suite = Suite::open().expect("a folder");
+    let mut carry = Carry::new(&github, Known::new(suite.root()), Carry::monotonic());
+    let ballots = case.task().turns(&mut carry).ballots(URL, Some(HEAD), None).map(|_| ());
+    ballots.expect_err("GitHub told no base");
 }

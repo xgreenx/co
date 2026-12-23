@@ -2,7 +2,7 @@
 //! their approvals in.
 
 use co_core::company::OWNER_WORD;
-use co_core::{At, PullRequestRef, PyLines, SubjectError, TEAM_LEAD};
+use co_core::{At, PullRequestRef, SubjectError, TEAM_LEAD, pattern};
 use co_store::roster::Roster;
 use co_store::store::Store;
 use co_store::task::{NoCarry, Task, TaskFile, Tasks, Who};
@@ -15,22 +15,15 @@ use std::sync::LazyLock;
 use super::{ANSWERED, NeedsError, OWNERS};
 
 /// A question's heading, which starts its section.
-static SECTION: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"(?m)^## ").expect("the section pattern is a valid regex"));
+static SECTION: LazyLock<Regex> = pattern!(r"(?m)^## ");
 /// A question's situation line.
-static SITUATION: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"(?m)^- \*\*Situation\*\*:[ \t]*(\S.*)$").expect("the situation pattern is a valid regex")
-});
+static SITUATION: LazyLock<Regex> = pattern!(r"(?m)^- \*\*Situation\*\*:[ \t]*(\S.*)$");
 /// A question's choice line.
-static CHOICE: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"(?m)^- \*\*Choice\*\*:[ \t]*(\S.*)$").expect("the choice pattern is a valid regex"));
+static CHOICE: LazyLock<Regex> = pattern!(r"(?m)^- \*\*Choice\*\*:[ \t]*(\S.*)$");
 /// A question's example line.
-static EXAMPLE: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"(?m)^- \*\*Example\*\*:[ \t]*(\S.*)$").expect("the example pattern is a valid regex")
-});
+static EXAMPLE: LazyLock<Regex> = pattern!(r"(?m)^- \*\*Example\*\*:[ \t]*(\S.*)$");
 /// The template's answer line, still empty.
-static UNANSWERED: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"(?m)^- \*\*Answer\*\*:[ \t]*$").expect("the unanswered pattern is a valid regex"));
+static UNANSWERED: LazyLock<Regex> = pattern!(r"(?m)^- \*\*Answer\*\*:[ \t]*$");
 
 /// The project a task belongs to: the account of its first repo, where the board searches it; else the company's,
 /// for its own repos and a task with none.
@@ -117,7 +110,7 @@ impl Question {
                 project,
                 task: task.id.clone(),
                 task_title: task.title.clone(),
-                what: section.py_lines().first().map_or("", |line| line.trim()).to_owned(),
+                what: section.lines().next().map_or("", |line| line.trim()).to_owned(),
                 situation: situation[1].trim().to_owned(),
                 choice: field(CHOICE.captures(section)),
                 example: field(EXAMPLE.captures(section)),

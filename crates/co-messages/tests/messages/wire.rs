@@ -1,16 +1,18 @@
 //! What a wait carries and how a request and a refusal read on the daemon's socket.
 
-use co_core::MemberName;
+use co_core::At;
 use co_core::daemon::{Reply, Request, Route};
+use co_fixtures::member_name;
 use co_messages::envelope::{Arrived, Kind, MessageId, Outgoing, ReadRoute};
-use co_messages::messages::record::MeetingId;
-use serde_json::{Value, json};
+use co_messages::messages::record::{MeetingId, Wake};
+use co_messages::queue::{Item, OpenRoute};
+use serde_json::Value;
 
 #[test]
 fn what_a_wait_receives_has_no_body() {
     let arrived = Arrived {
         ids: vec![id("M-0001")],
-        senders: vec![MemberName("lead-2".into())],
+        senders: vec![member_name("lead-2")],
         unread: 1,
     };
     let written = serde_json::to_value(&arrived).unwrap_or_else(|e| panic!("{e}"));
@@ -24,11 +26,31 @@ fn a_request_names_its_route_and_no_sender() {
         route: "msg.read".into(),
         ask: vec![id("M-0001")],
     };
-    let written = serde_json::to_value(&request).unwrap_or_else(|e| panic!("{e}"));
-    assert_eq!(written, json!({"route": "msg.read", "ask": ["M-0001"]}));
+    let written = serde_json::to_string(&request).unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(written, r#"{"route":"msg.read","ask":["M-0001"]}"#);
     let refused: Reply<Value> =
-        serde_json::from_value(json!({"refused": "no such route"})).unwrap_or_else(|e| panic!("{e}"));
+        serde_json::from_str(r#"{"refused": "no such route"}"#).unwrap_or_else(|e| panic!("{e}"));
     assert_eq!(refused, Reply::Refused("no such route".into()));
+}
+
+/// An older daemon answers a newer `co` while an update moves the services: its unread message holds a step, as it did
+/// there. Break: take `#[serde(default)]` off `quiet`, and the queue does not read.
+#[test]
+fn an_unread_message_without_quiet_reads_and_holds_a_step() {
+    let at = "2026-12-23T05:00:00+00:00";
+    let answered =
+        format!(r#"[{{"kind":"unread","id":"M-0001","from":"lead-2","at":"{at}","wake":"now","landed":null}}]"#);
+    let open: <OpenRoute as Route>::Answer = serde_json::from_str(&answered).unwrap_or_else(|e| panic!("{e}"));
+    let unread = Item::Unread {
+        id: id("M-0001"),
+        from: member_name("lead-2"),
+        at: at.parse::<At>().unwrap_or_else(|e| panic!("{e}")),
+        wake: Wake::Now,
+        quiet: false,
+        landed: None,
+    };
+    assert_eq!(open, [unread]);
+    assert!(open.iter().all(Item::holds_a_step));
 }
 
 #[test]
@@ -40,10 +62,10 @@ fn a_send_names_what_it_asks_of_its_recipients() {
         no_deadline: false,
         merge: None,
     };
-    let written = serde_json::to_value(&offer).unwrap_or_else(|e| panic!("{e}"));
+    let written = serde_json::to_string(&offer).unwrap_or_else(|e| panic!("{e}"));
     assert_eq!(
         written,
-        json!({"address": "dev-3", "text": "T-0071 M2b is free", "kind": "offer", "no_deadline": false})
+        r#"{"address":"dev-3","text":"T-0071 M2b is free","kind":"offer","no_deadline":false}"#
     );
     for (kind, text) in [
         (Kind::Ask, "ask"),
@@ -53,7 +75,7 @@ fn a_send_names_what_it_asks_of_its_recipients() {
     ] {
         assert_eq!(
             serde_json::to_value(kind).unwrap_or_else(|e| panic!("{e}")),
-            json!(text)
+            Value::from(text)
         );
     }
 }

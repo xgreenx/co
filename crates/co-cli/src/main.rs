@@ -1,7 +1,14 @@
 //! The `co` binary: tracing on standard error, then the command line, run.
 
-#![deny(clippy::panic, clippy::print_stderr, clippy::print_stdout, clippy::unwrap_used)]
+#![deny(
+    clippy::expect_used,
+    clippy::panic,
+    clippy::print_stderr,
+    clippy::print_stdout,
+    clippy::unwrap_used
+)]
 
+use clap::Parser;
 use co_cli::Cli;
 use std::io::{self, IsTerminal};
 use std::process::ExitCode;
@@ -26,5 +33,5 @@ fn main() -> ExitCode {
     if let Some(e) = unread {
         tracing::warn!(error = %e, "RUST_LOG is no filter: logging warnings and errors");
     }
-    Cli::parse_or_exit().run()
+    Cli::parse().run()
 }

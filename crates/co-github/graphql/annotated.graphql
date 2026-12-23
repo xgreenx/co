@@ -1,0 +1,6 @@
+# A check run's first annotation. The Checks fragment's read asks it afterwards, for the failed check runs alone: asked
+# there, it costs GitHub's rate limit one connection for each check.
+fragment Annotated on CheckRun {
+  id
+  annotations(first: 1) { nodes { message } }
+}

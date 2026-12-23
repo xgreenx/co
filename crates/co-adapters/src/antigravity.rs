@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 use std::sync::LazyLock;
 
 use co_core::company::OWNER;
-use co_core::{Command, CommandRunner, Env, LimitWindow, PlanLimit, System};
+use co_core::{Command, CommandRunner, Env, LimitWindow, PlanLimit, System, pattern};
 use jiff::Timestamp;
 use regex::Regex;
 use serde::{Deserialize, Serialize};
@@ -41,9 +41,7 @@ const NO_CONVERSATION: (&str, &str) = ("conversation \"", "\" not found");
 const SUCCESS: &str = "SUCCESS";
 
 /// Words of a turn's error that mean the plan's usage limit refused it.
-static LIMITED: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"(?i)quota|rate.?limit|usage limit|exhausted|\b429\b").expect("the pattern is a valid regex")
-});
+static LIMITED: LazyLock<Regex> = pattern!(r"(?i)quota|rate.?limit|usage limit|exhausted|\b429\b");
 
 /// agy's settings, by the keys of its CLI reference: its own terminal sandbox off, as the Claude members run, and AI
 /// credits off, so a spent plan stops the member instead of billing the owner.
@@ -248,7 +246,7 @@ impl FrontMatter<'_> {
         let text = |value: String| Yaml::String(value);
         let mut fields = Hash::new();
         fields.insert(text("name".into()), text(self.card.role.clone()));
-        let description = format!("{}, the company's {}", self.card.name.0, self.card.role);
+        let description = format!("{}, the company's {}", self.card.name, self.card.role);
         fields.insert(text("description".into()), text(description));
         fields.insert(text("mainAgent".into()), Yaml::Boolean(true));
         let tools = TOOLS.iter().map(|tool| text((*tool).to_owned())).collect();
@@ -305,6 +303,7 @@ impl Adapter for Antigravity {
             enable_terminal_sandbox: false,
             use_g1_credits: false,
         };
+        #[expect(clippy::expect_used, reason = "two booleans always serialize")]
         let settings = serde_json::to_string_pretty(&settings).expect("two booleans serialize");
         Ok(vec![
             Written {
@@ -348,6 +347,7 @@ impl Adapter for Antigravity {
             message: Content { content: prompt },
             event: "user",
         };
+        #[expect(clippy::expect_used, reason = "a struct of strings always serializes")]
         let mut stdin = serde_json::to_vec(&line).expect("a struct of strings serializes");
         stdin.push(b'\n');
         Ok(Turn { argv, stdin })

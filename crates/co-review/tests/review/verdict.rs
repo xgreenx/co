@@ -12,20 +12,20 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use co_core::{
-    Assigned, Body, Build, Config, Decision, Event, Fix, GateName, Group, Joined, PullRequestRef, Scope, Tags, Trigger,
-    Verdict,
+    Assigned, Body, Build, Config, Decision, Event, Fix, GateName, Group, Joined, PrState, PullRequestRef, Scope, Tags,
+    Trigger, Verdict,
 };
-use co_fixtures::github::FakeGitHub;
-use co_fixtures::store::repository;
+use co_fixtures::github::{FakeGitHub, opened};
+use co_fixtures::store::{command, repository};
 use co_fixtures::tasks::{HEAD, REPO, TaskFolder, URL};
 use co_fixtures::{Prepared, Suite};
 use co_fixtures::{account, name};
-use co_github::{Carry, CarryError, Known, PrState, PullRequest};
+use co_github::{Carry, CarryError, Known, PullRequest};
 use co_review::change::Checkout;
 use co_review::company::{Company, CompanyError};
 use co_review::diff::DiffAsk;
 use co_review::findings::Findings;
-use co_review::live::Live;
+use co_review::live::{AtHead, Live, Read};
 use co_review::verdict::Judgment;
 use co_store::roster::{CLAUDE, Change, FOLDER, Session};
 use co_store::store::StoreError;
@@ -41,7 +41,7 @@ const OLD: &str = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
 /// The PR's thread file.
 const THREAD: &str = concat!("threads/", account!(), "-", name!(), "-9.md");
 
-/// Python's `TaskCase` with the seats `reviews.toml` lists: the staffed task, the build and its config.
+/// A task with the seats `reviews.toml` lists staffed, the build and its config.
 struct Bench {
     folder: TaskFolder,
     build: Build,
@@ -75,7 +75,7 @@ impl Bench {
             folder.suite().root().join(".claude"),
         )?;
         let seats: Vec<String> = seats.iter().map(|seat| format!("{seat:?}")).collect();
-        fs::write(root.join("reviews.toml"), format!("seats = [{}]\n", seats.join(", ")))?;
+        fs::write(root.join("reviews.toml"), format!("roles = [{}]\n", seats.join(", ")))?;
         Bench::at(Build::at(root), folder)
     }
 
@@ -170,7 +170,7 @@ impl Bench {
         Live::read(&self.github, &self.config, &pr(), Some(sha))
     }
 
-    /// `co verdict` by `key` with `asked`, GitHub answering for its sha, as test_flow.py's `cli.run` records it.
+    /// `co verdict` by `key` with `asked`, GitHub answering for its sha.
     fn verdict(&self, key: &str, asked: Judgment<'_>) -> Result<Task, CompanyError> {
         let live = asked.sha.and_then(|sha| self.live(sha));
         self.co(key).verdict(&Judgment {
@@ -255,6 +255,19 @@ impl OnPr9 for Task {
             .into_iter()
             .filter_map(|entry| entry.verdict().cloned())
             .collect()
+    }
+}
+
+/// The PR open at a head that requires no group, changing `files` over the base tip `base`.
+fn live_at(files: &[&str], base: Option<&str>) -> Live {
+    Live {
+        head: HEAD.to_owned(),
+        state: PrState::Open,
+        read: Read::Head(AtHead {
+            required: Vec::new(),
+            base_sha: base.map(str::to_owned),
+            files: files.iter().map(|&file| file.to_owned()).collect(),
+        }),
     }
 }
 
@@ -391,15 +404,15 @@ fn a_verdict_on_a_pr_github_reports_closed_records_the_settle_once() -> Outcome 
     };
     bench.verdict("developer", plain(Decision::Approve, "self"))?;
     let task = bench.verdict("team-lead", plain(Decision::Changes, "read"))?;
-    let settles: Vec<&str> = task
+    let settles: Vec<PrState> = task
         .events
         .iter()
         .filter_map(|event| match &event.body {
-            Body::PrSettled(settled) => Some(settled.state.as_str()),
+            Body::PrSettled(settled) => Some(settled.state),
             _ => None,
         })
         .collect();
-    assert_eq!(settles, ["closed"]);
+    assert_eq!(settles, [PrState::Closed]);
     Ok(())
 }
 
@@ -454,7 +467,7 @@ fn a_where_outside_the_diff_is_refused() -> Outcome {
     );
     assert!(
         done.refused()
-            .contains("finding 1: where 'build/co/cli.py:40' names no file of the diff")
+            .contains("finding 1: where \"build/co/cli.py:40\" names no file of the diff")
     );
     Ok(())
 }
@@ -689,8 +702,7 @@ fn a_changes_from_an_older_head_gets_no_typed_agreement() -> Outcome {
     )?;
     let old = Live {
         head: OLD.into(),
-        files: vec!["build/co/task.py".into()],
-        ..Live::default()
+        ..live_at(&["build/co/task.py"], None)
     };
     bench.co("peer").verdict(&Judgment {
         sha: Some(OLD),
@@ -722,11 +734,7 @@ fn an_overrule_in_one_seat_lets_no_typed_verdict_in_another() -> Outcome {
     let bench = Bench::shipped()?;
     let changes = bench.typed(&Doc::of("changes", &[KEPT]))?;
     let approve = bench.typed(&Doc::of("approve", &[]))?;
-    let live = Live {
-        head: HEAD.into(),
-        files: vec!["build/co/task.py".into()],
-        ..Live::default()
-    };
+    let live = live_at(&["build/co/task.py"], None);
     let manager = bench.co("manager");
     let mut manager = manager;
     manager.verdict(&Judgment {
@@ -974,7 +982,7 @@ fn an_approve_names_the_live_head() -> Outcome {
 #[test]
 fn without_github_no_approve_is_recorded() -> Outcome {
     let mut bench = Bench::seated(&[])?;
-    let pr_only = PullRequest::open(pr(), HEAD);
+    let pr_only = opened(pr(), HEAD);
     bench.github.files.clear();
     assert_eq!(bench.live(HEAD), None, "changed_files does not answer");
     bench.github.prs.clear();
@@ -1177,7 +1185,7 @@ fn a_covers_check_names_one_decision_id() -> Outcome {
         done.refused(),
         "--checks covers:P-12, covers:x: covers: names one decision id, as covers:P-0001."
     );
-    let checks = ["covers:P-0027".to_owned()];
+    let checks = ["covers:P-0008".to_owned()];
     bench.verdict(
         "peer",
         Judgment {
@@ -1192,7 +1200,7 @@ fn a_covers_check_names_one_decision_id() -> Outcome {
 #[test]
 fn a_verdict_names_a_full_sha() -> Outcome {
     let bench = Bench::seated(&[])?;
-    for sha in [None, Some("abc"), Some("A".repeat(40).leak() as &str)] {
+    for sha in [None, Some("abc"), Some("g".repeat(40).leak() as &str)] {
         let done = bench.co("peer").verdict(&Judgment {
             decision: Some(Decision::Changes),
             sha,
@@ -1260,9 +1268,7 @@ impl Clone {
         let findings = self.bench.typed(&more.doc)?;
         let live = Live {
             head: sha.into(),
-            base_sha: self.base.clone(),
-            files: vec!["a.txt".into(), "b1.txt".into()],
-            ..Live::default()
+            ..live_at(&["a.txt", "b1.txt"], Some(&self.base))
         };
         let clone = more.clone.then_some(self.path.as_path());
         Ok(self.bench.co(key).verdict(&Judgment {
@@ -1276,9 +1282,17 @@ impl Clone {
         })?)
     }
 
+    /// Whether `co pr diff --since` prints `key` what it prints without `--since`, under a first line that holds `why`.
+    fn whole_for(&self, key: &str, why: &str) -> Outcome<bool> {
+        let printed = self.diff(key, true, None)?;
+        let (first, rest) = printed.split_once('\n').ok_or("one line alone")?;
+        let whole = self.diff(key, false, None)?;
+        Ok(first.starts_with("the whole change, ") && first.contains(why) && rest == whole)
+    }
+
     /// The PR at its last head, as GitHub answers for it.
     fn pr(&self) -> PullRequest {
-        let mut pr = PullRequest::open(pr(), self.heads.last().cloned().unwrap_or_default());
+        let mut pr = opened(pr(), self.heads.last().cloned().unwrap_or_default());
         pr.base_sha = self.base.clone();
         pr
     }
@@ -1422,7 +1436,7 @@ fn an_approve_agreeing_with_the_lead_neither_breaks_nor_starts_a_run_of_since_re
         note: "agree with the lead's drop",
         live: Some(&Live {
             head: clone.heads[2].clone(),
-            ..Live::default()
+            ..live_at(&[], None)
         }),
         ..clone.bench.ask()
     })?;
@@ -1450,7 +1464,7 @@ fn a_fourth_since_read_in_a_row_is_refused_and_a_whole_read_resets_the_count() -
     let done = clone.typed("peer", &clone.heads[4], Typed::since_approve());
     let why = done.err().map(|e| e.to_string()).unwrap_or_default();
     assert!(why.contains(refusal), "{why}");
-    assert!(clone.diff("peer", true, None).refused().contains(refusal));
+    assert!(clone.whole_for("peer", refusal)?);
     clone.typed("peer", &clone.heads[4], Typed::whole())?;
     clone.typed("peer", &clone.heads[5], Typed::since_approve())?;
     Ok(())
@@ -1475,7 +1489,7 @@ fn the_cap_is_the_sum_of_the_since_reads_in_a_row_not_each_step() -> Outcome {
         heads: clone.heads[..3].to_vec(),
         ..clone
     };
-    assert!(at_two.diff("peer", true, None).refused().contains(refusal));
+    assert!(at_two.whole_for("peer", refusal)?);
     let two = at_two.heads.pop().ok_or("head 2")?;
     let done = at_two.typed("peer", &two, Typed::since_approve());
     let why = done.err().map(|e| e.to_string()).unwrap_or_default();
@@ -1520,22 +1534,13 @@ fn every_path_prints_as_the_tree_names_it() -> Outcome {
     ];
     for path in paths {
         let entry = OsString::from_vec([b"100644,", blob.as_bytes(), b",", path].concat());
-        let added = Command::new("git")
-            .current_dir(&clone.path)
+        let added = command(&clone.path)
             .args(["update-index", "--add", "--cacheinfo"])
             .arg(entry)
             .status()?;
         assert!(added.success(), "{}", String::from_utf8_lossy(path));
     }
-    clone.path.git(&[
-        "-c",
-        "user.name=t",
-        "-c",
-        "user.email=t@t",
-        "commit",
-        "-qm",
-        "paths the copy cannot hold",
-    ])?;
+    clone.path.git(&["commit", "-qm", "paths the copy cannot hold"])?;
     let head = clone.path.git(&["rev-parse", "HEAD"])?;
     clone.heads.push(head);
     let printed = clone.diff("peer", false, None)?;
@@ -1631,10 +1636,8 @@ fn since_starts_at_the_caller_s_own_last_verdict_in_its_position() -> Outcome {
         ..Typed::whole()
     };
     clone.typed("manager", &clone.heads[4], sub)?;
-    assert_eq!(
-        clone.diff("manager", true, None).refused(),
-        format!("you have no typed manager verdict on {URL}: read the whole change")
-    );
+    let none = format!("you have no typed manager verdict on {URL}: read the whole change");
+    assert!(clone.whole_for("manager", &none)?);
     Ok(())
 }
 
@@ -1684,27 +1687,22 @@ fn both_print_the_findings_of_the_caller_s_own_last_changes() -> Outcome {
 }
 
 #[test]
-fn since_from_a_head_the_clone_lacks_names_the_fetch() -> Outcome {
+fn since_from_a_head_the_clone_lacks_prints_the_whole_change_and_names_the_fetch() -> Outcome {
     let clone = Clone::open(100)?;
     let gone = "e".repeat(40);
     clone.typed("peer", &gone, Typed::whole())?;
-    let why = clone.diff("peer", true, None).refused();
     let fetch = format!(
         "has no commit {gone}: fetch it first: `git -C {} fetch origin {gone}",
         clone.path.display()
     );
-    assert!(why.contains(&fetch), "{why}");
+    assert!(clone.whole_for("peer", &fetch)?);
     Ok(())
 }
 
 #[test]
-fn since_is_refused_with_no_own_verdict() -> Outcome {
+fn since_with_no_own_verdict_prints_the_whole_change() -> Outcome {
     let clone = Clone::open(100)?;
-    assert!(
-        clone
-            .diff("peer", true, None)
-            .refused()
-            .contains(&format!("you have no typed developer verdict on {URL}"))
-    );
+    let none = format!("you have no typed developer verdict on {URL}");
+    assert!(clone.whole_for("peer", &none)?);
     Ok(())
 }

@@ -1,4 +1,4 @@
-//! GitHub's webhook deliveries. The listener, `co hook-listen`: a tunnel brings each delivery to 127.0.0.1:18795, where
+//! GitHub's webhook deliveries. The listener, `co webhook`: a tunnel brings each delivery to 127.0.0.1:18795, where
 //! its size is capped, its signature checked against the secret, and only then its kind, repository, number and head
 //! read and handed to the daemon as a [`GitHubEvent`](crate::event::GitHubEvent). It holds the secret and nothing
 //! else. The daemon's [`Notices`] route reads each event's PR again on GitHub and tells the member who linked it; of
@@ -6,6 +6,7 @@
 //! `build/issues.toml` watches, the address it names.
 
 mod arrivals;
+mod counts;
 mod delivery;
 mod listener;
 mod logged;
@@ -20,8 +21,8 @@ mod request;
 mod requests;
 mod secret;
 
-pub use arrivals::Arrivals;
-pub use delivery::{Delivery, Kind, NotADelivery, NotASha, Sha, Unwatched};
+pub use arrivals::{Arrivals, Misses};
+pub use delivery::{Delivery, Kind, NotADelivery, Unwatched};
 pub use listener::{CONNECTIONS, HEAD_DEADLINE, Listener, PORT, READ_DEADLINE};
 pub use notices::{
     Full, GitHubPorts, GitHubSettlements, Ledgers, Notices, Notify, RoomNotices, Settles, TaskSettles, Unlinked,

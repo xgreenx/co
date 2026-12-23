@@ -4,7 +4,7 @@
 //! while a child another test started still holds it open.
 
 mod agent;
-mod check;
+mod awaited;
 mod cli;
 mod command;
 mod company;
@@ -15,12 +15,10 @@ mod heard;
 mod hold;
 mod hook;
 mod hook_notes;
-mod intake;
 mod knowledge;
 mod layers;
 mod ledger;
 mod lines;
-mod memory;
 mod msg;
 mod note_reader;
 mod pr;
@@ -29,11 +27,11 @@ mod publish;
 mod queue;
 mod rank;
 mod resumer;
-mod retired;
 mod ring;
 mod roles;
 mod shims;
 mod staff;
+mod stand_in;
 mod triggers;
 mod watch;
 mod write;

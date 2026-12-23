@@ -3,13 +3,14 @@
 use std::fmt;
 use std::sync::LazyLock;
 
+use co_core::pattern;
 use regex::Regex;
 
 /// A company message's id, such as `M-1`.
-static MESSAGE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"M-\d+").expect("MESSAGE is a valid pattern"));
+static MESSAGE: LazyLock<Regex> = pattern!(r"M-\d+");
 
-/// The prompt that sends a session to its unread messages, by id: the watcher's wake, and the prompt of an inbox-push
-/// mod a session loaded before 0.2.0 (`co msg unread --hook`). `co` is the path of the `co` command it names.
+/// The prompt that sends a session to its unread messages, by id: the watcher's wake. `co` is the path of the
+/// `co` command it names.
 pub struct Summon<'a> {
     /// The unread messages' ids.
     pub ids: Vec<&'a str>,

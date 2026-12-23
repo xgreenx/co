@@ -13,15 +13,26 @@ use crate::queue::{Resolve, ResolveRoute, Resolved};
 use crate::send::{Resolves, Sending};
 
 impl Answer<ResolveRoute> for Sending {
-    /// Answers, hands on or parks the caller's ask. An answer to a message that is no open ask of the caller's goes as
-    /// a plain message; its hand or park is refused.
+    /// Answers, hands on or parks the caller's ask. An answer to a message that is no open ask of the caller's goes out
+    /// and resolves nothing; its hand or park is refused.
     fn answer(&self, asking: &Asking, ask: Resolve) -> Result<Resolved, Refusal> {
         match ask {
-            Resolve::Re { item, to, text, notice } => {
+            Resolve::Re {
+                item,
+                to,
+                text,
+                notice,
+                ask,
+            } => {
                 let answer = Outgoing {
                     address: to,
                     text,
-                    kind: if notice { Kind::Notice } else { Kind::Ask },
+                    kind: match (notice, ask) {
+                        (true, true) => return Err(Refusal::new("a notice asks nothing back: send one or the other")),
+                        (true, false) => Kind::Notice,
+                        (false, true) => Kind::Ask,
+                        (false, false) => Kind::Answer,
+                    },
                     no_deadline: false,
                     merge: None,
                 };
@@ -37,23 +48,28 @@ impl Sending {
     /// `answer` to the caller's ask `item`, sent to the ask's sender, whom its address must name, or to the standing
     /// member that has the name of a sender that left the staff. With none but the caller, it is logged to the sender,
     /// so the ask closes. As a notice, it is an acknowledgement that rides with the sender's next wake. When `item` is
-    /// no open ask of the caller's, the same message to its address, resolving nothing; one that repeats the answer
-    /// `item` got is that answer.
+    /// no open ask of the caller's, the same message to its address, resolving nothing: it asks nothing back where the
+    /// member it goes to sent the caller `item`, and is a new message where not. One that repeats the answer `item` got
+    /// is that answer.
     fn re(&self, asking: &Asking, item: MessageId, answer: Outgoing) -> Result<Resolved, Refusal> {
         let to = answer.address.as_str();
         let member = asking.member.as_str();
         let sender = self
             .room
             .read(|mailroom| mailroom.inbox(member).ask(item).map(|ask| ask.sender.clone()));
-        let reach = self.staff.reach(self.now())?;
+        let reach = self.staff.reach()?;
         let directory = &reach.directory;
         let asker = match sender {
-            Some(sender) => Some(Asker { item, sender, member }.named(to, directory)?),
+            Some(sender) => Some(Asker { item, sender, member }.named(&answer.address, directory)?),
             // One member's address is the one an answer has, so the same answer sent again is told as a repeat.
-            None => match directory.resolve(to)?.as_slice() {
+            None => match directory.resolve(&answer.address)?.as_slice() {
                 [one] => Some(one.clone()),
                 _ => None,
             },
+        };
+        let own = match &asker {
+            Some(asker) => self.wrote(asker, item, member, directory)?,
+            None => false,
         };
         let answer = Outgoing {
             address: asker.clone().unwrap_or_else(|| to.to_owned()),
@@ -62,12 +78,25 @@ impl Sending {
         let resolves = asker.map(|asker| Resolves {
             id: item,
             answers: Some(asker),
+            own,
         });
         let logged = self.send(asking, answer, resolves)?;
-        Ok(match logged.resolved {
+        Ok(match logged.resolved || own {
             true => Resolved::Sent(logged.sent),
             false => Resolved::Plain(logged.sent),
         })
+    }
+
+    /// Whether `item` is a message of `asker`'s, or of the member it stands for, that reached `member`.
+    fn wrote(&self, asker: &str, item: MessageId, member: &str, directory: &Directory) -> Result<bool, Refusal> {
+        let line = self.room.read(|mailroom| mailroom.line(item));
+        let sent = line
+            .map(|line| line.message())
+            .transpose()
+            .map_err(|e| Refusal::new(format!("the daemon's log cannot be read: {e}")))?;
+        Ok(sent.is_some_and(|sent| {
+            sent.to.iter().any(|to| to == member) && (sent.sender == asker || directory.heir(&sent.sender) == asker)
+        }))
     }
 
     /// The caller's ask `item` handed on to the member `to`, with the caller's `text`, as a new ask in `to`'s queue.
@@ -75,11 +104,11 @@ impl Sending {
     /// ask's own sender, whom an answer reaches.
     fn hand(&self, asking: &Asking, item: MessageId, to: &MemberName, text: String) -> Result<SentTo, Refusal> {
         let member = asking.member.as_str();
-        let to = to.0.as_str();
+        let to = to.as_str();
         let sender = self
             .room
             .read(|mailroom| mailroom.open_ask(member, item).map(|ask| ask.sender.clone()))?;
-        let reach = self.staff.reach(self.now())?;
+        let reach = self.staff.reach()?;
         let directory = &reach.directory;
         let named = directory.resolve(to)?;
         let taker = match named.as_slice() {
@@ -108,6 +137,7 @@ impl Sending {
         let resolves = Resolves {
             id: item,
             answers: None,
+            own: false,
         };
         self.send(asking, handed, Some(resolves)).map(|logged| logged.sent)
     }
@@ -132,8 +162,8 @@ impl Sending {
         // daemon's start reads every PR an ask waits on.
         if let Until::Settled(pr) = &until {
             match self.settlements.settled(pr) {
-                Ok(false) => {}
-                Ok(true) => {
+                Ok(None) => {}
+                Ok(Some(_)) => {
                     return Err(Refusal::new(format!(
                         "{pr} is merged or closed already: {item} would wait for nothing"
                     )));
@@ -194,8 +224,8 @@ impl Sending {
     /// the next webhook or the daemon's next start.
     fn settled_meanwhile(&self, pr: &PullRequestRef) {
         match self.settlements.settled(pr) {
-            Ok(false) => {}
-            Ok(true) => {
+            Ok(None) => {}
+            Ok(Some(_)) => {
                 if let Err(error) = self.room.settle(pr, self.now(), None) {
                     tracing::warn!(%pr, %error, "queue.resolve: a PR that settled during its park did not log");
                 }

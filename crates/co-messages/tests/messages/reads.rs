@@ -2,7 +2,7 @@
 //! of its mail, what it may not read, what of it and of the lessons it owes holds its forward steps, and that the staff
 //! is read with the mailroom's lock let go.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 use std::sync::mpsc::{self, Receiver, SyncSender};
 use std::sync::{Arc, Mutex};
 use std::thread;
@@ -10,7 +10,8 @@ use std::time::Duration;
 
 use co_core::company::OWNER;
 use co_core::daemon::{Caller, Handler, Reply, Route};
-use co_core::{At, Clock, MemberName, Refusal, TaskId};
+use co_core::{At, Clock, Refusal, TaskId};
+use co_fixtures::member_name;
 use co_messages::answer::{Answer, Asking, Identify, Served};
 use co_messages::envelope::{
     InboxAsk, InboxRoute, Kind, MessageId, ReadRoute, Received, Sender, ShowRoute, Unread, UnreadRoute,
@@ -19,7 +20,7 @@ use co_messages::members::{Reach, Staff};
 use co_messages::messages::mailroom::{History, Mailroom};
 use co_messages::messages::record::{Record, Sent, Wake};
 use co_messages::messages::room::Room;
-use co_messages::messages::{PANEL, WATCHER};
+use co_messages::messages::{HELD, PANEL, WATCHER};
 use co_messages::msg::delivered::Deliveries;
 use co_messages::msg::reads::Reading;
 use co_messages::queue::{Item, OpenRoute, Owing};
@@ -65,7 +66,7 @@ struct Fixed {
 }
 
 impl Staff for Fixed {
-    fn reach(&self, _: At) -> Result<Reach, Refusal> {
+    fn reach(&self) -> Result<Reach, Refusal> {
         if let Some((entered, release)) = self.gate.lock().unwrap_or_else(|e| panic!("{e}")).take() {
             entered.send(()).unwrap_or_else(|e| panic!("{e}"));
             release.recv().unwrap_or_else(|e| panic!("{e}"));
@@ -101,7 +102,7 @@ struct Me;
 impl Identify for Me {
     fn asking(&self, _: &Caller) -> Result<Asking, Refusal> {
         Ok(Asking {
-            name: MemberName("me".to_owned()),
+            name: member_name("me"),
             member: ME.parse().unwrap_or_else(|e| panic!("{e}")),
             session: ME.parse().unwrap_or_else(|e| panic!("{e}")),
         })
@@ -138,6 +139,8 @@ fn sent(n: u32, sender: &str, to: &[&str], text: &str) -> Sent {
         no_deadline: false,
         answer: false,
         reply: None,
+        asks_back: false,
+        follows: None,
         offer: false,
         wake: None,
     }
@@ -169,7 +172,6 @@ impl Desk {
         let staff = Arc::new(Fixed {
             reach: Reach {
                 directory: Arc::new(directory()),
-                paused: BTreeMap::new(),
             },
             gate: Mutex::new(None),
         });
@@ -288,17 +290,12 @@ fn unread_counts_each_name_s_members_and_refuses_a_name_that_names_none() {
         sent(2, LEAD, &[ME], "two"),
         sent(3, LEAD, &[OTHER], "three"),
     ]);
-    let names = |names: &[&str]| {
-        names
-            .iter()
-            .map(|name| MemberName((*name).to_owned()))
-            .collect::<Vec<_>>()
-    };
+    let names = |names: &[&str]| names.iter().map(|name| member_name(name)).collect::<Vec<_>>();
     let counts = desk
         .ask::<UnreadRoute>(&names(&["me", "developer", "lead-1"]))
         .unwrap_or_else(|e| panic!("{e}"));
     let count = |name: &str, count: u32| Unread {
-        name: MemberName(name.to_owned()),
+        name: member_name(name),
         count,
     };
     assert_eq!(counts, [count("me", 2), count("developer", 3), count("lead-1", 0)]);
@@ -308,7 +305,9 @@ fn unread_counts_each_name_s_members_and_refuses_a_name_that_names_none() {
 
 /// The caller's open items are its unread messages, oldest first, a member's, the watcher's and the owner's
 /// panel's alike, each sender named as the inbox names it; a message it read, or one to another member, is none, and
-/// a read clears the rest.
+/// a read clears the rest. A sender whose logged name is no name goes by its session.
+///
+/// Break: refuse the queue for one odd name, and every command that reads it is refused.
 #[test]
 fn the_caller_s_open_items_are_its_unread_messages_from_any_sender() {
     let desk = Desk::new(&[
@@ -324,32 +323,71 @@ fn the_caller_s_open_items_are_its_unread_messages_from_any_sender() {
             notice: true,
             ..sent(6, LEAD, &[ME], "a member's notice")
         },
+        Sent {
+            name: "../lead-1".to_owned(),
+            ..sent(7, LEAD, &[ME], "its name is no name")
+        },
+        sent(8, "nobody at all", &[ME], "its sender is no member"),
     ]);
     desk.ask::<ReadRoute>(&vec![id(5)]).unwrap_or_else(|e| panic!("{e}"));
     let open = desk.ask::<OpenRoute>(&()).unwrap_or_else(|e| panic!("{e}"));
-    let unread = |n: u32, from: &str, wake: Wake| Item::Unread {
+    let unread = |n: u32, from: &str, wake: Wake, quiet: bool| Item::Unread {
         id: id(n),
-        from: MemberName(from.to_owned()),
+        from: member_name(from),
         at: at(),
         wake,
+        quiet,
         landed: None,
     };
     assert_eq!(
         open,
         [
-            unread(1, "lead-1", Wake::Now),
-            unread(2, WATCHER, Wake::Now),
-            unread(3, PANEL, Wake::Now),
-            unread(6, LEAD, Wake::Ride),
+            unread(1, "lead-1", Wake::Now, false),
+            unread(2, WATCHER, Wake::Now, false),
+            unread(3, PANEL, Wake::Now, false),
+            unread(6, LEAD, Wake::Ride, true),
+            unread(7, LEAD, Wake::Now, false),
         ]
     );
     assert_eq!(
         open.iter().map(Item::holds_a_turn).collect::<Vec<_>>(),
-        [true, true, true, false]
+        [true, true, true, false, true]
     );
-    desk.ask::<ReadRoute>(&vec![id(1), id(2), id(3), id(6)])
+    desk.ask::<ReadRoute>(&vec![id(1), id(2), id(3), id(6), id(7)])
         .unwrap_or_else(|e| panic!("{e}"));
     assert_eq!(desk.ask::<OpenRoute>(&()), Ok(Vec::new()));
+}
+
+/// An unread message holds its recipient's step and its turn's end where it asks for something: an ask, the owner's
+/// panel, an answer that is no notice, and the watcher's word of the owner's hold. A notice and an offer hold neither.
+/// Break: hold on every unread message, and the watcher's notice refuses a step; drop the hold's word from what holds,
+/// and a step runs over it.
+#[test]
+fn an_unread_notice_or_offer_holds_neither_a_step_nor_a_turn() {
+    let notice = |n: u32, sender: &str, text: &str| Sent {
+        notice: true,
+        ..sent(n, sender, &[ME], text)
+    };
+    let desk = Desk::new(&[
+        sent(1, LEAD, &[ME], "an ask"),
+        sent(2, PANEL, &[ME], "the owner's words"),
+        Sent {
+            answer: true,
+            ..sent(3, LEAD, &[ME], "an answer")
+        },
+        notice(4, WATCHER, HELD.as_str()),
+        notice(5, WATCHER, "a check passed"),
+        notice(6, LEAD, "main moved"),
+        Sent {
+            offer: true,
+            ..sent(7, LEAD, &[ME], "a free row")
+        },
+    ]);
+    let open = desk.ask::<OpenRoute>(&()).unwrap_or_else(|e| panic!("{e}"));
+    let held = |holds: fn(&Item) -> bool| open.iter().map(holds).collect::<Vec<_>>();
+    let expected = [true, true, true, true, false, false, false];
+    assert_eq!(held(Item::holds_a_step), expected);
+    assert_eq!(held(Item::holds_a_turn), expected);
 }
 
 /// After its unread messages and asks, the caller's open items name each closed task it owes its answer on,
@@ -366,9 +404,10 @@ fn the_caller_s_open_items_end_with_the_closed_tasks_it_owes_its_answer_on() {
     };
     let unread = Item::Unread {
         id: id(1),
-        from: MemberName(LEAD.to_owned()),
+        from: member_name(LEAD),
         at: at(),
         wake: Wake::Now,
+        quiet: false,
         landed: None,
     };
     assert_eq!(open, [unread, learned("T-0002"), learned("T-0004")]);

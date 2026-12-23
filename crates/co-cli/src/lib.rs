@@ -2,12 +2,18 @@
 
 #![deny(dead_code)]
 #![deny(missing_docs)]
-#![deny(clippy::panic, clippy::print_stderr, clippy::print_stdout, clippy::unwrap_used)]
+#![deny(
+    clippy::expect_used,
+    clippy::panic,
+    clippy::print_stderr,
+    clippy::print_stdout,
+    clippy::unwrap_used
+)]
 
 /// Each area's commands, one clap enum per area. Each top-level name belongs to one area.
 pub mod cmd {
     pub mod agent;
-    pub mod check;
+    pub mod awaited;
     pub mod company;
     pub mod daemon;
     pub mod env_file;
@@ -16,12 +22,12 @@ pub mod cmd {
     pub mod knowledge;
     pub mod ledger;
     pub mod limits;
-    pub mod live;
     pub mod memory;
     pub mod msg;
     pub mod note;
     pub mod prs;
     pub mod roles;
+    pub mod settings;
     pub mod shims;
     pub mod staff;
     pub mod task;
@@ -32,11 +38,10 @@ pub mod cmd {
 }
 
 // The crates a company's own tests of its tables use, so its package depends on this one alone.
-pub use {co_adapters, co_check, co_command, co_core, co_fidelity, co_memory, co_reader, co_roles, co_watch};
+pub use {co_adapters, co_command, co_core, co_fidelity, co_memory, co_reader, co_roles, co_watch};
 
 mod landing;
 pub mod main_head;
-pub mod retired;
 pub mod wake;
 
 use std::cell::OnceCell;
@@ -49,11 +54,12 @@ use std::time::Duration;
 
 use clap::{Parser, Subcommand};
 use cmd::daemon::hearing::StoreHearing;
+use cmd::msg::Desk;
 use cmd::{
-    agent::AgentArgs, check::CheckArgs, company::CompanyArgs, daemon::DaemonArgs, fidelity::FidelityArgs,
-    hook::HookArgs, knowledge::KnowledgeArgs, ledger::LedgerArgs, limits::LimitsArgs, live::LiveArgs,
-    memory::MemoryArgs, msg::MsgArgs, prs::PrsArgs, roles::RolesArgs, shims::ShimsArgs, staff::StaffArgs,
-    task::TaskArgs, timeout::TimeoutArgs, update::CommandsArgs, update::UpdateArgs, usage::UsageArgs, watch::WatchArgs,
+    agent::AgentArgs, awaited::WaitCommand, company::CompanyArgs, daemon::DaemonArgs, fidelity::FidelityArgs,
+    hook::HookArgs, knowledge::KnowledgeArgs, ledger::LedgerArgs, limits::LimitsArgs, memory::MemoryArgs, msg::MsgArgs,
+    prs::PrsArgs, roles::RolesArgs, settings::SettingsArgs, shims::ShimsArgs, staff::StaffArgs, task::TaskArgs,
+    timeout::TimeoutArgs, update::CommandsArgs, update::UpdateArgs, usage::UsageArgs, watch::WatchArgs,
 };
 use co_core::company::SAMPLE;
 use co_core::daemon::{self, Daemon, Socket, StoreId, StoreKind};
@@ -68,10 +74,16 @@ use landing::Landing;
 use std::io::{self, Write};
 use std::process::ExitCode;
 
+/// The exit code of a command whose answer is no, or that nothing came to. 0 is yes or done, 1 says `co` refused or
+/// failed, and 2 that the call was wrong.
+pub const NO: u8 = 3;
+
 /// The variable naming a plain folder of tasks to run against, for tests and dry runs.
+const CO_STORE: &str = "CO_STORE";
+/// The name it had before, read where `CO_STORE` is unset.
 const COMPANY_TASKS: &str = "COMPANY_TASKS";
 
-/// The copy of the store `COMPANY_TASKS` names, and the company's own store beside it, which the copy's writes keep
+/// The copy of the store `CO_STORE` names, and the company's own store beside it, which the copy's writes keep
 /// out of; none where the build is in no checkout.
 struct Copied<'a> {
     folder: &'a Path,
@@ -92,8 +104,8 @@ pub trait Command: Sized {
     /// item, and a `Read` gets a store open to read only.
     fn queue(&self) -> QueueCheck;
 
-    /// Whether running this forward step settles `item`, an open item of its caller's, so that it does not wait on it.
-    fn settles(&self, _item: &Item, _company: &Company<'_>) -> bool {
+    /// Whether this forward step does not wait on `item`, an open item of its caller's: one it settles, for example.
+    fn passes(&self, _item: &Item, _company: &Company<'_>) -> bool {
         false
     }
 
@@ -192,14 +204,16 @@ mod gate {
 
     impl Context<'_> {
         /// Runs `command` as its caller's queue allows: a forward step only while the daemon names no open item of
-        /// the caller's but those the step settles, and refused when the daemon cannot say; a stop, a resolution or a
-        /// read at once. While only messages its transcript holds are open, the step waits for the model's line there.
+        /// the caller's that holds a step but those it passes, and refused when the daemon cannot say; the first
+        /// write of a new store, a stop, a resolution or a read at once. While only messages its transcript holds are
+        /// open, the step waits for the model's line there.
         pub fn run<C: Command>(&mut self, command: C) -> Result<ExitCode, Refusal> {
             let level = command.queue();
-            if level == QueueCheck::Forward {
+            // A store that holds nothing holds no item either, and its first write may come before its daemon.
+            if level == QueueCheck::Forward && !self.company.writer()?.is_new()? {
                 let look = || -> Result<Vec<Item>, Refusal> {
                     let mut open = self.company.queue()?;
-                    open.retain(|item| !command.settles(item, &self.company));
+                    open.retain(|item| item.holds_a_step() && !command.passes(item, &self.company));
                     Ok(open)
                 };
                 let mut open = look()?;
@@ -241,17 +255,27 @@ mod gate {
             Ok(self.stores.reader.get_or_init(|| store))
         }
 
-        /// The company's store, writable.
+        /// The company's store, writable, its folder made when it is missing, starting `co publish` after each write
+        /// that leaves commits unpublished.
         fn writer(&self) -> Result<&Arc<Store>, Refusal> {
             if let Some(store) = self.stores.writer.get() {
                 return Ok(store);
             }
-            let store = Arc::new(self.open()?);
+            let store = self.open()?;
+            store.start()?;
+            let publish = match self.copy()? {
+                Some(_) => None,
+                None => self.publish(store.root()),
+            };
+            let store = Arc::new(match publish {
+                Some(publish) => store.publishing(publish),
+                None => store,
+            });
             Ok(self.stores.writer.get_or_init(|| store))
         }
 
-        /// The plain folder `COMPANY_TASKS` names, else the company's store in the main checkout, its events stamped
-        /// by the company's clock, starting `co publish` after each write that leaves commits unpublished.
+        /// The plain folder `CO_STORE` names, else the company's store in the main checkout, its events stamped
+        /// by the company's clock.
         fn open(&self) -> Result<Store, Refusal> {
             let store = match self.copy()? {
                 Some(Copied {
@@ -262,11 +286,7 @@ mod gate {
                 None => {
                     let main = self.main_checkout()?;
                     Company::serves_one()?;
-                    let store = Store::company(&main, &self.config()?.approvals, System::default());
-                    match self.publish(store.root()) {
-                        Some(publish) => store.publishing(publish),
-                        None => store,
-                    }
+                    Store::company(&main, &self.config()?.approvals, System::default())
                 }
             };
             Ok(store.with_clock(Shared(Arc::clone(&self.clock))))
@@ -287,13 +307,10 @@ impl fmt::Display for Open<'_> {
                     "\n- ask {id} from {from} at {at}: answer it (co msg send {from} --re {id}, with --notice for an \
                      acknowledgement), hand it on (co msg hand {id} <member>) or park it (co msg park {id} --until \
                      <event> --reason <why>)",
-                    from = from.0
                 )?,
-                Item::Unread { id, from, at, .. } => write!(
-                    f,
-                    "\n- unread {id} from {from} at {at}: read it (co msg show {id})",
-                    from = from.0
-                )?,
+                Item::Unread { id, from, at, .. } => {
+                    write!(f, "\n- unread {id} from {from} at {at}: read it (co msg show {id})")?
+                }
                 Item::Learned { task } => write!(
                     f,
                     "\n- learned {task}: say what you learned (co memory learned {task} <N-… or nothing>)"
@@ -344,6 +361,11 @@ impl<'a> Company<'a> {
         &self.build
     }
 
+    /// The clock the company's time and its store's are told by.
+    pub(crate) fn clock(&self) -> Arc<dyn Clock + Send + Sync> {
+        Arc::clone(&self.clock)
+    }
+
     /// Now.
     pub fn now(&self) -> Timestamp {
         self.clock.now()
@@ -356,9 +378,14 @@ impl<'a> Company<'a> {
         }
         let home = match self.var("HOME") {
             Some(home) => Home::at(home),
-            None => Home::of_user().map_err(|e| Refusal::new(format!("no home folder: {e}")))?,
+            None => Company::user_home()?,
         };
         Ok(self.home.get_or_init(|| home))
+    }
+
+    /// The home the user database names, whatever `HOME` says.
+    pub(crate) fn user_home() -> Result<Home, Refusal> {
+        Home::of_user().map_err(|e| Refusal::new(format!("no home folder: {e}")))
     }
 
     /// The main checkout, whose `.tasks` is the company's store: found once per call.
@@ -373,12 +400,13 @@ impl<'a> Company<'a> {
         Ok(self.main.get_or_init(|| main).clone())
     }
 
-    /// Whether this binary may open a company's own store. One of the sample's settings is refused: its owner is no word
+    /// Whether this binary may open a company's own store. One of the sample's settings
+    /// is refused: its owner is no word
     /// of that store, so it would read the company's rows wrongly and write wrong ones.
     pub fn serves_one() -> Result<(), Refusal> {
         match SAMPLE {
             true => Err(Refusal::new(
-                "this co is built with the sample's settings and opens no company's store: name a copy in COMPANY_TASKS, \
+                "this co is built with the sample's settings and opens no company's store: name a copy in CO_STORE, \
                  or run the co that `co update` installed",
             )),
             false => Ok(()),
@@ -401,7 +429,7 @@ impl<'a> Company<'a> {
         Some(Spawn::new(program, home.state_dir(&id).join(LOG)))
     }
 
-    /// The session running the command: the one the environment names beside a `COMPANY_TASKS` folder, else the
+    /// The session running the command: the one the environment names beside a `CO_STORE` folder, else the
     /// Claude Code process above, which a command cannot pose as by setting its variables. Its record is read under
     /// the home the user database names, never `HOME`: a headless claude is named by its record, so a home the
     /// command chose would name any session.
@@ -412,41 +440,40 @@ impl<'a> Company<'a> {
         let session = match self.copy()? {
             Some(_) => Session::from_env(self.env, None),
             None => {
-                let user = Home::of_user().map_err(|e| Refusal::new(format!("no home folder: {e}")))?;
+                let user = Company::user_home()?;
                 Session::of_process(&user)
             }
-        }
-        .map_err(|e| Refusal::new(e.to_string()))?;
+        }?;
         Ok(self.session.get_or_init(|| session))
     }
 
-    /// The Claude conversation the command runs in: the one the environment names beside a `COMPANY_TASKS` folder, else
+    /// The Claude conversation the command runs in: the one the environment names beside a `CO_STORE` folder, else
     /// the one the Claude Code process above runs, started or resumed; none outside one.
     pub fn conversation(&self) -> Result<Option<String>, Refusal> {
         if self.copy()?.is_some() {
             return Ok(self.session()?.claude.clone());
         }
-        let user = Home::of_user().map_err(|e| Refusal::new(format!("no home folder: {e}")))?;
+        let user = Company::user_home()?;
         Ok(SessionRecords(user.claude_sessions()).conversation(&Pid::own().ancestors()))
     }
 
     /// The caller's name as the company's directory in `store` gives it, or its session id when it is no member.
     pub fn caller(&self, store: &Store) -> Result<String, Refusal> {
         let session = self.session()?;
-        let directory = Directory::load(store).map_err(|e| Refusal::new(e.to_string()))?;
+        let directory = Directory::load(store)?;
         Ok(directory
             .member(session)
             .map_or(session.id.as_str(), |member| directory.label(member))
             .to_owned())
     }
 
-    /// The home of the store's daemon, whose Claude Code records and transcripts tell each member's conversation, as
-    /// Python's `process.RECORDS` reads them: `HOME`'s beside a `COMPANY_TASKS` folder, else the user database's, which a
-    /// command cannot redirect by setting `HOME`.
+    /// The home of the store's daemon, whose Claude Code records and transcripts tell each member's conversation:
+    /// `HOME`'s beside a `CO_STORE` folder, else the user database's, which a command cannot redirect by setting
+    /// `HOME`.
     pub fn records_home(&self) -> Result<Home, Refusal> {
         match self.copy()? {
             Some(_) => Ok(self.home()?.clone()),
-            None => Home::of_user().map_err(|e| Refusal::new(format!("no home folder: {e}"))),
+            None => Company::user_home(),
         }
     }
 
@@ -466,18 +493,23 @@ impl<'a> Company<'a> {
         ))
     }
 
-    /// The copy of the store `COMPANY_TASKS` names, on which the environment names the session; none without it.
+    /// The folder `CO_STORE` names; none where it is unset or empty.
+    pub(crate) fn copy_folder(&self) -> Option<&OsString> {
+        Desk::copy(self.env)
+    }
+
+    /// The copy of the store `CO_STORE` names, on which the environment names the session; none without it.
     /// Refused when it is the company's own store, the main checkout's `.tasks`, or a folder inside it, whose writes
     /// the store's next commit could take ([`LiveStore::holds`]), or when it climbs by `..`. The copy keeps its own
     /// writes out of the company's store too, through a link inside it ([`Store::beside`]). A build in no checkout
     /// has no company store, which a command without the variable refuses.
     fn copy(&self) -> Result<Option<Copied<'_>>, Refusal> {
-        let Some(folder) = self.var(COMPANY_TASKS).map(Path::new) else {
+        let Some(folder) = self.copy_folder().map(Path::new) else {
             return Ok(None);
         };
         if folder.components().any(|part| part == Component::ParentDir) {
             return Err(Refusal::new(format!(
-                "COMPANY_TASKS {}: name the folder without `..`",
+                "CO_STORE {}: name the folder without `..`",
                 folder.display()
             )));
         }
@@ -488,7 +520,7 @@ impl<'a> Company<'a> {
         let live = LiveStore::at(&store);
         match live.is_some_and(|live| live.holds(folder)) {
             true => Err(Refusal::new(format!(
-                "COMPANY_TASKS names the company's store, {}, or a folder in it: it takes a copy",
+                "CO_STORE names the company's store, {}, or a folder in it: it takes a copy",
                 store.display()
             ))),
             false => Ok(Some(Copied { folder, live })),
@@ -500,7 +532,7 @@ impl<'a> Company<'a> {
         if let Some(config) = self.config.get() {
             return Ok(config);
         }
-        let config = Config::load(&self.build).map_err(|e| Refusal::new(e.to_string()))?;
+        let config = Config::load(&self.build)?;
         Ok(self.config.get_or_init(|| config))
     }
 
@@ -509,7 +541,7 @@ impl<'a> Company<'a> {
         Ok(self.socket()?)
     }
 
-    /// The socket of the daemon serving the store, where [`Socket::of`] names it: a `COMPANY_TASKS` copy's under the
+    /// The socket of the daemon serving the store, where [`Socket::of`] names it: a `CO_STORE` copy's under the
     /// home `HOME` names, the company's under the user database's.
     pub fn socket(&self) -> Result<&Socket, Refusal> {
         if let Some(socket) = self.daemon.get() {
@@ -544,6 +576,7 @@ impl<'a> Company<'a> {
 #[derive(Debug, Parser)]
 #[command(
     name = "co",
+    version = env!("CO_VERSION"),
     about = "The company's tool: tasks, reviews, messages, the gate and the watcher."
 )]
 pub struct Cli {
@@ -552,8 +585,8 @@ pub struct Cli {
 }
 
 impl Cli {
-    /// Runs the command: the exit code it ended with (`co wait` exits 2 on a timeout, `fenced run` its child's
-    /// code), or 1 with `co: <why>` on standard error when co refused it.
+    /// Runs the command: the exit code it ended with ([`NO`] where the answer is no), or 1 with `co: <why>` on
+    /// standard error when co refused it.
     pub fn run(self) -> ExitCode {
         let env = Env::current();
         let mut out = io::stdout();
@@ -596,21 +629,27 @@ pub enum Area {
     /// `msg`: the company's messages.
     #[command(flatten)]
     Msg(MsgArgs),
-    /// `next` and `hook-listen`: what waits on the caller, and GitHub's webhook deliveries.
+    /// The owner's list: what waits on the owner now. A manager adds an item and takes it off.
+    #[command(subcommand)]
+    Wait(WaitCommand),
+    /// `next` and `webhook`: what waits on the caller, and GitHub's webhook deliveries.
     #[command(flatten)]
     Watch(WatchArgs),
-    /// `assign`, `take`, `unassign`, `handover`, `plan`, `route`, `step`, `pr`, `thread`, `verdict`, `block`, `resolve` and `run`: task actions.
+    /// `assign`, `take`, `unassign`, `handover`, `plan`, `route`, `step`, `pr`,
+    /// `thread`, `verdict`, `block`, `resolve` and `run`: task actions.
     #[command(flatten)]
     Company(CompanyArgs),
     /// The server that answers co's requests on the company store's socket.
     Daemon(DaemonArgs),
-    /// Runs rustfmt, clippy and the tests over the changed crates: what failed, then one line.
-    Check(CheckArgs),
     /// Builds the co that main names into bin/co-current; it takes no arguments.
     Update(UpdateArgs),
     /// Every command this binary serves, one a line, which `co update` asks a new binary for.
     #[command(hide = true)]
     Commands(CommandsArgs),
+    /// The settings the services read at their start, each read as they read it, which
+    /// `co update` asks before a restart.
+    #[command(hide = true)]
+    Settings(SettingsArgs),
     /// `staff`, `harness` and `join`: members and their sessions.
     #[command(flatten)]
     Staff(StaffArgs),
@@ -632,12 +671,9 @@ pub enum Area {
     /// One narrow job, read on standard input, handed to a small agent with only the tools it needs; prints only
     /// the agent's answer.
     Agent(AgentArgs),
-    /// `memory`: company memory, and the queue of memories flagged wrong or out of date.
+    /// `memory`: the notes members write for each other.
     #[command(flatten)]
     Memory(MemoryArgs),
-    /// A check of a live system: one line per value read, and exit 1 when one differs or could not be read.
-    #[command(subcommand)]
-    Live(LiveArgs),
 }
 
 impl Command for Area {
@@ -650,12 +686,13 @@ impl Command for Area {
             Area::Timeout(args) => args.queue(),
             Area::Hook(args) => args.queue(),
             Area::Msg(args) => args.queue(),
+            Area::Wait(args) => args.queue(),
             Area::Watch(args) => args.queue(),
             Area::Company(args) => args.queue(),
             Area::Daemon(args) => args.queue(),
-            Area::Check(args) => args.queue(),
             Area::Update(args) => args.queue(),
             Area::Commands(args) => args.queue(),
+            Area::Settings(args) => args.queue(),
             Area::Staff(args) => args.queue(),
             Area::Roles(args) => args.queue(),
             Area::Knowledge(args) => args.queue(),
@@ -664,13 +701,12 @@ impl Command for Area {
             Area::Prs(args) => args.queue(),
             Area::Agent(args) => args.queue(),
             Area::Memory(args) => args.queue(),
-            Area::Live(args) => args.queue(),
         }
     }
 
-    fn settles(&self, item: &Item, company: &Company<'_>) -> bool {
+    fn passes(&self, item: &Item, company: &Company<'_>) -> bool {
         match self {
-            Area::Company(args) => args.settles(item, company),
+            Area::Company(args) => args.passes(item, company),
             _ => false,
         }
     }
@@ -684,12 +720,13 @@ impl Command for Area {
             Area::Timeout(args) => checked.hand(ctx, args),
             Area::Hook(args) => checked.hand(ctx, args),
             Area::Msg(args) => checked.hand(ctx, args),
+            Area::Wait(args) => checked.hand(ctx, args),
             Area::Watch(args) => checked.hand(ctx, args),
             Area::Company(args) => checked.hand(ctx, args),
             Area::Daemon(args) => checked.hand(ctx, args),
-            Area::Check(args) => checked.hand(ctx, args),
             Area::Update(args) => checked.hand(ctx, args),
             Area::Commands(args) => checked.hand(ctx, args),
+            Area::Settings(args) => checked.hand(ctx, args),
             Area::Staff(args) => checked.hand(ctx, args),
             Area::Roles(args) => checked.hand(ctx, args),
             Area::Knowledge(args) => checked.hand(ctx, args),
@@ -698,7 +735,6 @@ impl Command for Area {
             Area::Prs(args) => checked.hand(ctx, args),
             Area::Agent(args) => checked.hand(ctx, args),
             Area::Memory(args) => checked.hand(ctx, args),
-            Area::Live(args) => checked.hand(ctx, args),
         }
     }
 }

@@ -1,4 +1,5 @@
-//! `co decision`: the owner's words on record, for whom each holds and what ends it, and the notes and members a new one
+//! `co decision`: the owner's words on record, for whom each holds and what ends it,
+//! and the notes and members a new one
 //! touches.
 
 mod asked;
@@ -15,8 +16,9 @@ use co_core::company::OWNER;
 use co_core::daemon::ask;
 use co_core::{DecisionId, NoteId, Plan, Refusal, TaskId};
 use co_github::Carry;
+use co_ledger::Signature;
 use co_ledger::decisions::{self, Decision, Draft, Held, Ledger, Level, Said, WORDS_DECIDE};
-use co_ledger::notes::{self, Move, Notes, Source, State};
+use co_ledger::notes::{self, Move, Moving, Notes, Source, State};
 use co_messages::envelope::{Kind, Outgoing, SendRoute};
 use co_review::company::Company;
 use co_store::store::Write;
@@ -58,17 +60,18 @@ pub enum DecisionCommand {
     Show(DecisionShow),
 }
 
-/// `co decision add`. While one of `--for`, `--rows`, `--ends` and `--replaces` is missing it records nothing, and prints
+/// `co decision add`. While one of `--for`, `--rows`, `--ends` and `--replaces` is
+/// missing it records nothing, and prints
 /// what each asks and the decisions nearest to it.
 #[derive(Debug, Args)]
 #[command(group(ArgGroup::new("words_from").required(true).args(["words", "words_file"])))]
 pub struct DecisionAdd {
     /// When the owner said it: 2026-11-26 or 2026-11-26T23:40Z.
     #[arg(long)]
-    pub said: String,
+    pub said: Said,
     /// file:line; a .tasks/ line must quote the words.
     #[arg(long)]
-    pub source: String,
+    pub source: decisions::Source,
     /// What was decided, in one line, in the words a re-ask would use.
     #[arg(long)]
     pub settles: String,
@@ -173,11 +176,11 @@ impl DecisionAdd {
             }
             let answered = reach.is_some() && self.replaces.is_some();
             let draft = Draft {
-                said: self.said.parse()?,
+                said: self.said,
                 words: words.clone(),
                 settles: self.settles.clone(),
                 task: self.task.as_ref().map(ToString::to_string),
-                source: self.source.parse()?,
+                source: self.source.clone(),
                 supersedes: self.replaces.and_then(Replaces::decision),
                 reach,
             };
@@ -195,15 +198,19 @@ impl DecisionAdd {
             let mut rechecked = Vec::new();
             if let Some(old) = decision.supersedes {
                 let (by, why) = (office.caller()?, format!("{} replaces {old}", decision.id));
+                let signature = Signature {
+                    by: &by,
+                    at: office.now,
+                };
                 let mut lines = Vec::new();
                 for standing in notes.resting_on(&Source::Decision { id: old }) {
                     if standing.state == State::Live {
                         let id = standing.note.id;
-                        lines.push(
-                            notes
-                                .move_to(id, Move::Waiting, &why, &by, office.now, &office.config.approvals)?
-                                .1,
-                        );
+                        let moving = Moving {
+                            to: Move::Waiting,
+                            because: &why,
+                        };
+                        lines.push(notes.move_to(id, moving, signature, &office.config.approvals)?.1);
                         rechecked.push(id);
                     }
                 }
@@ -261,7 +268,18 @@ impl DecisionEnd {
             office.managers("the decision ledger belongs")?;
             let ledger = write.read_log(decisions::LOG.folder)?.parse::<Ledger>()?;
             let approvals = &office.config.approvals;
-            let line = ledger.end(self.id, &self.why, &office.caller()?, office.now, approvals)?;
+            let line = {
+                let by = office.caller()?;
+                ledger.end(
+                    self.id,
+                    &self.why,
+                    Signature {
+                        by: &by,
+                        at: office.now,
+                    },
+                    approvals,
+                )?
+            };
             write.add_lines(decisions::LOG.folder, &[line], "decision ended")?;
             office.print_pages(write, ledger.recorded(self.id))?;
             Ok(format!("{} is over: {}\n", self.id, self.why))
@@ -354,7 +372,7 @@ impl Recorded {
             merge: None,
         };
         let sent = ask::<SendRoute>(company.daemon()?, &outgoing, ANSWER)?;
-        let names: Vec<&str> = sent.to.iter().map(|to| to.name.0.as_str()).collect();
+        let names: Vec<&str> = sent.to.iter().map(|to| to.name.as_str()).collect();
         Ok(format!("{} with {}", names.join(", "), sent.id))
     }
 

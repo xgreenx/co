@@ -1,10 +1,10 @@
-//! `Unwound`, process.py's `unwound`: a SIGTERM or SIGHUP while a block holds them wakes the block's waiter and lets
+//! `Unwound`: a SIGTERM or SIGHUP while a block holds them wakes the block's waiter and lets
 //! its teardown run before it exits `128 + signum`; once the block ends, the signals act as their defaults.
 //!
 //! A child these tests start is this test binary again, running one of the ignored entry points below by name.
 
 use std::fs;
-use std::io::{BufRead, BufReader, Write};
+use std::io::{self, BufRead, BufReader, Write};
 use std::os::unix::process::ExitStatusExt;
 use std::path::Path;
 use std::process::{Child, ChildStdout, Command as Spawn, ExitStatus, Stdio};
@@ -12,6 +12,7 @@ use std::sync::mpsc;
 use std::time::Duration;
 
 use co_core::Unwound;
+use co_fixtures::ExitsWithin as _;
 use rustix::process::{Pid as RawPid, Signal, kill_process};
 
 /// The environment variable that names the child's scratch file.
@@ -28,6 +29,7 @@ impl Helper {
         let mut child = Spawn::new(std::env::current_exe().expect("this test binary"))
             .args(["--ignored", "--exact", "--nocapture", "--test-threads=1", entry])
             .env(ARGUMENT, argument)
+            .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .spawn()
             .expect("the child starts");
@@ -55,9 +57,7 @@ impl Helper {
     fn ended(self) -> Option<ExitStatus> {
         let Helper { mut child, out } = self;
         drop(out);
-        let (send, ended) = mpsc::channel();
-        std::thread::spawn(move || send.send(child.wait()).ok());
-        ended.recv_timeout(Duration::from_secs(10)).ok()?.ok()
+        child.exits_within(Duration::from_secs(10))
     }
 }
 
@@ -81,13 +81,13 @@ fn unwinding_child() {
     std::process::exit(unwound.exit_code().expect("a signal was heard"));
 }
 
-/// The child of the released case: holds the signals, lets them go, and sleeps.
+/// The child of the released case: holds the signals, lets them go, and runs until its parent is gone.
 #[test]
 #[ignore = "the child the released case starts"]
 fn released_child() {
     drop(Unwound::hold().expect("the signals are held"));
     writeln!(std::io::stdout(), "ready:").expect("the parent reads");
-    std::thread::sleep(Duration::from_secs(30));
+    io::copy(&mut io::stdin(), &mut io::sink()).expect("its input reads");
 }
 
 /// A SIGHUP while the block lives wakes its waiter, lets the block's teardown run, and exits 129. Break: leave the

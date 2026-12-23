@@ -1,7 +1,7 @@
 //! What `msg.due` answers the ringer.
 
-use co_core::MemberName;
 use co_core::daemon::{Reply, Route};
+use co_fixtures::member_name;
 use co_messages::envelope::{Due, DueAsk, DueRoute, DueSet, MessageId, Prompting, Seq};
 use jiff::Timestamp;
 
@@ -12,7 +12,7 @@ fn a_due_ring_names_each_member_its_session_and_its_prompting_ids_alone() {
     )
     .unwrap_or_else(|e| panic!("{e}"));
     let due = Due {
-        name: MemberName("dev-2".into()),
+        name: member_name("dev-2"),
         session: "local_dev-2".parse().unwrap_or_else(|e| panic!("{e}")),
         ids: vec![
             Prompting {

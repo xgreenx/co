@@ -12,7 +12,7 @@ use std::io::{self, BufRead, BufReader};
 use std::iter;
 use std::mem;
 use std::ops::Range;
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 use std::process::ExitCode;
 use std::str::FromStr;
 use std::sync::LazyLock;
@@ -20,7 +20,7 @@ use std::time::Duration;
 
 use clap::Args;
 use co_command::shim::{Limit, LimitError};
-use co_core::{Build, ConfigError, Refusal};
+use co_core::{Build, ConfigError, Refusal, pattern};
 use jiff::Timestamp;
 use regex::Regex;
 use serde::{Deserialize, Serialize};
@@ -28,7 +28,8 @@ use thiserror::Error;
 use toml::de::Error as TomlError;
 
 use crate::Context;
-use crate::cmd::hook::rules::{ToolCall, ToolInput, ToolResponse};
+use crate::cmd::hook::call::{ToolCall, ToolInput, ToolResponse};
+use crate::cmd::hook::heard::commands;
 use crate::cmd::hook::shell::{Ran, Then};
 
 /// The trigger table's name in the build folder.
@@ -52,27 +53,21 @@ const KEPT: [&str; 2] = ["pipefail", "pipestatus"];
 /// The programs that fail when they find nothing, so at a pipe's end they are the check.
 const FINDERS: [&str; 3] = ["grep", "egrep", "rg"];
 /// An unbraced variable before a colon that zsh reads as a modifier: the modifier's letter, then the text it stood in.
-static MODIFIED: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"\$[A-Za-z_]\w*:([aAcehlpPqQrstuwWx])([\w/.&-]{3,})").expect("a valid pattern"));
+static MODIFIED: LazyLock<Regex> = pattern!(r"\$[A-Za-z_]\w*:([aAcehlpPqQrstuwWx])([\w/.&-]{3,})");
 /// A line that says a command failed.
-static FAILED: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"fatal: |error: |bad substitution|unrecognized modifier|(?i:no such file)").expect("a valid pattern")
-});
+static FAILED: LazyLock<Regex> = pattern!(r"fatal: |error: |bad substitution|unrecognized modifier|(?i:no such file)");
 /// Code in a reply: a fenced block or a span.
-static CODE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?s)```.*?```|`[^`\n]*`").expect("a valid pattern"));
+static CODE: LazyLock<Regex> = pattern!(r"(?s)```.*?```|`[^`\n]*`");
 /// A pull request's or issue's number in a link.
-static LINKED: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"/(?:pull|issues)/(\d+)").expect("a valid pattern"));
+static LINKED: LazyLock<Regex> = pattern!(r"/(?:pull|issues)/(\d+)");
 /// A link, with its text when it is Markdown's.
-static LINK: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"\[[^\]]*\]\([^)]*\)|https?://\S+").expect("a valid pattern"));
+static LINK: LazyLock<Regex> = pattern!(r"\[[^\]]*\]\([^)]*\)|https?://\S+");
 /// A pull request or issue named by its number alone: `#123`, or `PR 45`.
-static NUMBER: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"(?:^|[^\w/&\[#-])(#(\d{3,5}))\b|\b((?:PRs?|[Pp]ull requests?|[Ii]ssues?) #?(\d{2,5}))\b")
-        .expect("a valid pattern")
-});
+static NUMBER: LazyLock<Regex> =
+    pattern!(r"(?:^|[^\w/&\[#-])(#(\d{3,5}))\b|\b((?:PRs?|[Pp]ull requests?|[Ii]ssues?) #?(\d{2,5}))\b");
 
 /// Where a company message starts in a text that carries some: its header line.
-static HEADER: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?m)^M-\d+ from [\w-]+ to ").expect("a valid pattern"));
+static HEADER: LazyLock<Regex> = pattern!(r"(?m)^M-\d+ from [\w-]+ to ");
 
 /// `co hook triggers`.
 #[derive(Debug, Args)]
@@ -120,6 +115,9 @@ pub enum TableError {
     /// The table is no list of rules.
     #[error("{TABLE}: {0}")]
     Toml(#[from] TomlError),
+    /// A rule says a file, and one of its triggers speaks at no call and no company message.
+    #[error("{TABLE}: the rule {0} says a file, which only a call or a company message can bring")]
+    Unheard(String),
 }
 
 impl From<TableError> for Refusal {
@@ -190,9 +188,8 @@ impl Table {
         self
     }
 
-    /// Each live rule that `call` or a company message in its output fires, by name, with its line; free disk space is
-    /// that of `disk`.
-    pub fn said_on<'t>(&'t self, call: &ToolCall, disk: &Path) -> impl Iterator<Item = (&'t str, &'t str)> {
+    /// What each live rule that `call` or a company message in its output fires says; free disk space is that of `disk`.
+    pub fn said_on<'t>(&'t self, call: &ToolCall, disk: &Path) -> impl Iterator<Item = Said<'t>> {
         let call = Call {
             tool: call.clone(),
             query: None,
@@ -201,16 +198,23 @@ impl Table {
         self.said_at(call.events(0, 0))
     }
 
-    /// Each live rule that a company message in `text` fires, by name, with its line.
-    pub fn said_of<'t>(&'t self, text: &str) -> impl Iterator<Item = (&'t str, &'t str)> {
+    /// What each live rule that a company message in `text` fires says.
+    pub fn said_of<'t>(&'t self, text: &str) -> impl Iterator<Item = Said<'t>> {
         self.said_at(Event::messages(text, 0))
     }
 
-    /// Each live rule that one of `events` fires, by name, with its line.
-    fn said_at(&self, events: Vec<Event>) -> impl Iterator<Item = (&str, &str)> {
+    /// What each live rule that one of `events` fires says.
+    fn said_at(&self, events: Vec<Event>) -> impl Iterator<Item = Said<'_>> {
         self.live()
             .filter(move |(rule, _)| events.iter().any(|event| rule.fires_on(event)))
-            .map(|(rule, line)| (rule.name.0.as_str(), line))
+            .map(|(rule, line)| rule.said(line))
+    }
+
+    /// What each live rule that says a file says.
+    pub fn said_files(&self) -> impl Iterator<Item = Said<'_>> {
+        self.live()
+            .map(|(rule, line)| rule.said(line))
+            .filter(|said| said.file.is_some())
     }
 
     /// The program and subcommand whose exit code `call` ended with; none when a pipe or the background hides it, no
@@ -232,6 +236,25 @@ impl Table {
         let named = |verb: &str| verb.starts_with(|c: char| c.is_ascii_lowercase()) && plain(verb);
         let verb = last.verb().filter(|verb| named(verb) && plain(&last.program))?;
         Some(format!("{} {verb}", last.program))
+    }
+
+    /// The step a battery with `percent` left is at, the lowest one of a live rule not under it, with that rule's line.
+    /// A battery that gives no percent is at the highest step.
+    pub fn at_battery(&self, percent: Option<u8>) -> Option<(u8, &str)> {
+        let steps = self
+            .live()
+            .flat_map(|(rule, line)| rule.steps().map(move |step| (step, line)));
+        match percent {
+            Some(percent) => steps.filter(|(step, _)| *step >= percent).min_by_key(|(step, _)| *step),
+            None => steps.max_by_key(|(step, _)| *step),
+        }
+    }
+
+    /// The line of the first live rule for power that is back.
+    pub fn power_back(&self) -> Option<&str> {
+        self.live()
+            .find(|(rule, _)| rule.when.iter().any(|when| matches!(when, Trigger::PowerBack)))
+            .map(|(_, line)| line)
     }
 
     /// The line of the first live rule that `reply` fires, with what fired it.
@@ -260,7 +283,12 @@ impl FromStr for Table {
     type Err = TableError;
 
     fn from_str(text: &str) -> Result<Table, TableError> {
-        Ok(toml::from_str(text)?)
+        let table: Table = toml::from_str(text)?;
+        let unheard = |rule: &&Rule| rule.file().is_some() && !rule.when.iter().all(Trigger::brings_a_file);
+        match table.rule.iter().find(unheard) {
+            Some(rule) => Err(TableError::Unheard(rule.name.0.clone())),
+            None => Ok(table),
+        }
     }
 }
 
@@ -317,6 +345,38 @@ pub struct Say {
     pub live: bool,
     /// The line.
     pub line: String,
+    /// The file whose text follows the line.
+    #[serde(default)]
+    pub file: Option<UnderHome>,
+}
+
+/// A path under the home folder, written `~/a/b`: the names after `~/`, none of them `..`.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(try_from = "String")]
+pub struct UnderHome(PathBuf);
+
+impl TryFrom<String> for UnderHome {
+    type Error = String;
+
+    fn try_from(path: String) -> Result<UnderHome, String> {
+        let plain = |part: Component<'_>| matches!(part, Component::Normal(_));
+        path.strip_prefix("~/")
+            .map(Path::new)
+            .filter(|names| names.file_name().is_some() && names.components().all(plain))
+            .map(|names| UnderHome(names.to_owned()))
+            .ok_or_else(|| format!("{path:?} is no path under the home folder: write `~/`, then names without `..`"))
+    }
+}
+
+/// What a live rule says.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Said<'t> {
+    /// The rule's name.
+    pub rule: &'t str,
+    /// Its line.
+    pub line: &'t str,
+    /// The file whose text follows the line, under the home folder.
+    pub file: Option<&'t Path>,
 }
 
 impl Rule {
@@ -327,6 +387,32 @@ impl Rule {
             _ => self.tool.is_empty(),
         };
         its_tool && self.when.iter().any(|trigger| trigger.fires_on(event))
+    }
+
+    /// The file it says, under the home folder.
+    fn file(&self) -> Option<&Path> {
+        Some(&self.say.as_ref()?.file.as_ref()?.0)
+    }
+
+    /// What it says, with its line `line`.
+    fn said<'t>(&'t self, line: &'t str) -> Said<'t> {
+        Said {
+            rule: self.name.as_str(),
+            line,
+            file: self.file(),
+        }
+    }
+
+    /// The percents of the battery it speaks at.
+    fn steps(&self) -> impl Iterator<Item = u8> {
+        self.when
+            .iter()
+            .filter_map(|when| match when {
+                Trigger::Battery(steps) => Some(steps),
+                _ => None,
+            })
+            .flatten()
+            .copied()
     }
 
     /// The rule's fire at `event`.
@@ -355,6 +441,12 @@ pub enum Trigger {
     /// A pattern found in a command a Bash line runs: the program without its folder, then its arguments, with one
     /// blank between them and without their quotes. A heredoc's text is no command.
     Command(Pattern),
+    /// A pattern found in the path of a file the call wrote, with a tool or in a Bash line, by the same test as a note's
+    /// event.
+    Wrote(Pattern),
+    /// A pattern found in the text of a program the call writes, or hands to an interpreter in a heredoc or an argument.
+    /// A program that stands in a file already is not read.
+    Program(Pattern),
     /// A pattern found in a tool's output, a failed call's too.
     Output(Pattern),
     /// A pattern found in a company message: its header line, then its text.
@@ -374,9 +466,22 @@ pub enum Trigger {
     HiddenExit(Vec<Checked>),
     /// A reply to a person that names a pull request without its link.
     BareNumber,
+    /// The Mac's battery, without power, down to one of these percents. A replay does not know it, so it never fires
+    /// there.
+    Battery(Vec<u8>),
+    /// Power that is back, for a conversation told of the battery. It never fires in a replay.
+    PowerBack,
 }
 
 impl Trigger {
+    /// Whether it fires at a call or a company message, the events that bring a rule's file.
+    fn brings_a_file(&self) -> bool {
+        !matches!(
+            self,
+            Trigger::Prompt(_) | Trigger::BareNumber | Trigger::Battery(_) | Trigger::PowerBack
+        )
+    }
+
     /// Whether the trigger fires on `event`.
     fn fires_on(&self, event: &Event) -> bool {
         match (self, event) {
@@ -384,6 +489,10 @@ impl Trigger {
             (Trigger::Call(pattern), Event::Call { call, .. }) => call.names().any(|name| pattern.is_in(&name)),
             (Trigger::Command(pattern), Event::Call { call, .. }) => {
                 call.ran().iter().any(|ran| pattern.is_in(&ran.to_string()))
+            }
+            (Trigger::Wrote(pattern), Event::Call { call, .. }) => call.wrote().iter().any(|path| pattern.is_in(path)),
+            (Trigger::Program(pattern), Event::Call { call, .. }) => {
+                call.tool.programs().iter().any(|text| pattern.is_in(text))
             }
             (Trigger::Output(pattern), Event::Call { call, .. }) => pattern.is_in(call.output()),
             (Trigger::Message(pattern), Event::Message { text, .. })
@@ -645,6 +754,18 @@ impl Call {
             .unwrap_or_default()
     }
 
+    /// The path of each file it wrote.
+    fn wrote(&self) -> Vec<String> {
+        let ran = self
+            .tool
+            .tool_input
+            .command
+            .as_deref()
+            .map(commands)
+            .unwrap_or_default();
+        self.tool.files_written(&ran)
+    }
+
     /// The longest sleep the turn waited for.
     fn slept(&self) -> Option<Duration> {
         if self.tool.tool_input.run_in_background {
@@ -715,9 +836,7 @@ impl Call {
 
     /// Whether its output went to a file.
     fn went_to_a_file(&self) -> bool {
-        let response = self.tool.tool_response.as_ref();
-        response.is_some_and(|response| response.persisted_output_path.is_some())
-            || self.output().starts_with(PERSISTED)
+        self.tool.went_to_a_file() || self.output().starts_with(PERSISTED)
     }
 
     /// All it printed: a failed call's error, else its output and its standard error.
@@ -1057,7 +1176,7 @@ enum Block {
         /// The tool.
         name: String,
         /// What the call gives the tool.
-        input: Input,
+        input: Box<Input>,
     },
     /// A tool's result.
     ToolResult {
@@ -1091,7 +1210,7 @@ struct Used {
     /// The tool.
     name: String,
     /// What the call gives it.
-    input: Input,
+    input: Box<Input>,
 }
 
 impl Used {

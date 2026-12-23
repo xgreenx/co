@@ -1,0 +1,80 @@
+{
+    "data": {
+        "p0": {
+            "pullRequest": {
+                "headRefName": "bo/two-machines",
+                "baseRefName": "main",
+                "baseRef": {
+                    "rules": {
+                        "nodes": [
+                            { "parameters": { "requiredStatusChecks": [{ "context": "ci" }, { "context": "sign-off" }] } },
+                            { "parameters": {} },
+                            { "parameters": null }
+                        ]
+                    }
+                },
+                "isCrossRepository": false,
+                "author": { "login": "acme-agent", "__typename": "Bot" },
+                "isDraft": false,
+                "head": {
+                    "nodes": [
+                        {
+                            "commit": {
+                                "oid": "3b9ad07c11e2f6458d70b1c9e4a2538f6d0c7e15",
+                                "statusCheckRollup": {
+                                    "state": "FAILURE",
+                                    "contexts": {
+                                        "nodes": [
+                                            {
+                                                "__typename": "CheckRun",
+                                                "id": "run-1",
+                                                "name": "tests on linux",
+                                                "conclusion": "SUCCESS"
+                                            },
+                                            {
+                                                "__typename": "CheckRun",
+                                                "id": "run-2",
+                                                "name": "tests on macos",
+                                                "conclusion": "CANCELLED"
+                                            },
+                                            {
+                                                "__typename": "CheckRun",
+                                                "id": "run-3",
+                                                "name": "tests on macos, second try",
+                                                "conclusion": "SUCCESS"
+                                            },
+                                            {
+                                                "__typename": "CheckRun",
+                                                "id": "run-4",
+                                                "name": "lints",
+                                                "conclusion": "CANCELLED"
+                                            },
+                                            {
+                                                "__typename": "CheckRun",
+                                                "id": "run-5",
+                                                "name": "lints",
+                                                "conclusion": "FAILURE"
+                                            },
+                                            {
+                                                "__typename": "CheckRun",
+                                                "id": "run-6",
+                                                "name": "docs",
+                                                "conclusion": null
+                                            },
+                                            {
+                                                "__typename": "CheckRun",
+                                                "id": "run-7",
+                                                "name": "ci",
+                                                "conclusion": "SUCCESS"
+                                            }
+                                        ]
+                                    }
+                                }
+                            }
+                        }
+                    ]
+                }
+            }
+        }
+    }
+}

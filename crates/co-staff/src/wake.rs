@@ -12,7 +12,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::time::Duration;
 
-use co_core::{Exited, Home, PythonText};
+use co_core::{Exited, HOST_SESSION, Home};
 use co_session::summon::Summon;
 use co_store::store::Store;
 use co_sys::NewSession;
@@ -39,8 +39,6 @@ pub const BESIDE: &str = "A headless wake of this session runs now, in your clon
 notice that it has ended, touch no clone, push nothing and run no `co` command that writes; answer whoever prompts you \
 from what you can read. `co staff card --hook` repeats this paragraph while the wake runs.\n\n";
 
-/// The variable naming the member a claude runs as.
-pub const HOST: &str = "CLAUDE_CODE_HOST_SESSION_ID";
 /// The variable that marks a claude the watcher woke.
 pub const WAKE: &str = "CO_WATCHER_WAKE";
 /// The variable claude sets in every process it starts, so a claude started inside a wake carries it.
@@ -54,7 +52,7 @@ pub struct WakeEnv {
 
 impl WakeEnv {
     /// The environment of `member`'s wake, keeping [`KEPT`] of `parent`, the watcher's own: its member id,
-    /// `CO_WATCHER_WAKE`, which keeps the inbox-push mod from listening in a run whose prompt already
+    /// `CO_WATCHER_WAKE`, which keeps a mod that delivers from listening in a run whose prompt already
     /// names the messages, and the context it compacts itself at.
     pub fn of(member: &str, parent: impl IntoIterator<Item = (OsString, OsString)>) -> WakeEnv {
         let mut vars: Vec<(OsString, OsString)> = parent
@@ -62,7 +60,7 @@ impl WakeEnv {
             .filter(|(name, _)| KEPT.iter().any(|kept| OsStr::new(kept) == name))
             .collect();
         vars.extend([
-            (HOST.into(), member.into()),
+            (HOST_SESSION.into(), member.into()),
             (WAKE.into(), "1".into()),
             (
                 "CLAUDE_CODE_AUTO_COMPACT_WINDOW".into(),
@@ -81,7 +79,7 @@ impl WakeEnv {
     /// started inherits it with claude's own marker, and is no wake.
     pub fn woken(env: &BTreeMap<String, String>) -> Option<&str> {
         let wake = env.get(WAKE).is_some_and(|wake| wake == "1") && !env.contains_key(CLAUDE_CHILD);
-        env.get(HOST).filter(|_| wake).map(String::as_str)
+        env.get(HOST_SESSION).filter(|_| wake).map(String::as_str)
     }
 
     /// Gives `command` this environment and no other.
@@ -181,7 +179,7 @@ impl Resume {
         let printed = Printed::of(&self.folder, wake.member).unwrap_or_default();
         if code != 0 || printed.is_error() {
             let said = printed.result().unwrap_or_else(|| {
-                let error = error.trim_python();
+                let error = error.trim();
                 let skip = error.chars().count().saturating_sub(300);
                 error.chars().skip(skip).collect()
             });
