@@ -1,5 +1,4 @@
-//! test_task.py's repos cases: the manager adds repos to a running task, or takes them off, and each refusal Python's
-//! `add_repos` and `remove_repos` give writes nothing.
+//! The manager adds repos to a running task, or takes them off, and a refusal writes nothing.
 
 use co_core::{PrSettled, StepTaken};
 use co_fixtures::tasks::{REPO, URL};

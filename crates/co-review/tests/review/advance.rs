@@ -1,4 +1,4 @@
-//! test_task.py's AutoSteps cases: co takes the steps a task's events decide, a linked PR and its merge, which closes
+//! co takes the steps a task's events decide, a linked PR and its merge, which closes
 //! the task recording who has not said what it learned, and records what GitHub says of its PRs. A PR is linked by its event here, as
 //! `co pr link` writes it before it advances.
 
@@ -91,7 +91,7 @@ impl Desk {
     }
 }
 
-/// test_a_linked_pr_moves_a_task_from_intake_to_execution_on_the_direct_route. Break: drop the `Routed` arm, and the
+/// A linked pr moves a task from intake to execution on the direct route. Break: drop the `Routed` arm, and the
 /// task stays at triage.
 #[test]
 fn a_linked_pr_moves_a_task_from_intake_to_execution_on_the_direct_route() -> Outcome {
@@ -113,7 +113,7 @@ fn a_linked_pr_moves_a_task_from_intake_to_execution_on_the_direct_route() -> Ou
     Ok(())
 }
 
-/// `_decided`'s note names every PR the task links, in the order they were linked, joined by ", ". Break: join them
+/// The note names every PR the task links, in the order they were linked, joined by ", ". Break: join them
 /// without the space, and the note reads `9,https://…/10`.
 #[test]
 fn a_linked_note_names_every_pr_the_task_links() -> Outcome {
@@ -130,8 +130,8 @@ fn a_linked_note_names_every_pr_the_task_links() -> Outcome {
     Ok(())
 }
 
-/// test_a_linked_pr_waits_at_triage_for_the_routes_agreement_then_goes_on, and
-/// test_a_linked_pr_leaves_a_discovery_task_at_triage. Breaks: drop the pending-agreement test, and the task goes on
+/// A linked pr waits at triage for the routes agreement then goes on, and
+/// A linked pr leaves a discovery task at triage. Breaks: drop the pending-agreement test, and the task goes on
 /// before the auditor agrees; record a route agreement without advancing, and the task waits at triage after it.
 #[test]
 fn a_linked_pr_waits_at_triage_for_the_routes_agreement_and_leaves_discovery_there() -> Outcome {
@@ -167,7 +167,7 @@ fn a_linked_pr_waits_at_triage_for_the_routes_agreement_and_leaves_discovery_the
     Ok(())
 }
 
-/// test_every_linked_pr_settled_and_one_merged_moves_execution_through_knowledge_to_learning, which now closes the
+/// Every linked pr settled and one merged moves execution through knowledge to learning, which now closes the
 /// task. Break: move on once one PR merged, and the first state moves the task with PR 10 open.
 #[test]
 fn every_linked_pr_settled_and_one_merged_moves_execution_through_knowledge_and_learning_to_done() -> Outcome {
@@ -224,8 +224,8 @@ fn the_last_pr_reported_merged_moves_a_task_whose_others_it_records_settled() ->
     Ok(())
 }
 
-/// test_a_merge_with_an_open_plan_row_stays_at_execution_until_the_row_closes, and
-/// test_a_plan_without_a_state_column_holds_a_merge_while_a_row_has_an_owner. Break: drop the open-row test, and the
+/// A merge with an open plan row stays at execution until the row closes, and
+/// A plan without a state column holds a merge while a row has an owner. Break: drop the open-row test, and the
 /// open release row lets the merge move the task.
 #[test]
 fn a_merge_with_an_open_plan_row_stays_at_execution_until_the_row_closes() -> Outcome {
@@ -265,7 +265,7 @@ fn a_merge_with_an_open_plan_row_stays_at_execution_until_the_row_closes() -> Ou
     Ok(())
 }
 
-/// test_a_second_sync_of_the_same_merge_writes_nothing_even_from_a_session_outside_the_task. Break: record the merge
+/// A second sync of the same merge writes nothing even from a session outside the task. Break: record the merge
 /// again whatever the task holds, and the second pass adds an event.
 #[test]
 fn a_second_sync_of_the_same_merge_writes_nothing_even_from_a_session_outside_the_task() -> Outcome {
@@ -278,7 +278,7 @@ fn a_second_sync_of_the_same_merge_writes_nothing_even_from_a_session_outside_th
     Ok(())
 }
 
-/// test_a_pr_linked_after_the_merge_moves_the_task_back_until_it_merges_too: a PR linked at learning moves the task
+/// A PR linked at learning moves the task
 /// back to execution. Break: drop the linked-since-step arm, and the task closes with PR 10 open.
 #[test]
 fn a_pr_linked_at_learning_moves_the_task_back_until_it_merges_too() -> Outcome {
@@ -344,7 +344,7 @@ fn a_quiet_task_closes_at_its_merge_owing_the_managers_answer_and_one_sent_back_
     Ok(())
 }
 
-/// test_a_standing_team_lead_owes_no_lessons: a close at learning records each member still owing an answer, a standing
+/// A close at learning records each member still owing an answer, a standing
 /// team lead assigned to merge never. Break: count a standing member as owing, and the record names the team lead.
 #[test]
 fn a_close_records_the_members_still_owing_and_a_standing_team_lead_owes_none() -> Outcome {
@@ -376,7 +376,7 @@ fn a_close_records_the_members_still_owing_and_a_standing_team_lead_owes_none() 
     Ok(())
 }
 
-/// test_a_merged_task_waits_at_learning_for_lessons_and_an_open_blocker. Break: drop the open-blocker test, and the
+/// A merged task waits at learning for lessons and an open blocker. Break: drop the open-blocker test, and the
 /// merge closes the task past the open B1.
 #[test]
 fn a_merged_task_waits_at_learning_for_an_open_blocker() -> Outcome {
@@ -412,7 +412,7 @@ fn a_merged_task_waits_at_learning_for_an_open_blocker() -> Outcome {
     Ok(())
 }
 
-/// test_a_standing_task_stays_at_execution_with_every_pr_merged_and_its_lessons_in. Break: drop the standing arm,
+/// A standing task stays at execution with every pr merged and its lessons in. Break: drop the standing arm,
 /// and the merge walks the task to learning.
 #[test]
 fn a_standing_task_stays_at_execution_with_every_pr_merged() -> Outcome {
@@ -433,7 +433,7 @@ fn a_standing_task_stays_at_execution_with_every_pr_merged() -> Outcome {
     Ok(())
 }
 
-/// test_the_watcher_settles_one_of_a_tasks_prs_and_a_reopened_one_counts_again: a closed PR is recorded settled, and
+/// A closed PR is recorded settled, and
 /// once open again on GitHub, reopened. Break: drop the reopen test, and PR 9 stays settled when it opens again.
 #[test]
 fn a_settled_pr_open_again_counts_again() -> Outcome {

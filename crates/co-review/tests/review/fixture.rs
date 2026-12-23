@@ -27,11 +27,11 @@ pub(crate) type Outcome<T = ()> = Result<T, Box<dyn Error>>;
 enum Place {
     /// co-fixtures' plain folder.
     Folder(Box<TaskFolder>),
-    /// A main checkout whose `.tasks` is the `tasks` branch, as test_gate.py's `Committed` writes it.
+    /// A main checkout whose `.tasks` is the `tasks` branch.
     Branch { store: Store, clones: Clones },
 }
 
-/// Python's `TaskCase`: a task, the config the company reads, and the build new tasks take their templates from.
+/// A task, the config the company reads, and the build new tasks take their templates from.
 pub(crate) struct Desk {
     place: Place,
     build: Build,

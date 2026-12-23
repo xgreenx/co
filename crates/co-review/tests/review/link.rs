@@ -1,4 +1,4 @@
-//! test_task.py's link, hold and tag cases: which checkout and member link a PR, the base where only the owner's
+//! `co pr link`, `hold` and `tag`: which checkout and member link a PR, the base where only the owner's
 //! account moves one, the review group only its author holds, a hold's order, and a tag's groups.
 
 use std::collections::BTreeSet;
@@ -76,7 +76,7 @@ impl Pr {
     }
 }
 
-/// test_link_rejects_foreign_repo_and_second_task: a PR of a repo the task does not work in does not link. Break: drop
+/// A PR of a repo the task does not work in does not link. Break: drop
 /// the repo check, and the foreign PR links.
 #[test]
 fn a_pr_of_another_repo_does_not_link() -> Outcome {
@@ -237,7 +237,7 @@ fn a_closed_task_takes_no_link() -> Outcome {
     Ok(())
 }
 
-/// test_link_from_the_prs_own_branch: a checkout of another branch is not the PR's author's. Break: drop the branch
+/// A checkout of another branch is not the PR's author's. Break: drop the branch
 /// check, and the peer's review checkout links the PR as its author.
 #[test]
 fn a_pr_links_from_its_own_branch() -> Outcome {
@@ -273,7 +273,7 @@ fn a_detached_checkout_links_no_pr_of_the_company_s_own() -> Outcome {
     Ok(())
 }
 
-/// test_link_from_a_detached_checkout_of_the_prs_head: an outside author's PR, whose linker is not its author, links
+/// An outside author's PR, whose linker is not its author, links
 /// from a detached checkout only at its head commit, and not from a checkout of another branch at that commit. Break:
 /// let a detached checkout at any commit link, and the unread or other head links.
 #[test]
@@ -322,7 +322,7 @@ fn only_the_link_that_routes_a_task_says_it_routed_it() -> Outcome {
     Ok(())
 }
 
-/// test_a_pr_an_open_task_links_cannot_link_to_another: an open task keeps its PR. Break: look the PR up in the
+/// An open task keeps its PR. Break: look the PR up in the
 /// linking task alone, and the peer links PR 9 to the later task too.
 #[test]
 fn a_pr_an_open_task_links_cannot_link_to_another() -> Outcome {
@@ -333,7 +333,7 @@ fn a_pr_an_open_task_links_cannot_link_to_another() -> Outcome {
     Ok(())
 }
 
-/// test_a_closed_tasks_pr_links_to_a_new_task_which_then_owns_it: once its task closes, a PR links to a new one,
+/// Once its task closes, a PR links to a new one,
 /// which then owns it. Break: refuse a PR any task links, and the later task's link is refused.
 #[test]
 fn a_closed_tasks_pr_links_to_a_new_task_which_then_owns_it() -> Outcome {
@@ -351,7 +351,7 @@ fn a_closed_tasks_pr_links_to_a_new_task_which_then_owns_it() -> Outcome {
     Ok(())
 }
 
-/// test_the_only_staffed_release_operator_cannot_link_its_own_release_pr: rel opened the release, so
+/// The operator rel opened the release, so
 /// no release-operator but its author was left to review it. Break: drop the only-reviewer check,
 /// and rel links its own release PR.
 #[test]
@@ -388,7 +388,7 @@ fn the_only_staffed_release_operator_cannot_link_its_own_release_pr() -> Outcome
     Ok(())
 }
 
-/// test_the_only_staffed_architect_cannot_link_its_own_pr_on_a_design_path: a design path needs an architect, and the
+/// A design path needs an architect, and the
 /// only one is the author; a path without one links. Break: drop the only-reviewer check, and the design path links.
 #[test]
 fn the_only_staffed_architect_cannot_link_its_own_pr_on_a_design_path() -> Outcome {
@@ -409,7 +409,7 @@ fn the_only_staffed_architect_cannot_link_its_own_pr_on_a_design_path() -> Outco
     Ok(())
 }
 
-/// test_the_only_staffed_architect_links_an_outside_authors_pr_on_a_design_path: an outside author's PR has no
+/// An outside author's PR has no
 /// self-review, so its linker's review counts; its login is recorded. Break: run the only-reviewer check on an outside
 /// PR, and the architect's link is refused.
 #[test]
@@ -423,7 +423,7 @@ fn the_only_staffed_architect_links_an_outside_authors_pr_on_a_design_path() -> 
     Ok(())
 }
 
-/// test_a_second_staffed_holder_of_the_position_lets_the_link_through: a reviewer holds the developer position too,
+/// A reviewer holds the developer position too,
 /// so a second holder leaves a developer's PR reviewable. Break: match the reviewer's role as is, and the link stays
 /// refused after rev-9's hire.
 #[test]
@@ -481,7 +481,7 @@ fn the_owners_and_an_outside_authors_stacked_prs_link_where_only_the_owners_acco
     Ok(())
 }
 
-/// test_a_stacked_pr_links_where_its_author_moves_the_base: in the company's repo the App moves its own bases.
+/// In the company's repo the App moves its own bases.
 /// Break: refuse every stacked PR, and this one is refused.
 #[test]
 fn a_stacked_pr_links_where_its_author_moves_the_base() -> Outcome {
@@ -494,7 +494,7 @@ fn a_stacked_pr_links_where_its_author_moves_the_base() -> Outcome {
     Ok(())
 }
 
-/// test_a_hold_names_another_linked_pr_that_is_not_held_itself: a hold waits on another PR an open task links, one
+/// A hold waits on another PR an open task links, one
 /// not held itself, and only the team lead or the manager holds. Break: drop the held-itself check, and PR 10 is held
 /// until PR 9, which waits on PR 10.
 #[test]
@@ -540,7 +540,7 @@ fn a_hold_on_a_settled_pr_is_refused() -> Outcome {
     Ok(())
 }
 
-/// test_a_tag_only_its_authors_position_could_review_is_refused_and_an_untag_takes_its_groups_back.
+/// A tag only its authors position could review is refused and an untag takes its groups back.
 /// `link` refused this through a path, and `tag` let it through. A tag joins its groups to the ones a verdict
 /// recorded, and an untag takes them back. Break: drop the only-reviewer check from `tag`, and the design tag goes
 /// through.

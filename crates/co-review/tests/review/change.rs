@@ -1,4 +1,4 @@
-//! test_review_pass.py's TreeDiffTest, and the commit reads `co pr diff` and `co verdict` make in a member's clone.
+//! The diff between two trees, and the commit reads `co pr diff` and `co verdict` make in a member's clone.
 
 use std::env;
 use std::ffi::OsString;
@@ -72,7 +72,7 @@ impl Clone {
     }
 }
 
-/// test_no_attribute_of_the_clone_hides_a_file_s_text: a `-diff` attribute prints "Binary files
+/// A `-diff` attribute prints "Binary files
 /// differ" in place of the text. Breaks: diff in the clone itself, and the tree's own `.gitattributes` hides it.
 #[test]
 fn no_attribute_of_the_clone_hides_a_file_s_text() -> Outcome {
@@ -89,7 +89,7 @@ fn no_attribute_of_the_clone_hides_a_file_s_text() -> Outcome {
     Ok(())
 }
 
-/// test_no_setting_of_the_caller_changes_the_bytes: `co pr diff --since` and `co verdict` measure one size, so two
+/// `co pr diff --since` and `co verdict` measure one size, so two
 /// members' settings must print the same diff. This binary runs [`measured_under_the_caller_s_settings`] under each
 /// setting. Breaks: drop `GIT_CONFIG_GLOBAL`, and a global `core.quotePath` prints the name unquoted; keep the caller's
 /// `GIT_*`, and its `GIT_CONFIG_COUNT` setting does; keep the caller's `GIT_*` and init the diff's repository without
@@ -189,7 +189,7 @@ fn no_setting_of_the_clone_changes_the_bytes() -> Outcome {
     Ok(())
 }
 
-/// test_a_merge_of_the_base_into_the_pr_s_files_stays_in_the_diff. Break: diff from the merge base
+/// A merge of the base into the pr's files stays in the diff. Break: diff from the merge base
 /// of the two heads, and main's line drops out.
 #[test]
 fn a_merge_of_the_base_into_the_pr_s_files_stays_in_the_diff() -> Outcome {

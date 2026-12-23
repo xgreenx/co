@@ -170,27 +170,37 @@ impl Company<'_> {
             self.warm(asked.task_id, &subject.to_string(), asked.sha);
         }
         let store = self.store;
+        self.carried(|company| {
+            store.write(|write| {
+                let task = company.judge(write, asked, &subject, decision)?;
+                let settled = asked
+                    .live
+                    .and_then(|live| live.unrecorded_settle(&task, &subject.to_string()));
+                match (&subject, settled) {
+                    (Subject::Route, _) => company.advanced(write, asked.task_id, &Seen::default()),
+                    (Subject::PullRequest(_), Some(settled)) => {
+                        company.append(write, asked.task_id, settled.into(), None)
+                    }
+                    _ => Ok(task),
+                }
+            })
+        })
+    }
+
+    /// `write`'s result, the carry answering it from what it read before ([`Carries::hold`]) and from GitHub again
+    /// after it.
+    fn carried<T>(&mut self, write: impl FnOnce(&mut Self) -> T) -> T {
         self.carry.hold(true);
-        let written = store.write(|write| {
-            let task = self.judge(write, asked, &subject, decision)?;
-            let settled = asked
-                .live
-                .and_then(|live| live.unrecorded_settle(&task, &subject.to_string()));
-            match (&subject, settled) {
-                (Subject::Route, _) => self.advanced(write, asked.task_id, &Seen::default()),
-                (Subject::PullRequest(_), Some(settled)) => self.append(write, asked.task_id, settled.into(), None),
-                _ => Ok(task),
-            }
-        });
+        let written = write(self);
         self.carry.hold(false);
         written
     }
 
-    /// Python's `Store.warm`: asks the carry, before the store lock, what a verdict on the PR at `url` at `sha` asks it
-    /// under the lock: the PR's turn, which `status.md` shows, and its ballots at `sha`. The carry reads GitHub here,
-    /// and the write reuses its answers, a failure among them (`Carries::hold`), so no other co command waits on
-    /// GitHub. A failure stops no verdict: only one that rests on an earlier verdict is refused. A task that does not
-    /// read asks nothing: the write refuses it.
+    /// Asks the carry, before the store lock, what a verdict on the PR at `url` at `sha` asks it under the lock: the
+    /// PR's turn, which `status.md` shows, and its ballots at `sha`. The carry reads GitHub here, and the write reuses
+    /// its answers, a failure among them (`Carries::hold`), so no other co command waits on GitHub. A failure stops no
+    /// verdict: only one that rests on an earlier verdict is refused. A task that does not read asks nothing: the write
+    /// refuses it.
     fn warm(&mut self, task_id: &str, url: &str, sha: Option<&str>) {
         let Ok(task) = self.store.load(task_id) else {
             return;

@@ -41,7 +41,7 @@ const OLD: &str = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
 /// The PR's thread file.
 const THREAD: &str = concat!("threads/", account!(), "-", name!(), "-9.md");
 
-/// Python's `TaskCase` with the seats `reviews.toml` lists: the staffed task, the build and its config.
+/// A task with the seats `reviews.toml` lists staffed, the build and its config.
 struct Bench {
     folder: TaskFolder,
     build: Build,
@@ -170,7 +170,7 @@ impl Bench {
         Live::read(&self.github, &self.config, &pr(), Some(sha))
     }
 
-    /// `co verdict` by `key` with `asked`, GitHub answering for its sha, as test_flow.py's `cli.run` records it.
+    /// `co verdict` by `key` with `asked`, GitHub answering for its sha.
     fn verdict(&self, key: &str, asked: Judgment<'_>) -> Result<Task, CompanyError> {
         let live = asked.sha.and_then(|sha| self.live(sha));
         self.co(key).verdict(&Judgment {
@@ -454,7 +454,7 @@ fn a_where_outside_the_diff_is_refused() -> Outcome {
     );
     assert!(
         done.refused()
-            .contains("finding 1: where 'build/co/cli.py:40' names no file of the diff")
+            .contains("finding 1: where \"build/co/cli.py:40\" names no file of the diff")
     );
     Ok(())
 }
