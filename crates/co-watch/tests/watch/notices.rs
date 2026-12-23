@@ -1398,11 +1398,10 @@ fn a_push_tells_each_reviewer_it_left_behind_how_to_read_what_changed_once() {
     assert_eq!(passed, format!("{}: {URL}: CI passed at 0123456", watched.task));
 }
 
-/// Break: take a push or a label for news of any kind, and GitHub is asked for the PR's state.
+/// Break: take a label, or a push of a PR nobody judged, for news of any kind, and GitHub is asked for its state.
 #[test]
-fn a_push_is_told_by_its_event_and_a_label_tells_nothing_neither_with_a_read_of_the_state() {
-    let judged = |folder: &TaskFolder, task: &Task| folder.approve(&task.id, "local_peer", BEFORE);
-    let watched = Watched::with(open_at(HEAD), false, judged);
+fn a_label_and_a_push_nobody_waits_for_read_no_state() {
+    let watched = Watched::with(open_at(HEAD), false, |_, _| {});
     // The start reads the state of each linked PR once.
     watched.event(Kind::PullRequestReview, Some(9));
     assert_eq!(watched.next(), watched.reviewed());
@@ -1412,24 +1411,27 @@ fn a_push_is_told_by_its_event_and_a_label_tells_nothing_neither_with_a_read_of_
         assert_eq!(watched.ask(&changed(9, change, HEAD)), Reply::Answer(()));
     }
 
-    assert_eq!(watched.next(), watched.past("local_peer"));
+    watched.ground.github.say(URL, comment("bo", 3));
+    watched.event(Kind::IssueComment, Some(9));
+    assert_eq!(watched.next(), watched.commented("bo", 3));
     assert_eq!(watched.ground.github.batched(Batch::Settlements), [] as [String; 0]);
 }
 
-/// Break: keep the first of two pushes that wait, and the reviewer is sent to a head that is gone.
+/// GitHub delivers a push again after a later one was judged. Break: take the head from the delivery, and the reviewer
+/// of the last head is sent to the one before it.
 #[test]
-fn of_two_pushes_that_wait_the_last_ones_head_is_told() {
-    let judged = |folder: &TaskFolder, task: &Task| folder.approve(&task.id, "local_peer", BEFORE);
-    let watched = Watched::with(open_at(HEAD), true, judged);
+fn a_push_delivered_late_tells_only_whom_the_head_github_holds_left_behind() {
+    let judged = |folder: &TaskFolder, task: &Task| {
+        folder.approve(&task.id, "local_architect", BEFORE);
+        folder.approve(&task.id, "local_peer", HEAD);
+    };
+    let watched = Watched::with(open_at(HEAD), false, judged);
+
+    assert_eq!(watched.ask(&changed(9, PrChange::Pushed, MERGE)), Reply::Answer(()));
     watched.event(Kind::PullRequestReview, Some(9));
+
+    assert_eq!(watched.next(), watched.past("local_architect"));
     assert_eq!(watched.next(), watched.reviewed());
-
-    for head in [MERGE, HEAD] {
-        assert_eq!(watched.ask(&changed(9, PrChange::Pushed, head)), Reply::Answer(()));
-    }
-    watched.release();
-
-    assert_eq!(watched.next(), watched.past("local_peer"));
 }
 
 /// Break: ask that a reviewer has a role on the task, and neither standing one hears of the push; drop each verdict of

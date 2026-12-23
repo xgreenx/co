@@ -43,8 +43,7 @@ pub enum WatchEvent {
 
 /// News of GitHub: what the webhook listener keeps from a signed delivery, or what a co command that changed a pull
 /// request tells: its kind, the repository, number and commit it names, and of a comment or a review from outside the
-/// repository, which one. The daemon reads every fact from GitHub but the head of a push; nothing else here is trusted
-/// beyond naming what to read.
+/// repository, which one. The daemon reads every fact from GitHub; nothing here is trusted beyond naming what to read.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct GitHubEvent {
     /// `X-GitHub-Delivery`, for dedupe; none from a co command.

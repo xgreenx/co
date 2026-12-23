@@ -2,8 +2,8 @@
 //! and by what it may be news of, a workflow's run that is no PR's by its commit. A worker re-reads what GitHub holds
 //! now and tells the member who linked the PR, once per merge, per review, per comment, per person's commit on a PR of
 //! ours, and per head and CI outcome, a red one again once a rerun fails. A PR's state is read only where its event
-//! may have moved it: a push names its new head, and a title, a label or an asked review leaves the state as it was. A
-//! merge's notice rides; it wakes only a member whose own open PR was stacked on the merged one, as a close unmerged
+//! may have moved it: a title, a label or an asked review reads none, and a push only where a reviewer judged the PR.
+//! A merge's notice rides; it wakes only a member whose own open PR was stacked on the merged one, as a close unmerged
 //! wakes that member.
 //! Passed CI rides too. A push is told to each reviewer whose verdict it left behind, in a notice that rides
 //! ([`Pushed`]). The end of a release's runs wakes the release operator who approved its commit ([`Approved`]). Of a PR
@@ -379,11 +379,11 @@ impl Notices {
         let news = match (News::of(event.kind), event.number, &event.head) {
             (Some(news), Some(number), _) => {
                 let pr = PullRequestRef { repo, number };
-                match (event.outside, event.change, &event.head) {
-                    (Some(outside), _, _) => Item::Outside(pr, news, outside),
-                    (None, Some(PrChange::Pushed), Some(head)) => Item::Pushed(pr, head.clone()),
-                    (None, Some(PrChange::Aside), _) => Item::Pr(pr, News::Aside),
-                    _ => Item::Pr(pr, news),
+                match (event.outside, event.change) {
+                    (Some(outside), _) => Item::Outside(pr, news, outside),
+                    (None, Some(PrChange::Pushed)) => Item::Pr(pr, News::Pushed),
+                    (None, Some(PrChange::Aside)) => Item::Pr(pr, News::Aside),
+                    (None, Some(PrChange::State) | None) => Item::Pr(pr, news),
                 }
             }
             _ if event.kind == Kind::Issues => Item::Issues(repo),
@@ -418,6 +418,8 @@ impl Serves for Notices {
 enum News {
     /// The PR may have moved in any way: it merged, closed, opened again or was pushed to.
     Moved,
+    /// The PR's branch was pushed to.
+    Pushed,
     /// The PR stays open at the same head, and may ask a review.
     Aside,
     /// A review was submitted.
@@ -446,8 +448,6 @@ impl News {
 enum Item {
     /// A PR, for this news of it.
     Pr(PullRequestRef, News),
-    /// An open PR, pushed to this head.
-    Pushed(PullRequestRef, Sha),
     /// A comment or a review from outside the repository, which this news of a PR is of.
     Outside(PullRequestRef, News, OutsidePost),
     /// The runs at a commit of a repository that no one PR's head is, for a release's.
@@ -459,14 +459,13 @@ enum Item {
 }
 
 impl Item {
-    /// Whether it waits for nothing `other` does not: the same news, a push of the same PR, whichever head it left, or
-    /// the same news of a PR by one from outside, whichever comment it is.
+    /// Whether it waits for nothing `other` does not: the same news, or the same news of a PR by one from outside,
+    /// whichever comment it is.
     fn same(&self, other: &Item) -> bool {
         match (self, other) {
             (Item::Outside(pr, news, outside), Item::Outside(other, others, held)) => {
                 (pr, news, outside.by) == (other, others, held.by)
             }
-            (Item::Pushed(pr, _), Item::Pushed(other, _)) => pr == other,
             (item, other) => item == other,
         }
     }
@@ -485,13 +484,10 @@ struct Waiting {
 }
 
 impl Waiting {
-    /// Queues `news` unless it waits already; of two pushes of one PR the last one's head waits.
+    /// Queues `news` unless it waits already.
     fn add(&self, news: Item) -> Result<(), Full> {
         let mut waiting = self.news.lock().unwrap_or_else(PoisonError::into_inner);
-        if let Some(held) = waiting.iter_mut().find(|held| held.same(&news)) {
-            if matches!(news, Item::Pushed(..)) {
-                *held = news;
-            }
+        if waiting.iter().any(|held| held.same(&news)) {
             return Ok(());
         }
         if waiting.len() >= WAITING {
@@ -611,7 +607,6 @@ impl<G: GitHub> Teller<G> {
     fn follow(&mut self, news: &Item) -> Result<(), Untold> {
         match news {
             Item::Pr(pr, news) => self.tell(pr, *news),
-            Item::Pushed(pr, head) => self.pushed_to(pr, head),
             Item::Outside(pr, news, outside) => match self.insider(pr, outside)? {
                 true => self.tell(pr, *news),
                 false => self.link(pr, outside),
@@ -732,18 +727,19 @@ impl<G: GitHub> Teller<G> {
         };
         match news {
             News::Moved => self.moved(pr, linked.as_ref())?,
+            News::Pushed => self.pushed_to(pr, linked.as_ref())?,
             News::Review => self.approved(pr)?,
             News::Aside | News::Comment | News::Ci => {}
         }
         let Some(linked) = linked else {
             tracing::debug!(%url, "co watch.github: no open task links it");
             return match news {
-                News::Moved | News::Aside => self.requested(pr),
+                News::Moved | News::Pushed | News::Aside => self.requested(pr),
                 News::Review | News::Comment | News::Ci => Ok(()),
             };
         };
         let told = match news {
-            News::Moved | News::Aside => Ok(Vec::new()),
+            News::Moved | News::Pushed | News::Aside => Ok(Vec::new()),
             News::Review => self.reviewed(pr).map(Vec::from_iter),
             News::Comment => self.commented(pr),
             News::Ci => self.ci(pr).map(Vec::from_iter),
@@ -770,24 +766,40 @@ impl<G: GitHub> Teller<G> {
         }
     }
 
-    /// Tells what a push of `pr` to `head` leaves to tell: the reviewers it left behind, and its member of a person's
-    /// commit; of a PR no open task links, the review it asks of the owner. The PR's state is not read: only an open one
-    /// is pushed to.
-    fn pushed_to(&mut self, pr: &PullRequestRef, head: &Sha) -> Result<(), Untold> {
-        let url = pr.to_string();
-        let linking = self.linking(&url);
-        if linking.is_empty() {
-            return self.requested(pr);
+    /// Tells what a push of `pr` leaves to tell: the reviewers it left behind, and the member `linked` names of a
+    /// person's commit. GitHub's state and head of it are read only where somebody judged it before, since a delivery
+    /// that comes late names a head that is gone.
+    fn pushed_to(&mut self, pr: &PullRequestRef, linked: Option<&Linked>) -> Result<(), Untold> {
+        let linking = self.linking(&pr.to_string());
+        if self.judged(&linking)? {
+            let read = self.github.settlements(slice::from_ref(pr)).map_err(|e| {
+                tracing::warn!(url = %pr, error = %e, "co watch.github: a pushed PR was not read");
+                Untold
+            })?;
+            match read.into_values().next() {
+                Some(now) if now.state == PrState::Open => self.pushed(&now.head, &linking)?,
+                _ => return Ok(()),
+            }
         }
-        self.pushed(head.as_str(), &linking)?;
-        let linked = self.linked(&url).map_err(|e| {
-            tracing::warn!(%url, error = %e, "co watch.github: who hears of it was not read");
-            Untold
-        })?;
         match linked {
-            Some(linked) => self.committed(pr, &linked),
+            Some(linked) => self.committed(pr, linked),
             None => Ok(()),
         }
+    }
+
+    /// Whether a reviewer who would hear of a push gave a verdict on a PR of `linking`, at any head.
+    fn judged(&self, linking: &[(Task, String)]) -> Result<bool, Untold> {
+        let gone = self.gone()?;
+        let judged = |(task, url): &(Task, String)| !Pushed { task, url, head: "" }.reviewers(&gone).is_empty();
+        Ok(linking.iter().any(judged))
+    }
+
+    /// The members who were fired or are off.
+    fn gone(&self) -> Result<BTreeSet<String>, Untold> {
+        self.staff.read(|_, roster| roster.gone(&self.limits)).map_err(|e| {
+            tracing::warn!(error = %e, "co watch.github: who was fired or is off was not read");
+            Untold
+        })
     }
 
     /// Logs what `told` tells of `url` to the member `linked` names, unless it was told.
@@ -954,10 +966,7 @@ impl<G: GitHub> Teller<G> {
     /// not count at this one, how to read what changed since. GitHub is read for what the head keeps of an earlier one
     /// only while such a reviewer was not told of it.
     fn pushed(&mut self, head: &str, linking: &[(Task, String)]) -> Result<(), Untold> {
-        let gone = self.staff.read(|_, roster| roster.gone(&self.limits)).map_err(|e| {
-            tracing::warn!(error = %e, "co watch.github: who was fired or is off was not read");
-            Untold
-        })?;
+        let gone = self.gone()?;
         for (task, url) in linking {
             let pushed = Pushed { task, url, head };
             let text = pushed.text(&self.co);
