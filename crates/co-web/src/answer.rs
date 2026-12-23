@@ -2,6 +2,8 @@
 
 use std::sync::Arc;
 
+use co_messages::msg::press::routes::Became;
+
 use crate::door::AtDoor;
 use crate::files::File;
 use crate::question::{NoAnswer, json};
@@ -40,6 +42,14 @@ impl Answer {
     /// Where a browser at the door stands, with the cookie it looks with from now on.
     pub(crate) fn at_door(at: &AtDoor, cookie: Option<String>) -> Answer {
         json(at).map_or_else(Answer::Without, |json| Answer::AtDoor { json, cookie })
+    }
+
+    /// What became of what the owner pressed, never packed.
+    pub(crate) fn pressed(became: &Became) -> Answer {
+        json(became).map_or_else(Answer::Without, |json| Answer::Json {
+            text: Arc::new(Text::from(json)),
+            gzip: false,
+        })
     }
 
     /// The whole HTTP/1.1 answer.

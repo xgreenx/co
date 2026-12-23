@@ -25,6 +25,8 @@ export class Company {
   ask: (items: number[]) => ReadyList | undefined = () => undefined
   /** Whether this browser is let in: the server shows any other the door, and answers it nothing. */
   inside = true
+  /** The pass a press has to bring; what the browser holds is set as it is let in. */
+  pass = 'b'.repeat(64)
   /** Answers a step at the door, with the pass it brings. */
   door: (step: string, pass: string | null) => AtDoor | undefined = () => undefined
   private asked: string[] = []
@@ -56,6 +58,7 @@ export class Company {
         return (json ? route.fulfill({ json }) : route.fulfill({ status: 503 })).catch(() => {})
       }
       if (url.pathname === '/press') {
+        if (route.request().headers()['press-pass'] !== this.pass) return route.fulfill({ status: 403 })
         const sent: Sent = route.request().postDataJSON()
         this.sent.push(sent)
         const json = await this.press(sent)
@@ -71,6 +74,7 @@ export class Company {
       this.bytes += body.length
       return route.fulfill({ body, contentType: TYPES[extname(file)] })
     })
+    if (this.inside) await this.page.addInitScript((pass) => localStorage.setItem('press', pass), this.pass)
     await this.page.goto(`http://page.test${path}`)
   }
 
