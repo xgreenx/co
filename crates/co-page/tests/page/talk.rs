@@ -440,8 +440,8 @@ fn what_the_page_never_shows_is_counted_or_empty() {
     assert!(matches!(&talk.entries[0].what, What::Answer { to, text: None, .. } if *to == shown));
 }
 
-/// Break: put a word in the general talk that names its task, answers an item of one that is on the list or off it, or takes such a word back, or leave
-/// the decision on it at a saying with the same words.
+/// Break: put a word in the general talk that names its task, answers an item of one that is on the list or off it, or
+/// takes such a word back, or leave the decision on it at a saying with the same words.
 #[test]
 fn a_word_stands_in_the_talk_of_its_task_with_its_decision() {
     let said = Said::open();
