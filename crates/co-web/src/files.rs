@@ -78,11 +78,6 @@ const FILES: &[File] = &[
         text: include_str!("../../../web/waits.js"),
     },
     File {
-        path: "/shapes/bubbles.js",
-        kind: Kind::Js,
-        text: include_str!("../../../web/shapes/bubbles.js"),
-    },
-    File {
         path: "/orbits.js",
         kind: Kind::Js,
         text: include_str!("../../../web/orbits.js"),
@@ -96,6 +91,56 @@ const FILES: &[File] = &[
         path: "/versions.js",
         kind: Kind::Js,
         text: include_str!("../../../web/versions.js"),
+    },
+    File {
+        path: "/map.css",
+        kind: Kind::Css,
+        text: include_str!("../../../web/map.css"),
+    },
+    File {
+        path: "/map/camera.js",
+        kind: Kind::Js,
+        text: include_str!("../../../web/map/camera.js"),
+    },
+    File {
+        path: "/map/edges.js",
+        kind: Kind::Js,
+        text: include_str!("../../../web/map/edges.js"),
+    },
+    File {
+        path: "/map/hands.js",
+        kind: Kind::Js,
+        text: include_str!("../../../web/map/hands.js"),
+    },
+    File {
+        path: "/map/map.js",
+        kind: Kind::Js,
+        text: include_str!("../../../web/map/map.js"),
+    },
+    File {
+        path: "/map/names.js",
+        kind: Kind::Js,
+        text: include_str!("../../../web/map/names.js"),
+    },
+    File {
+        path: "/map/places.js",
+        kind: Kind::Js,
+        text: include_str!("../../../web/map/places.js"),
+    },
+    File {
+        path: "/map/planet.js",
+        kind: Kind::Js,
+        text: include_str!("../../../web/map/planet.js"),
+    },
+    File {
+        path: "/map/small.js",
+        kind: Kind::Js,
+        text: include_str!("../../../web/map/small.js"),
+    },
+    File {
+        path: "/map/svg.js",
+        kind: Kind::Js,
+        text: include_str!("../../../web/map/svg.js"),
     },
 ];
 
