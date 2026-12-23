@@ -3,7 +3,7 @@
 
 use std::fmt;
 
-use co_core::{At, Decision, Group, PrState, PullRequestRef, Refusal};
+use co_core::{At, Decision, Group, PrState, PullRequestRef, Refusal, Verdict};
 use co_github::{Activity, Ci, GitHub, MergeState, MergeStatus, Note, RequiredChecks, RollupState};
 use co_ledger::needs::Blocked;
 use co_messages::queue::HeldPr;
