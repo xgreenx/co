@@ -26,13 +26,15 @@ use co_messages::envelope::{Kind, MessageId, Outgoing, SendRoute, Sender, SentTo
 use co_messages::members::KeptStaff;
 use co_messages::messages::record::MergeLine;
 use co_messages::queue::{
-    HoldPr, HoldRoute, Item, MergeLinesRoute, QueueCheck, Resolve, ResolveRoute, ReviewAsk, Stop, UnholdRoute,
+    HeldPr, HoldPr, HoldRoute, HoldsRoute, Item, MergeLinesRoute, QueueCheck, Resolve, ResolveRoute, ReviewAsk, Stop,
+    UnholdRoute,
 };
 use co_review::block::Block;
 use co_review::change::Checkout;
 use co_review::company::{Assignment, Company};
 use co_review::diff::DiffAsk;
 use co_review::findings::Findings;
+use co_review::holds::Holds;
 use co_review::link::{Link, LinkedFrom, Linking};
 use co_review::live::Live;
 use co_review::merge::{Attempt, MergeRequest};
@@ -1059,6 +1061,16 @@ impl fmt::Display for Tagged<'_> {
     }
 }
 
+/// The holds as the daemon tells them.
+struct DaemonHolds<'c, 'a>(&'c crate::Company<'a>);
+
+impl Holds for DaemonHolds<'_, '_> {
+    fn on(&self, pr: &PullRequestRef) -> Result<Vec<HeldPr>, Refusal> {
+        let asked = ask::<HoldsRoute>(self.0.daemon()?, &vec![pr.clone()], ANSWER);
+        asked.map_err(|e| Refusal::new(format!("cannot tell whether {pr} is held: {e}")))
+    }
+}
+
 impl crate::Company<'_> {
     /// The company co-review acts on: this call's config, build and session over `store`. It carries no earlier
     /// verdicts, which only a verdict and a PR's commands read; the status.md each other write leaves asks the carry
@@ -1070,6 +1082,7 @@ impl crate::Company<'_> {
             store,
             session: self.session()?.clone(),
             carry: Box::new(None::<Carry<'_>>),
+            holds: Box::new(DaemonHolds(self)),
         })
     }
 

@@ -1,18 +1,21 @@
 //! co-fixtures' staffed task, or a task on a `tasks` branch, the build's config, and the company each member acts
 //! through; and git in a folder of the test's.
 
+use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::error::Error;
 use std::fs;
 use std::path::{Path, PathBuf};
 
 use co_core::company::OWNER_WORD;
-use co_core::{At, Body, Build, Config, Decision, MergeTable, Refusal, ReposAdded, Verdict};
+use co_core::{At, Body, Build, Config, Decision, MergeTable, PullRequestRef, Refusal, ReposAdded, Verdict};
 use co_fixtures::store::Clones;
 use co_fixtures::tasks::{REPO, TaskFolder, verdict_of};
 use co_github::Carry;
+use co_messages::queue::HeldPr;
 use co_review::block::Block;
 use co_review::company::{Company, CompanyError};
+use co_review::holds::Holds;
 use co_review::plan::{HandFile, Rewrite};
 use co_store::roster::{Change, FOLDER, Session};
 use co_store::store::{Store, StoreError, Writer, Writers};
@@ -42,11 +45,23 @@ enum Place {
     Branch { store: Store, clones: Clones },
 }
 
+/// The holds a test sets; none, and nobody tells them.
+pub(crate) struct Told(pub(crate) RefCell<Option<Vec<HeldPr>>>);
+
+impl Holds for &Told {
+    fn on(&self, pr: &PullRequestRef) -> Result<Vec<HeldPr>, Refusal> {
+        let told = self.0.borrow().clone();
+        told.ok_or_else(|| Refusal::new(format!("nobody tells whether {pr} is held")))
+    }
+}
+
 /// A task, the config the company reads, and the build new tasks take their templates from.
 pub(crate) struct Desk {
     place: Place,
     build: Build,
     config: Config,
+    /// The holds on every pull request.
+    pub(crate) holds: Told,
     /// The task's id.
     pub(crate) task: String,
 }
@@ -82,6 +97,7 @@ impl Desk {
             place,
             build,
             config,
+            holds: Told(RefCell::new(Some(Vec::new()))),
             task,
         })
     }
@@ -182,6 +198,7 @@ impl Desk {
             store: self.store(),
             session: member(key),
             carry: Box::new(None::<Carry<'_>>),
+            holds: Box::new(&self.holds),
         }
     }
 

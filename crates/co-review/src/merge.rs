@@ -1,6 +1,8 @@
 //! `co pr merge`: a PR merged at the head its merger names, once what a merge can miss is read: an open point of a
 //! person, a failed check, a hold, a head that moved.
 
+use std::fmt;
+
 use co_core::company::OWNER;
 use co_core::{
     AskedMethod, Changed, Critical, Decision, GateName, MANAGER, PrState, PullRequestRef, Refusal, Ruling, Sha,
@@ -10,6 +12,7 @@ use co_github::{
     RollupState,
 };
 use co_ledger::needs::Blocked;
+use co_messages::queue::HeldPr;
 use co_store::task::Tasks;
 
 use crate::company::{Company, CompanyError};
@@ -73,6 +76,17 @@ impl Stop {
                 why.join("\n")
             ))
         })
+    }
+}
+
+/// A hold as whoever merges reads it, with who ends it.
+struct Held<'h>(&'h HeldPr);
+
+impl fmt::Display for Held<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let Held(hold) = self;
+        let HeldPr { pr, by, .. } = hold;
+        write!(f, "{hold} ({by} or the manager ends it: co pr unhold {pr})")
     }
 }
 
@@ -257,6 +271,9 @@ impl Company<'_> {
     fn unstopped(&mut self, github: &impl GitHub, request: &MergeRequest) -> Result<(), CompanyError> {
         let MergeRequest { pr, sha, read, .. } = request;
         self.may_merge(pr)?;
+        if let Some(hold) = self.holds.on(pr)?.first() {
+            return Err(Refusal::new(format!("Held while the merges ran: {}", Held(hold))).into());
+        }
         let changes = self.reviews(pr)?.into_iter().flat_map(|(_, verdicts)| verdicts);
         let mut stops = changes.filter(|verdict| {
             let held = verdict.role == MANAGER && verdict.sha == sha.as_str();
@@ -294,8 +311,8 @@ impl Company<'_> {
     }
 
     /// All that keeps `request`'s PR from merging, whoever merges it, from `state` and what `github` tells of its
-    /// reviews. For good: it is not open or at another head than `state`'s, and then nothing else is told; it is held
-    /// back, stacked, or goes into a branch that is not the repo's default; GitHub blocks it; a person's changes
+    /// reviews. For good: it is not open or at another head than `state`'s, and then nothing else is told; it is a
+    /// draft, stacked, held by a member, or goes into a branch that is not the repo's default; GitHub blocks it; a person's changes
     /// request or the manager's changes at its head stand; a review group its change needs has not approved it. To be
     /// read, and left out once `request` says it was: open points, a reviewer's standing changes, and checks that
     /// failed or still run. An error while GitHub has not worked out whether it merges and nothing else stops it for
@@ -325,6 +342,8 @@ impl Company<'_> {
                 ci.base
             )));
         }
+        let holds = self.holds.on(pr)?;
+        stops.extend(holds.iter().map(|hold| Stop::for_good(Held(hold).to_string())));
         if state.held() {
             let why = format!("the manager holds {pr}: their changes stand at its head.");
             stops.push(Stop::for_good(why));
