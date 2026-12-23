@@ -5,7 +5,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
-use co_core::{At, Conclusion, MemberName, RunRef, TaskId};
+use co_core::{At, Conclusion, MemberName, Repo, RunRef, Sha, TaskId};
 use co_github::{JobAttempt, RunStatus};
 use jiff::Timestamp;
 
@@ -16,6 +16,8 @@ use crate::messages::room::{Part, Room};
 pub struct Running {
     /// Its run.
     pub run: RunRef,
+    /// The commit it runs on.
+    pub head: Sha,
     /// What it deploys, in the owner's words.
     pub name: String,
     /// When its latest attempt started.
@@ -211,12 +213,19 @@ impl Underway {
         ours
     }
 
-    /// Whether a step of one goes on or waits for its turn, so that the next read may find another state. One that only
-    /// waits for a person moves when GitHub tells of it.
-    pub fn moves(&self) -> bool {
+    /// Whether a step of one may start before GitHub tells of it.
+    pub fn starts_unseen(&self) -> bool {
+        self.kept()
+            .values()
+            .flatten()
+            .any(|one| !one.tasks.is_empty() && one.starts_unseen())
+    }
+
+    /// Whether one that belongs to a task runs on `head` of `repo`.
+    pub fn runs_on(&self, repo: &Repo, head: &Sha) -> bool {
         let kept = self.kept();
-        let mut steps = kept.values().flatten().filter(|one| !one.tasks.is_empty());
-        steps.any(|one| !one.steps.iter().any(|step| step.stands == StepStands::Waits) || one.goes())
+        let mut ours = kept.values().flatten().filter(|one| !one.tasks.is_empty());
+        ours.any(|one| one.run.repo == *repo && one.head == *head)
     }
 
     fn kept(&self) -> MutexGuard<'_, BTreeMap<String, Vec<Running>>> {
@@ -228,6 +237,13 @@ impl Running {
     /// Whether one of its steps goes on.
     pub fn goes(&self) -> bool {
         self.steps.iter().any(|step| step.stands == StepStands::Goes)
+    }
+
+    /// Whether a step waits for a machine, or none goes on and none waits for a person: GitHub tells of a job once it is
+    /// queued and once it ends, never as it starts.
+    fn starts_unseen(&self) -> bool {
+        let queued = self.steps.iter().any(|step| step.stands == StepStands::Queued);
+        queued || !self.goes() && self.waits().is_none()
     }
 
     /// The step that waits for a person, while no other goes on.

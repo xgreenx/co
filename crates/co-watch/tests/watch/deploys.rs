@@ -2,6 +2,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
+use std::time::Duration;
 
 use co_core::{At, Body, Conclusion, Deployed, PrLinked, RunRef};
 use co_fixtures::github::FakeGitHub;
@@ -11,7 +12,7 @@ use co_messages::members::KeptStaff;
 use co_messages::messages::mailroom::{History, Mailroom};
 use co_messages::messages::room::{Part, Room};
 use co_messages::msg::prompt::Starts as _;
-use co_messages::underway::{StepStands, Underway};
+use co_messages::underway::{Running, Step, StepStands, Underway};
 use co_session::transcript::Transcript;
 use co_store::task::Tasks as _;
 use co_watch::deploys::{DeployRow, Deploys, DeploysTold, RunNews};
@@ -77,7 +78,6 @@ impl Desk {
             name: "The site".to_owned(),
             events: vec!["push".to_owned(), "workflow_dispatch".to_owned()],
         };
-        let (news, heard) = RunNews::of(std::slice::from_ref(&row));
         let history = History {
             tasks: "9a8b7c".into(),
             log: Vec::new(),
@@ -85,6 +85,8 @@ impl Desk {
         let folder = tasks.suite().root().join("messages");
         let mailroom = Mailroom::start(&folder, &history, at("2026-12-20T10:00:00+00:00")).expect("a mailroom");
         let room = Arc::new(Room::of(mailroom));
+        let underway = Arc::new(Underway::of(Arc::clone(&room)));
+        let (news, heard) = RunNews::of(std::slice::from_ref(&row), Arc::clone(&underway));
         // Two jobs, the second after a person's approval; run 7 was tried twice.
         let job = |attempt, name: &str, status: RunStatus, conclusion| JobAttempt {
             id: 0,
@@ -114,7 +116,7 @@ impl Desk {
             store: Arc::clone(tasks.shared()),
             routing: tasks.routing().clone(),
             heard,
-            underway: Arc::new(Underway::of(Arc::clone(&room))),
+            underway,
         };
         let mut desk = Desk {
             tasks,
@@ -169,6 +171,20 @@ impl Desk {
             _ => None,
         });
         told.collect()
+    }
+}
+
+/// GitHub's event of a run or a check of the commit `head` repeats.
+fn event(kind: Kind, repo: &str, head: &str) -> GitHubEvent {
+    GitHubEvent {
+        delivery: None,
+        kind,
+        repo: repo.parse().expect("a repository"),
+        number: None,
+        head: Some(head.repeat(40).parse().expect("a commit")),
+        outside: None,
+        going: true,
+        change: None,
     }
 }
 
@@ -303,21 +319,56 @@ fn a_merged_pull_request_s_run_is_told_in_each_open_task_that_links_it() {
 fn a_run_of_a_followed_repository_alone_brings_a_look() {
     let desk = Desk::with_rows(&[]);
     let mut news = desk.duty.news().expect("the news").expect("a bell");
-    let event = |repo: &str| GitHubEvent {
-        delivery: None,
-        kind: Kind::WorkflowRun,
-        repo: repo.parse().expect("a repository"),
-        number: None,
-        head: None,
-        outside: None,
-        going: true,
-        change: None,
-    };
-    desk.news.hear(&event(REPO));
+    desk.news.hear(&event(Kind::WorkflowRun, REPO, "a"));
     news.wait().expect("a ring");
-    desk.news.hear(&event("acme/other"));
+    desk.news.hear(&event(Kind::WorkflowRun, "acme/other", "a"));
     drop(desk);
     assert!(news.wait().is_err(), "nothing rang");
+}
+
+/// Break: ring for no check, or for each one of the repository.
+#[test]
+fn a_job_of_a_run_that_goes_on_alone_brings_a_look() {
+    let mut desk = Desk::with_rows(&[]);
+    let mut news = desk.duty.news().expect("the news").expect("a bell");
+    desk.run(7, "push", "a", None);
+    desk.look();
+    desk.news.hear(&event(Kind::CheckRun, REPO, "a"));
+    news.wait().expect("a ring");
+    desk.news.hear(&event(Kind::CheckRun, REPO, "b"));
+    desk.news.hear(&event(Kind::CheckRun, "acme/other", "a"));
+    drop(desk);
+    assert!(news.wait().is_err(), "nothing rang");
+}
+
+/// Break: look each minute as long as a run goes on, or never while a job waits for a machine.
+#[test]
+fn the_next_look_is_near_only_while_a_step_may_start_unseen() {
+    let mut desk = Desk::with_rows(&[]);
+    desk.run(7, "push", "a", None);
+    desk.look();
+    let first = FIRST.parse().expect("a task");
+    let going = desk.duty.underway.of_task(&first).remove(0);
+    let workflow = format!("{REPO}/deploy.yml push");
+    let near = |stands: &[StepStands]| {
+        let steps = stands.iter().map(|stands| Step {
+            stands: stands.clone(),
+            ..going.steps[0].clone()
+        });
+        let one = Running {
+            steps: steps.collect(),
+            ..going.clone()
+        };
+        desk.duty.underway.replace(&workflow, vec![one]);
+        desk.duty.every(NOW.parse().expect("a moment")) == Duration::from_secs(60)
+    };
+    let passed = StepStands::Ended(Conclusion::Success);
+    assert!(near(&[]), "no job is listed yet");
+    assert!(near(&[passed.clone(), StepStands::Queued]));
+    assert!(near(&[StepStands::Goes, StepStands::Queued]));
+    assert!(near(std::slice::from_ref(&passed)), "the next job is not listed yet");
+    assert!(!near(&[passed.clone(), StepStands::Goes]));
+    assert!(!near(&[passed, StepStands::Waits]));
 }
 
 /// Break: show the steps of an earlier attempt, a start for a step that waits, or a run that ended.

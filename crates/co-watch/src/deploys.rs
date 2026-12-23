@@ -34,7 +34,7 @@ use crate::safeguards::Staffed;
 
 /// How long after a pass the next one looks, for a run whose event was lost.
 const EVERY: Duration = Duration::from_secs(900);
-/// How long while a step goes on: GitHub sends no event of a single job.
+/// How long while a step may start unseen: GitHub tells of a job once it is queued and once it ends, never as it starts.
 const STEPS: Duration = Duration::from_secs(60);
 /// How long it is kept who started a run: GitHub ends one that waits for an approval after 30 days.
 const KEPT: SignedDuration = SignedDuration::from_hours(31 * 24);
@@ -123,9 +123,11 @@ impl DeployRow {
     }
 }
 
-/// What tells the duty of a run between its looks: GitHub's event of one, and a member's command that started one.
+/// What tells the duty of a run between its looks: GitHub's event of one or of a job of one that goes on, and a member's
+/// command that started one.
 pub struct RunNews {
     repos: BTreeSet<Repo>,
+    underway: Arc<Underway>,
     started: Arc<Mutex<BTreeMap<RunRef, MemberName>>>,
     bell: SyncSender<()>,
 }
@@ -137,13 +139,15 @@ pub struct Heard {
 }
 
 impl RunNews {
-    /// What hears of the runs of the repositories `rows` name, and what the duty takes from it.
-    pub fn of(rows: &[DeployRow]) -> (RunNews, Heard) {
+    /// What hears of the runs of the repositories `rows` name and of the jobs of those `underway`, and what the duty
+    /// takes from it.
+    pub fn of(rows: &[DeployRow], underway: Arc<Underway>) -> (RunNews, Heard) {
         let started = Arc::new(Mutex::default());
         // One place: news that waits already covers the next.
         let (bell, rung) = mpsc::sync_channel(1);
         let news = RunNews {
             repos: rows.iter().map(|row| row.repo.clone()).collect(),
+            underway,
             started: Arc::clone(&started),
             bell,
         };
@@ -157,7 +161,16 @@ impl RunNews {
 
 impl Hears for RunNews {
     fn hear(&self, event: &GitHubEvent) {
-        if event.kind == Kind::WorkflowRun && self.repos.contains(&event.repo) {
+        let ours = match event.kind {
+            Kind::WorkflowRun => self.repos.contains(&event.repo),
+            // Each job is a check run of its run's commit.
+            Kind::CheckRun => event
+                .head
+                .as_ref()
+                .is_some_and(|head| self.underway.runs_on(&event.repo, head)),
+            _ => false,
+        };
+        if ours {
             // Full or closed: a look is due already, or nobody looks.
             let _ = self.bell.try_send(());
         }
@@ -341,6 +354,7 @@ impl<G: GitHub, S: Staffed> Deploys<G, S> {
         };
         Some(Running {
             run: link,
+            head: run.head.clone(),
             name: row.name.clone(),
             started: run.started,
             starter: starter.cloned(),
@@ -434,7 +448,7 @@ impl<G: GitHub + Send + Sync + 'static, S: Staffed + Send + 'static> Duty for De
     type Error = Infallible;
 
     fn every(&self, _: Timestamp) -> Duration {
-        match self.underway.moves() {
+        match self.underway.starts_unseen() {
             true => STEPS,
             false => EVERY,
         }

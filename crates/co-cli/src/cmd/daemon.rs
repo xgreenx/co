@@ -401,8 +401,8 @@ impl Daemon {
         let (missing, missed) = mpsc::sync_channel(1);
         let screens = self.screens(Arc::clone(&kept), Arc::clone(&room));
         let deploys = self.deploys();
-        let (news, runs) = RunNews::of(&deploys);
         let underway = Arc::new(Underway::of(Arc::clone(&room)));
+        let (news, runs) = RunNews::of(&deploys, Arc::clone(&underway));
         let deploying = Deploying {
             news: Arc::new(news),
             underway: Arc::clone(&underway),

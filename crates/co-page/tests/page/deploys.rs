@@ -37,6 +37,7 @@ fn step(name: &str, stands: underway::StepStands) -> underway::Step {
 fn running(id: u64, name: &str, started: u32, steps: Vec<underway::Step>) -> Running {
     Running {
         run: run(id),
+        head: "a".repeat(40).parse().expect("a commit"),
         name: name.to_owned(),
         started: at(started),
         starter: None,
