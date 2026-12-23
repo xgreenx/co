@@ -560,7 +560,7 @@ fn a_pr_at_merge_is_its_leads_unless_the_owner_merges_it() {
 #[test]
 fn a_covered_pr_the_owner_merges_asks_the_manager_for_its_covers_approve() {
     let covered = Verdict {
-        checks: vec!["covers:P-0123".into()],
+        checks: vec!["covers:P-0003".into()],
         ..verdict(URL, "security-auditor", Decision::Approve)
     };
     let reviewed_ = || reviewed(&[(AUDIT, "security-auditor"), (LEAD, "team-lead")]);
@@ -582,7 +582,7 @@ fn a_covered_pr_the_owner_merges_asks_the_manager_for_its_covers_approve() {
         asked[0].1
     );
     let mine = Verdict {
-        checks: vec!["covers:P-0123".into()],
+        checks: vec!["covers:P-0003".into()],
         ..verdict(URL, "manager", Decision::Approve)
     };
     let bodies = steps(&[Step::Execution])

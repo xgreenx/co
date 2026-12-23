@@ -310,7 +310,7 @@ fn a_source_s_time_reads_at_its_last_second() {
 fn a_source_reads_only_in_the_curator_s_forms() {
     for text in [
         "F148",
-        "P-0094",
+        "P-0005",
         "D-126",
         "T-0036/lessons.md:12",
         "memory:-Users-someone-repo/merge-line.md",

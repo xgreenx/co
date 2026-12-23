@@ -111,9 +111,9 @@ fn a_verdict_with_fields_nothing_reads_reads_without_them() {
 #[test]
 fn an_approve_names_the_decision_that_covers_it() {
     let mut v = verdict(json_lines(include_str!("../fixtures/event/unread-fields.jsonl"))[0]);
-    v.checks = vec!["build".into(), "covers:P-0027".into(), "covers:P-0027".into()];
-    assert_eq!(v.covers(), "P-0027".parse().ok());
-    v.checks.push("covers:P-0428".into());
+    v.checks = vec!["build".into(), "covers:P-0002".into(), "covers:P-0002".into()];
+    assert_eq!(v.covers(), "P-0002".parse().ok());
+    v.checks.push("covers:P-0003".into());
     assert_eq!(v.covers(), None);
     assert!(v.claims_cover());
     v.checks.pop();
@@ -124,7 +124,7 @@ fn an_approve_names_the_decision_that_covers_it() {
 /// A `covers:` check names one decision id in the form the ledger writes it; a check of another kind is not read.
 #[test]
 fn a_covers_check_names_one_decision_id() {
-    let named = ["covers:P-0027", "covers:P-12345"];
+    let named = ["covers:P-0002", "covers:P-12345"];
     let misnamed = [
         "covers:",
         "covers:P-42",
@@ -134,9 +134,9 @@ fn a_covers_check_names_one_decision_id() {
         "covers:p-0427",
         "covers:P-0427x",
         "covers:P-٠١٢٣",
-        "covers: P-0027",
-        "covers:P-0027,P-0428",
-        "covers:P-0027\n",
+        "covers: P-0002",
+        "covers:P-0002,P-0003",
+        "covers:P-0002\n",
     ];
     let checks: Vec<String> = ["build", "P-42", "cover:P-1"]
         .into_iter()

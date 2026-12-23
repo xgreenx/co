@@ -435,7 +435,7 @@ fn recall_reads_docs_decisions_meetings_and_with_all_threads() -> Outcome {
         &desk.decisions_md,
         format!(
             "# Company decisions\n\n- **D-122 The tea break** ({OWNER}, 2026-11-01): \"please switch the \
-         kettle off after lunch\".\n  - **Amended** ({OWNER}, 2026-11-04): \"when the biscuits are out, nit\".\n- **D-023 \
+         kettle off after lunch\".\n  - **Amended** ({OWNER}, 2026-11-04): \"when the biscuits are out, nit\".\n- **D-002 \
          Other** ({OWNER}, 2026-11-02): \"x\".\n"
         ),
     )?;
@@ -999,9 +999,9 @@ fn a_settles_line_that_only_asks_is_refused() -> Outcome {
         );
     }
     for settles in [
-        "when the e2e tests log: now",
-        "When access is given, no second ask",
-        "Whose approval we want is asked as a reviewer.",
+        "when the lunch bell rings: at noon",
+        "When the kettle boils, no second cup",
+        "Whose cup is chipped is asked to bring another.",
     ] {
         let add = DecisionAdd {
             settles: settles.into(),
