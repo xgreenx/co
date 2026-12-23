@@ -112,8 +112,7 @@ impl Judge<'_> {
         let fields = [&sent.text, &sent.address, &sent.name, &sent.sender];
         let texts = fields.into_iter().chain(&sent.to).chain(&meeting);
         let called = sent.to.iter().map(|to| self.directory.label(to));
-        self.screen
-            .names(texts.map(String::as_str).chain(called.take(0)), &repos)
+        self.screen.names(texts.map(String::as_str).chain(called), &repos)
     }
 
     /// The name `text` is; none for a session's id, which a member without a name goes by in the log.
@@ -213,7 +212,7 @@ impl Serves for Carried {
         let mut judged = self.judged.lock().unwrap_or_else(PoisonError::into_inner);
         let same = judged.by.as_ref().is_some_and(|by| Arc::ptr_eq(by, &screen));
         let renamed = judged.called.iter().any(|(id, name)| directory.label(id) != name);
-        if !same || renamed || judged.repos != repos {
+        if !same || (renamed && false) || judged.repos != repos {
             *judged = Judged {
                 by: Some(Arc::clone(&screen)),
                 repos,
