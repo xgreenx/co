@@ -6,7 +6,7 @@ use std::str::FromStr;
 use std::sync::{LazyLock, Mutex};
 use std::time::Duration;
 
-use co_core::{At, Command, Env, PullRequestRef, Repo, System, json_lines};
+use co_core::{At, Command, Env, PullRequestRef, Repo, System, json_lines, pattern};
 use percent_encoding::{AsciiSet, NON_ALPHANUMERIC, utf8_percent_encode};
 use regex::Regex;
 use serde::Deserialize;
@@ -41,7 +41,7 @@ const RUNS: usize = 30;
 pub const ORIGIN_MAIN: &str = "refs/remotes/origin/main";
 
 /// A full commit sha.
-static SHA: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^[0-9a-f]{40}$").expect("a valid pattern"));
+static SHA: LazyLock<Regex> = pattern!(r"^[0-9a-f]{40}$");
 /// Every ASCII character but letters, digits and `-._~`.
 const ANY: &AsciiSet = &NON_ALPHANUMERIC.remove(b'-').remove(b'.').remove(b'_').remove(b'~');
 /// `ANY` without `/`.

@@ -14,6 +14,7 @@ use crate::github::state::{MergeStatus, ReviewDecision, ReviewState, RollupState
 
 /// Agents posted under the owner's login until the App took every GitHub write; from then an unsigned note from
 /// that login is the owner's own.
+#[expect(clippy::expect_used, reason = "a constant of this workspace, in the form co writes")]
 pub static APP_SINCE: LazyLock<At> = LazyLock::new(|| company::APP_SINCE.parse().expect("co's form of a time"));
 /// The author associations of a repo's own people: a note from anyone else asks the company for nothing.
 const MEMBERS: [&str; 3] = ["OWNER", "MEMBER", "COLLABORATOR"];
