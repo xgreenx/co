@@ -5,7 +5,6 @@ import { type Company, expect, test } from './open.js'
 
 const view = (page: Page) => page.getByRole('region', { name: 'Disk' })
 const button = (page: Page, name: string | RegExp) => view(page).getByRole('button', { name })
-const question = (page: Page) => page.getByRole('dialog', { name: 'Second question' })
 const look = (company: Company) => company.answers['disk.look']!
 const run: DiskRun = { began: '2026-05-04T10:01:00Z', ended: null, free_before: 61_203_283_968, free_after: null, went: [], stays: [] }
 
@@ -23,21 +22,19 @@ test('each kind says what goes and what stays, and Docker’s room is told apart
   await page.screenshot({ path: info.outputPath('disk.png'), fullPage: true })
 })
 
-test('only a yes to the second question deletes, and only the kinds that are ticked', async ({ company, page }, info) => {
+test('one press deletes, and only the kinds that are ticked', async ({ company, page }, info) => {
   company.press = () => Object.assign(look(company), { run })
   await company.open('/#disk')
   await view(page).getByRole('checkbox', { name: 'Caches' }).uncheck()
   await view(page).getByRole('checkbox', { name: 'Images' }).uncheck()
+  await expect(view(page)).toContainText('One press deletes build folders (2).')
   await button(page, 'Free 52 GB').dblclick()
-  await expect(question(page)).toContainText('Delete 2 things, 52 GB?')
-  expect(company.sent).toEqual([])
-  await page.screenshot({ path: info.outputPath('disk-again.png') })
-  await question(page).getByRole('button', { name: 'Yes: delete' }).click()
   await expect(view(page)).toContainText('It deletes since')
   await expect(button(page, 'It runs')).toBeDisabled()
   look(company).run = { ...run, ended: '2026-05-04T10:04:00Z', free_after: 113_000_000_000 }
   company.move('disk')
   await expect(view(page)).toContainText('Done, ')
+  await page.screenshot({ path: info.outputPath('disk-runs.png') })
   expect(company.sent).toEqual([{ send: 'free_disk', kinds: [{ kind: 'builds', mark: 'builds-1' }] }])
 })
 
@@ -60,7 +57,6 @@ test('a run that ends before its press is answered is shown as ended', async ({ 
   company.press = () => new Promise((resolve) => (answer = () => resolve({ ...disk, run })))
   await company.open('/#disk')
   await button(page, /^Free 56 GB/).click()
-  await question(page).getByRole('button', { name: 'Yes: delete' }).click()
   await expect.poll(() => company.sent).toHaveLength(1)
   look(company).run = { ...run, ended: '2026-05-04T10:04:00Z', free_after: 113_000_000_000 }
   company.move('disk')
@@ -83,10 +79,7 @@ test('before the first look the view says so', async ({ company, page }) => {
 test('a refusal and a lost answer are told, and nothing is sent twice', async ({ company, page }) => {
   company.press = () => ({ refused: 'a folder more than you saw would go. Look again.' })
   await company.open('/#disk')
-  const press = async () => {
-    await button(page, /^Free 56 GB/).click()
-    await question(page).getByRole('button', { name: 'Yes: delete' }).click()
-  }
+  const press = () => button(page, /^Free 56 GB/).click()
   await press()
   await expect(view(page)).toContainText('Nothing was deleted: a folder more than you saw would go.')
   company.press = () => undefined

@@ -1,22 +1,20 @@
-// The buttons of what waits on the owner: all that one does, the second question, and what became of a press.
+// The buttons of what waits on the owner: all that one does, and what became of a press.
 
 import { el, onGitHub, once } from './dom.js'
-import { next, parts, said, same } from './stands.js'
+import { agreed, next, parts, said, same } from './stands.js'
 
 /** @import { Item, Press, Ready, Shown, Stand } from './answers.js' */
-/** @import { question } from './question.js' */
 
 /**
  * @param {(sent: Press) => Promise<Stand>} send
  * @param {() => Promise<void>} look reads the items anew
  * @param {() => void} draw draws the items again
- * @param {ReturnType<typeof question>} second
  * @param {Set<number>} sending the items with a press on its way: none takes another, whatever the list says meanwhile
  */
-export function buttons(send, look, draw, second, sending) {
+export function buttons(send, look, draw, sending) {
   /** @type {Map<number, Item>} */
   let items = new Map()
-  /** What stood before the owner when he last said that he has read it. @type {Map<number, Ready>} */
+  /** What stood before the owner when he opened it. @type {Map<number, Ready>} */
   const read = new Map()
   /**
    * The answer to the last press of each, null when there was none, and the stand that the list had by then.
@@ -31,13 +29,13 @@ export function buttons(send, look, draw, second, sending) {
     return press?.answer && same(now, press.at) ? press.answer : now
   }
 
-  /** @param {number} n @param {string} mark @param {boolean} again */
-  async function go(n, mark, again) {
+  /** @param {number} n @param {Ready} ready */
+  async function go(n, { shown, mark }) {
     if (sending.has(n)) return
     sending.add(n)
     const before = items.get(n)?.stand
     draw()
-    const answer = await send({ item: n, mark, again }).catch(() => null)
+    const answer = await send({ item: n, mark, ...agreed(shown) }).catch(() => null)
     // It may have started all the same, which the list says.
     if (!answer) await look()
     sending.delete(n)
@@ -48,31 +46,17 @@ export function buttons(send, look, draw, second, sending) {
     draw()
   }
 
-  /** @param {number} n @param {HTMLElement} button */
-  function press(n, button) {
-    const now = next(standOf(n))
-    if (!now) return
-    if (read.get(n)?.mark !== now.mark) {
-      read.set(n, now)
-      return draw()
-    }
-    const { shown, mark } = now
-    if (shown.again === null) return void go(n, mark, false)
-    const holds = () => next(standOf(n))?.mark === mark
-    second.ask({ words: shown.again, yes: `Yes: ${shown.words}`, beside: button, holds }, () => void go(n, mark, true))
-  }
-
   /** @param {Item} item @param {Ready} ready */
   function ready({ n, stand }, { shown, mark }) {
     const last = pressed.get(n)
     const unanswered = last?.answer === null && same(stand, last.at)
     const before = read.get(n)
     const changed = before && before.mark !== mark ? differences(before.shown, shown) : undefined
-    const button = el('button', 'button advise press', changed ? 'I have read what changed' : shown.words)
+    const button = el('button', 'button advise press', shown.words)
     button.type = 'button'
     button.dataset.mark = mark
     // The second of two quick presses would fall on whatever stands here by then.
-    button.addEventListener('click', ({ detail }) => detail < 2 && press(n, button))
+    button.addEventListener('click', ({ detail }) => detail < 2 && void go(n, { shown, mark }))
     button.addEventListener('keydown', once)
     return [
       el('h4', '', 'What the button does'),
@@ -119,8 +103,8 @@ function differences(before, now) {
   const texts = ({ words, facts, notes, again }) => [
     ['the button', words],
     ...facts.map(({ name, text }) => [name, text]),
-    ...notes.map((note) => ['what to read first', note]),
-    ['the second question', again ?? ''],
+    ...notes.map((note) => ['a note', note]),
+    ['what it means', again ?? ''],
   ]
   /** @param {string[][]} some @param {string[][]} others */
   const missing = (some, others) =>

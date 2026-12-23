@@ -3,7 +3,6 @@
 import { el, moment, once } from './dom.js'
 
 /** @import { DiskKind, DiskLook, DiskRun, FreeDisk, Parts, Refused } from './answers.js' */
-/** @import { question } from './question.js' */
 
 /** Bytes as a disk's maker counts them. @param {number} bytes */
 export function size(bytes) {
@@ -46,9 +45,8 @@ function ran({ began, ended, free_before, free_after, went, stays }, kinds) {
  * @param {HTMLElement} place
  * @param {() => void} look measures the disk anew
  * @param {(kinds: FreeDisk['kinds']) => Promise<DiskLook | Refused>} press
- * @param {ReturnType<typeof question>} second
  */
-export function disk(place, look, press, second) {
+export function disk(place, look, press) {
   /** The answer that is drawn. @type {DiskLook | null | undefined} */
   let now
   /** What the owner ticked or unticked; every other kind stands as the answer has it. @type {Map<string, boolean>} */
@@ -98,26 +96,6 @@ export function disk(place, look, press, second) {
     draw()
   }
 
-  function ask() {
-    const kinds = chosen()
-    const things = kinds.reduce((all, one) => all + one.things, 0)
-    const holds = () =>
-      !busy && !runs() && chosen().length === kinds.length && kinds.every((one) => now?.kinds.some(({ kind, mark }) => kind === one.kind && mark === one.mark))
-    second.ask(
-      {
-        words: `Delete ${things} ${things === 1 ? 'thing' : 'things'}, ${size(sum(kinds))}?`,
-        yes: 'Yes: delete',
-        body: [
-          el('ul', '', ...kinds.map((one) => el('li', '', `${one.name}, ${size(one.bytes)}`))),
-          el('p', '', 'All of it can be made or fetched again; the next build of each folder starts from nothing.'),
-        ],
-        beside: /** @type {HTMLElement} */ (document.getElementById('free-disk')),
-        holds,
-      },
-      () => void free(),
-    )
-  }
-
   /** @param {string} id @param {string} words @param {() => void} act @param {boolean} off */
   function button(id, words, act, off) {
     const made = el('button', id === 'free-disk' ? 'button advise' : 'button', words)
@@ -142,13 +120,14 @@ export function disk(place, look, press, second) {
     const words = [...(here ? [size(here)] : []), ...(there ? [`${size(there)} of Docker’s`] : [])].join(' and ')
     return [
       el('h2', '', `${size(now.free)} free`),
-      el('p', 'quiet', `Measured ${moment(looked_at)}${looking ? '; a new look is on its way and takes minutes' : ''}. Only what can be made or fetched again stands here, and nothing that is in use goes.`),
+      el('p', 'quiet', `Measured ${moment(looked_at)}${looking ? '; a new look is on its way and takes minutes' : ''}. All that goes can be made or fetched again, and nothing in use goes; the next build of each folder starts from nothing.`),
       ...(run ? ran(run, kinds) : []),
       el('ul', '', ...mac.map(line)),
       el('h3', '', 'Inside Docker’s own disk'),
       el('p', 'quiet', docker_off ? 'Docker is off, so nobody can say what lies there.' : 'This gives room to Docker, not to the Mac. Containers and volumes hold data and always stay.'),
       ...(docker.length ? [el('ul', '', ...docker.map(line))] : []),
-      el('p', 'buttons', button('free-disk', runs() || busy ? 'It runs' : words ? `Free ${words}` : 'Choose something first', ask, busy || runs() || !all.length), again),
+      ...(all.length ? [el('p', '', `One press deletes ${all.map((one) => `${one.name.toLowerCase()} (${one.things})`).join(', ')}.`)] : []),
+      el('p', 'buttons', button('free-disk', runs() || busy ? 'It runs' : words ? `Free ${words}` : 'Choose something first', () => void free(), busy || runs() || !all.length), again),
       ...(note ? [el('p', 'late', note)] : []),
     ]
   }
@@ -160,7 +139,6 @@ export function disk(place, look, press, second) {
     place.replaceChildren(...drawn())
     for (const one of place.querySelectorAll('details')) one.open = open.has(one.id)
     if (focus) document.getElementById(focus)?.focus({ preventScroll: true })
-    second.check()
   }
 
   draw()
