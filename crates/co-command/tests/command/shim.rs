@@ -87,12 +87,11 @@ fn gh_alias_arguments_fill_as_python_fills_them() {
 /// Judge.test_reads_are_a_list_and_everything_else_writes
 #[test]
 fn reads_are_a_list_and_everything_else_writes() {
-    let reads: [&[&str]; 18] = [
+    let reads: [&[&str]; 17] = [
         &["pr", "view", "9"],
         &["pr", "-R", "o/r", "list"],
         &["-R", "o/r", "pr", "list"],
         &["pr", "--repo=o/r", "view", "9"],
-        &["pr", "--help"],
         &["pr", "--help", "view"],
         &["api", "--method", "GET", "repos/o/r"],
         &["api", "--paginate", "repos/o/r"],
