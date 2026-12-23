@@ -302,6 +302,11 @@ impl Command for ForwardArgs {
                 let dated = planned.dated(today);
                 out.print(dated.iter().map(|line| format!("{id}: {line}\n")).collect::<String>())?;
                 if file == HandFile::Plan && !diff.is_empty() {
+                    let unread = |e: &dyn fmt::Display| Refusal::new(e.to_string());
+                    let task = store.load(&id).map_err(|e| unread(&e))?;
+                    let roster = Roster::of(store).map_err(|e| unread(&e))?;
+                    let undone = planned.undone(&task, &roster);
+                    out.print(undone.iter().map(|line| format!("{id}: {line}\n")).collect::<String>())?;
                     let post = Post { place };
                     post.brief_changed(&co, &id, &planned, out)?;
                     post.offer_freed(&co, &id, &planned, None, out);

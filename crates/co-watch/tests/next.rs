@@ -211,7 +211,10 @@ fn the_report_prints_a_line_each() {
          another's\n\
          unread: T-0071 https://github.com/o/r/pull/8: GitHub did not tell how CI stands at its head\n"
     );
-    assert_eq!(Next::default().to_string(), "nothing waits on you\n");
+    assert_eq!(
+        Next::default().to_string(),
+        "nothing waits on you; the watcher wakes you when something does\n"
+    );
 }
 
 /// The author owes a fix once the team lead asked changes and every seat at the head answered. Break: read
