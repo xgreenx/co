@@ -283,6 +283,8 @@ fn a_text_that_says_who_somebody_is_stays_out() {
         ),
         ("Asked by @some_body, answered.".to_owned(), Held::Handle),
         ("Asked by @0xsomebody, answered.".to_owned(), Held::Handle),
+        ("Asked by @j.smith.".to_owned(), Held::Handle),
+        ("See x.example/li.wei for it.".to_owned(), Held::Handle),
         ("Asked by @1234567890.".to_owned(), Held::Handle),
         ("x:0xsomebody joins the list.".to_owned(), Held::Handle),
         ("x:1234567890 joins the list.".to_owned(), Held::Handle),
@@ -305,6 +307,7 @@ fn a_text_that_says_who_somebody_is_stays_out() {
         ("from ec2-8-8-8-8.compute.example.com".to_owned(), Held::Ip),
         ("from 10.0.0.1 8.8.8.8".to_owned(), Held::Ip),
         ("from [2001:4860:4860::8888]:443".to_owned(), Held::Ip),
+        ("from 2001:4860:4860::/48 alone".to_owned(), Held::Ip),
         ("address:2001:4860:4860::8888".to_owned(), Held::Ip),
     ] {
         assert_eq!(Line::of(&text, &screen, &[]), Err(kind), "{text}");
@@ -313,6 +316,7 @@ fn a_text_that_says_who_somebody_is_stays_out() {
         "Pull request 12 is merged at 0a1b2c3d4e.",
         "The package @scope/name and image@latest have a new version.",
         "The daemon answers on 127.0.0.1:9020 and 192.168.1.4.",
+        "It is pinned to tool @v1.24 here.",
         "The machine ip-10-0-0-1 answers.",
         "The bytes 0x10..0x20 are free.",
         "It reads point.x.abs() and point.x(1).",

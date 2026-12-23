@@ -1,5 +1,7 @@
 //! How each repository merges: approvals.toml's `[gate.merge]`.
 
+mod ruling;
+
 use std::collections::BTreeMap;
 use std::fmt;
 
@@ -10,6 +12,9 @@ use super::approvals::{Gate, GateName, GateRow};
 use crate::company::OWNER_WORD;
 use crate::globs::Globs;
 use crate::subject::{Repo, RepoError};
+
+use ruling::Rulings;
+pub use ruling::{Changed, Critical, HeldBy, Ruling};
 
 /// The account that acts on a repo's PRs.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
@@ -88,14 +93,14 @@ impl fmt::Display for AskedMethod {
 /// A setting by repo: the repo's own row, else the `*` row.
 #[derive(Clone, Debug, Deserialize)]
 #[serde(try_from = "BTreeMap<String, T>")]
-struct ByRepo<T> {
+pub(crate) struct ByRepo<T> {
     rows: BTreeMap<Repo, T>,
     every: T,
 }
 
 /// Rows that name no setting for each repo.
 #[derive(Debug, Error)]
-enum ByRepoError {
+pub enum ByRepoError {
     /// No row for a repo with none of its own.
     #[error("no \"*\" row, for each repo with none of its own")]
     NoEvery,
@@ -104,9 +109,17 @@ enum ByRepoError {
     Repo(#[from] RepoError),
 }
 
-impl<T: Copy> ByRepo<T> {
-    fn of(&self, repo: &Repo) -> T {
-        self.rows.get(repo).copied().unwrap_or(self.every)
+impl<T> ByRepo<T> {
+    /// `set` for each repo.
+    pub(crate) fn every(set: T) -> ByRepo<T> {
+        ByRepo {
+            rows: BTreeMap::new(),
+            every: set,
+        }
+    }
+
+    pub(crate) fn of(&self, repo: &Repo) -> &T {
+        self.rows.get(repo).unwrap_or(&self.every)
     }
 }
 
@@ -174,27 +187,29 @@ pub struct MergeTable {
     retargeter: ByRepo<Account>,
     #[serde(default)]
     tested: Vec<TestedRule>,
+    #[serde(flatten)]
+    rulings: Rulings,
 }
 
 impl MergeTable {
     /// Whose account opens the repo's PRs: the owner's where a squash would make the App the author on main.
     pub fn opener_of(&self, repo: &Repo) -> Account {
-        self.opener.of(repo)
+        *self.opener.of(repo)
     }
 
     /// Who merges the repo's PRs.
     pub fn merger_of(&self, repo: &Repo) -> MergedBy {
-        self.merger.of(repo)
+        *self.merger.of(repo)
     }
 
     /// How the repo's PRs merge.
     pub fn method_of(&self, repo: &Repo) -> AskedMethod {
-        self.method.of(repo)
+        *self.method.of(repo)
     }
 
     /// Whose account moves the repo's PR bases: the App's, so the PR's author runs `gh pr edit --base`, or the owner's.
     pub fn retargeter_of(&self, repo: &Repo) -> Account {
-        self.retargeter.of(repo)
+        *self.retargeter.of(repo)
     }
 
     /// Whether some paths of the repo ask a test run of a pull request that changes them.

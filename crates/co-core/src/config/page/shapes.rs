@@ -17,8 +17,9 @@ static WALLET: LazyLock<Regex> = pattern!(
 static MAIL: LazyLock<Regex> = pattern!(r"[\w.+%-]+(?:[@＠]|%40)(?:[\w-]+\.)+\p{L}{2,}");
 /// `@name`, or five digits and more in its place. A package's scope, `@scope/name`, and what follows a word,
 /// `image@tag`, are none.
-static AT: LazyLock<Regex> =
-    pattern!(r"(?:^|[^\w@＠])(?:[@＠]|%40)(?:[0-9]*[\p{L}_][\w-]{2,}|[0-9]{5,})(?:[^\w/-]|/(?:\W|$)|$)");
+static AT: LazyLock<Regex> = pattern!(
+    r"(?:^|[^\w@＠])(?:[@＠]|%40)(?:[0-9]*[\p{L}_][\w-]{2,}|[\p{L}_][\w-]?\.\p{L}[\w-]+|[0-9]{5,})(?:[^\w/-]|/(?:\W|$)|$)"
+);
 /// Four numbers with dots between; one above 255 makes them a program's version.
 static IPV4: LazyLock<Regex> = pattern!(r"(?:[0-9]+\.){3}[0-9]+");
 /// As a host's name spells it: `ec2-192-0-2-1`.
@@ -50,7 +51,9 @@ impl Shapes {
         }
         if !sites.is_empty() {
             let site = any(&sites);
-            beside.push(format!(r"\b(?:{site})/{account}|\b{name}\.(?:{site})(?:[^\w-]|$)"));
+            beside.push(format!(
+                r"\b(?:{site})/(?:{account}|[a-z_]\w?\.[a-z]\w+)|\b{name}\.(?:{site})(?:[^\w-]|$)"
+            ));
         }
         let named = (!beside.is_empty()).then(|| Regex::new(&format!("(?i){}", beside.join("|"))));
         Ok(Shapes {
@@ -84,17 +87,19 @@ impl Shapes {
         let mut dashed = DASHED
             .captures_iter(text)
             .filter_map(|found| found[1].replace('-', ".").parse().ok());
+        let public_v6 = |written: &str| {
+            // A word before the address may end in a colon of its own, so each colon may be where it starts.
+            let starts = written.match_indices(':').map(|(at, colon)| at + colon.len());
+            [0].into_iter()
+                .chain(starts)
+                .filter_map(|start| written.get(start..)?.parse::<Ipv6Addr>().ok())
+                // Public ones start with 2 or 3; a path in code, `::f`, parses as an address too.
+                .any(|ip| ip.segments()[0] & 0xe000 == 0x2000)
+        };
+        let mut v6 = IPV6.find_iter(text).map(|found| found.as_str());
         v4.any(public)
             || dashed.any(public)
-            || IPV6.find_iter(text).any(|found| {
-                let written = found.as_str().trim_end_matches(':');
-                // A word before the address may end in a colon of its own, so each colon may be where it starts.
-                let starts = written.match_indices(':').map(|(at, colon)| at + colon.len());
-                [0].into_iter()
-                    .chain(starts)
-                    .filter_map(|start| written.get(start..)?.parse::<Ipv6Addr>().ok())
-                    // Public ones start with 2 or 3; a path in code, `::f`, parses as an address too.
-                    .any(|ip| ip.segments()[0] & 0xe000 == 0x2000)
-            })
+            // A colon behind an address ends a clause, or is its own, as in `2001:db8::`.
+            || v6.any(|found| public_v6(found) || public_v6(found.trim_end_matches(':')))
     }
 }

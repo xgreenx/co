@@ -3,6 +3,7 @@
 import { readFile } from 'node:fs/promises'
 import { extname } from 'node:path'
 import { test as base, type Page } from '@playwright/test'
+import type { Press, Stand } from '../answers.js'
 import { type Answers, marks, sample } from './answers.js'
 
 const TYPES: Record<string, string> = { '.html': 'text/html', '.css': 'text/css', '.js': 'text/javascript' }
@@ -12,6 +13,12 @@ export class Company {
   marks = { ...marks }
   /** The bytes of the page's own files that the browser asked for. */
   bytes = 0
+  /** A route here answers only once its promise has resolved. */
+  held: Partial<Record<keyof Answers, Promise<void>>> = {}
+  /** What the page sent. */
+  sent: Press[] = []
+  /** Answers a press; none where nobody does. */
+  press: (sent: Press) => Stand | undefined | Promise<Stand | undefined> = () => undefined
   private asked: string[] = []
   private moved = Promise.withResolvers<void>()
 
@@ -30,8 +37,15 @@ export class Company {
           if (held) await this.moved.promise
           return route.fulfill({ json: this.marks }).catch(() => {})
         }
-        const answer = this.answers[name as keyof Answers]
-        return answer ? route.fulfill({ json: answer }) : route.fulfill({ status: 503 })
+        const json = structuredClone(this.answers[name as keyof Answers])
+        await this.held[name as keyof Answers]
+        return (json ? route.fulfill({ json }) : route.fulfill({ status: 503 })).catch(() => {})
+      }
+      if (url.pathname === '/press') {
+        const sent: Press = route.request().postDataJSON()
+        this.sent.push(sent)
+        const json = await this.press(sent)
+        return (json ? route.fulfill({ json }) : route.fulfill({ status: 503 })).catch(() => {})
       }
       const file = url.pathname === '/' ? '/index.html' : url.pathname
       const body = await readFile(new URL(`..${file}`, import.meta.url))

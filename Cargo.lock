@@ -595,11 +595,14 @@ name = "co-page"
 version = "0.1.0"
 dependencies = [
  "co-core",
+ "co-ledger",
  "co-messages",
  "co-store",
+ "jiff",
  "serde",
  "serde_json",
  "tempfile",
+ "tracing",
 ]
 
 [[package]]
@@ -791,9 +794,16 @@ dependencies = [
 name = "co-web"
 version = "0.1.0"
 dependencies = [
+ "co-core",
+ "co-messages",
+ "co-page",
  "co-watch",
+ "percent-encoding",
  "regex",
+ "serde",
+ "serde_json",
  "tempfile",
+ "thiserror 2.0.21",
  "tracing",
 ]
 

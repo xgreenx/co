@@ -42,7 +42,7 @@ test('an orbit tried stays when the tasks change, and goes with what may no long
   await choice.selectOption('Now')
   const undo = page.getByRole('button', { name: 'Undo' })
   await undo.focus()
-  company.answers['page.tasks']!.shift()
+  company.answers['page.tasks']!.tasks.shift()
   company.move('store')
   const names = page.locator('#priorities .name')
   await expect(names).toHaveText(['Bus times', 'Old maps', 'Recipe book', 'Choir plan'])
@@ -62,7 +62,7 @@ test('a card opens over the priorities, and "back" returns to them', async ({ co
   const card = page.getByRole('dialog', { name: 'Garden shop' })
   await expect(card).toBeVisible()
   await expect(page.locator('#read')).toContainText('Read at')
-  company.answers['page.tasks']![0].filled = { done: 19, all: 25 }
+  company.answers['page.tasks']!.tasks[0].filled = { done: 19, all: 25 }
   company.move('store')
   await expect(card).toContainText('19 of 25 pieces done')
   await expect(page.locator('#priorities')).toBeVisible()

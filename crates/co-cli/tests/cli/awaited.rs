@@ -31,6 +31,7 @@ fn item(n: u32, link: Option<&str>) -> Item {
         link: link.map(|link| Link::PullRequest(link.parse().expect("a PR"))),
         since: SINCE.parse().expect("a moment"),
         details: None,
+        button: None,
     }
 }
 
@@ -102,6 +103,7 @@ fn an_added_item_is_printed_with_what_ends_it() {
             recommend: "yes".parse().expect("an answer"),
             details: Draft::default(),
             link: add.pr.clone().map(Link::PullRequest),
+            button: None,
         };
         let shown = link.map(|link| format!(" {link}")).unwrap_or_default();
         let said = format!("on the owner's list: 4. Merge the menu. Recommended: yes.{shown} Since {SINCE}.\n{ends}\n");

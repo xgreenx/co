@@ -14,6 +14,8 @@ use jiff::Timestamp;
 use serde::{Deserialize, Deserializer, Serialize};
 use thiserror::Error;
 
+use crate::button::Act;
+
 /// The format version each line carries as `v`.
 pub const VERSION: u8 = 1;
 
@@ -397,6 +399,9 @@ pub struct Awaited {
     /// What the owner needs to decide on it; none on an item added before a new one had to give them.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub details: Option<Details>,
+    /// What its button does; none without a button.
+    #[serde(default, deserialize_with = "Act::known", skip_serializing_if = "Option::is_none")]
+    pub button: Option<Act>,
 }
 
 /// An item of the owner's list as a manager wrote it anew: its number, its adder, its moment and what ends it stay.
@@ -414,6 +419,9 @@ pub struct AwaitedEdited {
     pub recommend: Say,
     /// What the owner needs to decide on it.
     pub details: Details,
+    /// What its button does; none without a button, as an edit by a `co` older than buttons leaves it.
+    #[serde(default, deserialize_with = "Act::known", skip_serializing_if = "Option::is_none")]
+    pub button: Option<Act>,
 }
 
 impl From<Awaited> for Record {
@@ -432,6 +440,7 @@ impl AwaitedEdited {
         item.what.clone_from(&self.what);
         item.recommend.clone_from(&self.recommend);
         item.details = Some(self.details.clone());
+        item.button.clone_from(&self.button);
     }
 }
 
