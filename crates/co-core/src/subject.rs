@@ -1,12 +1,14 @@
 //! What a verdict judges: a PR, a release, a push, or the task's route.
 
 use std::fmt;
+use std::iter;
 use std::str::FromStr;
 use std::sync::LazyLock;
 use std::time::Duration;
 
 use regex::Regex;
 
+use crate::company::{BOARD_ACCOUNTS, OWNER_LOGIN};
 use crate::pattern;
 use crate::process::{Command, CommandRunner, Env};
 use crate::refusal::Refusal;
@@ -57,6 +59,13 @@ impl Repo {
         &self.text[..self.slash]
     }
 
+    /// Whether the company's owner or one of its accounts holds it.
+    pub fn ours(&self) -> bool {
+        iter::once(&OWNER_LOGIN)
+            .chain(BOARD_ACCOUNTS)
+            .any(|account| self.owner().eq_ignore_ascii_case(account))
+    }
+
     /// Its name, without the owner.
     pub fn name(&self) -> &str {
         &self.text[self.slash + 1..]
@@ -95,7 +104,8 @@ impl FromStr for Repo {
     type Err = RepoError;
 
     /// Refuses any other spelling of a repo: a host, a URL, an scp address, a `.git` suffix or gh's `{owner}/{repo}`
-    /// placeholders, each of which gh or GitHub may read as some repo, and `.` or `..` as a part, which leaves a folder.
+    /// placeholders, each of which gh or GitHub may read as some repo, and `.` or `..`
+    /// as a part, which leaves a folder.
     fn from_str(text: &str) -> Result<Repo, RepoError> {
         let name = text.to_lowercase();
         let named =

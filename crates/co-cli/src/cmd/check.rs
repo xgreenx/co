@@ -58,7 +58,8 @@ const PROGRAMS: usize = 4;
 const TEST_THREADS: &str = "6";
 
 /// `co check [<crate>…]`: runs `cargo fmt --check`, `cargo clippy -D warnings` and every test over the named crates,
-/// else over each crate with a file changed since origin/main and the crates that depend on it. A crate whose tests alone
+/// else over each crate with a file changed since origin/main and the crates that
+/// depend on it. A crate whose tests alone
 /// changed brings only those whose tests read a file of them.
 ///
 /// It prints what failed, then one line, and exits with the first failure's code. Between them stands a hint for each

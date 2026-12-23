@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use co_core::daemon::{Route, Serves};
-use co_core::{At, Body, Group, PrState, PullRequestRef, PythonJson, Refusal, RouteName, StaffLimits};
+use co_core::{At, Body, Group, PrState, PullRequestRef, Refusal, RouteName, StaffLimits, StoreJson};
 use co_github::github::{ByPr, GitHub};
 use indexmap::IndexMap;
 use serde::{Deserialize, Serialize};
@@ -315,7 +315,7 @@ impl Board {
 
     /// The board's document, one line of JSON.
     pub fn to_json(&self) -> Result<String, serde_json::Error> {
-        PythonJson { ascii: false }.write(&Document {
+        StoreJson { ascii: false }.write(&Document {
             v: VERSION,
             tasks: &self.tasks,
             unreadable: &self.unreadable,
@@ -333,7 +333,8 @@ struct Document<'b> {
 
 /// `co task list`'s table: each task's rank, id, step and title, the open ones in rank order, then the closed ones;
 /// under an open task how many of the owner's decisions hold, with their page, and each PR merged or closed, else whose
-/// move it waits on; each task whose log does not load; and the store's commits origin does not have yet, with the log of the `co publish` that pushes them.
+/// move it waits on; each task whose log does not load; and the store's commits origin does not have yet, with the
+/// log of the `co publish` that pushes them.
 pub struct Table(String);
 
 impl Table {

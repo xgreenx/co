@@ -19,9 +19,9 @@ fn a_long_quote_is_cut_and_marked() {
     assert_eq!(quoted, format!("> {}…", "é".repeat(299)));
 }
 
-/// A text of only whitespace, Python's file and record separators included, quotes as nothing.
+/// A text of only whitespace, a no-break space and a line separator included, quotes as nothing.
 #[test]
 fn a_blank_text_quotes_as_nothing() {
-    assert!(Quote::of(" \t\u{1c}\u{1f}\n").is_empty());
+    assert!(Quote::of(" \t\u{a0}\u{2028}\n").is_empty());
     assert_eq!(Quote::of("").to_string(), "");
 }

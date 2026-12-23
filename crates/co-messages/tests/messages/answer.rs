@@ -3,8 +3,9 @@
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
 
+use co_core::Refusal;
 use co_core::daemon::{Caller, Handler, Reply, Route};
-use co_core::{MemberName, Refusal};
+use co_fixtures::member_name;
 use co_messages::answer::{Answer, Asking, Identify, Served};
 use serde_json::value::{RawValue, to_raw_value};
 
@@ -29,7 +30,7 @@ impl Answer<Greet> for Greeter {
         if ask.is_empty() {
             return Err(Refusal::new("nothing to greet"));
         }
-        Ok(format!("{ask}, {}", asking.name.0))
+        Ok(format!("{ask}, {}", asking.name))
     }
 }
 
@@ -58,7 +59,7 @@ impl Identify for Roster {
             return Err(Refusal::new(format!("pid {} runs in no member's session", caller.pid)));
         }
         Ok(Asking {
-            name: MemberName("dev-14".into()),
+            name: member_name("dev-14"),
             member: "local_22222222-3333-4444-8555-666666666666"
                 .parse()
                 .unwrap_or_else(|e| panic!("{e}")),

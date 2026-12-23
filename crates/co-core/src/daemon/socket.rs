@@ -37,7 +37,8 @@ pub struct Socket {
     restart: Duration,
 }
 
-/// Which store a co daemon serves, which names the home its socket and its folders are under: the daemon binds by it and
+/// Which store a co daemon serves, which names the home its socket and its folders are
+/// under: the daemon binds by it and
 /// every client asks by it.
 #[derive(Clone, Copy, Debug)]
 pub enum StoreKind<'h> {

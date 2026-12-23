@@ -10,7 +10,6 @@ use super::{Shim, ShimEnv, ShimError};
 use crate::args::{ApiArgs, GhArgs};
 use crate::python::{Pattern, PyStr};
 use co_core::shlex::{LexError, Lexer};
-use co_core::{PyLines, PythonText};
 
 /// gh's own commands and help topics at 2.87 (`gh help`); any other first word is an alias or an extension.
 pub const GH_COMMANDS: [&str; 43] = [
@@ -340,16 +339,16 @@ impl Shim<'_> {
     fn gh_aliases(&self) -> Result<BTreeMap<String, String>, ShimError> {
         let done = self.run([self.real, "alias", "list"].map(str::to_owned), Some(self.cwd))?;
         let mut aliases = BTreeMap::new();
-        for line in String::from_utf8_lossy(&done.stdout).py_lines() {
+        for line in String::from_utf8_lossy(&done.stdout).lines() {
             let Some((name, value)) = line.split_once(": ") else {
                 continue;
             };
-            let value = value.trim_python();
+            let value = value.trim();
             let value = match value.strip_prefix('\'').and_then(|v| v.strip_suffix('\'')) {
                 Some(quoted) if value.chars().count() > 1 => quoted.replace("''", "'"),
                 _ => value.to_owned(),
             };
-            aliases.insert(name.trim_python().to_owned(), value);
+            aliases.insert(name.trim().to_owned(), value);
         }
         Ok(aliases)
     }

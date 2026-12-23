@@ -6,7 +6,7 @@ use co_core::Refusal;
 use co_core::daemon::{Unanswered, ask};
 use co_messages::envelope::{Delivery, InboxAsk, InboxRoute, MessageId, PromptRoute, ReadRoute, Received, ShowRoute};
 use co_messages::messages::Prompt as Delivered;
-use co_messages::msg::shown::{Header, Shown as Carried};
+use co_messages::msg::shown::{Footer, Header, Shown as Carried};
 use co_messages::queue::QueueCheck;
 use co_session::summon::Summon;
 use std::fmt;
@@ -181,13 +181,13 @@ impl fmt::Display for Shown<'_> {
         let message = &self.message.message;
         let envelope = &message.envelope;
         writeln!(f, "{}", Header(self.message))?;
-        writeln!(f, "{}", message.text.trim_end())?;
+        writeln!(f, "{}{}", message.text.trim_end(), Footer(envelope.kind))?;
         if envelope.meeting.is_some() {
             writeln!(
                 f,
                 "reply to its sender: {} msg send {} --body-file -",
                 self.co.display(),
-                envelope.name.0
+                envelope.name
             )?;
         }
         Ok(())

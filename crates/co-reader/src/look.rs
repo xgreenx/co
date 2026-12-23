@@ -238,7 +238,8 @@ struct Place<'p> {
 struct Lines<I>(I);
 
 impl<I: Iterator<Item = S>, S: AsRef<str>> Lines<I> {
-    /// The first lines that fit in `most` characters, each cut at [`LINE`]; the last says how many `what` are left, and none says so.
+    /// The first lines that fit in `most` characters, each cut at [`LINE`]; the last
+    /// says how many `what` are left, and none says so.
     fn cut(self, what: &str, most: usize) -> String {
         let mut text = String::new();
         let mut lines = self.0;

@@ -2,7 +2,7 @@
 //! and their words, best first.
 
 use co_core::company::OWNER;
-use co_core::{DecisionId, Okapi, PyLines, Refusal, STOPWORDS, pattern};
+use co_core::{DecisionId, Okapi, Refusal, STOPWORDS, pattern};
 use co_store::task::{TaskFile, Tasks};
 use regex::{Regex, RegexBuilder, RegexSet, RegexSetBuilder};
 use serde::Deserialize;
@@ -178,7 +178,7 @@ impl Unit {
     /// A task file's units: a questions.md or meetings.md as its `## ` sections, which leave out the lines above the
     /// first, any other file whole; none for an empty file.
     pub fn of_file(task: &str, title: &str, file: TaskFile, text: &str) -> Vec<Unit> {
-        let lines = text.py_lines();
+        let lines: Vec<&str> = text.lines().collect();
         if lines.is_empty() {
             return Vec::new();
         }
@@ -219,7 +219,7 @@ impl Unit {
 
     /// Each top-level `- **D-…` entry of `docs/decisions.md`'s text, with its sub-bullets.
     pub fn of_decisions_md(text: &str) -> Vec<Unit> {
-        let lines = text.py_lines();
+        let lines: Vec<&str> = text.lines().collect();
         let starts: Vec<usize> = (0..lines.len()).filter(|&n| lines[n].starts_with("- **D-")).collect();
         let ends = starts.iter().skip(1).copied().chain([lines.len()]);
         starts
@@ -264,7 +264,7 @@ impl Unit {
 
     /// The task title `status.md`'s text gives, its first line less `# ` and the task id.
     pub fn title(task: &str, status: &str) -> String {
-        let first = status.py_lines().first().copied().unwrap_or_default();
+        let first = status.lines().next().unwrap_or_default();
         let first = first.strip_prefix("# ").unwrap_or(first);
         first.strip_prefix(task).unwrap_or(first).trim().to_owned()
     }
@@ -344,8 +344,7 @@ type Numbered = (usize, String);
 
 /// Each line of `text` with its number from 1.
 fn numbered(text: &str) -> Vec<(usize, String)> {
-    text.py_lines()
-        .into_iter()
+    text.lines()
         .enumerate()
         .map(|(n, line)| (n + 1, line.to_owned()))
         .collect()
@@ -414,8 +413,10 @@ impl Hits {
         self.hits.is_empty()
     }
 
-    /// The best `limit` hits as `co recall` prints them, the decisions first and of those the most local ones, each head
-    /// line ending in its strength, or that none matches; above them, once, that the owner's words decide, when one is a
+    /// The best `limit` hits as `co recall` prints them, the decisions first and of
+    /// those the most local ones, each head
+    /// line ending in its strength, or that none matches; above them, once, that the
+    /// owner's words decide, when one is a
     /// decision that holds. Then the ids of up to `limit` decisions that are over and left out, though they answer the
     /// search as well as the last of the best.
     pub fn text(&self, limit: usize) -> String {
@@ -502,7 +503,8 @@ impl Named {
 }
 
 impl Ledger {
-    /// Decision `id` as its bare id prints it for `asker`: its line and how it stands; all of the owner's words when they run past their first line;
+    /// Decision `id` as its bare id prints it for `asker`: its line and how it stands; all of the owner's words
+    /// when they run past their first line;
     /// the decisions it superseded; then those that superseded it, nearest first, down to the current one. None when
     /// the ledger records no decision `id`.
     fn whole(&self, id: DecisionId, asker: &Asker<'_, impl Tasks + ?Sized>) -> Option<Hit> {
@@ -511,7 +513,7 @@ impl Ledger {
         let older = self.replaced(id);
         let newer = self.replacing(id);
         let mut lines = Vec::new();
-        let said = decision.words.py_lines();
+        let said: Vec<&str> = decision.words.lines().collect();
         if said.iter().filter(|line| !line.trim().is_empty()).count() > 1 {
             lines.push(format!("words: \"{}\"", decision.words.one_line()));
         }
@@ -686,11 +688,13 @@ impl Recall {
     }
 
     /// The records the bare ids name, each whole, then every record that holds a term or a word of one and carries the
-    /// owner's words, best first: the decisions that are over last, then terms as phrases, then words by how few records
+    /// owner's words, best first: the decisions that are over last, then terms as
+    /// phrases, then words by how few records
     /// hold them and how long the record is, then the tier, then the decision nearest to `asker`'s work, then newest.
     /// `units` come in the order ties keep: `docs/decisions.md`, the task files, meetings, then messages and threads. A
     /// quote the ledger records prints as its current decision, at the best rank of any record that holds it, `title`
-    /// naming each decision's task; any other quote prints once, under the best-ranked record that holds it, and a named
+    /// naming each decision's task; any other quote prints once, under the best-ranked
+    /// record that holds it, and a named
     /// record prints once, first.
     pub fn search(
         &self,

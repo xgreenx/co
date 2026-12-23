@@ -31,7 +31,8 @@ pub struct Form {
     /// The repositories it is for; every one when empty.
     #[serde(default)]
     pub repositories: Vec<String>,
-    /// Where its writer worked when it learned it, a repository or a folder; shown beside the note, and decides nothing.
+    /// Where its writer worked when it learned it, a repository or a folder; shown
+    /// beside the note, and decides nothing.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub learned_in: Option<String>,
 }
@@ -40,7 +41,8 @@ pub struct Form {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Checked(Form);
 
-/// The text of a note, trimmed: at least one character and, in a note written now, at most [`Text::LONGEST`]. One in the
+/// The text of a note, trimmed: at least one character and, in a note written now, at
+/// most [`Text::LONGEST`]. One in the
 /// log reads at any length, so a changed limit hides no note.
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(transparent)]

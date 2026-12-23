@@ -1,7 +1,7 @@
 //! A ledger log outside every task, `<folder>/events.jsonl` on the tasks branch: its lines, as co writes and reads
 //! them.
 
-use co_core::{PythonJson, Refusal, json_lines};
+use co_core::{Refusal, StoreJson, json_lines};
 use co_store::store::{CURRENT, StoreError};
 use co_store::task::Tasks;
 use serde::de::{DeserializeOwned, Error as _};
@@ -107,7 +107,7 @@ impl Log {
     /// The line that records `row`, as the Python co wrote it: `json.dumps(row, ensure_ascii=False)`.
     #[expect(clippy::expect_used, reason = "a row holds no map, so it always serializes")]
     pub(crate) fn line<T: Serialize>(self, row: &T) -> String {
-        PythonJson { ascii: false }.write(row).expect("a ledger row serializes")
+        StoreJson { ascii: false }.write(row).expect("a ledger row serializes")
     }
 }
 

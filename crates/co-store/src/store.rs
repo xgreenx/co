@@ -153,7 +153,8 @@ pub enum StoreError {
         /// This store's checkout.
         here: PathBuf,
     },
-    /// The store's work tree is gone from its checkout while git still has its branch or its entry, and a read of a file
+    /// The store's work tree is gone from its checkout while git still has its branch
+    /// or its entry, and a read of a file
     /// never makes it again.
     #[error(
         "the task store {root} is gone, and git still has it. Unless `git worktree list` shows its branch elsewhere, bring it back: \
@@ -1198,7 +1199,8 @@ impl Store {
         }
     }
 
-    /// `task_id` when it is spelt as task folders are (`T-` and at least four digits); else no task. A disk that ignores
+    /// `task_id` when it is spelt as task folders are (`T-` and at least four digits);
+    /// else no task. A disk that ignores
     /// case, the Mac's, opens `t-0001` as T-0001's folder, so a lookup under another spelling would read or write
     /// T-0001 under a name it never had.
     fn spelt<'a>(&self, task_id: &'a str) -> Result<&'a str, StoreError> {

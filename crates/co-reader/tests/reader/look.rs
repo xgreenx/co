@@ -9,7 +9,7 @@ use co_core::{Approvals, At, Build, Config, DecisionId, Env, PrState, System};
 use co_fixtures::github::{FakeGitHub, Repo as _};
 use co_fixtures::{Program as _, Suite};
 use co_github::github::pull_request::Account;
-use co_github::{Head, Login, SearchHit, SearchKind};
+use co_github::{Association, Head, Login, SearchHit, SearchKind};
 use co_ledger::decisions::{Draft, Ledger};
 use co_reader::{Server, World};
 use co_store::store::{CURRENT, Store};
@@ -347,6 +347,7 @@ fn a_pull_request_from_outside_is_not_shown() {
         author: Account {
             login: Login::from("someone"),
         },
+        author_association: Association::Outside,
         created_at: at,
         updated_at: at,
         labels: Vec::new(),

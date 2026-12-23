@@ -130,21 +130,25 @@ impl Answer<OpenRoute> for Reading {
             let asks: Vec<Item> = inbox
                 .queue(now)
                 .filter(|ask| mailroom.gates(ask.id) && !unread.iter().any(|sent| sent.id == ask.id))
-                .map(|ask| Item::Ask {
-                    id: ask.id,
-                    from: MemberName(ask.sender_name().to_owned()),
-                    at: ask.at,
-                    review: mailroom.review_ask(ask),
+                .filter_map(|ask| {
+                    Some(Item::Ask {
+                        id: ask.id,
+                        from: ask.member()?,
+                        at: ask.at,
+                        review: mailroom.review_ask(ask),
+                    })
                 })
                 .collect();
             (unread, asks)
         });
-        let unread = unread.iter().map(|sent| Item::Unread {
-            id: sent.id,
-            from: MemberName(sent.sender_name().to_owned()),
-            at: sent.at,
-            wake: sent.wakes(),
-            landed: looked.transcript.clone().filter(|_| looked.landed.contains(&sent.id)),
+        let unread = unread.iter().filter_map(|sent| {
+            Some(Item::Unread {
+                id: sent.id,
+                from: sent.member()?,
+                at: sent.at,
+                wake: sent.wakes(),
+                landed: looked.transcript.clone().filter(|_| looked.landed.contains(&sent.id)),
+            })
         });
         let learned = self.owing.learned(asking.member.as_str())?;
         let learned = learned.into_iter().map(|task| Item::Learned { task });
@@ -159,7 +163,7 @@ impl Answer<UnreadRoute> for Reading {
         let reach = self.reach()?;
         let members: Vec<(MemberName, Vec<String>)> = names
             .into_iter()
-            .map(|name| reach.directory.resolve(&name.0).map(|members| (name, members)))
+            .map(|name| reach.directory.resolve(name.as_str()).map(|members| (name, members)))
             .collect::<Result<_, _>>()?;
         Ok(self.room.read(|mailroom| {
             members

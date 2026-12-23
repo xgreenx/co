@@ -42,12 +42,41 @@ pub(crate) struct Count {
     pub(crate) total_count: u64,
 }
 
-/// An author with its type, `User`, `Bot`, `Organization`…, which the REST API names `type`.
+/// What GitHub makes of an account.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+enum AuthorKind {
+    /// `Bot`: an App's account.
+    Bot,
+    /// Any other, such as `User` or `Organization`.
+    #[serde(other)]
+    Person,
+}
+
+/// An author, a bot or not.
 #[derive(Debug, Deserialize)]
+#[serde(from = "AuthorRaw")]
 pub(crate) struct Author {
     pub(crate) login: Login,
+    bot: bool,
+}
+
+/// An author with its kind, which GraphQL names `__typename` and the REST API `type`.
+#[derive(Debug, Deserialize)]
+struct AuthorRaw {
+    login: Login,
     #[serde(rename = "__typename", alias = "type")]
-    kind: String,
+    kind: AuthorKind,
+}
+
+impl From<AuthorRaw> for Author {
+    /// GraphQL names an app without the mark of one, so its type gives it.
+    fn from(AuthorRaw { login, kind }: AuthorRaw) -> Self {
+        let bot = kind == AuthorKind::Bot;
+        Self {
+            login: if bot { login.of_app() } else { login },
+            bot,
+        }
+    }
 }
 
 impl Author {
@@ -55,16 +84,16 @@ impl Author {
     fn ghost() -> Self {
         Self {
             login: Login::ghost(),
-            kind: "User".into(),
+            bot: false,
         }
     }
 
     pub(crate) fn bot(&self) -> bool {
-        self.kind == "Bot"
+        self.bot
     }
 }
 
-/// An author by login alone.
+/// An account by login alone: a commit's user, whose login marks an app, or who merged.
 #[derive(Debug, Deserialize)]
 pub(crate) struct Named {
     login: Login,
@@ -74,7 +103,7 @@ pub(crate) struct Named {
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct ActivityRaw {
-    author: Option<Named>,
+    author: Option<Author>,
     author_association: Association,
     commits: Nodes<CommitNode>,
     comments: Nodes<CommentRaw>,
@@ -228,10 +257,51 @@ impl From<ActivityRaw> for Activity {
 pub(crate) struct ChecksRaw {
     head_ref_name: String,
     base_ref_name: String,
+    #[serde(default)]
+    base_ref: Option<RuledRef>,
     is_cross_repository: bool,
-    author: Option<Named>,
+    author: Option<Author>,
     is_draft: bool,
     head: Nodes<CheckedNode>,
+}
+
+/// A base branch by the rules on it; none on one that was deleted.
+#[derive(Debug, Deserialize)]
+struct RuledRef {
+    rules: Option<Nodes<Rule>>,
+}
+
+/// A rule of a branch, by its parameters; none on a rule that has none.
+#[derive(Debug, Deserialize)]
+struct Rule {
+    parameters: Option<RuleParameters>,
+}
+
+/// The checks a rule requires; none on a rule of another kind.
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct RuleParameters {
+    #[serde(default)]
+    required_status_checks: Vec<RequiredCheck>,
+}
+
+#[derive(Debug, Deserialize)]
+struct RequiredCheck {
+    context: String,
+}
+
+impl RuledRef {
+    /// The name of each check its rules require.
+    fn required(self) -> Vec<String> {
+        let rules = self.rules.map(|rules| rules.nodes).unwrap_or_default();
+        let checks = rules.into_iter().filter_map(|rule| rule.parameters);
+        let names = checks.flat_map(|asked| asked.required_status_checks);
+        names
+            .map(|check| check.context)
+            .collect::<IndexSet<_>>()
+            .into_iter()
+            .collect()
+    }
 }
 
 #[derive(Debug, Deserialize)]
@@ -301,6 +371,17 @@ impl Context {
         }
     }
 
+    /// Whether it is a check run someone, or a later run, cancelled.
+    fn cancelled(&self) -> bool {
+        matches!(
+            self,
+            Self::CheckRun {
+                conclusion: Some(Conclusion::Cancelled),
+                ..
+            }
+        )
+    }
+
     fn passed(&self) -> bool {
         match self {
             Self::CheckRun { conclusion, .. } => conclusion.as_ref().is_some_and(Conclusion::passed),
@@ -339,6 +420,11 @@ impl Ci {
             Some(rollup) => (rollup.state, rollup.contexts.map(|c| c.nodes).unwrap_or_default()),
             None => (None, Vec::new()),
         };
+        let failed_itself = |name: &str| {
+            contexts
+                .iter()
+                .any(|c| c.name() == name && c.failed() && !c.cancelled())
+        };
         Some(Self {
             head: commit.oid,
             draft: raw.is_draft,
@@ -350,6 +436,20 @@ impl Ci {
                 .filter(|c| c.failed() && !c.refused())
                 .filter_map(Context::ended)
                 .min(),
+            cancelled: first_of_each(
+                contexts
+                    .iter()
+                    .filter(|c| c.cancelled())
+                    .map(Context::name)
+                    .filter(|name| !failed_itself(name)),
+            ),
+            running: first_of_each(
+                contexts
+                    .iter()
+                    .filter(|c| !c.failed() && !c.passed())
+                    .map(Context::name),
+            ),
+            required: raw.base_ref.map(RuledRef::required).unwrap_or_default(),
             opener: raw.author.map_or_else(Login::ghost, |a| a.login),
             branch: raw.head_ref_name,
             base: raw.base_ref_name,
@@ -398,7 +498,7 @@ pub(crate) struct HeadRaw {
     changed_files: u64,
     state: PrState,
     is_draft: bool,
-    author: Option<Named>,
+    author: Option<Author>,
     author_association: Association,
     base_ref_name: String,
     timeline_items: Nodes<BaseMove>,

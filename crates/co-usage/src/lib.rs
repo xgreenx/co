@@ -1,6 +1,7 @@
 //! The tokens each company task used and what for, per UTC day and priced at each vendor's API list price, and how long
 //! it was in progress per step: from its members' Claude Code transcripts and subagents, Kimi Code session logs and
-//! launcher records; and what each member's `co agent` jobs spent, from the log each job adds to. The daemon's [`Tally`]
+//! launcher records; and what each member's `co agent` jobs spent, from the log each
+//! job adds to. The daemon's [`Tally`]
 //! reads each log as it grows and keeps what it read, so an answer reads only the lines added since the last.
 
 #![deny(dead_code)]

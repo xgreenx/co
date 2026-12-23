@@ -60,16 +60,16 @@ pub use globs::Globs;
 pub use home::Home;
 pub use hook_room::HookRoom;
 pub use ids::{CompanySession, IdError, MemberName, TaskId};
-pub use json::PythonJson;
+pub use json::StoreJson;
 pub use launchd::LaunchdJob;
 pub use lenient::{Lenient, Object};
 pub use okapi::Okapi;
 pub use plan::{Plan, Row};
 pub use pr_state::{PrState, PrStateError};
 pub use process::{
-    Callers, Command, CommandRunner, Done, Env, Exited, FormerName, HoldError, LauncherRecord, LauncherRoots,
-    LimitWindow, Own, Owned, Pid, PlanLimit, Presence, Proc, ProcessStart, RunError, SessionRecord, SessionRecords,
-    Sessions, System, Unwound, Waiting, Wakes,
+    Callers, Command, CommandRunner, Done, Env, Exited, FormerName, HOST_SESSION, HoldError, LauncherRecord,
+    LauncherRoots, LimitWindow, Own, Owned, Pid, PlanLimit, Presence, Proc, ProcessStart, RunError, SessionRecord,
+    SessionRecords, Sessions, System, Unwound, Waiting, Wakes,
 };
 pub use realpath::Realpath;
 pub use refusal::Refusal;
@@ -85,5 +85,5 @@ pub use sha::{NotASha, Sha};
 pub use staff::{StaffList, StaffRoute, StaffRow};
 pub use subject::{PullRequestRef, PushRef, ReleaseRef, Repo, RepoError, Subject, SubjectError};
 pub use template::{Template, TemplateError};
-pub use text::{Fold, PyLines, PythonChar, PythonText, STOPWORDS};
+pub use text::{EveryLine, Fold, STOPWORDS};
 pub use verdict::VerdictText;
