@@ -428,7 +428,12 @@ export interface Parts {
 
 /** The kinds to delete, each with the mark of the names that were read. */
 export interface FreeDisk {
-  kinds: Pick<DiskKind, 'kind' | 'mark'>[]
+  marks: string[]
+}
+
+/** A run that began, or that went on already. */
+export interface Freeing {
+  freeing: string
 }
 
 /** `disk.look`: what a press would delete, and what the last one did. */
@@ -444,8 +449,12 @@ export interface DiskLook {
   kinds: DiskKind[]
   /** Docker gave no answer: nobody knows what its containers use, so every folder stays. */
   docker_off: boolean
-  /** Missing from a daemon that deletes nothing yet. */
+  /** Since when a run goes on. Missing, like the two below, from a daemon that deletes nothing yet. */
+  freeing?: string | null
+  /** The last run; one without an end while none goes on was cut off. */
   run?: DiskRun | null
+  /** Why the last run came to nothing. */
+  run_failed?: string | null
 }
 
 export interface DiskKind {

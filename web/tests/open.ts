@@ -3,13 +3,13 @@
 import { readFile } from 'node:fs/promises'
 import { extname } from 'node:path'
 import { test as base, type Page } from '@playwright/test'
-import type { AtDoor, DiskLook, PressedList, Refused, Sent, Stand } from '../answers.js'
+import type { AtDoor, Freeing, PressedList, Refused, Sent, Stand } from '../answers.js'
 import { type Answers, marks, sample } from './answers.js'
 
 const TYPES: Record<string, string> = { '.html': 'text/html', '.css': 'text/css', '.js': 'text/javascript' }
 
 /** What a press is answered. */
-type Pressed = Stand | PressedList | DiskLook | Refused
+type Pressed = Stand | PressedList | Freeing | Refused
 
 export class Company {
   answers: Partial<Answers> = sample()

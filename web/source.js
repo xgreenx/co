@@ -7,7 +7,7 @@ const PRESS_MS = 65_000
 /** Where the pass stays that goes with each press. */
 const PRESS = 'press'
 
-/** @import { DiskLook, FreeDisk, ListSent, Marks, Moves, Press, PressedList, Refused, Routes, Sent, Stand } from './answers.js' */
+/** @import { Freeing, ListSent, Marks, Moves, Press, PressedList, Refused, Routes, Sent, Stand } from './answers.js' */
 
 /**
  * The answer of a route; it throws when there is none. A browser that was taken out loads the page anew, which then
@@ -79,5 +79,5 @@ export const press = (press) => send({ send: 'press', ...press })
  */
 export const pressList = (sent) => send(sent)
 
-/** Deletes these kinds from the disk, as each was read. @param {FreeDisk['kinds']} kinds @returns {Promise<DiskLook | Refused>} */
-export const freeDisk = (kinds) => send({ send: 'free_disk', kinds })
+/** Deletes the kinds with these marks from the disk. @param {string[]} marks @returns {Promise<Freeing | Refused>} */
+export const freeDisk = (marks) => send({ send: 'free_disk', marks })

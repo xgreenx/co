@@ -10,7 +10,7 @@ import { together } from './together.js'
 import { waiting } from './waiting.js'
 import { waits as waitsPage } from './waits.js'
 
-/** @import { FreeDisk, Life, Marks, Parts, Routes } from './answers.js' */
+/** @import { Life, Marks, Parts, Routes } from './answers.js' */
 
 /** Each part, its route and the marks that move with it; the first is read first. */
 const PARTS = /** @type {const} */ ([
@@ -73,12 +73,12 @@ function measure() {
   readBeside('disk', 'disk.look', { again: 'true' })
 }
 
-/** Deletes from the disk. A look that began before the press doesn't know of it. @param {FreeDisk['kinds']} kinds */
-async function free(kinds) {
+/** Deletes from the disk. A look that began before the press doesn't know of it. @param {string[]} marks */
+async function free(marks) {
   if (asked?.part === 'disk') asked.stop.abort()
   try {
-    const answer = await freeDisk(kinds)
-    if (!('refused' in answer)) parts = { ...parts, disk: answer }
+    const answer = await freeDisk(marks)
+    if ('freeing' in answer && parts.disk) parts = { ...parts, disk: { ...parts.disk, ...answer } }
     draw()
     return answer
   } finally {

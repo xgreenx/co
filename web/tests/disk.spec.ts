@@ -1,6 +1,5 @@
 import type { Page } from '@playwright/test'
 import type { DiskRun } from '../answers.js'
-import { disk } from './answers/disk.look.js'
 import { type Company, expect, test } from './open.js'
 
 const view = (page: Page) => page.getByRole('region', { name: 'Disk' })
@@ -23,7 +22,10 @@ test('each kind says what goes and what stays, and Docker’s room is told apart
 })
 
 test('one press deletes, and only the kinds that are ticked', async ({ company, page }, info) => {
-  company.press = () => Object.assign(look(company), { run })
+  company.press = () => {
+    Object.assign(look(company), { freeing: run.began, run })
+    return { freeing: run.began }
+  }
   await company.open('/#disk')
   await view(page).getByRole('checkbox', { name: 'Caches' }).uncheck()
   await view(page).getByRole('checkbox', { name: 'Images' }).uncheck()
@@ -31,11 +33,11 @@ test('one press deletes, and only the kinds that are ticked', async ({ company, 
   await button(page, 'Free 52 GB').dblclick()
   await expect(view(page)).toContainText('It deletes since')
   await expect(button(page, 'It runs')).toBeDisabled()
-  look(company).run = { ...run, ended: '2026-05-04T10:04:00Z', free_after: 113_000_000_000 }
+  Object.assign(look(company), { freeing: null, run: { ...run, ended: '2026-05-04T10:04:00Z', free_after: 113_000_000_000 } })
   company.move('disk')
   await expect(view(page)).toContainText('Done, ')
   await page.screenshot({ path: info.outputPath('disk-runs.png') })
-  expect(company.sent).toEqual([{ send: 'free_disk', kinds: [{ kind: 'builds', mark: 'builds-1' }] }])
+  expect(company.sent).toEqual([{ send: 'free_disk', marks: ['builds-1'] }])
 })
 
 test('a run that ended says what went, what stayed and how much is free', async ({ company, page }) => {
@@ -52,9 +54,21 @@ test('a run that ended says what went, what stayed and how much is free', async 
   await expect(view(page)).toContainText('work/timetable/target cargo has a file open in it')
 })
 
+test('a run that was cut off or came to nothing says so, and the next can begin', async ({ company, page }) => {
+  look(company).run = { ...run, went: [{ kind: 'caches', things: 1, bytes: 4_300_000_000 }] }
+  await company.open('/#disk')
+  await expect(view(page)).toContainText('Cut off, begun ')
+  await expect(view(page)).toContainText('Gone: Caches, 4.3 GB.')
+  await expect(button(page, /^Free 56 GB/)).toBeEnabled()
+  Object.assign(look(company), { run: null, run_failed: 'the list of open files gave no answer' })
+  company.move('disk')
+  await expect(view(page)).toContainText('The last run came to nothing: the list of open files gave no answer.')
+  await expect(button(page, /^Free 56 GB/)).toBeEnabled()
+})
+
 test('a run that ends before its press is answered is shown as ended', async ({ company, page }) => {
   let answer = () => {}
-  company.press = () => new Promise((resolve) => (answer = () => resolve({ ...disk, run })))
+  company.press = () => new Promise((resolve) => (answer = () => resolve({ freeing: run.began })))
   await company.open('/#disk')
   await button(page, /^Free 56 GB/).click()
   await expect.poll(() => company.sent).toHaveLength(1)
