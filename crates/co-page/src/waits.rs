@@ -211,7 +211,7 @@ impl Serves for OwnerWaits {
         // Words that do not read answer nothing, so each item stands as open.
         let mut answers = self.words.answers().unwrap_or_default();
         let (awaited, mut off, pressed) = self.room.read(|mailroom| {
-            answers.retain(|n, answer| mailroom.written(*n).is_some_and(|written| written <= answer.at));
+            answers.retain(|n, answer| mailroom.asked_at(*n).is_some_and(|asked| asked <= answer.at));
             let awaited: Vec<Awaited> = mailroom.awaited_items().cloned().collect();
             let off = mailroom.items().filter(|item| !item.waits(now));
             let off: Vec<(At, u32)> = off.filter_map(|item| Some((item.until?, item.n))).collect();

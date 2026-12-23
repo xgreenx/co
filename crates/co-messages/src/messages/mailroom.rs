@@ -607,7 +607,7 @@ impl Mailroom {
     }
 
     /// When the item `n` of the owner's list was last written, added or anew; none for one off the list.
-    pub fn written(&self, n: u32) -> Option<At> {
+    pub fn asked_at(&self, n: u32) -> Option<At> {
         let added = self.index.items.get(&n)?.at;
         Some(self.index.rewritten.get(&n).copied().unwrap_or(added))
     }
