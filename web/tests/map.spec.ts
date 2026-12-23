@@ -102,6 +102,21 @@ test('a new answer leaves the view and the planets where they are', async ({ com
   expect(await middle(page, 'T-0001')).toEqual(before)
 })
 
+test('the planets keep their places when the head of the page grows', async ({ company, page }) => {
+  await page.setViewportSize({ width: 412, height: 839 })
+  await company.open()
+  await expect(page.locator('#read')).toContainText('Read at')
+  const place = () => planet(page, 'T-0003').getAttribute('style')
+  const before = await place()
+  const high = () => page.locator('.map-sky').evaluate((sky) => sky.clientHeight)
+  const sky = await high()
+  await page.locator('header').evaluate((head) => { head.style.minHeight = `${head.clientHeight + 200}px` })
+  await expect.poll(high).toBeLessThan(sky)
+  // The map hears of its new size before the next picture.
+  await page.evaluate(() => new Promise((drawn) => requestAnimationFrame(() => requestAnimationFrame(drawn))))
+  expect(await place()).toBe(before)
+})
+
 test('a task that comes to another orbit is reached there by the keyboard, and keeps the focus', async ({ company, page }) => {
   await company.open()
   await expect(page.locator('#read')).toContainText('Read at')

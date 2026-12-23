@@ -28,6 +28,7 @@ mod merge;
 mod notes;
 mod page;
 mod projects;
+mod roles;
 mod routing;
 mod wake;
 
@@ -46,6 +47,8 @@ use notes::NotesFile;
 use page::PageFile;
 pub use page::{PageList, PageScreen, Screens, Stored, Unnamed, UnnamedError};
 pub use projects::{ProjectName, ProjectNameError, Projects};
+use roles::Roles;
+pub use roles::{Effort, RoleSettings};
 use routing::RoutingFile;
 pub use routing::{PathRule, Question, Route, Routing};
 pub use wake::WakeServers;
@@ -286,7 +289,7 @@ impl Build {
     /// What the owner's page never shows, as `page.toml` lists it. Without the file this refuses, so that no answer
     /// goes out unjudged.
     pub fn unnamed(&self) -> Result<PageList, ConfigError> {
-        Ok(PageList::of(self.toml::<PageFile>(PAGE)?.unnamed))
+        Ok(PageList::of(self.toml::<PageFile>(PAGE)?))
     }
 
     /// The company's own texts that `co recall` searches, as `recall.toml` lists them; none without the file.
@@ -348,6 +351,15 @@ impl Build {
             .role
             .into_iter()
             .filter_map(|(role, prompt)| prompt.every.map(|every| (role, every)))
+            .collect())
+    }
+
+    /// The settings of each role, the manager's too, by role.
+    pub fn role_settings(&self) -> Result<BTreeMap<String, RoleSettings>, ConfigError> {
+        let roles = self.toml::<Roles>("roles.toml")?.role;
+        Ok(roles
+            .into_iter()
+            .map(|(role, prompt)| (role, prompt.settings))
             .collect())
     }
 
@@ -526,19 +538,4 @@ pub struct FieldList {
 struct Issues {
     #[serde(default)]
     watch: Vec<IssueWatch>,
-}
-
-/// `roles.toml`'s role prompts, by role.
-#[derive(Deserialize)]
-struct Roles {
-    role: BTreeMap<String, RolePrompt>,
-}
-
-/// A role prompt: the owner's card, or a company brief, and when the role's weekly run falls due if it has one.
-#[derive(Deserialize)]
-struct RolePrompt {
-    #[serde(default)]
-    brief: Option<String>,
-    #[serde(default)]
-    every: Option<String>,
 }
