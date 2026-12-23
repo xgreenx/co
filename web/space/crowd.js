@@ -1,12 +1,14 @@
-// The members in the space: where each is comes from the answers, how each looks from the look.
+// The members in the space, and the pods that fly when a request is merged: where each is comes from the answers, how it
+// looks from the look.
 
 import { acts, standings } from '../life.js'
-import { Vector3 } from '../three/three.js'
+import { Group, Vector3 } from '../three/three.js'
+import { POD } from './look.js'
 import { members } from './members.js'
 
 /** @import { PerspectiveCamera } from 'three' */
 /** @import { Life, Parts } from '../answers.js' */
-/** @import { Flock } from './look.js' */
+/** @import { Flock, Pods } from './look.js' */
 /** @import { Spot } from './members.js' */
 
 /** @typedef {{ at: Spot, radius: number }} Ball */
@@ -16,10 +18,15 @@ const middle = new Vector3()
 
 /**
  * @param {Flock} flock
+ * @param {Pods} pods
  * @param {(task: string | null) => Ball | undefined} spot where a task's planet is now; the sun for null
  */
-export function crowd(flock, spot) {
+export function crowd(flock, pods, spot) {
   const all = members(spot)
+  const object = new Group().add(flock.object, pods.object)
+  /** The pods on their way, each round its task's planet. @type {{ task: string, since: number, seed: number }[]} */
+  let flights = []
+  let clock = 0
   /** @type {Parts} */
   let parts = {}
   /** @type {Life} */
@@ -32,7 +39,7 @@ export function crowd(flock, spot) {
   }
 
   return {
-    object: flock.object,
+    object,
     paint: flock.paint,
     /** @param {Parts} now */
     update(now) {
@@ -43,10 +50,13 @@ export function crowd(flock, spot) {
     live(now, seen) {
       life = now
       stand()
-      if (life.day && life.moves) all.play(acts(life.day.events, life.moves.messages), seen ? Date.now() : Infinity)
+      if (!life.day || !life.moves) return
+      for (const act of all.play(acts(life.day.events, life.moves.messages), seen ? Date.now() : Infinity)) {
+        if (act.act === 'moon' && act.what === 'merged') flights.push({ task: act.task, since: clock, seed: Math.random() })
+      }
     },
     /**
-     * Who is drawn, how far below its place each reaches, and whether one of them flies.
+     * Who is drawn, how far below its place each reaches, and whether a member or a pod flies.
      * @param {number} dt seconds
      * @param {boolean} still each is where it belongs at once
      * @param {Ball[]} balls what may stand before a member
@@ -55,13 +65,24 @@ export function crowd(flock, spot) {
      * @param {number} seconds
      */
     frame(dt, still, balls, eye, height, seconds) {
+      clock = seconds
       const fliers = all.step(dt, still)
       const drawn = fliers.filter(({ at }) => !balls.some((ball) => hides(ball, at, eye.position)))
       const kinds = parts.look?.creatures ?? {}
       const reaches = flock.frame(drawn.map((one) => ({ ...one, kind: kinds[one.role ?? ''] })), eye, height, seconds)
-      return { drawn: drawn.map(({ name, at }, i) => ({ name, at, reach: reaches[i] ?? 0 })), flies: fliers.some(({ state }) => state === 'way') }
+      flights = still ? [] : flights.filter(({ task, since }) => seconds - since < pods.lasts && spot(task))
+      const round = flights.flatMap(({ task, since, seed }) => {
+        const planet = spot(task)
+        return planet ? [{ at: planet.at, radius: planet.radius, since, seed }] : []
+      })
+      pods.frame(round, POD, height, seconds)
+      const flies = flights.length > 0 || fliers.some(({ state }) => state === 'way')
+      return { drawn: drawn.map(({ name, at }, i) => ({ name, at, reach: reaches[i] ?? 0 })), flies }
     },
-    close: flock.close,
+    close() {
+      flock.close()
+      pods.close()
+    },
   }
 }
 

@@ -70,6 +70,7 @@ const VIEWS = /** @type {const} */ ([
   ['missed', 'to-missed'],
   ['notes', 'to-notes'],
   ['roles', 'to-roles'],
+  ['wishes', 'to-wishes'],
 ])
 /**
  * The views whose scripts load when they are opened. Their styles stand in the page: a sheet that comes later makes
@@ -84,6 +85,7 @@ const LATER = {
     (await import('./missed.js')).missed(place, open, () => since, () => void readMissed()),
   notes: async (place) => (await import('./notes.js')).notes(place),
   roles: async (place) => (await import('./roles.js')).roles(place),
+  wishes: async (place) => (await import('./wishes.js')).wishes(place),
 }
 /** Those of them that were opened, `null` until their files are there. @type {Map<string, View | null>} */
 const opened = new Map()
@@ -213,7 +215,7 @@ function drawView() {
     const tab = byId(link)
     const opens = place === view && !tab.ariaCurrent
     tab.ariaCurrent = place === view ? 'page' : null
-    // On a phone the tabs are one row wider than the screen.
+    // In a narrow window the row of tabs is wider than the window.
     if (opens) tab.parentElement?.scrollTo({ left: tab.offsetLeft - tab.parentElement.offsetLeft - tab.parentElement.clientWidth / 3 })
   }
   void load(view)
@@ -354,6 +356,7 @@ async function takeDay(signal, moved = true) {
 function readOpened(opens = false) {
   if (view === 'versions') readBeside('versions', 'versions.read')
   if (view === 'notes') readBeside('notes', 'page.notes')
+  if (view === 'wishes') readBeside('wishes', 'page.wishes')
   if (view === 'roles' && (opens || !parts.roles || told?.staff !== staffAsked)) readBeside('roles', 'page.roles')
   if (view === 'missed' && !parts.missed) void readMissed()
 }

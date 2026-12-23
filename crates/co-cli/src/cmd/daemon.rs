@@ -4,6 +4,7 @@ pub mod hearing;
 pub mod managers;
 pub mod now;
 pub mod present;
+pub mod pressing;
 pub mod routes;
 pub mod spent;
 pub mod staffed;
@@ -39,7 +40,9 @@ use co_messages::server::Server;
 use co_messages::word::WordMail;
 use co_reader::{ReaderToml, ReportReader};
 use co_review::company::Company;
+use co_review::holds::Untold;
 use co_review::step::Seen;
+use co_run::Runs as Queue;
 use co_session::conversation::Reads;
 use co_staff::harness::Launchers;
 use co_staff::staff::Standings;
@@ -64,6 +67,7 @@ use co_watch::power::{Pmset, Power};
 use co_watch::quiet::SlowBuilds;
 use co_watch::reminders::DueReminders;
 use co_watch::ring::RingState;
+use co_watch::runends::RunEnds;
 use co_watch::runwatch::{MainRow, Runs, Watched};
 use co_watch::safeguards::Safeguards;
 use co_watch::storelink::StoreLink;
@@ -75,6 +79,7 @@ use super::listening::Listening;
 use super::msg::ring::Machine;
 use hearing::StoreHearing;
 use present::Present;
+use pressing::Tended;
 use routes::Routes;
 use spent::TallySpending;
 use staffed::StoreStaffed;
@@ -119,6 +124,7 @@ impl TaskSettles for StoreSettles {
                 claude: None,
             },
             carry: Box::new(None::<Carry<'_>>),
+            holds: Box::new(Untold),
         };
         company.advance(&task.id, &Seen::reported(task, states.iter().copied()))?;
         Ok(())
@@ -190,6 +196,8 @@ pub struct Started {
     tally: Arc<Tally>,
     /// GitHub's events whose delivery failed, asked for once the log is open; the company's daemon's alone.
     missed: Option<Missed>,
+    /// The presses of the owner's page, whose acts it goes on with once the log is open; the company's daemon's alone.
+    tended: Option<Tended>,
     /// What sends the owner's words that no message carries yet, once the log is open.
     word_mail: WordMail,
 }
@@ -212,6 +220,7 @@ impl Started {
             reads,
             tally,
             missed,
+            tended,
             word_mail,
         } = self;
         let (ended, end) = mpsc::channel();
@@ -225,6 +234,11 @@ impl Started {
                     let opening = Instant::now();
                     room.open(log.open()?);
                     tracing::debug!("co daemon: the mailroom opened in {} ms", opening.elapsed().as_millis());
+                    if let Some(tended) = tended {
+                        tended
+                            .follow()
+                            .map_err(|e| Refusal::new(format!("co daemon: the presses' thread: {e}")))?;
+                    }
                     if let Err(error) = word_mail.deliver() {
                         tracing::error!(%error, "co daemon: a word of the owner's did not go out as a message");
                     }
@@ -385,7 +399,7 @@ impl Daemon {
         let (missing, missed) = mpsc::sync_channel(1);
         let screens = self.screens(Arc::clone(&kept), Arc::clone(&room));
         let routes = Routes::of(self, Arc::clone(&room), Arc::clone(&kept), Arc::clone(&screens))?;
-        let server = routes.server(Arc::clone(&tally), arriving, missing)?;
+        let (server, tended) = routes.server(Arc::clone(&tally), arriving, missing)?;
         let shared = Shared {
             kept,
             screens,
@@ -418,6 +432,7 @@ impl Daemon {
             reads: self.reads(),
             tally,
             missed: self.missed(Signals { arrived, missed }),
+            tended,
             word_mail: routes.word_mail(),
         })
     }
@@ -744,6 +759,13 @@ impl Daemon {
                 },
             )
             .map_err(started)?;
+        match Queue::home(&self.home) {
+            Ok(runs) => {
+                let staff = Arc::clone(&kept);
+                running.start(&duties, RunEnds { runs, staff }).map_err(started)?;
+            }
+            Err(error) => tracing::error!(%error, "co daemon: no member is told how its run ended"),
+        }
         running
             .start(&duties, DueRows { staff: kept, store })
             .map_err(started)?;
