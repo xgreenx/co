@@ -164,6 +164,7 @@ impl From<Comment> for Note {
             association: writer.association(),
             author: writer.user,
             at: comment.created_at,
+            edited: None,
             url: comment.html_url,
             body,
         })

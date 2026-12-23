@@ -117,7 +117,7 @@ impl Sending {
     }
 
     /// The message `id`; none where the log holds none.
-    fn message(&self, id: MessageId) -> Result<Option<Sent>, Refusal> {
+    pub(crate) fn message(&self, id: MessageId) -> Result<Option<Sent>, Refusal> {
         self.room
             .read(|mailroom| mailroom.line(id))
             .map(|line| line.message())
@@ -269,7 +269,7 @@ impl Sending {
         }
     }
 
-    fn now(&self) -> At {
+    pub(crate) fn now(&self) -> At {
         self.clock.now().into()
     }
 }

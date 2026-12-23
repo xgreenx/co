@@ -1,0 +1,82 @@
+//! `co disk`: what could go from the machine's disk, because it can be built or fetched again.
+
+use std::fmt;
+use std::process::ExitCode;
+
+use clap::Args;
+use co_core::{Clock as _, Refusal, System, SystemClock};
+use co_disk::{Disk, Kind, KindName, Look, Users};
+use co_messages::queue::QueueCheck;
+
+use crate::{Checked, Command, Context};
+
+/// Bytes, printed in gigabytes of a thousand million with one decimal.
+struct Gigabytes(u64);
+
+impl fmt::Display for Gigabytes {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let tenths = self.0 / 100_000_000;
+        f.pad(&format!("{}.{} GB", tenths / 10, tenths % 10))
+    }
+}
+
+/// `co disk`.
+#[derive(Debug, Args)]
+pub struct DiskArgs {
+    /// Name what stays too, each with the reason.
+    #[arg(long)]
+    stays: bool,
+}
+
+impl DiskArgs {
+    fn printed(&self, look: &Look) -> String {
+        let mut text = format!("{} are free. Nothing is deleted here.\n", Gigabytes(look.free));
+        for kind in &look.kinds {
+            text += &self.kind(kind);
+        }
+        text
+    }
+
+    fn kind(&self, kind: &Kind) -> String {
+        let name = match kind.kind {
+            KindName::Builds => "Build folders",
+            KindName::Caches => "Caches",
+        };
+        let mut text = format!(
+            "\n{name}: {} could go from {}, {} stay\n",
+            Gigabytes(kind.bytes()),
+            kind.goes.len(),
+            kind.stays.len()
+        );
+        for thing in &kind.goes {
+            text += &format!("  {:>9}  {}\n", Gigabytes(thing.bytes), thing.name);
+        }
+        for stay in kind.stays.iter().filter(|_| self.stays) {
+            text += &format!("     stays  {}: {}\n", stay.name, stay.why);
+        }
+        text
+    }
+}
+
+impl Command for DiskArgs {
+    fn queue(&self) -> QueueCheck {
+        QueueCheck::Read
+    }
+
+    fn run(self, ctx: &mut Context<'_>, _checked: Checked<Self>) -> Result<ExitCode, Refusal> {
+        let rules = ctx.company.build().disk()?;
+        let disk = Disk {
+            rules: &rules,
+            home: ctx.company.home()?.path(),
+            runner: &System::default(),
+        };
+        let look = disk
+            .look(SystemClock.now().into(), &Users::now(&System::default()))
+            .map_err(|error| Refusal::new(format!("co disk: {error}")))?;
+        let text = self.printed(&look);
+        ctx.out
+            .write_all(text.as_bytes())
+            .map_err(|error| Refusal::new(format!("co disk: {error}")))?;
+        Ok(ExitCode::SUCCESS)
+    }
+}

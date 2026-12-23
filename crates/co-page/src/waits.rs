@@ -5,11 +5,10 @@ use std::sync::Arc;
 use co_core::company::OWNER_WORD;
 use co_core::daemon::{Route, Serves};
 use co_core::details::{Details, Hold};
-use co_core::{At, Blocker, Held, Line, MemberName, Refusal, Repo, Screens, TaskId};
+use co_core::{At, Blocker, Clock, Held, Line, MemberName, Refusal, Repo, Screens, TaskId};
 use co_messages::awaited::{Item, Link};
 use co_messages::button::{Mark, Stand};
 use co_messages::members::KeptStaff;
-use co_messages::messages::lists::KeptList;
 use co_messages::messages::record::Awaited;
 use co_messages::messages::room::Room;
 use co_messages::msg::buttons::{KeptButtons, LastStand};
@@ -45,6 +44,10 @@ pub struct OnOwner {
     pub lists: Vec<WaitingList>,
     /// How many more items, blockers and lists there are.
     pub hidden: usize,
+    /// The items the owner put off, the next to come back first. None of them waits, so none is in `items` or `hidden`.
+    pub later: Vec<PutOff>,
+    /// How many more items are put off.
+    pub later_hidden: usize,
     /// How many tasks have a log that cannot be read, whose blockers are in none of these.
     pub unread: usize,
 }
@@ -72,6 +75,16 @@ pub struct WaitingItem {
     pub mark: Mark,
     /// Where its button stands; none for an item without one.
     pub stand: Option<WaitingStand>,
+}
+
+/// An item that the owner put off.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PutOff {
+    /// It.
+    #[serde(flatten)]
+    pub item: WaitingItem,
+    /// When it comes back.
+    pub until: At,
 }
 
 /// An open blocker to the owner.
@@ -165,6 +178,8 @@ pub struct OwnerWaits {
     pub staff: Arc<KeptStaff>,
     /// Where each ask gets the judge of what it answers.
     pub screens: Arc<dyn Screens>,
+    /// What tells which items put off are back.
+    pub clock: Arc<dyn Clock + Send + Sync>,
 }
 
 impl Serves for OwnerWaits {
@@ -174,10 +189,14 @@ impl Serves for OwnerWaits {
     /// The items and the blockers. One that names what the list holds is in `hidden` alone.
     fn serve(&self, (): ()) -> Result<OnOwner, Refusal> {
         let reader = Reader::of(&self.staff, &*self.screens)?;
-        let (awaited, pressed): (Vec<Awaited>, Option<KeptList>) = self.room.read(|mailroom| {
-            let items = mailroom.awaited_items().cloned().collect();
-            (items, mailroom.list().cloned())
+        let now = self.clock.now();
+        let (awaited, mut off, pressed) = self.room.read(|mailroom| {
+            let awaited: Vec<Awaited> = mailroom.awaited_items().cloned().collect();
+            let off = mailroom.items().filter(|item| !item.waits(now));
+            let off: Vec<(At, u32)> = off.filter_map(|item| Some((item.until?, item.n))).collect();
+            (awaited, off, mailroom.list().cloned())
         });
+        off.sort();
         let pressed = pressed.filter(|_| self.buttons.is_some());
         // Outside a read of the staff, as each looks into the mailroom.
         let awaited: Vec<Marked> = awaited
@@ -185,8 +204,9 @@ impl Serves for OwnerWaits {
             .map(|awaited| Marked::of(awaited, self.buttons.as_deref()))
             .collect::<Result<_, _>>()
             .map_err(|error| Refusal::new(format!("an item gives no mark: {error}")))?;
+        let numbered = |n: u32| awaited.iter().find(|marked| marked.awaited.n == n);
         self.staff.read(|index, _| {
-            let items = awaited.iter().map(|marked| {
+            let read = |marked: &Marked| {
                 let named = marked
                     .awaited
                     .details
@@ -199,14 +219,18 @@ impl Serves for OwnerWaits {
                     None => index.tasks().flat_map(repos).collect(),
                 };
                 reader.awaited(marked, repos)
-            });
-            let (items, hidden_items) = shown(items);
+            };
+            let waiting = awaited
+                .iter()
+                .filter(|marked| off.iter().all(|(_, n)| *n != marked.awaited.n));
+            let (items, hidden_items) = shown(waiting.map(read));
+            let (later, later_hidden) = shown(off.iter().filter_map(|(until, n)| {
+                let item = read(numbered(*n)?);
+                Some(item.map(|item| PutOff { item, until: *until }))
+            }));
             let (blockers, hidden_blockers) = shown(index.open().flat_map(|task| reader.to_owner(task)));
             let lists = pressed.iter().map(|kept| {
-                let now = |n: u32| {
-                    let marked = awaited.iter().find(|marked| marked.awaited.n == n);
-                    marked.and_then(|marked| marked.stand.as_ref())
-                };
+                let now = |n: u32| numbered(n).and_then(|marked| marked.stand.as_ref());
                 reader.pressed(kept, now)
             });
             let (lists, hidden_lists) = shown(lists);
@@ -217,6 +241,8 @@ impl Serves for OwnerWaits {
                 blockers,
                 lists,
                 hidden: hidden_items + hidden_blockers + hidden_lists,
+                later,
+                later_hidden,
                 unread: unread.count(),
             }
         })
