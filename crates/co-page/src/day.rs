@@ -4,14 +4,15 @@ use std::sync::Arc;
 
 use co_core::daemon::Route;
 use co_core::{
-    Assigned, At, Blocker, Body, Created, Decision, Event, Line, MemberName, PageScreen, PrLinked, PrSettled, PrState,
+    Assigned, At, Blocker, Body, Created, Decision, Event, Line, MemberName, PrLinked, PrSettled, PrState,
     PullRequestRef, Refusal, Repo, Resolved, Screens, StepTaken, Taken, TaskId, Verdict,
 };
 use co_messages::answer::{Answer, Asking};
-use co_messages::members::{KeptStaff, Members};
-use co_store::roster::Directory;
+use co_messages::members::KeptStaff;
 use co_store::task::Task;
 use serde::{Deserialize, Serialize};
+
+use crate::reader::{Reader, repos};
 
 /// `page.day`: the tasks' events, oldest first, for a manager.
 pub struct DayRoute;
@@ -123,14 +124,7 @@ pub struct Days {
 impl Answer<DayRoute> for Days {
     /// The events of the ask. A task the list holds answers as one that does not exist.
     fn answer(&self, asking: &Asking, ask: Ask) -> Result<Day, Refusal> {
-        let Members { directory, .. } = self.staff.members()?;
-        if !directory.is_manager(asking.member.as_str()) {
-            return Err(Refusal::new("the page's records are a manager's to read"));
-        }
-        let reader = Reader {
-            screen: self.screens.screen()?,
-            directory,
-        };
+        let reader = Reader::of(asking, &self.staff, &*self.screens)?;
         self.staff.read(|index, _| {
             let asked = |id: &str| ask.task.as_ref().is_none_or(|task| task.as_str() == id);
             let tasks: Vec<Logged> = index
@@ -160,7 +154,6 @@ impl Answer<DayRoute> for Days {
 /// A task's log, with what every event of it is judged by.
 struct Logged<'t> {
     task: TaskId,
-    /// The task's repositories: a bare `#7` in its texts is a pull request of one of them.
     repos: Vec<Repo>,
     events: &'t [Event],
 }
@@ -169,16 +162,10 @@ impl<'t> Logged<'t> {
     fn of(task: &'t Task) -> Option<Logged<'t>> {
         Some(Logged {
             task: task.id.parse().ok()?,
-            repos: task.repos.iter().filter_map(|repo| repo.parse().ok()).collect(),
+            repos: repos(task),
             events: &task.events,
         })
     }
-}
-
-/// Reads events as the page shows them.
-struct Reader {
-    screen: Arc<PageScreen>,
-    directory: Arc<Directory>,
 }
 
 impl Reader {
@@ -330,16 +317,5 @@ impl Reader {
             | Body::ActGranted(_)
             | Body::LastRows(_) => return None,
         })
-    }
-
-    /// The name `session` has on the staff, or had when it left.
-    fn member(&self, session: &str) -> Option<MemberName> {
-        let Directory { names, former, .. } = &*self.directory;
-        names.get(session).or_else(|| former.get(session))?.parse().ok()
-    }
-
-    /// `text` as the page shows it.
-    fn line(&self, text: &str, repos: &[Repo]) -> Option<Line> {
-        Line::of(text, &self.screen, repos).ok()
     }
 }

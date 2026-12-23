@@ -1,5 +1,6 @@
 //! The orbit of each open task: how soon it is wanted, as it was last placed.
 
+use std::borrow::Borrow;
 use std::fmt;
 use std::str::FromStr;
 
@@ -185,8 +186,9 @@ impl Orbits {
 
     /// Puts `tasks` in the list's order: the open ones by orbit, on each the longest placed first, then those without
     /// a place by id, then the closed ones by id.
-    pub fn sort(&self, tasks: &mut [Task]) {
+    pub fn sort(&self, tasks: &mut [impl Borrow<Task>]) {
         tasks.sort_by_cached_key(|task| {
+            let task: &Task = task.borrow();
             let place = self
                 .place(task)
                 .map(|place| (place.orbit, self.0.get_index_of(&task.id)));
