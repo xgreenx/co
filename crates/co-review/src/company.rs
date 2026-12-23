@@ -232,7 +232,7 @@ impl Company<'_> {
     }
 
     /// Writes a task's hand file whole, for the task's own manager or team lead; the text it replaced and the one
-    /// written. A file that moved since the rewrite's base (another lead's write, a member's take) is refused under
+    /// written. A row that names a member anew is refused while the task is paused. A file that moved since the rewrite's base (another lead's write, a member's take) is refused under
     /// the store lock, naming the lines that moved, so no write reverts them.
     pub fn plan(&self, rewrite: &Rewrite<'_>) -> Result<Planned, CompanyError> {
         self.store.write(|write| {
@@ -243,10 +243,16 @@ impl Company<'_> {
                 return Err(refusal.into());
             }
             let file = rewrite.file.file();
+            let roster = task.paused.map(|_| Roster::of(self.store)).transpose()?;
+            let given = |held: &str| rewrite.pause_refusal(held, &task, roster.as_ref()?);
+            let over = |held: &str| match given(held) {
+                Some(refusal) => Err(refusal),
+                None => rewrite.over(held),
+            };
             let (before, after) = write.replace(
                 rewrite.task_id,
                 file,
-                |held| rewrite.over(held).map_err(CompanyError::from),
+                |held| over(held).map_err(CompanyError::from),
                 file.name(),
             )?;
             if rewrite.file == HandFile::Plan {
@@ -528,7 +534,8 @@ impl Company<'_> {
 
     /// Gives the session `assignment.member` a role on a task, as its manager: one role per session per task, a role
     /// of the company's positions or one on a company brief, never the manager's, and a code owner bound to one of the
-    /// task's repos. A peer developer is bound by `reviews` to the author, by name, whose PRs it reviews.
+    /// task's repos. A peer developer is bound by `reviews` to the author, by name, whose PRs it reviews. A paused task
+    /// takes nobody.
     pub fn assign(&mut self, assignment: &Assignment<'_>) -> Result<Task, CompanyError> {
         let Assignment {
             task_id,
@@ -542,6 +549,9 @@ impl Company<'_> {
         store.write(|write| {
             let task = write.load(task_id)?;
             self.member(&task, &[MANAGER])?;
+            if let Some(refusal) = task.pause_refusal() {
+                return Err(refusal.into());
+            }
             let bound = match reviews {
                 Some(reviews) => self.author(&task, role, reviews)?,
                 None => String::new(),

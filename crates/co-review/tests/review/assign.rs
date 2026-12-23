@@ -1,6 +1,6 @@
 //! `co assign`: the manager gives a session a role on a task, and a refusal writes nothing.
 
-use co_core::{ARCHITECT, CODE_OWNER, DEVELOPER, TEAM_LEAD};
+use co_core::{ARCHITECT, CODE_OWNER, DEVELOPER, Paused, TEAM_LEAD};
 use co_fixtures::tasks::REPO;
 use co_review::company::Assignment;
 use co_review::plan::HandFile;
@@ -143,5 +143,22 @@ fn a_peer_developer_is_bound_to_an_author_by_name() -> Outcome {
         task.binds.get("local_peer2").map(String::as_str),
         Some("local_developer")
     );
+    Ok(())
+}
+
+/// Break: drop the check, and the paused task gets a new member.
+#[test]
+fn a_paused_task_takes_no_new_member() -> Outcome {
+    let desk = Desk::open()?;
+    desk.write_as(
+        "manager",
+        Paused {
+            word: "W-0001".parse()?,
+        },
+    )?;
+    let lead = assignment(&desk, TEAM_LEAD, "local_lead", "lead-x");
+    let refused = desk.co("manager").assign(&lead).refused();
+    assert!(refused.contains("W-0001"), "{refused}");
+    assert!(!desk.store().load(&desk.task)?.members.contains_key("local_lead"));
     Ok(())
 }
