@@ -53,6 +53,7 @@ use co_staff::wake::COMPACT_WINDOW;
 use co_store::board::Boards;
 use co_store::publish::LOG;
 use co_store::queue::Queues;
+use co_store::task::KeptFiles;
 use co_usage::Tally;
 use co_watch::hook::{Arrivals, GitHubSettlements, Misses};
 use co_watch::next::{NextRoute, Nexts};
@@ -261,6 +262,7 @@ impl<'d> Routes<'d> {
             merge: self.daemon.config.approvals.merge.clone(),
             github: self.github.clone(),
             carry: self.carry.clone(),
+            files: KeptFiles::default(),
             items: Arc::new(reading.clone()),
         };
         let mut handlers: Handlers = vec![

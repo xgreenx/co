@@ -1,6 +1,7 @@
 //! routing.toml: triage, reviews by path and importance, and escalation.
 
 use std::collections::BTreeSet;
+use std::fmt;
 
 use indexmap::IndexMap;
 use serde::Deserialize;
@@ -51,7 +52,18 @@ pub struct PathRule {
 impl PathRule {
     /// Whether the rule covers `path` of `repo`.
     pub fn matches(&self, repo: &str, path: &str) -> bool {
-        (self.repo == "*" || self.repo == repo) && self.globs.holds(path)
+        self.covers(repo) && self.globs.holds(path)
+    }
+
+    /// Whether it is a rule of `repo`.
+    pub(in crate::config) fn covers(&self, repo: &str) -> bool {
+        self.repo == "*" || self.repo == repo
+    }
+}
+
+impl fmt::Display for PathRule {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{} in {}", self.importance, self.repo)
     }
 }
 
