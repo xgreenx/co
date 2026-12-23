@@ -1,4 +1,4 @@
-//! `co pr link`, `merge`, `hold`, `tag`, `untag` and `diff` as `co` takes them on its command line: what each prints and
+//! `co pr link`, `merge`, `hold`, `tag` and `diff` as `co` takes them on its command line: what each prints and
 //! writes.
 
 use std::fs;
@@ -411,17 +411,17 @@ fn a_hold_prints_what_the_pr_waits_on() {
 /// Each prints every tag the PR carries after its write, in order. Break: print the importance named rather than the
 /// PR's tags, or print no tags as "".
 #[test]
-fn a_tag_and_an_untag_print_the_tags_the_pr_carries_after() {
+fn a_tag_and_its_taking_back_print_the_tags_the_pr_carries_after() {
     let case = Case::new();
-    for (verb, importance, carried) in [
-        ("tag", "security", "security"),
-        ("tag", "design", "security, design"),
-        ("untag", "security", "design"),
-        ("untag", "design", "none"),
+    for (tag, carried) in [
+        (&["security"][..], "security"),
+        (&["design"], "security, design"),
+        (&["security", "--off"], "design"),
+        (&["design", "--off"], "none"),
     ] {
-        let ran = case.co("team-lead", &["pr", verb, URL, importance], case.home.path());
-        assert_eq!((ran.code, ran.err.as_str()), (Some(0), ""), "{verb} {importance}");
-        assert_eq!(ran.out, format!("{URL} tagged: {carried}\n"), "{verb} {importance}");
+        let ran = case.co("team-lead", &[&["pr", "tag", URL], tag].concat(), case.home.path());
+        assert_eq!((ran.code, ran.err.as_str()), (Some(0), ""), "{tag:?}");
+        assert_eq!(ran.out, format!("{URL} tagged: {carried}\n"), "{tag:?}");
     }
     assert_eq!(case.task().tags.get(URL).map(Vec::len).unwrap_or_default(), 0);
 }

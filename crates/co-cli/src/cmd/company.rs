@@ -719,13 +719,9 @@ pub enum PrArgs {
         url: PullRequestRef,
         /// An importance of build/routing.toml.
         importance: String,
-    },
-    /// Take back a tag: its importance's review groups leave the PR (team lead).
-    Untag {
-        /// The PR.
-        url: PullRequestRef,
-        /// A tag the PR carries.
-        importance: String,
+        /// Take the tag back: its review groups leave the PR.
+        #[arg(long)]
+        off: bool,
     },
 }
 
@@ -752,11 +748,9 @@ impl Command for PrArgs {
     fn queue(&self) -> QueueCheck {
         match self {
             PrArgs::Diff(_) | PrArgs::State { .. } => QueueCheck::Read,
-            PrArgs::Merge { .. }
-            | PrArgs::Link { .. }
-            | PrArgs::Hold { .. }
-            | PrArgs::Tag { .. }
-            | PrArgs::Untag { .. } => QueueCheck::Forward,
+            PrArgs::Merge { .. } | PrArgs::Link { .. } | PrArgs::Hold { .. } | PrArgs::Tag { .. } => {
+                QueueCheck::Forward
+            }
         }
     }
 
@@ -870,12 +864,11 @@ impl PrArgs {
                     .map_or(until.to_string(), String::clone);
                 post.out.print(format_args!("{url} waits on {then}\n"))?;
             }
-            PrArgs::Tag { url, importance } => {
-                let task = co.tag(&url, &importance)?;
-                post.out.print(Tagged { url: &url, task: &task })?;
-            }
-            PrArgs::Untag { url, importance } => {
-                let task = co.untag(&url, &importance)?;
+            PrArgs::Tag { url, importance, off } => {
+                let task = match off {
+                    true => co.untag(&url, &importance)?,
+                    false => co.tag(&url, &importance)?,
+                };
                 post.out.print(Tagged { url: &url, task: &task })?;
             }
         }
@@ -903,7 +896,7 @@ impl DiffArgs {
     }
 }
 
-/// What `co pr tag` and `untag` print: the tags the PR carries after the write.
+/// What `co pr tag` prints: the tags the PR carries after the write.
 struct Tagged<'t> {
     url: &'t PullRequestRef,
     task: &'t Task,
