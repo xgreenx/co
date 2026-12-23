@@ -14,6 +14,7 @@ use crate::answer::{Answer, Asking};
 use crate::button::list::{PressedList, ReadyList};
 use crate::button::{Mark, Sent, Stand};
 use crate::door::{Browser, BrowserIn, BrowserLabel, Door, DoorError, Pass, PutOutRoute};
+use crate::msg::buttons::KeptButtons;
 use crate::word::{WordMail, Worded};
 
 /// What the owner's browser sends.
@@ -87,6 +88,8 @@ pub struct Presses {
     pub door: Arc<Door>,
     /// What a press does.
     pub pressing: Pressing,
+    /// Where each button stands between two presses.
+    pub buttons: Arc<KeptButtons>,
     /// Where the owner's words go.
     pub words: Arc<WordMail>,
     /// What deletes from the disk.
@@ -176,7 +179,11 @@ impl Serves for Presses {
     type Error = NotTaken;
 
     fn serve(&self, ask: FromBrowser) -> Result<Option<Became>, NotTaken> {
-        self.take(&ask)
+        // The door says nothing of a button.
+        self.take(&ask).inspect_err(|error| match error {
+            NotTaken::Press(_) => self.buttons.refused(ask.sent.items()),
+            NotTaken::Door(_) => {}
+        })
     }
 }
 

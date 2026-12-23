@@ -57,11 +57,13 @@ impl Home {
     }
 }
 
-/// Breaks: delete the folder whole, or let what a run does not know go with the rest.
+/// Breaks: delete the folder whole, let what a run does not know go with the rest, or keep it all for a change in the
+/// clone that no commit holds.
 #[test]
 fn a_run_deletes_what_cargo_wrote_and_nothing_else() {
     let home = Home::new();
     home.write(&format!("{TARGET}/debug/results.json"), "{}");
+    home.write("work/ada/engine/new.rs", "");
     let seen = home.kind(KindName::Builds);
     let ran = home.free(std::slice::from_ref(&seen));
 
@@ -74,6 +76,7 @@ fn a_run_deletes_what_cargo_wrote_and_nothing_else() {
     for left in ["CACHEDIR.TAG", "debug/.cargo-lock", "debug/results.json"] {
         assert!(home.is_there(&format!("{TARGET}/{left}")), "{left}");
     }
+    assert!(home.is_there("work/ada/engine/new.rs"));
     for gone in ["debug/deps", "debug/engine", "debug/engine.d", ".co-disk-goes"] {
         assert!(!home.is_there(&format!("{TARGET}/{gone}")), "{gone}");
     }
@@ -151,12 +154,13 @@ fn the_next_run_ends_what_a_dead_one_moved_aside_and_only_that() {
     assert_eq!(ran.stays, []);
 }
 
-/// Break: take a cache while a program fetches into it.
+/// Breaks: take a cache while a program fetches into it; or take the empty folder of a run that died for a part of it.
 #[test]
 fn a_cache_goes_once_nobody_fetches_into_it() {
     let mut home = Home::new();
     home.write("cache/crates/engine.crate", "a crate");
     home.write("cache/.lock", "");
+    fs::create_dir(home.path("cache/crates/.co-disk-goes")).expect("a dead run's folder");
     home.rules.caches = vec![Cache {
         path: PathBuf::from("cache/crates"),
         locks: vec!["cache/.lock".into()],

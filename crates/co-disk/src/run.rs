@@ -14,7 +14,7 @@ use crate::size::Size;
 use crate::users::{Users, UsersError};
 
 /// The folder in a thing that takes what goes of it.
-const ASIDE: &str = ".co-disk-goes";
+pub(crate) const ASIDE: &str = ".co-disk-goes";
 
 /// A run over the kinds the owner chose.
 pub struct Run<'a> {

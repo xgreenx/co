@@ -72,6 +72,28 @@ impl Line {
         Ok(Line(format!("{}…", kept.trim_end())))
     }
 
+    /// All of `text`, a line for each of its own; one too long goes on in the next. None for an empty text. It is for
+    /// words the owner answers for, which are never shortened.
+    pub fn whole(text: &str, screen: &PageScreen, repos: &[Repo]) -> Result<Vec<Line>, Held> {
+        if let Some(held) = screen.held(text, repos) {
+            return Err(held);
+        }
+        let mut lines = Vec::new();
+        for line in text.lines().map(plain) {
+            let mut rest = line.as_str();
+            while let Some((end, _)) = rest.char_indices().nth(LONGEST_TEXT) {
+                let cut = rest[..end].rfind(' ').unwrap_or(end);
+                let (line, next) = rest.split_at(cut);
+                lines.push(Line(line.to_owned()));
+                rest = next.trim_start();
+            }
+            if !rest.is_empty() {
+                lines.push(Line(rest.to_owned()));
+            }
+        }
+        Ok(lines)
+    }
+
     /// The line's text.
     pub fn as_str(&self) -> &str {
         &self.0

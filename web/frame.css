@@ -17,6 +17,10 @@ main { padding: 0 1.25rem 3rem; }
 summary { display: grid; gap: 0.2rem; min-height: var(--touch); align-content: center; cursor: pointer; list-style: none; }
 summary::-webkit-details-marker { display: none; }
 summary strong { font-size: var(--t-ask); line-height: 1.25; }
+.later { margin-top: 1.2rem; color: var(--quiet); }
+.later summary { text-decoration: underline; }
+.later ul { margin: 0; padding: 0; list-style: none; }
+.later li { display: grid; padding: 0.5rem 0; overflow-wrap: anywhere; }
 details.ask:not([open]) { border-color: var(--line); background: none; box-shadow: none; }
 .ask section h4 { margin-top: 0.9rem; color: var(--quiet); font-size: var(--t-small); font-weight: 600; }
 .ask section p, .ask ol { margin: 0.2rem 0 0; }

@@ -193,19 +193,6 @@ fn a_folder_in_use_stays() {
     );
 }
 
-/// Break: skip either question, and a program built from a state that is gone goes with it.
-#[test]
-fn a_clone_with_work_of_its_own_keeps_its_build_folder() {
-    let home = Home::new();
-    let why = "its clone holds work that stands nowhere else";
-    home.commit();
-    home.stays(why);
-    home.push();
-    assert_eq!(home.kind(KindName::Builds).goes.len(), 1);
-    home.write("work/ada/engine/new.rs", "");
-    home.stays(why);
-}
-
 #[test]
 fn a_folder_with_a_tracked_file_stays() {
     let home = Home::new();

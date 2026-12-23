@@ -11,6 +11,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::builds::{BuildFolder, Found, Held};
 use crate::clone::Clone;
+use crate::run::ASIDE;
 use crate::size::Size;
 use crate::users::{Users, UsersError};
 
@@ -247,9 +248,13 @@ impl Disk<'_> {
         let Some(held) = Held::of(cache.locks.iter().map(|lock| self.home.join(lock)))? else {
             return Ok(Examined::Stays("a program fetches into it".to_owned()));
         };
-        let entries = fs::read_dir(folder)?.map(|entry| entry.map(|entry| entry.path()));
+        let mut paths = fs::read_dir(folder)?
+            .map(|entry| entry.map(|entry| entry.path()))
+            .collect::<io::Result<Vec<_>>>()?;
+        // A run's own folder, which one that died may have left.
+        paths.retain(|path| path.file_name().is_none_or(|name| name != ASIDE));
         Ok(Examined::Goes(Goods {
-            paths: entries.collect::<io::Result<_>>()?,
+            paths,
             others: Vec::new(),
             held,
         }))
@@ -289,7 +294,8 @@ impl Disk<'_> {
         self.rules.keep.iter().find(|keep| !self.home.join(keep).exists())
     }
 
-    /// Why the clone that `folder` stands in keeps it; none for a clone of ours that another place holds whole.
+    /// Why the clone that `folder` stands in keeps it; none for a clone of a named repository.
+    /// What its owner changed there does not count: only what cargo wrote goes.
     fn clone_keeps(&self, folder: &Path) -> io::Result<Option<String>> {
         let Some(top) = folder.parent() else {
             return Ok(Some("it stands in no clone".to_owned()));
@@ -304,12 +310,9 @@ impl Disk<'_> {
         if !self.rules.repos.contains(&origin) {
             return Ok(Some(format!("the settings do not name {origin}")));
         }
-        let unread = |error| io::Error::other(format!("git: {error}"));
-        if clone.tracks(&clone.top.join(TARGET)).map_err(unread)? {
+        let tracks = clone.tracks(&clone.top.join(TARGET));
+        if tracks.map_err(|error| io::Error::other(format!("git: {error}")))? {
             return Ok(Some("git tracks a file in it".to_owned()));
-        }
-        if clone.unsaved().map_err(unread)? {
-            return Ok(Some("its clone holds work that stands nowhere else".to_owned()));
         }
         Ok(None)
     }
