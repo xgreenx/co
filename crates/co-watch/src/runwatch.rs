@@ -40,10 +40,10 @@ const RUN_LINES: usize = 20;
 /// A job log line's timestamp prefix, as GitHub writes it.
 static STAMP: LazyLock<Regex> = pattern!(r"^\x{feff}?\d{4}-\d\d-\d\dT[\d:.]+Z ?");
 /// A failed test as nextest prints it, `FAIL [   0.006s] (12/80) crate::binary module::test`, or cargo's own runner,
-/// `test module::test ... FAILED`; and the page clippy names for a lint, `…/index.html#lint`. Letters, digits and what a
-/// path holds: a pull request's own test prints what it likes, and a name goes into a message.
+/// `test module::test ... FAILED`; and the page clippy names for a lint, `…/index.html#lint`. Only what a crate, a
+/// binary and a path of modules hold: a pull request's own test prints what it likes, and a name goes into a message.
 static FAILURE: LazyLock<Regex> = pattern!(
-    r"^\s*(?:FAIL|TIMEOUT|ABORT|SIG[A-Z]+) \[[^\]]*\] (?:\([\d/ ]+\) )?([\w:./$-]+ [\w:]+)$|^test ([\w:]+) \.\.\. FAILED$|/rust-clippy/\S*index\.html#(\w+)$"
+    r"^\s*(?:FAIL|TIMEOUT|ABORT|SIG[A-Z]+) \[[^\]]*\] (?:\([\d/ ]+\) )?([\w-]+(?:::[\w/-]+)? [\w:]+)$|^test ([\w:]+) \.\.\. FAILED$|/rust-clippy/\S*index\.html#(\w+)$"
 );
 /// A failed page test as Playwright lists it, `  1) [browser] › file:line:column › title`. Its title is free text.
 static PAGE_FAILURE: LazyLock<Regex> = pattern!(r"^\s+\d+\) \[([\w -]+)\] › ([\w./-]+\.[cm]?[jt]sx?):\d+:\d+ › ");

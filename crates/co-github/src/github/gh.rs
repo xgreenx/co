@@ -18,8 +18,8 @@ use crate::github::actions::{ActionsRun, Annotation, Issue, IssueText, JobAttemp
 use crate::github::api::{Api, quoted};
 use crate::github::error::GitHubError;
 use crate::github::graphql::{
-    ActivityRaw, BaseRaw, ChecksRaw, FILE, FileAnswer, HeadRaw, MERGED, MergeStateRaw, MergedAnswer, MergedBelowRaw, SettledRaw,
-    StateRaw,
+    ActivityRaw, BaseRaw, ChecksRaw, FILE, FileAnswer, HeadRaw, MERGED, MergeStateRaw, MergedAnswer, MergedBelowRaw,
+    SettledRaw, StateRaw,
 };
 use crate::github::listed::{Listed, ViewedPr};
 use crate::github::process::{Run, Tool};

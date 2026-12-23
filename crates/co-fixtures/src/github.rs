@@ -12,9 +12,9 @@ use co_core::{PrState, PullRequestRef, Repo as RepoName, RunRef, Sha};
 use co_github::github::Result;
 use co_github::{
     ActionsRun, Activity, Annotation, Base, ByPr, Ci, Compare, FileDiff, Gh, GitHub, GitHubError, GitHubReview,
-    GitReads, Head, Issue, IssueText, JobAttempt, Landed, LinkState, Login, MergeMethod, MergeMethods, MergeState, Merged,
-    Merger, Note, PR_FILES, PinState, PostId, PrText, PullRequest, RollupState, RunStand, SearchHit, SearchKind,
-    Settlement, WorkflowRun,
+    GitReads, Head, Issue, IssueText, JobAttempt, Landed, LinkState, Login, MergeMethod, MergeMethods, MergeState,
+    Merged, Merger, Note, PR_FILES, PinState, PostId, PrText, PullRequest, RollupState, RunStand, SearchHit,
+    SearchKind, Settlement, WorkflowRun,
 };
 use tempfile::TempDir;
 
