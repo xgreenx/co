@@ -19,8 +19,8 @@ pub struct Hire<'h> {
 
 impl Roster {
     /// `hire`'s line at `now`, its role read in `build`. A message goes to a member's name before a role's, so a name
-    /// that is a role's or the owner's is refused, and so is one co sends under; and the later hire of a name takes the place of the earlier, so a
-    /// name on the staff is refused too.
+    /// that is a role's or the owner's is refused, and so is one co sends under; and the later hire of a name takes the
+    /// place of the earlier, so a name on the staff is refused too.
     pub fn hire(&self, hire: Hire<'_>, build: &Build, now: Timestamp) -> Result<Change, Refusal> {
         let Hire { session, name, role } = hire;
         if !Session::is_id(session) {
