@@ -12,6 +12,7 @@ use std::time::Duration;
 
 use co_core::{At, Refusal, Replace as _};
 use co_sys::NewSession as _;
+use rustix::io::Errno;
 use rustix::process::{Pid, Signal, kill_process_group};
 use serde::Serialize;
 use serde::de::DeserializeOwned;
@@ -328,7 +329,7 @@ impl Runs {
                 return Ok(());
             }
             match kill_process_group(group, signal) {
-                Ok(()) | Err(rustix::io::Errno::SRCH) => {}
+                Ok(()) | Err(Errno::SRCH) => {}
                 Err(error) => return Err(RunsError::io(&self.file(id, "lock"))(error.into())),
             }
             let (runs, seen) = (self.clone(), seen.clone());

@@ -29,6 +29,7 @@ mod repaired;
 mod resumer;
 mod ring;
 mod roles;
+mod run;
 mod shims;
 mod staff;
 mod stand_in;

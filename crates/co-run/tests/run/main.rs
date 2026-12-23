@@ -8,6 +8,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use co_core::{At, Clock as _, Lane, Refusal, SystemClock};
+use co_fixtures::Program as _;
 use co_run::{End, Entry, Files, Out, Runs, State, Stop, Turn, What};
 use nix::sys::signal::{Signal, kill};
 use nix::sys::stat::Mode;
@@ -20,6 +21,8 @@ const RUNS: &str = "CO_RUN_TEST_RUNS";
 const ENTRY: &str = "CO_RUN_TEST_ENTRY";
 /// The script that starts the run's command.
 const SCRIPT: &str = "CO_RUN_TEST_SCRIPT";
+/// Set where the run's process ends as soon as it has its turn.
+const ENDS: &str = "CO_RUN_TEST_ENDS";
 
 /// A stop that holds while a file stands, and is lifted by a word on a pipe.
 struct FileStop(PathBuf);
@@ -46,6 +49,9 @@ fn a_run() {
     let queue = Runs::at(runs).expect("the queue");
     let mut turn = Turn::take(queue, entry, io::stdin()).expect("its place");
     if turn.wait(&stop, &SystemClock).expect("a turn") {
+        if std::env::var_os(ENDS).is_some() {
+            std::process::exit(0);
+        }
         let script = std::env::var_os(SCRIPT).map(PathBuf::from);
         turn.run(script, &SystemClock).expect("an end");
     }
@@ -115,10 +121,10 @@ impl Machine {
     }
 
     fn add(&self, what: What) -> u64 {
-        self.add_through(what, None)
+        self.add_with(what, &[])
     }
 
-    fn add_through(&self, what: What, script: Option<&Path>) -> u64 {
+    fn add_with(&self, what: What, env: &[(&str, &Path)]) -> u64 {
         let place = self.runs.add(what, SystemClock.now().into()).expect("a place");
         let id = place.id();
         let entry = serde_json::to_string(place.entry()).expect("a document");
@@ -126,10 +132,8 @@ impl Machine {
         command
             .args(["--exact", "a_run", "--ignored"])
             .env(RUNS, self.path("runs"))
-            .env(ENTRY, entry);
-        if let Some(script) = script {
-            command.env(SCRIPT, script);
-        }
+            .env(ENTRY, entry)
+            .envs(env.iter().copied());
         place.hand_to(&mut command).expect("a process");
         id
     }
@@ -336,12 +340,12 @@ fn a_stop_holds_a_run_until_it_is_lifted() {
 fn a_script_gets_the_files_as_they_were_when_the_run_was_added() {
     let machine = Machine::new();
     let script = machine.path("script");
-    fs::write(&script, "#!/bin/sh\ngit show \"$2:tested\"\nshift 4\necho \"$@\"\n").expect("a script");
-    let status = Command::new("chmod").arg("+x").arg(&script).status();
-    assert!(status.expect("chmod runs").success());
+    script
+        .script("#!/bin/sh\ngit show \"$2:tested\"\nshift 4\necho \"$@\"\n")
+        .expect("a script");
     machine.add(machine.talking("first"));
     machine.started("first");
-    let run = machine.add_through(machine.what(&["cargo", "test", "two words"]), Some(&script));
+    let run = machine.add_with(machine.what(&["cargo", "test", "two words"]), &[(SCRIPT, &script)]);
     fs::write(machine.clone().join("tested"), "edited since\n").expect("an edit");
     machine.go("first");
     assert_eq!(machine.ended(run), State::Ended(End::Passed));
@@ -401,4 +405,80 @@ fn a_command_that_fails_tells_its_exit_code() {
     let machine = Machine::new();
     let run = machine.add(machine.what(&["sh", "-c", "exit 3"]));
     assert_eq!(machine.ended(run), State::Ended(End::Failed(Some(3))));
+}
+
+#[test]
+fn a_script_that_may_run_nothing_now_is_no_failed_run() {
+    let machine = Machine::new();
+    let script = machine.path("script");
+    script.script("#!/bin/sh\nexit 75\n").expect("a script");
+    let refused = machine.add_with(machine.what(&["cargo", "test"]), &[(SCRIPT, &script)]);
+    assert_eq!(machine.ended(refused), State::Ended(End::Refused));
+    let failed = machine.add(machine.what(&["sh", "-c", "exit 75"]));
+    assert_eq!(machine.ended(failed), State::Ended(End::Failed(Some(75))));
+}
+
+#[test]
+fn a_server_that_a_killed_run_left_behind_holds_no_turn() {
+    let machine = Machine::new();
+    let (up, stop) = (machine.pipe("server.up"), machine.pipe("server.go"));
+    let mut killed = machine.talking("killed");
+    let server = format!(
+        "(echo up > '{}'; read word < '{}') < /dev/null & ",
+        up.display(),
+        stop.display()
+    );
+    killed.command[2].insert_str(0, &server);
+    let killed = machine.add(killed);
+    machine.started("server");
+    machine.started("killed");
+    machine.kill(killed);
+    machine.go("killed");
+    let next = machine.add(machine.talking("next"));
+    machine.started("next");
+    machine.go("next");
+    assert_eq!(machine.ended(next), State::Ended(End::Passed));
+    machine.go("server");
+}
+
+#[test]
+fn a_process_gone_right_after_its_turn_came_leaves_the_turn_free() {
+    let machine = Machine::new();
+    let gone = machine.add_with(machine.what(&["true"]), &[(ENDS, Path::new("yes"))]);
+    assert_eq!(machine.ended(gone), State::Died { building: false });
+    assert!(machine.runs.one(gone).expect("the run").entry.started.is_some());
+    let next = machine.add(machine.what(&["true"]));
+    assert_eq!(machine.ended(next), State::Ended(End::Passed));
+}
+
+#[test]
+fn a_hold_keeps_every_run_waiting_until_it_is_out() {
+    let machine = Machine::new();
+    let hold = What {
+        front: Some("quiet".to_owned()),
+        alone: true,
+        tree: None,
+        ..machine.what(&[])
+    };
+    let past = What {
+        until: Some("2026-01-01T00:00:00+00:00".parse().expect("a moment")),
+        ..hold.clone()
+    };
+    let past = machine.add(past);
+    assert_eq!(machine.ended(past), State::Ended(End::Released));
+    machine.add(machine.talking("first"));
+    machine.started("first");
+    let hold = machine.add(hold);
+    let held = machine.add(machine.talking("held"));
+    machine.go("first");
+    let out = Out {
+        by: "Grace".to_owned(),
+        why: "over".to_owned(),
+        at: At::from(SystemClock.now()),
+    };
+    assert_eq!(machine.state(held), State::Waiting);
+    machine.runs.take_out(hold, &out).expect("it goes");
+    machine.started("held");
+    machine.go("held");
+    machine.ended(held);
 }

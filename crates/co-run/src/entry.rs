@@ -85,6 +85,8 @@ pub enum End {
     Moved,
     /// Its command did not start, for this reason.
     Unstarted(String),
+    /// Its repository's script found that nothing may run now, such as on a full disk; its output says why.
+    Refused,
     /// A hold reached its time.
     Released,
 }
@@ -97,6 +99,7 @@ impl fmt::Display for End {
             End::Failed(None) => f.write_str("failed, ended by a signal"),
             End::Moved => f.write_str("not run: the clone's files changed before its turn"),
             End::Unstarted(why) => write!(f, "not run: {why}"),
+            End::Refused => f.write_str("not run: its script refused, and its output says why"),
             End::Released => f.write_str("released"),
         }
     }

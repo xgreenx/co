@@ -14,6 +14,9 @@ use crate::entry::{End, Entry};
 use crate::runs::{Runs, RunsError};
 use crate::tree::Files;
 
+/// The exit code by which a repository's script says that it ran nothing: sysexits' `EX_TEMPFAIL`.
+const NOT_NOW: i32 = 75;
+
 /// The owner's stop of all work, which holds the queue too.
 pub trait Stop {
     /// Whether it holds. One that cannot be read holds.
@@ -117,9 +120,10 @@ impl Turn {
         match self.entry.what.until {
             Some(until) => {
                 let left = Timestamp::from(until).duration_since(clock.now());
-                drop(time.recv_timeout(left.try_into().unwrap_or_default()));
+                time.recv_timeout(left.try_into().unwrap_or_default())
+                    .unwrap_or_default();
             }
-            None => drop(time.recv()),
+            None => time.recv().unwrap_or_default(),
         }
         drop(never);
         End::Released
@@ -127,6 +131,7 @@ impl Turn {
 
     fn command(&self, script: Option<PathBuf>) -> Result<End, TurnError> {
         let what = &self.entry.what;
+        let scripted = script.is_some();
         let mut command = match (script, &what.tree) {
             (Some(script), Some(tree)) => {
                 let mut command = Command::new(script);
@@ -155,6 +160,7 @@ impl Turn {
         let ended = command.current_dir(&what.clone).stdin(Stdio::from(build)).status();
         Ok(match ended {
             Ok(status) if status.success() => End::Passed,
+            Ok(status) if scripted && status.code() == Some(NOT_NOW) => End::Refused,
             Ok(status) => End::Failed(status.code()),
             Err(error) => End::Unstarted(error.to_string()),
         })

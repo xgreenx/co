@@ -1,5 +1,6 @@
 //! `co run`: the machine's one queue of builds and tests.
 
+use std::fmt;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode};
@@ -7,12 +8,13 @@ use std::sync::Arc;
 use std::sync::mpsc;
 
 use clap::{Args, Subcommand};
-use co_core::{At, Clock, Lane, MANAGER, Refusal, Repo, Sha, SystemClock, TEAM_LEAD, TaskId};
+use co_core::{At, Clock, Lane, Refusal, Repo, Sha, SystemClock, TEAM_LEAD, TaskId};
 use co_messages::queue::QueueCheck;
-use co_run::{Entry, Files, Out, Place, Runs, Seen, State, Stop, Turn, What};
-use co_store::roster::{FOLDER, Roster};
+use co_run::{Entry, Files, Out, Place, Runs, Seen, Stop, Turn, What};
+use co_store::roster::{Directory, FOLDER, Roster};
 use co_store::store::Store;
 use co_watch::kernel::Kernel;
+use jiff::Timestamp;
 
 use crate::{Checked, Command as CliCommand, Company, Context};
 
@@ -93,30 +95,27 @@ pub struct TurnArgs {
     entry: String,
 }
 
-/// Who asks: a member with its role, or the session of whoever is none.
+/// Who asks.
 struct Caller {
     name: String,
-    role: Option<String>,
+    /// Whether it is the manager or a team lead, who may act on the runs of others.
+    leads: bool,
 }
 
 impl Caller {
     fn of(company: &Company<'_>) -> Result<Caller, Refusal> {
         let store = company.reader()?;
-        Ok(match company.staff_member(store) {
-            Some(member) => Caller {
-                name: member.name,
-                role: Some(member.role),
-            },
-            None => Caller {
-                name: company.caller(store)?,
-                role: None,
-            },
+        let directory = Directory::load(store)?;
+        let manages = directory
+            .member(company.session()?)
+            .is_some_and(|member| directory.is_manager(member));
+        let leads = company
+            .staff_member(store)
+            .is_some_and(|member| member.role == TEAM_LEAD);
+        Ok(Caller {
+            name: company.caller(store)?,
+            leads: manages || leads,
         })
-    }
-
-    /// Whether it may act on the runs of others.
-    fn leads(&self) -> bool {
-        matches!(self.role.as_deref(), Some(MANAGER | TEAM_LEAD))
     }
 }
 
@@ -127,7 +126,7 @@ impl StaffHold {
     /// Waits for the next write to the staff log.
     fn changed(&self) -> Result<(), Refusal> {
         let (inputs, heard) = mpsc::channel();
-        let unheard = |error: &dyn std::fmt::Display| Refusal::new(format!("the staff log is not followed: {error}"));
+        let unheard = |error: &dyn fmt::Display| Refusal::new(format!("the staff log is not followed: {error}"));
         let kernel = Kernel::start(inputs).map_err(|error| unheard(&error))?;
         let folder = self.0.root().join(FOLDER);
         kernel.follow(&folder).map_err(|error| unheard(&error))?;
@@ -246,8 +245,8 @@ struct Listed<'s> {
     now: At,
 }
 
-impl std::fmt::Display for Listed<'_> {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+impl fmt::Display for Listed<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let Entry {
             id,
             what,
@@ -257,7 +256,7 @@ impl std::fmt::Display for Listed<'_> {
             ..
         } = &self.seen.entry;
         let since = ended.or(*started).unwrap_or(*added);
-        let minutes = (jiff::Timestamp::from(self.now).as_second() - jiff::Timestamp::from(since).as_second()) / 60;
+        let minutes = (Timestamp::from(self.now).as_second() - Timestamp::from(since).as_second()) / 60;
         write!(
             f,
             "{id} {} {minutes} min, {} lane, {}",
@@ -288,7 +287,7 @@ impl OutArgs {
     fn run(self, queue: &Queue<'_, '_>) -> Result<String, Refusal> {
         let caller = Caller::of(queue.company)?;
         let owner = queue.runs.one(self.id)?.entry.what.owner;
-        if owner != caller.name && !caller.leads() {
+        if owner != caller.name && !caller.leads {
             return Err(Refusal::new(format!(
                 "run {} is {owner}'s: they, the manager or a team lead take it out",
                 self.id
@@ -307,7 +306,7 @@ impl OutArgs {
 impl HoldArgs {
     fn run(self, queue: &Queue<'_, '_>) -> Result<String, Refusal> {
         let caller = Caller::of(queue.company)?;
-        if !caller.leads() {
+        if !caller.leads {
             return Err(Refusal::new("the manager or a team lead holds the queue"));
         }
         let id = queue.start(What {
