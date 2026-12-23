@@ -3,6 +3,7 @@
 use crate::hook::{Delivery, Kind};
 use co_core::daemon::Route;
 use co_core::{MemberName, Refusal, Repo, Sha};
+use co_github::{Posted, Writer};
 use co_messages::envelope::MessageId;
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
@@ -40,7 +41,8 @@ pub enum WatchEvent {
 }
 
 /// What the webhook listener keeps from a signed delivery: its id, its kind, and the repository, number and commit it
-/// names. The daemon reads every fact from GitHub; nothing here is trusted beyond naming what to read.
+/// names, and of a comment or a review from outside the repository, which one. The daemon reads every fact from
+/// GitHub; nothing here is trusted beyond naming what to read.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct GitHubEvent {
     /// `X-GitHub-Delivery`, for dedupe.
@@ -53,6 +55,42 @@ pub struct GitHubEvent {
     pub number: Option<u64>,
     /// The head commit, when the event has one.
     pub head: Option<Sha>,
+    /// The comment or review the event is of, when none of the repository's own people wrote it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub outside: Option<Outside>,
+}
+
+/// A comment or a review by somebody GitHub does not count among the repository's own people.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Outside {
+    /// The comment or the review.
+    pub posted: Posted,
+    /// Who wrote it.
+    pub by: By,
+}
+
+/// Who wrote what comes from outside the repository.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum By {
+    /// A bot other than our App.
+    Bot,
+    /// A contributor, by GitHub's number of the account: a member who shows the membership to nobody, or anyone else
+    /// with a commit in the repository.
+    Contributor(u64),
+    /// Anyone else.
+    Other,
+}
+
+impl By {
+    /// Whom `writer` names.
+    pub(crate) fn of(writer: &Writer) -> By {
+        match writer.contributor() {
+            _ if writer.bot() => By::Bot,
+            Some(id) => By::Contributor(id),
+            None => By::Other,
+        }
+    }
 }
 
 /// A deadline the watcher keeps: what nothing announces.
@@ -81,4 +119,16 @@ impl Route for GitHubRoute {
     const NAME: &'static str = "watch.github";
     type Ask = GitHubEvent;
     type Answer = ();
+}
+
+/// `watch.missed`: the webhook listener took no connection for a while, or a body's time ran out, so GitHub may hold
+/// events whose delivery failed.
+pub struct MissedRoute;
+
+impl Route for MissedRoute {
+    const NAME: &'static str = "watch.missed";
+    type Ask = ();
+    type Answer = ();
+    // A second one says the same.
+    const WRITES: bool = false;
 }

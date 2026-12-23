@@ -5,8 +5,9 @@ use std::fmt;
 use std::sync::LazyLock;
 
 use co_core::{AskedMethod, At, PrState, PullRequestRef, Sha, company};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 
+use crate::github::graphql::Author;
 use crate::github::login::{BOT_LOGIN, FirstLine, Login, OWNER_LOGIN};
 use crate::github::stamp::Stamp;
 use crate::github::state::{MergeStatus, ReviewDecision, ReviewState, RollupState};
@@ -28,7 +29,10 @@ pub enum Association {
     Member,
     /// It was invited to it.
     Collaborator,
-    /// Any other, such as `CONTRIBUTOR` or `NONE`.
+    /// A commit of its is in the repository. GitHub says the same of a member who shows the membership to nobody,
+    /// wherever the reader is not one.
+    Contributor,
+    /// Any other, such as `NONE`.
     #[default]
     #[serde(other)]
     Outside,
@@ -37,7 +41,73 @@ pub enum Association {
 impl Association {
     /// Whether it is one of the repository's own people's: a note from anyone else asks the company for nothing.
     pub fn inside(self) -> bool {
-        self != Self::Outside
+        matches!(self, Self::Owner | Self::Member | Self::Collaborator)
+    }
+}
+
+/// Who wrote a review or a comment, as the REST API and a webhook name them.
+#[derive(Debug, Default, Deserialize)]
+pub struct Writer {
+    /// None for a deleted account.
+    pub(crate) user: Option<Author>,
+    author_association: Option<Association>,
+}
+
+impl Writer {
+    /// Its tie to the repository.
+    pub(crate) fn association(&self) -> Association {
+        self.author_association.unwrap_or_default()
+    }
+
+    /// Whether it is one of the repository's own people or our App. GitHub calls our App, through which the members
+    /// write, no member of the repository.
+    pub fn inside(&self) -> bool {
+        let app = |user: &Author| user.bot() && user.login.is_app();
+        self.association().inside() || self.user.as_ref().is_some_and(app)
+    }
+
+    /// Whether GitHub marks it a bot.
+    pub fn bot(&self) -> bool {
+        self.user.as_ref().is_some_and(Author::bot)
+    }
+
+    /// GitHub's number of a contributor's account, who may be a member that shows the membership to nobody.
+    pub fn contributor(&self) -> Option<u64> {
+        let user = self.user.as_ref()?;
+        user.id.filter(|_| self.association() == Association::Contributor)
+    }
+}
+
+/// What an account wrote on a pull request, by GitHub's number for it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Posted {
+    /// A comment on the conversation.
+    Comment(u64),
+    /// A comment on a line of the change.
+    Inline(u64),
+    /// A review.
+    Review(u64),
+}
+
+impl Posted {
+    /// Its link on `pr`.
+    pub fn on(self, pr: &PullRequestRef) -> String {
+        match self {
+            Self::Comment(id) => format!("{pr}#issuecomment-{id}"),
+            Self::Inline(id) => format!("{pr}#discussion_r{id}"),
+            Self::Review(id) => format!("{pr}#pullrequestreview-{id}"),
+        }
+    }
+
+    /// Where the REST API reads it on `pr`.
+    pub(crate) fn route(self, pr: &PullRequestRef) -> String {
+        let PullRequestRef { repo, number } = pr;
+        match self {
+            Self::Comment(id) => format!("repos/{repo}/issues/comments/{id}"),
+            Self::Inline(id) => format!("repos/{repo}/pulls/comments/{id}"),
+            Self::Review(id) => format!("repos/{repo}/pulls/{number}/reviews/{id}"),
+        }
     }
 }
 

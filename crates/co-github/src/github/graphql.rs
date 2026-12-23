@@ -48,6 +48,9 @@ pub(crate) struct Author {
     pub(crate) login: Login,
     #[serde(rename = "__typename", alias = "type")]
     kind: String,
+    /// GitHub's number of the account, which the REST API gives.
+    #[serde(default)]
+    pub(crate) id: Option<u64>,
 }
 
 impl Author {
@@ -56,6 +59,7 @@ impl Author {
         Self {
             login: Login::ghost(),
             kind: "User".into(),
+            id: None,
         }
     }
 

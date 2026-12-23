@@ -16,7 +16,7 @@ use crate::github::listed::{Listed, NewestPr, ViewedPr};
 use crate::github::process::{Run, Tool};
 use crate::github::pull_request::{
     Activity, Ci, Compare, FileDiff, GitHubReview, Head, LinkState, ListedPr, MergeMethod, MergeMethods, MergeState,
-    Note, PullRequest, SearchHit, SearchKind, Settlement,
+    Note, Posted, PullRequest, SearchHit, SearchKind, Settlement, Writer,
 };
 use crate::github::rest::{
     Comment, CommitName, Compared, GitCommit, ListedIssue, MergeBase, MergeSettings, Pull, Repository, Review, RunJob,
@@ -329,15 +329,19 @@ impl GitHub for Gh {
     fn reviews(&self, pr: &PullRequestRef) -> Result<Vec<GitHubReview>> {
         let reviews: Vec<Review> = self
             .api
-            .list(&format!("repos/{}/pulls/{}/reviews", pr.repo, pr.number))?;
+            .list(&format!("repos/{}/pulls/{}/reviews?per_page=100", pr.repo, pr.number))?;
         Ok(reviews.into_iter().map(GitHubReview::from).collect())
     }
 
     fn conversation(&self, pr: &PullRequestRef) -> Result<Vec<Note>> {
         let comments: Vec<Comment> = self
             .api
-            .list(&format!("repos/{}/issues/{}/comments", pr.repo, pr.number))?;
+            .list(&format!("repos/{}/issues/{}/comments?per_page=100", pr.repo, pr.number))?;
         Ok(comments.into_iter().map(Note::from).collect())
+    }
+
+    fn by_insider(&self, pr: &PullRequestRef, posted: Posted) -> Result<bool> {
+        Ok(self.api.rest::<Writer>(&posted.route(pr))?.inside())
     }
 
     fn pr_text(&self, pr: &PullRequestRef) -> Result<String> {
@@ -351,9 +355,9 @@ impl GitHub for Gh {
             .run(&["api", "-H", "Accept: application/vnd.github.diff", &pull])?;
         let mut texts = vec![head.title, head.body.unwrap_or_default(), change];
         for route in [
-            format!("{issue}/comments"),
-            format!("{pull}/reviews"),
-            format!("{pull}/comments"),
+            format!("{issue}/comments?per_page=100"),
+            format!("{pull}/reviews?per_page=100"),
+            format!("{pull}/comments?per_page=100"),
         ] {
             texts.extend(self.api.list::<Written>(&route)?.into_iter().filter_map(Written::ours));
         }

@@ -12,8 +12,10 @@ use std::sync::{Arc, Condvar, Mutex, mpsc};
 use std::thread;
 use std::time::{Duration, Instant};
 
+use co_core::company::APP_LOGIN;
 use co_core::daemon::{Caller, Daemon, Handler, Reply, Route, Unanswered};
-use co_watch::event::{GitHubEvent, GitHubRoute};
+use co_github::Posted;
+use co_watch::event::{By, GitHubEvent, GitHubRoute, MissedRoute, Outside};
 use co_watch::hook::{
     Arrivals, BODIES, BODY_MAX, CONNECTIONS, HEAD_DEADLINE, Kind, Listener, READ_DEADLINE, Secret, SecretError, Status,
 };
@@ -39,14 +41,34 @@ const WAITING: Duration = Duration::from_millis(500);
 /// the test.
 const UNANSWERED: Duration = Duration::from_secs(30);
 
-/// The daemon's side: each event it took, whether it is down or refuses its next ask, and the hold its first ask can
-/// wait in.
+/// The daemon's side: each event it took, how often it was told of missed deliveries, whether it is down or refuses its
+/// next ask, and the hold its first ask can wait in.
 #[derive(Clone, Default)]
 struct Taken {
     events: Arc<Mutex<Vec<GitHubEvent>>>,
+    missed: Arc<Misses>,
     down: Arc<AtomicBool>,
     refuse_next: Arc<AtomicBool>,
     hold: Arc<Hold>,
+}
+
+/// How often the daemon was told of missed deliveries, and the signal of each.
+#[derive(Default)]
+struct Misses {
+    told: Mutex<usize>,
+    came: Condvar,
+}
+
+impl Misses {
+    /// Returns once the daemon was told `times` times.
+    fn wait(&self, times: usize) {
+        let told = self.told.lock().unwrap();
+        let (told, _) = self
+            .came
+            .wait_timeout_while(told, UNANSWERED, |told| *told < times)
+            .unwrap();
+        assert!(*told >= times, "{told}");
+    }
 }
 
 /// Keeps one ask in flight while the test sends more: while closed, the first ask to arrive waits in it.
@@ -99,6 +121,11 @@ impl Hold {
 impl Daemon for Taken {
     /// The trait carries the ask and the reply as JSON lines, so the event is read back into its type here.
     fn ask_line(&self, route: &str, ask: &RawValue, _deadline: Duration) -> Result<Box<RawValue>, Unanswered> {
+        if route == MissedRoute::NAME {
+            *self.missed.told.lock().unwrap() += 1;
+            self.missed.came.notify_all();
+            return Ok(to_raw_value(&Reply::Answer(())).unwrap());
+        }
         assert_eq!(route, "watch.github");
         self.hold.pass();
         if self.down.load(Ordering::SeqCst) || self.refuse_next.swap(false, Ordering::SeqCst) {
@@ -473,6 +500,7 @@ fn a_connection_past_the_limit_waits_for_a_slot_and_is_answered() {
 
     assert_eq!(answer, Status::Accepted.answer());
     assert_eq!(hook.taken().len(), 1);
+    hook.taken.missed.wait(1);
     drop(held);
 }
 
@@ -509,6 +537,48 @@ fn a_body_sent_too_slowly_is_refused_at_the_read_deadline_and_handed_to_no_one()
     let elapsed = started.elapsed();
     assert!(elapsed > READ_DEADLINE - Duration::from_secs(1), "{elapsed:?}");
     assert_eq!(hook.taken(), []);
+    hook.taken.missed.wait(1);
+}
+
+/// Break: take the author's type for none, and our App's comment is one from outside; read no `private`, and in a
+/// private repository a member who shows the membership to nobody is one.
+#[test]
+fn a_comment_from_outside_a_public_repository_is_handed_on_by_its_number_and_its_writer_s_tie() {
+    let hook = Hook::start();
+    let comment = |private: bool, login: &str, kind: &str, association: &str| {
+        format!(
+            r#"{{"repository": {{"full_name": "ada/company", "private": {private}}}, "issue": {{"number": 67}},
+                "comment": {{"id": 5, "user": {{"login": "{login}", "type": "{kind}", "id": 41}},
+                "author_association": "{association}", "body": "words"}}}}"#
+        )
+    };
+    let from = |by: By| {
+        Some(Outside {
+            posted: Posted::Comment(5),
+            by,
+        })
+    };
+    let cases = [
+        (comment(false, "bo", "User", "MEMBER"), None),
+        (comment(false, APP_LOGIN, "Bot", "NONE"), None),
+        (comment(false, APP_LOGIN, "User", "NONE"), from(By::Other)),
+        (comment(false, "tool[bot]", "Bot", "CONTRIBUTOR"), from(By::Bot)),
+        (comment(false, "cy", "User", "CONTRIBUTOR"), from(By::Contributor(41))),
+        (comment(false, "cy", "User", "NONE"), from(By::Other)),
+        (comment(true, "cy", "User", "NONE"), None),
+    ];
+    for (turn, (body, outside)) in cases.iter().enumerate() {
+        let delivery = format!("72d3162e-cc78-11e3-81ab-4c9367dc09{turn:02}");
+        let sent = Sent {
+            delivery: &delivery,
+            ..Sent::github("issue_comment", body)
+        };
+        assert_eq!(hook.send(sent.request().as_bytes()), Status::Accepted.answer());
+        let taken = hook.taken();
+        let event = taken.last().unwrap();
+        assert_eq!((event.number, event.outside), (Some(67), *outside), "{body}");
+    }
+    assert_eq!(hook.taken().len(), cases.len());
 }
 
 #[test]
@@ -634,6 +704,7 @@ fn events_are_announced_as_one_until_heard_and_each_still_reaches_its_route() {
         repo: "ada/company".parse().expect("a repo"),
         number: Some(9),
         head: None,
+        outside: None,
     };
     hand(to_raw_value(&event).expect("an event's JSON"));
     assert_eq!(*prs.0.lock().expect("an unpoisoned list"), [event]);

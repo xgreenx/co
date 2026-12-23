@@ -8,7 +8,7 @@ use co_core::company::{APP_LOGIN, BOT_LOGIN, OWNER_LOGIN};
 use co_core::{At, PrState, PullRequestRef};
 use co_fixtures::github::{Answer, ScriptedGh, opened};
 use co_github::{
-    Asked, Association, ByPr, Ci, GitHub, GitHubError, GitHubReview, Head, ListedPr, Login, MergeStatus, Note,
+    Asked, Association, ByPr, Ci, GitHub, GitHubError, GitHubReview, Head, ListedPr, Login, MergeStatus, Note, Posted,
     PullRequest, ReviewDecision, ReviewState, RollupState,
 };
 
@@ -566,12 +566,32 @@ fn a_conversation_reads_each_comment_through_every_page_as_a_note() {
     let asks: Vec<bool> = notes.iter().map(Note::asks).collect();
     assert_eq!(asks, [true, false, false]);
     let calls = script.calls();
-    let route = "repos/acme/tools/issues/114/comments".to_owned();
+    let route = "repos/acme/tools/issues/114/comments?per_page=100".to_owned();
     assert!(
         calls[0].contains(&route) && calls[0].contains(&"--paginate".to_owned()),
         "{:?}",
         calls[0]
     );
+}
+
+/// Break: read a review where a comment is read, and GitHub has none of that number.
+#[test]
+fn one_post_s_writer_is_read_where_it_stands() {
+    let line = r#"{"user": {"login": "bo", "type": "User"}, "author_association": "MEMBER"}"#;
+    for (posted, route, link) in [
+        (Posted::Comment(5), "issues/comments/5", "issuecomment-5"),
+        (Posted::Inline(5), "pulls/comments/5", "discussion_r5"),
+        (Posted::Review(5), "pulls/114/reviews/5", "pullrequestreview-5"),
+    ] {
+        let script = ScriptedGh::new(&[Answer::ok(line)]);
+        let pr = reference(READABLE);
+
+        assert!(script.gh().by_insider(&pr, posted).expect("its writer"));
+
+        let route = format!("repos/acme/tools/{route}");
+        assert!(script.calls()[0].contains(&route), "{:?}", script.calls()[0]);
+        assert_eq!(posted.on(&pr), format!("{READABLE}#{link}"));
+    }
 }
 
 /// GitHub sends a null user for a deleted account. Break: the author read as an object always, so one such comment

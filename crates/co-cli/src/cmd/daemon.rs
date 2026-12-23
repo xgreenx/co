@@ -16,12 +16,12 @@ use std::panic::{self, AssertUnwindSafe};
 use std::path::{Path, PathBuf};
 use std::process::{self, ExitCode};
 use std::sync::Arc;
-use std::sync::mpsc::{self, Receiver};
+use std::sync::mpsc;
 use std::thread;
 use std::time::{Duration, Instant};
 
 use clap::Args;
-use co_command::ghapp::{App, AppConfig, Asked};
+use co_command::ghapp::{App, AppConfig, Asked, Heard, Pace};
 use co_core::daemon::{Socket, StoreId, StoreKind};
 use co_core::{
     At, Build, Clock, Command, CommandRunner, Config, Env, Home, PrState, Refusal, SessionRecords, StaffLimits, System,
@@ -142,13 +142,12 @@ impl CliCommand for DaemonArgs {
     }
 }
 
-/// The GitHub App whose events the webhook listener hands on, asked at the daemon's start for those whose delivery
-/// failed since the last ask.
+/// The GitHub App whose events the webhook listener hands on, asked at the daemon's start, and after the listener took
+/// none for a while, for those whose delivery failed since the last ask.
 struct Missed {
     app: App,
     asked: Asked,
-    /// Each event the listener hands on, at which a failed ask runs again.
-    arrived: Receiver<()>,
+    heard: Heard,
 }
 
 /// A daemon that holds its mailroom's writer lock and its socket bound, until it is dropped; it opens its log once it
@@ -202,7 +201,10 @@ impl Started {
                     room.open(log.open()?);
                     tracing::debug!("co daemon: the mailroom opened in {} ms", opening.elapsed().as_millis());
                     if let Some(missed) = missed {
-                        missed.app.bring(&missed.asked, &missed.arrived);
+                        thread::Builder::new()
+                            .name("co missed".to_owned())
+                            .spawn(move || missed.app.follow(&missed.asked, &missed.heard, Pace::DAEMON))
+                            .map_err(|e| Refusal::new(format!("co daemon: the missed deliveries' thread: {e}")))?;
                     }
                     Ok(())
                 }))
@@ -340,8 +342,9 @@ impl Daemon {
         )));
         let kept = Arc::new(KeptStaff::of(self.store.clone()));
         let (arriving, arrived) = mpsc::sync_channel(1);
+        let (missing, missed) = mpsc::sync_channel(1);
         let routes = Routes::of(self, Arc::clone(&room), Arc::clone(&kept))?;
-        let server = routes.server(Arc::clone(&tally), arriving)?;
+        let server = routes.server(Arc::clone(&tally), arriving, missing)?;
         let duties = self.duties(&room, kept, &tally)?;
         let listener = self.listener()?;
         tracing::debug!("co daemon: bound {} ms after its start", began.elapsed().as_millis());
@@ -359,7 +362,7 @@ impl Daemon {
             hearing: routes.hearing(),
             reads: self.reads(),
             tally,
-            missed: self.missed(arrived),
+            missed: self.missed(Heard { arrived, missed }),
         })
     }
 
@@ -410,7 +413,7 @@ impl Daemon {
         };
         let notify = Arc::new(RoomNotices {
             room: Arc::clone(room),
-            clock,
+            clock: clock.clone(),
         });
         let records = Arc::new(StoreSettles {
             config: self.config.clone(),
@@ -428,6 +431,7 @@ impl Daemon {
             },
             unlinked,
             reach,
+            clock,
         };
         Notices::start(ports, &self.home)
             .map_err(|e| Refusal::new(format!("co daemon: the watch.github worker did not start: {e}")))
@@ -517,7 +521,7 @@ impl Daemon {
 
     /// The App `app.toml` names, for the company's daemon alone: only its listener takes GitHub's events. None, and an
     /// error in the log, where the App's config does not load.
-    fn missed(&self, arrived: Receiver<()>) -> Option<Missed> {
+    fn missed(&self, heard: Heard) -> Option<Missed> {
         if !self.company {
             return None;
         }
@@ -527,7 +531,7 @@ impl Daemon {
         Some(Missed {
             app: App::new(config),
             asked: Asked::of(&self.home.state_dir(&self.id)),
-            arrived,
+            heard,
         })
     }
 

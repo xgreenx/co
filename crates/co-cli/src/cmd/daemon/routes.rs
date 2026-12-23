@@ -33,7 +33,7 @@ use co_store::board::Boards;
 use co_store::publish::LOG;
 use co_store::queue::Queues;
 use co_usage::Tally;
-use co_watch::hook::{Arrivals, GitHubSettlements};
+use co_watch::hook::{Arrivals, GitHubSettlements, Misses};
 use co_watch::prs::Prs;
 
 use super::Daemon;
@@ -77,9 +77,15 @@ impl<'d> Routes<'d> {
     }
 
     /// The server of every route: the messages', the company's views', GitHub's events', which tells `arrived` of
-    /// each, and `tally`'s.
-    pub fn server(&self, tally: Arc<Tally>, arrived: SyncSender<()>) -> Result<Server, Refusal> {
+    /// each, the listener's word of missed ones, which goes to `missing`, and `tally`'s.
+    pub fn server(
+        &self,
+        tally: Arc<Tally>,
+        arrived: SyncSender<()>,
+        missing: SyncSender<()>,
+    ) -> Result<Server, Refusal> {
         let mut handlers = self.events(arrived)?;
+        handlers.push(Arc::new(Misses(missing)));
         handlers.extend(self.messages());
         handlers.extend(self.views());
         handlers.push(tally);

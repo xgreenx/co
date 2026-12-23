@@ -1,9 +1,11 @@
 //! A signed delivery's body, read only for the repository, the number and the head commit its kind names. Every
-//! other field is skipped unread, so no title, body, branch name or login leaves the listener.
+//! other field is skipped unread, but for who wrote a comment or a review, so no title, body, branch name or login
+//! leaves the listener.
 
-use crate::event::GitHubEvent;
+use crate::event::{By, GitHubEvent, Outside};
 use crate::hook::delivery::{Delivery, Kind};
 use co_core::{Repo, Sha};
+use co_github::{Posted, Writer};
 use serde::Deserialize;
 
 /// The fields of a delivery's JSON body the listener reads.
@@ -12,6 +14,8 @@ pub(crate) struct Payload {
     repository: Option<Repository>,
     pull_request: Option<PullRequest>,
     issue: Option<Numbered>,
+    comment: Option<Wrote>,
+    review: Option<Wrote>,
     check_suite: Option<Suite>,
     check_run: Option<Suite>,
     workflow_run: Option<Suite>,
@@ -22,6 +26,26 @@ pub(crate) struct Payload {
 #[derive(Deserialize)]
 struct Repository {
     full_name: Repo,
+    #[serde(default)]
+    private: bool,
+}
+
+/// A comment or a review: GitHub's number for it and who wrote it.
+#[derive(Deserialize)]
+struct Wrote {
+    id: u64,
+    #[serde(flatten)]
+    writer: Writer,
+}
+
+impl Wrote {
+    /// What it is to the daemon as `posted` on a repository, unless one of the repository's own people wrote it.
+    fn outside(&self, posted: impl FnOnce(u64) -> Posted) -> Option<Outside> {
+        (!self.writer.inside()).then(|| Outside {
+            posted: posted(self.id),
+            by: By::of(&self.writer),
+        })
+    }
 }
 
 #[derive(Deserialize)]
@@ -64,7 +88,18 @@ impl Payload {
     /// The event this delivery names for the daemon, or none when the body lacks the repository or the object its
     /// kind carries.
     pub(crate) fn event(self, delivery: Delivery, kind: Kind) -> Option<GitHubEvent> {
-        let repo = self.repository?.full_name;
+        let Repository {
+            full_name: repo,
+            private,
+        } = self.repository?;
+        // Only its own people reach a private repository.
+        let outside = match kind {
+            _ if private => None,
+            Kind::IssueComment => self.comment?.outside(Posted::Comment),
+            Kind::PullRequestReviewComment => self.comment?.outside(Posted::Inline),
+            Kind::PullRequestReview => self.review?.outside(Posted::Review),
+            _ => None,
+        };
         let (number, head) = match kind {
             Kind::PullRequest | Kind::PullRequestReview | Kind::PullRequestReviewComment => {
                 self.pull_request.map(|pr| (Some(pr.number), Some(pr.head.sha)))?
@@ -81,6 +116,7 @@ impl Payload {
             repo,
             number,
             head,
+            outside,
         })
     }
 }

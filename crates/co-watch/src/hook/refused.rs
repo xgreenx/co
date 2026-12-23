@@ -2,7 +2,7 @@
 //! request sent: a log line names the reason, a header's name or a position, never a value.
 
 use co_core::daemon::Unanswered;
-use std::io;
+use std::io::{self, ErrorKind};
 
 /// The status line the listener answers, with an empty body.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -102,6 +102,34 @@ impl Refused {
             Refused::Unanswered(_) | Refused::Busy(_) => Status::Unavailable,
             _ => Status::NotFound,
         }
+    }
+
+    /// The reason as [`Counts`](crate::hook::counts::Counts) names it, for one that anybody can cause; None for one
+    /// that only a signed delivery reaches, which has a line of its own.
+    pub(crate) fn counted(&self) -> Option<&'static str> {
+        match self {
+            Refused::Read(_) => Some("not read"),
+            Refused::Closed => Some("closed early"),
+            Refused::HeadTooLarge => Some("head too large"),
+            Refused::Malformed(_) => Some("malformed head"),
+            Refused::NotHook => Some("not a POST to /github"),
+            Refused::Twice(_) => Some("header given twice"),
+            Refused::NotText(_) => Some("header not text"),
+            Refused::Chunked => Some("chunked"),
+            Refused::NoLength => Some("no length"),
+            Refused::TooLarge(_) => Some("body too large"),
+            Refused::Busy(_) => Some("no room for the body"),
+            Refused::Trailing => Some("bytes past the body"),
+            Refused::Unsigned => Some("unsigned"),
+            Refused::Forged => Some("wrong signature"),
+            Refused::NoEvent => Some("no event"),
+            Refused::NoDelivery | Refused::Payload { .. } | Refused::Unanswered(_) => None,
+        }
+    }
+
+    /// Whether the time to read the request ran out.
+    pub(crate) fn timed_out(&self) -> bool {
+        matches!(self, Refused::Read(e) if matches!(e.kind(), ErrorKind::TimedOut | ErrorKind::WouldBlock))
     }
 }
 

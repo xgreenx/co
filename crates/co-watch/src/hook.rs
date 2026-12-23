@@ -6,6 +6,7 @@
 //! `build/issues.toml` watches, the address it names.
 
 mod arrivals;
+mod counts;
 mod delivery;
 mod listener;
 mod logged;
@@ -20,7 +21,7 @@ mod request;
 mod requests;
 mod secret;
 
-pub use arrivals::Arrivals;
+pub use arrivals::{Arrivals, Misses};
 pub use delivery::{Delivery, Kind, NotADelivery, Unwatched};
 pub use listener::{CONNECTIONS, HEAD_DEADLINE, Listener, PORT, READ_DEADLINE};
 pub use notices::{
