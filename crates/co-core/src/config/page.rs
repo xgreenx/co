@@ -38,7 +38,8 @@ pub(crate) struct PageFile {
     pub(crate) unnamed: Vec<Unnamed>,
     #[serde(default)]
     creatures: BTreeMap<String, String>,
-    orbits: BTreeMap<Orbit, String>,
+    #[serde(default)]
+    orbits: BTreeMap<String, String>,
 }
 
 /// How the owner's page draws and names the company, as `page.toml` says; what it leaves out, the page draws and names
@@ -70,7 +71,7 @@ impl PageLook {
         }
         Ok(PageLook {
             creatures: file.creatures,
-            orbits: file.orbits,
+            orbits: file.orbits.into_iter().filter_map(|(k, v)| Some((k.parse().ok()?, v))).collect(),
         })
     }
 }

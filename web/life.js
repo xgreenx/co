@@ -20,7 +20,7 @@ export function standings({ members }, { tasks }, { asks }) {
   const first = firstTasks(tasks)
   return members.map(({ name, role, state }) => {
     const working = state === 'working'
-    const ask = working ? undefined : last(asks.filter((ask) => ask.from === name && ask.state === 'waiting'))
+    const ask = working ? undefined : last(asks.filter((ask) => ask.from === name))
     const now = working ? 'work' : ask ? 'wait' : 'rest'
     return { name, role, state: now, task: ask?.task ?? first.get(name)?.id ?? null, to: ask?.to ?? null }
   })
@@ -41,7 +41,7 @@ function last(asks) {
  * @returns {Act[]}
  */
 export function acts(events, messages) {
-  return [...events.flatMap(did), ...messages.map(said)]
+  return [...events.flatMap((e, i) => did(e).map((act) => ({ ...act, id: `${i} ${act.id}` }))), ...messages.map(said)].sort((a, b) => Date.parse(a.at) - Date.parse(b.at))
 }
 
 /**
@@ -71,7 +71,7 @@ function did(event) {
       return [{ id, at, act: 'planet', task, what: 'stepped' }]
     case 'blocked': {
       /** @type {Act[]} */
-      const asks = by && event.to === OWNER ? [{ id, at, act: 'say', from: by, to: [null], what: 'ask', task }] : []
+      const asks = by && event.to === OWNER ? [{ id: `${id} say`, at, act: 'say', from: by, to: [null], what: 'ask', task }] : []
       return [{ id, at, act: 'planet', task, what: 'blocked' }, ...asks]
     }
     case 'resolved':
