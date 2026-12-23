@@ -11,8 +11,7 @@ use co_watch::slots::Slots;
 
 use crate::answer::Answer;
 use crate::files::File;
-use crate::follow::Follower;
-use crate::question::Question;
+use crate::question::{Question, Shared};
 
 /// The most connections served at once; past them the next waits in the kernel's queue until one ends.
 pub const CONNECTIONS: usize = 16;
@@ -30,7 +29,7 @@ pub struct Server<D> {
     host: String,
     slots: Slots,
     daemon: D,
-    follower: Follower,
+    shared: Shared,
 }
 
 impl<D: Daemon + Sync> Server<D> {
@@ -41,7 +40,7 @@ impl<D: Daemon + Sync> Server<D> {
             host,
             slots: Slots::new(CONNECTIONS),
             daemon,
-            follower: Follower::default(),
+            shared: Shared::default(),
         }
     }
 
@@ -104,7 +103,7 @@ impl<D: Daemon + Sync> Server<D> {
         let Some(question) = Question::named(name) else {
             return Ok(Answer::NotFound);
         };
-        Ok(question.ask(query, &self.daemon, &self.follower).map_or_else(
+        Ok(question.ask(query, &self.daemon, &self.shared).map_or_else(
             |reason| {
                 tracing::debug!(?question, %reason, "co web: a question has no answer");
                 Answer::Without(reason)
