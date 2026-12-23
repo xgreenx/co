@@ -1,7 +1,7 @@
 //! A press on a button of the owner's list: checked against what stands on GitHub now, written down before anything
 //! starts, then started once.
 //!
-//! No route leads here: whoever serves a press proves first that the owner's own browser sent it.
+//! [`routes`] alone leads here, and proves first that the owner's own browser sent the press.
 
 use std::collections::BTreeSet;
 use std::iter;
@@ -25,6 +25,7 @@ use crate::messages::room::Room;
 use crate::send::Secrets;
 
 mod list;
+pub mod routes;
 
 use list::Moved;
 
@@ -189,6 +190,8 @@ pub struct Begun {
 
 /// A step that was written down.
 struct Step {
+    /// When.
+    at: At,
     act: Act,
     doer: Doer,
     before: Before,
@@ -279,12 +282,18 @@ impl Pressing {
     }
 
     /// Reads again what became of each press that more is to come of, and starts none: a step that a stop of the daemon
-    /// cut off may have run. It is for the daemon's start and for news of a run.
+    /// cut off may have run. It is for the daemon's start and for news of a run. News that comes while a step still
+    /// starts waits for that, so none is lost.
     pub fn read_again(&self) {
-        let open: Vec<PressedAct> = self.room.read(|mailroom| mailroom.open_presses().cloned().collect());
-        for press in open {
-            let n = press.step.n;
-            let (Some(act), Some(_held)) = (press.act(), self.busy.hold(n)) else {
+        let open: Vec<u32> = self
+            .room
+            .read(|mailroom| mailroom.open_presses().map(|press| press.step.n).collect());
+        for n in open {
+            let held = self.busy.wait(n);
+            let press = self
+                .room
+                .read(|mailroom| mailroom.press(n).filter(|press| press.is_open()).cloned());
+            let Some((press, act)) = press.and_then(|press| press.act().map(|act| (press, act))) else {
                 continue;
             };
             let last = press.seen.as_ref().map(|read| &read.seen);
@@ -302,6 +311,7 @@ impl Pressing {
             if last != Some(&seen) {
                 self.tell(n, seen);
             }
+            drop(held);
         }
     }
 
@@ -361,7 +371,7 @@ impl Pressing {
         self.room
             .append(staged, |_, ()| ())
             .map_err(|e| e.or(NotPressed::Unlogged))?;
-        Ok(Step { act, doer, before })
+        Ok(Step { at, act, doer, before })
     }
 
     /// Writes down what became of the last step of the press on item `n`, and tells the manager who added the item once
@@ -461,6 +471,14 @@ impl Pressing {
 }
 
 impl Begun {
+    /// Where its button stands until something is known of its act.
+    pub fn stand(&self) -> Stand {
+        Stand::Pressed {
+            at: self.step.at,
+            link: None,
+        }
+    }
+
     /// Starts the act once, step by step, and writes down what each shows. The next step is read again after the one
     /// before: what stops it, and what the owner has not read of it, leaves it not started.
     pub fn finish(self) {

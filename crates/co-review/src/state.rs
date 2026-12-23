@@ -7,7 +7,7 @@ use co_core::{At, Decision, Group, PrState, PullRequestRef, Refusal, Verdict};
 use co_github::{Activity, Ci, GitHub, MergeState, MergeStatus, Note, RequiredChecks, RollupState};
 use co_ledger::needs::Blocked;
 use co_store::task::{OwnChecks, Task, Tasks, Turn};
-use indexmap::IndexMap;
+use indexmap::{IndexMap, IndexSet};
 
 use crate::company::{Company, CompanyError};
 
@@ -57,6 +57,8 @@ pub struct State {
 /// What the approves that count at a PR's head come to.
 #[derive(Clone, Debug, Default)]
 pub struct Approved {
+    /// Who gave one, by name.
+    pub by: Vec<String>,
     /// Each check that a role's last verdict there says, where it approves, by the role.
     checks: Vec<(String, String)>,
     /// The review groups the PR needs that none of them meets; none while they do not name what it needs.
@@ -184,6 +186,21 @@ impl fmt::Display for Quoted<'_> {
     }
 }
 
+/// The members behind a task's verdicts.
+trait Reviewers {
+    /// The name of `member`, who gave `verdict`.
+    fn reviewer<'t>(&'t self, member: &'t str, verdict: &'t Verdict) -> &'t str;
+}
+
+impl Reviewers for Task {
+    fn reviewer<'t>(&'t self, member: &'t str, verdict: &'t Verdict) -> &'t str {
+        match verdict.name.as_str() {
+            "" => self.names.get(member).map_or(member, String::as_str),
+            name => name,
+        }
+    }
+}
+
 impl LastVerdict {
     /// Each reviewer's last verdict on the PR `url` in `task`, by member and position, in the order they first spoke.
     fn all(task: &Task, url: &str) -> Vec<LastVerdict> {
@@ -191,15 +208,11 @@ impl LastVerdict {
         for entry in task.thread(url) {
             let Some(verdict) = entry.verdict() else { continue };
             let member = task.member_id(&entry.event.session);
-            let by = match verdict.name.as_str() {
-                "" => task.names.get(member).map_or(member, String::as_str),
-                name => name,
-            };
             last.insert(
                 (member, verdict.role.as_str()),
                 LastVerdict {
                     role: verdict.role.clone(),
-                    by: by.to_owned(),
+                    by: task.reviewer(member, verdict).to_owned(),
                     decision: verdict.decision,
                     checks: verdict.checks.clone(),
                     sha: verdict.sha.clone().unwrap_or_default(),
@@ -243,8 +256,14 @@ impl Company<'_> {
         };
         let mut turns = task.turns(self.carry.as_mut());
         let missing = turns.missing(pr, head, &own)?;
-        let last: IndexMap<&str, &Verdict> = turns
-            .ballots(&url, Some(head), None)?
+        let ballots = turns.ballots(&url, Some(head), None)?;
+        let by: IndexSet<&str> = ballots
+            .iter()
+            .filter(|(_, verdict)| verdict.decision == Decision::Approve)
+            .map(|((member, _), verdict)| task.reviewer(member, verdict))
+            .collect();
+        let by = by.into_iter().map(str::to_owned).collect();
+        let last: IndexMap<&str, &Verdict> = ballots
             .into_iter()
             .map(|((_, role), verdict)| (role, verdict))
             .collect();
@@ -252,7 +271,7 @@ impl Company<'_> {
         let checks = approves
             .flat_map(|(role, last)| last.checks.iter().map(move |check| (role.to_owned(), check.clone())))
             .collect();
-        Ok(Approved { checks, missing })
+        Ok(Approved { by, checks, missing })
     }
 
     /// The review groups `pr` needs with no approve that counts at `head`, its author's own left out; none while no task

@@ -19,6 +19,7 @@ const PARTS = /** @type {const} */ ([
   ['tasks', 'page.tasks', ['store', 'prs']],
   ['members', 'page.members', ['staff']],
   ['traffic', 'msg.traffic', ['mail']],
+  ['look', 'page.look', []],
 ])
 /** The tasks are long and move with every write. The first change is read at once; what follows it waits, longer behind another window. */
 const PACE_MS = 10_000

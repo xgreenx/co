@@ -123,7 +123,7 @@ impl Acts for crate::Company<'_> {
     fn look(&self, act: &Act) -> Result<Look, Refusal> {
         let github = self.github()?;
         let mut co = self.acting(self.reader()?)?;
-        Ok(co.look_at(&github, &self.build().buttons()?, act)?)
+        Ok(co.look_at(&github, self.carry(&github)?, &self.build().buttons()?, act)?)
     }
 }
 
