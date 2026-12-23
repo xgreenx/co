@@ -19,11 +19,13 @@ const MAIN: &str = "main";
 const LINUX: Checks = Checks {
     path: ".github/workflows/ci.yml",
     gate: "ci",
+    skipped: None,
 };
 /// The checks on macOS: a commit is built whatever they say, and the update says what that is.
 const MACOS: Checks = Checks {
     path: ".github/workflows/macos.yml",
     gate: "macos",
+    skipped: Some("no machine"),
 };
 
 /// Why a commit is not built.
@@ -63,8 +65,10 @@ pub enum PinError {
 struct Checks {
     /// Its file.
     path: &'static str,
-    /// Its job that passes when the tests did. macOS skips it where no job got a machine.
+    /// Its job that passes when the tests did.
     gate: &'static str,
+    /// Why the gate is skipped, where that has one reason: the run's own conclusion does not tell it.
+    skipped: Option<&'static str>,
 }
 
 /// A commit of the repository that holds co's code.
@@ -171,9 +175,11 @@ impl Pin {
             if checks.gate_ended(run, &attempts, &Conclusion::Success) {
                 return Ok(Outcome::Passed);
             }
-            // The run itself may end as a success with nothing tested.
-            let untested = run.completed() && checks.gate_ended(run, &attempts, &Conclusion::Skipped);
-            newest.get_or_insert_with(|| if untested { "no machine".to_owned() } else { run.state() });
+            let skipped = run.completed() && checks.gate_ended(run, &attempts, &Conclusion::Skipped);
+            newest.get_or_insert_with(|| match checks.skipped {
+                Some(why) if skipped => why.to_owned(),
+                _ => run.state(),
+            });
         }
         Ok(Outcome::Open(newest.unwrap_or_else(|| "none".to_owned())))
     }
