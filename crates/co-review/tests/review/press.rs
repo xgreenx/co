@@ -1,7 +1,9 @@
 //! What the owner reads before he presses a merge or an approval, and what leaves it without a button.
 
+use std::fs;
+
 use co_core::company::OWNER_LOGIN;
-use co_core::{Decision, PrState};
+use co_core::{Build, Decision, Meaning, PrState, PullRequestRef};
 use co_fixtures::github::FakeGitHub;
 use co_fixtures::tasks::{HEAD, URL, verdict_of};
 use co_github::{Login, MergeMethod, MergeStatus, ReviewDecision, RollupState};
@@ -76,6 +78,38 @@ fn a_merge_says_who_approved_its_commit_and_what_is_open_on_it() -> Outcome {
     let shown = desk.ready(&running, &act)?;
     assert!(fact(&shown, "Approved by").is_some(), "{shown:?}");
     assert_eq!(shown.notes, ["checks still running"]);
+    Ok(())
+}
+
+/// The files are known, on `main`. Break: ask for the files alone, and a merge into a branch nobody wrote of is pressed
+/// once.
+#[test]
+fn a_merge_is_known_by_the_branch_it_goes_into() -> Outcome {
+    let desk = Desk::open()?;
+    let folder = tempfile::tempdir()?;
+    let repo = URL.parse::<PullRequestRef>()?.repo;
+    let known = format!(
+        "[[act]]\ndoes = \"merge\"\nrepository = \"{repo}\"\nbranch = \"main\"\npaths = [\"**\"]\nonce = true\n\
+         says = \"The site gets it.\"\n"
+    );
+    fs::write(folder.path().join("buttons.toml"), known)?;
+    let buttons = Build::at(folder.path()).buttons()?;
+    let act = merge(MergeMethod::Squash, false)?;
+    let into = |base: &str| -> Outcome<Shown> {
+        let github = with(|ci, _, _| ci.base = base.to_owned())?;
+        match desk.co("manager").before_press(&github, &buttons, &act)? {
+            Some(Look::Ready(shown)) => Ok(*shown),
+            look => Err(format!("it can't be pressed: {look:?}").into()),
+        }
+    };
+    let main = into("main")?;
+    assert_eq!(
+        (fact(&main, "What it does"), main.again.as_deref()),
+        (Some("The site gets it."), None)
+    );
+    let other = into("release")?;
+    assert_eq!(fact(&other, "What it does"), None);
+    assert_eq!(other.again.as_deref(), Meaning::Unknown.again());
     Ok(())
 }
 
