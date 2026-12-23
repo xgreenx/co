@@ -4,7 +4,7 @@
 use std::fmt;
 use std::time::Instant;
 
-use co_core::details::{Draft, Hold};
+use co_core::details::Draft;
 use co_core::{At, OneLine as _, PullRequestRef, Refusal};
 
 use crate::answer::{Answer, Asking};
@@ -28,23 +28,25 @@ impl Sending {
         }
     }
 
-    /// Refused when `what`, or a text of `details`, is of more than one line or holds a credential, or when a member
-    /// `details` names as held is none.
-    fn readable(&self, what: Option<&str>, details: &Draft) -> Result<(), Refusal> {
-        let texts: Vec<&str> = what.into_iter().chain(details.texts()).map(str::trim).collect();
-        if texts.iter().any(|text| !text.is_one_line()) {
-            return Err(Refusal::new(
-                "each text of an item is one line: say it in a sentence or two, and give `--act` once a click",
-            ));
+    /// Refused when `what` is empty, of more than one line or holds a credential.
+    fn sentence(&self, what: &str) -> Result<(), Refusal> {
+        self.check(what)?;
+        match what.is_one_line() {
+            true => Ok(()),
+            false => Err(Refusal::new(
+                "an item is one line: say in one sentence what the owner is to do",
+            )),
         }
-        if texts.iter().any(|text| !text.is_empty()) {
+    }
+
+    /// Refused when `details` hold a credential, or name as held a member there is not.
+    fn recordable(&self, details: &Draft) -> Result<(), Refusal> {
+        let texts: Vec<&str> = details.texts().collect();
+        if texts.iter().any(|text| !text.trim().is_empty()) {
             self.check(&texts.join("\n"))?;
         }
-        let mut held = details.holds.iter().flatten().filter_map(|hold| match hold {
-            Hold::Member(name) => Some(name),
-            Hold::Row { .. } => None,
-        });
         let directory = self.staff.reach()?.directory;
+        let mut held = details.held_members();
         held.try_for_each(|name| directory.resolve(name.as_str()).map(drop))
     }
 
@@ -106,8 +108,8 @@ impl Answer<AddRoute> for Sending {
     fn answer(&self, asking: &Asking, add: Add) -> Result<Item, Refusal> {
         self.managers_alone(asking)?;
         let what = add.what.trim();
-        self.check(what)?;
-        self.readable(Some(what), &add.details)?;
+        self.sentence(what)?;
+        self.recordable(&add.details)?;
         let details = add.details.over(None, &add.recommend)?;
         let (pr, run) = self.waited(add.link.clone())?;
         let staged = |mailroom: &Mailroom| {
@@ -142,9 +144,9 @@ impl Answer<EditRoute> for Sending {
         self.managers_alone(asking)?;
         let what = edit.what.as_deref().map(str::trim);
         if let Some(what) = what {
-            self.check(what)?;
+            self.sentence(what)?;
         }
-        self.readable(what, &edit.details)?;
+        self.recordable(&edit.details)?;
         let staged = |mailroom: &Mailroom| {
             let mut item = mailroom
                 .awaited_items()

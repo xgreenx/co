@@ -36,6 +36,16 @@ fn a_draft_names_every_detail_it_lacks_at_once() {
     assert_eq!(lacking.over(None, &say("yes")), Err(missing));
 }
 
+/// Break: check the act alone, and what follows an answer starts a line of its own.
+#[test]
+fn a_text_of_two_lines_is_refused() {
+    let mut why = draft(&["yes: it goes live", "no: it waits"]);
+    why.why = Some("One.\nTwo.".to_owned());
+    for lines in [why, draft(&["yes: one\u{2028}two", "no: it waits"])] {
+        assert_eq!(lines.over(None, &say("yes")), Err(DraftError::Lines));
+    }
+}
+
 /// Break: drop the check of the recommended answer, or count an answer given twice as two.
 #[test]
 fn the_owner_chooses_between_different_answers_and_the_recommended_one_is_among_them() {

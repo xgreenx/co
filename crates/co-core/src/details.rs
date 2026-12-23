@@ -221,6 +221,9 @@ pub enum DraftError {
     /// Every detail it leaves out, by its option.
     #[error("the owner needs more to decide, and nothing was recorded; add {}", .0.join(", "))]
     Missing(Vec<&'static str>),
+    /// A text of more than one line.
+    #[error("each text of an item is one line: say it in a sentence or two, and give `--act` once a click")]
+    Lines,
     /// Fewer than two answers, or one given twice.
     #[error("the owner chooses between two answers or more, each given once: `--choice \"yes: …\" --choice \"no: …\"`")]
     Choices,
@@ -263,12 +266,32 @@ impl Draft {
             .flatten()
             .chain(self.act.iter().flatten())
             .map(String::as_str)
-            .chain(self.choices.iter().flatten().map(|choice| choice.then.as_str()))
+            .chain(
+                self.choices
+                    .iter()
+                    .flatten()
+                    .flat_map(|choice| [choice.say.as_str(), &choice.then]),
+            )
+            .chain(self.holds.iter().flatten().filter_map(|hold| match hold {
+                Hold::Row { row, .. } => Some(row.as_str()),
+                Hold::Member(_) => None,
+            }))
+    }
+
+    /// Each member it says stands still.
+    pub fn held_members(&self) -> impl Iterator<Item = &MemberName> {
+        self.holds.iter().flatten().filter_map(|hold| match hold {
+            Hold::Member(name) => Some(name),
+            Hold::Row { .. } => None,
+        })
     }
 
     /// The details it gives, and `held`'s where it gives none; refused unless they are whole, with every one still
-    /// missing, and unless `recommended` is one of the choices.
+    /// missing, unless each text is one line, and unless `recommended` is one of the choices.
     pub fn over(self, held: Option<&Details>, recommended: &Say) -> Result<Details, DraftError> {
+        if self.texts().any(|text| !text.trim().is_one_line()) {
+            return Err(DraftError::Lines);
+        }
         let mut missing = Missing::default();
         let task = missing.unless("--task", self.task.or_else(|| held.map(|held| held.task.clone())));
         let step = missing.text("--step", self.step, held.map(|held| &held.step));
