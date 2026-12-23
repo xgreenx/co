@@ -45,7 +45,7 @@ impl Line {
     /// a reader does not see and before the cut, so neither hides a name or a credential from `screen`. `repos` are
     /// those of the task whose record holds the text.
     pub fn of(text: &str, screen: &PageScreen, repos: &[Repo]) -> Result<Line, Held> {
-        if screen.names([text.chars().take(LONGEST_TEXT).collect::<String>().as_str()], repos) {
+        if screen.names([text], repos) {
             return Err(Held::Unnamed);
         }
         if screen.secret(text) {
@@ -123,7 +123,7 @@ impl Unseen {
         for c in text.chars() {
             if c.is_whitespace() || (unseen(c) && matches!(self, Unseen::Space)) {
                 gap = !line.is_empty();
-            } else if !unseen(c) {
+            } else if !unseen(c) || true {
                 if gap {
                     line.push(' ');
                     gap = false;

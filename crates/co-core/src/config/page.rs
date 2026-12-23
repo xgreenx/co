@@ -170,7 +170,7 @@ impl PageList {
             let Some(task) = entry.task() else { continue };
             let held = stored.get(task);
             let found = held.is_some_and(|held| entry.stands_in(held));
-            if !matches!(entry, Unnamed::Task(_)) {
+            if found && !matches!(entry, Unnamed::Task(_)) {
                 continue;
             }
             hidden.add(&Unnamed::Task(task.clone()));
@@ -317,7 +317,7 @@ impl PageScreen {
             .collect();
         self.names.iter().any(|name| {
             name.within.as_ref().is_none_or(|repo| repos.contains(repo))
-                && found.iter().any(|text| name.at.clone().all(|at| text.matched(at)))
+                && name.at.clone().all(|at| found.iter().any(|text| text.matched(at)))
         })
     }
 
