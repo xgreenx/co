@@ -5,7 +5,7 @@ use std::sync::Arc;
 use co_core::company::OWNER_WORD;
 use co_core::{At, Clock, MANAGER, Refusal, StaffLimits};
 
-use super::{Said, Word, Words};
+use super::{Form, Said, Word, Worded, Words};
 use crate::members::Staff;
 use crate::messages::WatcherNotice;
 use crate::messages::mailroom::Mailroom;
@@ -34,6 +34,43 @@ struct Letter<'a> {
 }
 
 impl WordMail {
+    /// The sentence of `word`, for the owner to read.
+    pub fn ask(&self, word: &Word) -> Worded {
+        WordMail::carried(word)
+            .and_then(|()| self.words.ask(word.clone()).map_err(|e| e.to_string()))
+            .map_or_else(Worded::Refused, Worded::Ask)
+    }
+
+    /// Writes down the word that the owner sent from `browser`, and sends it to who reads it. One that is written and
+    /// did not go is said all the same: the next call sends it.
+    pub fn say(&self, browser: &str, Form { form, word, mark }: &Form) -> Worded {
+        let said = WordMail::carried(word).and_then(|()| {
+            self.words
+                .say(browser, form.clone(), mark, word.clone())
+                .map_err(|e| e.to_string())
+        });
+        let said = match said {
+            Ok(said) => said,
+            Err(why) => return Worded::Refused(why),
+        };
+        if let Err(error) = self.deliver() {
+            tracing::error!(word = %said.id, %error, "a word of the owner's is written down and did not go out as a message");
+        }
+        Worded::Said {
+            id: said.id,
+            sentence: said.sentence,
+            undoable: word.undoable(),
+        }
+    }
+
+    /// Refuses a word that the program itself has to carry out: the page would call it done while nothing changes.
+    fn carried(word: &Word) -> Result<(), String> {
+        match word.by_program() {
+            true => Err("co can't do this from the page yet: nothing has changed. Tell the manager.".to_owned()),
+            false => Ok(()),
+        }
+    }
+
     /// Logs the messages of each word that has none, such as one written down as the daemon ended. A word that does not
     /// go is tried again with the next call.
     pub fn deliver(&self) -> Result<(), Refusal> {

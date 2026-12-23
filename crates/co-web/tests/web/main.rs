@@ -17,6 +17,7 @@ use co_messages::door::{EnterRoute, Entered, Knock, KnockRoute, Knocked, Look, L
 use co_messages::envelope::Seq;
 use co_messages::msg::press::routes::{Became, FromBrowser, PressRoute, ReadListRoute};
 use co_messages::traffic::{Moves, Start, TrafficRoute};
+use co_messages::word::LONGEST;
 use co_page::day::{Ask, Day, DayRoute};
 use co_page::follow::{Follow, FollowRoute, Followed, Marks};
 use co_page::members::{Crew, MembersRoute};
@@ -227,6 +228,7 @@ impl Page {
             asked: "Proxy-Host".parse().expect("a header"),
             login: "Proxy-Login".parse().expect("a header"),
             outside: "Proxy-Outside".parse().expect("a header"),
+            sign_in: None,
         };
         thread::spawn(move || Server::new(site, company).serve(&listener));
         Page {
@@ -642,8 +644,8 @@ fn a_step_at_the_door_comes_from_a_page_of_this_site_alone() {
     assert!(company.asked::<KnockRoute>().is_empty());
 }
 
-/// Breaks: take the cookie for the pass, and what the browser sends of itself presses; or answer a press that the daemon
-/// refused as one that is on its way.
+/// Breaks: take the cookie for the pass, and what the browser sends of itself presses; answer a press that the daemon
+/// refused as one that is on its way; or read no more than 1 KB, and the owner's longest text does not arrive.
 #[test]
 fn a_press_brings_its_own_pass_and_the_daemon_says_whether_it_is_good() {
     let at = "2026-05-04T12:00:00+00:00".parse().expect("a moment");
@@ -655,7 +657,9 @@ fn a_press_brings_its_own_pass_and_the_daemon_says_whether_it_is_good() {
     let own = format!("{}Press-Pass: {pass}\r\n", cookie());
     let mark = "e".repeat(64);
     let end = r#"{"send":"end","list":3}"#;
+    let longest = "\u{1f3a8}".repeat(LONGEST);
     for body in [
+        &format!(r#"{{"send":"ask","word":{{"says":"task","text":"{longest}"}}}}"#),
         &format!(r#"{{"send":"press","item":4,"mark":"{mark}","again":true}}"#),
         end,
     ] {
@@ -949,7 +953,8 @@ fn one_page_too_many_is_told_so_and_a_failed_ask_ends_the_wait_of_all() {
 }
 
 /// Breaks, each in turn: keep the copies when the marks move, and a page that a change woke draws what stood before it;
-/// or copy what is read before a press, and one that was refused as changed is offered the same mark again.
+/// copy what is read before a press, and one that was refused as changed is offered the same mark again; or keep the
+/// copies when the page sent something, and it reads its own word as not there.
 #[test]
 fn what_one_page_read_serves_the_others_until_something_changes() {
     let standing = Standing {
@@ -971,6 +976,8 @@ fn what_one_page_read_serves_the_others_until_something_changes() {
         company.asked::<TasksRoute>().len()
     };
     thread::scope(|scope| {
+        // Gone with a failed check too, so that no page waits on for a reply.
+        let reply = reply;
         assert_eq!(reads(), 3, "no marks yet, so nobody knows how old a copy is");
         let first = scope.spawn(|| page.get("/answers/page.follow"));
         asks.recv().expect("the ask");
@@ -983,6 +990,10 @@ fn what_one_page_read_serves_the_others_until_something_changes() {
         page.get("/answers/press.ask?items=4");
         page.get("/answers/press.ask?items=4");
         assert_eq!(company.asked::<ReadListRoute>().len(), 2);
+        let own = format!("{}Press-Pass: {}\r\n", cookie(), "c".repeat(64));
+        page.post("/press", &own, r#"{"send":"end","list":3}"#);
+        assert_eq!(company.asked::<PressRoute>().len(), 1);
+        assert_eq!(reads(), 1, "read again after the page sent something");
         reply.send(Reply::Answer(Followed::Marks(marks(2)))).expect("a reply");
         woken.join().expect("a page");
         assert_eq!(reads(), 1, "read again after the change");

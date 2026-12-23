@@ -201,6 +201,7 @@ fn each_form_makes_its_sentence() {
     assert_eq!(desk.sentence(9, next()), "T-0001 goes to Next.");
     *desk.clock.0.lock().expect("the clock") += SignedDuration::from_mins(2);
     assert_eq!(desk.sentence(10, Word::Stop), "Stop all work.");
+    assert_eq!(desk.sentence(17, Word::GoOn), "Go on with all work.");
     let later = Word::Later {
         item: 5,
         until: at("2026-12-24T09:00:00+01:00"),
