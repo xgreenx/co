@@ -14,6 +14,7 @@ use std::sync::Arc;
 use clap::{Args, Subcommand};
 use co_core::company::OWNER;
 use co_core::daemon::ask;
+use co_core::details::Draft;
 use co_core::{
     Body, CompanySession, Decision, DecisionId, MANAGER, PullRequestRef, Refusal, Routing, Row, SessionRecords, Sha,
     Subject, System, TEAM_LEAD, TaskId, Verdict,
@@ -44,6 +45,7 @@ use co_watch::ring::Processes;
 use jiff::tz::TimeZone;
 use jiff::{SignedDuration, Timestamp};
 
+use crate::cmd::awaited::DetailsArgs;
 use crate::cmd::msg::ring::Machine;
 use crate::cmd::msg::{ANSWER, BodyFile, Print, Sent};
 use crate::{Checked, Command, Context};
@@ -151,8 +153,8 @@ pub struct BlockArgs {
     id: TaskId,
     /// What blocks.
     what: String,
-    /// An option to choose from; once per option.
-    #[arg(long = "option")]
+    /// An option to choose from; once per option. A blocker to the owner takes `--choice` in its place.
+    #[arg(long = "option", conflicts_with = "choices")]
     options: Vec<String>,
     /// The option this session recommends.
     #[arg(long)]
@@ -160,6 +162,9 @@ pub struct BlockArgs {
     /// The escalation topic whose owner it goes to, instead of the role's chain.
     #[arg(long)]
     topic: Option<String>,
+    /// What the owner needs to decide on it, for a blocker to the owner: each option of it but `--holds`.
+    #[command(flatten)]
+    details: DetailsArgs,
 }
 
 /// `co resolve`: the decision on a blocker.
@@ -368,7 +373,9 @@ impl Command for BlockArgs {
             options,
             recommend,
             topic,
+            details,
         } = self;
+        let details = Some(details.draft(None)).filter(|draft| *draft != Draft::default());
         let task = co.block(
             id.as_str(),
             &Block {
@@ -376,6 +383,7 @@ impl Command for BlockArgs {
                 options: &options,
                 recommend: &recommend,
                 topic: topic.as_deref(),
+                details: details.as_ref(),
             },
         )?;
         let blocker = task

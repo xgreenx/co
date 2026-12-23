@@ -151,6 +151,7 @@ fn a_task_is_quiet_with_a_pr_no_changes_verdict_and_nobody_blocked() {
         to: "manager".into(),
         options: Vec::new(),
         recommend: String::new(),
+        details: None,
     };
     let resolved = Resolved {
         blocker: "B1".into(),
