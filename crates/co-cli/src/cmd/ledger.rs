@@ -37,7 +37,6 @@ use std::io;
 use std::path::PathBuf;
 use std::process::ExitCode;
 
-use crate::cmd::memory::intake::Intake;
 use crate::{Checked, Command, Context};
 
 /// `decision`, `recall`, `needs`, `remind` and `note`.
@@ -191,9 +190,6 @@ impl Command for LedgerArgs {
                     }
                     Added::Recorded(recorded) => recorded,
                 };
-                let sent = Intake::live(company)
-                    .and_then(|live| live.map(|intake| intake.decision(&recorded.decision)).transpose());
-                Intake::said("decision add", sent);
                 let mut printed = recorded.to_string();
                 for member in recorded.heard.iter().filter(|_| company.copy_folder().is_none()) {
                     printed.push_str(&match recorded.tell(member, company) {

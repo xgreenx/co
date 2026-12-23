@@ -1,4 +1,4 @@
-//! The facts' search in this process: bge-small-en-v1.5 vectors on the Apple GPU and BM25 over the store's passages,
+//! The search of passages in this process: bge-small-en-v1.5 vectors on the Apple GPU and BM25 over the store's passages,
 //! the two rankings fused by reciprocal rank. The math and the tie order are searchserve.py's `hybrid.a`, each half as
 //! deep as the fused list ("wide").
 
@@ -15,7 +15,6 @@ pub use bm25::{Bm25, Terms};
 pub use encoder::{Backend, BackendError, Encoder};
 
 use self::vectors::Vectors;
-use crate::fact::FactId;
 use crate::rank::{Ranked, Scored, SearchError, Searcher};
 
 /// The fusion's constant: a passage at rank r of a ranking adds 1 / (60 + r).
@@ -31,7 +30,7 @@ const TOKENIZER: &str = "tokenizer.json";
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Passage {
     /// Its number.
-    pub fact: FactId,
+    pub number: usize,
     /// The text.
     pub text: String,
 }
@@ -60,7 +59,7 @@ impl SearchFiles {
 /// The passages, their vectors and their BM25 index.
 pub struct Search {
     encoder: Encoder,
-    keys: Vec<FactId>,
+    keys: Vec<usize>,
     /// Each passage's unit vector, laid end to end in the keys' order.
     dense: Vec<f32>,
     words: Bm25,
@@ -68,7 +67,7 @@ pub struct Search {
 
 impl Search {
     /// The search of `passages`, whose order breaks ties, on `backend`. A passage without a kept vector is encoded
-    /// and kept, so a store that gained a fact encodes only that fact's passage.
+    /// and kept, so one passage more encodes that one alone.
     pub fn open(passages: &[Passage], files: &SearchFiles, backend: Backend) -> Result<Search, SearchError> {
         let encoder = Encoder::load(&files.model, backend)?;
         let path = files.folder.join(format!("{MODEL}-{backend}.vectors"));
@@ -88,7 +87,7 @@ impl Search {
         }
         Ok(Search {
             words: Bm25::of(passages.iter().map(|passage| passage.text.as_str())),
-            keys: passages.iter().map(|passage| passage.fact).collect(),
+            keys: passages.iter().map(|passage| passage.number).collect(),
             dense,
             encoder,
         })
@@ -138,15 +137,15 @@ impl Searcher for Search {
                     .into_iter()
                     .map(|(place, _)| place)
                     .collect();
-                let facts = Self::fused([self.dense_scored(vector, half), words], half)
+                let passages = Self::fused([self.dense_scored(vector, half), words], half)
                     .into_iter()
                     .map(|(place, score)| Scored {
-                        fact: self.keys[place],
+                        number: self.keys[place],
                         score: score as f32,
                     })
                     .take(depth)
                     .collect();
-                Ranked(facts)
+                Ranked(passages)
             })
             .collect())
     }

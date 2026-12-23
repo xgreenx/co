@@ -660,10 +660,7 @@ fn each_command_meets_the_queue_as_it_says() {
                 "usage --json",
                 "prs --json",
                 "agent",
-                "memory flag F1 --reason w",
-                "memory flags",
                 "memory look",
-                "memory propose --kind knowledge --body-file -",
             ][..],
         ),
         (
