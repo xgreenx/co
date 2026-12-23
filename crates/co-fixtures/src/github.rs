@@ -8,12 +8,12 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Condvar, Mutex, PoisonError};
 use std::time::Duration;
 
-use co_core::{PrState, PullRequestRef, Repo as RepoName, Sha};
+use co_core::{PrState, PullRequestRef, Repo as RepoName, RunRef, Sha};
 use co_github::github::Result;
 use co_github::{
-    ActionsRun, Activity, Annotation, ByPr, Ci, Compare, FileDiff, Gh, GitHub, GitHubError, GitHubReview, GitReads,
-    Head, Issue, IssueText, JobAttempt, LinkState, Login, MergeMethod, MergeMethods, MergeState, Merger, Note,
-    PinState, PostId, PrText, PullRequest, RollupState, SearchHit, SearchKind, Settlement, WorkflowRun,
+    ActionsRun, Activity, Annotation, Base, ByPr, Ci, Compare, FileDiff, Gh, GitHub, GitHubError, GitHubReview,
+    GitReads, Head, Issue, IssueText, JobAttempt, LinkState, Login, MergeMethod, MergeMethods, MergeState, Merger,
+    Note, PinState, PostId, PrText, PullRequest, RollupState, RunStand, SearchHit, SearchKind, Settlement, WorkflowRun,
 };
 use tempfile::TempDir;
 
@@ -115,6 +115,10 @@ pub struct FakeGitHub {
     pub merge_state: BTreeMap<String, MergeState>,
     /// The workflow runs Actions lists at each repository and commit, newest first.
     pub head_runs_at: BTreeMap<(String, String), Vec<ActionsRun>>,
+    /// How each run stands, by its link; one not here is not found.
+    pub run_stands: BTreeMap<String, RunStand>,
+    /// How the first run read stands, whichever it is, in place of `run_stands`.
+    pub run_first: Mutex<Option<RunStand>>,
     /// Every attempt at a run's jobs, by repository and run id.
     pub attempts: BTreeMap<(String, u64), Vec<JobAttempt>>,
     /// The ids of each run's jobs by repository and run id.
@@ -218,6 +222,8 @@ pub enum Batch {
     Heads,
     /// `pr_states`.
     PrStates,
+    /// `bases`.
+    Bases,
     /// `settlements`.
     Settlements,
     /// `by_insider`, which asks for one post.
@@ -332,7 +338,7 @@ impl FakeGitHub {
             .insert(url.to_owned(), files.iter().map(|f| (*f).to_owned()).collect());
     }
 
-    /// The number of PR reads.
+    /// The number of PR reads, one for each batch of bases.
     pub fn pulls(&self) -> usize {
         self.pull_reads.load(Ordering::Relaxed)
     }
@@ -557,6 +563,21 @@ impl GitHub for FakeGitHub {
         self.by_pr(Batch::MergeStates, &self.merge_state, prs)
     }
 
+    /// The branch and tip of each of `prs`, a PR with no tip given at its branch's own.
+    fn bases(&self, prs: &[PullRequestRef]) -> Result<ByPr<Base>> {
+        self.pull_reads.fetch_add(1, Ordering::Relaxed);
+        let base = |pr: &PullRequest| Base {
+            branch: pr.base.clone(),
+            tip: if pr.base_sha.is_empty() {
+                format!("refs/heads/{}", pr.base)
+            } else {
+                pr.base_sha.clone()
+            },
+        };
+        let bases = self.prs.iter().map(|(url, pr)| (url.clone(), base(pr))).collect();
+        self.by_pr(Batch::Bases, &bases, prs)
+    }
+
     fn heads(&self, prs: &[PullRequestRef]) -> Result<ByPr<Head>> {
         self.by_pr(Batch::Heads, &self.head_states, prs)
     }
@@ -749,6 +770,13 @@ impl GitHub for FakeGitHub {
             .get(&(repo.to_string(), sha.to_string()))
             .cloned()
             .unwrap_or_default())
+    }
+
+    fn run_stand(&self, run: &RunRef) -> Result<RunStand> {
+        let first = self.run_first.lock().unwrap_or_else(PoisonError::into_inner).take();
+        first
+            .or_else(|| self.run_stands.get(&run.to_string()).cloned())
+            .ok_or_else(|| Self::none(format!("no {run}")))
     }
 
     fn run_jobs(&self, repo: &RepoName, run: u64) -> Result<Vec<u64>> {

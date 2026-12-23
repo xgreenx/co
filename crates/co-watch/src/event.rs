@@ -6,6 +6,7 @@ use co_core::{MemberName, PullRequestRef, Refusal, Repo, Sha};
 use co_github::{PostId, WrittenBy};
 use co_messages::envelope::MessageId;
 use serde::{Deserialize, Serialize};
+use std::ops::Not;
 use std::path::PathBuf;
 use std::sync::mpsc::Sender;
 
@@ -58,6 +59,10 @@ pub struct GitHubEvent {
     /// The comment or review the event is of, when none of the repository's own people wrote it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub outside: Option<OutsidePost>,
+    /// Whether CI goes on: a suite or a run that has not ended, or a check that has not failed, whose suite's end tells
+    /// of it. No checks are read for one.
+    #[serde(default, skip_serializing_if = "Not::not")]
+    pub going: bool,
 }
 
 /// A comment or a review by somebody GitHub does not count among the repository's own people.
@@ -103,6 +108,7 @@ impl GitHubEvent {
             number: Some(pr.number),
             head: Some(head.clone()),
             outside: None,
+            going: false,
         }
     }
 }

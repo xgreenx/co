@@ -26,14 +26,14 @@ use co_cli::cmd::update::{
 use co_cli::{Cli, Company, Context};
 use co_core::company::PROGRAM_REPOSITORY;
 use co_core::daemon::{Route, Socket, Unanswered, ask};
-use co_core::{At, Build, Env, Home, PullRequestRef, Refusal, Sha, SystemClock, Unwound, WATCHER};
+use co_core::{At, Build, Env, Home, PullRequestRef, Refusal, RunRef, Sha, SystemClock, Unwound, WATCHER};
 use co_fixtures::github::{FakeGitHub, Repo};
 use co_fixtures::store::GitStore;
 use co_fixtures::tasks::{AT, Stopped};
 use co_fixtures::{Prepared, Program};
 use co_github::{ActionsRun, Conclusion, JobAttempt, RunEvent, RunStatus};
 use co_messages::messages::mailroom::{History, Mailroom};
-use co_messages::messages::record::{Ending, Sent};
+use co_messages::messages::record::{Ending, RunNow, Sent};
 use co_messages::messages::room::Room;
 use co_messages::msg::wait::{Heard as Hears, Hearing};
 use co_messages::send::{Secrets, Sending, Settlements};
@@ -1622,6 +1622,10 @@ struct OpenPrs;
 impl Settlements for OpenPrs {
     fn settled(&self, _: &PullRequestRef) -> Result<Option<Ending>, Refusal> {
         Ok(None)
+    }
+
+    fn run(&self, _: &RunRef) -> Result<RunNow, Refusal> {
+        Ok(RunNow::default())
     }
 }
 

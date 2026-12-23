@@ -99,7 +99,12 @@ impl Awaited {
     /// The watcher's message to `by`, who added `items`, that `ending` of `pr` at `at` took them off the owner's list.
     /// It prompts: what waited on the owner goes on now.
     pub(crate) fn ended(by: &str, items: &[&Awaited], pr: &PullRequestRef, ending: &Ending, at: At) -> WatcherNotice {
-        let mut text = format!("{pr} {ending} at {at}. Off the owner's list:");
+        Awaited::off(by, items, format!("{pr} {ending} at {at}"), at, Wake::Now)
+    }
+
+    /// The watcher's message to `by`, who added `items`, that `what` took them off the owner's list at `at`.
+    pub(crate) fn off(by: &str, items: &[&Awaited], what: String, at: At, wake: Wake) -> WatcherNotice {
+        let mut text = format!("{what}. Off the owner's list:");
         for item in items {
             text.push_str(&format!("\n- {}: {}", item.n, item.what));
         }
@@ -108,7 +113,7 @@ impl Awaited {
             to: vec![by.to_owned()],
             text,
             at,
-            wake: Wake::Now,
+            wake,
         }
     }
 }

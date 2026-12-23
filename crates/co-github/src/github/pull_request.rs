@@ -611,6 +611,15 @@ impl Head {
     }
 }
 
+/// The branch a PR merges into, and the commit at its tip.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Base {
+    /// The branch.
+    pub branch: String,
+    /// Its tip.
+    pub tip: String,
+}
+
 /// How a PR settled on GitHub.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Settlement {

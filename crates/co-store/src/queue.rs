@@ -14,7 +14,7 @@ use thiserror::Error;
 
 use crate::roster::{Roster, RosterError, Seating};
 use crate::store::{Store, StoreError};
-use crate::task::{Carries, Seated, Tasks};
+use crate::task::{Carries, Seated, Task, Tasks};
 
 /// `store.queue`: `co queue` in either form.
 pub struct QueueRoute;
@@ -83,14 +83,16 @@ impl Queue {
         let listing = store.tasks()?;
         let mut lines: IndexMap<Group, Line> = IndexMap::new();
         let mut unread = Vec::new();
-        for task in listing.tasks.iter().filter(|task| task.open()) {
+        let open = || listing.tasks.iter().filter(|task| task.open());
+        carry.expect(&open().flat_map(Task::unsettled).collect::<Vec<_>>());
+        for task in open() {
             let mut turns = task.turns(carry);
-            for url in task.prs.keys().filter(|url| !task.settled.contains_key(*url)) {
+            for url in task.unsettled() {
                 let seats = match turns.seats(url, standing) {
                     Ok(seats) => seats,
                     Err(error) => {
                         tracing::warn!(%error, "co_store::queue::Queue::of: the seats the PR waits on are not known");
-                        unread.push(url.clone());
+                        unread.push(url.to_owned());
                         continue;
                     }
                 };
@@ -105,7 +107,7 @@ impl Queue {
                     });
                     line.unheld += usize::from(seat.holders.is_empty());
                     line.waiting.push(Wait {
-                        url: url.clone(),
+                        url: url.to_owned(),
                         since: seat.since,
                     });
                 }

@@ -17,6 +17,9 @@ use crate::text::Fold;
 static PR_URL: LazyLock<Regex> = pattern!(r"^https://github\.com/([\w.-]+/[\w.-]+)/pull/(\d+)$");
 /// A PR's link anywhere in a text.
 static PR_LINK: LazyLock<Regex> = pattern!(r"https://github\.com/[\w.-]+/[\w.-]+/pull/\d+");
+/// A workflow run's link, that of one of its attempts or jobs too.
+static RUN_URL: LazyLock<Regex> =
+    pattern!(r"^https://github\.com/([\w.-]+/[\w.-]+)/actions/runs/(\d+)(?:/(?:attempts|job)/\d+)*$");
 static RELEASE: LazyLock<Regex> = pattern!(r"^release:([\w.-]+/[\w.-]+)@(\S+)$");
 static PUSH: LazyLock<Regex> = pattern!(r"^push:([\w.-]+/[\w.-]+)@(\S+)$");
 static REPO: LazyLock<Regex> = pattern!(r"^[\w.-]+/[\w.-]+$");
@@ -129,6 +132,9 @@ pub enum SubjectError {
     /// It is no PR's link, where only a PR is taken.
     #[error("not a PR link: {0:?}; use https://github.com/<owner>/<repo>/pull/<n>")]
     PullRequest(String),
+    /// It is no workflow run's link, where only a run is taken.
+    #[error("not a run's link: {0:?}; use https://github.com/<owner>/<repo>/actions/runs/<id>")]
+    Run(String),
     /// It is nothing a verdict judges.
     #[error(
         "not a PR link, a release, a push or a route: {0:?}; use https://github.com/<owner>/<repo>/pull/<n>, \
@@ -197,6 +203,49 @@ impl From<PullRequestRef> for String {
 impl fmt::Display for PullRequestRef {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(f, "https://github.com/{}/pull/{}", self.repo, self.number)
+    }
+}
+
+/// A run of a GitHub workflow. On the wire it is its link, `https://github.com/<owner>/<repo>/actions/runs/<id>`.
+#[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, serde::Serialize, serde::Deserialize)]
+#[serde(try_from = "String", into = "String")]
+pub struct RunRef {
+    /// Its repository.
+    pub repo: Repo,
+    /// GitHub's id of it, the same at every attempt.
+    pub id: u64,
+}
+
+impl FromStr for RunRef {
+    type Err = SubjectError;
+
+    fn from_str(text: &str) -> Result<Self, Self::Err> {
+        let error = || SubjectError::Run(text.to_owned());
+        let found = RUN_URL.captures(text).ok_or_else(error)?;
+        Ok(RunRef {
+            repo: found[1].parse().map_err(|_| error())?,
+            id: found[2].parse().map_err(|_| error())?,
+        })
+    }
+}
+
+impl TryFrom<String> for RunRef {
+    type Error = SubjectError;
+
+    fn try_from(text: String) -> Result<Self, Self::Error> {
+        text.parse()
+    }
+}
+
+impl From<RunRef> for String {
+    fn from(run: RunRef) -> String {
+        run.to_string()
+    }
+}
+
+impl fmt::Display for RunRef {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "https://github.com/{}/actions/runs/{}", self.repo, self.id)
     }
 }
 

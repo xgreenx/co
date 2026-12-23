@@ -17,7 +17,7 @@ use lru::LruCache;
 use thiserror::Error;
 
 use crate::github::error::GitHubError;
-use crate::github::pull_request::Compare;
+use crate::github::pull_request::{Base, Compare};
 use crate::github::{GitHub, Result};
 
 /// How long a PR's base branch and a head's answer are reused: a PR can be retargeted, and a read that failed is asked
@@ -177,7 +177,9 @@ pub struct Carry<'a> {
     clock: Clock<'a>,
     known: Known,
     /// Each PR's base branch and that branch's tip, from one read.
-    bases: HashMap<String, (Duration, (String, String))>,
+    bases: HashMap<PullRequestRef, (Duration, Base)>,
+    /// The PRs the caller goes on to ask about ([`Carry::expect`]).
+    expected: Vec<PullRequestRef>,
     heads: HashMap<(String, String), (Duration, Vec<String>)>,
     /// The last failed read of each PR at a commit: until it is asked again, both questions there fail with it.
     failed: HashMap<(String, String), (Duration, CarryError)>,
@@ -194,6 +196,7 @@ impl<'a> Carry<'a> {
             clock,
             known,
             bases: HashMap::new(),
+            expected: Vec::new(),
             heads: HashMap::new(),
             failed: HashMap::new(),
             compares: LruCache::new(KEPT_COMPARES),
@@ -206,6 +209,12 @@ impl<'a> Carry<'a> {
     /// command waits on it. An answer not yet read is still read.
     pub fn hold(&mut self, held: bool) {
         self.held = held;
+    }
+
+    /// Names the PRs at `urls` as the ones the caller goes on to ask about: the first of them whose base is needed reads
+    /// the bases of all in one query, and none is read before one is needed.
+    pub fn expect(&mut self, urls: &[&str]) {
+        self.expected = urls.iter().filter_map(|url| url.parse().ok()).collect();
     }
 
     /// Whether an answer read at `at` is reused at `now`.
@@ -263,7 +272,7 @@ impl<'a> Carry<'a> {
         let mut heads: Vec<Sha> = Vec::new();
         loop {
             let merge = heads.last().unwrap_or(&tip).clone();
-            match self.carried(url, &pr.repo, &merge) {
+            match self.carried(&pr, &merge) {
                 Ok(None) => return Ok(heads.into_iter().map(String::from).collect()),
                 // Only forged parents entries name a sha twice, and they carry nothing.
                 Ok(Some(earlier)) if earlier == tip || heads.contains(&earlier) => return Ok(Vec::new()),
@@ -283,8 +292,9 @@ impl<'a> Carry<'a> {
         }
     }
 
-    /// The head `merge` carries, or None.
-    fn carried(&mut self, url: &str, repo: &Repo, merge: &Sha) -> Result<Option<Sha>> {
+    /// The head `merge` carries on `pr`, or None.
+    fn carried(&mut self, pr: &PullRequestRef, merge: &Sha) -> Result<Option<Sha>> {
+        let repo = &pr.repo;
         let parents = match self.known.parents(repo, merge) {
             Some(parents) => parents,
             None => {
@@ -296,7 +306,7 @@ impl<'a> Carry<'a> {
         let [head, merged] = parents.as_slice() else {
             return Ok(None);
         };
-        let (base, _) = self.base(url)?;
+        let base = self.base(pr)?.branch;
         let key = (repo.to_owned(), base.clone(), merge.clone());
         if let Some(judged) = JUDGED.lock().unwrap_or_else(|p| p.into_inner()).get(&key) {
             return Ok(judged.clone());
@@ -327,8 +337,8 @@ impl<'a> Carry<'a> {
         };
         self.unfailed(url, sha)?;
         match self
-            .base(url)
-            .and_then(|(_, tip)| self.same(&pr.repo, &tip, sha, verdict))
+            .base(&pr)
+            .and_then(|base| self.same(&pr.repo, &base.tip, sha, verdict))
         {
             Ok(same) => Ok(same),
             Err(error) if error.answered() => {
@@ -366,22 +376,25 @@ impl<'a> Carry<'a> {
     }
 
     /// The PR's base branch and its tip, read once per `FRESH` unless held, so every comparison of a pass uses one tip.
-    fn base(&mut self, url: &str) -> Result<(String, String)> {
+    /// The read takes the bases of the expected PRs along.
+    fn base(&mut self, pr: &PullRequestRef) -> Result<Base> {
         let now = (self.clock)();
-        if let Some((at, base)) = self.bases.get(url)
-            && self.fresh(*at, now)
-        {
+        let kept = |pr: &PullRequestRef| self.bases.get(pr).filter(|(at, _)| self.fresh(*at, now));
+        if let Some((_, base)) = kept(pr) {
             return Ok(base.clone());
         }
-        let pr = self.github.pull_request(Some(url), None, Path::new("."))?;
-        let tip = if pr.base_sha.is_empty() {
-            format!("refs/heads/{}", pr.base)
-        } else {
-            pr.base_sha
-        };
-        let base = (pr.base, tip);
-        self.bases.insert(url.to_owned(), ((self.clock)(), base.clone()));
-        Ok(base)
+        let due = self.expected.iter().filter(|pr| kept(pr).is_none());
+        let asked: BTreeSet<&PullRequestRef> = due.chain([pr]).collect();
+        let asked: Vec<PullRequestRef> = asked.into_iter().cloned().collect();
+        let read = self.github.bases(&asked)?;
+        let base = read.get(pr).cloned();
+        let at = (self.clock)();
+        self.bases.extend(read.into_iter().map(|(pr, base)| (pr, (at, base))));
+        // GitHub also names none to a login that does not see the repository, and in a part of an answer.
+        base.ok_or_else(|| GitHubError::Failed {
+            command: "gh api graphql".to_owned(),
+            stderr: format!("GitHub names no base of {pr}"),
+        })
     }
 
     fn lines(&mut self, repo: &Repo, base: &str, head: &str, whole: bool) -> Result<Lines> {
@@ -433,6 +446,8 @@ pub trait Carries {
     /// While `held`, reuses each answer already read whatever its age, so a store write asks GitHub nothing its read
     /// before the lock already answered.
     fn hold(&mut self, held: bool);
+    /// Names the PRs at `urls` as the ones asked about next, so that one query can answer for all.
+    fn expect(&mut self, urls: &[&str]);
 }
 
 impl Carries for Carry<'_> {
@@ -448,6 +463,10 @@ impl Carries for Carry<'_> {
 
     fn hold(&mut self, held: bool) {
         Carry::hold(self, held);
+    }
+
+    fn expect(&mut self, urls: &[&str]) {
+        Carry::expect(self, urls);
     }
 }
 
@@ -468,6 +487,9 @@ impl Carries for NoCarry {
 
     /// It keeps no answer to hold.
     fn hold(&mut self, _held: bool) {}
+
+    /// It asks GitHub nothing.
+    fn expect(&mut self, _urls: &[&str]) {}
 }
 
 impl<C: Carries + ?Sized> Carries for Box<C> {
@@ -483,6 +505,10 @@ impl<C: Carries + ?Sized> Carries for Box<C> {
 
     fn hold(&mut self, held: bool) {
         (**self).hold(held);
+    }
+
+    fn expect(&mut self, urls: &[&str]) {
+        (**self).expect(urls);
     }
 }
 
@@ -501,6 +527,12 @@ impl<C: Carries> Carries for Option<C> {
     fn hold(&mut self, held: bool) {
         if let Some(carry) = self {
             carry.hold(held);
+        }
+    }
+
+    fn expect(&mut self, urls: &[&str]) {
+        if let Some(carry) = self {
+            carry.expect(urls);
         }
     }
 }
