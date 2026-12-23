@@ -1,8 +1,7 @@
 //! `co assign`: the manager gives a session a role on a task, and a refusal writes nothing.
 
-use co_core::{ARCHITECT, CODE_OWNER, DEVELOPER, Paused, PrLinked, TEAM_LEAD};
-use co_fixtures::pr;
-use co_fixtures::tasks::REPO;
+use co_core::{ARCHITECT, CODE_OWNER, DEVELOPER, Paused, PrSettled, PrState, TEAM_LEAD};
+use co_fixtures::tasks::{REPO, URL};
 use co_review::company::Assignment;
 use co_review::plan::HandFile;
 use co_store::task::Tasks;
@@ -155,15 +154,14 @@ fn a_paused_task_takes_a_reviewer_alone_while_a_pull_request_is_open() -> Outcom
     let word = "W-0001".parse()?;
     desk.write_as("manager", Paused { word })?;
     let assign = |role, member, name| desk.co("manager").assign(&assignment(&desk, role, member, name));
-    let refused = assign(ARCHITECT, "local_reader", "reader-x").refused();
-    assert!(refused.contains("W-0001"), "{refused}");
-
-    let url = pr!(1).to_owned();
-    let author = "local_developer".to_owned();
-    desk.write_as("developer", PrLinked { url, author })?;
     let refused = assign(DEVELOPER, "local_writer", "writer-x").refused();
     assert!(refused.contains("W-0001"), "{refused}");
     let task = assign(ARCHITECT, "local_reader", "reader-x")?;
     assert!(task.members.contains_key("local_reader") && !task.members.contains_key("local_writer"));
+
+    let (url, state) = (URL.to_owned(), PrState::Merged);
+    desk.write_as("developer", PrSettled { url, state })?;
+    let refused = assign(ARCHITECT, "local_late", "late-x").refused();
+    assert!(refused.contains("W-0001"), "{refused}");
     Ok(())
 }
