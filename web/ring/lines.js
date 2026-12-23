@@ -1,6 +1,6 @@
 // A line between two seats: bent towards the ring's middle, ending short of both balls.
 
-import { svg } from './svg.js'
+import { svg } from '../svg.js'
 
 /** @typedef {{ x: number, y: number, r: number }} Ball */
 

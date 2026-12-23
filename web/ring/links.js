@@ -1,8 +1,8 @@
 // Who works with whom, from the page's answers.
 
-import { waiting } from '../../waiting.js'
+import { waiting } from '../waiting.js'
 
-/** @import { OpenAsk, Parts } from '../../answers.js' */
+/** @import { OpenAsk, Parts } from '../answers.js' */
 
 /** How often two members wrote to each other. @typedef {{ one: string, other: string, times: number }} Pair */
 

@@ -1,12 +1,12 @@
 // Who works with whom: the members in a ring, a line for each ask that waits, a faint one where two wrote.
 
-import { called, el, moment } from '../../dom.js'
+import { called, el, moment } from '../dom.js'
 import { line, send } from './lines.js'
 import { links, ties } from './links.js'
 import { load, order, seats } from './seats.js'
-import { svg } from './svg.js'
+import { svg } from '../svg.js'
 
-/** @import { Parts } from '../../answers.js' */
+/** @import { Parts } from '../answers.js' */
 /** @import { Ball } from './lines.js' */
 /** @import { Links } from './links.js' */
 
