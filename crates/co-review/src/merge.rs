@@ -13,6 +13,7 @@ use co_ledger::needs::Blocked;
 use co_store::task::Tasks;
 
 use crate::company::{Company, CompanyError};
+use crate::holds::Held;
 use crate::state::{LastVerdict, Quoted, Standing, State};
 
 /// One merge `co pr merge` is asked.
@@ -277,6 +278,9 @@ impl Company<'_> {
         let MergeRequest { pr, sha, .. } = request;
         let look = request.look(At::from(self.store.now()));
         self.may_merge(pr)?;
+        if let Some(hold) = self.holds.on(pr)?.first() {
+            return Err(Refusal::new(format!("Held while the merges ran: {}", Held(hold))).into());
+        }
         let changes = self.reviews(pr)?.into_iter().flat_map(|(_, verdicts)| verdicts);
         let mut stops = changes.filter(|verdict| {
             let held = verdict.role == MANAGER && verdict.sha == sha.as_str();
@@ -315,12 +319,12 @@ impl Company<'_> {
     }
 
     /// All that keeps `request`'s PR from merging, whoever merges it, from `state` and what `github` tells of its
-    /// reviews. For good: it is not open or at another head than `state`'s, and then nothing else is told; it is held
-    /// back, stacked, or goes into a branch that is not the repo's default; GitHub blocks it; a person's changes
-    /// request or the manager's changes at its head stand; a review group its change needs has not approved it. To be
-    /// read, and left out where it is older than the moment `request` names: open points, a reviewer's standing changes,
-    /// and checks that failed or still run. An error while GitHub has not worked out whether it merges and nothing else
-    /// stops it for good.
+    /// reviews. For good: it is not open or at another head than `state`'s, and then nothing else is told; it is a
+    /// draft, stacked, held by a member, or goes into a branch that is not the repo's default; GitHub blocks it; a
+    /// person's changes request or the manager's changes at its head stand; a review group its change needs has not
+    /// approved it. To be read, and left out where it is older than the moment `request` names: open points, a
+    /// reviewer's standing changes, and checks that failed or still run. An error while GitHub has not worked out
+    /// whether it merges and nothing else stops it for good.
     pub fn stops(
         &self,
         github: &impl GitHub,
@@ -346,6 +350,8 @@ impl Company<'_> {
                 ci.base
             )));
         }
+        let holds = state.holds.as_ref().map_err(Refusal::clone)?;
+        stops.extend(holds.iter().map(|hold| Stop::for_good(Held(hold).to_string())));
         if state.held() {
             let why = format!("the manager holds {pr}: their changes stand at its head.");
             stops.push(Stop::for_good(why));

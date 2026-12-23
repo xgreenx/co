@@ -95,6 +95,25 @@ fn a_new_entry_in_a_followed_folder_is_heard() {
     drop(kernel);
 }
 
+/// Break: let a write to an entry count as the folder's, and each line of a log in it wakes whoever follows the folder.
+#[test]
+fn a_write_to_an_entry_of_a_followed_folder_is_not_heard() {
+    let folder = tempfile::tempdir().unwrap();
+    let elsewhere = tempfile::tempdir().unwrap();
+    let (log, after) = (folder.path().join("1.log"), elsewhere.path().join("after"));
+    fs::write(&log, "").unwrap();
+    fs::write(&after, "").unwrap();
+    let (sender, inputs) = mpsc::channel();
+    let kernel = Kernel::start(sender).unwrap();
+    kernel.follow(folder.path()).unwrap();
+    kernel.follow(&after).unwrap();
+    log.append("a line\n");
+    after.append("{}\n");
+    let last = Input::Changed(after);
+    assert_eq!(inputs.up_to(&last), [last]);
+    drop(kernel);
+}
+
 /// A file renamed away is heard once and no longer followed: its writes under the new name are not the path's, and
 /// a new file at the path is followed afresh.
 #[test]

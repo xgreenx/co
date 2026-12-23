@@ -9,6 +9,7 @@ import { roles } from './answers/page.roles.js'
 import { tasks } from './answers/page.tasks.js'
 import { versions } from './answers/versions.read.js'
 import { waits } from './answers/page.waits.js'
+import { wishes } from './answers/page.wishes.js'
 
 /** The routes that answer with a sample; the test speaks for the others. */
 export type Answers = Omit<Routes, 'page.follow' | 'press.ask'>
@@ -24,6 +25,7 @@ export const sample = (): Answers =>
     'page.roles': roles,
     'page.look': { creatures: { developer: 'dart', reviewer: 'eye' } },
     'msg.traffic': traffic,
+    'page.wishes': wishes,
   })
 
 export const marks: Marks = {
