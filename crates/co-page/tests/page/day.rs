@@ -13,6 +13,8 @@ use co_messages::answer::{Answer as _, Asking};
 use co_messages::members::KeptStaff;
 use co_page::day::{Ask, Day, DayRoute, Days, Did, Happened};
 use co_store::store::{CURRENT, Store};
+use serde::Deserialize as _;
+use serde::de::value::{Error as ValueError, StrDeserializer};
 use tempfile::TempDir;
 
 /// A pull request the page may show, and one a listed task links.
@@ -253,7 +255,7 @@ fn each_event_comes_once_oldest_first_with_its_member_s_name() {
         by: by.map(|name| name.parse().expect("a name")),
         did,
     };
-    let line = |text: &str| Line::try_from(text.to_owned()).expect("a line");
+    let line = |text: &str| Line::deserialize(StrDeserializer::<ValueError>::new(text)).expect("a line");
     let pr = || OPEN.parse().expect("a link");
     let expected = [
         happened(
