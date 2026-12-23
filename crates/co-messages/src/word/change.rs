@@ -2,7 +2,7 @@
 //! them taken back. The line it writes carries the word's number.
 
 use co_core::company::{OWNER, OWNER_WORD};
-use co_core::{Body, MergesWithoutOwner, Moved, Paused, Refusal, Resumed, Routing, TaskId, Unplaced, WordId};
+use co_core::{Body, Event, MergesWithoutOwner, Moved, Paused, Refusal, Resumed, Routing, TaskId, Unplaced, WordId};
 use co_github::NoCarry;
 use co_store::roster::Session;
 use co_store::store::{Store, StoreError, Writer};
@@ -31,9 +31,9 @@ pub enum NotChanged {
     #[error("{0} changed nothing: it stood so before")]
     Idle(WordId),
     /// Something else changed the same thing since.
-    #[error("{by} changed it after {word}, so {word} can't be taken back; say what you want instead")]
+    #[error("{by} changed it after {word}, so {word} changes nothing now; say what you want instead")]
     Since {
-        /// The word to take back.
+        /// The word, or the one to take back.
         word: WordId,
         /// Who changed it.
         by: String,
@@ -96,24 +96,12 @@ impl Thing {
 
     /// The change by which `task` stands again as before the change of `taken`, under the number `word`.
     fn back(self, task: &Task, taken: WordId, word: WordId) -> Result<Body, NotChanged> {
-        let mut changes = task.events.iter().rev().filter_map(|event| {
-            let (thing, word) = Thing::changed(&event.body)?;
-            (thing == self).then_some((event, word))
-        });
+        let mut changes = task.changes(self);
         let last = changes.next();
         match last {
             Some((_, Some(by))) if by == taken => {}
             Some((event, by)) if task.changed_by(taken) => {
-                return Err(NotChanged::Since {
-                    word: taken,
-                    by: match by {
-                        Some(word) => format!("{OWNER} ({word})"),
-                        None => {
-                            let name = task.names.get(&event.session).filter(|name| !name.is_empty());
-                            name.unwrap_or(&event.session).clone()
-                        }
-                    },
-                });
+                return Err(task.since(taken, event, by));
             }
             _ => return Err(NotChanged::Idle(taken)),
         }
@@ -148,6 +136,16 @@ impl Thing {
 trait Changed {
     /// Whether the word `word` changed it.
     fn changed_by(&self, word: WordId) -> bool;
+
+    /// The changes of `thing`, the last first, each with the word it came from.
+    fn changes(&self, thing: Thing) -> impl Iterator<Item = (&Event, Option<WordId>)>;
+
+    /// Refuses `said` once a later word or a member has changed `thing` after it: the form of a word that changed
+    /// nothing can come again, and what was said since stands.
+    fn not_overtaken(&self, said: &Said, thing: Thing) -> Result<(), NotChanged>;
+
+    /// The refusal of `word`, after which `event`, of the word `by`, changed the same thing.
+    fn since(&self, word: WordId, event: &Event, by: Option<WordId>) -> NotChanged;
 }
 
 impl Changed for Task {
@@ -155,12 +153,39 @@ impl Changed for Task {
         let mut words = self.events.iter().filter_map(|event| Thing::changed(&event.body)?.1);
         words.any(|by| by == word)
     }
+
+    fn changes(&self, thing: Thing) -> impl Iterator<Item = (&Event, Option<WordId>)> {
+        self.events.iter().rev().filter_map(move |event| {
+            let (changed, word) = Thing::changed(&event.body)?;
+            (changed == thing).then_some((event, word))
+        })
+    }
+
+    fn since(&self, word: WordId, event: &Event, by: Option<WordId>) -> NotChanged {
+        let by = match by {
+            Some(by) => format!("{OWNER} ({by})"),
+            None => {
+                let name = self.names.get(&event.session).filter(|name| !name.is_empty());
+                name.unwrap_or(&event.session).clone()
+            }
+        };
+        NotChanged::Since { word, by }
+    }
+
+    fn not_overtaken(&self, said: &Said, thing: Thing) -> Result<(), NotChanged> {
+        match self.changes(thing).next() {
+            Some((event, by)) if by.map_or(event.at > said.at, |by| by > said.id) => {
+                Err(self.since(said.id, event, by))
+            }
+            _ => Ok(()),
+        }
+    }
 }
 
 impl Changes<'_> {
     /// Changes what `said` says, and answers the task as it stands then; none for a word that changes no task's log. The
     /// same word again changes nothing more, and a word that says what stands already writes no line. It is refused for a
-    /// closed task, and a word to take back also once something else has changed the same thing.
+    /// closed task, and once something else has changed the same thing after the word, or after the one to take back.
     pub fn apply(&self, said: &Said) -> Result<Option<Task>, NotChanged> {
         let Some(word) = &said.word else { return Ok(None) };
         let undone = match word {
@@ -181,7 +206,10 @@ impl Changes<'_> {
             }
             let body = match &undone {
                 Some(undone) => Some(thing.back(&task, undone.id, said.id)?),
-                None => word.body(&task, said.id),
+                None => {
+                    task.not_overtaken(said, thing)?;
+                    word.body(&task, said.id)
+                }
             };
             let Some(body) = body else { return Ok(Some(task)) };
             let writer = Writer {
