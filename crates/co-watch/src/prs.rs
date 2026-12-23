@@ -1,6 +1,7 @@
-//! `prs.read`: where each pull request the board draws stands. A PR its task records as merged or closed is answered
-//! from the store. The rest are kept from GitHub: read again once an event names one or its last read is [`PERIOD`]
-//! old, all of them in one read, and a read that fails leaves the last answer standing with its time.
+//! `prs.read`: where each pull request the board draws stands, and its title where the ask wants titles. A PR its task
+//! records as merged or closed is answered from the store, and its title read from GitHub once. The rest are kept from
+//! GitHub: read again once an event names one or its last read is [`PERIOD`] old, all of them in one read, and a read
+//! that fails leaves the last answer standing with its time.
 
 use crate::event::GitHubEvent;
 use crate::hook::Kind;
@@ -18,6 +19,8 @@ use std::time::Duration;
 pub const VERSION: u32 = 1;
 /// How long a read stands with no event: a commit status, and a repository no webhook covers, announce nothing.
 pub const PERIOD: Duration = Duration::from_secs(5 * 60);
+/// The most PRs one ask gets titles for.
+pub const TITLES: usize = 200;
 
 /// `prs.read`: where each PR it is asked about stands.
 pub struct PrsRoute;
@@ -34,6 +37,9 @@ impl Route for PrsRoute {
 pub struct Ask {
     /// Their links.
     pub prs: Vec<PullRequestRef>,
+    /// Whether each PR's title is wanted, for at most [`TITLES`] PRs.
+    #[serde(default)]
+    pub titles: bool,
 }
 
 /// Where each PR asked about stands, by its link, and why GitHub did not answer. A PR never read is left out.
@@ -53,7 +59,7 @@ pub struct Standing {
     /// Open, merged or closed, printed in capitals: the board's document spells it as GitHub does.
     #[serde(serialize_with = "Standing::capitals")]
     pub state: PrState,
-    /// Its title; none for a PR answered from the store, which holds none.
+    /// Its title; none where the ask wants none, or GitHub never told it.
     pub title: Option<Title>,
     /// How its head's checks stand; none for a PR not open.
     pub ci: Checks,
@@ -250,26 +256,35 @@ impl<G: GitHub + Send + Sync> Serves for Prs<G> {
     type Error = Refusal;
 
     fn serve(&self, ask: Ask) -> Result<Document, Refusal> {
+        if ask.titles && ask.prs.len() > TITLES {
+            return Err(Refusal::new(format!(
+                "prs.read: titles of {} PRs at once, and one ask gets at most {TITLES}: split it",
+                ask.prs.len()
+            )));
+        }
         let settled = self.settled()?;
-        let (settled_asked, rest): (Vec<_>, Vec<_>) = ask.prs.iter().partition(|pr| settled.contains_key(pr));
-        self.refresh(&rest);
+        let from_github: Vec<&PullRequestRef> = ask
+            .prs
+            .iter()
+            .filter(|pr| ask.titles || !settled.contains_key(pr))
+            .collect();
+        self.refresh(&from_github);
         let mut document = Document {
             v: VERSION,
-            prs: settled_asked
-                .into_iter()
-                .filter_map(|pr| Some((pr.clone(), Standing::of(*settled.get(pr)?, None, None))))
-                .collect(),
-            failed: None,
+            ..Document::default()
         };
+        for (pr, state) in ask.prs.iter().filter_map(|pr| settled.get_key_value(pr)) {
+            document.prs.insert(pr.clone(), Standing::of(*state, None, None));
+        }
         let kept = self.kept.lock().unwrap_or_else(PoisonError::into_inner);
-        for pr in rest {
+        for pr in from_github {
             let Some(one) = kept.get(pr) else { continue };
             if let Some(told) = &one.told {
-                let standing = Standing {
+                let stands = document.prs.entry(pr.clone()).or_insert_with(|| Standing {
                     since: one.failed.as_ref().map(|_| told.at.into()),
                     ..told.standing.clone()
-                };
-                document.prs.insert(pr.clone(), standing);
+                });
+                stands.title = told.standing.title.clone().filter(|_| ask.titles);
             }
             if document.failed.is_none() {
                 document.failed.clone_from(&one.failed);

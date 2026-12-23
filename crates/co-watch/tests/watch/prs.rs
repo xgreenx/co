@@ -8,7 +8,7 @@ use co_github::{Ci, RollupState, Settlement, Title};
 use co_messages::members::KeptStaff;
 use co_watch::event::GitHubEvent;
 use co_watch::hook::Kind;
-use co_watch::prs::{Ask, Checks, Document, Hears as _, PERIOD, Prs, Standing, VERSION};
+use co_watch::prs::{Ask, Checks, Document, Hears as _, PERIOD, Prs, Standing, TITLES, VERSION};
 use jiff::Timestamp;
 use std::collections::BTreeSet;
 use std::sync::{Arc, Mutex};
@@ -91,10 +91,27 @@ impl Board {
         }
     }
 
-    /// The answer to a board that draws `urls`.
+    /// The answer to a board that draws `urls` with their titles.
     fn draw(&self, urls: &[&str]) -> Document {
+        self.ask(urls, true)
+    }
+
+    /// The answer to a board that draws `urls`, with their `titles` or without.
+    fn ask(&self, urls: &[&str], titles: bool) -> Document {
         let prs = urls.iter().map(|url| pr(url)).collect();
-        self.prs.serve(Ask { prs }).expect("the store reads")
+        self.prs.serve(Ask { prs, titles }).expect("the store reads")
+    }
+
+    /// [`URL`]'s task records it as merged, which GitHub still calls open.
+    fn records_the_merge(&self) {
+        let merged = PrSettled {
+            url: URL.to_owned(),
+            state: PrState::Merged,
+        };
+        let settled = self
+            .folder
+            .append(&self.task, &session("co-watch"), merged.into(), None);
+        settled.expect("a settle");
     }
 
     /// The PRs GitHub's `batch` read last asked about since the last look; none when it was not read.
@@ -216,20 +233,64 @@ fn the_document_prints_a_state_in_capitals() {
 #[test]
 fn a_pr_its_task_records_as_merged_is_not_read() {
     let board = Board::open();
-    let merged = PrSettled {
-        url: URL.to_owned(),
-        state: PrState::Merged,
-    };
-    let settled = board
-        .folder
-        .append(&board.task, &session("co-watch"), merged.into(), None);
-    settled.expect("a settle");
-    let document = board.draw(&[URL]);
+    board.records_the_merge();
+    let document = board.ask(&[URL], false);
     assert_eq!(
         document.prs[&pr(URL)],
         standing(PrState::Merged, None, Checks::None, &[])
     );
     assert_eq!(board.asked(Batch::Settlements), None);
+}
+
+/// The title of a PR its task records as merged is read once, and its state stays the store's. Break: answer GitHub's
+/// state, or leave the settled out of the read.
+#[test]
+fn a_settled_pr_s_title_is_read_once() {
+    let board = Board::open();
+    board.records_the_merge();
+    let titled = standing(PrState::Merged, Some(title(URL)), Checks::None, &[]);
+    assert_eq!(board.draw(&[URL]).prs[&pr(URL)], titled);
+    assert_eq!(board.asked(Batch::Settlements), set(&[URL]));
+    assert_eq!(board.draw(&[URL]).prs[&pr(URL)], titled);
+    assert_eq!(board.asked(Batch::Settlements), None);
+}
+
+/// A settled PR whose title GitHub did not tell keeps its state, and the answer says why. Break: leave it out.
+#[test]
+fn a_settled_pr_stands_without_the_title_github_did_not_tell() {
+    let board = Board::open();
+    board.records_the_merge();
+    board.fails(Batch::Settlements);
+    let document = board.draw(&[URL]);
+    let untitled = standing(PrState::Merged, None, Checks::None, &[]);
+    assert_eq!(document.prs[&pr(URL)], untitled);
+    assert!(document.failed.is_some());
+}
+
+/// An ask that wants no titles gets none, of any number of PRs; one that wants them of more than [`TITLES`] is
+/// refused before GitHub is asked. Break: drop `titles` from the ask, or its limit.
+#[test]
+fn titles_come_only_when_asked_for_and_to_so_many_prs() {
+    let board = Board::open();
+    let untitled = standing(PrState::Open, None, Checks::Pending, &[]);
+    assert_eq!(board.ask(&[OPEN], false).prs[&pr(OPEN)], untitled);
+    board.asked(Batch::Settlements);
+    let prs: Vec<PullRequestRef> = (1..=TITLES + 1)
+        .map(|number| pr(&format!("https://github.com/ada/company/pull/{number}")))
+        .collect();
+    let many = Ask {
+        prs: prs.clone(),
+        titles: true,
+    };
+    let refused = board.prs.serve(many).expect_err("a refusal");
+    assert!(refused.to_string().contains("at most 200"), "{refused}");
+    assert_eq!(board.asked(Batch::Settlements), None);
+    let untitled = Ask { prs, titles: false };
+    board.prs.serve(untitled).expect("the store reads");
+    assert_eq!(
+        board.asked(Batch::Settlements).map(|asked| asked.len()),
+        Some(TITLES + 1)
+    );
 }
 
 /// An open PR is read again [`PERIOD`] after its last read, a merged one never. Break: read at every ask, or read a
