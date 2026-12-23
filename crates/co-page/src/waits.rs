@@ -9,7 +9,6 @@ use co_core::{At, Blocker, Clock, Held, Line, MemberName, Refusal, Repo, Screens
 use co_messages::awaited::{Item, Link};
 use co_messages::button::{Mark, Stand};
 use co_messages::members::KeptStaff;
-use co_messages::messages::lists::KeptList;
 use co_messages::messages::record::Awaited;
 use co_messages::messages::room::Room;
 use co_messages::msg::buttons::{KeptButtons, LastStand};
