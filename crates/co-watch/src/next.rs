@@ -9,7 +9,7 @@ use co_core::daemon::Route;
 use co_core::{MergeTable, MergedBy, Plan, PullRequestRef, Refusal, Row, TaskId};
 use co_github::{ByPr, GitHub, KeptCarry};
 use co_messages::answer::{Answer, Asking};
-use co_messages::msg::taken::{TakenBy, Takers};
+use co_messages::msg::taken::{ByMember, TakenBy, Takers};
 use co_messages::queue::{Item, OpenRoute};
 use co_store::roster::{Roster, RosterError};
 use co_store::store::{Snapshot, Store, StoreError};
@@ -249,7 +249,7 @@ impl Next {
 }
 
 /// `co next`: one line a move, ask, owed answer, red PR or unread PR, or a line saying so when there is none; then one
-/// a message of its own another has.
+/// line of who has which message of its own.
 impl fmt::Display for Next {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let none = self.moves.is_empty() && self.asks.is_empty() && self.learned.is_empty();
@@ -287,8 +287,8 @@ impl fmt::Display for Next {
         for unread in &self.unread {
             writeln!(f, "unread: {} {}: {}", unread.task, unread.pr, unread.unknown)?;
         }
-        for taken in &self.taken {
-            writeln!(f, "taken: {taken}")?;
+        if !self.taken.is_empty() {
+            writeln!(f, "taken: {}", ByMember(&self.taken))?;
         }
         Ok(())
     }

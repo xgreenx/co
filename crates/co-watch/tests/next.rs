@@ -210,15 +210,19 @@ fn every() -> Next {
                 unknown: Unknown::Ci,
             },
         ],
-        taken: vec![taken("M-0009")],
+        taken: vec![
+            taken("M-0009", "dev-9"),
+            taken("M-0010", "dev-4"),
+            taken("M-0011", "dev-9"),
+        ],
     }
 }
 
-/// The mark dev-9 left on the message `id`.
-fn taken(id: &str) -> TakenBy {
+/// The mark `by` left on the message `id`.
+fn taken(id: &str, by: &str) -> TakenBy {
     TakenBy {
         id: id.parse().expect("an id"),
-        by: "dev-9".to_owned(),
+        by: by.to_owned(),
         at: "2026-12-17T16:00:00+00:00".parse().expect("a moment"),
     }
 }
@@ -238,7 +242,7 @@ fn the_report_prints_a_line_each() {
          unread: T-0071 https://github.com/o/r/pull/7: GitHub did not tell its merge state, so its move may be \
          another's\n\
          unread: T-0071 https://github.com/o/r/pull/8: GitHub did not tell how CI stands at its head\n\
-         taken: M-0009 by dev-9 at 2026-12-17T16:00:00+00:00\n"
+         taken: dev-9 M-0009, M-0011; dev-4 M-0010\n"
     );
     assert_eq!(
         Next::default().to_string(),
@@ -432,7 +436,7 @@ fn a_second_ask_makes_no_compare() {
         github: github.clone(),
         carry: carry.clone(),
         items: Arc::new(Items(vec![item("M-0008", true)])),
-        taken: Arc::new(Taken(vec![taken("M-0009")])),
+        taken: Arc::new(Taken(vec![taken("M-0009", "dev-9")])),
     };
     let queues = Queues {
         store: desk.folder.shared().clone(),
@@ -448,7 +452,7 @@ fn a_second_ask_makes_no_compare() {
     let before = compares();
     let first = next();
     assert_eq!((&first.moves, first.asks.len()), (&alone.moves, 1));
-    assert_eq!(first.taken, [taken("M-0009")]);
+    assert_eq!(first.taken, [taken("M-0009", "dev-9")]);
     let after = compares();
     assert!(after > before, "the first ask compares");
     assert_eq!(next(), first);

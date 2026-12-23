@@ -65,10 +65,23 @@ pub struct TakenBy {
     pub at: At,
 }
 
-impl fmt::Display for TakenBy {
+/// The marks on one line, by who has the messages: `dev-9 M-0001, M-0002; dev-4 M-0003`.
+pub struct ByMember<'a>(pub &'a [TakenBy]);
+
+impl fmt::Display for ByMember<'_> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let TakenBy { id, by, at } = self;
-        write!(f, "{id} by {by} at {at}")
+        let mut members: Vec<(&str, Vec<String>)> = Vec::new();
+        for TakenBy { id, by, .. } in self.0 {
+            match members.iter_mut().find(|(member, _)| member == by) {
+                Some((_, ids)) => ids.push(id.to_string()),
+                None => members.push((by.as_str(), vec![id.to_string()])),
+            }
+        }
+        let members: Vec<String> = members
+            .into_iter()
+            .map(|(member, ids)| format!("{member} {}", ids.join(", ")))
+            .collect();
+        f.write_str(&members.join("; "))
     }
 }
 
