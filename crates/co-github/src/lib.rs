@@ -10,9 +10,11 @@
     clippy::unwrap_used
 )]
 
+mod act;
 pub mod carry;
 pub mod github;
 
+pub use act::{Act, ActError, Acting, Before, NotAWorkflowFile, RunApproval, Seen, WorkflowFile};
 pub use carry::{Carries, Carry, CarryError, KeptCarry, Known, Lines, NoCarry};
 pub use github::actions::{
     ActionsRun, Annotation, AnnotationLevel, Conclusion, Issue, IssueText, JobAttempt, RunEvent, RunStand, RunStatus,
