@@ -142,10 +142,10 @@ export interface Shown {
   words: string
   /** Every part of what the press does. */
   facts: { name: string; text: string }[]
-  /** What still has to be read, as a red check. */
+  /** What is good to know before a press, as a red check. */
   notes: string[]
-  /** The second question, where one press isn't enough. */
-  again: string | null
+  /** What the press means beyond its facts, from a daemon that tells it. */
+  again?: string | null
 }
 
 /** What the page sends; each names the item it is about. */
@@ -160,9 +160,9 @@ export type Sent =
   /** Start no more of a list. */
   | { send: 'end'; list: number }
 
-/** `press.ask`: the question for several, with each of them in full, in the order they run. */
+/** `press.ask`: what a press on several would do, with each of them in full, in the order they run. */
 export interface ReadyList {
-  shown: { again: string; items: { item: number; shown: Shown }[] }
+  shown: { items: { item: number; shown: Shown }[] }
   mark: string
 }
 
@@ -178,8 +178,8 @@ export interface Press {
   item: number
   /** The mark of what was read. */
   mark: string
-  /** Whether the second question had a yes. */
-  again: boolean
+  /** Said to a daemon that tells `again` in `Shown`: whether it had any words. */
+  again?: boolean
 }
 
 /** An open blocker to the owner. */
