@@ -11,16 +11,19 @@ use std::io::ErrorKind;
 use std::os::unix::fs::{MetadataExt, symlink};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
+use std::sync::{Mutex, PoisonError};
+use std::thread;
 
-use co_cli::main_head::MainHead;
+use co_cli::main_head::{KeptGate, MainHead};
 use co_core::company::CHECKOUT;
-use co_core::{AskedMethod, At, Build, Config, Env};
+use co_core::{AskedMethod, At, Build, Clock, Config, Env};
 use co_fixtures::github::Repo;
 use co_fixtures::roles::{ORG, REVIEWER, ROLES, THINKING};
 use co_fixtures::tasks::{TaskFolder, session};
 use co_fixtures::{Prepared, Program};
 use co_roles::roles::{Catalog, Checkout, Compose, EXPORT, PROMPTS, Personality};
 use co_store::roster::{Change, FOLDER};
+use jiff::Timestamp;
 use tempfile::TempDir;
 
 type Outcome<T = ()> = Result<T, Box<dyn Error>>;
@@ -536,6 +539,59 @@ fn a_merge_is_decided_by_the_gate_main_holds() -> Outcome {
         AskedMethod::Merge
     );
     Ok(())
+}
+
+/// Many looks at once fetch main once, and a gate that main changed counts once the time is over, or right after a
+/// forget, as before a press. A fetch that failed is not kept. Breaks, each in turn: fetch at every ask; keep it for
+/// good; leave out what `forget` does.
+#[test]
+fn many_looks_fetch_the_gate_once_for_a_while() -> Outcome {
+    let world = World::open()?;
+    let (root, path) = (&world.root, "build/approvals.toml");
+    let sample = Build::compiled();
+    let (loaded, approvals) = (Config::load(&sample)?, sample.text("approvals.toml")?);
+    let row = r#""ada/company" = "squash""#;
+    assert!(approvals.contains(row), "{row}");
+    let on_main = |asked: &str| -> Outcome {
+        let text = approvals.replace(row, &format!(r#""ada/company" = "{asked}""#));
+        write(&root.join(path), &text)?;
+        root.run(&["add", path]);
+        root.run(&["commit", "-qm", asked]);
+        Ok(())
+    };
+    let now = Mutex::new("2026-05-04T12:00:00Z".parse::<Timestamp>()?);
+    let gate = KeptGate::of(world.env(), root.clone(), loaded, Hand(&now));
+    let method = || -> Outcome<AskedMethod> {
+        let config = gate.config()?;
+        Ok(config.approvals.merge.method_of(&"ada/company".parse()?))
+    };
+    assert!(gate.config().is_err(), "main holds no approvals yet");
+
+    on_main("merge")?;
+    let read = thread::scope(|scope| {
+        let asks: Vec<_> = (0..4).map(|_| scope.spawn(|| gate.config().is_ok())).collect();
+        asks.into_iter().all(|ask| ask.join().is_ok_and(|read| read))
+    });
+    assert!(read, "each look reads the gate");
+
+    on_main("rebase")?;
+    assert_eq!(method()?, AskedMethod::Merge, "one fetch serves for a while");
+    *now.lock().unwrap_or_else(PoisonError::into_inner) += KeptGate::<Hand<'_>>::FOR;
+    assert_eq!(method()?, AskedMethod::Rebase, "the time is over");
+
+    on_main("squash")?;
+    gate.forget();
+    assert_eq!(method()?, AskedMethod::Squash, "nothing is kept past a forget");
+    Ok(())
+}
+
+/// A clock that a test moves by hand.
+struct Hand<'t>(&'t Mutex<Timestamp>);
+
+impl Clock for Hand<'_> {
+    fn now(&self) -> Timestamp {
+        *self.0.lock().unwrap_or_else(PoisonError::into_inner)
+    }
 }
 
 /// Y-h: a member moved to a new pin drops its old one when nobody else names it, and keeps it while another member

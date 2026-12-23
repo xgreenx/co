@@ -7,7 +7,7 @@ use std::time::Duration;
 use std::{env, fs, io, thread};
 
 use co_command::ghapp::{App, AppConfig, Mint as _};
-use co_core::{Acts, ActsError, Approvals, Build, Config, Doer, Env, Refusal, Repo, SystemClock, WATCHER};
+use co_core::{Acts, ActsError, Approvals, Build, Doer, Env, Refusal, Repo, SystemClock, WATCHER};
 use co_github::{Act, ActError, Acting, AppSignIn, AskAgain, Before, Carry, Doers, Gh, Known, Programs, Seen};
 use co_messages::button::fixed::Look;
 use co_messages::door::Door;
@@ -21,7 +21,7 @@ use co_watch::event::GitHubEvent;
 use co_watch::prs::Hears;
 
 use super::Daemon;
-use crate::main_head::MainHead;
+use crate::main_head::KeptGate;
 
 /// The folder of the acts' locks in the daemon's state folder.
 const LOCKS: &str = "acts";
@@ -82,17 +82,16 @@ impl Acting for DaemonDoers {
 /// An act as GitHub and the store tell of it, read anew for each look.
 struct LiveLooks {
     github: Arc<Gh>,
-    config: Config,
+    /// Who may merge, as origin's main says.
+    gate: KeptGate<SystemClock>,
     build: Build,
     store: Arc<Store>,
     known: Known,
-    /// The main checkout, whose origin's main says who may merge.
-    main: PathBuf,
 }
 
 impl Looks for LiveLooks {
     fn look(&self, act: &Act) -> Result<Look, Refusal> {
-        let config = &MainHead::of(&Env::current(), &self.main).gated(&self.config)?;
+        let config = &self.gate.config()?;
         let mut company = Company {
             config,
             build: &self.build,
@@ -107,7 +106,12 @@ impl Looks for LiveLooks {
         Ok(company.look_at(&self.github, Some(carry), &self.build.buttons()?, act)?)
     }
 
+    fn forget(&self) {
+        self.gate.forget();
+    }
+
     fn after_a_step(&self, act: &Act) -> Result<Look, Refusal> {
+        self.forget();
         let mut last = None;
         AskAgain::default().until(|| matches!(last.insert(self.look(act)), Ok(Look::Ready(_))));
         last.unwrap_or_else(|| self.look(act))
@@ -144,11 +148,10 @@ impl Daemon {
         };
         let looks = LiveLooks {
             github: Arc::clone(github),
-            config: self.config.clone(),
+            gate: KeptGate::of(Env::current(), self.main.clone(), self.config.clone(), SystemClock),
             build: self.build.clone(),
             store: Arc::clone(&self.store),
             known: Known::home(&self.home),
-            main: self.main.clone(),
         };
         Ok(Pressing {
             room: Arc::clone(room),

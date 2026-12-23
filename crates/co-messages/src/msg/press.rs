@@ -31,8 +31,11 @@ use list::Moved;
 
 /// Reads from GitHub what an act does now, and what stops it.
 pub trait Looks: Send + Sync {
-    /// `act` as the owner reads it before a press.
+    /// `act` as the owner reads it before a press. What does not depend on the act may be kept from an earlier look.
     fn look(&self, act: &Act) -> Result<Look, Refusal>;
+
+    /// Keeps nothing for the next look: an act starts on what stands then.
+    fn forget(&self);
 
     /// The same right after an earlier step of a press changed it: it waits until GitHub has worked out what stops it.
     fn after_a_step(&self, act: &Act) -> Result<Look, Refusal>;
@@ -238,6 +241,7 @@ impl Pressing {
         let n = press.item;
         let item = self.room.read(|mailroom| Self::item(mailroom, n))?;
         let held = self.busy.hold(n).ok_or(NotPressed::Already(n))?;
+        self.looks.forget();
         let ready = self.ready(&item)?;
         if ready.mark != press.mark {
             return Err(NotPressed::Changed(n));

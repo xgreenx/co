@@ -80,6 +80,8 @@ fn unknown() -> Seen {
 #[derive(Default)]
 pub(crate) struct World {
     stops: Mutex<BTreeMap<String, String>>,
+    /// The stops of an earlier look, kept until they are forgotten.
+    kept: Mutex<Option<BTreeMap<String, String>>>,
     starts: Mutex<BTreeMap<String, VecDeque<Seen>>>,
     reads: Mutex<BTreeMap<String, Seen>>,
     started: Mutex<Vec<String>>,
@@ -95,7 +97,9 @@ impl World {
     }
 
     fn look_at(&self, act: &Act) -> Look {
-        match self.stops.lock().expect("the stops").get(&act.page()) {
+        let stops = || self.stops.lock().expect("the stops").clone();
+        let mut kept = self.kept.lock().expect("the kept stops");
+        match kept.get_or_insert_with(stops).get(&act.page()) {
             Some(why) => Look::Stopped(vec![why.clone()]),
             None => Look::Ready(Box::new(Shown::of(act.clone(), Vec::new(), Vec::new(), None))),
         }
@@ -107,7 +111,12 @@ impl Looks for World {
         Ok(self.look_at(act))
     }
 
+    fn forget(&self) {
+        *self.kept.lock().expect("the kept stops") = None;
+    }
+
     fn after_a_step(&self, act: &Act) -> Result<Look, Refusal> {
+        self.forget();
         Ok(self.look_at(act))
     }
 }

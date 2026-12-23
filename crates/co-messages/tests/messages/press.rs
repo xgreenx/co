@@ -93,6 +93,8 @@ impl Secrets for Password {
 #[derive(Default)]
 struct World {
     stops: Mutex<Vec<String>>,
+    /// The stops of an earlier look, kept until they are forgotten.
+    kept: Mutex<Option<Vec<String>>>,
     stops_next: Mutex<Vec<String>>,
     notes: Mutex<Vec<String>>,
     again: Mutex<Option<String>>,
@@ -103,8 +105,7 @@ struct World {
 }
 
 impl World {
-    fn shown(&self, act: &Act, stops: &Mutex<Vec<String>>) -> Look {
-        let stops = stops.lock().expect("the stops").clone();
+    fn shown(&self, act: &Act, stops: Vec<String>) -> Look {
         match stops.is_empty() {
             true => {
                 let again = self.again.lock().expect("the question").clone();
@@ -118,11 +119,22 @@ impl World {
 
 impl Looks for World {
     fn look(&self, act: &Act) -> Result<Look, Refusal> {
-        Ok(self.shown(act, &self.stops))
+        let stops = || self.stops.lock().expect("the stops").clone();
+        let kept = self
+            .kept
+            .lock()
+            .expect("the kept stops")
+            .get_or_insert_with(stops)
+            .clone();
+        Ok(self.shown(act, kept))
+    }
+
+    fn forget(&self) {
+        *self.kept.lock().expect("the kept stops") = None;
     }
 
     fn after_a_step(&self, act: &Act) -> Result<Look, Refusal> {
-        Ok(self.shown(act, &self.stops_next))
+        Ok(self.shown(act, self.stops_next.lock().expect("the stops").clone()))
     }
 }
 
@@ -311,7 +323,8 @@ fn a_press_stands_in_the_log_before_its_act_starts() {
     );
 }
 
-/// Break: compare the mark of the act alone, and a press on the old page merges what the manager has warned of since.
+/// Breaks, each in turn: compare the mark of the act alone, and a press on the old page merges what the manager has warned
+/// of since; or forget nothing before the press, and it merges what is stopped by now.
 #[test]
 fn a_press_on_what_has_changed_starts_nothing() {
     let page = Page::with(merge(false), Vec::new());
