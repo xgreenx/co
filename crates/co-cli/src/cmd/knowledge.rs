@@ -65,15 +65,6 @@ enum Action {
         #[arg(long)]
         base: Option<String>,
     },
-    /// Print each record's computed status.
-    Status {
-        /// A product checkout to verify citations against.
-        #[arg(long = "repo", value_name = "OWNER/REPO=PATH[@REF]")]
-        repos: Vec<Named>,
-        /// Ask GitHub whether each cited pull request merged.
-        #[arg(long)]
-        online: bool,
-    },
     /// Print one repository's playbook.
     Load {
         /// A clone of the repository, where its quotes are checked again.
@@ -141,20 +132,6 @@ impl Action {
                     let (first, second) = (pair.first, pair.second);
                     let named = format!("{:.2} {}: {} | {}", pair.score, pair.why, first.id, second.id);
                     format!("{named}\n  {}\n  {}\n", first.statement, second.statement)
-                });
-                Ok(Answer::out(listed.collect()))
-            }
-            Action::Status { repos, online } => {
-                let knowledge = Knowledge::load(root)?;
-                let checkouts: Checkouts = repos.into_iter().map(|named| (named.repo, named.checkout)).collect();
-                let prs = online
-                    .then(|| company.github().map(|gh| knowledge.merged(&gh)))
-                    .transpose()?;
-                let mut statuses: Vec<_> = knowledge.statuses(&checkouts, prs.as_ref()).into_iter().collect();
-                statuses.sort_by(|a, b| a.0.cmp(b.0));
-                let listed = statuses.iter().map(|(id, status)| {
-                    let line = format!("{:10} {id} {}", status.state.name(), status.state.detail());
-                    format!("{}\n", line.trim_end())
                 });
                 Ok(Answer::out(listed.collect()))
             }
