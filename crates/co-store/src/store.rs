@@ -851,7 +851,8 @@ impl Store {
     }
 
     /// Makes the store writable: a plain folder, the branch, or a new branch when origin has none. The work tree is made
-    /// under the checkout's start lock, so two writers of a new clone make it once.
+    /// under the checkout's start lock, so two writers of a new clone make it once, and only where this store may
+    /// write.
     pub fn start(&self) -> Result<(), StoreError> {
         if !self.git {
             return fs::create_dir_all(&self.root).map_err(|e| self.io("", e));
@@ -859,6 +860,7 @@ impl Store {
         if self.present()? {
             return Ok(());
         }
+        self.may_write()?;
         let starting = self.start_lock()?;
         let started = self.start_held();
         drop(starting);
