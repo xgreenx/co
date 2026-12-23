@@ -2,10 +2,12 @@
 //! answers `GitHub` live, a test double from maps; a local checkout has its own trait in [`checkout`].
 
 pub mod actions;
+mod api;
 pub mod checkout;
 pub mod error;
 pub mod gh;
 mod graphql;
+mod listed;
 pub mod login;
 mod process;
 pub mod pull_request;
