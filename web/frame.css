@@ -59,7 +59,7 @@ details.ask:not([open]) { border-color: var(--line); background: none; box-shado
 #wishes li .in-work { color: var(--ink); font-weight: 600; }
 #wishes li .with-you { color: var(--you); font-weight: 600; }
 #wishes a { color: inherit; }
-@media (width < 40rem) {
+@media (max-width: 37.5rem) {
   #wishes li { grid-template-columns: minmax(0, 1fr); }
   #wishes li p { grid-column: 1; }
 }
