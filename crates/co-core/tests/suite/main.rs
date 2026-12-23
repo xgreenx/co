@@ -6,6 +6,7 @@
 
 mod acts;
 mod at;
+mod buttons;
 mod config;
 mod corpus;
 mod details;

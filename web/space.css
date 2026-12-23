@@ -1,0 +1,27 @@
+/* The space: dark in both themes. Its words are HTML over the picture and keep their size at every depth. */
+body:has(.space:not([hidden])) { display: flex; flex-direction: column; min-height: 100dvh; }
+main:has(> .space:not([hidden])) { display: grid; flex: 1; padding: 0; }
+.space { position: relative; min-height: 26rem; overflow: hidden; background: #05070c; color: var(--ink); color-scheme: dark; }
+.space > .none { position: absolute; inset: auto 0 1rem; margin: 0; }
+.space-sky { position: absolute; inset: 0; overflow: hidden; outline: none; touch-action: none; user-select: none; -webkit-user-select: none; }
+.space-sky canvas { position: absolute; inset: 0; }
+.space-over { cursor: pointer; }
+.space-held { cursor: grabbing; }
+
+.space-titles { position: absolute; inset: 0; pointer-events: none; }
+.space-title { position: absolute; top: 0; left: 0; display: grid; width: max-content; max-width: 14rem; padding: 0.2rem 0.4rem; border: 0; border-radius: 0.6rem; background: none; color: var(--ink); font: inherit; line-height: 1.2; letter-spacing: 0.03em; text-align: center; text-decoration: none; text-shadow: 0 0 0.35rem #05070c, 0 0 0.1rem #05070c; cursor: pointer; pointer-events: auto; }
+.space-title strong { font-size: 1rem; font-weight: 500; }
+.space-title span { color: #b4c0cd; font-size: 0.875rem; font-variant-numeric: tabular-nums; }
+.space-title em { color: #ff7585; font-size: 0.875rem; font-style: normal; font-weight: 700; }
+.space-sun b { font-size: 2.5rem; font-weight: 700; letter-spacing: -0.03em; line-height: 1; }
+.space-sun.space-asks b { color: #ff5d70; }
+.space-sun span { color: var(--ink); font-size: 1rem; font-weight: 600; }
+.space-unseen { opacity: 0; pointer-events: none; }
+
+.space-arrow { position: absolute; top: 0; left: 0; display: flex; align-items: center; gap: 0.45rem; height: 2.75rem; padding: 0 0.8rem; border: 0; background: none; color: #b4c0cd; font: inherit; font-size: 0.875rem; font-weight: 500; white-space: nowrap; text-shadow: 0 0 0.35rem #05070c; cursor: pointer; }
+.space-arrow span { max-width: 14rem; overflow: hidden; text-overflow: ellipsis; }
+.space-arrow:hover { color: #fff; }
+.space-arrow.space-asks { color: #ff7585; font-weight: 700; }
+.space-arrow.space-right { flex-direction: row-reverse; }
+.space-arrow i { width: 0.55rem; height: 0.55rem; border: solid currentColor; border-width: 2px 2px 0 0; }
+.space-home { position: absolute; bottom: 1.2rem; left: 1.2rem; }
