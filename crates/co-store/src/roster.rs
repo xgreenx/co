@@ -488,12 +488,13 @@ impl Roster {
         self.members.iter().find(|m| m.session == session)
     }
 
-    /// The owner's hold of all work at `now`, on `proof`. A hold that stands refuses a second with its own line.
+    /// The owner's hold of all work at `now`, on `proof`, also while one stands, so that nothing the owner said before
+    /// lifts it. A hold that stands refuses, with its own line, words that said a hold already.
     pub fn hold(&self, proof: &Proof<'_>, now: Timestamp) -> Result<Hold, Refusal> {
-        if let Some(stands) = &self.hold {
+        let Proven { entry, words, .. } = proof.any()?;
+        if let Some(stands) = self.hold.as_ref().filter(|_| self.held_by(&entry)) {
             return Err(Refusal::new(stands.to_string()));
         }
-        let Proven { entry, words, .. } = proof.any()?;
         Ok(Hold {
             at: At::exact(now),
             entry,

@@ -666,12 +666,32 @@ fn a_hold_on_words_not_typed_is_refused() {
     assert_eq!(refused.map_err(|r| r.reason().to_owned()), Err(untyped("")));
 }
 
+/// Break: hold again on a prompt that said the hold, and it gets a line at each try.
 #[test]
-fn a_second_hold_is_refused_with_the_line_of_the_one_that_stands() {
+fn a_prompt_that_said_the_hold_is_refused_with_the_line_of_the_one_that_stands() {
     let roster = [held("2026-12-17T10:40:01.482113+00:00", "u-1")].roster();
-    let said = [typed("u-2", "2026-12-17T10:41:00+00:00", "stop")];
+    let said = [typed("u-1", "2026-12-17T10:39:00+00:00", "stop")];
     let refused = roster.hold(&spoken("stop", &said), moment("2026-12-17T10:42:00Z"));
     assert_eq!(refused.map_err(|r| r.reason().to_owned()), Err(standing()));
+}
+
+/// Break: refuse every hold while one stands, and what the owner typed before the last stop lifts it.
+#[test]
+fn a_stop_typed_after_a_go_on_is_not_lifted_by_it() {
+    let said = [
+        typed("u-1", "2026-12-17T10:39:00+00:00", "stop"),
+        typed("u-2", "2026-12-17T10:41:00+00:00", "go on"),
+        typed("u-3", "2026-12-17T10:42:00+00:00", "stop"),
+    ];
+    let first = held("2026-12-17T10:40:00+00:00", "u-1");
+    let again = [first.clone()]
+        .roster()
+        .hold(&spoken("stop", &said), moment("2026-12-17T10:43:00Z"))
+        .expect("a hold");
+    assert_eq!(again.entry, "u-3");
+    let roster = [first, Change::from(again)].roster();
+    let lift = roster.lift(&spoken("go on", &said), moment("2026-12-17T10:44:00Z"));
+    assert!(lift.is_err());
 }
 
 /// A lift takes words typed after the hold began, each prompt once, so a prompt that lifted a member's stop lifts no

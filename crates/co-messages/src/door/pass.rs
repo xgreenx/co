@@ -13,7 +13,7 @@ use thiserror::Error;
 pub(crate) const RANDOM: &str = "/dev/urandom";
 
 /// The system's random bytes.
-trait Random: Sized {
+pub(crate) trait Random: Sized {
     fn random() -> io::Result<Self>;
 }
 
