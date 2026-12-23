@@ -91,7 +91,16 @@ impl Known {
     }
 }
 
-/// One file of a compare: its path, status and old path, with the lines of its patch a comparison reads.
+/// What a compare changes in one file.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Change {
+    /// The lines of its patch read.
+    Lines(Vec<String>),
+    /// None of its lines, as it was only renamed: the blob it holds at its new path.
+    Moved(String),
+}
+
+/// One file of a compare: its path, status and old path, with what a comparison reads of its change.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LineFile {
     /// Its path.
@@ -100,8 +109,8 @@ pub struct LineFile {
     pub status: String,
     /// The old path of a rename.
     pub old: Option<String>,
-    /// The lines of its patch read.
-    pub lines: Vec<String>,
+    /// What the compare changes in it.
+    pub change: Change,
 }
 
 /// A compare's files in order, each with the `+`, `-` and `\` lines of its patch: what it changes, hunk headers aside;
@@ -113,15 +122,15 @@ pub struct Lines {
 }
 
 impl Lines {
-    /// A file GitHub gives no patch for (binary, too large, a mode change or a rename with no edit) hides what it
-    /// changes, and so does a patch GitHub cut short, whose `+` and `-` lines are fewer than its count: both are
-    /// errors.
+    /// A file renamed with no line changed counts by its paths and its blob ([`moved`](crate::FileDiff::moved)). Any
+    /// other file GitHub gives no patch for (binary, too large, a mode change) hides what it changes, and so does a
+    /// patch GitHub cut short, whose `+` and `-` lines are fewer than its count: both are errors.
     pub fn of(compare: &Compare, whole: bool) -> Result<Self> {
         let first_five = |names: Vec<&str>| names.into_iter().take(5).collect::<Vec<_>>().join(", ");
         let missing: Vec<&str> = compare
             .files
             .iter()
-            .filter(|f| f.patch.is_none())
+            .filter(|f| f.patch.is_none() && f.moved().is_none())
             .map(|f| f.filename.as_str())
             .collect();
         if !missing.is_empty() {
@@ -143,16 +152,22 @@ impl Lines {
             .files
             .iter()
             .filter_map(|f| {
-                let lines = f
-                    .patch
-                    .as_deref()?
-                    .split('\n')
-                    .filter(|l| whole || l.starts_with(['+', '-', '\\']));
+                let change = match f.moved() {
+                    Some(blob) => Change::Moved(blob.to_owned()),
+                    None => Change::Lines(
+                        f.patch
+                            .as_deref()?
+                            .split('\n')
+                            .filter(|l| whole || l.starts_with(['+', '-', '\\']))
+                            .map(str::to_owned)
+                            .collect(),
+                    ),
+                };
                 Some(LineFile {
                     path: f.filename.clone(),
                     status: f.status.clone(),
                     old: f.previous_filename.clone(),
-                    lines: lines.map(str::to_owned).collect(),
+                    change,
                 })
             })
             .collect();

@@ -396,7 +396,7 @@ impl FakeGitHub {
     fn compare_local(repo: &Path, base: &str, head: &str) -> Result<Compare> {
         let (base, head) = (Self::rev(repo, base)?, Self::rev(repo, head)?);
         let fork = repo.git(&["merge-base", &base, &head])?.trim().to_owned();
-        let raw = repo.git(&["diff", "--raw", "-z", "-M", &fork, &head])?;
+        let raw = repo.git(&["diff", "--raw", "--no-abbrev", "-z", "-M", &fork, &head])?;
         let raw: Vec<&str> = raw.split('\0').collect();
         let mut files = Vec::new();
         let mut i = 0;
@@ -407,6 +407,9 @@ impl FakeGitHub {
                 .and_then(|s| s.chars().next())
                 .unwrap_or('M');
             let count = if letter == 'R' { 2 } else { 1 };
+            // `:<old mode> <new mode> <old blob> <new blob> <letter>`; a removed file's blob is its old one.
+            let side = if letter == 'D' { 2 } else { 3 };
+            let blob = raw[i].split_whitespace().nth(side).unwrap_or_default();
             let paths = &raw[i + 1..i + 1 + count];
             i += count + 1;
             let mut args = vec!["diff", "-M", &fork, &head, "--"];
@@ -425,6 +428,7 @@ impl FakeGitHub {
                 filename: paths[count - 1].to_owned(),
                 status: Self::status(letter).to_owned(),
                 previous_filename: (letter == 'R').then(|| paths[0].to_owned()),
+                blob: Some(blob.to_owned()),
                 patch: hunks,
                 changes: changes as u64,
             });
@@ -640,6 +644,7 @@ impl GitHub for FakeGitHub {
                     filename: path.clone(),
                     status: if previous.is_some() { "renamed" } else { "modified" }.into(),
                     previous_filename: previous,
+                    blob: None,
                     patch: self.patches.get(path).cloned(),
                     changes: 1,
                 }

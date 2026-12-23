@@ -246,13 +246,24 @@ pub struct FileDiff {
     pub status: String,
     /// The old path of a rename.
     pub previous_filename: Option<String>,
-    /// Its patch; None where GitHub gives none: binary, too large.
+    /// The blob the compare's head holds at its path; for a removed file, the one it held.
+    #[serde(rename = "sha")]
+    pub blob: Option<String>,
+    /// Its patch; None where GitHub gives none: binary, too large, a mode change or a rename with no edit.
     pub patch: Option<String>,
     /// How many lines it adds and removes.
     pub changes: u64,
 }
 
 impl FileDiff {
+    /// The blob of a file renamed with no line changed, for which GitHub gives no patch. A binary file edited as it was
+    /// renamed reads the same, so what tells two moves apart is the blob.
+    pub fn moved(&self) -> Option<&str> {
+        (self.status == "renamed" && self.changes == 0 && self.patch.is_none())
+            .then_some(self.blob.as_deref())
+            .flatten()
+    }
+
     /// Its path, and its old path where it was renamed.
     pub fn paths(&self) -> impl Iterator<Item = &str> {
         std::iter::once(self.filename.as_str()).chain(self.previous_filename.as_deref())

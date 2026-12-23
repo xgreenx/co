@@ -11,7 +11,7 @@ use co_core::{Decision, Home, Verdict};
 use co_fixtures::github::{Asked, Batch, FakeGitHub, REPO, Repo, TRUNK};
 use co_fixtures::tasks::URL;
 use co_github::carry::{FRESH, KEPT_COMPARES};
-use co_github::{Carry, CarryError, Compare, FileDiff, GitHubError, Known, Lines};
+use co_github::{Carry, CarryError, Compare, FileDiff, GitHub as _, GitHubError, Known, Lines};
 use tempfile::TempDir;
 
 use crate::{repo, sha};
@@ -497,6 +497,7 @@ mod files {
                 filename: GATE_PY.into(),
                 status: "modified".into(),
                 previous_filename: None,
+                blob: None,
                 patch: Some(patch.into()),
                 changes,
             }],
@@ -504,10 +505,81 @@ mod files {
         }
     }
 
+    /// A PR that moved the file `test` to `moved`, and a merge of the base after its verdict; `write` puts the
+    /// merge's own content of `moved`, if any. Its head, and the head before the merge.
+    fn moved(name: &str, content: &[u8], write: Option<&[u8]>) -> (Case, String, String) {
+        let mut case = Case::new(name);
+        case.on(TRUNK);
+        fs::write(case.path().join("test"), content).expect("a file");
+        case.commit("the file");
+        case.on("feature");
+        case.git(&["merge", "-q", "--ff-only", TRUNK]);
+        case.git(&["mv", "test", "moved"]);
+        let a = case.commit("the PR moves the file");
+        case.main_moves("main moved");
+        case.on("feature");
+        case.git(&["merge", "-q", "--no-edit", "--no-commit", TRUNK]);
+        if let Some(content) = write {
+            fs::write(case.path().join("moved"), content).expect("a file");
+        }
+        case.git(&["add", "-A"]);
+        case.git(&["-c", "core.editor=true", "commit", "-q", "--no-edit"]);
+        let b = case.git(&["rev-parse", "HEAD"]);
+        case.head(&b);
+        (case, a, b)
+    }
+
+    /// Break: `FileDiff::moved` always None.
+    #[test]
+    fn a_file_the_pr_only_moved_carries() {
+        let (case, a, b) = moved("a_file_the_pr_only_moved_carries", b"one\ntwo\n", None);
+        assert_eq!(case.carried(&b), vec![a]);
+    }
+
+    /// Break: `Lines::of` leaving a moved file's blob out.
+    #[test]
+    fn a_moved_binary_file_the_merge_edits_voids() {
+        let binary: Vec<u8> = (0..4096_u32).map(|n| (n % 251) as u8).collect();
+        let mut edited = binary.clone();
+        edited[9] = 0;
+        let (case, a, b) = moved("a_moved_binary_file_the_merge_edits_voids", &binary, Some(&edited));
+        let compare = case.github.compare(&repo(REPO), TRUNK, &b).expect("a compare");
+        let file = &compare.files[0];
+        assert_eq!((file.status.as_str(), file.changes, &file.patch), ("renamed", 0, &None));
+        assert_eq!(case.carried(&b), Vec::<String>::new());
+        assert_ne!(a, b);
+    }
+
     /// Break: `Lines::of` skipping a file with no patch.
     #[test]
-    fn a_rename_with_no_edit_has_no_patch_and_voids() {
-        let mut case = Case::new("a_rename_with_no_edit_has_no_patch_and_voids");
+    fn a_file_with_no_patch_that_is_no_move_is_an_error() {
+        let hidden = |status: &str, blob: Option<&str>, changes: u64| {
+            let mut compare = compare("", changes);
+            let file = &mut compare.files[0];
+            file.status = status.into();
+            file.blob = blob.map(str::to_owned);
+            file.patch = None;
+            Lines::of(&compare, false)
+        };
+        assert!(hidden("renamed", Some("b"), 0).is_ok());
+        for (status, blob, changes) in [
+            ("renamed", None, 0),
+            ("renamed", Some("b"), 9000),
+            ("modified", Some("b"), 0),
+            ("added", Some("b"), 0),
+        ] {
+            let read = hidden(status, blob, changes);
+            assert!(
+                matches!(read, Err(GitHubError::NoPatch { .. })),
+                "{status} {blob:?} {changes}: {read:?}"
+            );
+        }
+    }
+
+    /// Break: `Lines::of` leaving a moved file out.
+    #[test]
+    fn a_file_the_merge_itself_moves_voids() {
+        let mut case = Case::new("a_file_the_merge_itself_moves_voids");
         case.change(GATE_PY, 3, "x = 1", "the PR's line");
         case.main_moves("main moved");
         case.on("feature");
