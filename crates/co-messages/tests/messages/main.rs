@@ -33,6 +33,7 @@ mod sender;
 mod server;
 mod session;
 mod stands;
+mod taken;
 mod traffic;
 mod wait;
 mod whoami;

@@ -43,8 +43,8 @@ use serde_json::value::to_raw_value;
 use tempfile::TempDir;
 
 pub(crate) const ME: &str = "local_me";
-const LEAD: &str = "local_lead";
-const OTHER: &str = "local_other";
+pub(crate) const LEAD: &str = "local_lead";
+pub(crate) const OTHER: &str = "local_other";
 pub(crate) const BOSS: &str = "local_boss";
 /// The session that was `other` before `local_other`, off the staff.
 const BEFORE: &str = "local_before";
@@ -190,7 +190,7 @@ pub(crate) struct Desk {
     pub(crate) room: Arc<Room>,
     clock: Arc<Hands>,
     pub(crate) sending: Sending,
-    reading: Reading,
+    pub(crate) reading: Reading,
     /// GitHub's runs, as the settlements read them.
     runs: Arc<Mutex<BTreeMap<u64, RunNow>>>,
 }
@@ -956,14 +956,14 @@ impl Desk {
     }
 
     /// The message `who`'s `resolve` sent, which resolved the ask it names.
-    fn resolved(&self, who: &'static str, resolve: Resolve) -> SentTo {
+    pub(crate) fn resolved(&self, who: &'static str, resolve: Resolve) -> SentTo {
         match self.resolve(who, resolve) {
             Ok(Resolved::Sent(sent)) => sent,
             other => panic!("no message sent: {other:?}"),
         }
     }
 
-    fn gate(&self, who: &'static str, gate: Gate) -> Result<Gating, String> {
+    pub(crate) fn gate(&self, who: &'static str, gate: Gate) -> Result<Gating, String> {
         Desk::ask::<GateRoute, _>(self.sending.clone(), who, &gate)
     }
 
@@ -1003,7 +1003,7 @@ impl Desk {
         Desk::ask::<OpenRoute, _>(self.reading.clone(), who, &()).expect("the queue")
     }
 
-    fn at(&self) -> At {
+    pub(crate) fn at(&self) -> At {
         self.clock.now().into()
     }
 

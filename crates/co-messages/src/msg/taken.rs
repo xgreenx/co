@@ -1,0 +1,96 @@
+//! `msg.taken`: a member has a message and says no more to it. It is one line of the mailroom's log and no message, and
+//! the sender finds it in `co next`.
+
+use std::fmt;
+
+use co_core::company::{OWNER, OWNER_WORD};
+use co_core::daemon::Route;
+use co_core::{At, Refusal};
+use serde::{Deserialize, Serialize};
+
+use crate::answer::{Answer, Asking};
+use crate::envelope::MessageId;
+use crate::messages::record::Record;
+use crate::messages::taken::Taken;
+use crate::msg::reads::Reading;
+use crate::send::Sending;
+
+/// `msg.taken`: the caller has a message; answers its sender's name.
+pub struct TakenRoute;
+
+impl Route for TakenRoute {
+    const NAME: &'static str = "msg.taken";
+    type Ask = MessageId;
+    type Answer = String;
+}
+
+impl Answer<TakenRoute> for Sending {
+    /// Marks the message, and ends it where it is an open ask of the caller's. The owner reads answers alone, so a mark
+    /// on their word would leave them without one: it is refused, as a message that did not reach the caller is.
+    fn answer(&self, asking: &Asking, id: MessageId) -> Result<String, Refusal> {
+        let member = asking.member.as_str();
+        let sent = self
+            .message(id)?
+            .filter(|sent| sent.to.iter().any(|to| to == member))
+            .ok_or_else(|| Refusal::new(format!("{id} is no message to you")))?;
+        if sent.word().is_some() {
+            return Err(Refusal::new(format!(
+                "{id} is {OWNER}'s word, and a mark does not reach them: answer it, `co msg send {OWNER_WORD} --re {id} \
+                 --body-file -`"
+            )));
+        }
+        let reach = self.staff.reach()?;
+        let to = reach.directory.heir(&sent.sender);
+        let taken = Taken {
+            id,
+            by: member.to_owned(),
+            to: to.to_owned(),
+            at: self.now(),
+        };
+        self.room
+            .append(|_| Ok::<_, Refusal>((vec![Record::Taken(taken)], ())), |_, ()| ())
+            .map_err(|e| e.or(|e| Refusal::new(format!("the mark did not log: {e}"))))?;
+        Ok(reach.directory.label(to).to_owned())
+    }
+}
+
+/// A mark on a message of a member's, as its sender reads it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TakenBy {
+    /// The message.
+    pub id: MessageId,
+    /// Who has it, by name.
+    pub by: String,
+    /// Since when.
+    pub at: At,
+}
+
+impl fmt::Display for TakenBy {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let TakenBy { id, by, at } = self;
+        write!(f, "{id} by {by} at {at}")
+    }
+}
+
+/// Where the daemon reads who has a member's messages.
+pub trait Takers: Send + Sync {
+    /// The marks of the last while on the messages of the member with session `member`, in the order logged.
+    fn taken(&self, member: &str) -> Result<Vec<TakenBy>, Refusal>;
+}
+
+impl Takers for Reading {
+    fn taken(&self, member: &str) -> Result<Vec<TakenBy>, Refusal> {
+        let now = self.now();
+        let marks = self.room.read(|mailroom| mailroom.taken(member, now));
+        if marks.is_empty() {
+            return Ok(Vec::new());
+        }
+        let directory = self.staff.reach()?.directory;
+        let named = |mark: Taken| TakenBy {
+            id: mark.id,
+            by: directory.label(&mark.by).to_owned(),
+            at: mark.at,
+        };
+        Ok(marks.into_iter().map(named).collect())
+    }
+}

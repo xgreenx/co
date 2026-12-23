@@ -13,6 +13,7 @@ use co_github::{Carry, Ci, Compare, GitHub, KeptCarry, Known, MergeMethods, Merg
 use co_messages::answer::{Answer, Asking};
 use co_messages::envelope::MessageId;
 use co_messages::messages::record::Wake;
+use co_messages::msg::taken::{TakenBy, Takers};
 use co_messages::queue::{Item, OpenRoute};
 use co_store::queue::Queues;
 use co_store::task::{Carries, NoCarry};
@@ -209,6 +210,16 @@ fn every() -> Next {
                 unknown: Unknown::Ci,
             },
         ],
+        taken: vec![taken("M-0009")],
+    }
+}
+
+/// The mark dev-9 left on the message `id`.
+fn taken(id: &str) -> TakenBy {
+    TakenBy {
+        id: id.parse().expect("an id"),
+        by: "dev-9".to_owned(),
+        at: "2026-12-17T16:00:00+00:00".parse().expect("a moment"),
     }
 }
 
@@ -226,7 +237,8 @@ fn the_report_prints_a_line_each() {
          CI red: https://github.com/o/r/pull/9\n\
          unread: T-0071 https://github.com/o/r/pull/7: GitHub did not tell its merge state, so its move may be \
          another's\n\
-         unread: T-0071 https://github.com/o/r/pull/8: GitHub did not tell how CI stands at its head\n"
+         unread: T-0071 https://github.com/o/r/pull/8: GitHub did not tell how CI stands at its head\n\
+         taken: M-0009 by dev-9 at 2026-12-17T16:00:00+00:00\n"
     );
     assert_eq!(
         Next::default().to_string(),
@@ -373,6 +385,15 @@ impl Answer<OpenRoute> for Items {
     }
 }
 
+/// What the daemon reads of the marks on a member's messages.
+struct Taken(Vec<TakenBy>);
+
+impl Takers for Taken {
+    fn taken(&self, _: &str) -> Result<Vec<TakenBy>, Refusal> {
+        Ok(self.0.clone())
+    }
+}
+
 /// The daemon answers `co next` as a process with a carry of its own reads it, and compares two commits once: neither a
 /// second `co next` nor a `co queue` after it compares them again. Break: a new carry for each ask.
 #[test]
@@ -411,6 +432,7 @@ fn a_second_ask_makes_no_compare() {
         github: github.clone(),
         carry: carry.clone(),
         items: Arc::new(Items(vec![item("M-0008", true)])),
+        taken: Arc::new(Taken(vec![taken("M-0009")])),
     };
     let queues = Queues {
         store: desk.folder.shared().clone(),
@@ -426,6 +448,7 @@ fn a_second_ask_makes_no_compare() {
     let before = compares();
     let first = next();
     assert_eq!((&first.moves, first.asks.len()), (&alone.moves, 1));
+    assert_eq!(first.taken, [taken("M-0009")]);
     let after = compares();
     assert!(after > before, "the first ask compares");
     assert_eq!(next(), first);
