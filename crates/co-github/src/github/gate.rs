@@ -15,7 +15,8 @@ pub struct Gate<'a>(pub &'a str);
 pub enum Tested {
     /// The [`Gate`] passed in the newest attempt, and no job is red.
     Passed,
-    /// This job failed, or was cut off on its machine as a hanging test is.
+    /// This job failed, or was cut off on its machine as a hanging test is: one of the newest attempt, or of an older
+    /// one where the gate has not passed since.
     Red(String),
     /// No job of the newest attempt got a machine, and GitHub gave one up.
     NoMachine,
@@ -26,12 +27,15 @@ pub enum Tested {
 impl Gate<'_> {
     /// What the `jobs` of a run at its newest `attempt` say, those of its older attempts included.
     pub fn tested(self, attempt: u64, jobs: &[JobAttempt]) -> Tested {
-        if let Some(red) = self.red(jobs) {
+        let newest = || jobs.iter().filter(|job| job.attempt == attempt);
+        if let Some(red) = self.red(newest) {
             return Tested::Red(red.to_owned());
         }
-        let newest = || jobs.iter().filter(|job| job.attempt == attempt);
         if newest().any(|job| job.name == self.0 && job.conclusion == Some(Conclusion::Success)) {
             return Tested::Passed;
+        }
+        if let Some(red) = self.red(|| jobs.iter()) {
+            return Tested::Red(red.to_owned());
         }
         let tests = || newest().filter(|job| job.name != self.0);
         let given_up = tests().any(|job| job.conclusion == Some(Conclusion::Cancelled));
@@ -43,9 +47,9 @@ impl Gate<'_> {
 
     /// A job that failed: one whose last ended attempt on a machine neither passed nor was skipped. A later attempt
     /// that got no machine says nothing about the files.
-    fn red(self, jobs: &[JobAttempt]) -> Option<&str> {
+    fn red<'j, I: Iterator<Item = &'j JobAttempt>>(self, jobs: impl Fn() -> I) -> Option<&'j str> {
         let ended = || {
-            let ran = jobs.iter().filter(|job| job.machine && job.name != self.0);
+            let ran = jobs().filter(|job| job.machine && job.name != self.0);
             ran.filter_map(|job| Some((job, job.conclusion.as_ref()?)))
         };
         ended()
