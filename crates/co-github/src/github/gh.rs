@@ -1,28 +1,32 @@
 //! The live `GitHub`: `gh`, each call bounded by a deadline.
 
 use std::collections::HashMap;
-use std::iter;
+use std::fs::{self, DirEntry};
 use std::os::fd::BorrowedFd;
 use std::path::{Path, PathBuf};
+use std::slice;
 use std::sync::Mutex;
 use std::time::Duration;
+use std::{io, iter};
 
 use co_core::{PrState, PullRequestRef, Repo, RunRef, Sha};
 use serde::Serialize;
 use serde::de::IgnoredAny;
+use tempfile::TempDir;
 
-use crate::github::actions::{ActionsRun, Annotation, Issue, IssueText, JobAttempt, RunStand, WorkflowRun};
+use crate::github::actions::{ActionsRun, Annotation, Issue, IssueText, JobAttempt, Landed, RunStand, WorkflowRun};
 use crate::github::api::{Api, quoted};
 use crate::github::error::GitHubError;
 use crate::github::graphql::{
-    ActivityRaw, BaseRaw, ChecksRaw, FILE, FileAnswer, HeadRaw, MergeStateRaw, SettledRaw, StateRaw,
+    ActivityRaw, BaseRaw, ChecksRaw, FILE, FileAnswer, HeadRaw, MERGED, MergeStateRaw, MergedAnswer, MergedBelowRaw,
+    SettledRaw, StateRaw,
 };
 use crate::github::listed::{Listed, ViewedPr};
 use crate::github::pause::{Pauses, Quota};
 use crate::github::process::{Run, Tool};
 use crate::github::pull_request::{
-    Activity, Base, Ci, Compare, FileDiff, GitHubReview, Head, LinkState, MergeMethod, MergeMethods, MergeState, Note,
-    PostId, PrText, PullRequest, SearchHit, SearchKind, Settlement, WrittenBy,
+    Activity, Base, Ci, Compare, FileDiff, GitHubReview, Head, LinkState, MergeMethod, MergeMethods, MergeState,
+    Merged, Note, PostId, PrText, PullRequest, SearchHit, SearchKind, Settlement, WrittenBy,
 };
 use crate::github::reader::ReadTokens;
 use crate::github::rest::{
@@ -276,6 +280,7 @@ impl GitHub for Gh {
                 stacked_on,
                 into_default,
                 methods: MergeMethods::from(&raw.base_repository),
+                by_itself: raw.auto_merge_request.is_some(),
             };
             found.insert(pr, state);
         }
@@ -419,6 +424,11 @@ impl GitHub for Gh {
         Ok(commits.into_iter().map(|commit| commit.sha).collect())
     }
 
+    fn merged_below(&self, pr: &PullRequestRef) -> Result<Vec<Merged>> {
+        let mut read = self.api.pull_requests::<MergedBelowRaw>(slice::from_ref(pr))?;
+        Ok(read.remove(pr).map(|raw| raw.others(pr)).unwrap_or_default())
+    }
+
     fn reviews(&self, pr: &PullRequestRef) -> Result<Vec<GitHubReview>> {
         let reviews: Vec<Review> = self
             .api
@@ -534,6 +544,59 @@ impl GitHub for Gh {
         route.push_str(&format!("&per_page={RUNS}"));
         let page: Runs = self.api.of(repo).rest(&route)?;
         Ok(page.workflow_runs.into_iter().map(|run| run.of(workflow)).collect())
+    }
+
+    fn merged(&self, repo: &Repo, head: &Sha, after: Option<&Sha>) -> Result<Vec<Landed>> {
+        let head = head.to_string();
+        let texts = [("owner", repo.owner()), ("name", repo.name()), ("head", head.as_str())];
+        let answer: MergedAnswer = self.api.graphql(MERGED, &texts)?;
+        let found = answer
+            .repository
+            .ok_or_else(|| GitHubError::Unreadable { repo: repo.to_owned() })?;
+        let commits = found.object.ok_or_else(|| GitHubError::NoRef {
+            repo: repo.to_owned(),
+            refs: head.clone(),
+        })?;
+        let merged = commits
+            .history
+            .nodes
+            .into_iter()
+            .take_while(|commit| Some(&commit.oid) != after);
+        Ok(merged
+            .map(|commit| Landed {
+                pr: commit.associated_pull_requests.nodes.first().map(|pr| PullRequestRef {
+                    repo: repo.to_owned(),
+                    number: pr.number,
+                }),
+                commit: commit.oid,
+            })
+            .collect())
+    }
+
+    /// `gh` unpacks the artifact into a folder of its own, removed again.
+    fn run_file(&self, run: &RunRef, name: &str, most: u64) -> Result<String> {
+        let what = format!("artifact {name} of run {} in {}", run.id, run.repo);
+        let kept = |source| GitHubError::Unpacked {
+            what: what.clone(),
+            source,
+        };
+        let folder = TempDir::new().map_err(kept)?;
+        let (id, repo) = (run.id.to_string(), run.repo.to_string());
+        let into = folder.path().to_string_lossy();
+        self.api
+            .of(&run.repo)
+            .run(&["run", "download", &id, "--repo", &repo, "--name", name, "--dir", &into])?;
+        let files: io::Result<Vec<DirEntry>> = fs::read_dir(folder.path()).map_err(kept)?.collect();
+        let files = files.map_err(kept)?;
+        let [file] = files.as_slice() else {
+            let answer = format!("{} files", files.len());
+            return Err(GitHubError::Shape { what, answer });
+        };
+        let bytes = file.metadata().map_err(kept)?.len();
+        if bytes > most {
+            return Err(GitHubError::TooLarge { what, bytes, most });
+        }
+        fs::read_to_string(file.path()).map_err(kept)
     }
 
     /// A job's id is its check run's.

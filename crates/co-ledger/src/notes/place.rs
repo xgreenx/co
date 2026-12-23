@@ -85,6 +85,24 @@ impl Source {
         }
     }
 
+    /// The repository of a file or a pull request.
+    pub(crate) fn repo(&self) -> Option<&Repo> {
+        match self {
+            Source::File { repository, .. } => Some(repository),
+            Source::Pull { link, .. } => Some(&link.repo),
+            Source::Decision { .. } | Source::Ruling { .. } | Source::Message { .. } | Source::Session(_) => None,
+        }
+    }
+
+    /// The decision or pull request it is, which [`Source::texts`] leaves out.
+    pub(crate) fn link(&self) -> Option<String> {
+        match self {
+            Source::Decision { id } => Some(id.to_string()),
+            Source::Pull { link, .. } => Some(link.to_string()),
+            Source::Ruling { .. } | Source::Message { .. } | Source::File { .. } | Source::Session(_) => None,
+        }
+    }
+
     /// Its texts, each of which it needs.
     pub(crate) fn texts(&self) -> Vec<&str> {
         match self {

@@ -3,7 +3,7 @@
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 
-use co_core::{At, PrState};
+use co_core::{At, PrState, PullRequestRef, Sha};
 use indexmap::IndexSet;
 use serde::Deserialize;
 use serde::de::{DeserializeOwned, IgnoredAny};
@@ -11,7 +11,7 @@ use serde::de::{DeserializeOwned, IgnoredAny};
 use crate::github::actions::{Annotation, Conclusion};
 use crate::github::login::{FirstLine, Login};
 use crate::github::pull_request::{
-    Activity, Asked, Association, Base, Ci, Head, LinkState, MergeMethods, Note, Settlement, Title,
+    Activity, Asked, Association, Base, Ci, Head, LinkState, MergeMethods, Merged, Note, Settlement, Title,
 };
 use crate::github::reader::Reader;
 use crate::github::stamp::Stamp;
@@ -547,6 +547,8 @@ pub(crate) struct MergeStateRaw {
     pub(crate) can_be_rebased: bool,
     pub(crate) state: PrState,
     pub(crate) base_ref_name: String,
+    /// None while nobody set it to merge by itself.
+    pub(crate) auto_merge_request: Option<IgnoredAny>,
     pub(crate) base_repository: BaseRepository,
 }
 
@@ -593,6 +595,74 @@ impl Fragment for BaseRaw {
     const NAME: &'static str = "Base";
     const TEXT: &'static str = include_str!("../../graphql/base.graphql");
     const BATCH: usize = STATE_BATCH;
+}
+
+/// The PRs each of a PR's commits belongs to.
+#[derive(Debug, Deserialize)]
+pub(crate) struct MergedBelowRaw {
+    commits: Nodes<HeldCommit>,
+}
+
+#[derive(Debug, Deserialize)]
+struct HeldCommit {
+    commit: Holders,
+}
+
+#[derive(Debug, Deserialize)]
+struct Holders {
+    #[serde(rename = "associatedPullRequests")]
+    prs: Nodes<Holder>,
+}
+
+/// One PR a commit belongs to.
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Holder {
+    number: u64,
+    head_ref_oid: Sha,
+    base_ref_name: String,
+    /// None where that repository is gone.
+    base_repository: Option<HolderRepo>,
+    /// None for a PR not merged.
+    merge_commit: Option<Landed>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct HolderRepo {
+    name_with_owner: String,
+}
+
+#[derive(Debug, Deserialize)]
+struct Landed {
+    oid: Sha,
+}
+
+impl Fragment for MergedBelowRaw {
+    const NAME: &'static str = "MergedBelow";
+    const TEXT: &'static str = include_str!("../../graphql/merged-below.graphql");
+    const BATCH: usize = 1;
+}
+
+impl MergedBelowRaw {
+    /// The merged PRs among them, each once, but for `pr` itself and those of another repository.
+    pub(crate) fn others(self, pr: &PullRequestRef) -> Vec<Merged> {
+        let holders = self.commits.nodes.into_iter().flat_map(|held| held.commit.prs.nodes);
+        let ours = holders.filter(|holder| {
+            let of = holder.base_repository.as_ref();
+            of.is_some_and(|of| of.name_with_owner.eq_ignore_ascii_case(pr.repo.as_str()))
+        });
+        let merged = ours.filter(|holder| holder.number != pr.number).filter_map(|holder| {
+            let merged = Merged {
+                number: holder.number,
+                head: holder.head_ref_oid,
+                base: holder.base_ref_name,
+                landed: holder.merge_commit?.oid,
+            };
+            Some((merged.number, merged))
+        });
+        merged.collect::<BTreeMap<_, _>>().into_values().collect()
+    }
 }
 
 impl From<BaseRaw> for Base {
@@ -837,6 +907,39 @@ pub(crate) struct RepoNode<T> {
 
 /// A batch's answer: each alias's repository, null where GitHub cannot resolve it.
 pub(crate) type Batch<T> = BTreeMap<String, Option<RepoNode<T>>>;
+
+/// The newest commits of a branch at one of them.
+pub(crate) const MERGED: &str = include_str!("../../graphql/merged.graphql");
+
+/// The merged query's answer: the repository, null where GitHub cannot resolve it.
+#[derive(Debug, Deserialize)]
+pub(crate) struct MergedAnswer {
+    pub(crate) repository: Option<HistoryAt>,
+}
+
+/// A commit's history, null for a commit GitHub cannot resolve.
+#[derive(Debug, Deserialize)]
+pub(crate) struct HistoryAt {
+    pub(crate) object: Option<History>,
+}
+
+#[derive(Debug, Deserialize)]
+pub(crate) struct History {
+    pub(crate) history: Nodes<Brought>,
+}
+
+/// A commit and the pull request that brought it.
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct Brought {
+    pub(crate) oid: Sha,
+    pub(crate) associated_pull_requests: Nodes<Numbered>,
+}
+
+#[derive(Debug, Deserialize)]
+pub(crate) struct Numbered {
+    pub(crate) number: u64,
+}
 
 /// A file at a commit, and the commit.
 pub(crate) const FILE: &str = include_str!("../../graphql/file.graphql");

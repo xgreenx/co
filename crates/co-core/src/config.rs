@@ -13,6 +13,7 @@ use serde::de::DeserializeOwned;
 
 use crate::company::{self, OWNER_WORD};
 use crate::git_dir::GitDir;
+use crate::home::Home;
 use crate::process::{Command, CommandRunner, Env, RunError};
 use crate::realpath::Realpath;
 use crate::refusal::Refusal;
@@ -23,11 +24,13 @@ mod acts;
 mod approvals;
 mod buttons;
 mod guides;
+mod lanes;
 mod limits;
 mod merge;
 mod notes;
 mod page;
 mod projects;
+mod roles;
 mod routing;
 mod wake;
 
@@ -37,6 +40,7 @@ pub use approvals::{Approvals, Gate, GateName};
 pub use buttons::{Buttons, Doing, Meaning};
 pub use guides::Guide;
 use guides::RecallFile;
+pub use lanes::{Front, Lane, Lanes};
 pub use limits::{Limit, Never, PassedOver, StaffLimits, Work};
 pub use merge::{
     Account, AskedMethod, ByRepoError, Changed, Critical, HeldBy, MergeTable, MergedBy, Ruling, UnknownWord,
@@ -44,8 +48,10 @@ pub use merge::{
 pub use notes::ClosedTasks;
 use notes::NotesFile;
 use page::PageFile;
-pub use page::{PageList, PageScreen, Screens, Stored, Unnamed, UnnamedError};
+pub use page::{PageList, PageScreen, Screens, Stored, Unnamed, UnnamedError, VersionsReport};
 pub use projects::{ProjectName, ProjectNameError, Projects};
+use roles::Roles;
+pub use roles::{Effort, RoleSettings};
 use routing::RoutingFile;
 pub use routing::{PathRule, Question, Route, Routing};
 pub use wake::WakeServers;
@@ -69,6 +75,8 @@ const REVIEWS: &str = "reviews.toml";
 const NOTES: &str = "notes.toml";
 /// What the owner's page never shows.
 const PAGE: &str = "page.toml";
+/// What the machine's queue of builds and tests may start.
+const LANES: &str = "lanes.toml";
 /// The repositories that make each project.
 const PROJECTS: &str = "projects.toml";
 /// What the members never take.
@@ -154,6 +162,18 @@ fn quoted(names: &[String]) -> String {
         .map(|name| format!("{name:?}"))
         .collect::<Vec<_>>()
         .join(", ")
+}
+
+/// `path` as settings write it, with a `~/` at its start read as the user's home.
+fn expanded(path: String) -> Result<PathBuf, ConfigError> {
+    let Some(rest) = path.strip_prefix("~/") else {
+        return Ok(PathBuf::from(path));
+    };
+    let home = Home::of_user().map_err(|source| ConfigError::Read {
+        name: "the user database".to_owned(),
+        source,
+    })?;
+    Ok(home.path().join(rest))
 }
 
 impl From<ConfigError> for Refusal {
@@ -286,7 +306,27 @@ impl Build {
     /// What the owner's page never shows, as `page.toml` lists it. Without the file this refuses, so that no answer
     /// goes out unjudged.
     pub fn unnamed(&self) -> Result<PageList, ConfigError> {
-        Ok(PageList::of(self.toml::<PageFile>(PAGE)?.unnamed))
+        Ok(PageList::of(self.toml::<PageFile>(PAGE)?))
+    }
+
+    /// The file that lists what the owner wished for, by its path among the tasks, as `page.toml` names it.
+    pub fn wishes(&self) -> Result<Option<String>, ConfigError> {
+        Ok(self.toml::<PageFile>(PAGE)?.wishes)
+    }
+
+    /// The file that keeps this machine's builds quiet while it stands, as `page.toml` names it; none where it names
+    /// none, and without `page.toml`.
+    pub fn quiet_file(&self) -> Result<Option<PathBuf>, ConfigError> {
+        let page: PageFile = match self.toml(PAGE) {
+            Err(ConfigError::Read { source, .. }) if source.kind() == io::ErrorKind::NotFound => return Ok(None),
+            read => read?,
+        };
+        page.quiet.map(expanded).transpose()
+    }
+
+    /// Where the page's versions are reported, as `page.toml` says; none where it names no report.
+    pub fn versions_report(&self) -> Result<Option<VersionsReport>, ConfigError> {
+        Ok(self.toml::<PageFile>(PAGE)?.versions)
     }
 
     /// The company's own texts that `co recall` searches, as `recall.toml` lists them; none without the file.
@@ -296,6 +336,11 @@ impl Build {
             read => read?,
         };
         Ok(listed.read(&self.checkout()))
+    }
+
+    /// What the machine's queue of builds and tests may start, as `lanes.toml` lists it.
+    pub fn lanes(&self) -> Result<Lanes, ConfigError> {
+        self.toml(LANES)
     }
 
     /// The projects and their repositories, as `projects.toml` lists them.
@@ -348,6 +393,15 @@ impl Build {
             .role
             .into_iter()
             .filter_map(|(role, prompt)| prompt.every.map(|every| (role, every)))
+            .collect())
+    }
+
+    /// The settings of each role, the manager's too, by role.
+    pub fn role_settings(&self) -> Result<BTreeMap<String, RoleSettings>, ConfigError> {
+        let roles = self.toml::<Roles>("roles.toml")?.role;
+        Ok(roles
+            .into_iter()
+            .map(|(role, prompt)| (role, prompt.settings))
             .collect())
     }
 
@@ -438,6 +492,22 @@ impl Config {
         groups.narrowest()
     }
 
+    /// The review groups every PR in `repo` needs whatever it changes, without those whose approve also meets a group a
+    /// path of `files` or one of `tags` asks for: what a PR requires names the narrower of the two alone.
+    pub fn whatever_it_changes(&self, repo: &Repo, files: &[String], tags: &[&Group]) -> Vec<&Group> {
+        let gate = self.approvals.gate(GateName::Merge);
+        let gate = gate.map_or(&[][..], |gate| gate.requires_for(repo.as_str()));
+        let paths = self.routing.path_groups(repo.as_str(), files);
+        let asked: Vec<&Group> = paths.chain(tags.iter().copied()).collect();
+        let every = self.routing.always.iter().chain(gate);
+        every
+            .filter(|group| {
+                let meets = |by: &&Group| group.iter().all(|role| by.contains(role));
+                !asked.iter().any(meets)
+            })
+            .collect()
+    }
+
     fn check(&self) -> Result<(), ConfigError> {
         let roles: BTreeSet<&String> = self.approvals.roles.iter().collect();
         let routing = &self.routing;
@@ -526,19 +596,4 @@ pub struct FieldList {
 struct Issues {
     #[serde(default)]
     watch: Vec<IssueWatch>,
-}
-
-/// `roles.toml`'s role prompts, by role.
-#[derive(Deserialize)]
-struct Roles {
-    role: BTreeMap<String, RolePrompt>,
-}
-
-/// A role prompt: the owner's card, or a company brief, and when the role's weekly run falls due if it has one.
-#[derive(Deserialize)]
-struct RolePrompt {
-    #[serde(default)]
-    brief: Option<String>,
-    #[serde(default)]
-    every: Option<String>,
 }

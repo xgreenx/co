@@ -5,17 +5,33 @@ const LONGEST_WAIT_MS = 75_000
 /** A press is answered before its act ends. */
 const PRESS_MS = 20_000
 
-/** @import { Marks, Press, Stand } from './answers.js' */
+/** @import { Marks, Moves, Press, PressedList, ReadyList, Sent, Stand } from './answers.js' */
 
 /**
- * The answer of a route; it throws when there is none.
+ * The answer of a route; it throws when there is none. A browser that was taken out loads the page anew, which then
+ * shows the door.
  * @param {string} route
  * @param {AbortSignal} signal
  */
 export async function read(route, signal) {
   const answer = await fetch(`/answers/${route}`, { signal })
+  if (answer.status === 403) location.reload()
   if (!answer.ok) throw new Error(`${route}: ${answer.status}`)
   return answer.json()
+}
+
+/** How far back the messages between members are read. */
+const LATELY_MS = 30 * 60_000
+
+/**
+ * The open asks and the messages of the last half hour, with the moment it began.
+ * @param {AbortSignal} signal
+ * @returns {Promise<Moves & { since: string }>}
+ */
+export async function lately(signal) {
+  // The daemon reads a moment to the second and with its offset, never with a Z.
+  const since = new Date(Date.now() - LATELY_MS).toISOString().replace(/\.\d+Z$/, '+00:00')
+  return { ...(await read(`msg.traffic?${new URLSearchParams({ since })}`, signal)), since }
 }
 
 /**
@@ -30,11 +46,10 @@ export function follow(held, signal) {
 }
 
 /**
- * Presses a button, and says where it stands then; it throws when nobody answers.
- * @param {Press} sent
- * @returns {Promise<Stand>}
+ * Presses, and gives the answer; it throws when there is none.
+ * @param {Sent} sent
  */
-export async function press(sent) {
+async function send(sent) {
   const answer = await fetch('/press', {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
@@ -44,3 +59,16 @@ export async function press(sent) {
   if (!answer.ok) throw new Error(`press: ${answer.status}`)
   return answer.json()
 }
+
+/** One button; the answer says where it stands then. @param {Press} press @returns {Promise<Stand>} */
+export const press = (press) => send({ send: 'press', ...press })
+
+/**
+ * Several at once, or how a list that stopped goes on.
+ * @param {Exclude<Sent, { send: 'press' }>} sent
+ * @returns {Promise<PressedList>}
+ */
+export const pressList = (sent) => send(sent)
+
+/** The question for several, in the order they run. @param {number[]} items @returns {Promise<ReadyList>} */
+export const askList = (items) => read(`press.ask?items=${items.join(',')}`, AbortSignal.timeout(PRESS_MS))

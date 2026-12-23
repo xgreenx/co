@@ -6,6 +6,7 @@
 mod answer;
 mod button;
 mod button_list;
+mod door;
 mod due;
 mod fixed;
 mod folds;
@@ -15,6 +16,7 @@ mod kept_staff;
 mod mailroom;
 mod messages;
 mod notices;
+mod press;
 mod prompt;
 mod queue;
 mod reads;
