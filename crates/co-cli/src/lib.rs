@@ -17,7 +17,6 @@ pub mod cmd {
     pub mod company;
     pub mod daemon;
     pub mod env_file;
-    pub mod fidelity;
     pub mod hook;
     pub mod knowledge;
     pub mod ledger;
@@ -38,7 +37,7 @@ pub mod cmd {
 }
 
 // The crates a company's own tests of its tables use, so its package depends on this one alone.
-pub use {co_adapters, co_command, co_core, co_fidelity, co_memory, co_reader, co_roles, co_watch};
+pub use {co_adapters, co_command, co_core, co_memory, co_reader, co_roles, co_watch};
 
 mod landing;
 pub mod main_head;
@@ -56,10 +55,10 @@ use clap::{Parser, Subcommand};
 use cmd::daemon::hearing::StoreHearing;
 use cmd::msg::Desk;
 use cmd::{
-    agent::AgentArgs, awaited::WaitCommand, company::CompanyArgs, daemon::DaemonArgs, fidelity::FidelityArgs,
-    hook::HookArgs, knowledge::KnowledgeArgs, ledger::LedgerArgs, limits::LimitsArgs, memory::MemoryArgs, msg::MsgArgs,
-    prs::PrsArgs, roles::RolesArgs, settings::SettingsArgs, shims::ShimsArgs, staff::StaffArgs, task::TaskArgs,
-    timeout::TimeoutArgs, update::CommandsArgs, update::UpdateArgs, usage::UsageArgs, watch::WatchArgs,
+    agent::AgentArgs, awaited::WaitCommand, company::CompanyArgs, daemon::DaemonArgs, hook::HookArgs,
+    knowledge::KnowledgeArgs, ledger::LedgerArgs, limits::LimitsArgs, memory::MemoryArgs, msg::MsgArgs, prs::PrsArgs,
+    roles::RolesArgs, settings::SettingsArgs, shims::ShimsArgs, staff::StaffArgs, task::TaskArgs, timeout::TimeoutArgs,
+    update::CommandsArgs, update::UpdateArgs, usage::UsageArgs, watch::WatchArgs,
 };
 use co_core::company::SAMPLE;
 use co_core::daemon::{self, Daemon, Socket, StoreId, StoreKind};
@@ -659,9 +658,6 @@ pub enum Area {
     /// `knowledge`: product repositories' playbooks.
     #[command(flatten)]
     Knowledge(KnowledgeArgs),
-    /// `fidelity`: whether members work by the owner's rules.
-    #[command(flatten)]
-    Fidelity(FidelityArgs),
     /// The tokens each task used and what for, per UTC day, and each member's live state, for the tasks and staff on
     /// standard input.
     Usage(UsageArgs),
@@ -696,7 +692,6 @@ impl Command for Area {
             Area::Staff(args) => args.queue(),
             Area::Roles(args) => args.queue(),
             Area::Knowledge(args) => args.queue(),
-            Area::Fidelity(args) => args.queue(),
             Area::Usage(args) => args.queue(),
             Area::Prs(args) => args.queue(),
             Area::Agent(args) => args.queue(),
@@ -730,7 +725,6 @@ impl Command for Area {
             Area::Staff(args) => checked.hand(ctx, args),
             Area::Roles(args) => checked.hand(ctx, args),
             Area::Knowledge(args) => checked.hand(ctx, args),
-            Area::Fidelity(args) => checked.hand(ctx, args),
             Area::Usage(args) => checked.hand(ctx, args),
             Area::Prs(args) => checked.hand(ctx, args),
             Area::Agent(args) => checked.hand(ctx, args),

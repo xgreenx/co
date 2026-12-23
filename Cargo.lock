@@ -417,7 +417,6 @@ dependencies = [
  "co-adapters",
  "co-command",
  "co-core",
- "co-fidelity",
  "co-fixtures",
  "co-github",
  "co-ledger",
@@ -494,28 +493,6 @@ dependencies = [
  "toml",
  "tracing",
  "tracing-subscriber",
-]
-
-[[package]]
-name = "co-fidelity"
-version = "0.1.0"
-dependencies = [
- "co-core",
- "co-fixtures",
- "co-roles",
- "co-session",
- "co-store",
- "hex",
- "indexmap",
- "jiff",
- "memchr",
- "regex",
- "serde",
- "serde_json",
- "sha2",
- "tempfile",
- "thiserror 2.0.21",
- "tracing",
 ]
 
 [[package]]

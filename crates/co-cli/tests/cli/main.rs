@@ -10,7 +10,6 @@ mod command;
 mod company;
 mod cut;
 mod desk;
-mod fidelity;
 mod heard;
 mod hold;
 mod hook;
