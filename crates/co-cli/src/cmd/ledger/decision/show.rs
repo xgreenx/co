@@ -61,7 +61,7 @@ impl fmt::Display for Whole<'_> {
         }
         if let Some(word) = &decision.word {
             writeln!(f, "{} from the page, in whole:", word.id)?;
-            for line in word.sentence.every_line() {
+            for line in word.way.tell(&word.sentence).every_line() {
                 writeln!(f, "> {}", WrittenOut(line))?;
             }
         }

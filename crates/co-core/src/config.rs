@@ -23,6 +23,7 @@ use crate::subject::Repo;
 mod acts;
 mod approvals;
 mod buttons;
+mod disk;
 mod guides;
 mod lanes;
 mod limits;
@@ -38,14 +39,13 @@ pub use acts::{Acts, ActsError, Doer, Kind, NoDoer, NoProgramFile, ProgramFile};
 use approvals::ApprovalsFile;
 pub use approvals::{Approvals, Gate, GateName};
 pub use buttons::{Buttons, Doing, Meaning};
+pub use disk::{Cache, DiskRules};
 pub use guides::Guide;
 use guides::RecallFile;
 pub use lanes::{Ci, Front, Lane, Lanes, NamedTests};
 pub use limits::{Limit, Never, PassedOver, StaffLimits, Work};
 use merge::MergeFile;
-pub use merge::{
-    Account, AskedMethod, ByRepoError, Changed, Critical, HeldBy, MergeTable, MergedBy, Ruling, UnknownWord,
-};
+pub use merge::{Account, AskedMethod, ByRepoError, Changed, Critical, HeldBy, MergeTable, Ruling, UnknownWord};
 pub use notes::ClosedTasks;
 use notes::NotesFile;
 use page::PageFile;
@@ -70,7 +70,7 @@ const LAUNCHER_FILES: [&str; 7] = [
     "harness.toml",
     REVIEWS,
     "roles.toml",
-    "routing.toml",
+    ROUTING,
     ORG,
 ];
 /// The review seats and the standing review task.
@@ -79,6 +79,8 @@ const REVIEWS: &str = "reviews.toml";
 const NOTES: &str = "notes.toml";
 /// What the owner's page never shows, and its look.
 const PAGE: &str = "page.toml";
+/// What may go from the machine's disk.
+const DISK: &str = "disk.toml";
 /// What the machine's queue of builds and tests may start.
 const LANES: &str = "lanes.toml";
 /// The repositories that make each project.
@@ -89,6 +91,8 @@ const LIMITS: &str = "limits.toml";
 const RECALL: &str = "recall.toml";
 /// The roles and gates.
 const APPROVALS: &str = "approvals.toml";
+/// The table of who reviews which path.
+const ROUTING: &str = "routing.toml";
 /// The tool servers of a woken member.
 const WAKE: &str = "wake.toml";
 /// What the acts behind the buttons of the owner's page do.
@@ -356,6 +360,11 @@ impl Build {
         Ok(listed.read(&self.checkout()))
     }
 
+    /// What may go from the machine's disk, as `disk.toml` lists it.
+    pub fn disk(&self) -> Result<DiskRules, ConfigError> {
+        self.toml(DISK)
+    }
+
     /// What the machine's queue of builds and tests may start, as `lanes.toml` lists it.
     pub fn lanes(&self) -> Result<Lanes, ConfigError> {
         self.toml(LANES)
@@ -490,17 +499,20 @@ pub struct Config {
 impl Config {
     /// Loads and checks both tables from `build`.
     pub fn load(build: &Build) -> Result<Config, ConfigError> {
-        let routing = Routing::try_from(build.toml::<RoutingFile>("routing.toml")?)?;
-        let approvals = Approvals::try_from(build.toml::<ApprovalsFile>(APPROVALS)?)?;
+        let routing = Routing::try_from(build.toml::<RoutingFile>(ROUTING)?)?;
+        let mut approvals = Approvals::try_from(build.toml::<ApprovalsFile>(APPROVALS)?)?;
+        approvals.merge.route(&routing)?;
         let config = Config { routing, approvals };
         config.check()?;
         Ok(config)
     }
 
-    /// These tables with the merge gate of `approvals`, the text of an approvals.toml at another commit.
-    pub fn with_merge_gate(&self, approvals: &str) -> Result<Config, ConfigError> {
+    /// These tables with the merge gate of `approvals`, the text of an approvals.toml at another commit. `routing`, the
+    /// text of that commit's routing.toml, gives the paths of the importances its rows name, and nothing else.
+    pub fn with_merge_gate(&self, approvals: &str, routing: &str) -> Result<Config, ConfigError> {
         let file = Build::parse::<MergeFile>(APPROVALS, approvals)?;
-        let (gate, merge) = file.gate.merge.split();
+        let (gate, mut merge) = file.gate.merge.split();
+        merge.route(&Routing::try_from(Build::parse::<RoutingFile>(ROUTING, routing)?)?)?;
         let mut config = self.clone();
         config.approvals.gates.insert(GateName::Merge, gate);
         config.approvals.merge = merge;

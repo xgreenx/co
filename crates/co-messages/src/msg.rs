@@ -2,6 +2,7 @@
 
 pub mod awaited;
 pub mod begun;
+pub mod buttons;
 pub mod delivered;
 pub mod due;
 pub mod gate;
@@ -16,6 +17,7 @@ pub mod reads;
 pub mod resolve;
 pub mod shown;
 pub mod stands;
+pub mod taken;
 pub mod traffic;
 pub mod wait;
 pub mod whoami;

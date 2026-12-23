@@ -4,8 +4,8 @@
 use std::sync::Arc;
 use std::thread;
 
-use co_core::Refusal;
 use co_core::daemon::{Route, Serves};
+use co_core::{Refusal, Way};
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
@@ -14,7 +14,8 @@ use crate::answer::{Answer, Asking};
 use crate::button::list::{PressedList, ReadyList};
 use crate::button::{Sent, Stand};
 use crate::door::{Browser, BrowserIn, BrowserLabel, Door, DoorError, Pass, PutOutRoute};
-use crate::word::{WordMail, Worded};
+use crate::msg::buttons::KeptButtons;
+use crate::word::{Came, WordMail, Worded};
 
 /// What the owner's browser sends.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -75,6 +76,8 @@ pub struct Presses {
     pub door: Arc<Door>,
     /// What a press does.
     pub pressing: Pressing,
+    /// Where each button stands between two presses.
+    pub buttons: Arc<KeptButtons>,
     /// Where the owner's words go.
     pub words: Arc<WordMail>,
 }
@@ -108,7 +111,13 @@ impl Presses {
         };
         let begun = match sent {
             Sent::Ask { word } => return Ok(Some(Became::Word(self.words.ask(word)))),
-            Sent::Word(form) => return Ok(Some(Became::Word(self.words.say(&browser.name.to_string(), form)))),
+            Sent::Word(form) => {
+                let came = Came {
+                    browser: &browser.name.to_string(),
+                    way: Way::Inside,
+                };
+                return Ok(Some(Became::Word(self.words.say(came, form))));
+            }
             Sent::Press(press) => {
                 let begun = self.pressing.press(press, &browser.name.to_string())?;
                 let stand = begun.stand();
@@ -156,7 +165,11 @@ impl Serves for Presses {
     type Error = NotTaken;
 
     fn serve(&self, ask: FromBrowser) -> Result<Option<Became>, NotTaken> {
-        self.take(&ask)
+        // The door says nothing of a button.
+        self.take(&ask).inspect_err(|error| match error {
+            NotTaken::Press(_) => self.buttons.refused(ask.sent.items()),
+            NotTaken::Door(_) => {}
+        })
     }
 }
 

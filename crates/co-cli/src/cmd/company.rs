@@ -720,9 +720,9 @@ pub enum PrArgs {
     /// joint request by a merge commit, and its merge answers its line. It stops on what the repo's people wrote since
     /// the last approval, a reviewer's changes and a failed or running check, until --read names the moment it printed:
     /// what came since stops it again. It stops always at a moved head, a conflict, a person's changes request, a base
-    /// that is not the default branch, a review the change needs with no approve that counts at the head, while that
-    /// file does not read there, or for a change it leaves to the owner. An unread message holds it, unless it is a
-    /// notice.
+    /// that is not the default branch, while that file or build/routing.toml does not read there, or for a change it
+    /// leaves to the owner. It names the reviews the change needs and lacks, and merges. An unread message holds it,
+    /// unless it is a notice.
     Merge(MergeArgs),
     /// Link a PR to a task as its author, from the checkout of its branch; on the task that links it already, in the
     /// place of a member who linked it wrongly. An outside author's PR links from a detached checkout at its head too.

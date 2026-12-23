@@ -92,6 +92,25 @@ pub enum NotChanged {
     Store(#[from] StoreError),
 }
 
+impl NotChanged {
+    /// Whether it may pass by itself: a file that did not read, not an answer to the word.
+    pub(crate) fn passes(&self) -> bool {
+        match self {
+            NotChanged::Closed(_)
+            | NotChanged::Idle(_)
+            | NotChanged::Since { .. }
+            | NotChanged::Lift(_)
+            | NotChanged::Word(NotSaid::Gone(_)) => false,
+            NotChanged::Word(_)
+            | NotChanged::Roster(_)
+            | NotChanged::Line(_)
+            | NotChanged::Task(_)
+            | NotChanged::Mailroom(_)
+            | NotChanged::Store(_) => true,
+        }
+    }
+}
+
 impl From<NotChanged> for Refusal {
     fn from(error: NotChanged) -> Refusal {
         Refusal::new(error.to_string())
@@ -116,6 +135,7 @@ impl Thing {
             Word::Answer { .. }
             | Word::Task { .. }
             | Word::Line { .. }
+            | Word::About { .. }
             | Word::Staff { .. }
             | Word::Assign { .. }
             | Word::Stop
