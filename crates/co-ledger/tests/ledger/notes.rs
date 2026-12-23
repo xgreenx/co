@@ -3,11 +3,11 @@
 use std::error::Error;
 
 use co_core::{Approvals, At, Build, Config, HookRoom, NoteId, Refusal};
-use co_ledger::LogError;
 use co_ledger::notes::{
-    AnyOf, End, Ending, Event, Form, How, Known, Move, Needed, NoForm, Notes, On, Place, Program, Shown, Source,
-    Standing, State, Text, TextError, Topic, Touch, Without,
+    AnyOf, End, Ending, Event, Form, How, Known, Move, Moving, Needed, NoForm, Notes, On, Place, Program, Shown,
+    Source, Standing, State, Text, TextError, Topic, Touch, Without,
 };
+use co_ledger::{LogError, Signature};
 
 /// The move of a note its reader takes as written.
 const LIVE: Move = Move::Live {
@@ -97,6 +97,14 @@ struct Log {
     approvals: Approvals,
 }
 
+/// The reader's signature.
+fn reader() -> Signature<'static> {
+    Signature {
+        by: "reader-1",
+        at: now(),
+    }
+}
+
 impl Log {
     fn new() -> Log {
         Log {
@@ -124,9 +132,11 @@ impl Log {
     }
 
     fn move_to(&mut self, id: NoteId, to: Move) -> Result<NoteId, Refusal> {
-        let moved = self
-            .notes()
-            .move_to(id, to, "read against main", "reader-1", now(), &self.approvals)?;
+        let moving = Moving {
+            to,
+            because: "read against main",
+        };
+        let moved = self.notes().move_to(id, moving, reader(), &self.approvals)?;
         Ok(self.kept(moved))
     }
 
@@ -482,9 +492,15 @@ fn a_reason_with_a_credential_moves_nothing() -> Outcome {
     let id = log.add(form())?;
     let secret = format!("ghp_{}", "a1B2".repeat(9));
     let because = format!("the call failed: {secret}");
-    let refusal = log
-        .notes()
-        .move_to(id, LIVE, &because, "reader-1", now(), &log.approvals);
+    let refusal = log.notes().move_to(
+        id,
+        Moving {
+            to: LIVE,
+            because: &because,
+        },
+        reader(),
+        &log.approvals,
+    );
     let refusal = refusal.expect_err("a credential");
     assert!(refusal.reason().contains("credential"), "{}", refusal.reason());
     assert!(!refusal.reason().contains(&secret));
@@ -561,7 +577,15 @@ fn notes_that_lack_a_line_take_no_row() -> Outcome {
     assert_eq!(unread.len(), 1);
     let checked = form().checked(&log.approvals)?;
     assert!(notes.add(checked, "dev-1", None, now()).is_err());
-    let moved = notes.move_to(first, LIVE, "read against main", "reader-1", now(), &log.approvals);
+    let moved = notes.move_to(
+        first,
+        Moving {
+            to: LIVE,
+            because: "read against main",
+        },
+        reader(),
+        &log.approvals,
+    );
     assert!(moved.is_err());
     Ok(())
 }

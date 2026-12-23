@@ -9,7 +9,8 @@ use std::process::{Command, Stdio};
 use co_cli::cmd::hook::lines::Lines;
 use co_cli::cmd::hook::notes::Showing;
 use co_core::{Approvals, Build, Config, Home};
-use co_ledger::notes::{AnyOf, Event, Form, LOG, Move, Needed, Notes, On, Shown, Source, Without};
+use co_ledger::Signature;
+use co_ledger::notes::{AnyOf, Event, Form, LOG, Move, Moving, Needed, Notes, On, Shown, Source, Without};
 use co_store::roster::{Change, FOLDER};
 use tempfile::TempDir;
 
@@ -64,7 +65,18 @@ impl Desk {
             topic: None,
             text: None,
         };
-        let (_, line) = notes.move_to(id.parse()?, live, "it holds", "dry-reader", now, &approvals)?;
+        let (_, line) = notes.move_to(
+            id.parse()?,
+            Moving {
+                to: live,
+                because: "it holds",
+            },
+            Signature {
+                by: "dry-reader",
+                at: now,
+            },
+            &approvals,
+        )?;
         self.append(LOG.folder, &line)
     }
 

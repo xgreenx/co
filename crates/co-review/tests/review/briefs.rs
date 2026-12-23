@@ -5,7 +5,7 @@ use std::fs;
 
 use co_core::{DecisionId, Limit, MemberName, Never, StaffLimits};
 use co_review::plan::{HandFile, Planned};
-use co_review::take::Takes;
+use co_review::take::{Taker, Takes};
 use co_store::roster::{Roster, Session};
 use co_store::task::{Task, Tasks};
 
@@ -112,7 +112,7 @@ fn a_freed_row_naming_no_repo_of_a_multi_repo_task_goes_to_nobody_with_its_reaso
     let roster = Roster::of(desk.store())?;
     let row = "| C. ring | free (developer) | `build/co/cli.py` |";
     let freed =
-        planned(OWNED, &format!("{OWNED}{row}\n")).freed(&task, &roster, BTreeSet::new, &[], &StaffLimits::default());
+        planned(OWNED, &format!("{OWNED}{row}\n")).freed(&task, &roster, BTreeSet::new, &StaffLimits::default());
     let [one] = freed.as_slice() else {
         return Err(format!("{} rows freed, not one", freed.len()).into());
     };
@@ -122,11 +122,11 @@ fn a_freed_row_naming_no_repo_of_a_multi_repo_task_goes_to_nobody_with_its_reaso
     Ok(())
 }
 
-/// test_a_freed_row_is_offered_only_to_members_co_take_accepts. Breaks: leave `skip` out, and the writer is offered
-/// its own row; drop `take_refusal`, and an architect and a member of another harness are offered a developer's row;
-/// read the recent asks on a write that frees nothing, and each such write reads the ledger.
+/// test_a_freed_row_is_offered_only_to_members_co_take_accepts. Breaks: drop `take_refusal`, and an architect and a
+/// member of another harness are offered a developer's row; read the recent asks on a write that frees nothing, and
+/// each such write reads the ledger.
 #[test]
-fn a_freed_row_goes_to_the_members_co_take_accepts_but_those_skipped() -> Outcome {
+fn a_freed_row_goes_to_the_members_co_take_accepts() -> Outcome {
     let desk = Desk::open()?;
     for (key, role, harness) in [
         ("dev-a", "developer", "claude"),
@@ -140,24 +140,17 @@ fn a_freed_row_goes_to_the_members_co_take_accepts_but_those_skipped() -> Outcom
     let roster = Roster::of(desk.store())?;
     let row = "| C. ring | free (developer) | `build/co/cli.py` |";
     let asked = || BTreeSet::from(["P-0007".parse::<DecisionId>().unwrap_or_else(|e| panic!("{e}"))]);
-    let freed = planned(OWNED, &format!("{OWNED}{row}\n")).freed(
-        &task,
-        &roster,
-        asked,
-        &["local_dev-b"],
-        &StaffLimits::default(),
-    );
+    let freed = planned(OWNED, &format!("{OWNED}{row}\n")).freed(&task, &roster, asked, &StaffLimits::default());
     let [one] = freed.as_slice() else {
         return Err(format!("{} rows freed, not one", freed.len()).into());
     };
     let takers: Vec<&str> = one.takers.iter().flatten().map(|m| m.name.as_str()).collect();
-    assert_eq!(takers, ["dev-a"]);
+    assert_eq!(takers, ["dev-a", "dev-b"]);
     assert!(one.asks.is_empty(), "the row cites no decision");
     let none = planned(OWNED, OWNED).freed(
         &task,
         &roster,
         || panic!("read with no row freed"),
-        &[],
         &StaffLimits::default(),
     );
     assert!(none.is_empty());
@@ -214,7 +207,7 @@ fn a_freed_row_passes_over_a_member_whose_limits_keep_it_from_the_repository() -
         }],
     };
     let line = "| C. ring | free (developer) | `build/co/cli.py` |";
-    let freed = planned(OWNED, &format!("{OWNED}{line}\n")).freed(&task, &roster, BTreeSet::new, &[], &limits);
+    let freed = planned(OWNED, &format!("{OWNED}{line}\n")).freed(&task, &roster, BTreeSet::new, &limits);
     let [one] = freed.as_slice() else {
         return Err(format!("{} rows freed, not one", freed.len()).into());
     };
@@ -230,9 +223,12 @@ fn a_freed_row_passes_over_a_member_whose_limits_keep_it_from_the_repository() -
         id: member.session.clone(),
         claude: None,
     };
-    let refused = task
-        .take_refusal(member, &session, &one.row, &limits)
-        .ok_or("a refusal")?;
+    let taker = Taker {
+        member,
+        session: &session,
+        limits: &limits,
+    };
+    let refused = task.take_refusal(&taker, &one.row).ok_or("a refusal")?;
     assert!(refused.to_string().contains(&words), "{refused}");
     Ok(())
 }
@@ -256,7 +252,7 @@ fn a_freed_row_never_reaches_a_member_that_is_off() -> Outcome {
         }],
     };
     let line = "| C. ring | free (developer) | `build/co/cli.py` |";
-    let freed = planned(OWNED, &format!("{OWNED}{line}\n")).freed(&task, &roster, BTreeSet::new, &[], &limits);
+    let freed = planned(OWNED, &format!("{OWNED}{line}\n")).freed(&task, &roster, BTreeSet::new, &limits);
     let [one] = freed.as_slice() else {
         return Err(format!("{} rows freed, not one", freed.len()).into());
     };
@@ -272,7 +268,14 @@ fn a_freed_row_never_reaches_a_member_that_is_off() -> Outcome {
         ..task
     };
     let refused = bare
-        .take_refusal(member, &session, &one.row, &limits)
+        .take_refusal(
+            &Taker {
+                member,
+                session: &session,
+                limits: &limits,
+            },
+            &one.row,
+        )
         .ok_or("a refusal")?;
     assert!(
         refused.to_string().contains("dev-b takes nothing (a test)"),

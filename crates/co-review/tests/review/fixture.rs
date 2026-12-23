@@ -11,6 +11,7 @@ use co_core::company::OWNER_WORD;
 use co_core::{At, Body, Build, Config, MergeTable, Refusal, ReposAdded};
 use co_fixtures::store::Clones;
 use co_fixtures::tasks::{REPO, TaskFolder};
+use co_review::block::Block;
 use co_review::company::{Company, CompanyError};
 use co_review::plan::{HandFile, Rewrite};
 use co_store::roster::{Change, FOLDER, Session};
@@ -19,6 +20,14 @@ use co_store::task::{LoadError, NoCarry, Tasks};
 
 /// The repo a two-repo task adds to the company's: the owner merges there and moves its bases.
 pub(crate) const SECOND_REPO: &str = "acme/infra";
+
+/// A question with no options, for whom the asking role escalates to.
+pub(crate) const STUCK: Block<'static> = Block {
+    what: "stuck",
+    options: &[],
+    recommend: "wait",
+    topic: None,
+};
 
 /// A test's result: any error fails it with its message.
 pub(crate) type Outcome<T = ()> = Result<T, Box<dyn Error>>;

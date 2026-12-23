@@ -12,11 +12,11 @@ use std::path::Path;
 use co_core::company::OWNER;
 use co_core::{Approvals, At, Build, Config, DecisionId};
 use co_fixtures::Suite;
-use co_ledger::LogError;
 use co_ledger::decisions::{
     Asker, Decision, Draft, Ends, Ledger, Level, Moment, Reach, Recall, Said, SaidError, Sorting, Source, SourceError,
     Unit, WORDS_DECIDE,
 };
+use co_ledger::{LogError, Signature};
 use co_store::store::{CURRENT, Store, StoreError};
 use co_store::task::{Task, TaskFile, Tasks};
 use jiff::civil::date;
@@ -740,8 +740,10 @@ fn a_rewritten_line_is_found_by_the_question_it_replaced() -> Outcome {
     let line = records.ledger()?.sort(
         added.id,
         sorting,
-        "dev-1",
-        "2026-12-22T10:00:00+00:00".parse()?,
+        Signature {
+            by: "dev-1",
+            at: "2026-12-22T10:00:00+00:00".parse()?,
+        },
         &records.approvals,
     )?;
     records.log.push_str(&format!("{line}\n"));

@@ -14,8 +14,9 @@ use clap::{ArgGroup, Args, Subcommand};
 use co_core::company::OWNER;
 use co_core::daemon::ask;
 use co_core::{DecisionId, NoteId, Plan, Refusal, TaskId};
+use co_ledger::Signature;
 use co_ledger::decisions::{self, Decision, Draft, Held, Ledger, Level, Said, WORDS_DECIDE};
-use co_ledger::notes::{self, Move, Notes, Source, State};
+use co_ledger::notes::{self, Move, Moving, Notes, Source, State};
 use co_messages::envelope::{Kind, Outgoing, SendRoute};
 use co_review::company::Company;
 use co_store::store::Write;
@@ -194,15 +195,19 @@ impl DecisionAdd {
             let mut rechecked = Vec::new();
             if let Some(old) = decision.supersedes {
                 let (by, why) = (office.caller()?, format!("{} replaces {old}", decision.id));
+                let signature = Signature {
+                    by: &by,
+                    at: office.now,
+                };
                 let mut lines = Vec::new();
                 for standing in notes.resting_on(&Source::Decision { id: old }) {
                     if standing.state == State::Live {
                         let id = standing.note.id;
-                        lines.push(
-                            notes
-                                .move_to(id, Move::Waiting, &why, &by, office.now, &office.config.approvals)?
-                                .1,
-                        );
+                        let moving = Moving {
+                            to: Move::Waiting,
+                            because: &why,
+                        };
+                        lines.push(notes.move_to(id, moving, signature, &office.config.approvals)?.1);
                         rechecked.push(id);
                     }
                 }
@@ -260,7 +265,18 @@ impl DecisionEnd {
             office.managers("the decision ledger belongs")?;
             let ledger = write.read_log(decisions::LOG.folder)?.parse::<Ledger>()?;
             let approvals = &office.config.approvals;
-            let line = ledger.end(self.id, &self.why, &office.caller()?, office.now, approvals)?;
+            let line = {
+                let by = office.caller()?;
+                ledger.end(
+                    self.id,
+                    &self.why,
+                    Signature {
+                        by: &by,
+                        at: office.now,
+                    },
+                    approvals,
+                )?
+            };
             write.add_lines(decisions::LOG.folder, &[line], "decision ended")?;
             office.print_pages(write, ledger.recorded(self.id))?;
             Ok(format!("{} is over: {}\n", self.id, self.why))

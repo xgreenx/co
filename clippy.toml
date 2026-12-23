@@ -1,0 +1,2 @@
+# A function with more parameters takes a type that holds them.
+too-many-arguments-threshold = 5

@@ -2,7 +2,8 @@
 
 use clap::{Args, Subcommand, ValueEnum};
 use co_core::NoteId;
-use co_ledger::notes::{self, Ending, Move, Notes};
+use co_ledger::Signature;
+use co_ledger::notes::{self, Ending, Move, Moving, Notes};
 
 use super::ledger::{LedgerError, Office};
 
@@ -72,7 +73,18 @@ impl NoteCommand {
         office.store.write(|write| {
             let by = office.caller()?;
             let notes = write.read_log(notes::LOG.folder)?.parse::<Notes>()?;
-            let (standing, line) = notes.move_to(id, to, &because, &by, office.now, &office.config.approvals)?;
+            let (standing, line) = {
+                let moving = Moving { to, because: &because };
+                notes.move_to(
+                    id,
+                    moving,
+                    Signature {
+                        by: &by,
+                        at: office.now,
+                    },
+                    &office.config.approvals,
+                )?
+            };
             write.add_lines(notes::LOG.folder, &[line], "note moved")?;
             Ok(format!("{id} is {}\n", standing.state))
         })

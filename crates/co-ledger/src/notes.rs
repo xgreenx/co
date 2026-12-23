@@ -26,6 +26,7 @@ use std::str::FromStr;
 
 use crate::blank;
 use crate::log::{Log, LogError, Version};
+use crate::signature::Signature;
 
 /// The notes log.
 pub const LOG: Log = Log { folder: "notes" };
@@ -105,6 +106,15 @@ pub enum Ending {
     Wrong,
     /// It was shown and does not help.
     Unhelpful,
+}
+
+/// A move, and the reason it is made.
+#[derive(Clone, Debug)]
+pub struct Moving<'a> {
+    /// Where the note goes.
+    pub to: Move,
+    /// Why.
+    pub because: &'a str,
 }
 
 /// Where a member moves a note.
@@ -314,18 +324,17 @@ impl Notes {
         self.with(note.id, Row::Added(Box::new(note)))
     }
 
-    /// The note `id` once `by` moved it `to` at `now` because of `because`, and the line that records it.
+    /// The note `id` moved as `moving` says, signed `signature`, and the line that records it.
     /// Refused when the reason or a reader's topic is empty or holds a credential `approvals` names, or when its text put
     /// right is none a note may have.
     pub fn move_to(
         &self,
         id: NoteId,
-        to: Move,
-        because: &str,
-        by: &str,
-        now: At,
+        moving: Moving<'_>,
+        signature: Signature<'_>,
         approvals: &Approvals,
     ) -> Result<(Standing, String), Refusal> {
+        let Moving { to, because } = moving;
         let Standing { state, note, .. } = self.note(id)?;
         if !state.allows(&to) {
             return Err(Refusal::new(format!(
@@ -351,8 +360,8 @@ impl Notes {
         form::refuse_secret([because], approvals)?;
         let row = Row::Moved {
             id,
-            at: now,
-            by: by.to_owned(),
+            at: signature.at,
+            by: signature.by.to_owned(),
             to,
             because: because.to_owned(),
         };

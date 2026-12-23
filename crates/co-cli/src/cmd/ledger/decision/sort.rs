@@ -4,6 +4,7 @@ use std::collections::BTreeSet;
 
 use clap::Args;
 use co_core::{DecisionId, Refusal};
+use co_ledger::Signature;
 use co_ledger::decisions::{self, Ends, Ledger, Level, Reach, Sorting};
 use serde::Deserialize;
 
@@ -91,7 +92,17 @@ impl DecisionSort {
                         .reach
                         .check(&*write, &projects)
                         .map_err(|error| Refusal::new(error.to_string()))
-                        .and_then(|()| ledger.sort(*id, sorting.clone(), &by, office.now, approvals)),
+                        .and_then(|()| {
+                            ledger.sort(
+                                *id,
+                                sorting.clone(),
+                                Signature {
+                                    by: &by,
+                                    at: office.now,
+                                },
+                                approvals,
+                            )
+                        }),
                 };
                 match line {
                     Ok(line) => lines.push(line),
@@ -111,7 +122,15 @@ impl DecisionSort {
                 if !replaced_by.is_empty() && after.replacing(*id).is_empty() {
                     let news: Vec<String> = replaced_by.iter().map(ToString::to_string).collect();
                     let why = format!("replaced by {}", news.join(", "));
-                    lines.push(after.end(*id, &why, &by, office.now, approvals)?);
+                    lines.push(after.end(
+                        *id,
+                        &why,
+                        Signature {
+                            by: &by,
+                            at: office.now,
+                        },
+                        approvals,
+                    )?);
                 }
             }
             write.add_lines(decisions::LOG.folder, &lines, "decisions sorted")?;

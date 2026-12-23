@@ -6,7 +6,8 @@ use std::sync::Arc;
 use co_core::{Approvals, At, Build, Config, NoteId, WATCHER};
 use co_fixtures::github::FakeGitHub;
 use co_fixtures::store::Clones;
-use co_ledger::notes::{self, Form, Move, Needed, Notes, Place, Source, State, Topic, Without};
+use co_ledger::Signature;
+use co_ledger::notes::{self, Form, Move, Moving, Needed, Notes, Place, Source, State, Topic, Without};
 use co_store::store::{Store, StoreError, Writers};
 use co_watch::duty::Duty;
 use co_watch::notesources::{NoteSources, SourcesTold};
@@ -85,7 +86,15 @@ impl Desk {
     }
 
     fn moved(store: &Store, id: NoteId, to: Move) -> Outcome {
-        let (_, line) = Notes::of(store)?.move_to(id, to, "read", "reader", NOW.parse()?, &Desk::approvals()?)?;
+        let (_, line) = Notes::of(store)?.move_to(
+            id,
+            Moving { to, because: "read" },
+            Signature {
+                by: "reader",
+                at: NOW.parse()?,
+            },
+            &Desk::approvals()?,
+        )?;
         store.log(notes::LOG.folder, "note", |_| Ok::<_, StoreError>(vec![line]))?;
         Ok(())
     }

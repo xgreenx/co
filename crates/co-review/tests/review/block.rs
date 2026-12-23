@@ -2,9 +2,10 @@
 //! text both carry.
 
 use co_core::company::OWNER_WORD;
+use co_review::block::Block;
 use co_store::task::Tasks;
 
-use crate::fixture::{Desk, Outcome, Refused};
+use crate::fixture::{Desk, Outcome, Refused, STUCK};
 
 /// A fake GitHub token, built here so no credential-shaped literal sits in the source.
 fn token() -> String {
@@ -23,7 +24,12 @@ fn a_blocker_goes_up_its_roles_chain_or_to_its_topics_owner() -> Outcome {
         ("manager", None, "B3", OWNER_WORD),
     ] {
         let options = ["lock the store".to_owned(), "wait".to_owned()];
-        let task = desk.co(key).block(&desk.task, "stuck", &options, "wait", topic)?;
+        let block = Block {
+            options: &options,
+            topic,
+            ..STUCK
+        };
+        let task = desk.co(key).block(&desk.task, &block)?;
         let blocker = &task.blockers.get(id).ok_or(id)?.body;
         assert_eq!((blocker.role.as_str(), blocker.to.as_str()), (key, to), "{id}");
         let asked = (
@@ -33,10 +39,11 @@ fn a_blocker_goes_up_its_roles_chain_or_to_its_topics_owner() -> Outcome {
         );
         assert_eq!(asked, ("stuck", options.as_slice(), "wait"), "{id}");
     }
-    let refusal = desk
-        .co("developer")
-        .block(&desk.task, "stuck", &[], "wait", Some("nope"))
-        .refused();
+    let nowhere = Block {
+        topic: Some("nope"),
+        ..STUCK
+    };
+    let refusal = desk.co("developer").block(&desk.task, &nowhere).refused();
     assert!(refusal.contains("no escalation topic \"nope\""), "{refusal}");
     assert_eq!(desk.store().load(&desk.task)?.blockers.len(), 3);
     Ok(())
@@ -49,7 +56,7 @@ fn an_unknown_or_answered_blocker_is_refused() -> Outcome {
     let desk = Desk::open()?;
     let refusal = desk.co("manager").resolve(&desk.task, "B9", "x").refused();
     assert_eq!(refusal, format!("no open blocker B9 in {}.", desk.task));
-    desk.co("developer").block(&desk.task, "stuck", &[], "wait", None)?;
+    desk.co("developer").block(&desk.task, &STUCK)?;
     desk.co("manager").resolve(&desk.task, "B1", "go")?;
     let refusal = desk.co("manager").resolve(&desk.task, "B1", "again").refused();
     assert_eq!(refusal, format!("no open blocker B1 in {}.", desk.task));
@@ -63,7 +70,7 @@ fn an_unknown_or_answered_blocker_is_refused() -> Outcome {
 fn only_the_addressee_or_the_manager_answers_a_blocker() -> Outcome {
     for answerer in ["team-lead", "manager"] {
         let desk = Desk::open()?;
-        desk.co("developer").block(&desk.task, "stuck", &[], "wait", None)?;
+        desk.co("developer").block(&desk.task, &STUCK)?;
         let refusal = desk.co("peer").resolve(&desk.task, "B1", "go").refused();
         assert!(
             refusal.starts_with("B1 is addressed to team-lead; this session is "),
@@ -91,14 +98,17 @@ fn a_credential_in_a_blocker_or_its_answer_is_refused() -> Outcome {
         ("stuck", &[], &token),
     ];
     for (what, options, recommend) in cases {
-        let refusal = desk
-            .co("developer")
-            .block(&desk.task, what, options, recommend, None)
-            .refused();
+        let block = Block {
+            what,
+            options,
+            recommend,
+            topic: None,
+        };
+        let refusal = desk.co("developer").block(&desk.task, &block).refused();
         assert!(refusal.contains("holds a credential"), "{refusal}");
     }
     assert!(desk.store().load(&desk.task)?.blockers.is_empty());
-    desk.co("developer").block(&desk.task, "stuck", &[], "wait", None)?;
+    desk.co("developer").block(&desk.task, &STUCK)?;
     let answer = format!("use AKIA{}", "B".repeat(16));
     let refusal = desk.co("team-lead").resolve(&desk.task, "B1", &answer).refused();
     assert!(refusal.contains("holds a credential"), "{refusal}");
@@ -111,9 +121,9 @@ fn a_credential_in_a_blocker_or_its_answer_is_refused() -> Outcome {
 #[test]
 fn a_session_outside_the_task_neither_blocks_nor_answers() -> Outcome {
     let desk = Desk::open()?;
-    let refusal = desk.co("board").block(&desk.task, "stuck", &[], "wait", None).refused();
+    let refusal = desk.co("board").block(&desk.task, &STUCK).refused();
     assert!(refusal.contains("is not a member of"), "{refusal}");
-    desk.co("developer").block(&desk.task, "stuck", &[], "wait", None)?;
+    desk.co("developer").block(&desk.task, &STUCK)?;
     let refusal = desk.co("board").resolve(&desk.task, "B1", "go").refused();
     assert!(refusal.contains("is not a member of"), "{refusal}");
     let task = desk.store().load(&desk.task)?;

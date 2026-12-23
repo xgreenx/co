@@ -67,7 +67,16 @@ impl Command for MsgArgs {
                 let github = || company.github().map(|gh| Box::new(gh) as Box<dyn GitHub>);
                 let method = |repo: &Repo| company.config().map(|config| config.approvals.merge.method_of(repo));
                 let filtered = company.env().0.contains_key(OsStr::new(CLAUDE_CHILD)) && io::stdout().filtered();
-                desk.run(msg, &github, &method, filtered, &mut *ctx.out)
+                let daemon = desk.daemon()?;
+                msg.run(&mut Mail {
+                    daemon: &daemon,
+                    github: &github,
+                    method: &method,
+                    home: &desk.home,
+                    session: &desk.session,
+                    filtered,
+                    out: &mut *ctx.out,
+                })
             }
             MsgArgs::Msg(MsgCommand::Ring(ring)) => ring.run(),
         }
@@ -131,28 +140,6 @@ impl Desk {
             false => StoreKind::Company,
         };
         Ok(Socket::of(&StoreId::of(&self.tasks)?, kind)?)
-    }
-
-    /// Runs `msg` against the store's daemon, with the GitHub `github` opens and the merge method `method` names where it
-    /// needs them, printing to `out`. `filtered` as [`Mail::filtered`] says.
-    pub fn run(
-        &self,
-        msg: Msg,
-        github: &Opener<'_>,
-        method: &Methods<'_>,
-        filtered: bool,
-        out: &mut dyn Write,
-    ) -> Result<ExitCode, Refusal> {
-        let daemon = self.daemon()?;
-        msg.run(&mut Mail {
-            daemon: &daemon,
-            github,
-            method,
-            home: &self.home,
-            session: &self.session,
-            filtered,
-            out,
-        })
     }
 }
 

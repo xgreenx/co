@@ -10,7 +10,7 @@ use clap::{Args, Subcommand};
 use co_core::{At, Home, Refusal, daemon};
 use co_messages::envelope::{UnpublishedAsk, UnpublishedRoute};
 use co_messages::queue::QueueCheck;
-use co_review::company::{Company as Review, Pin};
+use co_review::company::{Company as Review, NewTask, Pin};
 use co_store::board::{BoardRoute, Form};
 use co_store::publish::{AppLogin, Pause, Publisher, Stall};
 use co_store::queue::{Queue, QueueRoute};
@@ -91,7 +91,12 @@ impl NewArgs {
             session: company.session()?.clone(),
             carry: Box::new(NoCarry),
         };
-        co.new_task(&self.title, &self.repos, &pin, head.gh(), &main)
+        let new = NewTask {
+            title: &self.title,
+            repos: &self.repos,
+            pin: &pin,
+        };
+        co.new_task(&new, head.gh(), &main)
             .map_err(|e| Refusal::new(e.to_string()))
     }
 }

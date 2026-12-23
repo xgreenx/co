@@ -18,9 +18,9 @@ use co_fixtures::github::FakeGitHub;
 use co_fixtures::tasks::{TaskFolder, URL, session, verdict_of};
 use co_github::github::pull_request::{Account, Label};
 use co_github::{Login, SearchHit, SearchKind};
-use co_ledger::Day;
 use co_ledger::decisions::{self, Draft, Ends, Ledger, Level, Reach};
-use co_ledger::notes::{self, Form, Move, Needed, Notes, Source, Topic, Without};
+use co_ledger::notes::{self, Form, Move, Moving, Needed, Notes, Source, Topic, Without};
+use co_ledger::{Day, Signature};
 use co_messages::envelope::{Envelope, InboxAsk, InboxRoute, Kind, Message, Received, Sender};
 use co_store::store::Writer;
 use co_store::task::{LoadError, NoCarry};
@@ -699,13 +699,14 @@ impl Desk {
             .write(|write| write.add_lines(notes::LOG.folder, &[first], "note"))?;
         let (_, second) = Notes::of(self.folder.store())?.move_to(
             id,
-            Move::Live {
-                topic: None,
-                text: None,
+            Moving {
+                to: Move::Live {
+                    topic: None,
+                    text: None,
+                },
+                because: "it holds",
             },
-            "it holds",
-            "reader",
-            now,
+            Signature { by: "reader", at: now },
             &self.config.approvals,
         )?;
         self.folder
@@ -860,13 +861,17 @@ fn recall_answers_everybody_from_the_live_notes() -> Outcome {
                     let known = write.read_log(notes::LOG.folder)?.parse::<Notes>()?;
                     let (_, line) = known.move_to(
                         standing.note.id,
-                        Move::Live {
-                            topic: None,
-                            text: None,
+                        Moving {
+                            to: Move::Live {
+                                topic: None,
+                                text: None,
+                            },
+                            because: "read",
                         },
-                        "read",
-                        "reader-1",
-                        now,
+                        Signature {
+                            by: "reader-1",
+                            at: now,
+                        },
                         &desk.config.approvals,
                     )?;
                     write.add_lines(notes::LOG.folder, &[line], "note")?;
