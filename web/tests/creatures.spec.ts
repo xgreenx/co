@@ -105,13 +105,29 @@ test('a role is drawn as the creature the company gives it, and its name knows h
   const look = await flock()
   const all = crowd(look, spot)
   // One waits for the other, far below it, and so looks straight down.
-  const members = (['Ada', 'Bo'] as const).map((name) => ({ name, role: name === 'Ada' ? 'cook' : null, state: 'idle' as const, since: null }))
+  const members = (['Ada', 'Bo'] as const).map((name) => ({
+    name,
+    role: name === 'Ada' ? 'cook' : null,
+    state: 'idle' as const,
+    since: null,
+  }))
   const at = '2026-05-04T10:00:00Z'
-  const ask: OpenAsk = { id: 'M-0001', since: at, from: 'Ada', to: 'Bo', read: null, review: false, state: 'waiting', task: 'T-0001' }
+  const ask: OpenAsk = {
+    id: 'M-0001',
+    since: at,
+    from: 'Ada',
+    to: 'Bo',
+    read: null,
+    review: false,
+    state: 'waiting',
+    task: 'T-0001',
+  }
   const drawnAs = (kind: string) => {
     all.update({ tasks: { tasks: [], unread: 0 }, members: { members }, look: { creatures: { cook: kind } } })
     all.live({ moves: { asks: [ask], messages: [], more: false } }, false)
-    const { drawn: [ada] } = all.frame(1, true, [], eye(from(40)), HEIGHT, 1)
+    const {
+      drawn: [ada],
+    } = all.frame(1, true, [], eye(from(40)), HEIGHT, 1)
     return { reach: ada!.reach, bodies: drawn(look.object).map((one) => look.object.children.indexOf(one)) }
   }
   const [needle, moth] = [drawnAs('needle'), drawnAs('moth')]
