@@ -10,14 +10,13 @@ use std::thread;
 use std::time::Duration;
 
 use co_core::{
-    At, Blocker, Body, Build, Config, Created, Decision, Event, Joined, Limit, Never, PrLinked, PrSettled, PrState,
-    Resolved, RouteName, Routed, Routing, StaffLimits, StepTaken, StoreJson, Verdict,
+    At, Blocker, Body, Build, Config, Created, Decision, Event, Joined, Limit, Moved, Never, Orbit, PrLinked,
+    PrSettled, PrState, Resolved, RouteName, Routed, Routing, StaffLimits, StepTaken, StoreJson, Verdict,
 };
 use co_fixtures::github::{Batch, FakeGitHub};
 use co_fixtures::logs::Warnings;
 use co_fixtures::{Suite, member_name};
 use co_store::board::{Board, Listed, ListedSeat, Member, OpenBlocker, Pr, Table};
-use co_store::orbit::{Move, Orbit, Place};
 use co_store::page::Page;
 use co_store::publish::LOG;
 use co_store::roster::{Change, Seating, Session, Sitter};
@@ -227,7 +226,7 @@ impl Case {
     }
 
     fn listed(&self, standing: &Seating) -> Listed {
-        Listed::of(&self.task(), standing, None)
+        Listed::of(&self.task(), standing)
     }
 
     /// The PR `url` as the board shows it.
@@ -335,14 +334,6 @@ fn its_authors_own_position_is_nobodys_seat_unless_another_member_holds_it() {
     assert_eq!(case.pr(FIRST, &another).seats, [peer, held]);
 }
 
-/// On [`Orbit::Next`] since `time`.
-fn next(time: &str) -> Place {
-    Place {
-        orbit: Orbit::Next,
-        since: at(time),
-    }
-}
-
 /// The board's document of the task `a_listed_task_writes_as_the_boards_document_and_reads_back` lists, as `co task list
 /// --json` wrote it before its tasks derived their serde.
 const WRITTEN: &str = r#"{"id": "T-0001", "title": "Gate dry run", "step": "execution", "route": "direct", "steps": [{"step": "intake", "at": "2026-12-17T10:00:00+00:00", "note": ""}, {"step": "triage", "at": "2026-12-17T10:00:00+00:00", "note": ""}, {"step": "execution", "at": "2026-12-17T10:00:00+00:00", "note": ""}], "members": [{"session": "local_manager", "role": "manager", "name": "", "repo": null, "claude": ["claude-manager"]}, {"session": "local_developer", "role": "developer", "name": "dry-developer", "repo": null, "claude": []}, {"session": "local_peer", "role": "developer", "name": "dry-peer", "repo": null, "claude": []}, {"session": "local_team-lead", "role": "team-lead", "name": "dry-team-lead", "repo": null, "claude": []}, {"session": "local_security-auditor", "role": "security-auditor", "name": "dry-security-auditor", "repo": null, "claude": []}, {"session": "local_architect", "role": "architect", "name": "dry-architect", "repo": null, "claude": []}], "prs": [{"url": "https://github.com/ada/company/pull/9", "author": "local_developer", "linked": "2026-12-17T10:00:00+00:00", "turn": {"who": "reviewers", "since": "2026-12-17T10:03:00+00:00", "sha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "notify": ["local_peer", "local_security-auditor"], "missing": [["developer"], ["security-auditor"]], "decide": []}, "seats": [{"roles": ["developer"], "state": "waiting", "holders": ["local_peer"]}, {"roles": ["security-auditor"], "state": "waiting", "holders": ["local_security-auditor"]}], "rounds": [{"sha": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb", "at": "2026-12-17T10:01:00+00:00", "by": ["developer"]}]}], "blockers": [{"id": "B1", "role": "developer", "what": "Which lock?", "to": "team-lead", "at": "2026-12-17T10:05:00+00:00"}], "orbit": "next", "placed": "2026-12-17T10:06:00+00:00", "decisions": 0}"#;
@@ -354,7 +345,8 @@ fn a_listed_task_writes_as_the_boards_document_and_reads_back() -> Outcome {
     case.at("10:01").verdict("peer", Decision::Changes, OLD, GROUPS);
     case.at("10:03").verdict("developer", Decision::Approve, HEAD, GROUPS);
     case.at("10:05").block("developer", 1, "Which lock?");
-    let listed = Listed::of(&case.task(), &Seating::default(), Some(next("10:06")));
+    case.at("10:06").by("manager", Moved { to: Orbit::Next });
+    let listed = Listed::of(&case.task(), &Seating::default());
     let json = StoreJson { ascii: false }.write(&listed)?;
     assert_eq!(json, WRITTEN);
     assert_eq!(serde_json::from_str::<Listed>(&json)?, listed);
@@ -580,7 +572,7 @@ fn the_page_of_a_task_holds_what_is_open() -> Outcome {
     let mut github = FakeGitHub::new();
     github.states.insert(URL.into(), PrState::Merged);
     let loaded = folder.store.load(&task)?;
-    let since = Listed::of(&loaded, &standing(&[]), None).prs[1].turn.since;
+    let since = Listed::of(&loaded, &standing(&[])).prs[1].turn.since;
 
     let page = Page::of(&folder.store, &loaded, Some(&github))?;
 
@@ -700,12 +692,7 @@ fn the_board_lists_open_tasks_by_orbit() -> Outcome {
         .map(|name| folder.create(name))
         .collect::<Result<_, _>>()?;
     for (id, to) in [(&ids[0], Orbit::Later), (&ids[2], Orbit::Now)] {
-        folder.store.move_to_orbit(Move {
-            at: at("10:00"),
-            session: "local_manager".into(),
-            task: id.parse()?,
-            to,
-        })?;
+        folder.append(id, "manager", Moved { to }, None)?;
     }
     let board = Board::of(&folder.store, &StaffLimits::default())?;
     let listed: Vec<_> = board
@@ -713,12 +700,14 @@ fn the_board_lists_open_tasks_by_orbit() -> Outcome {
         .iter()
         .map(|task| (&task.id, task.orbit, task.placed))
         .collect();
-    let placed = Some(at("10:00"));
+    let since = |id: &String| Ok::<_, LoadError>(folder.store.load(id)?.place().map(|place| place.since));
+    let (later, now) = (since(&ids[0])?, since(&ids[2])?);
+    assert!(later.is_some() && now.is_some());
     assert_eq!(
         listed,
         [
-            (&ids[2], Some(Orbit::Now), placed),
-            (&ids[0], Some(Orbit::Later), placed),
+            (&ids[2], Some(Orbit::Now), now),
+            (&ids[0], Some(Orbit::Later), later),
             (&ids[1], None, None)
         ]
     );
@@ -830,7 +819,8 @@ fn the_board_writes_its_document() -> Outcome {
     let mut case = Case::new();
     case.at("10:01").verdict("peer", Decision::Changes, OLD, GROUPS);
     case.at("10:02").block("developer", 1, "Which lock?");
-    let listed = Listed::of(&case.task(), &Seating::default(), Some(next("10:06")));
+    case.at("10:06").by("manager", Moved { to: Orbit::Next });
+    let listed = Listed::of(&case.task(), &Seating::default());
     let board = Board {
         tasks: vec![listed],
         unreadable: BTreeMap::from([("T-0009".to_owned(), "event 1: no `created`".to_owned())]),

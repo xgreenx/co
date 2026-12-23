@@ -1,197 +1,72 @@
-//! The log of moves: where each move places a task, the list's order from it, and what is refused.
+//! Where each move places a task, and the list's order from it.
 
 use std::error::Error;
 
-use co_core::{At, Build, Config, Routing, StepTaken};
-use co_fixtures::Suite;
-use co_store::orbit::{FOLDER, Move, Orbit, OrbitError, Orbits};
-use co_store::roster::Session;
-use co_store::store::{Store, Writer};
-use co_store::task::{LoadError, NoCarry, Tasks};
+use co_core::{Body, Created, Event, Moved, Orbit, StepTaken};
+use co_store::task::{Place, Task};
 
-type Outcome = Result<(), Box<dyn Error>>;
-
-/// A task's title, with its orbit.
-type Entry = (String, Option<Orbit>);
-
-/// When each move is written: all in one second, as a script writes them.
-const AT: &str = "2026-12-17T10:00:00+00:00";
-
-/// A store with five open tasks, titled `a` to `e` in the order of their ids.
-struct Sky {
-    store: Store,
-    routing: Routing,
-    manager: Session,
-    _suite: Suite,
-}
-
-impl Sky {
-    fn new() -> Result<Sky, Box<dyn Error>> {
-        let suite = Suite::open()?;
-        let build = Build::compiled();
-        let sky = Sky {
-            store: Store::folder(suite.root().join("tasks")),
-            routing: Config::load(&build)?.routing,
-            manager: Session {
-                id: "local_manager".into(),
-                claude: None,
-            },
-            _suite: suite,
-        };
-        for title in ["a", "b", "c", "d", "e"] {
-            sky.store
-                .create(title, &["ada/company".into()], sky.writer(&mut NoCarry), &build)?;
-        }
-        Ok(sky)
-    }
-
-    fn writer<'w>(&'w self, carry: &'w mut NoCarry) -> Writer<'w, NoCarry> {
-        Writer {
-            session: &self.manager,
-            routing: &self.routing,
-            carry,
-        }
-    }
-
-    /// The id of the task titled `title`.
-    fn id(&self, title: &str) -> Result<String, Box<dyn Error>> {
-        let task = self.store.tasks()?.tasks.into_iter().find(|task| task.title == title);
-        Ok(task.ok_or("no such task")?.id)
-    }
-
-    /// The manager's move of the task titled `title`.
-    fn place(&self, title: &str, to: Orbit) -> Result<Result<(), OrbitError>, Box<dyn Error>> {
-        Ok(self.store.move_to_orbit(Move {
-            at: AT.parse()?,
-            session: "local_manager".into(),
-            task: self.id(title)?.parse()?,
-            to,
-        }))
-    }
-
-    /// The titles in the list's order, each with its orbit.
-    fn listed(&self) -> Result<Vec<Entry>, Box<dyn Error>> {
-        let orbits = Orbits::of(&self.store)?;
-        let mut tasks = self.store.tasks()?.tasks;
-        orbits.sort(&mut tasks);
-        let listed = |task: &co_store::task::Task| (task.title.clone(), orbits.place(task).map(|place| place.orbit));
-        Ok(tasks.iter().map(listed).collect())
-    }
-
-    /// Closes the task titled `title`.
-    fn close(&self, title: &str) -> Outcome {
-        let done = StepTaken {
-            step: "done".into(),
-            note: "stopped: test".into(),
-        };
-        let mut carry = NoCarry;
-        let writer = self.writer(&mut carry);
-        self.store
-            .append(&self.id(title)?, |_| Ok::<_, LoadError>(done.into()), writer, None)?;
-        Ok(())
-    }
-}
-
-/// `pairs` as [`Sky::listed`] gives them.
-fn listed(pairs: &[(&str, Option<Orbit>)]) -> Vec<Entry> {
-    pairs
-        .iter()
-        .map(|(title, orbit)| ((*title).to_owned(), *orbit))
-        .collect()
-}
-
-/// The list goes by orbit, on each the longest placed first; the tasks nobody placed follow, and the closed ones end
-/// it. Break: insert a moved task in its old turn, or leave `!task.open()` out of the sort's key.
-#[test]
-fn the_list_goes_by_orbit_and_a_moved_task_goes_last_on_its_own() -> Outcome {
-    let sky = Sky::new()?;
-    for (title, to) in [
-        ("e", Orbit::Later),
-        ("d", Orbit::Now),
-        ("c", Orbit::Now),
-        ("a", Orbit::Next),
-    ] {
-        sky.place(title, to)??;
-    }
-    let (now, next, later) = (Some(Orbit::Now), Some(Orbit::Next), Some(Orbit::Later));
-    assert_eq!(
-        sky.listed()?,
-        listed(&[("d", now), ("c", now), ("a", next), ("e", later), ("b", None)])
-    );
-
-    sky.place("d", Orbit::Next)??;
-    sky.place("d", Orbit::Now)??;
-    sky.close("a")?;
-    assert_eq!(
-        sky.listed()?,
-        listed(&[("c", now), ("d", now), ("e", later), ("b", None), ("a", None)])
-    );
-    Ok(())
-}
-
-/// A move is one line, with who made it.
-#[test]
-fn a_move_writes_one_line() -> Outcome {
-    let sky = Sky::new()?;
-    sky.place("b", Orbit::Next)??;
-    let b = sky.id("b")?;
-    assert_eq!(
-        sky.store.read_log(FOLDER)?,
-        format!(
-            "{{\"v\": 1, \"kind\": \"moved\", \"at\": \"{AT}\", \"session\": \"local_manager\", \"task\": \"{b}\", \
-             \"to\": \"next\"}}\n"
-        )
-    );
-    Ok(())
-}
-
-/// A closed task and one the store does not hold are refused, and nothing is written. Break: place without the check.
-#[test]
-fn only_an_open_task_is_placed() -> Outcome {
-    let sky = Sky::new()?;
-    sky.close("b")?;
-    let closed = sky.place("b", Orbit::Now)?.map_err(|error| error.to_string());
-    let b = sky.id("b")?;
-    assert_eq!(closed, Err(format!("{b} is closed; only an open task has an orbit")));
-    let unknown = sky.store.move_to_orbit(Move {
-        at: AT.parse::<At>()?,
-        session: "local_manager".into(),
-        task: "T-9999".parse()?,
-        to: Orbit::Now,
-    });
-    assert!(matches!(unknown, Err(OrbitError::Task(LoadError::NoTask { .. }))));
-    assert_eq!(sky.store.read_log(FOLDER)?, "");
-    Ok(())
-}
-
-/// A line of another kind places nothing. A line that is no JSON, of a newer version or with an unknown orbit is
-/// refused by its number. Break: read the version as any number.
-#[test]
-fn a_line_that_does_not_read_is_named_and_another_kind_passed_over() -> Outcome {
-    let line = |v: u32, to: &str| {
-        format!(
-            "{{\"v\": {v}, \"kind\": \"moved\", \"at\": \"{AT}\", \"session\": \"m\", \"task\": \"T-0001\", \
-             \"to\": \"{to}\"}}\n"
-        )
+/// A task whose log holds its creation at 10:00 and then `bodies`, each at its time of the same day.
+fn task(id: &str, bodies: &[(&str, Body)]) -> Result<Task, Box<dyn Error>> {
+    let created = Created {
+        title: id.into(),
+        repos: Vec::new(),
     };
-    let other = format!("{{\"v\": 1, \"kind\": \"ranked\", \"at\": \"{AT}\", \"of\": \"feature\", \"tasks\": []}}\n");
-    assert_eq!(other.parse::<Orbits>()?, Orbits::default());
-    assert_ne!(line(1, "now").parse::<Orbits>()?, Orbits::default());
-    for broken in ["not json\n".to_owned(), line(2, "now"), line(1, "soon")] {
-        match format!("{other}{broken}").parse::<Orbits>() {
-            Err(OrbitError::Line { line, .. }) => assert_eq!(line, 2, "{broken}"),
-            read => return Err(format!("not refused: {read:?}").into()),
-        }
+    let mut events = Vec::new();
+    for (time, body) in [("10:00:00", created.into())].iter().chain(bodies) {
+        events.push(Event {
+            at: format!("2026-12-17T{time}+00:00").parse()?,
+            session: "local_manager".into(),
+            body: body.clone(),
+        });
     }
+    Ok(Task::fold(id, events)?)
+}
+
+fn to(orbit: Orbit) -> Body {
+    Moved { to: orbit }.into()
+}
+
+fn step(name: &str) -> Body {
+    StepTaken {
+        step: name.into(),
+        note: "stopped: test".into(),
+    }
+    .into()
+}
+
+/// The list goes by orbit, on each the longest placed first and two placed at once by id; the tasks nobody placed
+/// follow, and the closed ones end it. Break: compare the ids before the places, or read a closed task's place.
+#[test]
+fn the_list_goes_by_orbit_and_a_moved_task_goes_last_on_its_own() -> Result<(), Box<dyn Error>> {
+    let mut tasks = vec![
+        task("T-0001", &[("10:01:00", to(Orbit::Now)), ("10:02:00", step("done"))])?,
+        task("T-0002", &[])?,
+        task("T-0003", &[("10:01:00", to(Orbit::Now)), ("10:04:00", to(Orbit::Now))])?,
+        task("T-0004", &[("10:03:00", to(Orbit::Now))])?,
+        task("T-0005", &[("10:01:00", to(Orbit::Later))])?,
+        task("T-0007", &[("10:05:00", to(Orbit::Next))])?,
+        task("T-0006", &[("10:05:00", to(Orbit::Next))])?,
+    ];
+    tasks.sort_by(Task::by_orbit);
+    let ids: Vec<&str> = tasks.iter().map(|task| task.id.as_str()).collect();
+    assert_eq!(
+        ids,
+        ["T-0004", "T-0003", "T-0006", "T-0007", "T-0005", "T-0002", "T-0001"]
+    );
     Ok(())
 }
 
-/// An orbit reads as its name and nothing else.
+/// The later line of a log wins, in one second too, and a closed task has no place. Break: keep the first move.
 #[test]
-fn an_orbit_reads_as_its_name() {
-    for orbit in [Orbit::Now, Orbit::Next, Orbit::Later] {
-        assert_eq!(orbit.to_string().parse(), Ok(orbit));
-    }
-    let refused = "Now".parse::<Orbit>().map_err(|refusal| refusal.to_string());
-    assert_eq!(refused, Err(r#"no orbit "Now"; orbits: now, next, later"#.to_owned()));
+fn a_task_stands_where_its_last_move_placed_it() -> Result<(), Box<dyn Error>> {
+    let moves = [("10:01:00", to(Orbit::Later)), ("10:01:00", to(Orbit::Now))];
+    let now = Place {
+        orbit: Orbit::Now,
+        since: "2026-12-17T10:01:00+00:00".parse()?,
+    };
+    assert_eq!(task("T-0001", &moves)?.place(), Some(now));
+    let [first, last] = moves;
+    let closed = task("T-0001", &[first, last, ("10:02:00", step("done"))])?;
+    assert_eq!(closed.place(), None);
+    Ok(())
 }

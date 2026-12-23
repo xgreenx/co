@@ -4,10 +4,10 @@
 use std::ffi::OsStr;
 use std::process::Command;
 
+use co_core::Orbit;
 use co_core::daemon::Request;
 use co_fixtures::tasks::{REPO, TaskFolder, session};
 use co_messages::queue::Item;
-use co_store::orbit::{Orbit, Orbits};
 use co_store::roster::{Change, FOLDER};
 use co_store::store::StoreError;
 use co_store::task::Tasks;
@@ -112,11 +112,8 @@ impl Case {
 
     /// Where the staffed task stands now.
     fn orbit(&self) -> Option<Orbit> {
-        let store = self.folder.store();
-        let orbits = Orbits::of(store).expect("the log of moves");
-        orbits
-            .place(&store.load(&self.staffed).expect("the task"))
-            .map(|place| place.orbit)
+        let task = self.folder.store().load(&self.staffed).expect("the task");
+        task.place().map(|place| place.orbit)
     }
 }
 

@@ -26,6 +26,7 @@ mod json;
 mod launchd;
 mod lenient;
 mod okapi;
+mod orbit;
 mod pattern;
 mod plan;
 mod pr_state;
@@ -52,7 +53,7 @@ pub use config::{
 };
 pub use event::{
     ActGranted, Assigned, Blocker, Body, Created, Decision, DispatchStarted, Dispatched, Event, EventError, Fix,
-    Granted, Joined, LastRows, Learned, LearnedError, LearnedOwed, Merged, Message, Pinned, PrHeld, PrLinked,
+    Granted, Joined, LastRows, Learned, LearnedError, LearnedOwed, Merged, Message, Moved, Pinned, PrHeld, PrLinked,
     PrOutside, PrSettled, PrTagged, PrUntagged, Ran, ReposAdded, ReposRemoved, Resolved, RouteName, Routed, RunGranted,
     Scope, Standing, StepTaken, Tags, Taken, Trigger, Unassigned, Verdict, WindowGranted, json_lines,
 };
@@ -65,6 +66,7 @@ pub use json::StoreJson;
 pub use launchd::LaunchdJob;
 pub use lenient::{Lenient, Object};
 pub use okapi::Okapi;
+pub use orbit::Orbit;
 pub use plan::{Plan, Row};
 pub use pr_state::{PrState, PrStateError};
 pub use process::{

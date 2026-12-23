@@ -7,13 +7,12 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use co_core::daemon::{Route, Serves};
-use co_core::{At, Body, Group, PrState, PullRequestRef, Refusal, RouteName, StaffLimits, StoreJson};
+use co_core::{At, Body, Group, Orbit, PrState, PullRequestRef, Refusal, RouteName, StaffLimits, StoreJson};
 use co_github::LinkState;
 use co_github::github::{ByPr, GitHub};
 use indexmap::IndexMap;
 use serde::{Deserialize, Serialize};
 
-use crate::orbit::{Orbit, OrbitError, Orbits, Place};
 use crate::roster::{Roster, RosterError, Seating};
 use crate::store::{Store, StoreError};
 use crate::task::{NoCarry, Round, Seat, Seated, Step, Stepped, Task, Tasks, Turn};
@@ -165,7 +164,8 @@ pub struct Listed {
 
 impl Listed {
     /// `task` as the board shows it, its seats held by the standing members in `standing`.
-    pub fn of(task: &Task, standing: &Seating, place: Option<Place>) -> Listed {
+    pub fn of(task: &Task, standing: &Seating) -> Listed {
+        let place = task.place();
         let mut linked: IndexMap<&str, At> = IndexMap::new();
         for event in &task.events {
             if let Body::PrLinked(link) = &event.body {
@@ -244,9 +244,6 @@ pub enum BoardError {
     /// The staff log reads as no roster.
     #[error(transparent)]
     Roster(#[from] RosterError),
-    /// The log of moves does not read.
-    #[error(transparent)]
-    Orbit(#[from] OrbitError),
     /// The store's git did not say what is unpublished.
     #[error(transparent)]
     Store(#[from] StoreError),
@@ -263,8 +260,8 @@ impl From<BoardError> for Refusal {
 
 /// The store's tasks in the order `co task list` prints them: the open ones by orbit, then the closed ones by id.
 struct Lineup {
-    /// Each task that loads, with its place; none for one nobody has placed, or closed.
-    tasks: Vec<(Task, Option<Place>)>,
+    /// Each task that loads.
+    tasks: Vec<Task>,
     /// Each task whose log does not load, with why.
     broken: BTreeMap<String, String>,
 }
@@ -273,14 +270,9 @@ impl Lineup {
     /// The tasks of `store`, read without its lock.
     fn of(store: &Store) -> Result<Lineup, BoardError> {
         let mut listing = store.tasks()?;
-        let orbits = Orbits::of(store)?;
-        orbits.sort(&mut listing.tasks);
-        let tasks = listing.tasks.into_iter().map(|task| {
-            let place = orbits.place(&task);
-            (task, place)
-        });
+        listing.tasks.sort_by(Task::by_orbit);
         Ok(Lineup {
-            tasks: tasks.collect(),
+            tasks: listing.tasks,
             broken: listing.broken,
         })
     }
@@ -291,11 +283,7 @@ impl Board {
     pub fn of(store: &Store, limits: &StaffLimits) -> Result<Board, BoardError> {
         let standing = Roster::of(store)?.seating(limits);
         let lineup = Lineup::of(store)?;
-        let tasks = lineup
-            .tasks
-            .iter()
-            .map(|(task, place)| Listed::of(task, &standing, *place))
-            .collect();
+        let tasks = lineup.tasks.iter().map(|task| Listed::of(task, &standing)).collect();
         Ok(Board {
             tasks,
             unreadable: lineup.broken,
@@ -396,11 +384,13 @@ impl Table {
         decisions: &BTreeMap<String, usize>,
     ) -> Result<Table, BoardError> {
         let lineup = Lineup::of(store)?;
-        let open = lineup.tasks.iter().map(|(task, _)| task).filter(|task| task.open());
+        let open = lineup.tasks.iter().filter(|task| task.open());
         let links = Links::of(github, open);
         let mut table = String::new();
-        for (task, place) in &lineup.tasks {
-            let orbit = place.map_or_else(|| "-".to_owned(), |place| place.orbit.to_string());
+        for task in &lineup.tasks {
+            let orbit = task
+                .place()
+                .map_or_else(|| "-".to_owned(), |place| place.orbit.to_string());
             let step = task.step().to_string();
             table += &format!("{orbit:<5}  {}  {step:<13}  {}\n", task.id, task.title);
             if !task.open() {
