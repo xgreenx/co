@@ -71,6 +71,7 @@ fn an_act_has_a_kind_a_repository_and_a_page() {
                 release: 9,
                 tag: "v1.4.0".into(),
                 head: sha(HEAD),
+                title: String::new(),
                 prerelease: false,
                 text: String::new(),
                 files: BTreeMap::new(),

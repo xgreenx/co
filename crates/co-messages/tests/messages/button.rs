@@ -38,6 +38,7 @@ fn publish(digest: &str, prerelease: bool) -> Act {
         release: 7,
         tag: "v1.4.0".to_owned(),
         head: HEAD.parse().expect("a sha"),
+        title: "Spring".to_owned(),
         prerelease,
         text: "Seeds by weight.".to_owned(),
         files: BTreeMap::from([("site.tar.gz".to_owned(), digest.to_owned())]),

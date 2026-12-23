@@ -3,7 +3,7 @@
 
 pub mod actions;
 pub mod acts;
-mod api;
+pub(crate) mod api;
 pub mod checkout;
 pub mod error;
 pub mod gate;

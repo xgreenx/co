@@ -10,11 +10,14 @@ use std::str::FromStr;
 use co_core::{At, Doer, Kind, Lenient, PullRequestRef, Repo, RunRef, Sha};
 use serde::{Deserialize, Deserializer, Serialize};
 
-use crate::{GitHubError, MergeMethod};
+use crate::github::gh::Sign;
+use crate::{Gh, GitHubError, Login, MergeMethod};
 
 pub(crate) mod doers;
 pub(crate) mod program;
 mod pull_request;
+mod release;
+mod workflow;
 
 /// What is done. Each names all that decides what runs, so nothing is looked up or filled in at its start.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -81,6 +84,9 @@ pub enum Act {
         tag: String,
         /// The commit the tag names.
         head: Sha,
+        /// Its title.
+        #[serde(default)]
+        title: String,
         /// Whether it is marked as not ready for production.
         prerelease: bool,
         /// What it says of itself.
@@ -208,6 +214,9 @@ pub struct Before {
     /// The login GitHub shows for what the doer does; none for a program whose login the company doesn't name.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub by: Option<String>,
+    /// Whether a program does it. GitHub doesn't show what inputs it starts a workflow with.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub program: bool,
     /// GitHub's number of the newest one there of what the act makes: a run of the workflow, a review of the pull
     /// request.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -218,6 +227,15 @@ pub struct Before {
     /// The branch the pull request is merged into.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub base: Option<String>,
+}
+
+impl Before {
+    /// Whether `login` is the doer's, as far as the company names it.
+    fn names(&self, login: &str) -> bool {
+        self.by
+            .as_deref()
+            .is_none_or(|by| Login::from(by) == Login::from(login))
+    }
 }
 
 /// An answer to a run that waited for an approval.
@@ -263,14 +281,40 @@ pub enum Seen {
     },
 }
 
+/// An act as GitHub takes it and shows it.
+trait OnGitHub {
+    /// Fills into `before` what stands there; an error where the act can't be done on it.
+    fn before(&self, github: &Gh, before: Before) -> Result<Before, ActError>;
+
+    /// What GitHub shows of the act since `before`. `link` is the run that its start gave.
+    fn stood(&self, github: &Gh, before: &Before, link: Option<&str>) -> Result<Stood, GitHubError>;
+
+    /// Asks GitHub to do it, on the account of `sign`, and gives the run it started, where it starts one.
+    fn send(&self, github: &Gh, sign: Sign<'_>) -> Result<Option<String>, GitHubError>;
+}
+
 /// What GitHub shows of an act on what was there before.
 enum Stood {
     /// It is done.
     Done {
         /// The page that shows it.
         link: String,
-        /// Whose login GitHub shows for it.
-        by: String,
+        /// Whose login GitHub shows for it, where it shows one.
+        by: Option<String>,
+    },
+    /// It started a run, which hasn't ended.
+    Runs {
+        /// The run's page.
+        link: String,
+        /// Whether the run waits for somebody's approval.
+        waits: bool,
+    },
+    /// What GitHub shows doesn't tell.
+    Unclear {
+        /// Why.
+        why: String,
+        /// Whether a later read may tell.
+        again: bool,
     },
     /// It isn't done and can't be any more, and why.
     Never(String),
@@ -283,6 +327,11 @@ enum Ended {
     /// The program answered, with a link into the act's repository or none.
     Said {
         /// The link.
+        link: Option<String>,
+    },
+    /// GitHub took it, and gave the run it started or none.
+    Took {
+        /// The run's page.
         link: Option<String>,
     },
     /// Nothing was started, or GitHub said no, and why.
