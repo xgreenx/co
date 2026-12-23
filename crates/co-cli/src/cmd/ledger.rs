@@ -17,7 +17,7 @@ use co_core::{
 };
 use co_github::{Gh, GitHub};
 use co_ledger::Day;
-use co_ledger::decisions::{Asker, Hits, Ledger, Moment, Recall, Unit};
+use co_ledger::decisions::{Asker, Ledger, Moment, Recall, Unit};
 use co_ledger::needs::{Needs, OWNERS, Reads};
 use co_ledger::reminders::{self, Reminders};
 use co_messages::awaited::{Item, ListRoute};
@@ -30,7 +30,7 @@ use jiff::Timestamp;
 use jiff::civil::Date;
 use jiff::tz::TimeZone;
 use serde::Serialize;
-use std::collections::{BTreeMap, BTreeSet, HashSet};
+use std::collections::{BTreeMap, HashSet};
 use std::error::Error;
 use std::fs;
 use std::io;
@@ -141,7 +141,8 @@ const MESSAGES: &str = "messages";
 const RECORDS: usize = 5;
 
 /// What ends every answer to a question: how well the records match does not tell whether one of them answers.
-const NONE_FITS: &str = "\nNone of these fits? Then recall has no answer: look in the code and the verdicts";
+const NONE_FITS: &str = "\nNone of these fits? Then recall has no answer: look in the code and the verdicts, or ask \
+your team lead.\n";
 
 /// What a `recall --all` that matched nothing adds: the daemon holds the mail and shows a member only its
 /// own, so a quote relayed to others is not searched.
@@ -262,16 +263,6 @@ impl Staffed {
     /// The task `id`, when its log reads.
     fn task(&self, id: &str) -> Option<&Task> {
         self.tasks.iter().find(|task| task.id == id)
-    }
-
-    /// Whom to ask where none of `hits` answers: who leads the open task that comes nearest.
-    fn elsewhere(&self, hits: &Hits) -> String {
-        let open = hits.tasks().filter_map(|id| self.task(id)).filter(|task| task.open());
-        let led = open.filter_map(|task| Some((task, task.lead(&BTreeSet::new())?)));
-        match led.map(|(task, lead)| (&task.id, self.directory.label(lead))).next() {
-            Some((id, lead)) => format!("{NONE_FITS}, or ask {lead}, who leads {id}, the nearest open task.\n"),
-            None => format!("{NONE_FITS}, or ask your team lead.\n"),
-        }
     }
 }
 
@@ -415,7 +406,7 @@ impl RecallArgs {
         }
         printed.push_str(&notes.rest);
         if hits.asks() {
-            printed.push_str(&staffed.elsewhere(&hits));
+            printed.push_str(NONE_FITS);
         }
         Ok(printed)
     }

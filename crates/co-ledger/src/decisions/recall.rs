@@ -31,8 +31,8 @@ const TEXT: usize = 750;
 /// How many places in the company's own texts print.
 const GUIDES: usize = 3;
 
-/// How many characters of each of those print: enough to know whether to open the file there.
-const GLIMPSE: usize = 300;
+/// How many characters of each of those print: a rule there runs long, and its exception stands at its end.
+const GUIDE: usize = 900;
 
 /// How many characters a printed line holds.
 const WIDTH: usize = 400;
@@ -68,8 +68,6 @@ pub struct Hits {
     over: Vec<DecisionId>,
     /// The places in the company's own texts that come nearest.
     guides: Vec<Hit>,
-    /// The tasks of the records that print, best first.
-    tasks: Vec<String>,
     of: Matched,
 }
 
@@ -130,11 +128,6 @@ impl Hits {
     /// Whether the search asks in words, and not for the records of ids alone.
     pub fn asks(&self) -> bool {
         self.of.words > 0
-    }
-
-    /// The tasks of the records that print, best first.
-    pub fn tasks(&self) -> impl Iterator<Item = &str> {
-        self.tasks.iter().map(String::as_str)
     }
 }
 
@@ -364,14 +357,6 @@ impl<'r> Found<'r> {
             .then_with(|| self.near.cmp(&other.near))
     }
 
-    /// Its task; none for a record of the whole company's.
-    fn task(&self) -> Option<&str> {
-        match &self.record {
-            Record::Decision(decision, _) => decision.task.as_deref(),
-            Record::Unit(unit, _) => Some(unit.task.as_str()).filter(|task| !task.is_empty()),
-        }
-    }
-
     /// `room` characters of the record as it prints: a decision with those it superseded under it, any other with its
     /// lines.
     fn hit(&self, ledger: &Ledger, room: usize) -> Hit {
@@ -528,7 +513,6 @@ impl Recall {
                 unit.tier == Tier::Ledger || new > 0
             });
         let mut others = self.best(rest);
-        let mut tasks = Vec::new();
         let mut last = None;
         for place in 0..limit - hits.len() {
             let next = match place % (SAID + 1) < SAID {
@@ -542,7 +526,6 @@ impl Recall {
                     .or_else(|| Some((found.next()?, true))),
             };
             let Some((one, said)) = next else { break };
-            tasks.extend(one.task().map(str::to_owned));
             hits.push(one.hit(ledger, TEXT));
             if said {
                 last = Some(one.answer);
@@ -559,9 +542,8 @@ impl Recall {
             guides: self
                 .best(guides)
                 .take(GUIDES)
-                .map(|one| one.hit(ledger, GLIMPSE))
+                .map(|one| one.hit(ledger, GUIDE))
                 .collect(),
-            tasks,
             hits,
             of: self.asked.whole(),
         }

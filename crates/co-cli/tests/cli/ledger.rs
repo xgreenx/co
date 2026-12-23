@@ -45,7 +45,7 @@ const INFRA: &str = "https://github.com/acme/infra/pull/46";
 /// The issue the board lists as blocking.
 const BLOCKING_P0: &str = "https://github.com/acme/infra/issues/8";
 
-/// What ends an answer whose records are of no open task.
+/// What ends every answer to a question.
 const NONE_FITS: &str = "\nNone of these fits? Then recall has no answer: look in the code and the verdicts, or ask \
                          your team lead.\n";
 
@@ -515,25 +515,15 @@ fn recall_names_the_nearest_places_in_the_companys_own_texts() -> Outcome {
     Ok(())
 }
 
-/// Every answer to a question ends with whom to ask where nothing in it fits, the lead of the open task that comes
-/// nearest; a bare id is no question. Break: name the caller's lead under every answer, or end a bare id's print with it too.
+/// Every answer to a question ends with where else to look and whom to ask; a bare id is no question. Break: end a bare
+/// id's print with it too.
 #[test]
-fn recall_says_whom_to_ask_where_nothing_fits() -> Outcome {
+fn recall_says_where_else_to_look() -> Outcome {
     let desk = Desk::open();
-    let row = "| **Awning: it opens by itself in the rain** | open |\n";
-    fs::write(desk.folder.root().join(&desk.task).join("plan.md"), row)?;
-    let asked = desk.recall(&["does the awning open in the rain"], false)?;
-    assert!(
-        asked.ends_with(&format!(
-            "or ask dry-team-lead, who leads {}, the nearest open task.\n",
-            desk.task
-        )),
-        "{asked}"
-    );
-    let unknown = desk.recall(&["zeppelin"], false)?;
-    assert!(unknown.ends_with("or ask your team lead.\n"), "{unknown}");
+    let asked = desk.recall(&["who tells the locksmith of a lost key"], false)?;
+    assert!(asked.ends_with(NONE_FITS), "{asked}");
     let named = desk.recall(&["D-004"], false)?;
-    assert!(!named.contains("None of these fits?"), "{named}");
+    assert!(!named.contains(NONE_FITS.trim()), "{named}");
     Ok(())
 }
 
