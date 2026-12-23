@@ -970,6 +970,7 @@ fn an_answer_to_its_reader_s_own_message_wakes_the_reader_and_closes_once_read()
     let desk = Desk::new();
     desk.gate(BOSS, Gate::On).expect("the manager's gate");
     let ask = desk.send(LEAD, "me", "which base?");
+    assert_eq!(desk.open(ME), [lead_s(ask, desk.at())], "the question is read");
     let answer = desk.resolved(ME, to_lead(ask, false));
     let thanks = Resolve::Re {
         item: answer.id,
