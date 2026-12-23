@@ -13,9 +13,9 @@ use co_fixtures::pr;
 use co_fixtures::tasks::{HEAD, URL, verdict_of};
 use co_github::{
     Activity, Association, Ci, GitHubReview, Login, MergeMethod, MergeMethods, MergeState, MergeStatus, Note,
-    ReviewState, RollupState,
+    ReviewDecision, ReviewState, RollupState,
 };
-use co_review::merge::{AskAgain, Attempt, MergeRequest};
+use co_review::merge::{AskAgain, Attempt, MergeRequest, StopKind};
 
 use crate::fixture::{Desk, Outcome, SECOND_REPO};
 
@@ -215,6 +215,71 @@ fn a_pr_that_must_not_merge_is_refused_whatever_its_merger_read() -> Outcome {
         .by("manager")?
         .unwrap_err();
         assert!(why.contains(says), "{says}: {why}");
+    }
+    Ok(())
+}
+
+/// Break: list GitHub's block beside the person it stands for, and one cause makes two stops.
+#[test]
+fn a_persons_changes_request_is_one_stop_and_names_them() -> Outcome {
+    let desk = Desk::open()?;
+    let mut github = with(|_, merge, _| {
+        merge.status = MergeStatus::Blocked;
+        merge.decision = Some(ReviewDecision::ChangesRequested);
+    })?;
+    let request = MergeRequest {
+        pr: URL.parse()?,
+        sha: HEAD.parse()?,
+        joint: false,
+        read: true,
+    };
+    let co = desk.co("manager");
+    for says in ["does not merge: changes requested", "bo asked for changes"] {
+        let stops = co.stops(&github, &request, &co.state(&github, &request.pr)?)?;
+        let [stop] = stops.as_slice() else {
+            return Err(format!("{stops:?}").into());
+        };
+        assert!(stop.kind == StopKind::ForGood && stop.why.contains(says), "{stop:?}");
+        github
+            .posted
+            .insert(URL.to_owned(), vec![review(1, ReviewState::ChangesRequested)]);
+    }
+    Ok(())
+}
+
+/// Break: return the list after its first stop, and it holds the draft alone.
+#[test]
+fn every_stop_of_a_merge_is_listed_with_what_lifts_it() -> Outcome {
+    let desk = Desk::open()?;
+    let mut github = with(|ci, merge, _| {
+        ci.draft = true;
+        ci.failing = vec!["lint".to_owned()];
+        ci.state = Some(RollupState::Failure);
+        merge.status = MergeStatus::Blocked;
+        merge.decision = Some(ReviewDecision::ReviewRequired);
+    })?;
+    github
+        .posted
+        .insert(URL.to_owned(), vec![review(1, ReviewState::ChangesRequested)]);
+    let all = [
+        (StopKind::ForGood, "is a draft"),
+        (StopKind::Approval, "needs an approval"),
+        (StopKind::ForGood, "bo asked for changes"),
+        (StopKind::ToRead, "failed checks: lint"),
+    ];
+    for (read, expected) in [(false, &all[..]), (true, &all[..3])] {
+        let request = MergeRequest {
+            pr: URL.parse()?,
+            sha: HEAD.parse()?,
+            joint: false,
+            read,
+        };
+        let co = desk.co("manager");
+        let stops = co.stops(&github, &request, &co.state(&github, &request.pr)?)?;
+        assert_eq!(stops.len(), expected.len(), "{stops:?}");
+        for (stop, (kind, says)) in stops.iter().zip(expected) {
+            assert!(stop.kind == *kind && stop.why.contains(says), "{says}: {stop:?}");
+        }
     }
     Ok(())
 }
@@ -455,6 +520,11 @@ fn a_repo_the_owner_merges_and_a_pr_no_task_links_are_refused() -> Outcome {
         };
         let why = co.mergeable(&github, &request, &state).err().ok_or("a refusal")?;
         assert!(why.to_string().contains(&says), "{why}");
+        assert_eq!(
+            co.stops(&github, &request, &state)?,
+            [],
+            "who may merge is no stop of the PR"
+        );
     }
     Ok(())
 }
