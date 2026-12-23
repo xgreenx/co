@@ -8,7 +8,7 @@ use co_core::company::OWNER;
 use co_core::{AskedMethod, At, Decision, PrState, PullRequestRef, Verdict};
 use co_fixtures::github::{ALL_METHODS, FakeGitHub, ci_at};
 use co_fixtures::pr;
-use co_fixtures::tasks::{HEAD, REPO, URL, verdict_of};
+use co_fixtures::tasks::{HEAD, URL, verdict_of};
 use co_github::{
     Activity, Association, Ci, GitHubReview, Login, MergeMethod, MergeMethods, MergeState, MergeStatus, Note,
     ReviewState, RollupState,
