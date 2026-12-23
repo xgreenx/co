@@ -217,7 +217,8 @@ enum MailAsk {
 }
 
 /// The refused step's message is an ask, so once read it stays in the queue and holds the next run back no more.
-/// Break: name the message and print nothing, and its reader asks for it by hand; mark it read without the print, and
+/// Break: name the message and print nothing, and its reader asks for it by hand; print it and name it nowhere, and one
+/// whose output went into a file does not know of it; mark it read without the print, and
 /// its text is lost; mark nothing, and the second run is refused as the first.
 #[test]
 fn a_refusal_prints_the_unread_message_and_marks_it_read() {
@@ -271,7 +272,8 @@ fn a_refusal_prints_the_unread_message_and_marks_it_read() {
     let (ran, out) = case.printed(Step(QueueCheck::Forward));
     assert_eq!(
         ran.expect_err("an unread message").to_string(),
-        "you had 1 unread message(s), printed with this refusal and now read: act on them, then run this again"
+        "you had 1 unread message(s), printed with this refusal and now read: act on them, then run this again\n\
+         - M-0001 from dev-2 at 2026-12-17T18:00:00+00:00: co msg show M-0001 prints it again"
     );
     assert!(out.starts_with("M-0001 from dev-2 "), "{out}");
     assert!(out.ends_with("\nStop: the base is wrong.\n"), "{out}");

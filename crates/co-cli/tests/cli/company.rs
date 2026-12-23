@@ -397,7 +397,8 @@ fn a_take_names_its_taker_in_the_row_prints_what_to_read_before_code_and_tells_t
         (held.code, held.err.as_str()),
         (
             Some(1),
-            "co: you had 1 unread message(s), printed with this refusal and now read: act on them, then run this again\n"
+            "co: you had 1 unread message(s), printed with this refusal and now read: act on them, then run this again\n\
+             - M-0012 from manager at 2026-12-17T11:00:00+00:00: co msg show M-0012 prints it again\n"
         )
     );
     assert!(held.out.ends_with("\nFinding 1 stays open.\n"), "{}", held.out);

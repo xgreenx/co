@@ -333,6 +333,12 @@ impl fmt::Display for Held {
                 "you had {} unread message(s), printed with this refusal and now read: act on them, then run this again",
                 self.shown.len()
             )?;
+            // The print may have gone to a file of the reader's own, so each is named here too.
+            for item in &self.shown {
+                if let Item::Unread { id, from, at, .. } = item {
+                    write!(f, "\n- {id} from {from} at {at}: co msg show {id} prints it again")?;
+                }
+            }
         }
         if !self.shown.is_empty() && !self.open.is_empty() {
             writeln!(f)?;
