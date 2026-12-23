@@ -88,8 +88,8 @@ impl<'lock> Command<'lock> {
     }
 
     /// Run as a guest, a program that others write: all it starts ends with it, whether it exits or is given up on, but
-    /// for what leaves its process group, and at most `longest` bytes are read of its standard output and as many of
-    /// its standard error.
+    /// for what leaves its process group, and only the first `longest` bytes are kept of its standard output and
+    /// as many of its standard error.
     pub fn guest(mut self, longest: u64) -> Command<'lock> {
         self.guest = Some(longest);
         self
@@ -356,11 +356,13 @@ impl Exited {
 
 /// An output pipe of a child.
 trait Pipe: Read + Send + Sized + 'static {
-    /// Reads the pipe to its end or to `longest` bytes; a read error ends the output where it stopped.
-    fn drain(self, longest: u64) -> impl FnOnce() -> Vec<u8> + Send + 'static {
+    /// Reads the pipe to its end and keeps its first `longest` bytes; a read error ends the output where it stopped.
+    fn drain(mut self, longest: u64) -> impl FnOnce() -> Vec<u8> + Send + 'static {
         move || {
             let mut out = Vec::new();
-            drop(self.take(longest).read_to_end(&mut out));
+            drop(self.by_ref().take(longest).read_to_end(&mut out));
+            // The rest is read away: a pipe closed on it would end the child halfway.
+            drop(io::copy(&mut self, &mut io::sink()));
             out
         }
     }

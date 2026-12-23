@@ -11,7 +11,7 @@ use co_core::{At, Doer, Kind, Lenient, PullRequestRef, Repo, RunRef, Sha};
 use serde::{Deserialize, Deserializer, Serialize};
 
 use crate::github::gh::Sign;
-use crate::{Gh, GitHubError, Login, MergeMethod};
+use crate::{AskAgain, Gh, GitHubError, Login, MergeMethod};
 
 pub(crate) mod doers;
 pub(crate) mod program;
@@ -283,8 +283,9 @@ pub enum Seen {
 
 /// An act as GitHub takes it and shows it.
 pub(crate) trait OnGitHub {
-    /// Fills into `before` what stands there; an error where the act can't be done on it.
-    fn before(&self, github: &Gh, before: Before) -> Result<Before, ActError>;
+    /// Fills into `before` what stands there; an error where the act can't be done on it. What GitHub still works out
+    /// is asked for `again`.
+    fn before(&self, github: &Gh, again: AskAgain, before: Before) -> Result<Before, ActError>;
 
     /// What GitHub shows of the act since `before`. `link` is the run that its start gave.
     fn stood(&self, github: &Gh, before: &Before, link: Option<&str>) -> Result<Stood, GitHubError>;

@@ -88,6 +88,8 @@ pub(crate) struct Pulled {
     pub(crate) merged: bool,
     /// None while it isn't merged, and for a deleted account.
     pub(crate) merged_by: Option<Author>,
+    /// What GitHub says of its merge; `unknown` while it works that out.
+    pub(crate) mergeable_state: String,
     pub(crate) head: CommitName,
     pub(crate) base: BaseName,
 }

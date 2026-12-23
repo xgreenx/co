@@ -2,12 +2,12 @@
 //! person, a failed check, a hold, a head that moved.
 
 use std::fmt::{self, Display, Formatter};
-use std::thread;
-use std::time::Duration;
 
 use co_core::company::OWNER;
 use co_core::{AskedMethod, Decision, GateName, MANAGER, MergedBy, PrState, PullRequestRef, Refusal, Sha};
-use co_github::{FileDiff, GitHub, GitHubReview, MergeMethod, MergeState, MergeStatus, Merger, Note, RollupState};
+use co_github::{
+    AskAgain, FileDiff, GitHub, GitHubReview, MergeMethod, MergeState, MergeStatus, Merger, Note, RollupState,
+};
 use co_ledger::needs::Blocked;
 use co_store::task::Tasks;
 
@@ -26,44 +26,6 @@ pub struct MergeRequest {
     pub joint: bool,
     /// Whether its merger read the points and the checks a call without it stopped on.
     pub read: bool,
-}
-
-/// How often, and how far apart, GitHub is asked again whether a PR merges while it works that out.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct AskAgain {
-    /// The most asks after the first.
-    pub times: u32,
-    /// The wait before each.
-    pub apart: Duration,
-}
-
-impl Default for AskAgain {
-    /// Fifteen seconds in all.
-    fn default() -> AskAgain {
-        AskAgain {
-            times: 5,
-            apart: Duration::from_secs(3),
-        }
-    }
-}
-
-impl AskAgain {
-    /// Waits until `github` knows of each of `prs` whether it merges, or the last ask is spent.
-    #[expect(
-        clippy::disallowed_methods,
-        reason = "GitHub announces nowhere that it worked out whether a PR merges"
-    )]
-    fn settle(self, github: &impl GitHub, prs: &[PullRequestRef]) {
-        for _ in 0..self.times {
-            thread::sleep(self.apart);
-            let settled = github
-                .merge_states(prs)
-                .is_ok_and(|states| states.values().all(|merge| merge.status != MergeStatus::Unknown));
-            if settled {
-                return;
-            }
-        }
-    }
 }
 
 /// What lifts a [`Stop`].
@@ -283,7 +245,10 @@ impl Company<'_> {
             .map(|looked| looked.request.pr.clone())
             .collect();
         if !unsettled.is_empty() {
-            again.settle(github, &unsettled);
+            again.until(|| {
+                let states = github.merge_states(&unsettled);
+                states.is_ok_and(|states| states.values().all(|merge| merge.status != MergeStatus::Unknown))
+            });
             looked = self.look(github, requests);
         }
         looked.into_iter().map(|looked| {

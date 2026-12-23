@@ -7,7 +7,7 @@ use crate::act::{Act, ActError, Before, OnGitHub, Stood};
 use crate::github::api::quoted_path;
 use crate::github::error::GitHubError;
 use crate::github::gh::Sign;
-use crate::{Gh, Publication, Release};
+use crate::{AskAgain, Gh, Publication, Release};
 
 /// A draft to publish.
 #[derive(Clone, Copy, Debug)]
@@ -66,7 +66,7 @@ impl<'a> OnRelease<'a> {
 }
 
 impl OnGitHub for OnRelease<'_> {
-    fn before(&self, github: &Gh, before: Before) -> Result<Before, ActError> {
+    fn before(&self, github: &Gh, _: AskAgain, before: Before) -> Result<Before, ActError> {
         let draft = github.release(self.repo, self.id)?;
         if !draft.draft {
             return Err(ActError::Stands("The release is published already.".into()));

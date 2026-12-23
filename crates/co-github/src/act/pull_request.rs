@@ -7,7 +7,10 @@ use crate::act::{Act, ActError, Before, OnGitHub, Stood};
 use crate::github::error::GitHubError;
 use crate::github::gh::Sign;
 use crate::github::rest::Pulled;
-use crate::{Gh, GitHub, MergeMethod, ReviewState};
+use crate::{AskAgain, Gh, GitHub, MergeMethod, ReviewState};
+
+/// What GitHub says of a merge while it works out whether it can.
+const UNKNOWN: &str = "unknown";
 
 /// An act on a pull request.
 #[derive(Clone, Copy, Debug)]
@@ -16,6 +19,24 @@ pub(crate) struct OnPull<'a> {
     head: &'a Sha,
     /// How it merges; none for an approval.
     merges: Option<MergeMethod>,
+}
+
+impl Pulled {
+    /// Why GitHub's own button wouldn't merge it now. The call that merges doesn't ask: from an account that no rule of
+    /// the branch binds, it merges all the same.
+    fn held(&self) -> Option<String> {
+        let into = &self.base.name;
+        Some(match self.mergeable_state.as_str() {
+            // A failing check that no rule asks for leaves it `unstable`.
+            "clean" | "has_hooks" | "unstable" => return None,
+            "blocked" => format!("a rule of {into} holds it back, such as a check or an approval that it lacks"),
+            "behind" => format!("it is behind {into}, and a rule asks for the newest"),
+            "dirty" => format!("it conflicts with {into}"),
+            "draft" => "it is a draft".into(),
+            UNKNOWN => "GitHub hasn't worked out yet whether it can merge".into(),
+            other => format!("GitHub calls its merge {other:?}"),
+        })
+    }
 }
 
 impl<'a> OnPull<'a> {
@@ -39,19 +60,32 @@ impl<'a> OnPull<'a> {
 
     /// Why the act can't be done on `pull` now.
     fn stops(self, pull: &Pulled, before: &Before) -> Option<String> {
-        let base = before.base.as_deref().filter(|base| *base != pull.base.name);
+        let into = &pull.base.name;
         match pull {
             _ if pull.merged => Some("it is merged already".into()),
             _ if pull.state != "open" => Some("it is closed".into()),
             _ if pull.head.sha != *self.head => Some(format!("its newest commit is {} now", pull.head.sha)),
-            _ => base.map(|base| format!("it goes into {} now, not into {base}", pull.base.name)),
+            _ => match before.base.as_ref().filter(|base| *base != into) {
+                Some(base) => Some(format!("it goes into {into} now, not into {base}")),
+                None => self.merges.and_then(|_| pull.held()),
+            },
         }
     }
 }
 
 impl OnGitHub for OnPull<'_> {
-    fn before(&self, github: &Gh, before: Before) -> Result<Before, ActError> {
-        let pull = github.pulled(self.pr)?;
+    /// A merge that GitHub still works out, as right after an approval, is asked for `again`.
+    fn before(&self, github: &Gh, again: AskAgain, before: Before) -> Result<Before, ActError> {
+        let mut pull = github.pulled(self.pr)?;
+        let unknown = |pull: &Pulled| pull.state == "open" && pull.mergeable_state == UNKNOWN;
+        if self.merges.is_some() && unknown(&pull) {
+            again.until(|| {
+                github.pulled(self.pr).is_ok_and(|now| {
+                    pull = now;
+                    !unknown(&pull)
+                })
+            });
+        }
         let newest = match self.merges {
             Some(_) => None,
             None => github.reviews(self.pr)?.iter().map(|review| review.id).max(),

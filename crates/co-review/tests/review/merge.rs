@@ -15,7 +15,7 @@ use co_github::{
     Activity, Association, Ci, GitHubReview, Login, MergeMethod, MergeMethods, MergeState, MergeStatus, Note,
     ReviewDecision, ReviewState, RollupState,
 };
-use co_review::merge::{AskAgain, Attempt, MergeRequest, StopKind};
+use co_review::merge::{Attempt, MergeRequest, StopKind};
 
 use crate::fixture::{Desk, Outcome, SECOND_REPO};
 
