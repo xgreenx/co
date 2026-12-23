@@ -8,7 +8,7 @@ use std::sync::LazyLock;
 
 use regex::Regex;
 
-use crate::{Repo, Sha};
+use crate::{Repo, Sha, pattern};
 
 /// A checkout's git entry: the git folder in the main checkout, a file naming it in a linked work tree.
 const DOT_GIT: &str = ".git";
@@ -21,8 +21,7 @@ const PACKED_REFS: &str = "packed-refs";
 /// The section of a git folder's `config` that says where `origin` is.
 const ORIGIN: &str = r#"[remote "origin"]"#;
 /// A GitHub address of a repository, as a remote's `url` writes it.
-static GITHUB: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"github\.com[:/]([\w.-]+)/([\w.-]+?)(?:\.git)?/?$").expect("a valid pattern"));
+static GITHUB: LazyLock<Regex> = pattern!(r"github\.com[:/]([\w.-]+)/([\w.-]+?)(?:\.git)?/?$");
 
 /// A checkout's own folder and the git folder its work trees share, as the checkout's own files name them.
 pub struct GitDir {

@@ -7,7 +7,7 @@ use std::collections::BTreeSet;
 use std::sync::LazyLock;
 
 use co_core::company::PROGRAM_REPOSITORY;
-use co_core::{NoteId, Plan, Row};
+use co_core::{NoteId, Plan, Row, pattern};
 use co_ledger::Signature;
 use co_ledger::notes::{Ending, LOG, Move, Moving, Note, Notes, Program, State, Without};
 use co_store::store::Write;
@@ -26,9 +26,7 @@ const FIRST: &str = "First look whether it is worth a program: count it over 7 d
                      the row is `done`, and stay if it is `dropped`.";
 /// A row's text: the note it was made for, its command and all its notes, with whatever a lead wrote between them or
 /// after. A row whose command or list a lead took out is still the first note's.
-static ROW: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"^\*\*(N-\d+)\.\*\*(?:.*? `([^`]+)`: .* Notes: (N-\d+(?:, N-\d+)*)\.)?").expect("a valid pattern")
-});
+static ROW: LazyLock<Regex> = pattern!(r"^\*\*(N-\d+)\.\*\*(?:.*? `([^`]+)`: .* Notes: (N-\d+(?:, N-\d+)*)\.)?");
 
 /// What a note says of the program that could take its place.
 #[derive(Clone, Debug, PartialEq, Eq)]

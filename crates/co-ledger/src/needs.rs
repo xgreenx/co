@@ -12,7 +12,7 @@ pub use item::{Asked, Blocked, Item, Owner, Priority};
 pub use store::{Approved, Project, Question};
 
 use co_core::company::{APP_LOGIN, BOARD_ACCOUNTS, BOARD_FIXTURES, OWNER_LOGIN};
-use co_core::{At, PrState, PullRequestRef, PythonJson, Refusal, SubjectError};
+use co_core::{At, PrState, PullRequestRef, PythonJson, Refusal, SubjectError, pattern};
 use co_github::{GitHub, GitHubError, SearchKind};
 use co_store::roster::{Roster, RosterError};
 use co_store::store::{Store, StoreError};
@@ -31,10 +31,7 @@ use crate::log::{LogError, Version};
 use crate::reminders::{Reminder, Reminders};
 
 /// An answer recorded on a question, below the template's empty answer line: `- **Answer (<owner>, 2026-11-26):** …`.
-pub(crate) static ANSWERED: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"(?m)^- \*\*Answer(?: \([^)\n]*\))?(?:\*\*:|:\*\*)[ \t]*\S")
-        .expect("the answer pattern is a valid regex")
-});
+pub(crate) static ANSWERED: LazyLock<Regex> = pattern!(r"(?m)^- \*\*Answer(?: \([^)\n]*\))?(?:\*\*:|:\*\*)[ \t]*\S");
 
 /// The accounts the board searches.
 pub const OWNERS: &[&str] = BOARD_ACCOUNTS;

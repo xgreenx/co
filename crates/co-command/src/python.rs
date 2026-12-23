@@ -6,6 +6,7 @@
 
 use std::sync::LazyLock;
 
+use co_core::pattern;
 use regex::Regex;
 
 /// Python's `\w`, inside a character class.
@@ -70,6 +71,7 @@ impl<'a> Pattern<'a> {
     }
 
     /// The pattern for `regex`, which reads it unless it looks around or refers back.
+    #[expect(clippy::expect_used, reason = "only patterns written in this workspace come here")]
     pub fn plain(self, whole: bool) -> Regex {
         Regex::new(&self.translated(whole)).expect("a valid pattern")
     }
@@ -94,7 +96,7 @@ impl PyStr for str {
 /// The value of a decimal digit (Nd) of any script. Unicode encodes each script's decimal digits as ten code points in
 /// a row, zero first, so a digit's value is its distance from the start of its run of digits, modulo ten.
 fn decimal(c: char) -> Option<usize> {
-    static DECIMAL: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\A\p{Nd}\z").expect("a valid pattern"));
+    static DECIMAL: LazyLock<Regex> = pattern!(r"\A\p{Nd}\z");
     let is_decimal = |c: char| DECIMAL.is_match(c.encode_utf8(&mut [0; 4]));
     if !is_decimal(c) {
         return None;

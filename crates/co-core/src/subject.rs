@@ -7,20 +7,17 @@ use std::time::Duration;
 
 use regex::Regex;
 
+use crate::pattern;
 use crate::process::{Command, CommandRunner, Env};
 use crate::refusal::Refusal;
 use crate::text::Fold;
 
-static PR_URL: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"^https://github\.com/([\w.-]+/[\w.-]+)/pull/(\d+)$").expect("a valid pattern"));
+static PR_URL: LazyLock<Regex> = pattern!(r"^https://github\.com/([\w.-]+/[\w.-]+)/pull/(\d+)$");
 /// A PR's link anywhere in a text.
-static PR_LINK: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"https://github\.com/[\w.-]+/[\w.-]+/pull/\d+").expect("a valid pattern"));
-static RELEASE: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"^release:([\w.-]+/[\w.-]+)@(\S+)$").expect("a valid pattern"));
-static PUSH: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"^push:([\w.-]+/[\w.-]+)@(\S+)$").expect("a valid pattern"));
-static REPO: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^[\w.-]+/[\w.-]+$").expect("a valid pattern"));
+static PR_LINK: LazyLock<Regex> = pattern!(r"https://github\.com/[\w.-]+/[\w.-]+/pull/\d+");
+static RELEASE: LazyLock<Regex> = pattern!(r"^release:([\w.-]+/[\w.-]+)@(\S+)$");
+static PUSH: LazyLock<Regex> = pattern!(r"^push:([\w.-]+/[\w.-]+)@(\S+)$");
+static REPO: LazyLock<Regex> = pattern!(r"^[\w.-]+/[\w.-]+$");
 
 /// Branches a reviewed push never lands on; the repository's own default branch is refused at the push.
 const UNPUSHED_BRANCHES: [&str; 3] = ["main", "master", "tasks"];

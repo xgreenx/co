@@ -3,7 +3,7 @@
 use std::collections::BTreeSet;
 use std::sync::LazyLock;
 
-use co_core::STOPWORDS;
+use co_core::{STOPWORDS, pattern};
 use regex::Regex;
 
 /// At or above this share of shared words two statements say the same thing.
@@ -21,8 +21,8 @@ const NEGATIONS: [&str; 8] = ["not", "no", "never", "none", "nothing", "without"
 /// Each suffix a stem drops, with what replaces it; the first that fits applies.
 const SUFFIXES: [(&str, &str); 5] = [("ies", "y"), ("ing", ""), ("ed", ""), ("es", ""), ("s", "")];
 
-static NOT: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"n't\b").expect("a valid pattern"));
-static WORD: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"[a-z0-9_]+").expect("a valid pattern"));
+static NOT: LazyLock<Regex> = pattern!(r"n't\b");
+static WORD: LazyLock<Regex> = pattern!(r"[a-z0-9_]+");
 
 /// The content words of a text, lowercased and lightly stemmed.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]

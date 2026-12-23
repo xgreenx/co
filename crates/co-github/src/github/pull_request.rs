@@ -13,6 +13,10 @@ use crate::github::state::{MergeStatus, ReviewDecision, ReviewState, RollupState
 
 /// Agents posted under the owner's login until the App took every GitHub write; from then an unsigned note from
 /// that login is the owner's own.
+#[expect(
+    clippy::expect_used,
+    reason = "the build refuses settings with a time in another form"
+)]
 pub static APP_SINCE: LazyLock<At> = LazyLock::new(|| company::APP_SINCE.parse().expect("co's form of a time"));
 /// An author's tie to the repository.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]

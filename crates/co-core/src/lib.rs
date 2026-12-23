@@ -2,7 +2,13 @@
 
 #![deny(dead_code)]
 #![deny(missing_docs)]
-#![deny(clippy::panic, clippy::print_stderr, clippy::print_stdout, clippy::unwrap_used)]
+#![deny(
+    clippy::expect_used,
+    clippy::panic,
+    clippy::print_stderr,
+    clippy::print_stdout,
+    clippy::unwrap_used
+)]
 
 mod at;
 mod clock;
@@ -19,6 +25,7 @@ mod json;
 mod launchd;
 mod lenient;
 mod okapi;
+mod pattern;
 mod plan;
 mod pr_state;
 mod process;
@@ -66,6 +73,8 @@ pub use process::{
 };
 pub use realpath::Realpath;
 pub use refusal::Refusal;
+#[doc(hidden)]
+pub use regex;
 pub use replace::Replace;
 pub use role::{
     ARCHITECT, CODE_OWNER, DEVELOPER, MANAGER, PANEL, PERFORMANCE_ENGINEER, RELEASE_OPERATOR, REVIEWER,

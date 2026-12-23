@@ -20,7 +20,7 @@ use std::time::Duration;
 
 use clap::Args;
 use co_command::shim::{Limit, LimitError};
-use co_core::{Build, ConfigError, Refusal};
+use co_core::{Build, ConfigError, Refusal, pattern};
 use jiff::Timestamp;
 use regex::Regex;
 use serde::{Deserialize, Serialize};
@@ -52,27 +52,21 @@ const KEPT: [&str; 2] = ["pipefail", "pipestatus"];
 /// The programs that fail when they find nothing, so at a pipe's end they are the check.
 const FINDERS: [&str; 3] = ["grep", "egrep", "rg"];
 /// An unbraced variable before a colon that zsh reads as a modifier: the modifier's letter, then the text it stood in.
-static MODIFIED: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"\$[A-Za-z_]\w*:([aAcehlpPqQrstuwWx])([\w/.&-]{3,})").expect("a valid pattern"));
+static MODIFIED: LazyLock<Regex> = pattern!(r"\$[A-Za-z_]\w*:([aAcehlpPqQrstuwWx])([\w/.&-]{3,})");
 /// A line that says a command failed.
-static FAILED: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"fatal: |error: |bad substitution|unrecognized modifier|(?i:no such file)").expect("a valid pattern")
-});
+static FAILED: LazyLock<Regex> = pattern!(r"fatal: |error: |bad substitution|unrecognized modifier|(?i:no such file)");
 /// Code in a reply: a fenced block or a span.
-static CODE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?s)```.*?```|`[^`\n]*`").expect("a valid pattern"));
+static CODE: LazyLock<Regex> = pattern!(r"(?s)```.*?```|`[^`\n]*`");
 /// A pull request's or issue's number in a link.
-static LINKED: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"/(?:pull|issues)/(\d+)").expect("a valid pattern"));
+static LINKED: LazyLock<Regex> = pattern!(r"/(?:pull|issues)/(\d+)");
 /// A link, with its text when it is Markdown's.
-static LINK: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"\[[^\]]*\]\([^)]*\)|https?://\S+").expect("a valid pattern"));
+static LINK: LazyLock<Regex> = pattern!(r"\[[^\]]*\]\([^)]*\)|https?://\S+");
 /// A pull request or issue named by its number alone: `#123`, or `PR 45`.
-static NUMBER: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"(?:^|[^\w/&\[#-])(#(\d{3,5}))\b|\b((?:PRs?|[Pp]ull requests?|[Ii]ssues?) #?(\d{2,5}))\b")
-        .expect("a valid pattern")
-});
+static NUMBER: LazyLock<Regex> =
+    pattern!(r"(?:^|[^\w/&\[#-])(#(\d{3,5}))\b|\b((?:PRs?|[Pp]ull requests?|[Ii]ssues?) #?(\d{2,5}))\b");
 
 /// Where a company message starts in a text that carries some: its header line.
-static HEADER: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?m)^M-\d+ from [\w-]+ to ").expect("a valid pattern"));
+static HEADER: LazyLock<Regex> = pattern!(r"(?m)^M-\d+ from [\w-]+ to ");
 
 /// `co hook triggers`.
 #[derive(Debug, Args)]
