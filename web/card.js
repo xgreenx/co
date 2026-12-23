@@ -4,6 +4,9 @@ import { day, el, prLink } from './dom.js'
 
 /** @import { Member, Parts, Task, Wait } from './answers.js' */
 
+/** Who moves next on a pull request, in words. */
+const MOVES = { author: 'its author goes on', reviewers: 'under review', merge: 'ready to merge' }
+
 /**
  * @param {Wait} wait
  * @param {string} place
@@ -74,7 +77,7 @@ export function fill(card, task, { waits, members }, close) {
     parts.push(el('h3', '', 'On it, and what each did last'), el('ul', '', ...lines))
   }
   if (task.prs.length) {
-    const lines = task.prs.map((pr) => el('p', '', prLink(pr), el('span', 'quiet', ` ${pr.move}`)))
+    const lines = task.prs.map((pr) => el('p', '', prLink(pr), el('span', 'quiet', ` ${MOVES[pr.move]}`)))
     parts.push(el('h3', '', 'Pull requests'), ...lines)
   }
   card.replaceChildren(...parts)

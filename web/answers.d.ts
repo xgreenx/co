@@ -10,13 +10,25 @@ export interface Task {
   goal?: string
   /** Its place in the owner's order. */
   rank?: number
-  step: string
+  step: Step
   /** How many rows of its plan are done; none without a plan. */
   filled?: { done: number; all: number }
   rows: Row[]
   prs: TaskPr[]
   decisions: Decision[]
 }
+
+/** Where a task stands in the company's flow. */
+export type Step =
+  | 'intake'
+  | 'triage'
+  | 'discovery'
+  | 'clarification'
+  | 'planning'
+  | 'execution'
+  | 'knowledge'
+  | 'learning'
+  | 'done'
 
 /** An open row of a plan. */
 export interface Row {
@@ -32,7 +44,7 @@ export interface PrLink {
 
 export interface TaskPr extends PrLink {
   /** Who moves next. */
-  move: string
+  move: 'author' | 'reviewers' | 'merge'
 }
 
 export interface Decision {
