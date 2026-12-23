@@ -262,7 +262,7 @@ impl Checkout {
         self.git(&["update-ref", "refs/remotes/origin/main", "HEAD"]);
     }
 
-    /// The name of the binary of HEAD, as SETUP.md's check computes it.
+    /// The name of the binary of HEAD.
     fn tree(&self) -> Tree {
         let sources = self.git(&["rev-parse", "HEAD:build/rust", "HEAD:build/company.toml"]) + "\n";
         hex::encode(Sha256::digest(sources)).parse().expect("a name")
