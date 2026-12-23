@@ -30,6 +30,7 @@ use co_messages::queue::{GateRoute, MergeLinesRoute, OpenRoute, ResolveRoute};
 use co_messages::send::Sending;
 use co_messages::server::{Limits, Server};
 use co_page::day::Days;
+use co_page::look::Looks;
 use co_review::company::CompanyError;
 use co_review::decided::holding_counts;
 use co_staff::wake::COMPACT_WINDOW;
@@ -273,6 +274,15 @@ impl<'d> Routes<'d> {
             staff: self.staff.clone(),
             screens: self.screens.clone(),
         };
-        vec![Arc::new(boards), Arc::new(queues), Arc::new(standings), Arc::new(days)]
+        let looks = Looks {
+            build: self.daemon.build.clone(),
+        };
+        vec![
+            Arc::new(boards),
+            Arc::new(queues),
+            Arc::new(standings),
+            Arc::new(days),
+            Arc::new(looks),
+        ]
     }
 }

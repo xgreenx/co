@@ -203,7 +203,10 @@ impl Setting {
             Setting::Limits => drop(build.limits()?),
             Setting::Memory => MemoryToml::of(build).map(|_| ())?,
             Setting::Notes => drop(build.closed_tasks()?),
-            Setting::Page => drop(build.unnamed()?),
+            Setting::Page => {
+                build.unnamed()?;
+                build.page_look()?;
+            }
             Setting::Projects => drop(build.projects()?),
             Setting::Reader => drop(ReaderToml::of(build)?),
             Setting::Recall => drop(build.guides()?),
