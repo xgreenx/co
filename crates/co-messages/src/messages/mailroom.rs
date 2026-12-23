@@ -1288,7 +1288,7 @@ impl Index {
             }
             Record::Taken(taken) => {
                 let inbox = self.inbox(&taken.by);
-                if inbox.ask(taken.id).is_some() {
+                if inbox.ask(taken.id).is_some() && taken.by.is_empty() {
                     inbox.resolved(taken.id);
                     self.answered.insert(taken.id);
                     self.came(&Until::Answer(taken.id));

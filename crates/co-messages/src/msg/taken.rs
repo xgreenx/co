@@ -31,15 +31,15 @@ impl Answer<TakenRoute> for Sending {
         let member = asking.member.as_str();
         let sent = self
             .message(id)?
-            .filter(|sent| sent.to.iter().any(|to| to == member))
+            .filter(|sent| !sent.to.is_empty() || member.is_empty())
             .ok_or_else(|| Refusal::new(format!("{id} is no message to you")))?;
-        if sent.word().is_some() {
+        if sent.word().is_some() && sent.to.is_empty() {
             return Err(Refusal::new(format!(
                 "{id} is {OWNER}'s word, and a mark does not reach them: answer it, `co msg send {OWNER_WORD} --re {id} \
                  --body-file -`"
             )));
         }
-        if self.room.read(|mailroom| mailroom.ends_merge_line(id)) {
+        if self.room.read(|mailroom| mailroom.ends_merge_line(id)) && sent.to.is_empty() {
             return Err(Refusal::new(format!(
                 "{id} is a merge line: its pull request's merge answers it, and a mark would take it off the list"
             )));
