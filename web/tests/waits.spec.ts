@@ -40,6 +40,31 @@ test('one opens at a time, and its steps link to GitHub alone', async ({ company
     await expect(link).toHaveAttribute('href', 'https://github.com/acme/site/pull/12')
 })
 
+test('a link opens the page that its words name', async ({ company, page }) => {
+  company.answers['page.waits']!.items[0].details!.act = [
+    'https://github.com/acme/site/pull/12/../../../other/site/pull/12',
+    'https://github.com/acme/site/pull/12/%2e%2e/13',
+    'https://github.com/acme/site\\\\pull',
+  ]
+  await company.open('/#waits/1')
+  const open = page.locator('#waits details[open]')
+  await expect(open).toContainText('/../../../other/site/pull/12')
+  await expect(open.getByRole('link')).toHaveCount(0)
+})
+
+test('marks around an address are not part of it', async ({ company, page }) => {
+  const address = 'https://github.com/acme/site/pull/12'
+  company.answers['page.waits']!.items[0].details!.act = [
+    `Read \`${address}\`.`,
+    `Open "${address}", then **${address}**`,
+    `See [this](${address}): is it \u201c${address}\u201d?`,
+  ]
+  await company.open('/#waits/1')
+  const links = page.locator('#waits details[open]').getByRole('link')
+  await expect(links).toHaveText(Array(5).fill('acme/site/pull/12'))
+  for (const link of await links.all()) await expect(link).toHaveAttribute('href', address)
+})
+
 test('an address with a question opens it', async ({ company, page }) => {
   await company.open('/#waits/T-0002-B1')
   await expect(page.locator('#waits details[open]')).toContainText('We advise: the one by the sea')
