@@ -3,7 +3,6 @@ name: CI
 on:
   # `macos.yml` tests main on macOS.
   pull_request:
-    branches: [main]
   push:
     branches: [main]
   workflow_dispatch:
@@ -45,6 +44,8 @@ jobs:
             run: |
               cargo fmt --check
               cargo clippy --locked --all-targets -- -D warnings
+              # Fails for a crate of the macOS program with a licence not accepted yet or without its text.
+              python3 -I licences/licences.py aarch64-apple-darwin > /dev/null
           - name: Tests on Linux
             id: tests
             os: ubuntu-24.04-arm
@@ -125,17 +126,40 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          # A pull request's merge and its two parents.
+          fetch-depth: 2
+
+      - name: Look for a change outside the Rust code and the README
+        # The page and its tests read `web/` alone: with a pull request of these paths only, the job ends here. It
+        # decides itself, since a job before it would put one more wait for a machine into every run.
+        id: page
+        if: github.event_name == 'pull_request'
+        working-directory: .
+        run: |
+          git rev-parse --verify 'HEAD^2'
+          code=0
+          git diff --quiet --no-renames 'HEAD^1' HEAD -- . ':!crates/' ':!Cargo.toml' ':!Cargo.lock' ':!clippy.toml' \
+            ':!rustfmt.toml' ':!rust-toolchain.toml' ':!README.md' || code=$?
+          case $code in
+            0) echo "untouched=yes" >> "$GITHUB_OUTPUT" ;;
+            1) echo "The page's job runs whole." ;;
+            *) exit "$code" ;;
+          esac
 
       - name: Install the tools
+        if: steps.page.outputs.untouched != 'yes'
         run: npm ci --ignore-scripts
 
       - name: Check the types
+        if: steps.page.outputs.untouched != 'yes'
         run: npm run check
 
       - name: Install Chromium and WebKit
+        if: steps.page.outputs.untouched != 'yes'
         run: npx playwright install --with-deps chromium webkit
 
       - name: Test in each browser
+        if: steps.page.outputs.untouched != 'yes'
         run: npm test
 
       - name: Keep the pictures
