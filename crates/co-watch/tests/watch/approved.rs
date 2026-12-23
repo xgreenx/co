@@ -7,7 +7,7 @@ use co_core::company::{APP_LOGIN, OWNER};
 use co_core::{Blocker, Body, Build, Config, Decision, Group, PrLinked, PrState, Resolved, Verdict};
 use co_fixtures::github::{ALL_METHODS, FakeGitHub};
 use co_fixtures::tasks::{HEAD, URL, session, verdict_of};
-use co_github::{Head, Known, MergeState, MergeStatus};
+use co_github::{Head, Known, Login, MergeState, MergeStatus};
 use co_messages::members::KeptStaff;
 use co_messages::messages::record::Wake;
 use co_watch::approved::Approved;
@@ -35,7 +35,7 @@ fn open() -> Head {
         files: 3,
         state: PrState::Open,
         draft: false,
-        author: APP_LOGIN.into(),
+        author: Login::from(&*APP_LOGIN),
         member: false,
         base: "main".into(),
         deleted_base: None,
@@ -52,6 +52,7 @@ fn state(status: MergeStatus) -> MergeState {
         state: PrState::Open,
         stacked_on: None,
         into_default: true,
+        by_itself: false,
         methods: ALL_METHODS,
     }
 }
@@ -71,6 +72,7 @@ impl Merges {
     /// PR 9 open at [`HEAD`], with no verdict.
     fn new() -> Merges {
         let mut github = FakeGitHub::new();
+        github.add(URL, HEAD, &[]);
         github.head_states.insert(URL.into(), open());
         github.merge_state.insert(URL.into(), state(MergeStatus::Clean));
         Merges {
@@ -172,6 +174,7 @@ fn a_pr_the_owner_merges_is_told_to_the_managers() {
             ..verdict_of("team-lead", Decision::Approve)
         },
     );
+    merges.github().add(OWNERS, HEAD, &[]);
     merges.github().head_states.insert(OWNERS.into(), open());
     let line = format!("- {OWNERS} ({TASK}), approved 2026-12-17, waits for {OWNER}'s merge\n");
     assert_eq!(merges.told(DUE), vec![(MANAGER.to_owned(), line)]);

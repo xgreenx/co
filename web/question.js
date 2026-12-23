@@ -1,11 +1,12 @@
 // The second question before a press.
 
-import { el } from './dom.js'
+import { el, once } from './dom.js'
 
 export function question() {
   const dialog = el('dialog', 'ask again')
   dialog.ariaLabel = 'Second question'
   dialog.addEventListener('close', () => dialog.replaceChildren())
+  dialog.addEventListener('keydown', once)
   let holds = () => true
   document.body.append(dialog)
 

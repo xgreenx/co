@@ -1,7 +1,7 @@
 //! `co assign`: the manager gives a session a role on a task, and a refusal writes nothing.
 
-use co_core::{ARCHITECT, CODE_OWNER, DEVELOPER, TEAM_LEAD};
-use co_fixtures::tasks::REPO;
+use co_core::{ARCHITECT, CODE_OWNER, DEVELOPER, Paused, PrSettled, PrState, TEAM_LEAD};
+use co_fixtures::tasks::{REPO, URL};
 use co_review::company::Assignment;
 use co_review::plan::HandFile;
 use co_store::task::Tasks;
@@ -143,5 +143,25 @@ fn a_peer_developer_is_bound_to_an_author_by_name() -> Outcome {
         task.binds.get("local_peer2").map(String::as_str),
         Some("local_developer")
     );
+    Ok(())
+}
+
+/// A pull request open when the pause began gets its reviews. Breaks: drop the check, and a paused task gets a new
+/// developer; ask for no open pull request, and it gets a reviewer with nothing to read.
+#[test]
+fn a_paused_task_takes_a_reviewer_alone_while_a_pull_request_is_open() -> Outcome {
+    let desk = Desk::open()?;
+    let word = "W-0001".parse()?;
+    desk.write_as("manager", Paused { word })?;
+    let assign = |role, member, name| desk.co("manager").assign(&assignment(&desk, role, member, name));
+    let refused = assign(DEVELOPER, "local_writer", "writer-x").refused();
+    assert!(refused.contains("W-0001"), "{refused}");
+    let task = assign(ARCHITECT, "local_reader", "reader-x")?;
+    assert!(task.members.contains_key("local_reader") && !task.members.contains_key("local_writer"));
+
+    let (url, state) = (URL.to_owned(), PrState::Merged);
+    desk.write_as("developer", PrSettled { url, state })?;
+    let refused = assign(ARCHITECT, "local_late", "late-x").refused();
+    assert!(refused.contains("W-0001"), "{refused}");
     Ok(())
 }

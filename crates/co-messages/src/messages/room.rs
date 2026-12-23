@@ -3,7 +3,7 @@
 
 use std::collections::BTreeMap;
 use std::process;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, OnceLock};
 use std::time::Instant;
 
@@ -24,6 +24,46 @@ pub struct Room {
     /// How many normal turn ends members' Stop hooks counted (`msg.ended`) since the daemon started: each says a
     /// session got an answer from its plan.
     served: AtomicU64,
+    moves: Moves,
+    /// Whether the changes outside the mailroom are heard no more, so the counts in `moves` stand still.
+    deaf: AtomicBool,
+}
+
+/// A part of the company's state that changes outside the mailroom.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Part {
+    /// The tasks and the decisions.
+    Store,
+    /// The members' sessions.
+    Staff,
+    /// The pull requests, as GitHub tells of them.
+    Prs,
+    /// What the owner's page never shows.
+    Unnamed,
+    /// Whether this machine builds quietly.
+    Quiet,
+}
+
+/// How often each part changed since the daemon started.
+#[derive(Default)]
+struct Moves {
+    store: AtomicU64,
+    staff: AtomicU64,
+    prs: AtomicU64,
+    unnamed: AtomicU64,
+    quiet: AtomicU64,
+}
+
+impl Moves {
+    fn of(&self, part: Part) -> &AtomicU64 {
+        match part {
+            Part::Store => &self.store,
+            Part::Staff => &self.staff,
+            Part::Prs => &self.prs,
+            Part::Unnamed => &self.unnamed,
+            Part::Quiet => &self.quiet,
+        }
+    }
 }
 
 impl Room {
@@ -44,6 +84,8 @@ impl Room {
             opened: Condvar::new(),
             waiting: Mutex::default(),
             served: AtomicU64::new(0),
+            moves: Moves::default(),
+            deaf: AtomicBool::new(false),
         }
     }
 
@@ -66,9 +108,42 @@ impl Room {
     /// Counts a member's normal turn end, and wakes every waiter to look again.
     pub fn serve(&self) {
         self.served.fetch_add(1, Ordering::SeqCst);
-        // Taken and let go so no waiter looks between the count and the wake and sleeps past it.
-        drop(self.lock());
-        self.changed.notify_all();
+        self.wake();
+    }
+
+    /// Counts a change of `part`, and wakes every waiter to look again.
+    pub fn moved(&self, part: Part) {
+        self.moves.of(part).fetch_add(1, Ordering::SeqCst);
+        self.wake();
+    }
+
+    /// How many changes of `part` [`Room::moved`] counted.
+    pub fn moves(&self, part: Part) -> u64 {
+        self.moves.of(part).load(Ordering::SeqCst)
+    }
+
+    /// Records that no change outside the mailroom is counted from now on, and wakes every waiter to look again.
+    pub fn deafen(&self) {
+        self.deaf.store(true, Ordering::SeqCst);
+        self.wake();
+    }
+
+    /// Whether [`Room::deafen`] said that such changes go uncounted.
+    pub fn deaf(&self) -> bool {
+        self.deaf.load(Ordering::SeqCst)
+    }
+
+    /// Wakes every waiter to look at what changed outside the mailroom. Before the open nobody waits here, and the
+    /// caller goes on: whoever waits for the open looks after it.
+    fn wake(&self) {
+        let opening = self.opening.lock().unwrap_or_else(|_| Room::poisoned());
+        let opened = self.mailroom.get();
+        drop(opening);
+        if let Some(opened) = opened {
+            // Taken and let go so no waiter looks between the change and the wake and sleeps past it.
+            drop(opened.lock());
+            self.changed.notify_all();
+        }
     }
 
     /// How many normal turn ends [`Room::serve`] counted.

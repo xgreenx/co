@@ -3,10 +3,12 @@
 import { readFile } from 'node:fs/promises'
 import { extname } from 'node:path'
 import { test as base, type Page } from '@playwright/test'
-import type { AskedWord, PressedList, ReadyList, SaidWord, Sent, Stand } from '../answers.js'
+import type { AskedWord, AtDoor, PressedList, ReadyList, SaidWord, Sent, Stand } from '../answers.js'
 import { type Answers, marks, sample } from './answers.js'
 
 const TYPES: Record<string, string> = { '.html': 'text/html', '.css': 'text/css', '.js': 'text/javascript' }
+
+type Answer = Stand | PressedList | AskedWord | SaidWord | undefined
 
 export class Company {
   answers: Partial<Answers> = sample()
@@ -18,9 +20,13 @@ export class Company {
   /** What the page sent. */
   sent: Sent[] = []
   /** Answers a press; none where nobody does. */
-  press: (sent: Sent) => Stand | PressedList | AskedWord | SaidWord | undefined | Promise<PressedList> = () => undefined
+  press: (sent: Sent) => Answer | Promise<Answer> = () => undefined
   /** The question for several. */
   ask: (items: number[]) => ReadyList | undefined = () => undefined
+  /** Whether this browser is let in: the server shows any other the door, and answers it nothing. */
+  inside = true
+  /** Answers a step at the door, with the pass it brings. */
+  door: (step: string, pass: string | null) => AtDoor | undefined = () => undefined
   private asked: string[] = []
   private moved = Promise.withResolvers<void>()
 
@@ -33,6 +39,7 @@ export class Company {
       if (url.pathname.startsWith('/answers/')) {
         const name = url.pathname.slice('/answers/'.length)
         this.asked.push(name)
+        if (!this.inside) return route.fulfill({ status: 403 })
         if (name === 'press.ask') {
           const json = this.ask(url.searchParams.get('items')!.split(',').map(Number))
           return json ? route.fulfill({ json }) : route.fulfill({ status: 503 })
@@ -51,9 +58,14 @@ export class Company {
         const sent: Sent = route.request().postDataJSON()
         this.sent.push(sent)
         const json = await this.press(sent)
-        return json ? route.fulfill({ json }) : route.fulfill({ status: 503 })
+        return (json ? route.fulfill({ json }) : route.fulfill({ status: 503 })).catch(() => {})
       }
-      const file = url.pathname === '/' ? '/index.html' : url.pathname
+      if (url.pathname.startsWith('/door/')) {
+        const json = this.door(url.pathname.slice('/door/'.length), route.request().postDataJSON())
+        return json ? route.fulfill({ json }) : route.fulfill({ status: 502 })
+      }
+      const start = this.inside ? '/index.html' : '/door.html'
+      const file = url.pathname === '/' ? start : url.pathname
       const body = await readFile(new URL(`..${file}`, import.meta.url))
       this.bytes += body.length
       return route.fulfill({ body, contentType: TYPES[extname(file)] })

@@ -1,9 +1,10 @@
 [package]
 name = "co-page"
-description = "What the owner's page shows of the company's tasks: the routes that answer it, less whatever the settings' `page.toml` keeps off it."
+description = "What the owner's page shows of the company's tasks and of what its members learned: the routes that answer it, less whatever the settings' `page.toml` keeps off it."
 version = "0.1.0"
 edition.workspace = true
 rust-version.workspace = true
+license.workspace = true
 publish.workspace = true
 
 [package.metadata.co]
@@ -14,16 +15,20 @@ test = false
 
 [dependencies]
 co-core.workspace = true
-# co-ledger: the owner's decisions.
+# co-ledger: the owner's decisions and the members' notes.
 co-ledger.workspace = true
 # co-messages: the members and tasks a daemon keeps in memory.
 co-messages.workspace = true
+# co-roles: the roles, their prompts and what changed them.
+co-roles.workspace = true
 co-store.workspace = true
 jiff.workspace = true
 serde.workspace = true
 tracing.workspace = true
 
 [dev-dependencies]
+co-fixtures = { workspace = true, features = ["test-helpers"] }
+co-messages = { workspace = true, features = ["test-helpers"] }
 serde_json.workspace = true
 tempfile.workspace = true
 

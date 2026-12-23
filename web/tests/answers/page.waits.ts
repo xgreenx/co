@@ -6,6 +6,7 @@ export const waits: Waits = {
   items: [
     {
       n: 1,
+      by: 'lead-1',
       what: 'Offer delivery on Sundays?',
       recommend: 'yes',
       since: '2026-05-04T09:30:00Z',
@@ -46,6 +47,7 @@ export const waits: Waits = {
     },
     {
       n: 2,
+      by: 'lead-1',
       what: 'Merge the calendar',
       recommend: 'yes',
       since: '2026-05-04T10:00:00Z',
@@ -105,6 +107,7 @@ export const waits: Waits = {
     },
     {
       n: 3,
+      by: 'lead-1',
       what: 'Order new paper',
       recommend: 'yes',
       since: '2026-05-03T10:00:00Z',
@@ -116,10 +119,12 @@ export const waits: Waits = {
         task: 'T-0002',
         id: 'B1',
       },
+      by: 'dev-1',
       what: 'Which town comes second?',
       recommend: 'the one by the sea',
       since: '2026-05-04T10:30:00Z',
     },
   ],
   hidden: 1,
+  unread: 0,
 }

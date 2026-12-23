@@ -5,10 +5,11 @@ use std::sync::mpsc::SyncSender;
 use std::sync::{Arc, Mutex};
 
 use co_core::daemon::Handler;
-use co_core::{LauncherRoots, Refusal, SessionRecords, StaffLimits, System, SystemClock};
+use co_core::{Build, Clock, LauncherRoots, Refusal, SessionRecords, StaffLimits, System, SystemClock};
 use co_github::{Gh, KeptCarry, Known};
 use co_messages::answer::Served;
 use co_messages::awaited;
+use co_messages::door::{Door, DoorListRoute, DoorLooks, Enters, Knocks, LetInRoute, PutOutRoute};
 use co_messages::envelope::{
     EndedRoute, HeldRoute, InboxRoute, PostRoute, PromptRoute, ReadRoute, SendRoute, ShowRoute, StandsRoute,
     UnreadRoute, WaitRoute, WhoamiRoute,
@@ -29,8 +30,18 @@ use co_messages::msg::whoami::Whoami;
 use co_messages::queue::{GateRoute, MergeLinesRoute, OpenRoute, ResolveRoute};
 use co_messages::send::Sending;
 use co_messages::server::{Limits, Server};
+use co_messages::word::{self, Words};
 use co_page::day::Days;
+use co_page::decisions::EveryDecision;
+use co_page::follow::Follows;
+use co_page::members::Crews;
+use co_page::notes::LiveNotes;
+use co_page::roles::RoleSetups;
+use co_page::rows::TaskPlan;
+use co_page::switches::Switched;
 use co_page::tasks::OpenTasks;
+use co_page::waits::OwnerWaits;
+use co_page::wishes::WishList;
 use co_review::company::CompanyError;
 use co_review::decided::holding_counts;
 use co_staff::wake::COMPACT_WINDOW;
@@ -42,10 +53,15 @@ use co_watch::hook::{Arrivals, GitHubSettlements, Misses};
 use co_watch::next::{NextRoute, Nexts};
 use co_watch::prs::Prs;
 use co_watch::unnamed::StoreScreens;
+use co_watch::versions::Versions;
 
-use super::Daemon;
 use super::hearing::StoreHearing;
 use super::managers::Managers;
+use super::now::Now;
+use super::{BUILD, Daemon};
+
+/// The folder of the owner's words in the daemon's state folder.
+const WORDS: &str = "words";
 
 /// Handlers of the server's routes.
 type Handlers = Vec<Arc<dyn Handler>>;
@@ -64,6 +80,8 @@ pub struct Routes<'d> {
     carry: Arc<KeptCarry>,
     /// The judge of what the owner's page shows.
     screens: Arc<StoreScreens>,
+    /// The owner's words from the page.
+    words: Arc<Words>,
 }
 
 impl<'d> Routes<'d> {
@@ -78,7 +96,18 @@ impl<'d> Routes<'d> {
         let clock = Arc::new(SystemClock);
         let hearing = StoreHearing::of(&daemon.home, Arc::clone(&staff), clock.clone()).keeping(daemon.saved_reads());
         let github = daemon.github();
+        let words = Words::open(
+            &daemon.home.state_dir(&daemon.id).join(WORDS),
+            Arc::new(Now {
+                room: Arc::clone(&room),
+                staff: Arc::clone(&staff),
+                build: daemon.build.clone(),
+            }),
+            daemon.config.approvals.clone(),
+            clock.clone(),
+        );
         Ok(Routes {
+            words: Arc::new(words),
             room,
             staff,
             carry: Arc::new(KeptCarry::new(github.clone(), Known::home(&daemon.home))),
@@ -176,6 +205,12 @@ impl<'d> Routes<'d> {
                 build: self.daemon.build.clone(),
             }),
         };
+        let door = Arc::new(Door::open(
+            state.join(Door::FILE),
+            self.staff.clone(),
+            self.hearing.clone(),
+            self.clock.clone(),
+        ));
         let ringing = Ringing {
             room: self.room.clone(),
             staff: self.staff.clone(),
@@ -210,6 +245,14 @@ impl<'d> Routes<'d> {
             )),
             Arc::new(Served::<awaited::FollowRoute, _>::of(following, identify.clone())),
             Arc::new(carried),
+            Arc::new(Knocks(door.clone())),
+            Arc::new(Enters(door.clone())),
+            Arc::new(DoorLooks(door.clone())),
+            Arc::new(Served::<LetInRoute, _>::of(door.clone(), identify.clone())),
+            Arc::new(Served::<PutOutRoute, _>::of(door.clone(), identify.clone())),
+            Arc::new(Served::<DoorListRoute, _>::of(door, identify.clone())),
+            Arc::new(Served::<word::AskRoute, _>::of(self.words.clone(), identify.clone())),
+            Arc::new(Served::<word::ShowRoute, _>::of(self.words.clone(), identify.clone())),
             Arc::new(Served::<InboxRoute, _>::of(reading.clone(), identify.clone())),
             Arc::new(Served::<ShowRoute, _>::of(reading.clone(), identify.clone())),
             Arc::new(Served::<ReadRoute, _>::of(reading.clone(), identify.clone())),
@@ -221,14 +264,27 @@ impl<'d> Routes<'d> {
         ]
     }
 
-    /// The handlers of GitHub's events, which tell `arrived` of each, of the PRs they change, and of a wake's end.
+    /// The handlers of GitHub's events, which tell `arrived` of each, of the PRs they change, of a wake's end, and of
+    /// the pinned versions.
     fn events(&self, arrived: SyncSender<()>) -> Result<Handlers, Refusal> {
         let Daemon { home, store, id, .. } = self.daemon;
         let staff = self.staff.clone();
         let route = self
             .daemon
             .notices(&self.room, staff.clone(), self.github.clone(), self.clock.clone())?;
-        let prs = Arc::new(Prs::of(staff.clone(), self.github.clone(), self.clock.clone()));
+        let prs = Arc::new(Prs::of(
+            staff.clone(),
+            self.github.clone(),
+            self.screens.clone(),
+            self.clock.clone(),
+            self.room.clone(),
+        ));
+        let versions = Arc::new(Versions::of(
+            Build::at(self.daemon.main.join(BUILD)),
+            self.github.clone(),
+            self.screens.clone(),
+            self.clock.clone(),
+        ));
         let wakes = WakeNotices {
             room: self.room.clone(),
             staff,
@@ -243,12 +299,20 @@ impl<'d> Routes<'d> {
             prs: prs.clone(),
             arrived,
         };
-        Ok(vec![Arc::new(arrivals), prs, Arc::new(wakes)])
+        Ok(vec![Arc::new(arrivals), prs, versions, Arc::new(wakes)])
     }
 
     /// The handlers of the company's views: the board, the queue, the staff list and the owner's page.
     fn views(&self) -> Handlers {
         let Daemon { home, store, id, .. } = self.daemon;
+        let setups = RoleSetups {
+            main: self.daemon.main.clone(),
+            routing: self.daemon.config.routing.clone(),
+            build: self.daemon.build.clone(),
+            skills: home.claude_skills(),
+            staff: self.staff.clone(),
+            screens: self.screens.clone(),
+        };
         let build = self.daemon.build.clone();
         let boards = Boards {
             store: store.clone(),
@@ -275,16 +339,62 @@ impl<'d> Routes<'d> {
             staff: self.staff.clone(),
             screens: self.screens.clone(),
         };
+        let rows = TaskPlan {
+            store: store.clone(),
+            staff: self.staff.clone(),
+            screens: self.screens.clone(),
+        };
+        let learned = LiveNotes {
+            store: store.clone(),
+            staff: self.staff.clone(),
+            screens: self.screens.clone(),
+            shown: self.daemon.home.notes_shown(),
+        };
+        let decisions = EveryDecision {
+            store: store.clone(),
+            staff: self.staff.clone(),
+            screens: self.screens.clone(),
+            build: self.daemon.build.clone(),
+        };
         let days = Days {
             staff: self.staff.clone(),
             screens: self.screens.clone(),
         };
+        let waits = OwnerWaits {
+            room: self.room.clone(),
+            staff: self.staff.clone(),
+            screens: self.screens.clone(),
+        };
+        let wishes = WishList {
+            build: self.daemon.build.clone(),
+            store: store.clone(),
+            staff: self.staff.clone(),
+            screens: self.screens.clone(),
+        };
+        let follows = Follows::of(self.room.clone(), self.clock.now().into());
+        let crews = Crews {
+            staff: self.daemon.standings(&self.room, StaffLimits::clone(&self.limits)),
+            screens: self.screens.clone(),
+        };
+        let switched = Switched {
+            staff: self.staff.clone(),
+            quiet: self.daemon.quiet_file(),
+        };
         vec![
+            Arc::new(setups),
             Arc::new(boards),
+            Arc::new(wishes),
             Arc::new(queues),
             Arc::new(standings),
+            Arc::new(rows),
+            Arc::new(learned),
+            Arc::new(decisions),
             Arc::new(days),
+            Arc::new(follows),
+            Arc::new(crews),
             Arc::new(open),
+            Arc::new(switched),
+            Arc::new(waits),
         ]
     }
 }

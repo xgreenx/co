@@ -18,8 +18,11 @@ use co_messages::awaited::{
 };
 use co_messages::queue::QueueCheck;
 
+use self::button::{Acts, ButtonArgs, Now};
 use super::msg::{ANSWER, ANSWER_MARGIN, Print as _, Wait};
 use crate::{Checked, Command, Context, NO};
+
+pub mod button;
 
 /// `co wait`'s subcommands.
 #[derive(Debug, Subcommand)]
@@ -57,6 +60,9 @@ pub struct WaitAdd {
     /// approval you hear of the run's end too.
     #[arg(long, conflicts_with = "pr")]
     pub run: Option<RunRef>,
+    /// The button it gets on the owner's page.
+    #[command(flatten)]
+    pub button: ButtonArgs,
 }
 
 /// `co wait done`.
@@ -98,6 +104,12 @@ pub struct WaitEdit {
     /// Nothing stands still any more.
     #[arg(long, conflicts_with = "holds")]
     pub holds_nothing: bool,
+    /// Its button, read from GitHub anew: about the pull request or the run the item is about.
+    #[command(flatten)]
+    pub button: ButtonArgs,
+    /// It has no button any more.
+    #[arg(long, conflicts_with = "button")]
+    pub no_button: bool,
 }
 
 /// `co wait show`.
@@ -167,27 +179,40 @@ impl Command for WaitCommand {
     }
 
     fn run(self, ctx: &mut Context<'_>, _checked: Checked<Self>) -> Result<ExitCode, Refusal> {
-        self.answer(ctx.company.daemon()?, ctx.company.build(), ctx.out)
+        self.answer(ctx.company.daemon()?, ctx.company.build(), &ctx.company, ctx.out)
     }
 }
 
 impl WaitCommand {
-    /// Asks `daemon` and prints what it answers on `out`, in the company `build` holds the settings of.
-    pub fn answer(self, daemon: &dyn Daemon, build: &Build, out: &mut dyn Write) -> Result<ExitCode, Refusal> {
+    /// Asks `daemon` and prints what it answers on `out`, in the company `build` holds the settings of. `acts` reads what
+    /// a button does.
+    pub fn answer(
+        self,
+        daemon: &dyn Daemon,
+        build: &Build,
+        acts: &impl Acts,
+        out: &mut dyn Write,
+    ) -> Result<ExitCode, Refusal> {
         match self {
             WaitCommand::Add(add) => {
-                let printed = add.run(daemon, build)?;
+                let printed = add.run(daemon, build, acts)?;
                 out.print(printed)?;
             }
             WaitCommand::Edit(edit) => {
-                let item = ask::<EditRoute>(daemon, &edit.into(), ANSWER)?;
+                let edit = edit.read(daemon, acts)?;
+                let item = ask::<EditRoute>(daemon, &edit, ANSWER)?;
                 let hinted = Hinted(item.details.as_ref());
-                out.print(format_args!("on the owner's list now: {}\n{hinted}", Whole(&item)))?;
+                let button = Now::of(acts, item.button.as_ref());
+                out.print(format_args!(
+                    "on the owner's list now: {}\n{button}{hinted}",
+                    Whole(&item)
+                ))?;
             }
             WaitCommand::Show(WaitShow { n }) => {
                 let items = ask::<ListRoute>(daemon, &(), ANSWER)?;
                 let item = items.iter().find(|item| item.n == n).ok_or(NotListed(n))?;
-                out.print(format_args!("{}\n", Whole(item)))?;
+                let button = Now::of(acts, item.button.as_ref());
+                out.print(format_args!("{}\n{button}", Whole(item)))?;
             }
             WaitCommand::Done(WaitDone { n }) => {
                 let item = ask::<DoneRoute>(daemon, &n, ANSWER)?;
@@ -218,12 +243,15 @@ impl WaitCommand {
 impl WaitAdd {
     /// The item `daemon` added, and what ends it. No event of a repository whose account `build` names no installation of
     /// the GitHub App for reaches the daemon.
-    fn run(self, daemon: &dyn Daemon, build: &Build) -> Result<String, Refusal> {
+    fn run(self, daemon: &dyn Daemon, build: &Build, acts: &impl Acts) -> Result<String, Refusal> {
+        let link = self.pr.map(Link::PullRequest).or(self.run.map(Link::Run));
+        let wanted = self.button.wanted(link.as_ref())?;
         let add = Add {
             what: self.what,
             recommend: self.recommend,
-            link: self.pr.map(Link::PullRequest).or(self.run.map(Link::Run)),
+            link,
             details: self.details.draft(self.task),
+            button: wanted.map(|wanted| acts.act(&wanted)).transpose()?,
         };
         let item = ask::<AddRoute>(daemon, &add, ANSWER)?;
         let heard = |repo: &Repo| {
@@ -246,25 +274,38 @@ impl WaitAdd {
             _ => "nothing tells when it is done: take it off with `co wait done`",
         };
         Ok(format!(
-            "on the owner's list: {}\n{ends}\n{}",
+            "on the owner's list: {}\n{ends}\n{}{}",
             Shown(&item),
+            Now::of(acts, item.button.as_ref()),
             Hinted(item.details.as_ref())
         ))
     }
 }
 
-impl From<WaitEdit> for Edit {
-    fn from(edit: WaitEdit) -> Edit {
-        let mut details = edit.details.draft(edit.task);
-        if edit.holds_nothing {
+impl WaitEdit {
+    /// The edit `daemon` is asked for, its button about what the item is about there.
+    fn read(self, daemon: &dyn Daemon, acts: &impl Acts) -> Result<Edit, Refusal> {
+        let button = match self.button.button {
+            Some(_) => {
+                let items = ask::<ListRoute>(daemon, &(), ANSWER)?;
+                let item = items.iter().find(|item| item.n == self.n).ok_or(NotListed(self.n))?;
+                let wanted = self.button.wanted(item.link.as_ref())?;
+                wanted.map(|wanted| acts.act(&wanted)).transpose()?
+            }
+            None => None,
+        };
+        let mut details = self.details.draft(self.task);
+        if self.holds_nothing {
             details.holds = Some(Vec::new());
         }
-        Edit {
-            n: edit.n,
-            what: edit.what,
-            recommend: edit.recommend,
+        Ok(Edit {
+            n: self.n,
+            what: self.what,
+            recommend: self.recommend,
             details,
-        }
+            button,
+            no_button: self.no_button,
+        })
     }
 }
 
@@ -334,6 +375,7 @@ impl fmt::Display for Shown<'_> {
             link,
             since,
             details: _,
+            button: _,
         } = self.0;
         write!(f, "{n}. {what} Recommended: {recommend}.")?;
         if let Some(link) = link {

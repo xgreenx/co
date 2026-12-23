@@ -19,7 +19,7 @@ use co_core::{
     Body, CompanySession, Decision, DecisionId, MANAGER, PullRequestRef, Refusal, Routing, Row, SessionRecords, Sha,
     Subject, System, TEAM_LEAD, TaskId, Verdict,
 };
-use co_github::{Carry, Gh, Git, GitHub, GitReads, Known, Merger};
+use co_github::{AskAgain, Carry, Gh, Git, GitHub, GitReads, Known, Merger};
 use co_ledger::decisions::Ledger;
 use co_ledger::needs::Question;
 use co_messages::envelope::{Kind, MessageId, Outgoing, SendRoute, Sender, SentTo, ShowRoute, StandsRoute};
@@ -33,7 +33,7 @@ use co_review::diff::DiffAsk;
 use co_review::findings::Findings;
 use co_review::link::{Link, LinkedFrom, Linking};
 use co_review::live::Live;
-use co_review::merge::{AskAgain, Attempt, MergeRequest};
+use co_review::merge::{Attempt, MergeRequest};
 use co_review::plan::{Freed, HandFile, Planned, Rewrite};
 use co_review::verdict::{Judgment, Word};
 use co_staff::card::RECENT_ASK;
@@ -89,7 +89,7 @@ pub enum ForwardArgs {
         #[arg(long)]
         reviews: Option<String>,
     },
-    /// Take an open plan row whose owner cell reads `free (<your role>)`. Your open asks never hold it.
+    /// Take an open plan row whose owner cell reads `free (<your role>)`.
     Take {
         /// The task.
         id: TaskId,
@@ -189,13 +189,13 @@ impl Command for CompanyArgs {
         }
     }
 
-    fn passes(&self, item: &Item, company: &crate::Company<'_>) -> bool {
+    fn passes(&self, item: &Item) -> bool {
         match self {
-            CompanyArgs::Forward(args) => args.passes(item, company),
-            CompanyArgs::Verdict(args) => args.passes(item, company),
-            CompanyArgs::Pr(args) => args.passes(item, company),
-            CompanyArgs::Block(args) => args.passes(item, company),
-            CompanyArgs::Resolve(args) => args.passes(item, company),
+            CompanyArgs::Forward(args) => args.passes(item),
+            CompanyArgs::Verdict(args) => args.passes(item),
+            CompanyArgs::Pr(args) => args.passes(item),
+            CompanyArgs::Block(args) => args.passes(item),
+            CompanyArgs::Resolve(args) => args.passes(item),
         }
     }
 
@@ -213,12 +213,6 @@ impl Command for CompanyArgs {
 impl Command for ForwardArgs {
     fn queue(&self) -> QueueCheck {
         QueueCheck::Forward
-    }
-
-    /// An unanswered ask, to `take`: a free row waits for no answer its taker owes. What the taker has not read still
-    /// holds it, since that may be about the row.
-    fn passes(&self, item: &Item, _company: &crate::Company<'_>) -> bool {
-        matches!((self, item), (ForwardArgs::Take { .. }, Item::Ask { .. }))
     }
 
     fn run(self, ctx: &mut Context<'_>, checked: Checked<Self>) -> Result<ExitCode, Refusal> {
@@ -422,27 +416,6 @@ impl Command for VerdictArgs {
             Some(Decision::Changes) => QueueCheck::Stop(Stop::Changes),
             Some(Decision::Approve) | None => QueueCheck::Forward,
         }
-    }
-
-    /// The author's ask for this review, which the verdict answers once recorded at the PR's live head. One that cannot
-    /// be told stays open.
-    fn passes(&self, item: &Item, company: &crate::Company<'_>) -> bool {
-        let Item::Ask { review: Some(ask), .. } = item else {
-            return false;
-        };
-        if !matches!(&self.subject, Subject::PullRequest(pr) if *pr == ask.pr) {
-            return false;
-        }
-        let Ok(store) = company.reader() else {
-            return false;
-        };
-        store.load(self.id.as_str()).is_ok_and(|task| {
-            let asked = Asked {
-                task: &task,
-                pr: &ask.pr,
-            };
-            asked.holds(ask)
-        })
     }
 
     fn run(self, ctx: &mut Context<'_>, checked: Checked<Self>) -> Result<ExitCode, Refusal> {
@@ -730,12 +703,12 @@ pub enum PrArgs {
         /// https://github.com/<owner>/<repo>/pull/<n>
         url: PullRequestRef,
     },
-    /// Merge PRs of a task (an owner of the merge gate): those the merge lines you name ask for, each on its own, or one
-    /// at the head you name. Each merges by its repo's method in build/approvals.toml, a joint request by a merge
+    /// Merge PRs of a task (an owner of the merge gate): those the merge lines you name ask for, each on its own, or
+    /// one at the head you name. Each merges by its repo's method in build/approvals.toml, a joint request by a merge
     /// commit, and its merge answers its line. It stops until --read on what the repo's people wrote since the last
-    /// approval, a reviewer's changes, a failed or running check and a change of .github/ or CODEOWNERS; and always at
-    /// a moved head, a conflict, a person's changes request, a base that is not the default branch, or in a repo the
-    /// owner merges. Your open asks never hold it, nor does an unread notice; any other unread message does.
+    /// approval, a reviewer's changes and a failed or running check; and always at a moved head, a conflict, a person's
+    /// changes request, a base that is not the default branch, or for a change build/approvals.toml leaves to the
+    /// owner. An unread message holds it, unless it is a notice.
     Merge(MergeArgs),
     /// Link a PR to a task as its author, from the checkout of its branch; on the task that links it already, in the
     /// place of a member who linked it wrongly. An outside author's PR links from a detached checkout at its head too.
@@ -908,9 +881,8 @@ impl Command for PrArgs {
         }
     }
 
-    /// A merge waits on no ask of its merger's: its merge line is one, and the merge answers it. A message they have not
-    /// read may say that the PR must not merge.
-    fn passes(&self, item: &Item, _company: &crate::Company<'_>) -> bool {
+    /// A merge waits only on a message its merger has not read, which may say that the PR must not merge.
+    fn passes(&self, item: &Item) -> bool {
         matches!(self, PrArgs::Merge(_)) && !matches!(item, Item::Unread { .. })
     }
 

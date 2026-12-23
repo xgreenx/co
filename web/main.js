@@ -6,9 +6,10 @@ import { map } from './map/map.js'
 import { buttons } from './press.js'
 import { priorities } from './priorities.js'
 import { question } from './question.js'
+import { ring } from './ring/ring.js'
 import { roles } from './roles.js'
 import { forms } from './say/say.js'
-import { askList, askWord, follow, press, pressList, read, say } from './source.js'
+import { askList, askWord, follow, lately, press, pressList, read, say } from './source.js'
 import { together } from './together.js'
 import { versions } from './versions.js'
 import { waiting } from './waiting.js'
@@ -21,6 +22,7 @@ const PARTS = /** @type {const} */ ([
   ['waits', 'page.waits', ['waits', 'store']],
   ['tasks', 'page.tasks', ['store', 'prs']],
   ['members', 'page.members', ['staff']],
+  ['traffic', 'msg.traffic', ['mail']],
   ['switches', 'page.switches', ['store', 'quiet']],
 ])
 /** The wait after a lost connection, which nothing announces the end of. */
@@ -31,21 +33,33 @@ const LOOK_MS = 10_000
 /** @param {string} id */
 const byId = (id) => /** @type {HTMLElement} */ (document.getElementById(id))
 const card = /** @type {HTMLDialogElement} */ (byId('card'))
-const shape = map(byId('shape'), open)
+let shape = map(byId('shape'), open)
 const second = question()
 /** Reads anew what waits. An old list would say that a press did not start, so without an answer none stays. */
 const look = () =>
   take('waits', 'page.waits', AbortSignal.timeout(LOOK_MS)).catch(() => {
+    old = began
     parts = { ...parts, waits: null }
     draw()
   })
-const acts = buttons(press, look, draw, second)
+/** How many reads began, and the last of them that is too old to be drawn. */
+let began = 0
+let old = 0
+/** The answer to a press. A read that began before it may not know of the press. @template T @param {Promise<T>} press */
+const answered = (press) =>
+  press.finally(() => {
+    old = began
+  })
+/** The items with a press on its way, alone or in a list: none takes another. @type {Set<number>} */
+const sending = new Set()
+const acts = buttons((sent) => answered(press(sent)), look, draw, second, sending)
 const several = el('div', 'several')
-const lists = together(several, askList, pressList, look, second)
-const says = forms(askWord, say)
+const lists = together(several, askList, (sent) => answered(pressList(sent)), look, draw, second, sending, acts.stand)
+const says = forms(askWord, (sent) => answered(say(sent)))
 byId('say').append(...says.company)
 const list = waitsPage(byId('waits'), acts, several, says)
 const ranks = priorities(byId('priorities'), open)
+const circle = ring(byId('ring'), open)
 const pins = versions(byId('versions'))
 const setups = roles(byId('roles'), says)
 
@@ -54,6 +68,7 @@ const VIEWS = /** @type {const} */ ([
   ['shape', 'to-tasks'],
   ['waits', 'to-waits'],
   ['priorities', 'to-priorities'],
+  ['ring', 'to-ring'],
   ['versions', 'to-versions'],
   ['roles', 'to-roles'],
 ])
@@ -91,6 +106,7 @@ function draw() {
   list.update(parts, named())
   second.check()
   ranks.update(parts)
+  circle.update(parts)
   pins.update(parts)
   drawRole()
   drawView()
@@ -104,6 +120,52 @@ function drawRole() {
   setups.update(parts, role)
 }
 
+/** The button between the flat map and the space. */
+const depth = byId('depth')
+/** Where the choice between them is kept. */
+const CHOICE = 'shape'
+/** The canvas whose 3D the browser took away. @type {HTMLCanvasElement | undefined} */
+let taken
+/** Whether this browser draws in 3D. */
+const deep = !!document.createElement('canvas').getContext('webgl2')
+
+/** @param {'map' | 'space'} name */
+async function choose(name) {
+  taken = undefined
+  const next = name === 'space' ? await import('./space/space.js').catch(() => null) : null
+  shape.close()
+  try {
+    if (name === 'space' && !next) throw new Error('the space did not load')
+    shape = next ? next.space(byId('shape'), open, stand) : map(byId('shape'), open)
+  } catch {
+    return flat()
+  }
+  depth.textContent = next ? 'Flat map' : 'In 3D'
+  shape.update(parts)
+}
+
+/** Where 3D fails, the flat map stands in. */
+function flat() {
+  shape.close()
+  shape = map(byId('shape'), open)
+  depth.textContent = 'In 3D'
+  shape.update(parts)
+}
+
+/** The flat map stands in until the browser gives the space its 3D back. @param {HTMLCanvasElement} canvas */
+function stand(canvas) {
+  taken = canvas
+  canvas.addEventListener('webglcontextrestored', () => { if (taken === canvas) void choose('space') }, { once: true })
+  flat()
+}
+
+depth.textContent = 'In 3D'
+depth.addEventListener('click', () => {
+  const name = depth.textContent === 'In 3D' ? 'space' : 'map'
+  localStorage.setItem(CHOICE, name)
+  void choose(name)
+})
+
 /** The question that the address names. */
 const named = () => location.hash.match(/^#waits\/(.+)$/)?.[1]
 
@@ -115,6 +177,7 @@ function drawView() {
     byId(place).hidden = place !== view
     byId(link).ariaCurrent = place === view ? 'page' : null
   }
+  depth.hidden = view !== 'shape' || !deep
   byId('first').hidden = view !== 'shape' || !waiting(parts.waits).length
 }
 
@@ -163,14 +226,19 @@ addEventListener('popstate', () => {
 })
 
 /**
- * Reads a part and draws it.
+ * Reads a part and draws it. What waits is read again when a newer read was drawn or a press was answered meanwhile.
  * @param {keyof Parts} part
  * @param {string} route
  * @param {AbortSignal} signal
  */
 async function take(part, route, signal) {
-  const answer = await read(route, signal).catch(() => null)
+  const mine = ++began
+  const answer = await (part === 'traffic' ? lately(signal) : read(route, signal)).catch(() => null)
   signal.throwIfAborted()
+  if (part === 'waits') {
+    if (mine <= old) return take(part, route, signal)
+    old = mine
+  }
   parts = { ...parts, [part]: answer }
   draw()
 }
@@ -209,6 +277,7 @@ async function live(signal) {
       if (held && (held.started !== next.started || held.unnamed !== next.unnamed)) {
         // What may be shown has changed: nothing read before stays, nor what is on its way.
         asked?.abort()
+        old = began
         parts = {}
         marks = undefined
         draw()
@@ -239,4 +308,5 @@ function visible() {
 }
 document.addEventListener('visibilitychange', visible)
 draw()
+if (deep && localStorage.getItem(CHOICE) === 'space') void choose('space')
 visible()

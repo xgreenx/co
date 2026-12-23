@@ -1,16 +1,19 @@
-//! `prs.read`: where each pull request the board draws stands. A PR its task records as merged or closed is answered
-//! from the store. The rest are kept from GitHub: read again once an event names one or its last read is [`PERIOD`]
-//! old, all of them in one read, and a read that fails leaves the last answer standing with its time.
+//! `prs.read`: where each pull request the board draws stands, and its title where the ask wants titles. A PR its task
+//! records as merged or closed is answered from the store, and its title read from GitHub once. The rest are kept from
+//! GitHub: read again once an event names one or its last read is [`PERIOD`] old, all of them in one read, and a read
+//! that fails leaves the last answer standing with its time.
 
 use crate::event::GitHubEvent;
 use crate::hook::Kind;
 use co_core::daemon::{Route, Serves};
-use co_core::{At, Clock, PrState, PullRequestRef, Refusal};
-use co_github::{ByPr, Ci, GitHub, GitHubError, Outcome};
+use co_core::{At, Clock, Line, PageScreen, PrState, PullRequestRef, Refusal, Screens};
+use co_github::{ByPr, Ci, GitHub, GitHubError, Outcome, Title};
 use co_messages::members::KeptStaff;
+use co_messages::messages::room::{Part, Room};
 use jiff::Timestamp;
 use serde::{Deserialize, Serialize, Serializer};
 use std::collections::{BTreeMap, HashMap};
+use std::slice;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
@@ -18,6 +21,10 @@ use std::time::Duration;
 pub const VERSION: u32 = 1;
 /// How long a read stands with no event: a commit status, and a repository no webhook covers, announce nothing.
 pub const PERIOD: Duration = Duration::from_secs(5 * 60);
+/// Why there is no answer, to an ask with titles: GitHub's own words can name each PR of the read, and stand in the log.
+const UNANSWERED: &str = "GitHub did not answer";
+/// The most PRs one ask gets titles for.
+pub const TITLES: usize = 200;
 
 /// `prs.read`: where each PR it is asked about stands.
 pub struct PrsRoute;
@@ -34,6 +41,11 @@ impl Route for PrsRoute {
 pub struct Ask {
     /// Their links.
     pub prs: Vec<PullRequestRef>,
+    /// Whether each PR's title is wanted, for at most [`TITLES`] PRs. A PR the owner's page never shows is then left
+    /// out, and a failed check's name goes out as a title does. Where the page's list does not read, no title and no
+    /// check's name comes, and all else does.
+    #[serde(default)]
+    pub titles: bool,
 }
 
 /// Where each PR asked about stands, by its link, and why GitHub did not answer. A PR never read is left out.
@@ -53,12 +65,33 @@ pub struct Standing {
     /// Open, merged or closed, printed in capitals: the board's document spells it as GitHub does.
     #[serde(serialize_with = "Standing::capitals")]
     pub state: PrState,
+    /// Its title; none where the ask wants none, GitHub never told it, or the page's list does not read.
+    pub title: Option<Titled>,
     /// How its head's checks stand; none for a PR not open.
     pub ci: Checks,
-    /// The name of each check that failed.
+    /// The name of each check that failed; with titles, each the owner's page may show, as one plain line.
     pub failing: Vec<String>,
     /// When GitHub told this, where every read since failed.
     pub since: Option<At>,
+}
+
+/// A PR's title as the owner's page may show it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Titled {
+    /// The title; none where the page may not show it.
+    pub text: Option<Line>,
+    /// Whether a stranger opened the PR.
+    pub outside: bool,
+}
+
+impl Titled {
+    /// `title` of `pr` as `screen` judges it.
+    fn of(title: &Title, pr: &PullRequestRef, screen: &PageScreen) -> Titled {
+        Titled {
+            text: Line::of(&title.text, screen, slice::from_ref(&pr.repo)).ok(),
+            outside: title.outside,
+        }
+    }
 }
 
 /// How a head's checks stand together.
@@ -92,9 +125,22 @@ impl Standing {
     fn of(state: PrState, ci: Option<&Ci>) -> Standing {
         Standing {
             state,
+            title: None,
             ci: ci.map(Checks::from).unwrap_or_default(),
             failing: ci.map(|ci| ci.failing.clone()).unwrap_or_default(),
             since: None,
+        }
+    }
+
+    /// This standing of `pr` for the owner's page, with what `screen` lets out of `title` and of the checks' names, which
+    /// a stranger's PR can write; nothing of them without a judge.
+    fn shown(self, title: &Title, pr: &PullRequestRef, screen: Option<&PageScreen>) -> Standing {
+        let line = |name: &String| Line::of(name, screen?, slice::from_ref(&pr.repo)).ok();
+        let failing = self.failing.iter().filter_map(line);
+        Standing {
+            failing: failing.map(|name| name.as_str().to_owned()).collect(),
+            title: screen.map(|screen| Titled::of(title, pr, screen)),
+            ..self
         }
     }
 
@@ -112,7 +158,9 @@ pub trait Hears: Send + Sync {
 
 /// What GitHub last told of a PR.
 struct Told {
+    /// How it stands, without its title.
     standing: Standing,
+    title: Title,
     /// Its head, which a check's event may name alone.
     head: String,
     at: Timestamp,
@@ -143,19 +191,31 @@ impl Kept {
 pub struct Prs<G> {
     staff: Arc<KeptStaff>,
     github: Arc<G>,
+    screens: Arc<dyn Screens>,
     clock: Arc<dyn Clock + Send + Sync>,
+    /// Told of each event that may move a PR kept here.
+    room: Arc<Room>,
     kept: Mutex<HashMap<PullRequestRef, Kept>>,
     /// Held over a read of GitHub, so two boards that ask at once read it once.
     reading: Mutex<()>,
 }
 
 impl<G: GitHub> Prs<G> {
-    /// The PRs the tasks of `staff` record as settled, and the rest as `github` tells them.
-    pub fn of(staff: Arc<KeptStaff>, github: Arc<G>, clock: Arc<dyn Clock + Send + Sync>) -> Prs<G> {
+    /// The PRs the tasks of `staff` record as settled, and the rest as `github` tells them, their titles as `screens`
+    /// judges them; `room` counts what an event moves.
+    pub fn of(
+        staff: Arc<KeptStaff>,
+        github: Arc<G>,
+        screens: Arc<dyn Screens>,
+        clock: Arc<dyn Clock + Send + Sync>,
+        room: Arc<Room>,
+    ) -> Prs<G> {
         Prs {
             staff,
             github,
+            screens,
             clock,
+            room,
             kept: Mutex::default(),
             reading: Mutex::default(),
         }
@@ -215,6 +275,7 @@ impl<G: GitHub> Prs<G> {
         let told = settlements.into_iter().map(|(pr, settlement)| {
             let told = Told {
                 standing: Standing::of(settlement.state, checks.get(&pr)),
+                title: settlement.title,
                 head: settlement.head,
                 at,
             };
@@ -247,29 +308,50 @@ impl<G: GitHub + Send + Sync> Serves for Prs<G> {
     type Error = Refusal;
 
     fn serve(&self, ask: Ask) -> Result<Document, Refusal> {
+        if ask.titles && ask.prs.len() > TITLES {
+            return Err(Refusal::new(format!(
+                "prs.read: titles of {} PRs at once, and one ask gets at most {TITLES}: split it",
+                ask.prs.len()
+            )));
+        }
+        // The judge's refusal is in the daemon's log, and the board's other fields need no judge.
+        let screen = ask.titles.then(|| self.screens.screen().ok()).flatten();
+        let named = |pr: &PullRequestRef| {
+            let judge = screen.as_deref();
+            judge.is_some_and(|screen| screen.names([pr.to_string().as_str()], slice::from_ref(&pr.repo)))
+        };
+        let asked: Vec<&PullRequestRef> = ask.prs.iter().filter(|pr| !named(pr)).collect();
         let settled = self.settled()?;
-        let (settled_asked, rest): (Vec<_>, Vec<_>) = ask.prs.iter().partition(|pr| settled.contains_key(pr));
-        self.refresh(&rest);
+        let from_github: Vec<&PullRequestRef> = asked
+            .iter()
+            .copied()
+            .filter(|pr| screen.is_some() || !settled.contains_key(pr))
+            .collect();
+        self.refresh(&from_github);
         let mut document = Document {
             v: VERSION,
-            prs: settled_asked
-                .into_iter()
-                .filter_map(|pr| Some((pr.clone(), Standing::of(*settled.get(pr)?, None))))
-                .collect(),
-            failed: None,
+            ..Document::default()
         };
+        for (pr, state) in asked.into_iter().filter_map(|pr| settled.get_key_value(pr)) {
+            document.prs.insert(pr.clone(), Standing::of(*state, None));
+        }
         let kept = self.kept.lock().unwrap_or_else(PoisonError::into_inner);
-        for pr in rest {
+        for pr in from_github {
             let Some(one) = kept.get(pr) else { continue };
             if let Some(told) = &one.told {
-                let standing = Standing {
+                let stands = document.prs.entry(pr.clone()).or_insert_with(|| Standing {
                     since: one.failed.as_ref().map(|_| told.at.into()),
                     ..told.standing.clone()
-                };
-                document.prs.insert(pr.clone(), standing);
+                });
+                if ask.titles {
+                    *stands = stands.clone().shown(&told.title, pr, screen.as_deref());
+                }
             }
             if document.failed.is_none() {
-                document.failed.clone_from(&one.failed);
+                document.failed = match ask.titles {
+                    true => one.failed.as_ref().map(|_| UNANSWERED.to_owned()),
+                    false => one.failed.clone(),
+                };
             }
         }
         Ok(document)
@@ -278,7 +360,7 @@ impl<G: GitHub + Send + Sync> Serves for Prs<G> {
 
 impl<G: Send + Sync> Hears for Prs<G> {
     /// Has the next ask read the PR `event` names, by its number or by its head, where the event may move its state
-    /// or its checks.
+    /// or its checks, and counts it in the room once.
     fn hear(&self, event: &GitHubEvent) {
         if !matches!(
             event.kind,
@@ -288,9 +370,16 @@ impl<G: Send + Sync> Hears for Prs<G> {
         }
         let head = event.head.as_ref().map(ToString::to_string);
         let mut kept = self.kept.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut named = false;
         for (pr, one) in kept.iter_mut().filter(|(pr, _)| pr.repo == event.repo) {
             let at_head = one.told.as_ref().is_some_and(|told| Some(&told.head) == head.as_ref());
-            one.moved |= event.number == Some(pr.number) || at_head;
+            let names = event.number == Some(pr.number) || at_head;
+            one.moved |= names;
+            named |= names;
+        }
+        drop(kept);
+        if named {
+            self.room.moved(Part::Prs);
         }
     }
 }

@@ -4,7 +4,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::sync::LazyLock;
 
-use co_core::{AskedMethod, At, PrState, PullRequestRef, company};
+use co_core::{AskedMethod, At, Changed, PrState, PullRequestRef, Sha, company};
 use indexmap::IndexSet;
 use serde::{Deserialize, Serialize};
 
@@ -180,6 +180,8 @@ pub struct MergeState {
     pub into_default: bool,
     /// The merge methods its repo allows.
     pub methods: MergeMethods,
+    /// Whether somebody set GitHub to merge it by itself, once nothing its base's rules ask is missing.
+    pub by_itself: bool,
 }
 
 /// The merge methods a repo's settings allow.
@@ -268,6 +270,26 @@ impl FileDiff {
     /// Its path, and its old path where it was renamed.
     pub fn paths(&self) -> impl Iterator<Item = &str> {
         std::iter::once(self.filename.as_str()).chain(self.previous_filename.as_deref())
+    }
+
+    /// Each line it adds or removes, without its sign; none where its patch does not hold all it changes.
+    fn lines(&self) -> Option<Vec<&str>> {
+        let patch = self.patch.as_deref()?;
+        let lines: Vec<&str> = patch
+            .split('\n')
+            .filter_map(|line| line.strip_prefix(['+', '-']))
+            .collect();
+        (lines.len() as u64 == self.changes).then_some(lines)
+    }
+}
+
+impl<'f> From<&'f FileDiff> for Changed<'f> {
+    fn from(file: &'f FileDiff) -> Changed<'f> {
+        Changed {
+            path: &file.filename,
+            previous: file.previous_filename.as_deref(),
+            lines: file.lines(),
+        }
     }
 }
 
@@ -639,11 +661,35 @@ pub struct Base {
     pub tip: String,
 }
 
+/// A PR that was merged.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Merged {
+    /// Its number.
+    pub number: u64,
+    /// The head it was merged at.
+    pub head: Sha,
+    /// The branch it was merged into.
+    pub base: String,
+    /// The commit it was merged as.
+    pub landed: Sha,
+}
+
+/// A PR's title, its opener's words.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Title {
+    /// The words.
+    pub text: String,
+    /// Whether a stranger wrote them: none of the repo's own people, nor the App or the owner.
+    pub outside: bool,
+}
+
 /// How a PR settled on GitHub.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Settlement {
     /// Merged or closed.
     pub state: PrState,
+    /// Its title.
+    pub title: Title,
     /// When; None where GitHub gives no time.
     pub at: Option<At>,
     /// The login that merged it; empty for a close.

@@ -3,7 +3,7 @@
 use std::time::{Duration, Instant};
 
 use co_core::company::OWNER_LOGIN;
-use co_core::{At, PrState, RunError};
+use co_core::{At, Changed, PrState, RunError};
 use co_fixtures::github::{Answer, ScriptedGh, opened};
 use co_github::{Compare, FileDiff, GitHub, GitHubError, MergeMethod, Merger, PullRequest, SearchKind};
 
@@ -284,7 +284,7 @@ fn a_failing_call_is_an_error_with_its_stderr() {
 mod times {
     use super::*;
     use co_core::{At, PrState, PullRequestRef};
-    use co_github::{Login, Note, Settlement};
+    use co_github::{Login, Note, Settlement, Title};
 
     fn at(text: &str) -> At {
         text.parse().expect("co's form of a time")
@@ -294,7 +294,7 @@ mod times {
     #[test]
     fn a_merged_prs_settlement_holds_githubs_merge_time() {
         let answer = format!(
-            r#"{{"data": {{"p0": {{"pullRequest": {{"state": "MERGED", "mergedAt": "2026-12-03T08:00:00Z", "mergedBy": {{"login": "{OWNER_LOGIN}"}}, "closedAt": "2026-12-03T08:00:00Z", "headRefName": "t1", "isCrossRepository": true, "headRefOid": "{HEAD}", "mergeCommit": {{"oid": "{MERGE}"}}}}}}}}}}"#
+            r#"{{"data": {{"p0": {{"pullRequest": {{"state": "MERGED", "title": "Keep a deal", "author": {{"login": "passer-by", "__typename": "User"}}, "authorAssociation": "NONE", "mergedAt": "2026-12-03T08:00:00Z", "mergedBy": {{"login": "{OWNER_LOGIN}"}}, "closedAt": "2026-12-03T08:00:00Z", "headRefName": "t1", "isCrossRepository": true, "headRefOid": "{HEAD}", "mergeCommit": {{"oid": "{MERGE}"}}}}}}}}}}"#
         );
         let script = ScriptedGh::new(&[Answer::ok(answer)]);
         let prs: [PullRequestRef; 1] = [URL.parse().expect("a PR link")];
@@ -303,8 +303,12 @@ mod times {
             found.get(&prs[0]),
             Some(&Settlement {
                 state: PrState::Merged,
+                title: Title {
+                    text: "Keep a deal".into(),
+                    outside: true,
+                },
                 at: Some(at("2026-12-03T08:00:00+00:00")),
-                by: OWNER_LOGIN.into(),
+                by: OWNER_LOGIN.to_owned(),
                 branch: "t1".into(),
                 fork: true,
                 head: HEAD.into(),
@@ -336,7 +340,7 @@ mod times {
     #[test]
     fn the_owners_unsigned_note_is_ours_only_before_the_app() {
         let note = |when: &str| Note {
-            author: Login::from(OWNER_LOGIN),
+            author: Login::from(&*OWNER_LOGIN),
             at: at(when),
             url: URL.into(),
             bot: false,
@@ -412,6 +416,7 @@ fn only_a_thing_github_does_not_hold_is_an_answer_among_the_refusals() {
     };
     for (stderr, answered) in [
         ("gh: Not Found (HTTP 404)", true),
+        ("gh: Gone (HTTP 410)", true),
         ("gh: No commit found for SHA (HTTP 422)", true),
         ("gh: Bad Gateway (HTTP 502)", false),
         ("gh: API rate limit exceeded (HTTP 403)", false),
@@ -419,4 +424,22 @@ fn only_a_thing_github_does_not_hold_is_an_answer_among_the_refusals() {
     ] {
         assert_eq!(failed(stderr).answered(), answered, "{stderr}");
     }
+}
+
+/// Break: hand on the lines of a patch that holds fewer than GitHub counts.
+#[test]
+fn a_files_lines_are_told_only_where_its_patch_holds_them_all() {
+    let mut file = FileDiff {
+        filename: "docs/a.md".into(),
+        status: "modified".into(),
+        previous_filename: None,
+        blob: None,
+        patch: Some("@@ -1,2 +1,2 @@ a title\n same\n-one\r\n+--two\n\\ No newline at end of file".into()),
+        changes: 2,
+    };
+    assert_eq!(Changed::from(&file).lines, Some(vec!["one\r", "--two"]));
+    file.changes = 3;
+    assert_eq!(Changed::from(&file).lines, None);
+    file.patch = None;
+    assert_eq!(Changed::from(&file).lines, None);
 }

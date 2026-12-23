@@ -6,12 +6,13 @@ use std::str::FromStr;
 
 use co_core::company::OWNER;
 use co_core::{
-    Assigned, Body, Build, CODE_OWNER, Config, ConfigError, DEVELOPER, GateName, Joined, LearnedOwed, MANAGER, Moved,
-    Orbit, Pinned, Plan, PullRequestRef, Refusal, Repo, ReposAdded, ReposRemoved, Row, SessionRecords, Sha, Taken,
-    Unassigned,
+    Assigned, Body, Build, CODE_OWNER, Config, ConfigError, DEVELOPER, Event, GateName, Joined, LearnedOwed, MANAGER,
+    Moved, Orbit, Pinned, Plan, PullRequestRef, Refusal, Repo, ReposAdded, ReposRemoved, Row, SessionRecords, Sha,
+    Taken, Unassigned,
 };
 use co_github::{GitHubError, GitReads, PinState};
 use co_ledger::LogError;
+use co_messages::button::fixed::FixedError;
 use co_store::roster::{Directory, DirectoryError, Roster, RosterError, Session};
 use co_store::store::{Store, StoreError, Write, Writer};
 use co_store::task::{Carries, CarryError, LoadError, Task, TaskFile, Tasks};
@@ -50,6 +51,9 @@ pub enum CompanyError {
     /// GitHub did not answer.
     #[error(transparent)]
     GitHub(#[from] GitHubError),
+    /// An act of a run or a release can't be read.
+    #[error(transparent)]
+    Fixed(#[from] FixedError),
     /// GitHub did not tell which earlier verdicts count, and the action rests on one of them.
     #[error(transparent)]
     Carry(#[from] CarryError),
@@ -232,8 +236,9 @@ impl Company<'_> {
     }
 
     /// Writes a task's hand file whole, for the task's own manager or team lead; the text it replaced and the one
-    /// written. A file that moved since the rewrite's base (another lead's write, a member's take) is refused under
-    /// the store lock, naming the lines that moved, so no write reverts them.
+    /// written. A row that names a member anew is refused while the task is paused. A file that moved since the
+    /// rewrite's base (another lead's write, a member's take) is refused under the store lock, naming the lines that
+    /// moved, so no write reverts them.
     pub fn plan(&self, rewrite: &Rewrite<'_>) -> Result<Planned, CompanyError> {
         self.store.write(|write| {
             let task = write.load(rewrite.task_id)?;
@@ -243,10 +248,16 @@ impl Company<'_> {
                 return Err(refusal.into());
             }
             let file = rewrite.file.file();
+            let roster = task.paused.map(|_| Roster::of(self.store)).transpose()?;
+            let given = |held: &str| rewrite.pause_refusal(held, &task, roster.as_ref()?);
+            let over = |held: &str| match given(held) {
+                Some(refusal) => Err(refusal),
+                None => rewrite.over(held),
+            };
             let (before, after) = write.replace(
                 rewrite.task_id,
                 file,
-                |held| rewrite.over(held).map_err(CompanyError::from),
+                |held| over(held).map_err(CompanyError::from),
                 file.name(),
             )?;
             if rewrite.file == HandFile::Plan {
@@ -347,10 +358,23 @@ impl Company<'_> {
                     .into());
                 }
                 if task.members.get(new).map(String::as_str) != Some(MANAGER) {
+                    let line = Event {
+                        at: write.now().into(),
+                        session: old.to_owned(),
+                        body: Body::Assigned(Assigned {
+                            role: MANAGER.to_owned(),
+                            member: new.to_owned(),
+                            name: MANAGER.to_owned(),
+                            repo: None,
+                            reviews: String::new(),
+                        }),
+                    };
+                    let line = line.to_json().map_err(|error| Refusal::new(error.to_string()))?;
                     return Err(Refusal::new(format!(
-                        "{new} does not manage {}: no `co` command makes a manager, so {OWNER} adds its line by hand \
-                         first (MANAGER.md §2).",
-                        task.id
+                        "{new} does not manage {id}, and no `co` command makes a manager: {OWNER} first adds this line \
+                         at the end of {log}, and commits it there:\n{line}",
+                        id = task.id,
+                        log = store.root().join(&task.id).join("events.jsonl").display()
                     ))
                     .into());
                 }
@@ -528,7 +552,8 @@ impl Company<'_> {
 
     /// Gives the session `assignment.member` a role on a task, as its manager: one role per session per task, a role
     /// of the company's positions or one on a company brief, never the manager's, and a code owner bound to one of the
-    /// task's repos. A peer developer is bound by `reviews` to the author, by name, whose PRs it reviews.
+    /// task's repos. A peer developer is bound by `reviews` to the author, by name, whose PRs it reviews. A paused task
+    /// takes only a reviewer, while a PR of it is open.
     pub fn assign(&mut self, assignment: &Assignment<'_>) -> Result<Task, CompanyError> {
         let Assignment {
             task_id,
@@ -542,6 +567,17 @@ impl Company<'_> {
         store.write(|write| {
             let task = write.load(task_id)?;
             self.member(&task, &[MANAGER])?;
+            if let Some(refusal) = task.pause_refusal() {
+                // A developer without `reviews` comes to write, whatever groups hold its role.
+                let reader = reviews.is_some() || role != DEVELOPER && self.config.routing.reviews(role);
+                if !reader || task.unsettled().next().is_none() {
+                    let reason = refusal.reason();
+                    return Err(Refusal::new(format!(
+                        "{reason} Only a reviewer joins it, while a pull request of it is open."
+                    ))
+                    .into());
+                }
+            }
             let bound = match reviews {
                 Some(reviews) => self.author(&task, role, reviews)?,
                 None => String::new(),

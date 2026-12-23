@@ -12,10 +12,10 @@ use co_fixtures::github::{ALL_METHODS, FakeGitHub, ci_at};
 use co_fixtures::pr;
 use co_fixtures::tasks::{HEAD, URL, verdict_of};
 use co_github::{
-    Activity, Association, Ci, GitHubReview, Login, MergeMethod, MergeMethods, MergeState, MergeStatus, Note,
-    ReviewDecision, ReviewState, RollupState,
+    Activity, AskAgain, Association, Ci, GitHubReview, Login, MergeMethod, MergeMethods, MergeState, MergeStatus, Note,
+    PR_FILES, ReviewDecision, ReviewState, RollupState,
 };
-use co_review::merge::{AskAgain, Attempt, MergeRequest, StopKind};
+use co_review::merge::{Attempt, MergeRequest, StopKind};
 
 use crate::fixture::{Desk, Outcome, SECOND_REPO};
 
@@ -33,7 +33,7 @@ const AT_ONCE: AskAgain = AskAgain {
 };
 
 /// GitHub with PR 9 open at [`HEAD`], its one check passed and nothing said.
-fn github() -> FakeGitHub {
+pub(crate) fn github() -> FakeGitHub {
     let mut ci = ci_at(HEAD, Some(RollupState::Success), "feature", "main");
     ci.passed = vec!["tests".to_owned()];
     let merge = MergeState {
@@ -43,6 +43,7 @@ fn github() -> FakeGitHub {
         state: PrState::Open,
         stacked_on: None,
         into_default: true,
+        by_itself: false,
         methods: ALL_METHODS,
     };
     let activity = Activity {
@@ -60,7 +61,7 @@ fn github() -> FakeGitHub {
 }
 
 /// [`github`] with one thing about PR 9 changed.
-fn with(change: impl FnOnce(&mut Ci, &mut MergeState, &mut Activity)) -> Outcome<FakeGitHub> {
+pub(crate) fn with(change: impl FnOnce(&mut Ci, &mut MergeState, &mut Activity)) -> Outcome<FakeGitHub> {
     let mut github = github();
     change(
         github.ci.get_mut(URL).ok_or("PR 9's checks")?,
@@ -422,45 +423,6 @@ fn red_checks_github_names_none_of_stop_the_merge_until_read() -> Outcome {
     Ok(())
 }
 
-/// A CI change waits for the owner only when it affects production, a change of who reviews always. Break: drop
-/// `Guarded` from `mergeable`, and a PR that rewrites CI merges without a word.
-#[test]
-fn a_change_of_what_ci_runs_or_who_reviews_stops_the_merge_until_read() -> Outcome {
-    let owner = format!("it waits for {OWNER}'s yes");
-    let (ci, reviewers) = (format!("{owner} if it affects production"), format!("{owner}: "));
-    let desk = Desk::open()?;
-    let (moved, was) = ("docs/ci.yml".to_owned(), ".github/workflows/ci.yml".to_owned());
-    for (files, stops) in [
-        (vec![".github/workflows/ci.yml".to_owned()], Some(&ci)),
-        (vec!["docs/CODEOWNERS".to_owned()], Some(&reviewers)),
-        (vec![".github/CODEOWNERS".to_owned()], Some(&reviewers)),
-        (vec![moved.clone()], Some(&ci)),
-        (vec!["docs/github/CODEOWNERS.md".to_owned()], None),
-    ] {
-        let mut github = github();
-        github.renamed.insert(moved.clone(), was.clone());
-        github.files.insert(URL.to_owned(), files.clone());
-        let merge = |read| {
-            Merge {
-                desk: &desk,
-                github: &github,
-                read,
-            }
-            .by("manager")
-        };
-        if let Some(stop) = stops {
-            let why = merge(false)?.unwrap_err();
-            let told: Vec<&str> = why.lines().filter(|line| line.contains(&owner)).collect();
-            assert!(
-                matches!(told[..], [line] if line.starts_with(stop.as_str())),
-                "{files:?}: {why}"
-            );
-        }
-        assert!(merge(stops.is_some())?.is_ok(), "{files:?}");
-    }
-    Ok(())
-}
-
 #[test]
 fn the_managers_changes_at_the_head_hold_the_merge_and_any_others_stop_it_until_read() -> Outcome {
     for (role, sha, read, says) in [
@@ -491,14 +453,14 @@ fn the_managers_changes_at_the_head_hold_the_merge_and_any_others_stop_it_until_
     Ok(())
 }
 
-/// Break: drop `merger_of` from `may_merge`, and the refusal names the missing task instead.
+/// Break: drop `company_merges` from `mergeable`, and the refusal names the missing task instead.
 #[test]
 fn a_repo_the_owner_merges_and_a_pr_no_task_links_are_refused() -> Outcome {
     let desk = Desk::open()?;
     for (url, says) in [
         (
             format!("https://github.com/{SECOND_REPO}/pull/4"),
-            format!("{OWNER} merges in"),
+            format!("{OWNER} merges https://github.com/{SECOND_REPO}/pull/4 (build/approvals.toml): alerts/a.yaml: "),
         ),
         (pr!(4).to_owned(), "no task links".to_owned()),
     ] {
@@ -509,6 +471,7 @@ fn a_repo_the_owner_merges_and_a_pr_no_task_links_are_refused() -> Outcome {
         github.ci.insert(url.to_owned(), ci);
         github.merge_state.insert(url.to_owned(), merge);
         github.activities.insert(url.to_owned(), activity);
+        github.files.insert(url.to_owned(), vec!["alerts/a.yaml".to_owned()]);
         let pr: PullRequestRef = url.parse()?;
         let co = desk.co("manager");
         let state = co.state(&github, &pr)?;
@@ -525,6 +488,66 @@ fn a_repo_the_owner_merges_and_a_pr_no_task_links_are_refused() -> Outcome {
             [],
             "who may merge is no stop of the PR"
         );
+    }
+    Ok(())
+}
+
+/// Where the owner merges, the company merges a routine change, and one its table asks a reviewer about once that
+/// reviewer's last verdict approves this head and says so. Break: ask `merger_of` alone, take the check at any head or
+/// of any decision, keep an earlier verdict beside the last one, or judge a list GitHub may have cut short.
+#[test]
+fn a_routine_change_merges_in_the_owners_repo_and_an_asked_one_once_its_check_is_said() -> Outcome {
+    let url = format!("https://github.com/{SECOND_REPO}/pull/4");
+    let desk = Desk::open()?.with_second_repo()?;
+    let linked = PrLinked {
+        url: url.clone(),
+        author: String::new(),
+    };
+    desk.write_as("developer", linked)?;
+    let refusal = |path: &str, listed: usize| -> Outcome<Option<String>> {
+        let mut github = github();
+        let ci = github.ci.remove(URL).ok_or("PR 9's checks")?;
+        let merge = github.merge_state.remove(URL).ok_or("PR 9's merge state")?;
+        let activity = github.activities.remove(URL).ok_or("PR 9's activity")?;
+        github.ci.insert(url.clone(), ci);
+        github.merge_state.insert(url.clone(), merge);
+        github.activities.insert(url.clone(), activity);
+        github.files.insert(url.clone(), vec![path.to_owned(); listed]);
+        let request = MergeRequest {
+            pr: url.parse()?,
+            sha: HEAD.parse()?,
+            joint: false,
+            read: true,
+        };
+        let co = desk.co("manager");
+        let state = co.state(&github, &request.pr)?;
+        let refused = co.mergeable(&github, &request, &state).err();
+        Ok(refused.map(|why| why.to_string()))
+    };
+    assert_eq!(refusal("docs/flow.md", 1)?, None);
+    let cut = refusal("docs/flow.md", PR_FILES)?.ok_or("a list at the cap merged")?;
+    assert!(cut.contains("GitHub does not list every file it changes"), "{cut}");
+    let live = "live/shop.yaml";
+    let said = |role: &str, decision, sha: &str, check: &str| Verdict {
+        subject: url.clone(),
+        sha: Some(sha.to_owned()),
+        checks: vec![check.to_owned()],
+        ..verdict_of(role, decision)
+    };
+    for (role, decision, sha, check, merges) in [
+        ("developer", Decision::Approve, HEAD, "on-testnet", false),
+        ("team-lead", Decision::Approve, OLD, "on-testnet", false),
+        ("team-lead", Decision::Changes, HEAD, "on-testnet", false),
+        ("team-lead", Decision::Approve, HEAD, "on testnet", false),
+        ("team-lead", Decision::Approve, HEAD, "on-testnet", true),
+        ("team-lead", Decision::Approve, HEAD, "", false),
+    ] {
+        desk.write_as(role, said(role, decision, sha, check))?;
+        match (refusal(live, 1)?, merges) {
+            (None, true) => {}
+            (Some(why), false) => assert!(why.contains("--checks on-testnet"), "{why}"),
+            (refused, _) => return Err(format!("{role} {decision:?} {sha} {check}: {refused:?}").into()),
+        }
     }
     Ok(())
 }

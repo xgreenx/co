@@ -1,0 +1,221 @@
+//! A program of any company: which one it serves, by the settings file beside it, and what it says without one.
+
+use std::error::Error;
+use std::fs;
+use std::io::{BufRead as _, BufReader};
+use std::os::unix::fs::symlink;
+use std::os::unix::net::UnixListener;
+use std::path::PathBuf;
+use std::process::{Command, Output};
+
+use co_core::daemon::{Stamp, StoreId};
+use co_core::{Build, Home};
+use co_fixtures::github::Repo;
+use co_fixtures::store::GitStore;
+use tempfile::TempDir;
+
+type Outcome = Result<(), Box<dyn Error>>;
+
+/// The build of an installed program, as its name holds it.
+const BUILD: &str = "0123456789abcdef0123456789abcdef01234567";
+
+/// The settings of a company whose checkout is `checkout`.
+fn settings(checkout: &str) -> String {
+    format!(
+        r#"[company]
+repository = "lin/office"
+program = "ada/co"
+
+[owner]
+name = "Lin"
+login = "lin"
+
+[app]
+login = "lin-app"
+since = 2026-01-01T00:00:00Z
+
+[folders]
+checkout = "{checkout}"
+work = "office-work"
+
+[claude]
+program = "claude"
+
+[launchd]
+prefix = "org.lin"
+
+[board]
+accounts = ["lin"]
+fixtures = []
+
+[alerts]
+daily = "Daily"
+
+[usage]
+history_task = "T-0001"
+"#
+    )
+}
+
+/// An installed program in the `bin` of a company of its own.
+struct Installed(TempDir);
+
+impl Installed {
+    /// This suite's `co`, named as `co update` names a build of it.
+    fn open() -> Result<Installed, Box<dyn Error>> {
+        let dir = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR"))?;
+        fs::create_dir(dir.path().join("bin"))?;
+        let installed = Installed(dir);
+        fs::hard_link(env!("CARGO_BIN_EXE_co"), installed.program()?)?;
+        Ok(installed)
+    }
+
+    /// One beside the settings `text`.
+    fn with(text: &str) -> Result<Installed, Box<dyn Error>> {
+        let installed = Installed::open()?;
+        fs::write(installed.file()?, text)?;
+        Ok(installed)
+    }
+
+    fn program(&self) -> Result<PathBuf, Box<dyn Error>> {
+        Ok(self.0.path().canonicalize()?.join(format!("bin/co-{BUILD}")))
+    }
+
+    fn file(&self) -> Result<PathBuf, Box<dyn Error>> {
+        Ok(self.0.path().canonicalize()?.join(format!("bin/co-{BUILD}.toml")))
+    }
+
+    /// `co hook settings`, whose commands name the company's checkout.
+    fn hooks(&self) -> Result<Output, Box<dyn Error>> {
+        Ok(Command::new(self.program()?).args(["hook", "settings"]).output()?)
+    }
+
+    /// What it says as it refuses to run.
+    fn refusal(&self) -> Result<String, Box<dyn Error>> {
+        let ran = self.hooks()?;
+        assert_eq!(ran.status.code(), Some(1));
+        assert_eq!(String::from_utf8(ran.stdout)?, "");
+        Ok(String::from_utf8(ran.stderr)?)
+    }
+}
+
+/// Break: read the settings it was built with first.
+#[test]
+fn one_program_serves_the_company_of_the_file_beside_it() -> Outcome {
+    for checkout in ["office", "studio"] {
+        let ran = Installed::with(&settings(checkout))?.hooks()?;
+        assert!(ran.status.success(), "{}", String::from_utf8_lossy(&ran.stderr));
+        let out = String::from_utf8(ran.stdout)?;
+        assert!(out.contains(&format!("$HOME/{checkout}/bin/co")), "{out}");
+    }
+    Ok(())
+}
+
+/// Break: let it serve the sample.
+#[test]
+fn an_installed_program_without_settings_names_the_missing_file() -> Outcome {
+    let installed = Installed::open()?;
+
+    assert_eq!(
+        installed.refusal()?,
+        format!(
+            "co: no company's settings: {} is missing\n",
+            installed.file()?.display()
+        )
+    );
+    Ok(())
+}
+
+/// `co update` writes the settings its own program lacks, as origin's main holds them, and starts again with them: here
+/// it then stops, as the checkout is off main. Break: refuse the update like any other command.
+#[test]
+fn an_update_writes_the_missing_settings_of_its_own_program() -> Outcome {
+    let installed = Installed::open()?;
+    let root = installed.0.path().canonicalize()?;
+    root.init("aside");
+    fs::create_dir_all(root.join("build/rust"))?;
+    fs::write(root.join("build/rust/lib.rs"), "one")?;
+    fs::write(root.join("build/company.toml"), settings("office"))?;
+    root.run(&["add", "build"]);
+    root.run(&["commit", "-q", "-m", "one"]);
+    root.run(&["update-ref", "refs/remotes/origin/main", "HEAD"]);
+
+    let ran = Command::new(installed.program()?)
+        .arg("update")
+        .env("HOME", &root)
+        .current_dir(&root)
+        .output()?;
+
+    let said = String::from_utf8(ran.stderr)?;
+    assert!(said.contains("the main checkout is on aside, not main"), "{said}");
+    assert_eq!(fs::read_to_string(installed.file()?)?, settings("office"));
+    Ok(())
+}
+
+/// Break: take a file that does not read for a missing one.
+#[test]
+fn settings_that_cannot_be_read_are_named() -> Outcome {
+    let installed = Installed::open()?;
+    fs::create_dir(installed.file()?)?;
+
+    let said = installed.refusal()?;
+
+    let named = format!("co: {} is unreadable: ", installed.file()?.display());
+    assert!(said.starts_with(&named), "{said}");
+    Ok(())
+}
+
+/// Break: take `deny_unknown_fields` from the settings' document.
+#[test]
+fn a_setting_no_program_knows_is_named() -> Outcome {
+    let installed = Installed::with(&format!("colour = \"red\"\n{}", settings("office")))?;
+
+    let said = installed.refusal()?;
+
+    let named = format!("co: {} does not read: ", installed.file()?.display());
+    assert!(said.starts_with(&named) && said.contains("colour"), "{said}");
+    Ok(())
+}
+
+/// Break: serve them.
+#[test]
+fn the_sample_s_settings_are_refused() -> Outcome {
+    let installed = Installed::with(&format!("sample = true\n{}", settings("office")))?;
+
+    assert_eq!(
+        installed.refusal()?,
+        format!(
+            "co: {} holds the sample's settings and no company's\n",
+            installed.file()?.display()
+        )
+    );
+    Ok(())
+}
+
+/// The daemon refuses a program of another build, so each names its own. Break: take the build from anything but the name.
+#[test]
+fn a_program_names_its_build_to_the_daemon() -> Outcome {
+    let installed = Installed::with(&settings("office"))?;
+    symlink(Build::compiled().path(), installed.0.path().join("build"))?;
+    let store = GitStore::open();
+    // Under `/tmp`, so the socket under it fits a socket address.
+    let home = tempfile::Builder::new().prefix("co").tempdir_in("/tmp")?;
+    let socket = Home::at(home.path()).daemon_socket(&StoreId::of(store.root())?);
+    fs::create_dir_all(socket.parent().ok_or("the socket's folder")?)?;
+    let listener = UnixListener::bind(&socket)?;
+    let mut wait = Command::new(installed.program()?)
+        .args(["msg", "wait"])
+        .env("CO_STORE", store.root())
+        .env("CLAUDE_CODE_HOST_SESSION_ID", "local_waiter")
+        .env("HOME", home.path())
+        .spawn()?;
+
+    let (stream, _) = listener.accept()?;
+    let mut line = String::new();
+    BufReader::new(&stream).read_line(&mut line)?;
+    wait.kill()?;
+    wait.wait()?;
+
+    assert_eq!(serde_json::from_str::<Stamp>(&line)?.build.as_deref(), Some(BUILD));
+    Ok(())
+}

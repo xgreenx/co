@@ -485,7 +485,7 @@ fn a_send_naming_another_sender_is_refused_and_logs_nothing() {
             no_deadline: false,
             merge: None,
         },
-        from: PANEL,
+        from: &PANEL,
     };
     let refused = desk.send_as(&ask).err().unwrap_or_default();
     assert!(refused.contains("unknown field `from`"), "{refused}");

@@ -44,19 +44,19 @@ impl Home {
 
     /// The folder of the members' clones and the company's scratch.
     pub fn work(&self) -> PathBuf {
-        self.0.join(WORK)
+        self.0.join(&*WORK)
     }
 
     /// The co a member runs; it is not on a member's PATH.
     pub fn co(&self) -> PathBuf {
-        self.0.join(CHECKOUT).join("bin").join("co")
+        self.0.join(&*CHECKOUT).join("bin").join("co")
     }
 
     /// The program co starts as Claude Code, [`CLAUDE_PROGRAM`]: a path stands under this home, a name on the PATH.
     pub fn claude(&self) -> PathBuf {
         match CLAUDE_PROGRAM.contains('/') {
-            true => self.0.join(CLAUDE_PROGRAM),
-            false => PathBuf::from(CLAUDE_PROGRAM),
+            true => self.0.join(&*CLAUDE_PROGRAM),
+            false => PathBuf::from(&*CLAUDE_PROGRAM),
         }
     }
 
@@ -78,6 +78,11 @@ impl Home {
     /// Where Claude Code keeps each conversation's transcript, in a folder per project.
     pub fn claude_projects(&self) -> PathBuf {
         self.0.join(".claude").join("projects")
+    }
+
+    /// The skills every Claude session of the account can load, one folder each.
+    pub fn claude_skills(&self) -> PathBuf {
+        self.0.join(".claude").join("skills")
     }
 
     /// The harness members' launchers, one folder each, named by the member: its lock and record.

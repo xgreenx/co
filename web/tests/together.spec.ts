@@ -93,10 +93,63 @@ test('a read between a press and its answer leaves no word of a change', async (
   await several(page).getByLabel('All of them').check()
   await several(page).getByRole('button', { name: 'Read 3 and press once' }).click()
   await question(page).getByRole('button', { name: 'Yes: run all 3' }).click()
-  await expect(several(page)).toContainText('changed, and no longer chosen.')
+  await expect(page.locator('#waits details[open]')).toContainText('It waits for its turn.')
+  await expect(several(page)).not.toContainText('no longer chosen')
   answer.resolve(pressed({ is: 'runs' }, listed, listed, listed))
   await expect(several(page)).toContainText('0 of 3 done, it runs')
   await expect(several(page)).not.toContainText('no longer chosen')
+})
+
+test('an item on its way in a list takes no press of its own, though it changes meanwhile', async ({ company, page }) => {
+  three(company)
+  const answer = Promise.withResolvers<PressedList>()
+  company.press = () => answer.promise
+  await company.open('/#waits')
+  const item = page.locator('#waits details[open]')
+  await expect(item.locator('.press')).toHaveText('Start the workflow')
+  await several(page).getByLabel('All of them').check()
+  await several(page).getByRole('button', { name: 'Read 3 and press once' }).click()
+  await question(page).getByRole('button', { name: 'Yes: run all 3' }).click()
+  await expect(item).toContainText('Sent. Waiting for the answer…')
+  company.answers['page.waits']!.items[0].stand = { is: 'ready', ...start('devnet', 'dd') }
+  company.move('waits')
+  await expect(item).toContainText('Networkdevnet')
+  await expect(item).toContainText('Sent. Waiting for the answer…')
+  await expect(item.locator('.press')).toHaveCount(0)
+  await expect(several(page).getByRole('button', { name: 'Read 3 and press once' })).toBeDisabled()
+  answer.resolve(pressed({ is: 'runs' }, listed, listed, listed))
+  await expect(several(page)).toContainText('0 of 3 done, it runs')
+  expect(company.sent).toHaveLength(1)
+})
+
+test('what is pressed alone goes into no list until its answer is there', async ({ company, page }) => {
+  three(company)
+  const answer = Promise.withResolvers<Stand>()
+  company.press = () => answer.promise
+  await company.open('/#waits')
+  await several(page).getByLabel('All of them').check()
+  const read = several(page).getByRole('button', { name: 'Read 3 and press once' })
+  await expect(read).toBeEnabled()
+  await page.locator('#waits details[open] .press').click()
+  await expect(read).toBeDisabled()
+  answer.resolve(done)
+  await expect(page.locator('#waits details[open]').getByRole('heading', { name: /^Done, / })).toBeVisible()
+  await expect(several(page).getByRole('button', { name: 'Read 2 and press once' })).toBeEnabled()
+  await expect(several(page).getByRole('checkbox')).toHaveCount(3)
+  expect(company.sent).toHaveLength(1)
+})
+
+test('a key held down opens the question for several and answers nothing', async ({ company, page }) => {
+  three(company)
+  await company.open('/#waits')
+  await several(page).getByLabel('All of them').check()
+  await several(page).getByRole('button', { name: 'Read 3 and press once' }).focus()
+  await page.keyboard.down('Enter')
+  await expect(question(page)).toBeVisible()
+  await question(page).getByRole('button', { name: 'Yes: run all 3' }).focus()
+  for (let repeat = 0; repeat < 3; repeat++) await page.keyboard.down('Enter')
+  await expect(question(page)).toBeVisible()
+  expect(company.sent).toEqual([])
 })
 
 test('some are chosen, in the order of the list; one that changes is chosen no longer', async ({ company, page }) => {
@@ -142,6 +195,24 @@ test('a list that stopped offers what its item allows, and each way names the it
     { send: 'end', list: 4 },
     { send: 'skip', list: 4, item: 2 },
   ])
+})
+
+test('the focus on a way to go on never passes to one for something else', async ({ company, page }) => {
+  three(company)
+  company.press = () => pressed({ is: 'runs' }, done, listed, listed)
+  await company.open('/#waits')
+  const failed = (next: Ready): Stand => ({ is: 'failed', at: AT, why: 'A check is red.', link: RUN, next })
+  lists(company, pressed({ is: 'stopped', at: AT, item: 1 }, failed(READY[1]), listed, listed))
+  const on = several(page).getByRole('button', { name: 'Go on with it' })
+  await on.focus()
+  lists(company, pressed({ is: 'stopped', at: AT, item: 3 }, done, done, failed(READY[3])))
+  await expect(several(page).locator('.here')).toContainText('Networkbackup')
+  await expect(on).not.toBeFocused()
+  await page.keyboard.press('Space')
+  expect(company.sent).toEqual([])
+  await on.click()
+  await expect(several(page)).toContainText('it runs')
+  expect(company.sent).toEqual([{ send: 'go_on', list: 4, press: { item: 3, mark: 'cc', again: false } }])
 })
 
 test('without an answer the items say what started, and nothing is sent twice', async ({ company, page }) => {

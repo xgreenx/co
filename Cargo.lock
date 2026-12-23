@@ -426,6 +426,7 @@ dependencies = [
  "co-reader",
  "co-review",
  "co-roles",
+ "co-run",
  "co-session",
  "co-staff",
  "co-store",
@@ -525,6 +526,7 @@ dependencies = [
  "lru",
  "percent-encoding",
  "regex",
+ "rustix",
  "serde",
  "serde_json",
  "tempfile",
@@ -595,8 +597,10 @@ name = "co-page"
 version = "0.1.0"
 dependencies = [
  "co-core",
+ "co-fixtures",
  "co-ledger",
  "co-messages",
+ "co-roles",
  "co-store",
  "jiff",
  "serde",
@@ -632,6 +636,7 @@ dependencies = [
  "co-fixtures",
  "co-github",
  "co-ledger",
+ "co-messages",
  "co-store",
  "indexmap",
  "jiff",
@@ -666,6 +671,23 @@ dependencies = [
  "tempfile",
  "thiserror 2.0.21",
  "toml",
+ "tracing",
+]
+
+[[package]]
+name = "co-run"
+version = "0.1.0"
+dependencies = [
+ "co-core",
+ "co-fixtures",
+ "co-sys",
+ "jiff",
+ "nix",
+ "rustix",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror 2.0.21",
  "tracing",
 ]
 
@@ -794,9 +816,16 @@ dependencies = [
 name = "co-web"
 version = "0.1.0"
 dependencies = [
+ "co-core",
+ "co-messages",
+ "co-page",
  "co-watch",
+ "percent-encoding",
  "regex",
+ "serde",
+ "serde_json",
  "tempfile",
+ "thiserror 2.0.21",
  "tracing",
 ]
 

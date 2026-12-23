@@ -7,10 +7,9 @@ use std::io::Write as _;
 use std::process::{Command, Stdio};
 
 use co_cli::cmd::hook::lines::Lines;
-use co_cli::cmd::hook::notes::Showing;
 use co_core::{Approvals, Build, Config, Home};
 use co_ledger::Signature;
-use co_ledger::notes::{AnyOf, Event, Form, LOG, Move, Moving, Needed, Notes, On, Shown, Source, Without};
+use co_ledger::notes::{AnyOf, Event, Form, LOG, Move, Moving, Needed, Notes, On, Showing, Shown, Source, Without};
 use co_store::roster::{Change, FOLDER};
 use tempfile::TempDir;
 
