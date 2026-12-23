@@ -19,7 +19,6 @@ use co_store::publish::{AppLogin, Pause, Publisher, Stall};
 use co_store::queue::{Queue, QueueRoute};
 use co_store::rank::{Kind, Ranks};
 use co_store::roster::Directory;
-use co_store::roster::Directory;
 use co_store::store::Store;
 use co_store::task::{NoCarry, Task, Tasks};
 use co_watch::kernel::Kernel;
