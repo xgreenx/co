@@ -167,10 +167,10 @@ fn a_row_names_a_file_of_the_folder_a_pace_and_a_name_of_its_own() {
         checkout.load(&row).map(|checks| checks.len())
     };
     assert_eq!(row("a", "1d"), Ok(1));
-    for outside in ["/bin/sh", "../a", "..", ".", "a/b", "a/", "./a", ""] {
+    for outside in ["/bin/sh", "../a", "..", ".", "a/b", "a/", "./a", "", ".a", "-a"] {
         let refused = row(outside, "1d").expect_err(outside);
         assert!(
-            refused.contains(&format!("{outside:?} is no name of a file in build/checks")),
+            refused.contains(&format!("{outside:?} is no name of a program's file")),
             "{refused}"
         );
     }
