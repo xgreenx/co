@@ -378,8 +378,8 @@ impl Company<'_> {
     /// reviews. It is not open or at another head than `state`'s, and then nothing else is told; it is a draft,
     /// stacked, held by a member, or goes into a branch that is not the repo's default; GitHub blocks it; a person's
     /// changes request or the manager's changes at its head stand; a review group its change needs has not approved
-    /// it; nothing names a test run the repo asks for its files. To be read, and left out where it is older than the moment `request` names: open points, a reviewer's
-    /// standing changes, and checks that failed or still run.
+    /// it; no merge line names a test run the repo asks for its files. To be read, and left out where it is older than
+    /// the moment `request` names: open points, a reviewer's standing changes, and checks that failed or still run.
     pub fn stops(
         &self,
         github: &impl GitHub,
@@ -437,8 +437,9 @@ impl Company<'_> {
         }
         let runs = self.unnamed(github, request)?.into_iter();
         stops.extend(runs.map(|run| {
-            let why =
-                format!("no merge line given names a run of `{run}`, which build/approvals.toml asks for the files {pr} changes.");
+            let why = format!(
+                "no merge line given names a run of `{run}`, which build/approvals.toml asks for the files {pr} changes."
+            );
             Stop::new(StopKind::Run, why)
         }));
         stops.extend(
