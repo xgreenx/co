@@ -15,6 +15,9 @@ use tempfile::TempDir;
 
 use crate::sha;
 
+mod releases;
+mod runs;
+
 const PR: &str = "https://github.com/acme/site/pull/12";
 const HEAD: &str = "5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c";
 const OTHER: &str = "6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d";
@@ -116,6 +119,7 @@ fn before(by: &str) -> Before {
     Before {
         at: START.parse::<Timestamp>().map(At::from).expect("a time"),
         by: Some(by.into()),
+        program: false,
         newest: Some(40),
         approvals: Vec::new(),
         base: Some("main".into()),
@@ -138,6 +142,11 @@ fn pull(head: &str, base: &str, by: Option<&str>) -> Answer {
 
 fn open() -> Answer {
     pull(HEAD, "main", None)
+}
+
+/// The commit `sha`, as a branch or a tag ends at it.
+fn commit(sha: &str) -> Answer {
+    Answer::ok(format!(r#"{{"sha":"{sha}"}}"#))
 }
 
 /// [`open`], where GitHub calls its merge `state`.

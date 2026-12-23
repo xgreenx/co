@@ -72,6 +72,7 @@ fn an_act_has_a_kind_a_repository_and_a_page() {
                 release: 9,
                 tag: "v1.4.0".into(),
                 head: sha(HEAD),
+                title: String::new(),
                 prerelease: false,
                 text: String::new(),
                 files: BTreeMap::new(),
@@ -101,13 +102,14 @@ fn what_stood_before_a_start_reads_from_an_older_and_a_newer_line() {
     let at = r#""at":"2026-12-03T08:00:00+00:00""#;
     let bare: Before = serde_json::from_str(&format!("{{{at}}}")).expect("an older line");
     assert_eq!(
-        (&bare.by, bare.newest, bare.approvals.len(), &bare.base),
-        (&None, None, 0, &None)
+        (&bare.by, bare.program, bare.newest, bare.approvals.len(), &bare.base),
+        (&None, false, None, 0, &None)
     );
     let newer: Before = serde_json::from_str(&format!(r#"{{{at},"later":1}}"#)).expect("a newer line");
     assert_eq!(newer, bare);
     let whole = Before {
         by: Some("ada".into()),
+        program: true,
         newest: Some(6),
         approvals: vec![RunApproval {
             environment: "testnet".into(),
