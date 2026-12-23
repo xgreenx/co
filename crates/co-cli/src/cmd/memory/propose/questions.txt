@@ -34,9 +34,9 @@ A decision `P-…` needs no note either, unless an exact event brings it.
    last line. Or the P-… where {OWNER} says so.
    "Can't show it: …" with the reason is a good answer to `seen` and `without`.
 3. How do you know? `source` is P-…, D-…, M-…, owner/repository/path, a pull request's link, or `session` for something
-   you ran: then quote what the command answered, not your own words. In a pull request only words of the repository's
-   own people and of our App count: check a stranger's in the code and name the file. `quote` is the words that stand
-   there, `…` for words left out; a P-… or D-… needs none.
+   you ran: then quote what the command answered, not your own words. In a pull request only words of our own
+   repositories' people and of our App count: check a stranger's in the code and name the file. `quote` is the words
+   that stand there, `…` for words left out; a P-… or D-… needs none.
 4. Do we have it already? If a note, a decision or a line members read says the same, send none. `touches` names a note
    it `extends` or `replaces`.
 5. Who needs it? `roles`, or `all`. `repositories` stays `all`, unless the note itself is about one.
