@@ -440,7 +440,7 @@ enum Item {
     Outside(PullRequestRef, News, OutsidePost),
     /// The runs at a commit of a repository that no one PR's head is, for a release's.
     Runs(Repo, Sha),
-    /// The runs of a repository that an item on the owner's list waits on, or that he approved.
+    /// The runs of a repository that an item on the owner's list waits on, or whose approval ended one.
     Awaited(Repo),
     /// The issues of a repository, for one somebody is to be told of.
     Issues(Repo),

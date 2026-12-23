@@ -3426,7 +3426,7 @@ fn an_approved_run_leaves_the_list_at_the_next_webhook_or_start_and_its_end_wake
         ..RunStand::default()
     };
     let approved = format!("{RELEASE} was approved by {OWNER_LOGIN}, seen at {AT}. Off the owner's list:\n- 1: Do 1.");
-    let over = format!("{RELEASE} ended: success, seen at {AT}. The owner had approved it.");
+    let over = format!("{RELEASE} ended: success, seen at {AT}. It was approved by {OWNER_LOGIN}.");
     let ended = released(Some(Conclusion::Success));
     for (first, then, event, told) in [
         (waits.clone(), waits.clone(), true, vec![]),

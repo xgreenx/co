@@ -1,6 +1,6 @@
 //! The owner's list on the wire: what waits on the owner now. A manager adds an item and takes it off; a pull request's
-//! merge, close or approval by the owner takes off the item that names it, and so does a workflow run's approval or end. Every member reads the list, and a manager
-//! follows it.
+//! merge, close or approval by the owner takes off the item that names it, and so does a workflow run's approval or
+//! end. Every member reads the list, and a manager follows it.
 
 use std::fmt;
 use std::time::Duration;

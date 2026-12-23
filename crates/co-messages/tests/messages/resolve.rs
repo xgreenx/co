@@ -354,7 +354,8 @@ fn ended(run: RunNow, how: &str) -> RunNow {
 }
 
 /// Break: end the item at the first of two approvals, and the mark goes out while the owner is still waited for; or
-/// forget the run at its approval, and nobody hears how it ended.
+/// forget the run at its approval, and nobody hears how it ended; or take every approval for the owner's, and a run
+/// somebody else approved reads as his.
 #[test]
 fn an_approved_run_goes_off_the_list_once_it_waits_no_more_and_its_end_wakes_the_manager() {
     let desk = Desk::on_run(waiting(&[], &[]));
@@ -365,12 +366,12 @@ fn an_approved_run_goes_off_the_list_once_it_waits_no_more_and_its_end_wakes_the
     );
 
     let seen = desk.at();
-    let approved = format!("{RUN} was approved by ada, seen at {seen}. Off the owner's list:\n- 1: Start it.");
-    let both = going(&["ada", "ada"], &[]);
+    let approved = format!("{RUN} was approved by bo, seen at {seen}. Off the owner's list:\n- 1: Start it.");
+    let both = going(&["ada", "bo"], &[]);
     assert_eq!(desk.moved(both.clone()), (vec![], vec![(approved, Wake::Ride)]));
     assert_eq!(desk.moved(both.clone()), (vec![], vec![]), "told once");
 
-    let over = format!("{RUN} ended: failure, seen at {seen}. The owner had approved it.");
+    let over = format!("{RUN} ended: failure, seen at {seen}. It was approved by bo.");
     assert_eq!(
         desk.moved(ended(both.clone(), "failure")),
         (vec![], vec![(over, Wake::Now)])

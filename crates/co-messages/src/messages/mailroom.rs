@@ -616,10 +616,11 @@ impl Mailroom {
                 at,
                 how: how.clone(),
             }));
-            let text = format!(
-                "{run} {}, seen at {at}. The owner had approved it.",
-                RunEnding::Ended(how.clone())
-            );
+            let by = match now.approved.last() {
+                Some(login) => format!(" It {}.", RunEnding::Approved(login.clone())),
+                None => String::new(),
+            };
+            let text = format!("{run} {}, seen at {at}.{by}", RunEnding::Ended(how.clone()));
             notices.extend(approved.iter().map(|by| WatcherNotice {
                 address: (*by).to_owned(),
                 to: vec![(*by).to_owned()],
