@@ -73,7 +73,7 @@ test('what changed while it was open is read before it can be pressed', async ({
   expect(company.sent).toEqual([])
   await button(page).click()
   await expect(open(page)).toContainText('It runs.')
-  expect(company.sent.map(({ mark }) => mark)).toEqual(['a902'])
+  expect(company.sent).toEqual([{ send: 'press', item: 2, mark: 'a902', again: false }])
 })
 
 test('the second question goes when what it asks about has changed', async ({ company, page }) => {

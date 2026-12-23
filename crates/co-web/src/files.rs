@@ -152,6 +152,21 @@ const FILES: &[File] = &[
         kind: Kind::Js,
         text: include_str!("../../../web/roles.js"),
     },
+    File {
+        path: "/question.js",
+        kind: Kind::Js,
+        text: include_str!("../../../web/question.js"),
+    },
+    File {
+        path: "/stands.js",
+        kind: Kind::Js,
+        text: include_str!("../../../web/stands.js"),
+    },
+    File {
+        path: "/together.js",
+        kind: Kind::Js,
+        text: include_str!("../../../web/together.js"),
+    },
 ];
 
 impl File {

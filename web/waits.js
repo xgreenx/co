@@ -7,14 +7,17 @@ import { waiting, whole } from './waiting.js'
 /** @import { buttons } from './press.js' */
 
 /**
- * @param {HTMLElement} place
+ * @param {HTMLElement} view
  * @param {ReturnType<typeof buttons>} acts
+ * @param {HTMLElement} above what stands over the list
  */
-export function waits(place, acts) {
+export function waits(view, acts, above) {
+  const place = el('div', '')
   /** @type {Map<string, { item: HTMLDetailsElement, what: HTMLElement, task: HTMLElement, body: HTMLElement }>} */
   const drawn = new Map()
   const note = el('p', 'none quiet')
   place.append(note)
+  view.append(above, place)
 
   /** @param {string} key */
   function make(key) {

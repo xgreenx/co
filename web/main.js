@@ -5,8 +5,10 @@ import { clock, el } from './dom.js'
 import { map } from './map/map.js'
 import { buttons } from './press.js'
 import { priorities } from './priorities.js'
+import { question } from './question.js'
 import { roles } from './roles.js'
-import { follow, press, read } from './source.js'
+import { askList, follow, press, pressList, read } from './source.js'
+import { together } from './together.js'
 import { versions } from './versions.js'
 import { waiting } from './waiting.js'
 import { waits as waitsPage } from './waits.js'
@@ -28,8 +30,12 @@ const LOOK_MS = 10_000
 const byId = (id) => /** @type {HTMLElement} */ (document.getElementById(id))
 const card = /** @type {HTMLDialogElement} */ (byId('card'))
 const shape = map(byId('shape'), open)
-const acts = buttons(press, () => take('waits', 'page.waits', AbortSignal.timeout(LOOK_MS)).catch(() => {}), draw)
-const list = waitsPage(byId('waits'), acts)
+const second = question()
+const look = () => take('waits', 'page.waits', AbortSignal.timeout(LOOK_MS)).catch(() => {})
+const acts = buttons(press, look, draw, second)
+const several = el('div', 'several')
+const lists = together(several, askList, pressList, look, second)
+const list = waitsPage(byId('waits'), acts, several)
 const ranks = priorities(byId('priorities'), open)
 const pins = versions(byId('versions'))
 const setups = roles(byId('roles'))
@@ -71,7 +77,9 @@ function draw() {
   link.replaceChildren(...(first ? [el('small', '', `1 of ${all}`), el('strong', '', first.what)] : []))
   shape.update(parts)
   acts.update(waits?.items ?? [])
+  lists.update(waits)
   list.update(parts, named())
+  second.check()
   ranks.update(parts)
   pins.update(parts)
   drawRole()
