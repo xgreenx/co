@@ -21,8 +21,9 @@ The first version with a number of its own. "Before" means a program built from 
 - **Place your tasks anew.** `co task rank` is gone, and old ranks are read no more. A task stands on one of three orbits: `co task move <task> now|next|later`. In `co task list --json`, `orbit` and `placed` stand in place of `rank`.
 - **Leave these commands out of your scripts,** they are gone: `co fidelity`, `co check`, `co live`, `co lessons`, `co curate`, `co pr untag`, `co knowledge status`, `co roles lessons`, `co roles outdated`, and of `co memory`: `queue`, `store`, `write`, `check`, `flag` and `flags`. `co memory propose` takes a lesson. `live.toml` is read no more.
 - **Change scripts that read an exit code.** 3 now says that the answer is no, or that nothing came. `co cut`, `co knowledge check` and `co roles check` ended with 1 for a no, and `co msg wait` with 2 when its time ran out. 1 still says that `co` refused or failed, and 2 that the call was wrong.
+- **Name what must stop a merge.** `co pr merge` names a missing review and merges all the same. Where one may not be missing, write a row of `[[gate.merge.asked]]` in `approvals.toml`, with `globs`, or with an `importance` of `routing.toml`.
 - **Expect more of `co pr hold`.** It stops `co pr merge` for that pull request, at its later heads too, until `co pr unhold` ends it. The holder or the manager may end it, and `co pr state` names each hold.
-- **Merge a change of `[gate.merge]` before you rely on it.** `co pr merge` reads that table of `build/approvals.toml` from `main` on `origin`, not from your folder. It refuses when `origin` does not answer or `main` has no such file.
+- **Merge a change of `[gate.merge]` before you rely on it.** `co pr merge` reads that table of `build/approvals.toml` from `main` on `origin`, not from your folder, and from `build/routing.toml` there the paths of an `importance` it names. It refuses when `origin` does not answer or `main` lacks one of the two files.
 - **Delete two prompts from your `build` folder,** nothing uses them now: `templates/shared/lessons.md` and `templates/task/lessons.md`.
 
 **What you may add,** each with an example in the sample's `build` folder
@@ -31,6 +32,7 @@ The first version with a number of its own. "Before" means a program built from 
 - `[gate.merge.own_checks]` in `approvals.toml`: the tasks in which an author's own approve is enough where no path and no tag asks for more.
 - `wake.toml`: the MCP servers a woken session starts with.
 - `budget.toml`: where `co` reads how much of the weekly budget is used, so that the manager hears when it runs out early.
+- `deploys.toml`: the workflows whose runs deploy something. `co` writes how each run ended into its task's log.
 - `[[main]]` in `runs.toml`: the main branches whose checks `co` watches. Who broke one hears it at once.
 - `lanes.toml`: which builds and tests `co run` may start, one after the other for the whole Mac.
 - `shell.toml`: the members whose Bash commands are put right where zsh would misread them. `closed = true` there refuses a Bash command that names a path your `.claude/settings.json` closes.
@@ -44,3 +46,4 @@ The first version with a number of its own. "Before" means a program built from 
   - `[site]`: the page's address, its owner's login and the headers of the proxy before it; `co page` serves the page there
 - `buttons.toml`: what each button of that page does, in a sentence.
 - No file, but a command: `co browser let-in` lets the owner's browser onto that page, by the code it shows.
+- No file, but a command: `co msg taken <id>` says that you have a message and nothing more. It ends the ask and sends nothing; the sender finds it in `co next` for an hour.

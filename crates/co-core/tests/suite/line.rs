@@ -8,8 +8,8 @@ use std::path::PathBuf;
 use std::str::FromStr;
 
 use co_core::{
-    Build, Config, ConfigError, Held, Home, LONGEST_TEXT, Line, PageScreen, Passage, ProviderId, Repo, Site, Stored,
-    TaskId,
+    Build, Config, ConfigError, Held, Home, LONGEST_TEXT, Line, PageScreen, Passage, ProviderId, Repo, Shows, Site,
+    Stored, TaskId,
 };
 use co_fixtures::logs::Warnings;
 
@@ -373,6 +373,30 @@ fn a_line_is_one_plain_line_of_bounded_length() {
     assert!(cut.ends_with("é…"), "{cut}");
 }
 
+/// Break: cut a long text as a line is cut, or judge its pieces alone, and the owner answers for words that were never
+/// shown, or a name split over two pieces goes out.
+#[test]
+fn a_whole_text_loses_no_word_and_is_judged_as_one() {
+    let screen = screen();
+    let whole = |text: &str| Line::whole(text, &screen, &[]);
+    let long = "deliver on Sunday ".repeat(60);
+    let text = format!("Two changes:\n\n{long}\n{}", "x".repeat(LONGEST_TEXT + 1));
+    let lines = whole(&text).expect("the lines");
+    let words = |text: &str| text.split_whitespace().map(str::to_owned).collect::<Vec<_>>();
+    let shown: Vec<String> = lines.iter().map(Line::to_string).collect();
+    assert_eq!(shown[0], "Two changes:");
+    assert_eq!(words(&shown[1..4].join(" ")), words(&long));
+    assert_eq!(shown[4..].concat(), "x".repeat(LONGEST_TEXT + 1));
+    for line in &lines {
+        let wire = serde_json::to_string(line).expect("it writes");
+        assert_eq!(serde_json::from_str::<Line>(&wire).expect("it reads"), *line);
+    }
+    assert_eq!(whole(" \n"), Ok(Vec::new()));
+
+    let split = format!("{}T-0008", "x ".repeat(LONGEST_TEXT / 2 - 1));
+    assert_eq!(whole(&split), Err(Held::Unnamed));
+}
+
 /// Break: derive the reader, and a text that was never a line comes in over the socket.
 #[test]
 fn only_a_line_reads_back_as_one() {
@@ -450,7 +474,8 @@ fn the_page_s_site_names_its_owner_and_the_proxy_s_headers() {
 
 /// Breaks, each in turn: take `known = 0`, and whoever once signed in needs no proof; take a known browser that shows
 /// more than a new one; count the providers alone, and one provider with a passkey is refused; or take an address with a
-/// login in it, whose host is the text after the `@`.
+/// login in it, whose host is the text after the `@`. Or take a provider that says nothing of its nonce for one that sends
+/// none.
 #[test]
 fn the_page_s_site_says_how_many_proofs_open_it_and_who_vouches() {
     let folder = tempfile::tempdir().expect("a folder");
@@ -477,6 +502,10 @@ fn the_page_s_site_says_how_many_proofs_open_it_and_who_vouches() {
     assert_eq!((read.new, read.known), (2, 1));
     let vouches = &read.providers[&id::<ProviderId>("example")];
     assert_eq!(&*vouches.token, TOKEN);
+    assert_eq!((vouches.shows, vouches.nonce), (None, true));
+    let read = sign_in(2, 1, &format!("{one}shows = \"email\"\nnonce = false\n")).expect("the settings read");
+    let vouches = &read.providers[&id::<ProviderId>("example")];
+    assert_eq!((vouches.shows, vouches.nonce), (Some(Shows::Email), false));
     assert_eq!(sign_in(1, 1, "").expect("a passkey alone").providers.len(), 0);
 
     for (new, known) in [(0, 0), (1, 0), (1, 2), (3, 1)] {
