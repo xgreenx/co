@@ -1,6 +1,6 @@
 //! How a command meets its caller's queue, which the daemon names.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsString;
 use std::fs::{self, OpenOptions};
 use std::io::Write;
@@ -10,7 +10,7 @@ use std::sync::mpsc::{self, Receiver};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use clap::Parser;
+use clap::{CommandFactory as _, Parser};
 use co_cli::{Area, Checked, Command, Company, Context};
 use co_core::daemon::Request;
 use co_core::{At, Build, Env, MemberName, PrLinked, Refusal, SystemClock, TaskId};
@@ -520,6 +520,38 @@ struct Words {
     area: Area,
 }
 
+/// The commands of a command line, each by its words.
+trait Paths {
+    /// Every command that has none under it.
+    fn paths(&self) -> Vec<String>;
+    /// The command `words` name, their first the program's.
+    fn path(&self, words: &[&str]) -> String;
+}
+
+impl Paths for clap::Command {
+    fn paths(&self) -> Vec<String> {
+        let under = |command: &clap::Command| -> Vec<String> {
+            let name = command.get_name();
+            match command.has_subcommands() {
+                true => command.paths().iter().map(|path| format!("{name} {path}")).collect(),
+                false => vec![name.to_owned()],
+            }
+        };
+        self.get_subcommands().flat_map(under).collect()
+    }
+
+    fn path(&self, words: &[&str]) -> String {
+        let mut at = self;
+        let mut path = Vec::new();
+        for word in &words[1..] {
+            let Some(under) = at.find_subcommand(word) else { break };
+            path.push(*word);
+            at = under;
+        }
+        path.join(" ")
+    }
+}
+
 /// Each served command meets the queue as its own `queue` says. A msg send and `co memory learned`, which clears a closed
 /// task's owed row, resolve, and the other msg commands read; gh-app, staff card, recall and needs read; the
 /// daemon, hook-listen and msg ring, servers launchd starts, never wait on one; a decision or reminder written to the
@@ -528,6 +560,7 @@ struct Words {
 /// ledger's writes, `pr` or `task rank`.
 #[test]
 fn each_served_command_meets_the_queue_as_it_says() {
+    let mut met = BTreeSet::new();
     for (words, check) in [
         (
             &["co", "msg", "send", "dev-2", "--body-file", "-"][..],
@@ -637,5 +670,12 @@ fn each_served_command_meets_the_queue_as_it_says() {
     ] {
         let parsed = Words::try_parse_from(words).unwrap_or_else(|e| panic!("{words:?}: {e}"));
         assert_eq!(parsed.area.queue(), check, "{words:?}");
+        met.insert(Words::command().path(words));
     }
+    let unmet: Vec<String> = Words::command()
+        .paths()
+        .into_iter()
+        .filter(|path| !met.contains(path))
+        .collect();
+    assert_eq!(unmet, Vec::<String>::new(), "commands the table has no row of");
 }
