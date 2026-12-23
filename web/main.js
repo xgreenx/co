@@ -72,16 +72,19 @@ function draw() {
 const depth = byId('depth')
 /** Where the choice between them is kept. */
 const CHOICE = 'shape'
+/** The canvas whose 3D the browser took away. @type {HTMLCanvasElement | undefined} */
+let taken
 /** Whether this browser draws in 3D. */
-let deep = !!document.createElement('canvas').getContext('webgl2')
+const deep = !!document.createElement('canvas').getContext('webgl2')
 
 /** @param {'map' | 'space'} name */
 async function choose(name) {
+  taken = undefined
   const next = name === 'space' ? await import('./space/space.js').catch(() => null) : null
   shape.close()
   try {
     if (name === 'space' && !next) throw new Error('the space did not load')
-    shape = next ? next.space(byId('shape'), open, flat) : map(byId('shape'), open)
+    shape = next ? next.space(byId('shape'), open, stand) : map(byId('shape'), open)
   } catch {
     return flat()
   }
@@ -89,13 +92,19 @@ async function choose(name) {
   shape.update(parts)
 }
 
-/** Where 3D fails, the flat map stands in for good. */
+/** Where 3D fails, the flat map stands in. */
 function flat() {
-  deep = false
   shape.close()
   shape = map(byId('shape'), open)
+  depth.textContent = 'In 3D'
   shape.update(parts)
-  drawView()
+}
+
+/** The flat map stands in until the browser gives the space its 3D back. @param {HTMLCanvasElement} canvas */
+function stand(canvas) {
+  taken = canvas
+  canvas.addEventListener('webglcontextrestored', () => { if (taken === canvas) void choose('space') }, { once: true })
+  flat()
 }
 
 depth.textContent = 'In 3D'
