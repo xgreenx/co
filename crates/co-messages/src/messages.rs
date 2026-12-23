@@ -12,7 +12,7 @@ use std::sync::LazyLock;
 use std::time::Duration;
 
 use co_core::company::OWNER;
-use co_core::{At, CompanySession, MANAGER, StoreJson};
+use co_core::{At, CompanySession, MANAGER, MemberName, StoreJson};
 use co_store::roster::Directory;
 use serde::Serialize;
 
@@ -174,6 +174,18 @@ impl Sent {
         if self.name.is_empty() { &self.sender } else { &self.name }
     }
 
+    /// Its sender as a member: [`Self::sender_name`], or its sender's session where that text is no name. None, with a
+    /// warning, where neither is one: no session reads such a message, so it holds nobody up.
+    pub(crate) fn member(&self) -> Option<MemberName> {
+        [self.sender_name(), &self.sender]
+            .into_iter()
+            .find_map(|text| text.parse().ok())
+            .or_else(|| {
+                tracing::warn!(id = %self.id, sender = ?self.sender, "co_messages::messages::Sent::member: no name");
+                None
+            })
+    }
+
     /// Whether it went to `member`.
     fn reaches(&self, member: &str) -> bool {
         self.to.iter().any(|to| to == member)
@@ -244,7 +256,7 @@ impl Prompt {
     pub fn naming(messages: &[Received]) -> Self {
         let envelopes = || messages.iter().map(|received| &received.message.envelope);
         let named: Vec<String> = envelopes()
-            .map(|envelope| format!("{} from {}", envelope.id, envelope.name.0))
+            .map(|envelope| format!("{} from {}", envelope.id, envelope.name))
             .collect();
         Self {
             ids: envelopes().map(|envelope| envelope.id).collect(),

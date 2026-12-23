@@ -2,7 +2,8 @@
 
 use co_cli::cmd::msg::Desk;
 use co_core::daemon::{Reply, Request, StoreId};
-use co_core::{Build, CompanySession, Env, Home, MemberName};
+use co_core::{Build, CompanySession, Env, Home};
+use co_fixtures::member_name;
 use co_messages::envelope::{Kind, MessageId, Outgoing, Recipient, SentTo};
 use std::error::Error;
 use std::ffi::OsString;
@@ -209,7 +210,7 @@ fn msg_send_on_the_binary_asks_the_store_s_daemon_and_prints_its_answer() -> Res
     let sent = SentTo {
         id: "M-0001".parse::<MessageId>()?,
         to: vec![Recipient {
-            name: MemberName("dev-1".to_owned()),
+            name: member_name("dev-1"),
             session: session("local_dev-1"),
             rang: true,
             due: None,

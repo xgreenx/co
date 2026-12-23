@@ -246,7 +246,7 @@ impl FrontMatter<'_> {
         let text = |value: String| Yaml::String(value);
         let mut fields = Hash::new();
         fields.insert(text("name".into()), text(self.card.role.clone()));
-        let description = format!("{}, the company's {}", self.card.name.0, self.card.role);
+        let description = format!("{}, the company's {}", self.card.name, self.card.role);
         fields.insert(text("description".into()), text(description));
         fields.insert(text("mainAgent".into()), Yaml::Boolean(true));
         let tools = TOOLS.iter().map(|tool| text((*tool).to_owned())).collect();

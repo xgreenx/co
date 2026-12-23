@@ -201,7 +201,7 @@ impl LauncherRoots {
 
     /// The launchd job of `member`'s launcher.
     pub fn label(member: &MemberName) -> String {
-        format!("{LAUNCHD_PREFIX}.harness.{}", member.0)
+        format!("{LAUNCHD_PREFIX}.harness.{member}")
     }
 
     /// The session of the harness member whose launcher `chain` descends from, `local_<member>`: an ancestor that
@@ -210,11 +210,11 @@ impl LauncherRoots {
     pub fn session(&self, chain: &[Proc]) -> Option<String> {
         let entries = fs::read_dir(&self.folder).ok()?;
         entries.filter_map(Result::ok).find_map(|entry| {
-            let member = MemberName(entry.file_name().into_string().ok()?);
+            let member: MemberName = entry.file_name().into_string().ok()?.parse().ok()?;
             let launcher = LauncherRecord::read(&entry.path()).launcher_in(chain)?.pid;
             let label = LauncherRoots::label(&member);
             match (LaunchdJob { label: &label }).pid(self.launchd.as_ref()) {
-                Ok(Some(job)) if job == launcher => Some(format!("local_{}", member.0)),
+                Ok(Some(job)) if job == launcher => Some(format!("local_{member}")),
                 Ok(_) => None,
                 Err(error) => {
                     tracing::warn!(%label, %error, "co_core::process::LauncherRoots::session: launchd did not answer");

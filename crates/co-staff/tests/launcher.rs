@@ -15,7 +15,8 @@ use std::time::Duration;
 use co_adapters::usage::{ReadUsage, UsageRead};
 use co_adapters::{Adapter, AdapterError, Card, Conversation, Ended, Heard, Output, Turn, Vendor, Written};
 use co_core::daemon::Unanswered;
-use co_core::{CompanySession, LauncherRecord, LimitWindow, MemberName, PlanLimit};
+use co_core::{CompanySession, LauncherRecord, LimitWindow, PlanLimit};
+use co_fixtures::member_name;
 use co_messages::envelope::MessageId;
 use co_staff::doorbell::{Doorbell, RING_TIMEOUT};
 use co_staff::harness::launcher::{Exit, Launch, LaunchError, Mail, Stopper, Timing, Unread};
@@ -295,14 +296,14 @@ impl Place {
 
     fn launch<'m>(&'m self, sh: &'static str, mailbox: &'m Mailbox) -> Launch<'m> {
         Launch {
-            member: MemberName("ruby-9".to_owned()),
+            member: member_name("ruby-9"),
             session: session(),
             folder: self.folder(),
             work: self.root.path().join("work"),
             doorbell: &self.doorbell,
             card: Card {
                 role: "red-team".to_owned(),
-                name: MemberName("ruby-9".to_owned()),
+                name: member_name("ruby-9"),
                 text: "the red team's card".to_owned(),
             },
             skills: vec![self.root.path().join("skills/no-water")],

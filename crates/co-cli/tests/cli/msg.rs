@@ -5,10 +5,10 @@
 use co_cli::cmd::msg::{BodyFile, Inbox, Mail, MarkRead, Msg, Opener, Prompt, Send, Show, Timeout, Unread, Wait};
 use co_core::company::OWNER;
 use co_core::daemon::{Daemon, Reply, Request, Route, Socket, Stamp, StoreId, Unanswered};
-use co_core::{Build, CompanySession, Config, Home, MemberName, MergeTable, PullRequestRef, Refusal};
-use co_fixtures::Program;
+use co_core::{Build, CompanySession, Config, Home, MergeTable, PullRequestRef, Refusal};
 use co_fixtures::github::{FakeGitHub, REPO, Repo as _};
 use co_fixtures::store::GitStore;
+use co_fixtures::{Program, member_name};
 use co_github::GitHub;
 use co_messages::envelope::{
     Arrived, Delivery, Envelope, InboxAsk, InboxRoute, Kind, MergeAsk, Message, MessageId, Outgoing, ReadRoute,
@@ -204,7 +204,7 @@ fn session(text: &str) -> CompanySession {
 
 fn recipient(name: &str, rang: bool) -> Recipient {
     Recipient {
-        name: MemberName(name.to_owned()),
+        name: member_name(name),
         session: session(&format!("local_{name}")),
         rang,
         due: None,
@@ -219,7 +219,7 @@ fn received(number: &str, kind: Kind, text: &str) -> Received {
             envelope: Envelope {
                 id: id(number),
                 sender: Sender::Member(session("local_arch")),
-                name: MemberName("arch-1".to_owned()),
+                name: member_name("arch-1"),
                 to: vec![session("local_dev")],
                 address: "dev-2".to_owned(),
                 kind,
@@ -744,7 +744,7 @@ fn a_mark_asks_for_the_named_messages_and_prints_those_it_marked() {
 fn a_member_s_wait_asks_one_poll_at_a_time_until_a_message_and_names_it() {
     let arrived = Arrived {
         ids: vec![id("M-74003"), id("M-74004")],
-        senders: vec![MemberName("lead-2".to_owned())],
+        senders: vec![member_name("lead-2")],
         unread: 2,
     };
     let member = Member::with(Scripted::new().then(&None::<Arrived>).then(&Some(arrived)));
@@ -799,7 +799,7 @@ fn a_script_s_wait_past_its_timeout_exits_2() {
 fn a_poll_the_daemon_answers_late_is_asked_again_until_a_message() {
     let arrived = Arrived {
         ids: vec![id("M-200247")],
-        senders: vec![MemberName("arch-1".to_owned())],
+        senders: vec![member_name("arch-1")],
         unread: 1,
     };
     let late = WaitRoute::POLL + Duration::from_secs(10);
@@ -1064,7 +1064,7 @@ fn a_wait_a_daemon_restart_cuts_asks_again_and_wakes_for_a_message_after_it() {
         let (stream, two) = Played::take(&second);
         let arrived = Arrived {
             ids: vec![id("M-78200")],
-            senders: vec![MemberName("lead-2".to_owned())],
+            senders: vec![member_name("lead-2")],
             unread: 1,
         };
         Played::answer(&stream, &Some(arrived));
@@ -1223,7 +1223,7 @@ impl Updated {
                 } else {
                     Reply::Answer(Some(Arrived {
                         ids: vec![id("M-79100")],
-                        senders: vec![MemberName("lead-2".to_owned())],
+                        senders: vec![member_name("lead-2")],
                         unread: 1,
                     }))
                 };

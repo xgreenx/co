@@ -205,8 +205,8 @@ pub struct Gating {
 /// A member the gate's notice listed older asks to.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Listed {
-    /// The member, by name.
-    pub member: MemberName,
+    /// The member as the staff names it now: its name, else its session.
+    pub member: String,
     /// How many of its asks the notice listed.
     pub asks: usize,
 }

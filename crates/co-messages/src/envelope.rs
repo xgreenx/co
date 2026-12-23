@@ -165,14 +165,13 @@ impl Received {
         } else {
             Kind::Ask
         };
-        let name = sent.sender_name();
         Ok(Received {
             at: sent.at,
             message: Message {
                 envelope: Envelope {
                     id: sent.id,
                     sender,
-                    name: MemberName(name.to_owned()),
+                    name: sent.member().ok_or_else(|| SenderError(sent.sender.clone()))?,
                     to,
                     address: sent.address.clone(),
                     kind,

@@ -327,7 +327,7 @@ impl Office<'_> {
                 mail.iter()
                     .map(|received| {
                         let envelope = &received.message.envelope;
-                        let heading = format!("{} to {}", envelope.name.0, envelope.address);
+                        let heading = format!("{} to {}", envelope.name, envelope.address);
                         Unit::of_message(&envelope.id.to_string(), &heading, &received.message.text)
                     })
                     .filter(|unit| !held.contains(&unit.file)),

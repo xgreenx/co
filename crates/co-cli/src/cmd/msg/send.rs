@@ -262,7 +262,7 @@ impl fmt::Display for Sent<'_> {
                 .to
                 .iter()
                 .filter(move |r| r.rang || !rang)
-                .map(|r| r.name.0.as_str())
+                .map(|r| r.name.as_str())
                 .collect::<Vec<_>>()
                 .join(", ")
         };
@@ -271,10 +271,10 @@ impl fmt::Display for Sent<'_> {
         if !rang.is_empty() {
             write!(f, "; rang the session of {rang}")?;
         }
-        for (name, due) in self.sent.to.iter().filter_map(|r| Some((&r.name.0, r.due?))) {
+        for (name, due) in self.sent.to.iter().filter_map(|r| Some((&r.name, r.due?))) {
             write!(f, "; wakes {name} at {}", Timestamp::from(due).strftime("%H:%M:%SZ"))?;
         }
-        for (name, deaf) in self.sent.to.iter().filter_map(|r| Some((&r.name.0, r.deaf.as_ref()?))) {
+        for (name, deaf) in self.sent.to.iter().filter_map(|r| Some((&r.name, r.deaf.as_ref()?))) {
             write!(f, "; {name} was {deaf}")?;
         }
         writeln!(f)?;

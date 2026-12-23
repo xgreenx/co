@@ -441,10 +441,10 @@ impl RunArgs {
             .ok_or_else(|| refused(&"no member of the staff has that name"))?;
         let vendor: Vendor = member.harness.parse().map_err(|e| refused(&e))?;
         let session: CompanySession = member.session.parse().map_err(|e| refused(&e))?;
-        let name = MemberName(member.name.clone());
+        let name: MemberName = member.name.parse().map_err(|e| refused(&e))?;
         let config = HarnessToml::of(&build).map_err(|e| refused(&e))?;
         let work = home.path().join(&config.member(&name).map_err(|e| refused(&e))?.work);
-        let folder = home.launchers().join(&name.0);
+        let folder = home.launchers().join(name.as_str());
         let install = config
             .install(vendor, home.path(), folder.clone())
             .map_err(|e| refused(&e))?;

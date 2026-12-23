@@ -7,8 +7,8 @@ use std::path::PathBuf;
 
 use co_adapters::{Adapter, AdapterError, Card, Conversation, Ended, Install, Output, Vendor, Written};
 use co_core::company::OWNER;
-use co_core::{LimitWindow, MemberName, PlanLimit};
-use co_fixtures::Program;
+use co_core::{LimitWindow, PlanLimit};
+use co_fixtures::{Program, member_name};
 use serde::{Deserialize, Serialize};
 use tempfile::TempDir;
 use yaml_rust2::{Yaml, YamlLoader};
@@ -37,7 +37,7 @@ const FLAGS: [&str; 11] = [
 fn card() -> Card {
     Card {
         role: "red-team".to_owned(),
-        name: MemberName("moss-1".to_owned()),
+        name: member_name("moss-1"),
         text: CARD.to_owned(),
     }
 }
@@ -112,13 +112,13 @@ impl Installed {
     }
 }
 
-/// Break: write the front matter with `format!`.
+/// Break: write the front matter with `format!`, and the name is a boolean.
 #[test]
-fn a_member_name_with_yaml_in_it_stays_one_description() {
+fn a_role_that_yaml_reads_as_a_boolean_stays_a_name() {
     let installed = Installed::new();
     let mut adapter = installed.adapter();
     let card = Card {
-        name: MemberName("moss-1\nmainAgent: false".to_owned()),
+        role: "true".to_owned(),
         ..card()
     };
 
@@ -130,10 +130,8 @@ fn a_member_name_with_yaml_in_it_stays_one_description() {
     let docs = YamlLoader::load_from_str(front).expect("the front matter is YAML");
     let fields = &docs[0];
     assert_eq!(fields["mainAgent"], Yaml::Boolean(true));
-    assert_eq!(
-        fields["description"].as_str(),
-        Some("moss-1\nmainAgent: false, the company's red-team")
-    );
+    assert_eq!(fields["name"].as_str(), Some("true"));
+    assert_eq!(fields["description"].as_str(), Some("moss-1, the company's true"));
 }
 
 /// Break: take the role as the file name unchecked.

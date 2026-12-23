@@ -15,8 +15,9 @@ use co_cli::Command as _;
 use co_cli::cmd::company::CompanyArgs;
 use co_core::company::{CHECKOUT, OWNER};
 use co_core::daemon::{Request, Route as _};
-use co_core::{At, Body, Build, Env, MemberName, PrLinked, PrSettled, PrState, Refusal, SessionRecord, SystemClock};
+use co_core::{At, Body, Build, Env, PrLinked, PrSettled, PrState, Refusal, SessionRecord, SystemClock};
 use co_fixtures::github::FakeGitHub;
+use co_fixtures::member_name;
 use co_fixtures::name;
 use co_fixtures::tasks::{HEAD, REPO, TaskFolder, URL, session};
 use co_fixtures::transcript::StopMark;
@@ -108,7 +109,7 @@ impl Post {
         let mut taken = self.0.lock().expect("the notices");
         taken.push(outgoing.clone());
         let recipient = Recipient {
-            name: MemberName(outgoing.address.replace("local_", "dry-")),
+            name: member_name(&outgoing.address.replace("local_", "dry-")),
             session: outgoing.address.parse().expect("a session"),
             rang: true,
             due: None,
@@ -1618,7 +1619,7 @@ fn a_misspelt_task_or_link_is_no_command() {
 fn review_ask(id: &str, key: &str, pr: &str) -> Item {
     Item::Ask {
         id: id.parse::<MessageId>().expect("an id"),
-        from: MemberName(format!("dry-{key}")),
+        from: member_name(&format!("dry-{key}")),
         at: "2026-12-17T18:00:00+00:00".parse::<At>().expect("a moment"),
         review: Some(ReviewAsk {
             pr: pr.parse().expect("a pull request"),

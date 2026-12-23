@@ -10,7 +10,8 @@ use std::time::Duration;
 
 use co_core::company::OWNER;
 use co_core::daemon::{Caller, Handler, Reply, Route};
-use co_core::{At, Clock, MemberName, Refusal, TaskId};
+use co_core::{At, Clock, Refusal, TaskId};
+use co_fixtures::member_name;
 use co_messages::answer::{Answer, Asking, Identify, Served};
 use co_messages::envelope::{
     InboxAsk, InboxRoute, Kind, MessageId, ReadRoute, Received, Sender, ShowRoute, Unread, UnreadRoute,
@@ -101,7 +102,7 @@ struct Me;
 impl Identify for Me {
     fn asking(&self, _: &Caller) -> Result<Asking, Refusal> {
         Ok(Asking {
-            name: MemberName("me".to_owned()),
+            name: member_name("me"),
             member: ME.parse().unwrap_or_else(|e| panic!("{e}")),
             session: ME.parse().unwrap_or_else(|e| panic!("{e}")),
         })
@@ -287,17 +288,12 @@ fn unread_counts_each_name_s_members_and_refuses_a_name_that_names_none() {
         sent(2, LEAD, &[ME], "two"),
         sent(3, LEAD, &[OTHER], "three"),
     ]);
-    let names = |names: &[&str]| {
-        names
-            .iter()
-            .map(|name| MemberName((*name).to_owned()))
-            .collect::<Vec<_>>()
-    };
+    let names = |names: &[&str]| names.iter().map(|name| member_name(name)).collect::<Vec<_>>();
     let counts = desk
         .ask::<UnreadRoute>(&names(&["me", "developer", "lead-1"]))
         .unwrap_or_else(|e| panic!("{e}"));
     let count = |name: &str, count: u32| Unread {
-        name: MemberName(name.to_owned()),
+        name: member_name(name),
         count,
     };
     assert_eq!(counts, [count("me", 2), count("developer", 3), count("lead-1", 0)]);
@@ -307,7 +303,9 @@ fn unread_counts_each_name_s_members_and_refuses_a_name_that_names_none() {
 
 /// The caller's open items are its unread messages, oldest first, a member's, the watcher's and the owner's
 /// panel's alike, each sender named as the inbox names it; a message it read, or one to another member, is none, and
-/// a read clears the rest.
+/// a read clears the rest. A sender whose logged name is no name goes by its session.
+///
+/// Break: refuse the queue for one odd name, and every command that reads it is refused.
 #[test]
 fn the_caller_s_open_items_are_its_unread_messages_from_any_sender() {
     let desk = Desk::new(&[
@@ -323,12 +321,17 @@ fn the_caller_s_open_items_are_its_unread_messages_from_any_sender() {
             notice: true,
             ..sent(6, LEAD, &[ME], "a member's notice")
         },
+        Sent {
+            name: "../lead-1".to_owned(),
+            ..sent(7, LEAD, &[ME], "its name is no name")
+        },
+        sent(8, "nobody at all", &[ME], "its sender is no member"),
     ]);
     desk.ask::<ReadRoute>(&vec![id(5)]).unwrap_or_else(|e| panic!("{e}"));
     let open = desk.ask::<OpenRoute>(&()).unwrap_or_else(|e| panic!("{e}"));
     let unread = |n: u32, from: &str, wake: Wake| Item::Unread {
         id: id(n),
-        from: MemberName(from.to_owned()),
+        from: member_name(from),
         at: at(),
         wake,
         landed: None,
@@ -340,13 +343,14 @@ fn the_caller_s_open_items_are_its_unread_messages_from_any_sender() {
             unread(2, WATCHER, Wake::Now),
             unread(3, PANEL, Wake::Now),
             unread(6, LEAD, Wake::Ride),
+            unread(7, LEAD, Wake::Now),
         ]
     );
     assert_eq!(
         open.iter().map(Item::holds_a_turn).collect::<Vec<_>>(),
-        [true, true, true, false]
+        [true, true, true, false, true]
     );
-    desk.ask::<ReadRoute>(&vec![id(1), id(2), id(3), id(6)])
+    desk.ask::<ReadRoute>(&vec![id(1), id(2), id(3), id(6), id(7)])
         .unwrap_or_else(|e| panic!("{e}"));
     assert_eq!(desk.ask::<OpenRoute>(&()), Ok(Vec::new()));
 }
@@ -365,7 +369,7 @@ fn the_caller_s_open_items_end_with_the_closed_tasks_it_owes_its_answer_on() {
     };
     let unread = Item::Unread {
         id: id(1),
-        from: MemberName(LEAD.to_owned()),
+        from: member_name(LEAD),
         at: at(),
         wake: Wake::Now,
         landed: None,

@@ -313,7 +313,7 @@ impl<'m> Launch<'m> {
         if let Some(left) = record.harness.take().filter(ProcessStart::runs) {
             Group(left.pid.0).signal(Signal::KILL);
             tracing::warn!(
-                member = %self.member.0,
+                member = %self.member,
                 pid = left.pid.0,
                 "co_staff::harness::launcher::Launch::record: stopped the CLI a former launcher left"
             );
@@ -410,7 +410,7 @@ impl Launcher<'_> {
                 && running.heard + self.launch.timing.turn_quiet <= now
             {
                 tracing::warn!(
-                    member = %self.launch.member.0,
+                    member = %self.launch.member,
                     quiet = ?self.launch.timing.turn_quiet,
                     "co_staff::harness::launcher::Launcher::serve: the summon's process printed nothing; stopping it"
                 );
@@ -473,7 +473,7 @@ impl Launcher<'_> {
         }
         if from == Output::Stderr {
             tracing::info!(
-                member = %self.launch.member.0,
+                member = %self.launch.member,
                 %line,
                 "co_staff::harness::launcher::Launcher::line: the CLI's stderr"
             );
@@ -483,7 +483,7 @@ impl Launcher<'_> {
             Some(Heard::Started(conversation)) => self.keep(conversation),
             Some(Heard::Lost) => {
                 tracing::warn!(
-                    member = %self.launch.member.0,
+                    member = %self.launch.member,
                     conversation = %self.record.conversation,
                     "co_staff::harness::launcher::Launcher::line: the conversation is gone; the next summon starts anew"
                 );
@@ -500,7 +500,7 @@ impl Launcher<'_> {
             }
             Some(Heard::Halt(why)) => self.halt(&why.to_string()),
             Some(Heard::Unread(line)) => tracing::warn!(
-                member = %self.launch.member.0,
+                member = %self.launch.member,
                 %line,
                 "co_staff::harness::launcher::Launcher::line: a line the adapter does not read"
             ),
@@ -535,7 +535,7 @@ impl Launcher<'_> {
             Ok(Unread::Ids(ids)) => ids,
             Err(unanswered) => {
                 tracing::warn!(
-                    member = %self.launch.member.0,
+                    member = %self.launch.member,
                     %unanswered,
                     "co_staff::harness::launcher::Launcher::summon: the daemon did not answer; asking again later"
                 );
@@ -556,7 +556,7 @@ impl Launcher<'_> {
         let was = self.record.conversation.clone();
         if self.record.bind(&self.launch.card.text) {
             tracing::warn!(
-                member = %self.launch.member.0,
+                member = %self.launch.member,
                 conversation = %was,
                 "co_staff::harness::launcher::Launcher::summon: the card changed; a new conversation starts"
             );
@@ -624,7 +624,7 @@ impl Launcher<'_> {
         self.record.busy = true;
         self.save();
         tracing::info!(
-            member = %self.launch.member.0,
+            member = %self.launch.member,
             pid,
             asked = asked.len(),
             conversation = %self.record.conversation,
@@ -695,7 +695,7 @@ impl Launcher<'_> {
             Some(Ended::Limited { error, refresh }) => {
                 self.read_usage();
                 tracing::warn!(
-                    member = %self.launch.member.0,
+                    member = %self.launch.member,
                     %error,
                     ?refresh,
                     "co_staff::harness::launcher::Launcher::exited: the plan's usage limit refused the turn"
@@ -737,7 +737,7 @@ impl Launcher<'_> {
                 if !self.answered {
                     self.answered = true;
                     tracing::info!(
-                        member = %self.launch.member.0,
+                        member = %self.launch.member,
                         %answer,
                         "co_staff::harness::launcher::Launcher::read: the CLI's usage answer"
                     );
@@ -747,7 +747,7 @@ impl Launcher<'_> {
                 self.save();
             }
             Err(error) => tracing::warn!(
-                member = %self.launch.member.0,
+                member = %self.launch.member,
                 %error,
                 "co_staff::harness::launcher::Launcher::read: the plan's usage did not read"
             ),
@@ -768,7 +768,7 @@ impl Launcher<'_> {
 
     /// Counts a failed summon, and halts the member on a crash loop; else the next summon waits the backoff.
     fn failed(&mut self, why: &str) {
-        tracing::warn!(member = %self.launch.member.0, %why, "co_staff::harness::launcher::Launcher::failed");
+        tracing::warn!(member = %self.launch.member, %why, "co_staff::harness::launcher::Launcher::failed");
         let timing = self.launch.timing;
         let now = Instant::now();
         self.failures.push_back(now);
@@ -800,7 +800,7 @@ impl Launcher<'_> {
         self.halted = true;
         self.ask = None;
         self.stop_turn();
-        let member = &self.launch.member.0;
+        let member = self.launch.member.as_str();
         let text = format!(
             "launcher for {member}: {why}. It summons the member no more; once that is fixed, `launchctl kickstart -k \
              gui/$(id -u)/{LAUNCHD_PREFIX}.harness.{member}` starts a new launcher."
@@ -836,7 +836,7 @@ impl Launcher<'_> {
             }
         }
         tracing::warn!(
-            member = %self.launch.member.0,
+            member = %self.launch.member,
             pid,
             "co_staff::harness::launcher::Launcher::stop_turn: the process group outlived its SIGKILL"
         );
@@ -846,7 +846,7 @@ impl Launcher<'_> {
     fn save(&self) {
         if let Err(error) = self.record.save(&self.launch.folder) {
             tracing::warn!(
-                member = %self.launch.member.0,
+                member = %self.launch.member,
                 %error,
                 "co_staff::harness::launcher::Launcher::save: the record was not written"
             );

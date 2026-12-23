@@ -13,8 +13,9 @@ use co_cli::cmd::note::{NoteCommand, NoteEnd, NoteRecheck, Over};
 use co_core::NoteId;
 use co_core::company::{APP_LOGIN, OWNER};
 use co_core::daemon::{Daemon, Reply, Route, Unanswered};
-use co_core::{At, Body, Build, CompanySession, Config, Decision, Home, MemberName, PrLinked, Refusal, Verdict};
+use co_core::{At, Body, Build, CompanySession, Config, Decision, Home, PrLinked, Refusal, Verdict};
 use co_fixtures::github::FakeGitHub;
+use co_fixtures::member_name;
 use co_fixtures::tasks::{TaskFolder, URL, session, verdict_of};
 use co_github::github::pull_request::{Account, Label};
 use co_github::{Login, SearchHit, SearchKind};
@@ -249,7 +250,7 @@ fn mail(id: &str, name: &str, address: &str, text: &str) -> Result<Received, Box
             envelope: Envelope {
                 id: id.parse()?,
                 sender: Sender::Member(session),
-                name: MemberName(name.to_owned()),
+                name: member_name(name),
                 to: vec![format!("local_{address}").parse()?],
                 address: address.to_owned(),
                 kind: Kind::Notice,

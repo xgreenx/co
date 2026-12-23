@@ -28,9 +28,9 @@ use co_cli::cmd::staff::StartInput;
 use co_core::company::OWNER;
 use co_core::daemon::{Socket, StoreId, ask};
 use co_core::{
-    At, Build, CompanySession, Env, Home, HookRoom, MemberName, Pid, Presence, StaffList, StaffRow, SystemClock,
-    Unwound,
+    At, Build, CompanySession, Env, Home, HookRoom, Pid, Presence, StaffList, StaffRow, SystemClock, Unwound,
 };
+use co_fixtures::member_name;
 use co_fixtures::store::GitStore;
 use co_messages::envelope::{
     Asking, DueAsk, DueRoute, Kind, MessageId, Outgoing, PostAsk, PostRoute, SendRoute, SentTo, Seq, StandsRoute,
@@ -446,7 +446,7 @@ impl Lab {
 /// Who the sender child is: dev-1, in its own session.
 fn dev() -> Asking {
     Asking {
-        name: MemberName("dev-1".to_owned()),
+        name: member_name("dev-1"),
         member: "local_dev".parse().unwrap_or_else(|e| panic!("{e}")),
         session: "local_dev".parse().unwrap_or_else(|e| panic!("{e}")),
     }
@@ -691,7 +691,7 @@ fn a_daemon_restarts_over_its_log_and_a_second_start_while_it_runs_touches_nothi
     let second = lab.serving(RESTART);
     let (_, two) = lab.send("after the restart");
     second.crash();
-    let names = |sent: &SentTo| sent.to.iter().map(|to| to.name.0.clone()).collect::<Vec<_>>();
+    let names = |sent: &SentTo| sent.to.iter().map(|to| to.name.to_string()).collect::<Vec<_>>();
     assert_eq!(
         (names(&one), names(&two)),
         (vec!["dev-2".to_owned()], vec!["dev-2".to_owned()])

@@ -1070,7 +1070,6 @@ impl Post<'_, '_> {
             ask::<ResolveRoute>(self.place.daemon()?, &answer, ANSWER)?;
             self.out.print(format_args!(
                 "settled: ask {id} from {from}; if it asks more than this review, answer that too\n",
-                from = from.0
             ))?;
         }
         Ok(())

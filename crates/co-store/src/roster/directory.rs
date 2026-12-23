@@ -4,7 +4,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::time::Duration;
 
-use co_core::{MANAGER, Refusal, SessionRecord, SessionRecords};
+use co_core::{CompanySession, MANAGER, MemberName, Refusal, SessionRecord, SessionRecords};
 use indexmap::IndexMap;
 use thiserror::Error;
 
@@ -213,6 +213,11 @@ impl Directory {
             .or_else(|| self.former.get(member))
             .filter(|name| !name.is_empty())
             .map_or(member, String::as_str)
+    }
+
+    /// The member's name as [`Directory::label`] gives it; its session where a task recorded a text that is no name.
+    pub fn name_of(&self, member: &CompanySession) -> MemberName {
+        self.label(member.as_str()).parse().unwrap_or_else(|_| member.into())
     }
 
     /// The member's quiet window: the longest of its roles', or none.

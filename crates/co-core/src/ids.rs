@@ -1,6 +1,6 @@
 //! The names co passes between its crates and over the daemon's socket: a task, a member and a company session.
-//! A task id and a session parse only in the spelling the store gives them, so a member's text over the socket
-//! cannot name a folder under another spelling.
+//! Each parses only in the spelling the store gives it, so a text over the socket cannot name a folder under another
+//! spelling.
 
 use std::fmt;
 use std::str::FromStr;
@@ -16,7 +16,10 @@ static TASK: LazyLock<Regex> = pattern!(r"^T-[0-9]{4,}$");
 static SESSION: LazyLock<Regex> =
     pattern!(r"^(?:local_[a-z0-9][a-z0-9-]*|[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})$");
 
-/// A text that is not a task id or a company session in the store's spelling.
+/// One part of a path: no separator, and no `.` or `-` first, so it is neither a hidden folder, a parent nor an option.
+static MEMBER: LazyLock<Regex> = pattern!(r"^[A-Za-z0-9][A-Za-z0-9._-]*$");
+
+/// A text that is not a task id, a member's name or a company session in the store's spelling.
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
 #[error("not a {what}: {text:?}")]
 pub struct IdError {
@@ -36,10 +39,10 @@ impl From<IdError> for Refusal {
 #[serde(try_from = "String", into = "String")]
 pub struct TaskId(String);
 
-/// A member's name on the staff, or a standing address such as `manager`.
+/// A member's name on the staff, a standing address such as `manager`, or the session of a member without a name.
 #[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
-#[serde(transparent)]
-pub struct MemberName(pub String);
+#[serde(try_from = "String", into = "String")]
+pub struct MemberName(String);
 
 /// A company session: `local_<id>` or a bare uuid, the id the staff log and every message carry.
 #[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
@@ -93,4 +96,12 @@ macro_rules! checked_id {
 }
 
 checked_id!(TaskId, TASK, "task id");
+checked_id!(MemberName, MEMBER, "member's name");
 checked_id!(CompanySession, SESSION, "company session");
+
+/// A session names a member that has no other name: its spelling is one of a name's.
+impl From<&CompanySession> for MemberName {
+    fn from(session: &CompanySession) -> MemberName {
+        MemberName(session.0.clone())
+    }
+}

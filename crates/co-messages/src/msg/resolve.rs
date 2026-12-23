@@ -75,7 +75,7 @@ impl Sending {
     /// ask's own sender, whom an answer reaches.
     fn hand(&self, asking: &Asking, item: MessageId, to: &MemberName, text: String) -> Result<SentTo, Refusal> {
         let member = asking.member.as_str();
-        let to = to.0.as_str();
+        let to = to.as_str();
         let sender = self
             .room
             .read(|mailroom| mailroom.open_ask(member, item).map(|ask| ask.sender.clone()))?;

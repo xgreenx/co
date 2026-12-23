@@ -113,8 +113,7 @@ impl Wait {
         }
         let mut senders: Vec<MemberName> = Vec::new();
         for sent in &heard {
-            let from = MemberName(sent.sender_name().to_owned());
-            if !senders.contains(&from) {
+            if let Some(from) = sent.member().filter(|from| !senders.contains(from)) {
                 senders.push(from);
             }
         }
