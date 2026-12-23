@@ -12,7 +12,7 @@ use std::time::Instant;
 
 use co_core::company::OWNER_WORD;
 use co_core::daemon::Caller;
-use co_core::{Callers, CompanySession, Pid, Refusal, TaskId};
+use co_core::{Build, Callers, CompanySession, Pid, Refusal, TaskId};
 use co_store::index::Index;
 use co_store::roster::{Directory, FOLDER as ROSTER, Roster, Session};
 use co_store::store::{CURRENT, JournalPlace, Journaled, Store};
@@ -165,30 +165,44 @@ impl KeptStaff {
     }
 }
 
-impl Blockers for KeptStaff {
-    fn to_owner(&self) -> Result<Vec<OwnersBlocker>, Refusal> {
-        self.read(|index, _| {
-            let open = index.tasks().filter(|task| task.open());
-            open.flat_map(|task| {
-                let raised = task.blockers.iter();
-                raised
-                    .filter(move |(id, raised)| {
-                        raised.body.to == OWNER_WORD && !task.resolutions.contains_key(id.as_str())
-                    })
-                    .map(move |(id, raised)| {
-                        Ok(OwnersBlocker {
-                            blocker: BlockerRef {
-                                task: task.id.parse().map_err(|e| Refusal::new(format!("{}: {e}", task.id)))?,
-                                id: id.clone(),
-                            },
-                            what: raised.body.what.clone(),
-                            recommend: raised.body.recommend.clone(),
-                            since: raised.at,
-                            details: raised.body.details.clone(),
-                        })
-                    })
-            })
-            .collect::<Result<Vec<_>, Refusal>>()
+/// The open blockers to the owner in the tasks a [`KeptStaff`] keeps.
+pub struct KeptBlockers {
+    /// The tasks and who is on them.
+    pub staff: Arc<KeptStaff>,
+    /// Names the tasks whose texts stay with their members.
+    pub build: Build,
+}
+
+impl Blockers for KeptBlockers {
+    fn to_owner(&self, reader: &Asking) -> Result<Vec<OwnersBlocker>, Refusal> {
+        let closed = self.build.closed_tasks().map_err(|e| Refusal::new(e.to_string()))?;
+        let Members { directory, .. } = self.staff.members()?;
+        let reader = Session {
+            id: reader.member.as_str().to_owned(),
+            claude: None,
+        };
+        self.staff.read(|index, _| {
+            let mut blockers = Vec::new();
+            for task in index.tasks().filter(|task| task.open()) {
+                let told = directory.shows(task, &reader, &closed);
+                for (id, raised) in &task.blockers {
+                    if raised.body.to != OWNER_WORD || task.resolutions.contains_key(id) {
+                        continue;
+                    }
+                    let words = told.then_some(&raised.body);
+                    blockers.push(OwnersBlocker {
+                        blocker: BlockerRef {
+                            task: task.id.parse().map_err(|e| Refusal::new(format!("{}: {e}", task.id)))?,
+                            id: id.clone(),
+                        },
+                        what: words.map(|body| body.what.clone()),
+                        recommend: words.map(|body| body.recommend.clone()).unwrap_or_default(),
+                        since: raised.at,
+                        details: words.and_then(|body| body.details.clone()),
+                    });
+                }
+            }
+            Ok(blockers)
         })?
     }
 }
