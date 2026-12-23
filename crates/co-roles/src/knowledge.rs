@@ -1,9 +1,9 @@
 //! Layered knowledge: cited decision records per project and repository, and one playbook per repository.
 //!
 //! `co knowledge check` verifies every record (schema, immutability, citations, duplicates, contradictions,
-//! placement) and every playbook (shape, quotes, cited ids); `status` prints each record's computed status, `pairs`
-//! ranks similar records for the knowledge reviewer, and `load` prints one repository's playbook, its quotes checked
-//! again in that repository's clone. Spec: `build/knowledge.md`.
+//! placement) and every playbook (shape, quotes, cited ids); `pairs` ranks similar records for the knowledge reviewer,
+//! and `load` prints one repository's playbook, its quotes checked again in that repository's clone. Spec:
+//! `build/knowledge.md`.
 
 mod checkout;
 mod citation;
@@ -85,34 +85,14 @@ impl PrVerdicts {
 }
 
 /// A record's computed status.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum State {
     /// Every citation holds and nothing supersedes it.
     Live,
-    /// A newer record replaces it: that record's id.
-    Superseded(String),
-    /// A citation no longer holds: why, each citation's reason joined.
-    Stale(String),
-}
-
-impl State {
-    /// Its name, as `status` prints it.
-    pub fn name(&self) -> &'static str {
-        match self {
-            State::Live => "live",
-            State::Superseded(_) => "superseded",
-            State::Stale(_) => "stale",
-        }
-    }
-
-    /// Why, as `status` prints it after the record's id.
-    pub fn detail(&self) -> String {
-        match self {
-            State::Live => String::new(),
-            State::Superseded(by) => format!("by {by}"),
-            State::Stale(why) => why.clone(),
-        }
-    }
+    /// A newer record replaces it.
+    Superseded,
+    /// A citation no longer holds.
+    Stale,
 }
 
 /// A record's status, with what each of its citations showed, in its citations' order.
@@ -258,17 +238,12 @@ impl Knowledge {
             .values()
             .map(|record| {
                 let verdicts: Vec<Verdict> = record.citations.iter().map(|c| c.verdict(checkouts, online)).collect();
-                let stale: Vec<&str> = verdicts
-                    .iter()
-                    .filter_map(|v| match v {
-                        Verdict::Stale(why) => Some(why.as_str()),
-                        _ => None,
-                    })
-                    .collect();
-                let state = match superseded.get(record.id.as_str()) {
-                    Some(by) => State::Superseded((*by).to_owned()),
-                    None if !stale.is_empty() => State::Stale(stale.join("; ")),
-                    None => State::Live,
+                let state = if superseded.contains_key(record.id.as_str()) {
+                    State::Superseded
+                } else if verdicts.iter().any(|v| matches!(v, Verdict::Stale(_))) {
+                    State::Stale
+                } else {
+                    State::Live
                 };
                 (record.id.as_str(), Status { state, verdicts })
             })
@@ -283,7 +258,7 @@ impl Knowledge {
         let statuses = self.statuses(gate.checkouts, gate.online);
         for (id, status) in &statuses {
             let record = &self.records[*id];
-            if let State::Superseded(_) = status.state {
+            if status.state == State::Superseded {
                 // History: a replaced decision's code is expected to be gone.
                 continue;
             }

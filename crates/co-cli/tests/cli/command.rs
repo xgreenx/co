@@ -648,7 +648,6 @@ fn each_command_meets_the_queue_as_it_says() {
                 "roles review https://github.com/ada/company/pull/9 --name peer --pin 0123456789abcdef0123456789abcdef01234567",
                 "knowledge check",
                 "knowledge pairs",
-                "knowledge status",
                 "knowledge load",
                 "fidelity judge",
                 "fidelity misses --since 2026-12-18",
