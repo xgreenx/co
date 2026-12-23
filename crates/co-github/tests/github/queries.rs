@@ -613,6 +613,7 @@ fn comment_note(author: &str, text: &str) -> Note {
     Note {
         author: Login::from(author),
         at: "2026-12-18T04:47:44+00:00".parse().expect("co's form of a time"),
+        edited: None,
         url: format!("{READABLE}#issuecomment-1"),
         bot: false,
         says: true,

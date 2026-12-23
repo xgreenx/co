@@ -688,6 +688,8 @@ fn each_command_meets_the_queue_as_it_says() {
                 "wait show 1",
                 "browser list",
                 "word show W-0001",
+                "disk",
+                "disk --stays",
                 "next",
                 "webhook",
                 "hook-listen",

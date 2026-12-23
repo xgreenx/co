@@ -17,6 +17,7 @@ pub mod cmd {
     pub mod browser;
     pub mod company;
     pub mod daemon;
+    pub mod disk;
     pub mod env_file;
     pub mod hook;
     pub mod knowledge;
@@ -63,10 +64,10 @@ use cmd::daemon::hearing::StoreHearing;
 use cmd::msg::Desk;
 use cmd::{
     agent::AgentArgs, awaited::WaitCommand, browser::BrowserCommand, company::CompanyArgs, daemon::DaemonArgs,
-    hook::HookArgs, knowledge::KnowledgeArgs, ledger::LedgerArgs, limits::LimitsArgs, memory::MemoryArgs, msg::MsgArgs,
-    page::PageArgs, prs::PrsArgs, roles::RolesArgs, run::RunCommand, settings::SettingsArgs, shims::ShimsArgs,
-    staff::StaffArgs, task::TaskArgs, timeout::TimeoutArgs, update::CommandsArgs, update::UpdateArgs, usage::UsageArgs,
-    watch::WatchArgs, word::WordCommand,
+    disk::DiskArgs, hook::HookArgs, knowledge::KnowledgeArgs, ledger::LedgerArgs, limits::LimitsArgs,
+    memory::MemoryArgs, msg::MsgArgs, page::PageArgs, prs::PrsArgs, roles::RolesArgs, run::RunCommand,
+    settings::SettingsArgs, shims::ShimsArgs, staff::StaffArgs, task::TaskArgs, timeout::TimeoutArgs,
+    update::CommandsArgs, update::UpdateArgs, usage::UsageArgs, watch::WatchArgs, word::WordCommand,
 };
 use co_core::company::{Settings, SettingsError};
 use co_core::daemon::{self, Daemon, NoSocket, Socket, StoreId, StoreKind};
@@ -774,6 +775,9 @@ pub enum Area {
     /// Where each pull request whose link is on standard input stands: its state, its head's checks, and how old an
     /// answer GitHub did not renew is.
     Prs(PrsArgs),
+    /// What could go from this machine's disk because it can be built or fetched again: old build folders and caches.
+    /// It only looks.
+    Disk(DiskArgs),
     /// The machine's one queue of builds and tests.
     #[command(subcommand)]
     Run(RunCommand),
@@ -810,6 +814,7 @@ impl Command for Area {
             Area::Knowledge(args) => args.queue(),
             Area::Usage(args) => args.queue(),
             Area::Prs(args) => args.queue(),
+            Area::Disk(args) => args.queue(),
             Area::Run(args) => args.queue(),
             Area::Agent(args) => args.queue(),
             Area::Memory(args) => args.queue(),
@@ -847,6 +852,7 @@ impl Command for Area {
             Area::Knowledge(args) => checked.hand(ctx, args),
             Area::Usage(args) => checked.hand(ctx, args),
             Area::Prs(args) => checked.hand(ctx, args),
+            Area::Disk(args) => checked.hand(ctx, args),
             Area::Run(args) => checked.hand(ctx, args),
             Area::Agent(args) => checked.hand(ctx, args),
             Area::Memory(args) => checked.hand(ctx, args),

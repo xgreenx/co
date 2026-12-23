@@ -1,0 +1,280 @@
+//! co-disk's suite: what a look lets go, and each reason for which a folder stays.
+
+use std::fs::{self, File};
+use std::os::unix::fs::symlink;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+use co_core::{Cache, DiskRules, System};
+use co_disk::{Disk, Kind, KindName, Look, Open, Stay, Users, UsersError};
+use rustix::fs::{FlockOperation, flock};
+use tempfile::TempDir;
+
+/// The clone's build folder, from the home on.
+const TARGET: &str = "work/ada/engine/target";
+
+/// A home with one clone of ours whose build folder may go.
+struct Home {
+    folder: TempDir,
+    rules: DiskRules,
+}
+
+impl Home {
+    fn new() -> Home {
+        let folder = tempfile::tempdir().expect("a folder");
+        let home = Home {
+            folder,
+            rules: DiskRules {
+                repos: vec!["acme/engine".parse().expect("a repository")],
+                clones: vec!["work/ada".into()],
+                builds: Vec::new(),
+                caches: Vec::new(),
+                keep: Vec::new(),
+            },
+        };
+        let clone = home.path("work/ada/engine");
+        fs::create_dir_all(&clone).expect("a clone");
+        home.git(&["init", "--quiet", "--initial-branch=main"]);
+        home.git(&["remote", "add", "origin", "https://github.com/acme/engine.git"]);
+        home.write("work/ada/engine/.gitignore", "target\n");
+        home.git(&["add", ".gitignore"]);
+        home.commit();
+        home.push();
+        home.build(TARGET);
+        home
+    }
+
+    fn path(&self, path: impl AsRef<Path>) -> PathBuf {
+        self.folder.path().join(path)
+    }
+
+    fn write(&self, path: &str, text: &str) {
+        let path = self.path(path);
+        fs::create_dir_all(path.parent().expect("a folder")).expect("its folder");
+        fs::write(path, text).expect("a file");
+    }
+
+    fn git(&self, args: &[&str]) {
+        let who = ["-c", "user.name=Ada", "-c", "user.email=ada@acme.test"];
+        let run = Command::new("git")
+            .args(who)
+            .args(args)
+            .current_dir(self.path("work/ada/engine"))
+            .status();
+        assert!(run.expect("git runs").success(), "{args:?}");
+    }
+
+    fn commit(&self) {
+        self.git(&[
+            "-c",
+            "commit.gpgsign=false",
+            "commit",
+            "--quiet",
+            "--allow-empty",
+            "-m",
+            "a step",
+        ]);
+    }
+
+    /// Stands for a push: the remote's branch is where ours is.
+    fn push(&self) {
+        self.git(&["update-ref", "refs/remotes/origin/main", "HEAD"]);
+    }
+
+    /// What cargo writes into the build folder `target`.
+    fn build(&self, target: &str) {
+        for file in [
+            "CACHEDIR.TAG",
+            ".rustc_info.json",
+            "debug/.cargo-lock",
+            "debug/deps/engine.o",
+            "debug/engine",
+            "debug/engine.d",
+        ] {
+            self.write(&format!("{target}/{file}"), &"x".repeat(5000));
+        }
+    }
+
+    fn look(&self, users: &Result<Users, UsersError>) -> Look {
+        let disk = Disk {
+            rules: &self.rules,
+            home: self.folder.path(),
+            runner: &System::default(),
+        };
+        let now = "2026-12-23T00:00:00+00:00".parse().expect("a moment");
+        disk.look(now, users).expect("a look")
+    }
+
+    /// The kind `kind` while nobody uses anything.
+    fn kind(&self, kind: KindName) -> Kind {
+        let kinds = self.look(&Ok(Users::default())).kinds;
+        kinds.into_iter().find(|found| found.kind == kind).expect("the kind")
+    }
+
+    /// Asserts that the clone's build folder stays whole, and why.
+    fn stays(&self, why: &str) {
+        self.stays_beside(&Ok(Users::default()), why);
+    }
+
+    fn stays_beside(&self, users: &Result<Users, UsersError>, why: &str) {
+        let builds = self.look(users).kinds.swap_remove(0);
+        assert_eq!(builds.goes, []);
+        let stay = Stay {
+            name: TARGET.to_owned(),
+            why: why.to_owned(),
+        };
+        assert_eq!(builds.stays, [stay]);
+    }
+}
+
+#[test]
+fn what_cargo_wrote_goes_and_is_counted() {
+    let home = Home::new();
+    let builds = home.kind(KindName::Builds);
+    let [thing] = builds.goes.as_slice() else {
+        panic!("{builds:?}")
+    };
+    assert_eq!(thing.name, TARGET);
+    // Three files of 5000 bytes each take whole blocks of the disk.
+    assert!((15_000..200_000).contains(&thing.bytes), "{thing:?}");
+    assert_eq!(builds.stays, []);
+}
+
+/// Break: take a profile's folder whole, and a file somebody put there is lost.
+#[test]
+fn a_file_that_is_not_cargos_stays_and_is_named() {
+    let home = Home::new();
+    home.write(&format!("{TARGET}/debug/results.json"), "{}");
+    home.write(&format!("{TARGET}/debug/engine.sh"), "true");
+    home.write(&format!("{TARGET}/tmp/notes"), "a note");
+    let builds = home.kind(KindName::Builds);
+    let names: Vec<&str> = builds.stays.iter().map(|stay| stay.name.as_str()).collect();
+    let others = ["debug/engine.sh", "debug/results.json", "tmp"].map(|other| format!("{TARGET}/{other}"));
+    assert_eq!(names, others);
+    assert_eq!(builds.goes.len(), 1);
+}
+
+/// Break: ask no lock, and a build loses its files while it runs.
+#[test]
+fn a_folder_with_a_build_in_it_stays() {
+    let home = Home::new();
+    let lock = File::open(home.path(TARGET).join("debug/.cargo-lock")).expect("the lock");
+    flock(&lock, FlockOperation::LockExclusive).expect("it is free");
+    home.stays("a build runs in it");
+}
+
+/// Breaks: leave out either use, or take an answer that did not come for "nobody".
+#[test]
+fn a_folder_in_use_stays() {
+    let home = Home::new();
+    let target = fs::canonicalize(home.path(TARGET)).expect("the folder");
+    let open = Open {
+        pid: 7,
+        program: "engine".to_owned(),
+        path: target.join("debug/engine"),
+    };
+    let runs = Users {
+        open: vec![open],
+        mounted: Vec::new(),
+    };
+    home.stays_beside(&Ok(runs), "engine uses it (process 7)");
+    for mounted in [target.join("debug"), target.parent().expect("the clone").to_owned()] {
+        let mounts = Users {
+            open: Vec::new(),
+            mounted: vec![mounted],
+        };
+        home.stays_beside(&Ok(mounts), "a container mounts it");
+    }
+    home.stays_beside(
+        &Err(UsersError::NoFiles),
+        "nobody knows who uses it: lsof named no open file",
+    );
+}
+
+/// Break: skip either question, and a program built from a state that is gone goes with it.
+#[test]
+fn a_clone_with_work_of_its_own_keeps_its_build_folder() {
+    let home = Home::new();
+    let why = "its clone holds work that stands nowhere else";
+    home.commit();
+    home.stays(why);
+    home.push();
+    assert_eq!(home.kind(KindName::Builds).goes.len(), 1);
+    home.write("work/ada/engine/new.rs", "");
+    home.stays(why);
+}
+
+#[test]
+fn a_folder_with_a_tracked_file_stays() {
+    let home = Home::new();
+    home.git(&["add", "--force", "target/debug/engine"]);
+    home.commit();
+    home.push();
+    home.stays("git tracks a file in it");
+}
+
+/// Break: judge a clone by its place alone, and the builds of whoever's code is there go.
+#[test]
+fn a_clone_the_settings_do_not_name_keeps_its_build_folder() {
+    let mut home = Home::new();
+    home.rules.repos = vec!["acme/brakes".parse().expect("a repository")];
+    home.stays("the settings do not name acme/engine");
+}
+
+/// Break: compare one way only, and a folder above a kept one goes with it.
+#[test]
+fn what_the_settings_keep_stays_with_all_above_and_below_it() {
+    for keep in ["work/ada", TARGET, "work/ada/engine/target/debug/deps"] {
+        let mut home = Home::new();
+        home.rules.keep = vec![keep.into()];
+        home.stays("the settings keep it");
+    }
+}
+
+/// Break: follow the link, and what it leads to goes.
+#[test]
+fn a_link_leads_nowhere() {
+    let home = Home::new();
+    fs::rename(home.path(TARGET), home.path("elsewhere")).expect("it moves");
+    symlink(home.path("elsewhere"), home.path(TARGET)).expect("a link");
+    home.stays("a link leads to it, or it stands outside the home");
+
+    let home = Home::new();
+    let before = home.kind(KindName::Builds).bytes();
+    home.write("big", &"x".repeat(1_000_000));
+    symlink(home.path("big"), home.path(TARGET).join("debug/deps/big")).expect("a link");
+    assert!(home.kind(KindName::Builds).bytes() < before + 100_000);
+}
+
+/// Break: take a path as it is written, and one with `..` in it leads out of the home.
+#[test]
+fn a_cache_goes_only_where_the_settings_name_it_plainly() {
+    let mut home = Home::new();
+    home.write("cache/crates/one", &"x".repeat(5000));
+    let cache = |path: &str| Cache {
+        name: "downloads".to_owned(),
+        path: path.into(),
+    };
+    home.rules.caches = vec![cache("cache/crates"), cache("cache/none"), cache("cache/../work")];
+    let caches = home.kind(KindName::Caches);
+    let goes: Vec<&str> = caches.goes.iter().map(|thing| thing.name.as_str()).collect();
+    assert_eq!(goes, ["cache/crates"]);
+    let stays: Vec<&str> = caches.stays.iter().map(|stay| stay.name.as_str()).collect();
+    assert_eq!(stays, ["cache/../work"]);
+}
+
+/// Break: take any folder the settings name for a build folder.
+#[test]
+fn a_named_folder_without_cargos_marks_stays() {
+    let mut home = Home::new();
+    home.build("shared");
+    home.write("plain/debug/deps/x", "x");
+    home.rules.clones.clear();
+    home.rules.builds = vec!["shared".into(), "plain".into()];
+    let builds = home.kind(KindName::Builds);
+    assert_eq!(
+        builds.goes.iter().map(|thing| thing.name.as_str()).collect::<Vec<_>>(),
+        ["shared"]
+    );
+    assert_eq!(builds.stays[0].why, "it is no build folder of cargo's");
+}

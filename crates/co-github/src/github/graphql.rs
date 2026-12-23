@@ -159,6 +159,7 @@ struct CommentRaw {
     author: Option<Author>,
     author_association: Association,
     created_at: Stamp,
+    last_edited_at: Option<Stamp>,
     url: String,
     body: String,
 }
@@ -169,6 +170,7 @@ struct ReviewRaw {
     author: Option<Author>,
     author_association: Association,
     submitted_at: Option<Stamp>,
+    last_edited_at: Option<Stamp>,
     url: String,
     body: String,
     comments: Count,
@@ -202,6 +204,7 @@ pub(crate) struct Post {
     pub(crate) author: Option<Author>,
     pub(crate) association: Association,
     pub(crate) at: Stamp,
+    pub(crate) edited: Option<Stamp>,
     pub(crate) url: String,
     pub(crate) says: bool,
     pub(crate) body: String,
@@ -216,6 +219,7 @@ impl From<Post> for Note {
             bot: author.bot(),
             author: author.login,
             at: post.at.0,
+            edited: post.edited.map(|stamp| stamp.0),
             url: post.url,
             says: post.says,
             agent,
@@ -234,6 +238,7 @@ impl From<CommentRaw> for Note {
             author: comment.author,
             association: comment.author_association,
             at: comment.created_at,
+            edited: comment.last_edited_at,
             url: comment.url,
             body: comment.body,
         })
@@ -258,6 +263,7 @@ impl From<ActivityRaw> for Activity {
                 Some(login) if !login.is_empty() && !login.is_owner() && !login.is_app() => foreign.push(Note {
                     author: login,
                     at: c.committed_date.0,
+                    edited: None,
                     url: c.url,
                     bot: false,
                     says: true,
@@ -276,6 +282,7 @@ impl From<ActivityRaw> for Activity {
                 author: r.author,
                 association: r.author_association,
                 at: r.submitted_at?,
+                edited: r.last_edited_at,
                 url: r.url,
                 body: r.body,
             }))
