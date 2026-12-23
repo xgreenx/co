@@ -3,7 +3,7 @@
 use std::ffi::OsStr;
 use std::sync::Arc;
 
-use co_core::{Env, Home, LauncherRoots, Pid, SessionRecords, System};
+use co_core::{Env, Home, LauncherRoots, Pid, Refusal, SessionRecords, System};
 use co_session::session::SessionId;
 use thiserror::Error;
 
@@ -33,6 +33,12 @@ pub enum SessionError {
     /// No Claude Code process runs above this one, and no harness member's launcher.
     #[error("no Claude Code process above this one: run inside a Claude Code session")]
     NoClaude,
+}
+
+impl From<SessionError> for Refusal {
+    fn from(error: SessionError) -> Refusal {
+        Refusal::new(error.to_string())
+    }
 }
 
 impl Session {

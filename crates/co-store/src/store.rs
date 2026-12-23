@@ -27,7 +27,7 @@ use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::thread::{self, ThreadId};
 use std::time::{Duration, Instant};
 
-use co_core::{Approvals, Clock, CommandRunner, Done, Env, Fold as _, RunError, System, SystemClock};
+use co_core::{Approvals, Clock, CommandRunner, Done, Env, Fold as _, Refusal, RunError, System, SystemClock};
 use jiff::Timestamp;
 use thiserror::Error;
 
@@ -252,6 +252,12 @@ pub enum StoreError {
         /// Why.
         source: io::Error,
     },
+}
+
+impl From<StoreError> for Refusal {
+    fn from(error: StoreError) -> Refusal {
+        Refusal::new(error.to_string())
+    }
 }
 
 /// Which checkout may write a store, if any: two clones that both wrote a git-backed one would give out the same ids.
