@@ -62,7 +62,7 @@ impl Desk {
             .args(["agent", "--dir"])
             .arg(self.folder("repo"))
             .env_clear()
-            .env("COMPANY_TASKS", self.folder("tasks"))
+            .env("CO_STORE", self.folder("tasks"))
             .env("HOME", self.folder("home"))
             .env("PATH", format!("{}:/bin:/usr/bin", self.folder("bin").display()))
             .envs(session.map(|session| ("CLAUDE_CODE_HOST_SESSION_ID", session)))

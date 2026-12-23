@@ -35,7 +35,7 @@ impl Company {
         fs::create_dir(&build)?;
         let sample = Path::new(env!("CARGO_MANIFEST_DIR")).join("../co-fixtures/build/templates");
         symlink(sample, build.join("templates"))?;
-        fs::write(build.join("reviews.toml"), "task = \"\"\nseats = [\"developer\"]\n")?;
+        fs::write(build.join("reviews.toml"), "task = \"\"\nroles = [\"developer\"]\n")?;
         let briefed = "[role.process-contractor]\nbrief = \"build/briefs/process-contractor.md\"\n";
         fs::write(
             build.join("roles.toml"),

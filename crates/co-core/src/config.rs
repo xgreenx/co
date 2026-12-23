@@ -115,6 +115,14 @@ pub enum ConfigError {
         /// Why.
         source: globset::Error,
     },
+    /// A list of roles a file holds twice.
+    #[error("{file} holds both `roles` and `{former}`, its former key: keep `roles`")]
+    Twice {
+        /// The file.
+        file: &'static str,
+        /// The former key.
+        former: &'static str,
+    },
     /// A name that would leave the folder it stands in.
     #[error("{place} {named:?} is no folder name")]
     NoFolder {
@@ -225,7 +233,12 @@ impl Build {
 
     /// The roles whose review is a `co pr review` run, as `reviews.toml` lists them, developer first.
     pub fn seats(&self) -> Result<Vec<String>, ConfigError> {
-        Ok(self.toml::<Reviews>(REVIEWS)?.seats)
+        let reviews: Reviews = self.toml(REVIEWS)?;
+        let former = FormerKey {
+            file: REVIEWS,
+            key: "seats",
+        };
+        Ok(former.or(reviews.roles, reviews.seats)?.unwrap_or_default())
     }
 
     /// The standing task that reviews the PRs requesting the owner's review, as `reviews.toml` names it; none when
@@ -372,7 +385,7 @@ impl Config {
     }
 
     fn check(&self) -> Result<(), ConfigError> {
-        let roles: BTreeSet<&String> = self.approvals.positions.iter().collect();
+        let roles: BTreeSet<&String> = self.approvals.roles.iter().collect();
         let routing = &self.routing;
         let mut named: BTreeSet<&String> = routing.always.iter().flatten().collect();
         named.extend(routing.importance.values().flatten().flatten());
@@ -413,11 +426,33 @@ impl Config {
     }
 }
 
-/// `reviews.toml`: the review seats and the standing review task.
+/// The key a file held its list of roles under before `roles`.
+pub(crate) struct FormerKey {
+    /// The file.
+    pub(crate) file: &'static str,
+    /// The key.
+    pub(crate) key: &'static str,
+}
+
+impl FormerKey {
+    /// The list `roles` holds, else the one under this key; refused when the file holds both.
+    pub(crate) fn or<T>(&self, roles: Option<T>, former: Option<T>) -> Result<Option<T>, ConfigError> {
+        match (roles, former) {
+            (Some(_), Some(_)) => Err(ConfigError::Twice {
+                file: self.file,
+                former: self.key,
+            }),
+            (roles, former) => Ok(roles.or(former)),
+        }
+    }
+}
+
+/// `reviews.toml`: the roles that review and the standing review task.
 #[derive(Deserialize)]
 struct Reviews {
-    #[serde(default)]
-    seats: Vec<String>,
+    roles: Option<Vec<String>>,
+    /// The former key of `roles`.
+    seats: Option<Vec<String>>,
     #[serde(default)]
     task: String,
 }

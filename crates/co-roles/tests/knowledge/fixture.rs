@@ -274,7 +274,7 @@ impl World {
         let knowledge = self.load()?;
         let statuses = knowledge.statuses(&self.checkouts(None), None);
         let status = statuses.get(id).ok_or("the record has a status")?;
-        Ok((status.state.clone(), status.verdicts.clone()))
+        Ok((status.state, status.verdicts.clone()))
     }
 }
 

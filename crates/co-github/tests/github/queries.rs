@@ -9,7 +9,7 @@ use co_core::company::{APP_LOGIN, BOT_LOGIN, OWNER_LOGIN};
 use co_core::{At, PrState, PullRequestRef};
 use co_fixtures::github::{Answer, ScriptedGh, ci_at, opened};
 use co_github::{
-    Asked, Association, ByPr, Ci, GitHub, GitHubError, GitHubReview, Head, ListedPr, Login, MergeStatus, Note,
+    Asked, Association, ByPr, Ci, GitHub, GitHubError, GitHubReview, Head, Login, MergeStatus, Note, PostId,
     PullRequest, RequiredChecks, ReviewDecision, ReviewState, RollupState,
 };
 
@@ -293,6 +293,7 @@ fn a_dismissed_request_for_changes_holds_nothing() {
         association: Association::Member,
         bot: false,
         id: 1,
+        at: None,
     };
     assert_eq!(GitHubReview::vetoers(&[review(ReviewState::ChangesRequested)]), ["bo"]);
     assert!(GitHubReview::vetoers(&[review(ReviewState::Dismissed)]).is_empty());
@@ -303,7 +304,7 @@ fn a_dismissed_request_for_changes_holds_nothing() {
 fn a_review_keeps_a_line_break_of_unicode() {
     for mark in BREAKS {
         let line = format!(
-            r#"[{{"commit_id": "{HEAD}", "body": "a{mark}b", "state": "COMMENTED", "user": {{"login": "{BOT_LOGIN}", "type": "Bot"}}, "author_association": "NONE", "id": 1}}]"#
+            r#"[{{"commit_id": "{HEAD}", "body": "a{mark}b", "state": "COMMENTED", "user": {{"login": "{BOT_LOGIN}", "type": "Bot"}}, "author_association": "NONE", "id": 1, "submitted_at": "2026-12-17T10:00:00Z"}}]"#
         );
         let script = ScriptedGh::new(&[Answer::ok(line)]);
         let reviews = script.gh().reviews(&reference(READABLE)).expect("the reviews");
@@ -315,6 +316,7 @@ fn a_review_keeps_a_line_break_of_unicode() {
             association: Association::Outside,
             bot: true,
             id: 1,
+            at: Some("2026-12-17T10:00:00+00:00".parse().expect("a moment")),
         };
         assert_eq!(reviews, [review], "{}", mark.escape_unicode());
     }
@@ -586,12 +588,32 @@ fn a_conversation_reads_each_comment_through_every_page_as_a_note() {
     let asks: Vec<bool> = notes.iter().map(Note::asks).collect();
     assert_eq!(asks, [true, false, false]);
     let calls = script.calls();
-    let route = "repos/acme/tools/issues/114/comments".to_owned();
+    let route = "repos/acme/tools/issues/114/comments?per_page=100".to_owned();
     assert!(
         calls[0].contains(&route) && calls[0].contains(&"--paginate".to_owned()),
         "{:?}",
         calls[0]
     );
+}
+
+/// Break: read a review where a comment is read, and GitHub has none of that number.
+#[test]
+fn one_post_s_writer_is_read_where_it_stands() {
+    let line = r#"{"user": {"login": "bo", "type": "User"}, "author_association": "MEMBER"}"#;
+    for (posted, route, link) in [
+        (PostId::Comment(5), "issues/comments/5", "issuecomment-5"),
+        (PostId::Inline(5), "pulls/comments/5", "discussion_r5"),
+        (PostId::Review(5), "pulls/114/reviews/5", "pullrequestreview-5"),
+    ] {
+        let script = ScriptedGh::new(&[Answer::ok(line)]);
+        let pr = reference(READABLE);
+
+        assert!(script.gh().by_insider(&pr, posted).expect("its writer"));
+
+        let route = format!("repos/acme/tools/{route}");
+        assert!(script.calls()[0].contains(&route), "{:?}", script.calls()[0]);
+        assert_eq!(posted.on(&pr), format!("{READABLE}#{link}"));
+    }
 }
 
 /// GitHub sends a null user for a deleted account. Break: the author read as an object always, so one such comment
@@ -792,38 +814,6 @@ fn a_failure_beside_a_refused_run_is_red() {
         ..refused
     };
     assert!(unnamed.red());
-}
-
-#[test]
-fn a_repos_newest_prs_carry_their_paths_and_when_each_merged() {
-    let listed = |url: &str, state: &str, merged: &str| {
-        format!(
-            r#"{{"url": "{url}", "author": {{"login": "app/dependabot", "is_bot": true}}, "headRefOid": "{HEAD}",
-                "files": [{{"path": "a", "additions": 1, "deletions": 0}}, {{"path": "b/c"}}], "state": "{state}",
-                "createdAt": "2026-12-14T06:46:16Z", "mergedAt": {merged}}}"#
-        )
-    };
-    let answer = format!(
-        "[{}, {}]",
-        listed(READABLE, "MERGED", r#""2026-12-14T15:19:53Z""#),
-        listed(HIDDEN, "CLOSED", "null")
-    );
-    let script = ScriptedGh::new(&[Answer::ok(answer)]);
-    let at = |text: &str| text.parse::<At>().expect("co's form of a time");
-    let pr = |url: &str, state, merged: Option<&str>| ListedPr {
-        reference: reference(url),
-        author: Login::from("app/dependabot"),
-        head_sha: sha(HEAD),
-        files: vec!["a".into(), "b/c".into()],
-        state,
-        opened: at("2026-12-14T06:46:16+00:00"),
-        merged: merged.map(at),
-    };
-    let prs = [
-        pr(READABLE, PrState::Merged, Some("2026-12-14T15:19:53+00:00")),
-        pr(HIDDEN, PrState::Closed, None),
-    ];
-    assert_eq!(script.gh().newest_prs(&repo("Acme/Tools")).expect("a list"), prs);
 }
 
 /// GitHub lists a labelled PR among the issues, and its link keeps the repo's own case, while co names it lowercase. Break: the link compared with case.

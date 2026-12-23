@@ -3,6 +3,7 @@
 //! wait, refused as the build before the last `co update`, running the binary that update built.
 
 use clap::Parser;
+use co_cli::NO;
 use co_cli::cmd::msg::{
     BodyFile, Inbox, Mail, MarkRead, Msg, Opener, Prompt, Send, Show, Since, Timeout, Unread, Wait,
 };
@@ -44,13 +45,13 @@ struct Asked {
 }
 
 /// A daemon that answers its requests from a script, in order, and records them.
-struct Scripted {
+pub(crate) struct Scripted {
     answers: RefCell<VecDeque<Result<Box<RawValue>, Unanswered>>>,
     asked: RefCell<Vec<Asked>>,
 }
 
 impl Scripted {
-    fn new() -> Scripted {
+    pub(crate) fn new() -> Scripted {
         Scripted {
             answers: RefCell::new(VecDeque::new()),
             asked: RefCell::new(Vec::new()),
@@ -58,7 +59,7 @@ impl Scripted {
     }
 
     /// Answers the next request with a route's answer.
-    fn then<A: Serialize>(self, answer: &A) -> Scripted {
+    pub(crate) fn then<A: Serialize>(self, answer: &A) -> Scripted {
         self.reply(&Reply::Answer(answer))
     }
 
@@ -74,13 +75,13 @@ impl Scripted {
     }
 
     /// Leaves the next request unanswered.
-    fn then_unanswered(self, unanswered: Unanswered) -> Scripted {
+    pub(crate) fn then_unanswered(self, unanswered: Unanswered) -> Scripted {
         self.answers.borrow_mut().push_back(Err(unanswered));
         self
     }
 
     /// The `n`th request it took, its ask read as route `R`'s.
-    fn asked<R: Route>(&self, n: usize) -> (R::Ask, Duration) {
+    pub(crate) fn asked<R: Route>(&self, n: usize) -> (R::Ask, Duration) {
         let asked = self.asked.borrow();
         let one = asked
             .get(n)
@@ -92,7 +93,7 @@ impl Scripted {
         )
     }
 
-    fn requests(&self) -> usize {
+    pub(crate) fn requests(&self) -> usize {
         self.asked.borrow().len()
     }
 }
@@ -1000,7 +1001,7 @@ fn a_script_s_wait_past_its_timeout_exits_2() {
         }))
         .expect("the wait answers");
     assert_eq!(ran.out, "no message within 90 s; run co msg wait again\n");
-    assert_eq!(ran.code, ExitCode::from(2));
+    assert_eq!(ran.code, ExitCode::from(NO));
     assert_eq!(member.daemon.asked::<WaitRoute>(0).0.poll, WaitRoute::POLL);
     assert_eq!(member.daemon.asked::<WaitRoute>(1).0.poll, Duration::from_secs(30));
     assert_eq!(member.daemon.requests(), 2);
@@ -1060,7 +1061,7 @@ fn a_late_poll_counts_toward_the_timeout() {
         }))
         .expect("the wait answers");
     assert_eq!(ran.out, "no message within 90 s; run co msg wait again\n");
-    assert_eq!(ran.code, ExitCode::from(2));
+    assert_eq!(ran.code, ExitCode::from(NO));
     assert_eq!(member.daemon.asked::<WaitRoute>(1).0.poll, Duration::from_secs(30));
     assert_eq!(member.daemon.requests(), 2);
 }
@@ -1431,7 +1432,7 @@ impl Updated {
     fn wait(&self) -> Child {
         Command::new(self.bin.path().join("co-current"))
             .args(["msg", "wait"])
-            .env("COMPANY_TASKS", self.store.root())
+            .env("CO_STORE", self.store.root())
             .env("CLAUDE_CODE_HOST_SESSION_ID", "local_waiter")
             .env("HOME", self.home.path())
             .stdout(Stdio::piped())

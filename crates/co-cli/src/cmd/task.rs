@@ -19,6 +19,7 @@ use co_store::publish::{AppLogin, Pause, Publisher, Stall};
 use co_store::queue::{Queue, QueueRoute};
 use co_store::rank::{Kind, Ranks};
 use co_store::roster::Directory;
+use co_store::roster::Directory;
 use co_store::store::Store;
 use co_store::task::{NoCarry, Task, Tasks};
 use co_watch::kernel::Kernel;
@@ -161,15 +162,20 @@ pub struct ShowArgs {
 }
 
 impl ShowArgs {
-    /// The task's page. One whose texts stay with its members is refused to any other caller.
+    /// The task's page. One whose texts stay with its members is refused to any other caller, a
+    /// member that left the staff too.
     fn page(&self, company: &Company<'_>) -> Result<Page, Refusal> {
         let refused = |e: &dyn fmt::Display| Refusal::new(format!("co task show: {e}"));
         let store = company.reader()?;
         let id = self.id.as_str();
         let task = store.load(id).map_err(|e| refused(&e))?;
         let closed = company.build().closed_tasks().map_err(|e| refused(&e))?;
-        if closed.named(id).is_some() && task.member_of(company.session()?).is_none() {
-            return Err(refused(&format!("{id} stays with its members")));
+        if closed.named(id).is_some() {
+            let staff = Directory::load(store).map_err(|e| refused(&e))?;
+            let member = task.member_of(company.session()?);
+            if member.is_none_or(|member| staff.left(member).is_some()) {
+                return Err(refused(&format!("{id} stays with its members")));
+            }
         }
         let github = company.pr_states()?;
         Page::of(store, &task, github.as_ref().map(|github| github as &dyn GitHub)).map_err(|e| refused(&e))
@@ -185,10 +191,10 @@ pub struct QueueArgs {
 }
 
 impl QueueArgs {
-    /// The review queue: folded here with no carry on a `COMPANY_TASKS` folder, whose PRs GitHub does not hold, else
+    /// The review queue: folded here with no carry on a `CO_STORE` folder, whose PRs GitHub does not hold, else
     /// the daemon's, which reads each PR's carry from GitHub.
     fn read(&self, company: &Company<'_>) -> Result<Queue, Refusal> {
-        match company.var(crate::COMPANY_TASKS) {
+        match company.copy_folder() {
             Some(_) => {
                 let limits = company
                     .build()

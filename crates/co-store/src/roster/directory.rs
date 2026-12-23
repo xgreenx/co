@@ -162,8 +162,14 @@ impl Directory {
 
     /// Whether a session runs as a manager: of an open task, or the standing one.
     pub fn manages(&self, session: &Session) -> bool {
-        self.member(session)
-            .is_some_and(|me| self.roles.get(MANAGER).is_some_and(|managers| managers.contains(me)))
+        self.member(session).is_some_and(|me| self.is_manager(me))
+    }
+
+    /// Whether the member with this key is a manager: of an open task, or the standing one.
+    pub fn is_manager(&self, member: &str) -> bool {
+        self.roles
+            .get(MANAGER)
+            .is_some_and(|managers| managers.contains(member))
     }
 
     /// The members an address names: a standing member's name, a session id, a session name, a role or `manager`;

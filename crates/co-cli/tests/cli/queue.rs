@@ -23,7 +23,7 @@ fn queue(folder: &TaskFolder, args: &[&str]) -> Ran {
         .args(args)
         .env_clear()
         .env("HOME", home.path())
-        .env("COMPANY_TASKS", folder.root())
+        .env("CO_STORE", folder.root())
         .output()
         .expect("co runs");
     Ran {
@@ -68,7 +68,7 @@ fn co_queue_json_reads_back_as_the_queue() {
     assert_eq!(ran.code, Some(0), "{}", ran.err);
     let read: Queue = serde_json::from_str(&ran.out).expect("the queue as JSON");
     let line = Line {
-        group: vec!["security-auditor".to_owned()],
+        roles: vec!["security-auditor".to_owned()],
         waiting: vec![Wait {
             url: URL.to_owned(),
             since: AT.parse().expect("a moment"),

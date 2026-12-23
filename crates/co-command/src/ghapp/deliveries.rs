@@ -1,20 +1,52 @@
 //! The App's webhook deliveries: GitHub sends each event once and lists for three days whether the attempt was taken;
-//! an event whose attempt failed comes again only when GitHub is asked for another.
+//! an event whose attempt failed comes again only when GitHub is asked for another: at the daemon's start, and once the
+//! listener took none for a while.
 
 use std::collections::HashSet;
 use std::fs;
 use std::io::{self, ErrorKind};
 use std::path::{Path, PathBuf};
-use std::sync::mpsc::Receiver;
+use std::sync::mpsc::{Receiver, RecvTimeoutError};
+use std::thread;
+use std::time::Duration;
 
 use co_core::Clock;
-use jiff::Timestamp;
+use jiff::{SignedDuration, Timestamp};
 use serde::Deserialize;
 
 use crate::ghapp::{API, App, AppError, Http};
 
 /// The most attempts GitHub lists on one page.
 const PAGE: usize = 100;
+/// How long GitHub waits for the answer to an attempt before it lists it as failed.
+const ANSWERED: SignedDuration = SignedDuration::from_secs(10);
+
+/// The waits before GitHub is asked for what the listener may have missed.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Waits {
+    /// The first, by whose end GitHub lists the attempts nobody answered as failed. Each further ask waits twice the
+    /// wait before it.
+    pub first: Duration,
+    /// The longest; once nothing was missed for that long, the next wait is the first again.
+    pub longest: Duration,
+}
+
+impl Waits {
+    /// The daemon's: a missed event comes ten minutes late at the most, for six asks an hour while the listener keeps
+    /// missing some.
+    pub const DAEMON: Waits = Waits {
+        first: ANSWERED.unsigned_abs(),
+        longest: Duration::from_secs(600),
+    };
+}
+
+/// What the App waits on to ask for failed deliveries again.
+pub struct Signals {
+    /// Each event the listener hands on, at which a failed ask runs again.
+    pub arrived: Receiver<()>,
+    /// Each word of the listener's that it may have missed some, on a channel of one place.
+    pub missed: Receiver<()>,
+}
 
 /// One attempt to deliver an event, as GitHub lists it.
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
@@ -69,6 +101,28 @@ impl Asked {
 }
 
 impl<H: Http, C: Clock> App<H, C> {
+    /// [`App::bring`] now, and again after each word of missed events, one ask at a time at `waits`: what is missed
+    /// while an ask waits or runs makes one more after it. Returns once nobody can tell of any.
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "nothing announces that GitHub gave up on an attempt; it does so in a time of its own"
+    )]
+    pub fn follow(&self, asked: &Asked, signals: &Signals, waits: Waits) {
+        self.bring(asked, &signals.arrived);
+        while signals.missed.recv().is_ok() {
+            let mut wait = waits.first;
+            loop {
+                thread::sleep(wait);
+                self.bring(asked, &signals.arrived);
+                match signals.missed.recv_timeout(waits.longest) {
+                    Ok(()) => wait = (wait * 2).min(waits.longest),
+                    Err(RecvTimeoutError::Timeout) => break,
+                    Err(RecvTimeoutError::Disconnected) => return,
+                }
+            }
+        }
+    }
+
     /// [`App::redeliver`], and after an error once more at each event that `arrived` announces, until one ask ends
     /// without: an event that came shows that GitHub is reached.
     pub fn bring(&self, asked: &Asked, arrived: &Receiver<()>) {
@@ -90,12 +144,13 @@ impl<H: Http, C: Clock> App<H, C> {
     }
 
     /// Asks GitHub for another attempt of each event it tried to deliver since `asked` and no attempt brought, then
-    /// moves `asked` to now; how many it asked for. The first ask only starts the time. An attempt GitHub refuses holds
+    /// moves `asked` to now, less the time in which GitHub may still wait for an attempt's answer; how many it asked
+    /// for. The first ask only starts the time. An attempt GitHub refuses holds
     /// up no newer one, and `asked` moves only to the oldest such attempt, which the next ask covers again. After an
     /// error `asked` stays, so the next ask covers the same time: an event brought meanwhile is not asked for twice.
     pub fn redeliver(&self, asked: &Asked) -> Result<usize, AppError> {
         let now = self.clock.now();
-        let mut until = now;
+        let mut until = now - ANSWERED;
         let mut events = 0;
         if let Some(since) = asked.read()? {
             let headers = self.headers(&format!("Bearer {}", self.jwt(self.key()?)?));

@@ -128,7 +128,7 @@ impl Staff {
         let output = Command::new(env!("CARGO_BIN_EXE_co"))
             .arg("cut")
             .env_clear()
-            .env("COMPANY_TASKS", self.tasks.path())
+            .env("CO_STORE", self.tasks.path())
             .env("CLAUDE_CODE_HOST_SESSION_ID", format!("local_{member}"))
             .env("HOME", self.home.path())
             .output()
@@ -168,7 +168,7 @@ fn a_persons_stop_of_this_member_alone_waits_for_the_owner() {
     assert_eq!(
         staff.judged("dev-1"),
         (
-            1,
+            3,
             format!("a stop of yours at 2026-12-17 10:00 UTC stands (alone): wait for {OWNER}\n")
         )
     );
@@ -184,7 +184,7 @@ fn the_owners_hold_waits_before_any_cut() {
     staff.hold();
     assert_eq!(
         staff.judged("dev-1"),
-        (1, format!("held by {OWNER} since 2026-12-17 10:40 UTC: wait\n"))
+        (3, format!("held by {OWNER} since 2026-12-17 10:40 UTC: wait\n"))
     );
 }
 
@@ -196,7 +196,7 @@ fn an_unreadable_staff_log_waits_for_the_owner() {
     staff.cut("dev-1", "10:00:00.000");
     staff.log(&["not a change".to_owned()]);
     let (code, line) = staff.judged("dev-1");
-    assert_eq!(code, 1, "{line}");
+    assert_eq!(code, 3, "{line}");
     assert!(
         line.starts_with("cannot tell: ") && line.ends_with(&format!("; wait for {OWNER}\n")),
         "{line}"
@@ -209,6 +209,6 @@ fn a_session_that_is_no_member_waits_for_the_owner() {
     let staff = Staff::hired(&["dev-1", "dev-2", "dev-3"]);
     assert_eq!(
         staff.judged("stranger"),
-        (1, format!("cannot tell: this session is no member; wait for {OWNER}\n"))
+        (3, format!("cannot tell: this session is no member; wait for {OWNER}\n"))
     );
 }

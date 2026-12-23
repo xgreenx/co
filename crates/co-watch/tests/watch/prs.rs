@@ -110,6 +110,7 @@ impl Board {
             repo: REPO.parse().expect("a repo"),
             number,
             head: head.map(|head| head.parse().expect("a sha")),
+            outside: None,
         });
     }
 

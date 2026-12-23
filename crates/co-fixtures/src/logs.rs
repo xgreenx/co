@@ -31,6 +31,23 @@ impl io::Write for Warnings {
 }
 
 impl Warnings {
+    /// What every thread of the process logs from now on, at INFO and above; for a test alone in its process, once.
+    pub fn everywhere() -> Warnings {
+        let warnings = Warnings::default();
+        tracing_subscriber::fmt()
+            .with_max_level(Level::INFO)
+            .with_writer(warnings.clone())
+            .with_ansi(false)
+            .without_time()
+            .init();
+        warnings
+    }
+
+    /// What was logged so far.
+    pub fn text(&self) -> String {
+        String::from_utf8_lossy(&self.0.lock().unwrap_or_else(PoisonError::into_inner)).into_owned()
+    }
+
     /// What `work` returned, and the warnings it logged.
     pub fn during<T>(work: impl FnOnce() -> T) -> (T, String) {
         Warnings::at(Level::INFO, work)
@@ -47,8 +64,7 @@ impl Warnings {
             .without_time()
             .finish();
         let value = tracing::subscriber::with_default(subscriber, work);
-        let text = String::from_utf8_lossy(&warnings.0.lock().unwrap_or_else(PoisonError::into_inner)).into_owned();
-        (value, text)
+        (value, warnings.text())
     }
 }
 

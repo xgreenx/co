@@ -4,7 +4,8 @@
 //! edited, added or removed outside the daemon stops the next start at that line. The chain has no key: a writer that
 //! recomputes it from the edited line on passes, and keeping other writers out of the folder is what stops one.
 
-use std::collections::{BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::fmt;
 use std::fs::{self, DirBuilder, File, OpenOptions};
 use std::io::{self, BufRead, BufReader, Read as _, Write as _};
 use std::os::unix::fs::{DirBuilderExt, FileExt as _};
@@ -19,7 +20,8 @@ use thiserror::Error;
 use super::inbox::Inbox;
 use super::recent::Recent;
 use super::record::{
-    Genesis, Imported, Merge, MergeLine, Merged, MessageId, Parked, Read, Record, Sent, Settled, Switch, Until,
+    Awaited, AwaitedDone, Ending, Genesis, Imported, KindOf, Merge, MergeLine, Merged, MessageId, Parked, Read, Record,
+    Sent, Settled, Switch, Until,
 };
 use super::traffic::Traffic;
 use crate::envelope::{Prompting, Seq};
@@ -236,7 +238,8 @@ impl Mailroom {
 
     /// The log in `folder`, its chain checked line by line from the genesis line. A last line without its end, which
     /// the daemon was writing when it stopped and never acknowledged, is moved to a `torn-<length>.txt` file beside the
-    /// log, named in a warning, and cut off.
+    /// log, named in a warning, and cut off. A line of a kind this co does not know keeps its place in the chain and
+    /// folds into nothing; one warning names each such kind and how many lines it has.
     pub fn open(folder: &Path) -> Result<Mailroom, MailroomError> {
         let mut index = Index::default();
         let history = index.history(&LogFile::of(folder, HISTORY))?;
@@ -260,13 +263,20 @@ impl Mailroom {
                 }
             }
             match &record {
-                Record::Imported(imported) => index.add(&own.imported(imported, number)?, at),
+                Record::Unknown => index.unknown.count(own.kind(line, number)?),
+                Record::Imported(imported) => match own.imported(imported, number)? {
+                    Record::Unknown => index.unknown.count(own.kind(imported.line.as_bytes(), number)?),
+                    inner => index.add(&inner, at),
+                },
                 _ => index.add(&record, at),
             }
             Ok(())
         })?;
         if end == 0 {
             return Err(own.no_genesis());
+        }
+        if !index.unknown.kinds.is_empty() {
+            tracing::warn!(folder = %folder.display(), kinds = %index.unknown, "co daemon: the log holds lines this co skips");
         }
         let file = OpenOptions::new().append(true).open(&own.path).map_err(own.error())?;
         Ok(Mailroom {
@@ -305,6 +315,7 @@ impl Mailroom {
                 Record::Imported(_) => return Err(MailroomError::NoAppend { kind: "imported" }),
                 Record::Meeting(_) => return Err(MailroomError::NoAppend { kind: "meeting" }),
                 Record::Decided(_) => return Err(MailroomError::NoAppend { kind: "decided" }),
+                Record::Unknown => return Err(MailroomError::NoAppend { kind: "unknown" }),
                 Record::Sent(sent) if sent.id < MessageId::DAEMON => {
                     return Err(MailroomError::BelowFloor { id: sent.id });
                 }
@@ -517,6 +528,54 @@ impl Mailroom {
             commit: merge.commit,
         }));
         records.extend(notices);
+        records
+    }
+
+    /// The items on the owner's list, in the order added.
+    pub fn awaited_items(&self) -> impl Iterator<Item = &Awaited> {
+        self.index.items.values()
+    }
+
+    /// How often the owner's list changed since the log's start: it tells one state of the list from another, over a
+    /// restart too.
+    pub fn list_changes(&self) -> u64 {
+        self.index.list_changes
+    }
+
+    /// The number the next item on the owner's list gets.
+    pub(crate) fn next_item(&self) -> u32 {
+        self.index.last_item.saturating_add(1)
+    }
+
+    /// The items on the owner's list that wait on `pr`, in the order added.
+    pub fn items_on(&self, pr: &PullRequestRef) -> impl Iterator<Item = &Awaited> {
+        self.awaited_items().filter(move |item| item.link.as_ref() == Some(pr))
+    }
+
+    /// The members who read that `pr` merged from the end of their item on the owner's list.
+    pub fn merge_told(&self, pr: &PullRequestRef) -> impl Iterator<Item = &str> {
+        self.index.merge_told.get(pr).into_iter().flatten().map(String::as_str)
+    }
+
+    /// What an `ending` of `pr`, which came at `at`, appends: each item waiting on it taken off the owner's list, and
+    /// one message to each manager who added one; those managers. An approval ends no item added after it.
+    pub(crate) fn ending(&self, pr: &PullRequestRef, ending: &Ending, at: At) -> Vec<Record> {
+        let over = |item: &&Awaited| !matches!(ending, Ending::Approved(_)) || item.at <= at;
+        let mut records = Vec::new();
+        let mut adders: BTreeMap<&str, Vec<&Awaited>> = BTreeMap::new();
+        for item in self.items_on(pr).filter(over) {
+            records.push(Record::AwaitedDone(AwaitedDone {
+                n: item.n,
+                at,
+                ending: ending.clone(),
+            }));
+            adders.entry(&item.by).or_default().push(item);
+        }
+        let mut id = self.next_id();
+        for (by, items) in &adders {
+            records.push(Record::Sent(Awaited::ended(by, items, pr, ending, at).sent(id)));
+            id = id.next();
+        }
         records
     }
 
@@ -821,6 +880,14 @@ struct Index {
     merging: HashMap<PullRequestRef, Vec<MergeLine>>,
     /// The ask gate, while it stands.
     gate: Option<AskGate>,
+    /// The items on the owner's list, by their numbers.
+    items: BTreeMap<u32, Awaited>,
+    /// The number of the last item put on the owner's list; 0 before the first.
+    last_item: u32,
+    /// How many records changed the owner's list.
+    list_changes: u64,
+    /// Who read that a pull request merged from the end of its item on the owner's list.
+    merge_told: HashMap<PullRequestRef, BTreeSet<String>>,
     /// How many messages are folded: the place in the log of the last one.
     places: u64,
     /// How many records are folded, of every kind: each append and each read mark moves it.
@@ -831,6 +898,8 @@ struct Index {
     highest: Option<MessageId>,
     /// Every message's moment and id by its sender and its recipients.
     traffic: Traffic,
+    /// The lines of no kind this co knows, folded into nothing.
+    unknown: Unknown,
 }
 
 impl Index {
@@ -911,9 +980,22 @@ impl Index {
                 })
             }
             Record::Ungated(_) => self.gate = None,
+            Record::Awaited(item) => {
+                self.last_item = self.last_item.max(item.n);
+                self.list_changes += 1;
+                self.items.insert(item.n, item.clone());
+            }
+            Record::AwaitedDone(AwaitedDone { n, ending, .. }) => {
+                self.list_changes += 1;
+                if let Some(Awaited { by, link: Some(pr), .. }) = self.items.remove(n)
+                    && matches!(ending, Ending::Merged(_))
+                {
+                    self.merge_told.entry(pr).or_default().insert(by);
+                }
+            }
             Record::Genesis(_) => self.asking = true,
             // `open` folds the record an imported line keeps; a meeting reached its members as the messages about it.
-            Record::Imported(_) | Record::Meeting(_) | Record::Decided(_) => {}
+            Record::Imported(_) | Record::Meeting(_) | Record::Decided(_) | Record::Unknown => {}
         }
     }
 
@@ -975,7 +1057,10 @@ impl Index {
             let line = whole.strip_suffix(b"\n").unwrap_or(whole);
             if !line.trim_ascii().is_empty() {
                 let record = file.record(line, number)?;
-                self.add(&record, LineAt::of(Part::History, at, number, line));
+                match record {
+                    Record::Unknown => self.unknown.count(file.kind(line, number)?),
+                    record => self.add(&record, LineAt::of(Part::History, at, number, line)),
+                }
             }
             Ok(true)
         })?;
@@ -1081,6 +1166,28 @@ impl Tail {
     }
 }
 
+/// The kinds of line a log holds and this co does not know, each with how many.
+#[derive(Debug, Default)]
+struct Unknown {
+    kinds: BTreeMap<String, usize>,
+}
+
+impl Unknown {
+    fn count(&mut self, kind: String) {
+        *self.kinds.entry(kind).or_default() += 1;
+    }
+}
+
+impl fmt::Display for Unknown {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        for (n, (kind, count)) in self.kinds.iter().enumerate() {
+            let comma = if n == 0 { "" } else { ", " };
+            write!(f, "{comma}{kind} {count}")?;
+        }
+        Ok(())
+    }
+}
+
 /// A file of the log, named by its path in what goes wrong with it.
 #[derive(Clone, Debug)]
 struct LogFile {
@@ -1179,6 +1286,16 @@ impl LogFile {
             line: number,
             source,
         })
+    }
+
+    /// The kind line `number` names, one this co knows or not.
+    fn kind(&self, line: &[u8], number: usize) -> Result<String, MailroomError> {
+        let read: KindOf = serde_json::from_slice(line).map_err(|source| MailroomError::Line {
+            path: self.path.clone(),
+            line: number,
+            source,
+        })?;
+        Ok(read.kind)
     }
 
     /// The record line `number` holds; for an imported line, the one Python's co logged that it keeps.
