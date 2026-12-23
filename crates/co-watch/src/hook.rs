@@ -17,19 +17,17 @@ mod reach;
 mod refused;
 mod released;
 mod reports;
-mod request;
 mod requests;
 mod secret;
 
 pub use arrivals::{Arrivals, Misses};
 pub use delivery::{Delivery, Kind, NotADelivery, Unwatched};
-pub use listener::{CONNECTIONS, HEAD_DEADLINE, Listener, PORT, READ_DEADLINE};
+pub use listener::{BODIES, BODY_MAX, CONNECTIONS, HEAD_DEADLINE, Listener, PORT, READ_DEADLINE};
 pub use notices::{
     Full, GitHubPorts, GitHubSettlements, Ledgers, Notices, Notify, RoomNotices, Settles, TaskSettles, Unlinked,
 };
 pub use reach::{Reach, Wakeable};
 pub use refused::Status;
 pub use reports::{AGAIN, AN_HOUR, Addressed, READINGS, Reports};
-pub use request::{BODIES, BODY_MAX};
 pub use requests::Reviews;
 pub use secret::{NotASignature, Secret, SecretError, Signature};

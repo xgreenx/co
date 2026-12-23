@@ -31,3 +31,4 @@
 {"v":1,"at":"2026-12-16T10:00:00+00:00","kind":"dispatch-started","session":"local_s","subject":"dispatch:o/r/w.yml@main?a=1","repo":"o/r","workflow":"w.yml","run":21474836480,"inputs":[["a","1"],["b","two words"]],"probe":7,"deletes":["aws_iam_role.a"]}
 {"v":1,"at":"2026-12-16T10:00:00+00:00","kind":"act-granted","session":"local_s","subject":"https://github.com/o/r/pull/1","entry":"e","words":"w","said":"2026-12-16T10:00:00+00:00","conversation":"conv"}
 {"v":1,"at":"2026-12-16T10:00:00+00:00","kind":"last-rows","session":"local_s","member":"local_d","rows":["T-0001 A","T-0001 B"]}
+{"v":1,"at":"2026-12-16T10:00:00+00:00","kind":"moved","session":"local_s","to":"next"}
