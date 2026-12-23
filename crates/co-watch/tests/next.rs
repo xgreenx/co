@@ -6,9 +6,9 @@ use std::sync::Arc;
 
 use co_core::company::OWNER;
 use co_core::{At, Body, Config, Decision, PrSettled, PrState, Refusal, StaffLimits, TaskId, Verdict};
-use co_fixtures::github::{Asked, Batch, FakeGitHub, ci_at};
+use co_fixtures::github::{ALL_METHODS, Asked, Batch, FakeGitHub, ci_at};
 use co_fixtures::member_name;
-use co_fixtures::tasks::{HEAD, REPO, TaskFolder, URL, session, verdict_of};
+use co_fixtures::tasks::{HEAD, TaskFolder, URL, session, verdict_of};
 use co_github::{Carry, Ci, Compare, GitHub, KeptCarry, Known, MergeMethods, MergeState, MergeStatus, RollupState};
 use co_messages::answer::{Answer, Asking};
 use co_messages::envelope::MessageId;
@@ -24,7 +24,7 @@ const MERGED: &str = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
 /// The review groups the developer's self-review requires.
 const REQUIRED: [&str; 2] = ["security-auditor", "team-lead"];
 
-/// co-fixtures' staffed task and the build's config, whose merge table has the company merge [`REPO`].
+/// co-fixtures' staffed task and the build's config, whose merge table has the company merge its repo.
 struct Desk {
     folder: TaskFolder,
     task: String,
@@ -102,6 +102,7 @@ fn github(ci: Ci) -> FakeGitHub {
         state: PrState::Open,
         stacked_on: None,
         into_default: true,
+        methods: ALL_METHODS,
     };
     FakeGitHub {
         merge_state: [(URL.to_owned(), state)].into(),
@@ -444,6 +445,7 @@ fn a_merged_pr_drops() {
                 state: PrState::Merged,
                 stacked_on: None,
                 into_default: true,
+                methods: ALL_METHODS,
             },
         )]
         .into(),
@@ -473,13 +475,12 @@ fn an_unrebaseable_pr_is_its_authors_only_where_the_repo_rebases_alone() {
         let mut github = github(ci(HEAD, RollupState::Success, &[]));
         if let Some(state) = github.merge_state.get_mut(URL) {
             state.rebaseable = false;
+            state.methods = MergeMethods {
+                rebase: true,
+                merge: !rebase_alone,
+                squash: false,
+            };
         }
-        let methods = MergeMethods {
-            rebase: true,
-            merge: !rebase_alone,
-            squash: false,
-        };
-        github.methods = [(REPO.to_owned(), methods)].into();
         github
     };
     let rebased = unrebaseable(true);

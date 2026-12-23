@@ -3,17 +3,19 @@
 
 use std::collections::BTreeMap;
 use std::slice;
+use std::sync::Mutex;
+use std::time::Duration;
 
 use co_core::company::OWNER;
-use co_core::{AskedMethod, At, Decision, PrState, PullRequestRef, Verdict};
-use co_fixtures::github::{FakeGitHub, ci_at};
+use co_core::{AskedMethod, At, Decision, PrLinked, PrState, PullRequestRef, Verdict};
+use co_fixtures::github::{ALL_METHODS, FakeGitHub, ci_at};
 use co_fixtures::pr;
-use co_fixtures::tasks::{HEAD, REPO, URL, verdict_of};
+use co_fixtures::tasks::{HEAD, URL, verdict_of};
 use co_github::{
     Activity, Association, Ci, GitHubReview, Login, MergeMethod, MergeMethods, MergeState, MergeStatus, Note,
     ReviewState, RollupState,
 };
-use co_review::merge::{Attempt, MergeRequest};
+use co_review::merge::{AskAgain, Attempt, MergeRequest};
 
 use crate::fixture::{Desk, Outcome, SECOND_REPO};
 
@@ -23,6 +25,12 @@ const OLD: &str = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
 const LONG_AGO: &str = "2020-01-01T00:00:00+00:00";
 /// After every verdict a desk writes.
 const FAR_AHEAD: &str = "2100-01-01T00:00:00+00:00";
+
+/// Asks GitHub again twice, without a wait.
+const AT_ONCE: AskAgain = AskAgain {
+    times: 2,
+    apart: Duration::ZERO,
+};
 
 /// GitHub with PR 9 open at [`HEAD`], its one check passed and nothing said.
 fn github() -> FakeGitHub {
@@ -35,6 +43,7 @@ fn github() -> FakeGitHub {
         state: PrState::Open,
         stacked_on: None,
         into_default: true,
+        methods: ALL_METHODS,
     };
     let activity = Activity {
         pushed: None,
@@ -109,7 +118,7 @@ impl Merge<'_> {
         };
         let co = desk.co(key);
         let attempt = co
-            .merge(github, slice::from_ref(&request))
+            .merge(github, slice::from_ref(&request), AT_ONCE)
             .next()
             .ok_or("the attempt")?;
         let refused = attempt.merged.err().map(|refused| refused.to_string());
@@ -466,7 +475,7 @@ fn of_several_merges_one_refused_stops_no_other() -> Outcome {
     };
     let requests = [request(pr!(4))?, request(URL)?];
     let co = desk.co("manager");
-    let attempts: Vec<Attempt<'_>> = co.merge(&github, &requests).collect();
+    let attempts: Vec<Attempt<'_>> = co.merge(&github, &requests, AT_ONCE).collect();
     let [unread, merged] = attempts.as_slice() else {
         return Err(format!("{attempts:?}").into());
     };
@@ -478,6 +487,104 @@ fn of_several_merges_one_refused_stops_no_other() -> Outcome {
         *github.merged.lock().map_err(|_| "the merges")?,
         [(URL.to_owned(), HEAD.to_owned(), MergeMethod::Squash)]
     );
+    Ok(())
+}
+
+/// Two PRs GitHub still works out at the first reads, and what becomes of each once it was asked again.
+struct Unsettled {
+    desk: Desk,
+    github: FakeGitHub,
+}
+
+impl Unsettled {
+    /// The link of the second PR.
+    const OTHER: &str = pr!(10);
+
+    /// GitHub knows whether PR 9 merges only after its first `reads` answers, and of the second PR after two.
+    fn open(reads: usize) -> Outcome<Unsettled> {
+        let desk = Desk::open()?;
+        desk.write_as(
+            "developer",
+            PrLinked {
+                url: Self::OTHER.to_owned(),
+                author: String::new(),
+            },
+        )?;
+        let mut github = github();
+        let ci = github.ci.get(URL).ok_or("PR 9's checks")?.clone();
+        let merge = github.merge_state.get(URL).ok_or("PR 9's merge state")?.clone();
+        let activity = github.activities.get(URL).ok_or("PR 9's activity")?.clone();
+        let files = github.files.get(URL).ok_or("PR 9's files")?.clone();
+        github.ci.insert(Self::OTHER.to_owned(), ci);
+        github.activities.insert(Self::OTHER.to_owned(), activity);
+        github.files.insert(Self::OTHER.to_owned(), files);
+        let unknown = MergeState {
+            status: MergeStatus::Unknown,
+            ..merge.clone()
+        };
+        github.merge_state.insert(Self::OTHER.to_owned(), merge.clone());
+        let first = BTreeMap::from([(URL.to_owned(), unknown.clone()), (Self::OTHER.to_owned(), unknown)]);
+        let mut firsts = vec![first; reads];
+        for asked in firsts.iter_mut().skip(2) {
+            asked.insert(Self::OTHER.to_owned(), merge.clone());
+        }
+        github.merge_states_first = Mutex::new(firsts.into());
+        Ok(Unsettled { desk, github })
+    }
+
+    /// Why each PR did not merge, the first before the second.
+    fn refusals(&self) -> Outcome<Vec<Option<String>>> {
+        let request = |pr: &str| -> Outcome<MergeRequest> {
+            Ok(MergeRequest {
+                pr: pr.parse()?,
+                sha: HEAD.parse()?,
+                joint: false,
+                read: false,
+            })
+        };
+        let requests = [request(URL)?, request(Self::OTHER)?];
+        let co = self.desk.co("manager");
+        let attempts = co.merge(&self.github, &requests, AT_ONCE);
+        Ok(attempts
+            .map(|attempt| attempt.merged.err().map(|why| why.to_string()))
+            .collect())
+    }
+}
+
+/// Break: ask GitHub once, or until it knows of any PR, and PR 9 is refused.
+#[test]
+fn prs_github_works_out_merge_once_it_answers() -> Outcome {
+    // The two first reads, and both asks after them.
+    assert_eq!(Unsettled::open(4)?.refusals()?, [None, None]);
+    Ok(())
+}
+
+/// Break: decide from what was read before the wait, and the merge of the pushed PR is asked for.
+#[test]
+fn a_push_while_github_works_it_out_stops_the_merge() -> Outcome {
+    let mut unsettled = Unsettled::open(3)?;
+    let github = &mut unsettled.github;
+    *github.ci_first.get_mut().map_err(|_| "the first checks")? = Some(github.ci.clone());
+    github.ci.get_mut(URL).ok_or("PR 9's checks")?.head = OLD.to_owned();
+    let refusals = unsettled.refusals()?;
+    let [Some(why), None] = refusals.as_slice() else {
+        return Err(format!("{refusals:?}").into());
+    };
+    assert!(why.contains("read what changed first"), "{why}");
+    Ok(())
+}
+
+/// Break: drop the other requests once the asks are spent, and the PR GitHub knows of does not merge.
+#[test]
+fn a_pr_github_never_works_out_stops_no_other() -> Outcome {
+    let mut unsettled = Unsettled::open(0)?;
+    let merge = unsettled.github.merge_state.get_mut(URL).ok_or("PR 9's merge state")?;
+    merge.status = MergeStatus::Unknown;
+    let refusals = unsettled.refusals()?;
+    let [Some(why), None] = refusals.as_slice() else {
+        return Err(format!("{refusals:?}").into());
+    };
+    assert!(why.contains("run it again"), "{why}");
     Ok(())
 }
 
@@ -499,7 +606,7 @@ fn changes_recorded_while_one_merges_stop_the_next() -> Outcome {
         };
         let requests = [request.clone(), request];
         let co = desk.co("team-lead");
-        let mut attempts = co.merge(&github, &requests);
+        let mut attempts = co.merge(&github, &requests, AT_ONCE);
         assert!(attempts.next().ok_or("the first")?.merged.is_ok());
         let changes = Verdict {
             sha: Some(HEAD.to_owned()),
@@ -533,10 +640,10 @@ fn a_joint_request_merges_by_a_merge_commit_or_not_at_all() -> Outcome {
     };
     let tried = |merge| -> Outcome<Result<MergeMethod, String>> {
         let mut github = github();
-        github.methods.insert(REPO.to_owned(), methods(merge));
+        github.merge_state.get_mut(URL).ok_or("the merge state")?.methods = methods(merge);
         let co = desk.co("manager");
         let attempt = co
-            .merge(&github, slice::from_ref(&request))
+            .merge(&github, slice::from_ref(&request), AT_ONCE)
             .next()
             .ok_or("the attempt")?;
         Ok(attempt.merged.map_err(|refused| refused.to_string()))
@@ -556,7 +663,7 @@ fn a_repo_that_allows_no_squash_its_row_asks_for_is_refused() -> Outcome {
         merge: true,
         squash: false,
     };
-    github.methods.insert(REPO.to_owned(), methods);
+    github.merge_state.get_mut(URL).ok_or("the merge state")?.methods = methods;
     let why = Merge {
         desk: &desk,
         github: &github,

@@ -23,8 +23,8 @@ use co_core::{PrState, PullRequestRef, Repo, RunRef, Sha};
 use crate::github::actions::{ActionsRun, Annotation, Issue, IssueText, JobAttempt, RunStand, WorkflowRun};
 use crate::github::error::GitHubError;
 use crate::github::pull_request::{
-    Activity, Base, Ci, Compare, FileDiff, GitHubReview, Head, LinkState, MergeMethod, MergeMethods, MergeState, Note,
-    PostId, PrText, PullRequest, SearchHit, SearchKind, Settlement,
+    Activity, Base, Ci, Compare, FileDiff, GitHubReview, Head, LinkState, MergeMethod, MergeState, Note, PostId,
+    PrText, PullRequest, SearchHit, SearchKind, Settlement,
 };
 
 /// A result of a GitHub or git read.
@@ -79,8 +79,6 @@ pub trait GitHub {
     /// The texts of the PR by who wrote them: its title, description and change, which are its opener's, and the reviews
     /// and comments, the inline ones too.
     fn pr_text(&self, pr: &PullRequestRef) -> Result<PrText>;
-    /// The merge methods the repo's settings allow.
-    fn merge_methods(&self, repo: &Repo) -> Result<MergeMethods>;
     /// The repo's default branch on GitHub.
     fn repo_default_branch(&self, repo: &Repo) -> Result<String>;
     /// Every workflow run Actions made for a commit, each at its latest attempt.

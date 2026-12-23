@@ -3,7 +3,7 @@
 use std::collections::BTreeMap;
 
 use co_core::{At, Decision, PrState, Verdict};
-use co_fixtures::github::{FakeGitHub, ci_at};
+use co_fixtures::github::{ALL_METHODS, FakeGitHub, ci_at};
 use co_fixtures::pr;
 use co_fixtures::tasks::{HEAD, URL, verdict_of};
 use co_github::{Activity, Ci, Login, MergeState, MergeStatus, Note, ReviewDecision, RollupState};
@@ -38,6 +38,7 @@ impl Answers {
                 state: PrState::Open,
                 stacked_on: None,
                 into_default: true,
+                methods: ALL_METHODS,
             },
             notes: Vec::new(),
         }

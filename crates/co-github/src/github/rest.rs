@@ -7,7 +7,7 @@ use serde::de::IgnoredAny;
 
 use crate::github::actions::{ActionsRun, Conclusion, Issue, JobAttempt, RunEvent, RunStand, RunStatus, WorkflowRun};
 use crate::github::graphql::{Author, Post};
-use crate::github::pull_request::{Compare, FileDiff, GitHubReview, MergeMethods, Note, WrittenBy};
+use crate::github::pull_request::{Compare, FileDiff, GitHubReview, Note, WrittenBy};
 use crate::github::stamp::Stamp;
 use crate::github::state::ReviewState;
 
@@ -27,25 +27,6 @@ pub(crate) struct GitCommit {
 #[derive(Debug, Deserialize)]
 pub(crate) struct Repository {
     pub(crate) default_branch: String,
-}
-
-/// A repository's merge settings, which GitHub shows only an account that may change them.
-#[derive(Debug, Deserialize)]
-pub(crate) struct MergeSettings {
-    allow_rebase_merge: Option<bool>,
-    allow_merge_commit: Option<bool>,
-    allow_squash_merge: Option<bool>,
-}
-
-impl From<MergeSettings> for MergeMethods {
-    /// A setting GitHub does not show reads as off.
-    fn from(settings: MergeSettings) -> Self {
-        Self {
-            rebase: settings.allow_rebase_merge.unwrap_or_default(),
-            merge: settings.allow_merge_commit.unwrap_or_default(),
-            squash: settings.allow_squash_merge.unwrap_or_default(),
-        }
-    }
 }
 
 /// How a compare's head stands to its base.
