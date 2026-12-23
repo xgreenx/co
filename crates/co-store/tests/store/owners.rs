@@ -685,16 +685,22 @@ fn an_approved_pr_github_cannot_rebase_is_its_authors_only_where_the_repo_rebase
         methods,
         ..state(MergeStatus::Clean, Some(ReviewDecision::Approved))
     };
-    let rebase_alone = MergeMethods {
+    let with_squash = MergeMethods {
         merge: false,
         ..ALL_METHODS
+    };
+    let rebase_alone = MergeMethods {
+        squash: false,
+        ..with_squash
     };
     let around = Around::merging(AtMerge::lead().at(unrebaseable(rebase_alone)));
     let again = format!("{URL}: open it again from main with its own commits: GitHub cannot rebase it");
     around.owners(&approved([])).is(&[(DEV, &again)], "");
-    Around::merging(AtMerge::lead().at(unrebaseable(ALL_METHODS)))
-        .owners(&approved([]))
-        .is(&[(LEAD, &format!("{URL}: your merge"))], "");
+    for methods in [ALL_METHODS, with_squash] {
+        Around::merging(AtMerge::lead().at(unrebaseable(methods)))
+            .owners(&approved([]))
+            .is(&[(LEAD, &format!("{URL}: your merge"))], "");
+    }
 }
 
 #[test]

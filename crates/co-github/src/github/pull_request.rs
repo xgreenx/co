@@ -194,9 +194,9 @@ pub struct MergeMethods {
 }
 
 impl MergeMethods {
-    /// Whether the repo allows a rebase and no merge commit.
+    /// Whether a rebase is the one method the repo allows.
     pub fn rebase_alone(self) -> bool {
-        self.rebase && !self.merge
+        self.rebase && !self.merge && !self.squash
     }
 
     /// How a PR lands where the company asks for `asked`: a squash or a merge commit only where the repo allows one; a
