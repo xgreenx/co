@@ -27,7 +27,9 @@ use co_cli::cmd::msg::Desk;
 use co_cli::cmd::staff::StartInput;
 use co_core::company::OWNER;
 use co_core::daemon::{Socket, StoreId, ask};
-use co_core::{At, Build, CompanySession, Env, Home, HookRoom, MemberName, Pid, StaffRow, SystemClock, Unwound};
+use co_core::{
+    At, Build, CompanySession, Env, Home, HookRoom, MemberName, Pid, StaffList, StaffRow, SystemClock, Unwound,
+};
 use co_fixtures::store::GitStore;
 use co_messages::envelope::{
     Asking, DueAsk, DueRoute, Kind, MessageId, Outgoing, PostAsk, PostRoute, SendRoute, SentTo, Seq, StandsRoute,
@@ -1484,6 +1486,25 @@ fn a_standing_member_s_shell_passes_on_a_pattern_that_matches_no_file() -> Resul
         assert!(!card(other, &hook).exists(), "{other}");
     }
     serving.crash();
+    Ok(())
+}
+
+/// `co staff list --json` through a real daemon says when the ringer's last wake of a member ended, by the result the
+/// wake printed.
+/// Break: read another folder than the ringer's wakes print into; dev-2 reads as never woken.
+#[test]
+fn the_staff_list_names_the_ringers_last_wake_of_a_member() -> Result<(), Box<dyn Error>> {
+    let lab = Lab::open();
+    let wakes = Home::at(lab.home.path()).watcher().join("ring-wakes");
+    fs::create_dir_all(&wakes)?;
+    fs::write(wakes.join("local_peer.json"), r#"{"is_error": false}"#)?;
+    let serving = lab.serving_by_home();
+    let listed = lab.run(&["staff", "list", "--json"]);
+    serving.crash();
+    assert_eq!((listed.code, listed.err.as_str()), (Some(0), ""));
+    let list: StaffList = serde_json::from_str(&listed.out)?;
+    let woken: Vec<_> = list.staff.iter().filter(|row| row.woke.is_some()).collect();
+    assert_eq!(woken.iter().map(|row| row.name.as_str()).collect::<Vec<_>>(), ["dev-2"]);
     Ok(())
 }
 

@@ -500,7 +500,7 @@ impl Daemon {
             store: self.store.clone(),
             room: Arc::clone(room),
             records: SessionRecords(self.home.claude_sessions()),
-            wakes: Wakes(self.home.watcher().join("wakes")),
+            wakes: Wakes::of(&self.home),
             launchers: Launchers::of(&self.home),
             limits: StaffLimits::clone(&limits),
         };
