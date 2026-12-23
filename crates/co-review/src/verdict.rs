@@ -8,7 +8,7 @@ use co_core::{DEVELOPER, Decision, Plan, PushRef, Refusal, Scope, Subject, Subje
 use co_github::github::gh::is_full_sha;
 use co_store::roster::Roster;
 use co_store::store::Write;
-use co_store::task::{SinceSize, Task, Tasks};
+use co_store::task::{SinceSize, Task, TaskFile, Tasks};
 
 use crate::change::{Checkout, SinceRead};
 use crate::company::{Company, CompanyError};
@@ -424,7 +424,7 @@ impl Company<'_> {
             return Ok(true);
         }
         let name = task.names.get(member).map_or("", String::as_str);
-        let rows = Plan::from(tasks.text(&task.id, "plan.md")?.as_str()).open_rows();
+        let rows = Plan::from(tasks.text(&task.id, TaskFile::Plan)?.as_str()).open_rows();
         let (rows, paths_only) = task.author_rows(&rows, push.repo.as_str(), &push.branch);
         // Rows of several first owners leave the push's author open, which the gate refuses until a row names its
         // branch.

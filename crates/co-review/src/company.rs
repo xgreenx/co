@@ -14,7 +14,7 @@ use co_github::{GitHub, PinState};
 use co_ledger::LogError;
 use co_store::roster::{Roster, RosterError, Session};
 use co_store::store::{Store, StoreError, Write, Writer};
-use co_store::task::{Carries, LoadError, Task, Tasks};
+use co_store::task::{Carries, LoadError, Task, TaskFile, Tasks};
 use thiserror::Error;
 
 use crate::plan::{HandFile, LastPlanned, Planned, Rewrite};
@@ -224,12 +224,12 @@ impl Company<'_> {
             if let Some(refusal) = rewrite.refusal() {
                 return Err(refusal.into());
             }
-            let name = rewrite.file.name();
+            let file = rewrite.file.file();
             let (before, after) = write.replace(
                 rewrite.task_id,
-                name,
+                file,
                 |held| rewrite.over(held).map_err(CompanyError::from),
-                name,
+                file.name(),
             )?;
             if rewrite.file == HandFile::Plan {
                 let member = task.member_of(&self.session).and_then(|member| task.names.get(member));
@@ -417,7 +417,7 @@ impl Company<'_> {
             let session = self.known(&task, &roster);
             let member = task.member_of(&session).unwrap_or(&session.id).to_owned();
             let name = task.names.get(&member).unwrap_or(&standing.name).clone();
-            let plan = HandFile::Plan.name();
+            let plan = TaskFile::Plan;
             let last = LastPlanned {
                 task_id,
                 text: store.snapshot()?.planned(task_id)?,
@@ -433,7 +433,12 @@ impl Company<'_> {
                 }
                 Ok(plan.with_owners(&HashMap::from([(row.line.clone(), row.taken_by(&name))])))
             };
-            let (_, after) = write.replace(task_id, plan, |text| claim(text).map_err(CompanyError::from), plan)?;
+            let (_, after) = write.replace(
+                task_id,
+                plan,
+                |text| claim(text).map_err(CompanyError::from),
+                plan.name(),
+            )?;
             let [row] = rows_named(&Plan::from(after.as_str())).try_into().map_err(count)?;
             let taken = Taken {
                 role: Roster::position_of(&standing.role).to_owned(),
@@ -772,7 +777,7 @@ impl Company<'_> {
             let file = HandFile::Plan;
             let (before, after) = write.replace(
                 task_id,
-                file.name(),
+                file.file(),
                 |text| restore(text).map_err(CompanyError::from),
                 file.name(),
             )?;

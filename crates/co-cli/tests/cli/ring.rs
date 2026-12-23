@@ -1,13 +1,15 @@
 //! `co msg ring`'s ports over the company: the staff as the store's roster and tasks say it, the machine's
 //! transcripts and processes, and the one ringer a home runs.
 
-use std::fs::{self, File};
-use std::io::Write;
+use std::fs;
+use std::io::{BufRead as _, BufReader, Read, Write as _};
 use std::os::unix::fs::PermissionsExt;
 use std::os::unix::process::{CommandExt, ExitStatusExt};
 use std::path::Path;
-use std::process::{Child, Command, ExitStatus, Stdio};
+use std::process::{Command, Stdio};
 use std::sync::Arc;
+use std::sync::mpsc::{self, Receiver, RecvTimeoutError};
+use std::thread;
 use std::time::{Duration, Instant};
 
 use co_cli::cmd::msg::ring::{Company, Machine};
@@ -30,7 +32,7 @@ const HELD: &str =
 const CONVERSATION: &str = "0f6d3a52-8a5e-4c39-9a11-6d1f2b7c4e01";
 /// What a ringer logs once it holds its lock and rings.
 const RINGING: &str = "co msg ring: ringing for the store's daemon";
-/// How long a ringer may take to start: a loaded machine starts the debug binary in seconds.
+/// How long a child may take to start: a loaded machine starts the debug binary in seconds.
 const STARTS_WITHIN: Duration = Duration::from_secs(60);
 
 /// A clock stopped at one time.
@@ -297,40 +299,24 @@ fn a_conversation_in_two_projects_takes_the_cwd_that_is_a_folder() {
     assert_eq!(machine.folder(&conversation), Some(kept));
 }
 
-/// Python's `end_wakes`: a wake is ended by its process group, so the commands its claude runs end with it.
+/// A wake is ended by its process group, so the commands its claude runs end with it.
 #[test]
 fn a_wake_is_ended_with_every_process_of_its_group() {
-    let (dir, _git, machine) = machine();
-    let pid_file = dir.root().join("child");
+    let (_dir, _git, machine) = machine();
+    // The group's processes hold the pipe, so its end comes once the last of them is gone.
     let mut leader = Command::new("sh")
-        .arg("-c")
-        .arg(format!("sleep 30 & echo $! > '{}'; wait", pid_file.display()))
+        .args(["-c", "sleep 30 & echo started; wait"])
         .process_group(0)
-        .stdout(Stdio::null())
+        .stdout(Stdio::piped())
         .spawn()
         .expect("a group leader");
-    let started = Instant::now();
-    let child = loop {
-        if let Some(pid) = fs::read_to_string(&pid_file)
-            .ok()
-            .and_then(|text| text.trim().parse::<i32>().ok())
-        {
-            break pid;
-        }
-        assert!(started.elapsed() < Duration::from_secs(60), "the child never started");
-        std::thread::yield_now();
-    };
+    let said = Said::of(leader.stdout.take().expect("its output"));
+    said.until("started", STARTS_WITHIN).expect("the child starts");
     machine.end(leader.id(), false).expect("the group ends");
     let status = leader.wait().expect("the leader's status");
     assert_eq!(status.signal(), Some(15), "the leader got SIGTERM");
-    let gone = Instant::now();
-    while co_core::Pid(child).read().is_some() {
-        assert!(
-            gone.elapsed() < Duration::from_secs(5),
-            "the group's child outlived the end"
-        );
-        std::thread::yield_now();
-    }
+    said.rest(Duration::from_secs(5))
+        .expect("the group's child ends with it");
 }
 
 /// One ringer runs per home: a second would take the first one's wakes for those of a ringer that stopped.
@@ -355,49 +341,71 @@ fn a_second_ringer_in_one_home_is_refused() {
     };
     // The first ringer says it rings once it holds the lock; a probe of the lock would hold it for a moment and could
     // turn the first ringer away.
-    let said_first = dir.path().join("first.err");
     let mut first = ring()
         .env("RUST_LOG", "info")
-        .stderr(File::create(&said_first).expect("the first ringer's error file"))
+        .stderr(Stdio::piped())
         .spawn()
         .expect("the first ringer");
-    let started = Instant::now();
-    while !fs::read_to_string(&said_first).is_ok_and(|said| said.contains(RINGING)) {
-        if let Some(status) = first.try_wait().expect("the first ringer's status") {
-            panic!(
-                "the first ringer stopped, {status}: {}",
-                fs::read_to_string(&said_first).unwrap_or_default()
-            );
-        }
-        assert!(started.elapsed() < STARTS_WITHIN, "the first ringer never started");
-        std::thread::sleep(Duration::from_millis(10));
-    }
-    let said_second = dir.path().join("second.err");
-    let mut second = ring()
-        .stderr(File::create(&said_second).expect("the second ringer's error file"))
-        .spawn()
-        .expect("the second ringer");
-    let refused = stopped(&mut second, STARTS_WITHIN);
+    let said_first = Said::of(first.stderr.take().expect("its errors"));
+    said_first
+        .until(RINGING, STARTS_WITHIN)
+        .expect("the first ringer rings");
+    let mut second = ring().stderr(Stdio::piped()).spawn().expect("the second ringer");
+    let refused = Said::of(second.stderr.take().expect("its errors")).rest(STARTS_WITHIN);
     if refused.is_none() {
         second.kill().expect("the second ringer stops");
-        second.wait().expect("its status");
     }
+    let status = second.wait().expect("its status");
     first.kill().expect("the first ringer stops");
     first.wait().expect("its status");
     let refused = refused.expect("the second ringer runs beside the first");
-    assert!(!refused.success());
-    let said = fs::read_to_string(&said_second).expect("the second ringer's error");
-    assert!(said.contains("another `co msg ring` holds it"), "{said}");
+    assert!(!status.success());
+    assert!(refused.contains("another `co msg ring` holds it"), "{refused}");
 }
 
-/// `child`'s status once it stops, polled every 10 ms; none while it still runs after `within`.
-fn stopped(child: &mut Child, within: Duration) -> Option<ExitStatus> {
-    let started = Instant::now();
-    while started.elapsed() < within {
-        if let Some(status) = child.try_wait().expect("the child's status") {
-            return Some(status);
-        }
-        std::thread::sleep(Duration::from_millis(10));
+/// A child's output, line by line as it writes it, until the last process holding the pipe ends.
+struct Said(Receiver<String>);
+
+impl Said {
+    /// What comes through `pipe`, read on a thread of its own.
+    fn of(pipe: impl Read + Send + 'static) -> Said {
+        let (says, said) = mpsc::channel();
+        thread::spawn(move || {
+            BufReader::new(pipe)
+                .lines()
+                .map_while(Result::ok)
+                .try_for_each(|line| says.send(line))
+        });
+        Said(said)
     }
-    None
+
+    /// Waits for a line holding `words`; what was said without it, when the output ends or `within` passes first.
+    fn until(&self, words: &str, within: Duration) -> Result<(), String> {
+        let deadline = Instant::now() + within;
+        let mut said = String::new();
+        while let Ok(line) = self.0.recv_timeout(deadline.saturating_duration_since(Instant::now())) {
+            if line.contains(words) {
+                return Ok(());
+            }
+            said += &line;
+            said.push('\n');
+        }
+        Err(said)
+    }
+
+    /// All it says until its end; none when it goes on past `within`.
+    fn rest(&self, within: Duration) -> Option<String> {
+        let deadline = Instant::now() + within;
+        let mut said = String::new();
+        loop {
+            match self.0.recv_timeout(deadline.saturating_duration_since(Instant::now())) {
+                Ok(line) => {
+                    said += &line;
+                    said.push('\n');
+                }
+                Err(RecvTimeoutError::Disconnected) => return Some(said),
+                Err(RecvTimeoutError::Timeout) => return None,
+            }
+        }
+    }
 }

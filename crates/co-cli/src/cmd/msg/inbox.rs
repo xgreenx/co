@@ -113,7 +113,7 @@ impl Prompt {
         QueueCheck::Read
     }
 
-    /// Runs it, to the exit code it ends with. A refusal is the empty prompt, as Python's: the mod asks again on its
+    /// Runs it, to the exit code it ends with. A refusal is the empty prompt: the mod asks again on its
     /// next ring.
     pub fn run(self, mail: &mut Mail<'_>) -> Result<ExitCode, Refusal> {
         let (prompt, whole) = match ask::<PromptRoute>(mail.daemon, &(), ANSWER) {

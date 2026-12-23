@@ -7,6 +7,7 @@ use co_core::daemon::{Daemon, Unanswered, ask};
 use co_core::{HoldError, Own, Pid, Refusal};
 use co_messages::envelope::{Arrived, MessageId, WaitAsk, WaitRoute};
 use co_messages::queue::QueueCheck;
+use co_staff::wake::WAKE;
 use co_sys::Process;
 use jiff::SignedDuration;
 use std::env;
@@ -21,9 +22,6 @@ use std::time::Duration;
 /// keep the wake, and the app's session off its mail, for the rest of the wake's limit.
 const WAKE_ENDS: &str =
     "This run is a wake: it ends once its inbox is answered, and the watcher wakes you for the next message.\n";
-
-/// The variable the watcher sets on a wake it launches.
-const WAKE: &str = "CO_WATCHER_WAKE";
 
 /// How long `co msg wait` waits, from `8h`, `30m` or `90s`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

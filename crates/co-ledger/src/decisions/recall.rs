@@ -3,7 +3,7 @@
 
 use co_core::company::OWNER;
 use co_core::{DecisionId, Okapi, PyLines, Refusal, STOPWORDS};
-use co_store::task::Tasks;
+use co_store::task::{TaskFile, Tasks};
 use regex::{Regex, RegexBuilder, RegexSet, RegexSetBuilder};
 use serde::Deserialize;
 use std::cmp::{Ordering, Reverse};
@@ -181,24 +181,24 @@ struct Relayed {
 impl Unit {
     /// A task file's units: a questions.md or meetings.md as its `## ` sections, which leave out the lines above the
     /// first, any other file whole; none for an empty file.
-    pub fn of_file(task: &str, title: &str, name: &str, text: &str) -> Vec<Unit> {
+    pub fn of_file(task: &str, title: &str, file: TaskFile, text: &str) -> Vec<Unit> {
         let lines = text.py_lines();
         if lines.is_empty() {
             return Vec::new();
         }
-        let tier = match name {
-            "meetings.md" => Tier::Meetings,
+        let tier = match file {
+            TaskFile::Meetings => Tier::Meetings,
             _ => Tier::TaskFiles,
         };
         let unit = |heading: &str, from: usize, to: usize| Unit {
             tier,
             task: task.to_owned(),
             title: title.to_owned(),
-            file: name.to_owned(),
+            file: file.name().to_owned(),
             heading: heading.to_owned(),
             lines: (from..to).map(|n| (n + 1, lines[n].to_owned())).collect(),
         };
-        if !matches!(name, "questions.md" | "meetings.md") {
+        if !matches!(file, TaskFile::Questions | TaskFile::Meetings) {
             return vec![unit("", 0, lines.len())];
         }
         let cuts: Vec<usize> = (0..lines.len()).filter(|&n| lines[n].starts_with("## ")).collect();

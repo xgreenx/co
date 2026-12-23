@@ -91,7 +91,7 @@ use staffed::StoreStaffed;
 
 use crate::{Checked, Command as CliCommand, Context};
 
-/// The store's message log, as Python's co writes it, which the daemon's log starts from.
+/// The store's message log, which the daemon's log starts from.
 const MESSAGES: &str = "messages";
 /// What the stop judgements read of the transcripts, in the daemon's state folder, saved as it ends.
 const READS: &str = "transcript-reads";

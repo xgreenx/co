@@ -6,7 +6,7 @@
 use std::convert::Infallible;
 use std::ffi::OsString;
 use std::fmt;
-use std::fs::{self, File, OpenOptions};
+use std::fs::{self, File, OpenOptions, TryLockError};
 use std::io::{self, Write};
 use std::os::unix::fs::symlink;
 use std::path::{Path, PathBuf};
@@ -472,7 +472,14 @@ impl Update<'_> {
             .write(true)
             .open(&path)
             .map_err(unlocked)?;
-        lock.lock().map_err(unlocked)?;
+        match lock.try_lock() {
+            Ok(()) => {}
+            Err(TryLockError::WouldBlock) => {
+                writeln!(out, "co update: waiting for the update that runs").ok();
+                lock.lock().map_err(unlocked)?;
+            }
+            Err(TryLockError::Error(e)) => return Err(unlocked(e)),
+        }
         let mut sources = self.sources()?;
         let mut tree = sources.tree.clone();
         let mut binary = bin.join(tree.binary());
