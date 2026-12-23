@@ -240,18 +240,13 @@ impl<'a> GhCall<'a> {
 
     /// Whether the call reads what the App sees whole, where it is installed.
     pub(super) fn app_reads(self) -> bool {
-        let GhArgs { rest: args, .. } = GhArgs::of(self.0);
-        let mut words = args.iter().map(String::as_str).filter(|a| !a.starts_with('-'));
-        let Some(command) = words.next() else {
-            return false;
-        };
-        if command == "api" {
-            let route = ApiArgs(GhCall(&args).after_api()).route();
+        if self.command() == Some("api") {
+            let route = ApiArgs(self.after_command()).route();
             return route.is_some_and(|route| APP_ROUTE.is_match(&route));
         }
-        let verb = words.next().unwrap_or_default();
-        let read = |(name, verbs): &(&str, &[&str])| *name == command && verbs.contains(&verb);
-        APP_READS.iter().any(read)
+        APP_READS
+            .iter()
+            .any(|(command, verbs)| self.command() == Some(*command) && self.verb().is_some_and(|v| verbs.contains(&v)))
     }
 
     /// The `gh auth` form the call is when it prints, writes or drops the owner's credential: every form but `gh auth
