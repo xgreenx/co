@@ -1,7 +1,7 @@
 //! When the owner said a decision.
 
 use co_core::At;
-use jiff::civil::Time;
+use jiff::civil::{DateTime, Time};
 use jiff::tz::TimeZone;
 use jiff::{SignedDuration, Timestamp};
 use serde::{Deserialize, Serialize};
@@ -34,6 +34,19 @@ struct Clock {
 pub struct SaidError(String);
 
 impl Said {
+    /// The moment, in UTC; none where only the day is known.
+    pub fn moment(self) -> Option<At> {
+        self.time?;
+        let at = self.civil().to_zoned(TimeZone::UTC).ok()?;
+        Some(at.timestamp().into())
+    }
+
+    /// The day and the time in UTC, midnight where only the day is known.
+    pub fn civil(self) -> DateTime {
+        let time = self.time.map_or(Time::midnight(), |clock| clock.time);
+        self.day.date().to_datetime(time)
+    }
+
     /// The day the owner said it on.
     pub fn day(self) -> Day {
         self.day
@@ -41,8 +54,7 @@ impl Said {
 
     /// Whether the owner said it between `start` and `end`: a time at that moment, a day anywhere in its UTC day.
     pub fn between(self, start: Timestamp, end: Timestamp) -> bool {
-        let time = self.time.map_or(Time::midnight(), |clock| clock.time);
-        let Ok(from) = self.day.date().to_datetime(time).to_zoned(TimeZone::UTC) else {
+        let Ok(from) = self.civil().to_zoned(TimeZone::UTC) else {
             // A day jiff cannot place in time lies past every moment the company's logs hold.
             return false;
         };

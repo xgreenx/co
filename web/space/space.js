@@ -78,7 +78,7 @@ export function space(place, open, lost, look = plain) {
   const heaven = look.sky({ radius: SUN })
   const small = look.far()
   const floor = ground()
-  const crew = crowd(look.flock(), (task) => (task === null ? sun : bodies.get(task)))
+  const crew = crowd(look.flock(), look.pods(), (task) => (task === null ? sun : bodies.get(task)))
   scene.add(heaven.behind, heaven.sun, floor.group, small.object, crew.object)
   renderer.setClearColor('#05070c')
 

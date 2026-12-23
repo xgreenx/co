@@ -67,6 +67,7 @@ fn note(at: &str, text: &str) -> Outcome<Note> {
     Ok(Note {
         author: Login::from("bo"),
         at: at.parse::<At>()?,
+        edited: None,
         url: format!("{URL}#issuecomment-1"),
         bot: false,
         says: true,
@@ -86,7 +87,7 @@ fn a_passing_pr_prints_one_short_block() -> Outcome {
         printed,
         format!(
             "{URL}: open\nhead: {HEAD} into main\nmergeable: yes (CLEAN)\nchecks: 1 passed\nverdicts in {task}: \
-             none\npeople since the last push: nothing\n"
+             none\nmissing: no approve that counts at its head\npeople since the last push: nothing\n"
         )
     );
     Ok(())
@@ -107,7 +108,7 @@ fn each_reviewers_last_verdict_names_the_head_it_judged() -> Outcome {
     let task = &desk.task;
     let verdicts = format!(
         "\nverdicts in {task}:\n- security-auditor dry-security-auditor: approve at bbbbbbbbbbbb, not this head\n\
-         - developer dry-peer: approve at this head\npeople"
+         - developer dry-peer: approve at this head\nmissing: no approve that counts at its head\npeople"
     );
     assert!(printed.contains(&verdicts), "{printed}");
     Ok(())

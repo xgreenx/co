@@ -41,7 +41,7 @@ impl TryFrom<String> for Account {
 /// Who merges a repo's PRs.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
 #[serde(try_from = "String")]
-pub enum MergedBy {
+enum MergedBy {
     /// The company, through the merge gate.
     Company,
     /// The owner.
@@ -146,6 +146,7 @@ struct TestedRule {
 }
 
 #[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 struct TestedRow {
     repo: Repo,
     globs: Vec<String>,
@@ -201,7 +202,7 @@ impl MergeTable {
     }
 
     /// Who merges the repo's PRs.
-    pub fn merger_of(&self, repo: &Repo) -> MergedBy {
+    fn merger_of(&self, repo: &Repo) -> MergedBy {
         *self.merger.of(repo)
     }
 
@@ -236,6 +237,18 @@ impl MergeTable {
             .map(|rule| rule.run.clone())
             .collect()
     }
+}
+
+/// approvals.toml read for its merge gate alone.
+#[derive(Deserialize)]
+pub(crate) struct MergeFile {
+    pub(crate) gate: MergeGate,
+}
+
+/// The merge gate's place in [`MergeFile`].
+#[derive(Deserialize)]
+pub(crate) struct MergeGate {
+    pub(crate) merge: MergeRow,
 }
 
 #[derive(Deserialize)]
