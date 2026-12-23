@@ -4,8 +4,8 @@ use std::sync::Arc;
 
 use co_core::daemon::{Route, Serves};
 use co_core::{
-    Assigned, At, Blocker, Body, Created, Decision, Event, Line, MemberName, Moved, Orbit, PrLinked, PrSettled,
-    PrState, PullRequestRef, Refusal, Repo, Resolved, Screens, StepTaken, Taken, TaskId, Verdict,
+    Assigned, At, Body, Created, Decision, Event, Line, MemberName, Moved, Orbit, PrLinked, PrSettled, PrState,
+    PullRequestRef, Refusal, Repo, Resolved, Screens, StepTaken, Taken, TaskId, Verdict,
 };
 use co_messages::members::KeptStaff;
 use co_store::task::Task;
@@ -288,25 +288,12 @@ impl Reader {
                 vec![step.as_str(), note.as_str()],
             ),
             Body::Moved(Moved { to }) => (Did::Moved { to: *to }, Vec::new()),
-            Body::Blocker(blocker) => {
-                let Blocker {
-                    id,
-                    what,
-                    to,
-                    options,
-                    recommend,
-                    details,
-                    role: _,
-                } = blocker;
-                let texts = [id, what, to, recommend].into_iter().chain(options).map(String::as_str);
-                let details = details.iter().flat_map(|details| details.texts());
-                (
-                    Did::Blocked {
-                        to: self.line(to, repos),
-                    },
-                    texts.chain(details).collect(),
-                )
-            }
+            Body::Blocker(blocker) => (
+                Did::Blocked {
+                    to: self.line(&blocker.to, repos),
+                },
+                blocker.texts().collect(),
+            ),
             Body::Resolved(Resolved { blocker, decision }) => {
                 (Did::Resolved, vec![blocker.as_str(), decision.as_str()])
             }
