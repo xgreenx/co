@@ -172,6 +172,7 @@ impl<'d> Routes<'d> {
             Arc::new(Served::<ResolveRoute, _>::of(sending.clone(), identify.clone())),
             Arc::new(Served::<GateRoute, _>::of(sending.clone(), identify.clone())),
             Arc::new(Served::<awaited::AddRoute, _>::of(sending.clone(), identify.clone())),
+            Arc::new(Served::<awaited::EditRoute, _>::of(sending.clone(), identify.clone())),
             Arc::new(Served::<awaited::DoneRoute, _>::of(sending.clone(), identify.clone())),
             Arc::new(Served::<awaited::ListRoute, _>::of(sending.clone(), identify.clone())),
             Arc::new(Served::<awaited::FollowRoute, _>::of(sending, identify.clone())),

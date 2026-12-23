@@ -25,6 +25,7 @@ use super::record::{
     Parked, Read, Record, RunEnded, RunEnding, RunNow, Sent, Settled, Switch, Until, Wake,
 };
 use super::traffic::Traffic;
+use crate::awaited::NotListed;
 use crate::envelope::{Prompting, Seq};
 use crate::queue::ReviewAsk;
 
@@ -553,6 +554,14 @@ impl Mailroom {
         self.index.last_item.saturating_add(1)
     }
 
+    /// Refused for the first of `numbers` that no item on the owner's list has.
+    pub(crate) fn listed(&self, numbers: impl IntoIterator<Item = u32>) -> Result<(), NotListed> {
+        match numbers.into_iter().find(|n| !self.index.items.contains_key(n)) {
+            Some(n) => Err(NotListed(n)),
+            None => Ok(()),
+        }
+    }
+
     /// The items on the owner's list that wait on `pr`, in the order added.
     pub fn items_on(&self, pr: &PullRequestRef) -> impl Iterator<Item = &Awaited> {
         self.awaited_items().filter(move |item| item.link.as_ref() == Some(pr))
@@ -1068,10 +1077,16 @@ impl Index {
                 })
             }
             Record::Ungated(_) => self.gate = None,
-            Record::Awaited(item) => {
+            Record::Awaited(item) | Record::AwaitedChoice(item) => {
                 self.last_item = self.last_item.max(item.n);
                 self.list_changes += 1;
                 self.items.insert(item.n, item.clone());
+            }
+            Record::AwaitedEdited(edited) => {
+                self.list_changes += 1;
+                if let Some(item) = self.items.get_mut(&edited.n) {
+                    edited.write_on(item);
+                }
             }
             Record::AwaitedDone(AwaitedDone { n, ending, .. }) => {
                 self.list_changes += 1;

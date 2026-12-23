@@ -190,6 +190,7 @@ fn a_finished_task_closed_early_needs_its_blockers_resolved_and_records_who_owes
             to: "team-lead".into(),
             options: Vec::new(),
             recommend: String::new(),
+            details: None,
         },
     )?;
     assert_eq!(

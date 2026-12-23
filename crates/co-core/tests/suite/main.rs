@@ -7,6 +7,7 @@
 mod at;
 mod config;
 mod corpus;
+mod details;
 mod event;
 mod git_dir;
 mod hook_room;
