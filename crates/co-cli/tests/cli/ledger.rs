@@ -467,7 +467,7 @@ fn recall_reads_docs_decisions_meetings_and_with_all_threads() -> Outcome {
     let printed = desk.recall(&["nit"], false)?;
     assert!(
         printed.starts_with(&format!(
-            "D-122 The tea break (docs/decisions.md) [exact phrase]\n    :4 - **Amended** ({OWNER}, 2026-11-04)"
+            "D-122 The tea break (docs/decisions.md) [exact phrase]\n    :3 - **D-122 The tea break** ({OWNER}, 2026-11-01)"
         )),
         "{printed}"
     );
@@ -491,6 +491,35 @@ fn recall_reads_docs_decisions_meetings_and_with_all_threads() -> Outcome {
         all.starts_with(&format!("{} (threads/pr-9.md) [exact phrase]\n", desk.task)),
         "{all}"
     );
+    Ok(())
+}
+
+/// The build's `notes.toml` holds T-0008 as a task whose texts stay with its members: recall finds its rows and threads
+/// for them alone. Break: read every task's files for any caller.
+#[test]
+fn recall_leaves_out_a_task_that_stays_with_its_members() -> Outcome {
+    let desk = Desk::open();
+    let manager = session("local_manager");
+    while desk.folder.create("Sealed", &manager).id != "T-0008" {}
+    let task = desk.folder.root().join("T-0008");
+    fs::write(task.join("plan.md"), "- The cellar key hangs behind the clock.\n")?;
+    fs::create_dir_all(task.join("threads"))?;
+    let thread = format!("{OWNER} (2026-11-20): \"move the cellar key\"\n");
+    fs::write(task.join("threads").join("pr-9.md"), thread)?;
+    let asked = |key: &str| {
+        let recall = RecallArgs {
+            terms: vec!["where is the cellar key".to_owned()],
+            all: true,
+            limit: 5,
+            topics: false,
+            repo: None,
+        };
+        desk.by(key, |office| recall.run(office, &desk.mail))
+    };
+    let member = asked("manager")?;
+    assert_eq!(member.matches("T-0008 ").count(), 2, "{member}");
+    let other = asked("developer")?;
+    assert!(!other.contains("cellar"), "{other}");
     Ok(())
 }
 

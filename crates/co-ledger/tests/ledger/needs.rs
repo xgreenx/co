@@ -7,7 +7,7 @@ use std::sync::{Arc, LazyLock, Mutex, PoisonError};
 
 use co_core::company::{APP_LOGIN, BLOCKING_LABEL, BOARD_FIXTURES, OWNER, OWNER_LOGIN, OWNER_NAME_WORD, OWNER_WORD};
 use co_core::{At, Blocker, Body, Clock, Decision, Message, PrLinked, PrState, PullRequestRef, Resolved, Verdict};
-use co_fixtures::github::{Batch, FakeGitHub, Read, Together};
+use co_fixtures::github::{ALL_METHODS, Batch, FakeGitHub, Read, Together};
 use co_fixtures::tasks::{AT as STOPPED, TaskFolder, URL, session, step, verdict_of};
 use co_github::github::pull_request::{Account, Label};
 use co_github::{Activity, Association, Login, MergeState, MergeStatus, Note, ReviewDecision, SearchHit, SearchKind};
@@ -200,6 +200,7 @@ impl Case {
             state: PrState::Open,
             stacked_on: stacked_on.map(|base| base.parse().expect("a PR link")),
             into_default: stacked_on.is_none(),
+            methods: ALL_METHODS,
         };
         self.github.merge_state.insert(url.to_owned(), state);
     }
