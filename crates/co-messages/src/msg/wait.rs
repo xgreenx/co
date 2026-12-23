@@ -112,12 +112,8 @@ impl Wait {
         }
         let mut senders: Vec<MemberName> = Vec::new();
         for sent in &heard {
-            match sent.sender_name().parse() {
-                Ok(from) if !senders.contains(&from) => senders.push(from),
-                Ok(_) => {}
-                Err(error) => {
-                    tracing::warn!(id = %sent.id, %error, "co_messages::msg::wait: a message names its sender by no name");
-                }
+            if let Some(from) = sent.member().filter(|from| !senders.contains(from)) {
+                senders.push(from);
             }
         }
         Look::Due(Arrived {

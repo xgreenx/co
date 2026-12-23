@@ -12,7 +12,7 @@ use std::sync::LazyLock;
 use std::time::Duration;
 
 use co_core::company::OWNER;
-use co_core::{At, CompanySession, MANAGER, StoreJson};
+use co_core::{At, CompanySession, MANAGER, MemberName, StoreJson};
 use co_store::roster::Directory;
 use serde::Serialize;
 
@@ -172,6 +172,18 @@ impl Sent {
     /// Its sender's name on the staff when it was logged, or its sender's session for a line that names none.
     pub fn sender_name(&self) -> &str {
         if self.name.is_empty() { &self.sender } else { &self.name }
+    }
+
+    /// Its sender as a member: [`Self::sender_name`], or its sender's session where that text is no name. None, with a
+    /// warning, where neither is one: no session reads such a message, so it holds nobody up.
+    pub(crate) fn member(&self) -> Option<MemberName> {
+        [self.sender_name(), &self.sender]
+            .into_iter()
+            .find_map(|text| text.parse().ok())
+            .or_else(|| {
+                tracing::warn!(id = %self.id, sender = ?self.sender, "co_messages::messages::Sent::member: no name");
+                None
+            })
     }
 
     /// Whether it went to `member`.

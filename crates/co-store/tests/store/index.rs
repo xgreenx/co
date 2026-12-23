@@ -637,6 +637,14 @@ fn each_lookup_is_answered_from_the_index() -> Outcome {
         ],
     )?;
     logs.write("T-0003", &[("local_manager", noted("done", "per P-0002"))])?;
+    let odd = Assigned {
+        role: "reviewer".into(),
+        member: "local_odd".into(),
+        name: "../odd".into(),
+        repo: None,
+        reviews: String::new(),
+    };
+    logs.write("T-0004", &[("local_manager", created()), ("local_manager", odd.into())])?;
     let lookups = logs.lookups()?;
     assert_eq!(
         lookups.ask(&Lookup::TaskOf(URL.parse()?))?,
@@ -652,6 +660,11 @@ fn each_lookup_is_answered_from_the_index() -> Outcome {
         names(&["member", "rev-1"])
     );
     assert_eq!(lookups.ask(&Lookup::Holders("manager".into()))?, names(&["manager"]));
+    assert_eq!(
+        lookups.ask(&Lookup::Holders("reviewer".into()))?,
+        names(&["local_odd"]),
+        "a holder whose name is no name goes by its session"
+    );
     assert_eq!(lookups.ask(&Lookup::Holders("architect".into()))?, names(&[]));
     assert_eq!(
         lookups.ask(&Lookup::Citing("P-0002".into()))?,

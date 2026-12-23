@@ -4,7 +4,7 @@
 
 use std::sync::Arc;
 
-use co_core::{At, Clock, IdError, MemberName, Refusal};
+use co_core::{At, Clock, MemberName, Refusal};
 
 use crate::answer::{Answer, Asking};
 use crate::envelope::{
@@ -127,13 +127,13 @@ impl Answer<OpenRoute> for Reading {
         let (unread, asks) = self.room.read(|mailroom| {
             let inbox = mailroom.inbox(asking.member.as_str());
             let unread: Vec<Sent> = inbox.unread().cloned().collect();
-            let asks: Vec<Result<Item, IdError>> = inbox
+            let asks: Vec<Item> = inbox
                 .queue(now)
                 .filter(|ask| mailroom.gates(ask.id) && !unread.iter().any(|sent| sent.id == ask.id))
-                .map(|ask| {
-                    Ok(Item::Ask {
+                .filter_map(|ask| {
+                    Some(Item::Ask {
                         id: ask.id,
-                        from: ask.sender_name().parse()?,
+                        from: ask.member()?,
                         at: ask.at,
                         review: mailroom.review_ask(ask),
                     })
@@ -141,18 +141,18 @@ impl Answer<OpenRoute> for Reading {
                 .collect();
             (unread, asks)
         });
-        let unread = unread.iter().map(|sent| {
-            Ok(Item::Unread {
+        let unread = unread.iter().filter_map(|sent| {
+            Some(Item::Unread {
                 id: sent.id,
-                from: sent.sender_name().parse()?,
+                from: sent.member()?,
                 at: sent.at,
                 wake: sent.wakes(),
                 landed: looked.transcript.clone().filter(|_| looked.landed.contains(&sent.id)),
             })
         });
         let learned = self.owing.learned(asking.member.as_str())?;
-        let learned = learned.into_iter().map(|task| Ok(Item::Learned { task }));
-        Ok(unread.chain(asks).chain(learned).collect::<Result<_, IdError>>()?)
+        let learned = learned.into_iter().map(|task| Item::Learned { task });
+        Ok(unread.chain(asks).chain(learned).collect())
     }
 }
 

@@ -112,13 +112,13 @@ impl Installed {
     }
 }
 
-/// Break: write the front matter with `format!`.
+/// Break: write the front matter with `format!`, and the name is a boolean.
 #[test]
-fn a_role_with_yaml_in_it_stays_one_description() {
+fn a_role_that_yaml_reads_as_a_boolean_stays_a_name() {
     let installed = Installed::new();
     let mut adapter = installed.adapter();
     let card = Card {
-        role: "red-team\nmainAgent: false".to_owned(),
+        role: "true".to_owned(),
         ..card()
     };
 
@@ -130,10 +130,8 @@ fn a_role_with_yaml_in_it_stays_one_description() {
     let docs = YamlLoader::load_from_str(front).expect("the front matter is YAML");
     let fields = &docs[0];
     assert_eq!(fields["mainAgent"], Yaml::Boolean(true));
-    assert_eq!(
-        fields["description"].as_str(),
-        Some("moss-1, the company's red-team\nmainAgent: false")
-    );
+    assert_eq!(fields["name"].as_str(), Some("true"));
+    assert_eq!(fields["description"].as_str(), Some("moss-1, the company's true"));
 }
 
 /// Break: take the role as the file name unchecked.

@@ -22,16 +22,19 @@ impl Index {
                 let mut names: Vec<MemberName> = Vec::new();
                 for holder in self.holders(role) {
                     let name = match holder.name {
-                        Some(name) if !name.is_empty() => name,
-                        _ if role == MANAGER => MANAGER,
+                        Some(name) if !name.is_empty() => name.parse().or_else(|_| holder.member.parse()),
+                        _ if role == MANAGER => MANAGER.parse(),
                         _ => {
                             tracing::warn!(task = holder.task, member = holder.member, role = %role,
                                 "co_store::index::answer: a holder with no name is left out of the role's holders");
                             continue;
                         }
                     };
-                    if !names.iter().any(|named| named.as_str() == name) {
-                        names.push(name.parse()?);
+                    match name {
+                        Ok(name) if !names.contains(&name) => names.push(name),
+                        Ok(_) => {}
+                        Err(error) => tracing::warn!(task = holder.task, member = holder.member, role = %role, %error,
+                            "co_store::index::answer: a holder whose session is no name is left out of the role's holders"),
                     }
                 }
                 Found::Members(names)
