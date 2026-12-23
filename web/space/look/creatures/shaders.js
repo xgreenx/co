@@ -3,7 +3,7 @@
 /**
  * A point of a body, moved.
  * - `tissue`: what it is made of, its place along its part, how much later it moves, its side
- * - `limb`: a net, how a wing folds, sway, pulse
+ * - `limb`: a net, how a wing folds, sway or pulse, half of how broad a tube is there
  * - `live`: the beat, how far it is folded, how far stretched, its light
  * - `self`: its own mark, whether it asks, a start, how wild its kind is
  */
@@ -83,11 +83,18 @@ void main() {
     p.y += coil * .03 * p.x * p.x / (1. + .5 * abs(p.x)) + twitch * .05 * p.x;
     p.x *= 1. - .06 * coil;
   }
-  vec4 at = instanceMatrix * vec4(p, 1.), e = modelViewMatrix * at;
   float size =
     length(instanceMatrix[0].xyz) * projectionMatrix[1][1] *
     tall / max(-(modelViewMatrix * instanceMatrix * vec4(0., 0., 0., 1.)).z, .001);
   near = smoothstep(3., 9., size);
+  // A tube thinner than 1.3 dots, three-sided at the least, breaks into dots that jump: it is widened, and as much
+  // fainter.
+  float thick = limb.w, least = .87 / max(size, .001);
+  if (thick > 0. && thick < least) {
+    p += n * (least - thick);
+    near *= thick / least;
+  }
+  vec4 at = instanceMatrix * vec4(p, 1.), e = modelViewMatrix * at;
   N = normalize(mat3(modelViewMatrix) * mat3(instanceMatrix) * n);
   E = e.xyz;
   what = vec4(tissue.x + (kind == 1 ? .25 * limb.x : 0.), along, position.x, position.y);
