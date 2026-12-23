@@ -236,7 +236,8 @@ mod jobs {
         }
     }
 
-    /// Break: keep the commit of the last pass, and what passed is named among what may have broken the branch.
+    /// Break: keep the commit of the last pass, and what passed is named among what may have broken the branch; or take
+    /// the first pull request GitHub lists for a commit, and one that did not bring it is named.
     #[test]
     fn the_commits_merged_since_one_name_their_pull_requests() {
         let answer = include_str!("fixtures/merged.json");

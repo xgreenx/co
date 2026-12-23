@@ -1,5 +1,15 @@
 {"data": {"repository": {"object": {"history": {"nodes": [
-  {"oid": "dddddddddddddddddddddddddddddddddddddddd", "associatedPullRequests": {"nodes": [{"number": 12}]}},
-  {"oid": "cccccccccccccccccccccccccccccccccccccccc", "associatedPullRequests": {"nodes": []}},
-  {"oid": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb", "associatedPullRequests": {"nodes": [{"number": 10}]}}
+  {"oid": "dddddddddddddddddddddddddddddddddddddddd", "associatedPullRequests": {"nodes": [
+    {"number": 9, "headRefOid": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee", "baseRefName": "main", "baseRepository": {"nameWithOwner": "o/r"}, "mergeCommit": null},
+    {"number": 11, "headRefOid": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee", "baseRefName": "main", "baseRepository": {"nameWithOwner": "o/r"}, "mergeCommit": {"oid": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"}},
+    {"number": 12, "headRefOid": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee", "baseRefName": "main", "baseRepository": {"nameWithOwner": "o/r"}, "mergeCommit": {"oid": "dddddddddddddddddddddddddddddddddddddddd"}}
+  ]}},
+  {"oid": "cccccccccccccccccccccccccccccccccccccccc", "associatedPullRequests": {"nodes": [
+    {"number": 13, "headRefOid": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee", "baseRefName": "main", "baseRepository": {"nameWithOwner": "o/r"}, "mergeCommit": null},
+    {"number": 3, "headRefOid": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee", "baseRefName": "main", "baseRepository": {"nameWithOwner": "else/where"}, "mergeCommit": {"oid": "cccccccccccccccccccccccccccccccccccccccc"}}
+  ]}},
+  {"oid": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb", "associatedPullRequests": {"nodes": [
+    {"number": 10, "headRefOid": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee", "baseRefName": "main", "baseRepository": {"nameWithOwner": "o/r"}, "mergeCommit": {"oid": "dddddddddddddddddddddddddddddddddddddddd"}},
+    {"number": 14, "headRefOid": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee", "baseRefName": "main", "baseRepository": {"nameWithOwner": "o/r"}, "mergeCommit": {"oid": "ffffffffffffffffffffffffffffffffffffffff"}}
+  ]}}
 ]}}}}}

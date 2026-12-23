@@ -560,10 +560,7 @@ impl GitHub for Gh {
             .take_while(|commit| Some(&commit.oid) != after);
         Ok(merged
             .map(|commit| Landed {
-                pr: commit.associated_pull_requests.nodes.first().map(|pr| PullRequestRef {
-                    repo: repo.to_owned(),
-                    number: pr.number,
-                }),
+                pr: commit.pr(repo),
                 commit: commit.oid,
             })
             .collect())

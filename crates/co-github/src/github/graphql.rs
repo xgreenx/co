@@ -3,7 +3,7 @@
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 
-use co_core::{At, PrState, PullRequestRef, Sha};
+use co_core::{At, PrState, PullRequestRef, Repo, Sha};
 use indexmap::IndexSet;
 use serde::Deserialize;
 use serde::de::{DeserializeOwned, IgnoredAny};
@@ -639,6 +639,14 @@ struct Holder {
     merge_commit: Option<Landed>,
 }
 
+impl Holder {
+    /// Whether it is a PR into `repo`.
+    fn is_into(&self, repo: &Repo) -> bool {
+        let into = self.base_repository.as_ref();
+        into.is_some_and(|into| into.name_with_owner.eq_ignore_ascii_case(repo.as_str()))
+    }
+}
+
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct HolderRepo {
@@ -660,10 +668,7 @@ impl MergedBelowRaw {
     /// The merged PRs among them, each once, but for `pr` itself and those of another repository.
     pub(crate) fn others(self, pr: &PullRequestRef) -> Vec<Merged> {
         let holders = self.commits.nodes.into_iter().flat_map(|held| held.commit.prs.nodes);
-        let ours = holders.filter(|holder| {
-            let of = holder.base_repository.as_ref();
-            of.is_some_and(|of| of.name_with_owner.eq_ignore_ascii_case(pr.repo.as_str()))
-        });
+        let ours = holders.filter(|holder| holder.is_into(&pr.repo));
         let merged = ours.filter(|holder| holder.number != pr.number).filter_map(|holder| {
             let merged = Merged {
                 number: holder.number,
@@ -934,17 +939,28 @@ pub(crate) struct History {
     pub(crate) history: Nodes<Brought>,
 }
 
-/// A commit and the pull request that brought it.
+/// A commit and the pull requests it belongs to.
 #[derive(Debug, Deserialize)]
-#[serde(rename_all = "camelCase")]
 pub(crate) struct Brought {
     pub(crate) oid: Sha,
-    pub(crate) associated_pull_requests: Nodes<Numbered>,
+    #[serde(flatten)]
+    holders: Holders,
 }
 
-#[derive(Debug, Deserialize)]
-pub(crate) struct Numbered {
-    pub(crate) number: u64,
+impl Brought {
+    /// The pull request that brought it into `repo`: the one merged as this commit, else the first of those merged, as
+    /// for a commit in the middle of one.
+    pub(crate) fn pr(&self, repo: &Repo) -> Option<PullRequestRef> {
+        let merged = self.holders.prs.nodes.iter().filter(|holder| holder.is_into(repo));
+        let ranked = merged.filter_map(|holder| {
+            let landed = holder.merge_commit.as_ref()?;
+            Some((landed.oid != self.oid, holder.number))
+        });
+        ranked.min().map(|(_, number)| PullRequestRef {
+            repo: repo.to_owned(),
+            number,
+        })
+    }
 }
 
 /// A file at a commit, and the commit.

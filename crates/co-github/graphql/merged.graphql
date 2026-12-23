@@ -1,9 +1,23 @@
-# The newest commits of a branch at one of them, each with the pull request that brought it.
+# The newest commits of a branch at one of them, each with the pull requests it belongs to. GitHub lists those in no
+# fixed order.
 query($owner: String!, $name: String!, $head: GitObjectID!) {
   repository(owner: $owner, name: $name) {
     object(oid: $head) {
       ... on Commit {
-        history(first: 100) { nodes { oid associatedPullRequests(first: 1) { nodes { number } } } }
+        history(first: 100) {
+          nodes {
+            oid
+            associatedPullRequests(first: 20) {
+              nodes {
+                number
+                headRefOid
+                baseRefName
+                baseRepository { nameWithOwner }
+                mergeCommit { oid }
+              }
+            }
+          }
+        }
       }
     }
   }
