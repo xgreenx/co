@@ -28,6 +28,8 @@ jiff.workspace = true
 nix.workspace = true
 # p256: the signature of a passkey.
 p256.workspace = true
+# percent-encoding: what goes to a provider in an address or a form.
+percent-encoding.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 sha2.workspace = true

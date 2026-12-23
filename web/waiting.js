@@ -4,7 +4,7 @@ import { called, day, el, ending, linked } from './dom.js'
 
 /** @import { Details, Hold, Parts, Stand, Task, Waits } from './answers.js' */
 
-/** @typedef {{ key: string, n?: number, by: string | null, what: string, recommend: string | null, since: string, task?: string, link?: string, details?: Details, stand?: Stand | null }} Wait */
+/** @typedef {{ key: string, n?: number, by: string | null, what: string, recommend: string | null, since: string, task?: string, link?: string, mark?: string | null, details?: Details, stand?: Stand | null }} Wait */
 
 /**
  * @param {Waits | null | undefined} waits
