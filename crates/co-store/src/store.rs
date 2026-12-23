@@ -613,7 +613,7 @@ impl Store {
     }
 
     /// Holds the store lock over one write: what `decide` adds through its [`Write`], and whatever it decides from,
-    /// lands in one commit, or nothing does, and the tasks whose logs it landed go to the journal. An error from
+    /// lands in one commit, or nothing does, and the folders it changed go to the journal. An error from
     /// `decide` writes nothing.
     pub fn write<T, E: From<StoreError>>(&self, decide: impl FnOnce(&mut Write<'_>) -> Result<T, E>) -> Result<T, E> {
         let writing = Writing::enter(self)?;
@@ -626,11 +626,9 @@ impl Store {
         let mut write = Write::new(self);
         let decided = decide(&mut write)?;
         let current = write.message_log()?;
-        let tasks = write.task_logs();
+        let folders = write.folders();
         write.land()?;
-        if let Err(error) = self.journal_tasks(&tasks) {
-            tracing::warn!(%error, "the journal misses a write's tasks: a reader that keeps them reads them at its next whole read");
-        }
+        self.journal_folders(&folders);
         self.rotate(current.as_deref().unwrap_or_default());
         writing.release();
         drop(writing);
