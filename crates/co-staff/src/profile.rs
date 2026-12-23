@@ -7,7 +7,7 @@ use std::ffi::OsString;
 use std::fs;
 use std::path::PathBuf;
 
-use co_core::{Home, WakeServers};
+use co_core::{Build, Home, RoleSettings, WakeServers};
 use co_store::roster::{Member, Roster, RosterError};
 use co_store::store::Store;
 
@@ -40,47 +40,56 @@ pub const UNUSED_TOOLS: [&str; 23] = [
     "ExitPlanMode",
 ];
 
-/// The roles whose card calls an MCP server: on-call answers the alerting service, and the process contractor reads
-/// sessions through the app's session tools. Every other role's session loads those of `wake.toml` alone.
-pub const MCP_ROLES: [&str; 2] = ["on-call", "process-contractor"];
-
-/// The roles that work at high effort, every other role at medium. A resumed claude does not take the effort
-/// its conversation ran at.
-pub const HIGH_EFFORT: [&str; 4] = ["team-lead", "reviewer", "architect", "security-auditor"];
-
-/// A member's name and role, which decide its session's flags.
+/// A member's name and its role's settings, which decide its session's flags.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Profile {
     name: String,
-    role: String,
+    settings: RoleSettings,
 }
 
 impl Profile {
-    /// The profile of a member of a name and a role.
-    pub fn new(name: impl Into<String>, role: impl Into<String>) -> Profile {
+    /// The profile of a member of a name, whose role has `settings`.
+    pub fn new(name: impl Into<String>, settings: RoleSettings) -> Profile {
         Profile {
             name: name.into(),
-            role: role.into(),
+            settings,
         }
     }
 
-    /// The profile of a standing member.
-    pub fn of(member: &Member) -> Profile {
-        Profile::new(&member.name, &member.role)
+    /// The profile of a standing member. Its role's settings are read in `build` anew, so a change of them holds from
+    /// the next wake; where they do not read, or lack the role, the member wakes with the defaults.
+    pub fn of(member: &Member, build: &Build) -> Profile {
+        let (name, role) = (member.name.as_str(), member.role.as_str());
+        let settings = match build.role_settings() {
+            Ok(roles) => roles.get(role).copied().unwrap_or_else(|| {
+                tracing::warn!(
+                    member = name,
+                    role,
+                    "roles.toml has no such role: the default settings hold"
+                );
+                RoleSettings::default()
+            }),
+            Err(error) => {
+                tracing::warn!(member = name, role, %error, "the roles do not read: the default settings hold");
+                RoleSettings::default()
+            }
+        };
+        Profile::new(name, settings)
     }
 
-    /// The flags of the wake of the member whose session is `session`, as `store`'s staff has it; none for a session
-    /// the staff does not hold.
+    /// The flags of the wake of the member whose session is `session`, as `store`'s staff has it and `build` sets its
+    /// role; none for a session the staff does not hold.
     pub fn flags(
         store: &Store,
         session: &str,
+        build: &Build,
         home: &Home,
         servers: &WakeServers,
     ) -> Result<Vec<OsString>, RosterError> {
         let roster = Roster::of(store)?;
         Ok(roster
             .by_session(session)
-            .map(|member| Profile::of(member).argv(home, servers))
+            .map(|member| Profile::of(member, build).argv(home, servers))
             .unwrap_or_default())
     }
 
@@ -105,14 +114,14 @@ impl Profile {
     }
 
     /// The flags `claude` starts with: the unused tools refused, the role's effort, the user's MCP servers only for a
-    /// role that calls one, `servers` for every role, and the work folder as an added directory when it exists. Each
+    /// role that asks for them, `servers` for every role, and the work folder as an added directory when it exists. Each
     /// list is one `=` token: these options take several values, and a prompt after a spaced list would be read as one
     /// more.
     pub fn argv(&self, home: &Home, servers: &WakeServers) -> Vec<OsString> {
         let mut flags = vec![OsString::from(format!("--disallowedTools={}", UNUSED_TOOLS.join(",")))];
-        let high = HIGH_EFFORT.contains(&self.role.as_str());
-        flags.extend(["--effort", if high { "high" } else { "medium" }].map(OsString::from));
-        if !MCP_ROLES.contains(&self.role.as_str()) {
+        // A resumed claude does not take the effort its conversation ran at.
+        flags.extend(["--effort".to_owned(), self.settings.effort.to_string()].map(OsString::from));
+        if !self.settings.user_servers {
             flags.push(OsString::from("--strict-mcp-config"));
         }
         if !servers.is_empty() {
