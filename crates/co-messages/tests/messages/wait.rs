@@ -478,7 +478,8 @@ fn the_caller_s_own_message_wakes_the_wait_and_another_s_does_not() {
     desk.append(&Message::due(2));
     let (answer, _) = answer.recv_timeout(BOUND).unwrap_or_else(|e| panic!("{e}"));
     assert_eq!(answer, Message::arrived(&[&message], &["lead"]));
-    assert!(started.elapsed() < Duration::from_secs(1), "{:?}", started.elapsed());
+    let took = started.elapsed();
+    assert!(took < LOOK, "waited for a look, not the message: {took:?}");
 }
 
 /// Break: look with the mailroom held and the append waits out the look.

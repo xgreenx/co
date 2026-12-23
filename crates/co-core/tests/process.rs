@@ -106,14 +106,15 @@ fn held_child() {
 }
 
 /// The child of the lock case: takes the lock on the file it is given, then runs a command holding it that writes to
-/// the pipe beside it and sleeps; it is killed while that command runs.
+/// one pipe beside it and runs until the other closes; it is killed while that command runs.
 #[test]
 #[ignore = "the child the lock case starts"]
 fn locking_child() {
     let lock = File::open(argument()).expect("the lock file");
     flock(&lock, FlockOperation::LockExclusive).expect("the lock");
-    let started = format!("{}.started", argument());
-    let argv = ["sh", "-c", "echo started > \"$1\"; exec sleep 3", "sh", &started].map(String::from);
+    let [started, end] = ["started", "end"].map(|pipe| format!("{}.{pipe}", argument()));
+    let script = "{ echo started > \"$1\"; read line; } < \"$2\"";
+    let argv = ["sh", "-c", script, "sh", &started, &end].map(String::from);
     let command = Command::new(argv, Duration::from_secs(30)).hold(lock.as_fd());
     writeln!(std::io::stdout(), "ready:").expect("the parent reads");
     System::default().run(&command).expect("it runs");
@@ -257,8 +258,18 @@ fn a_held_lock_outlives_its_killed_taker_until_the_command_ends() {
     let path = dir.path().join("lock");
     std::fs::write(&path, "").expect("the lock file");
     let started = dir.path().join("lock.started");
-    let made = Spawn::new("mkfifo").arg(&started).status().expect("mkfifo runs");
-    assert!(made.success(), "the pipe is made");
+    let end = dir.path().join("lock.end");
+    let made = Spawn::new("mkfifo")
+        .args([&started, &end])
+        .status()
+        .expect("mkfifo runs");
+    assert!(made.success(), "the pipes are made");
+    // Open for both, it waits for no reader; the command ends once it is closed, by a test that failed too.
+    let end = File::options()
+        .read(true)
+        .write(true)
+        .open(end)
+        .expect("the end's pipe");
     let mut taker = Helper::start("locking_child", &path.display().to_string());
     taker.ready();
     let heard = within(Duration::from_secs(10), move || {
@@ -272,7 +283,7 @@ fn a_held_lock_outlives_its_killed_taker_until_the_command_ends() {
         flock(&other, FlockOperation::NonBlockingLockExclusive).is_err(),
         "the lock went with its taker"
     );
-    // The command sleeps 3 s from its start; the lock is free once it ends.
+    drop(end);
     let freed = within(Duration::from_secs(10), move || {
         flock(&other, FlockOperation::LockExclusive).is_ok()
     });
