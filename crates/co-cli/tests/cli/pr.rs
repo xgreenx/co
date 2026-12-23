@@ -187,7 +187,7 @@ impl Case {
         let compared = json!({
             "status": "ahead",
             "files": [{"filename": "docs/flow.md", "status": "modified", "patch": "@@ -1 +1 @@", "changes": 2}],
-            "merge_base_commit": {"sha": "base"},
+            "merge_base_commit": {"sha": "b".repeat(40)},
         });
         let repository = json!({"default_branch": "main"});
         let script = [

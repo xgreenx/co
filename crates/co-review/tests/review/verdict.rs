@@ -1192,7 +1192,7 @@ fn a_covers_check_names_one_decision_id() -> Outcome {
 #[test]
 fn a_verdict_names_a_full_sha() -> Outcome {
     let bench = Bench::seated(&[])?;
-    for sha in [None, Some("abc"), Some("A".repeat(40).leak() as &str)] {
+    for sha in [None, Some("abc"), Some("g".repeat(40).leak() as &str)] {
         let done = bench.co("peer").verdict(&Judgment {
             decision: Some(Decision::Changes),
             sha,

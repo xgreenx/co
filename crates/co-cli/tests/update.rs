@@ -25,7 +25,7 @@ use co_cli::cmd::update::{
 use co_cli::{Cli, Company, Context};
 use co_core::company::PROGRAM_REPOSITORY;
 use co_core::daemon::{Route, Socket, Unanswered, ask};
-use co_core::{At, Build, Env, Home, PullRequestRef, Refusal, SystemClock, Unwound, WATCHER};
+use co_core::{At, Build, Env, Home, PullRequestRef, Refusal, Sha, SystemClock, Unwound, WATCHER};
 use co_fixtures::github::{FakeGitHub, Repo};
 use co_fixtures::store::GitStore;
 use co_fixtures::tasks::{AT, Stopped};
@@ -447,13 +447,18 @@ impl Fails for Tree {
     }
 }
 
+/// The commit `text` names.
+fn sha(text: &str) -> Sha {
+    text.parse().expect("a sha")
+}
+
 /// A run of the checks of `rev` on its repository's main that ended in success.
 fn checked(rev: &str) -> ActionsRun {
     ActionsRun {
         path: ".github/workflows/ci.yml".to_owned(),
         head_repo: PROGRAM_REPOSITORY.to_owned(),
         head_branch: "main".to_owned(),
-        head_sha: rev.to_owned(),
+        head_sha: sha(rev),
         status: "completed".to_owned(),
         conclusion: Some(Conclusion::Success),
         event: "push".to_owned(),
@@ -689,9 +694,9 @@ impl Squashed {
     /// GitHub names a request of head `head` against `base` for the commit.
     fn request(&mut self, head: &str, base: &str) {
         let merged = Merged {
-            commit: self.rev.clone(),
+            commit: sha(&self.rev),
             base: base.to_owned(),
-            head_sha: head.to_owned(),
+            head_sha: sha(head),
         };
         self.github.merged_as.insert(self.rev.clone(), vec![merged]);
     }
@@ -802,7 +807,7 @@ fn a_passed_request_proves_nothing_after_a_red_on_main_or_of_other_files() {
         }),
         ("no request", unproven, |s| s.github.merged_as.clear()),
         ("another request's merge", unproven, |s| {
-            let before = s.before.clone();
+            let before = sha(&s.before);
             s.github
                 .merged_as
                 .values_mut()
@@ -820,7 +825,7 @@ fn a_passed_request_proves_nothing_after_a_red_on_main_or_of_other_files() {
             *s.runs(&head) = runs
                 .into_iter()
                 .map(|r| ActionsRun {
-                    head_sha: head.clone(),
+                    head_sha: sha(&head),
                     ..r
                 })
                 .collect();
@@ -834,7 +839,7 @@ fn a_passed_request_proves_nothing_after_a_red_on_main_or_of_other_files() {
             *s.runs(&head) = runs
                 .into_iter()
                 .map(|r| ActionsRun {
-                    head_sha: head.clone(),
+                    head_sha: sha(&head),
                     ..r
                 })
                 .collect();

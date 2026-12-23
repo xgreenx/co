@@ -4,8 +4,7 @@
 use std::collections::BTreeSet;
 use std::path::Path;
 
-use co_core::{DEVELOPER, Decision, Plan, PushRef, Refusal, Scope, Subject, SubjectError, System, Tags, Verdict};
-use co_github::github::gh::is_full_sha;
+use co_core::{DEVELOPER, Decision, Plan, PushRef, Refusal, Scope, Sha, Subject, SubjectError, System, Tags, Verdict};
 use co_store::roster::Roster;
 use co_store::store::Write;
 use co_store::task::{SinceSize, Task, TaskFile, Tasks};
@@ -288,13 +287,14 @@ impl Company<'_> {
             }
             _ => {}
         }
-        let sha = match (subject, asked.sha) {
+        let judged = match (subject, asked.sha.map(str::parse::<Sha>)) {
             (Subject::Route, _) => None,
-            (_, Some(sha)) if is_full_sha(sha) => Some(sha),
+            (_, Some(Ok(sha))) => Some(sha),
             _ => {
                 return Err(Refusal::new("name the judged commit as a full 40-character sha: --sha <sha>").into());
             }
         };
+        let sha = judged.as_ref().map(Sha::as_str);
         let pr = matches!(subject, Subject::PullRequest(_)).then_some(OnPr {
             url: &key,
             live: asked.live,

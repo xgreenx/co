@@ -5,7 +5,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 use std::time::Duration;
 
-use co_core::{Approvals, At, NoteId, Refusal, WATCHER};
+use co_core::{Approvals, At, NoteId, Refusal, Repo, WATCHER};
 use co_github::{GitHub, GitHubError};
 use co_ledger::LogError;
 use co_ledger::notes::{self, Move, Notes, Quotation, Source};
@@ -57,17 +57,17 @@ pub enum SourcesError {
 /// A file a note rests on, and what a pass found there.
 struct Files<'g, G> {
     github: &'g G,
-    read: BTreeMap<(String, String), Result<Option<String>, GitHubError>>,
+    read: BTreeMap<(Repo, String), Result<Option<String>, GitHubError>>,
 }
 
 impl<G: GitHub> Files<'_, G> {
     /// Why the words `quote` do not stand in the file `path` of `repository`, none when they do. An error says nothing
     /// of the file.
-    fn lacks(&mut self, repository: &str, path: &str, quote: &str) -> Result<Option<String>, &GitHubError> {
+    fn lacks(&mut self, repository: &Repo, path: &str, quote: &str) -> Result<Option<String>, &GitHubError> {
         let github = self.github;
         let text = self
             .read
-            .entry((repository.to_owned(), path.to_owned()))
+            .entry((repository.clone(), path.to_owned()))
             .or_insert_with(|| github.file_text(repository, path, DEFAULT_BRANCH));
         match text {
             Ok(Some(text)) if Quotation::of(quote).stands_in(text) => Ok(None),

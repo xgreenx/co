@@ -4,15 +4,15 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use co_core::{Command, CommandRunner, Env, GitDir, Refusal, System};
-use co_github::github::gh::ORIGIN_MAIN;
-use co_github::{Gh, GitHub};
+use co_github::github::checkout::ORIGIN_MAIN;
+use co_github::{Git, GitReads};
 
 /// How long the fetch of main's head may take.
 const FETCH: Duration = Duration::from_secs(60);
 
 /// origin's main in the main checkout, read with the real git and gh.
 pub struct MainHead<'m> {
-    gh: Gh,
+    git: Git,
     env: Env,
     main: &'m Path,
 }
@@ -23,25 +23,25 @@ impl<'m> MainHead<'m> {
         let real = env.clone().real();
         let tool = |name: &str| real.which_real(name, main).unwrap_or_else(|| PathBuf::from(name));
         MainHead {
-            gh: Gh::new(tool("gh"), tool("git")),
+            git: Git::new(tool("git")),
             env: real.for_repo(),
             main,
         }
     }
 
-    /// The git and gh that read the checkout.
-    pub(crate) fn gh(&self) -> &Gh {
-        &self.gh
+    /// The git that reads the checkout.
+    pub(crate) fn git(&self) -> &Git {
+        &self.git
     }
 
     /// The commit origin/main names, fetched first only when the checkout has none: a card's pin. The checkout's ref
     /// files answer it, and git only where they do not.
     pub fn pin(&self) -> Result<String, Refusal> {
         if let Some(head) = GitDir::of(self.main).and_then(|git| git.commit(ORIGIN_MAIN)) {
-            return Ok(head);
+            return Ok(head.into());
         }
-        if let Ok(Some(head)) = self.gh.commit(self.main, ORIGIN_MAIN) {
-            return Ok(head);
+        if let Ok(Some(head)) = self.git.commit(self.main, ORIGIN_MAIN) {
+            return Ok(head.into());
         }
         self.fetched()
     }
@@ -58,9 +58,9 @@ impl<'m> MainHead<'m> {
                     "cannot fetch origin main: {e}; fetch it, or pass --pin <commit>"
                 ))
             })?;
-        let head = self.gh.commit(self.main, ORIGIN_MAIN);
+        let head = self.git.commit(self.main, ORIGIN_MAIN);
         let head = head.inspect_err(|error| tracing::warn!(%error, "origin/main does not read"));
-        head.ok().flatten().ok_or_else(|| {
+        head.ok().flatten().map(String::from).ok_or_else(|| {
             Refusal::new("origin/main is unreadable in the main checkout: fetch it, or pass --pin <commit>")
         })
     }

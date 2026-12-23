@@ -169,12 +169,15 @@ impl Send {
         let Some((pr, sha)) = self.merge.clone().zip(self.sha.clone()) else {
             return Ok(None);
         };
-        let tested_on = github()?.merge_base(pr.repo.as_str(), MAIN, &sha).map_err(|e| {
-            Refusal::new(format!(
-                "cannot read the main commit {sha} was tested on, its merge base with {}'s {MAIN}: {e}",
-                pr.repo
-            ))
-        })?;
+        let tested_on = github()?
+            .merge_base(&pr.repo, MAIN, &sha)
+            .map(String::from)
+            .map_err(|e| {
+                Refusal::new(format!(
+                    "cannot read the main commit {sha} was tested on, its merge base with {}'s {MAIN}: {e}",
+                    pr.repo
+                ))
+            })?;
         Ok(Some(MergeAsk { pr, sha, tested_on }))
     }
 }

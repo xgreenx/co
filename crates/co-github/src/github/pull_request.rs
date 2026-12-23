@@ -5,7 +5,7 @@ use std::fmt;
 use std::str::FromStr;
 use std::sync::LazyLock;
 
-use co_core::{AskedMethod, At, PullRequestRef, company};
+use co_core::{AskedMethod, At, PullRequestRef, Sha, company};
 use serde::{Deserialize, Serialize};
 
 use crate::github::login::{BOT_LOGIN, FirstLine, Login, OWNER_LOGIN};
@@ -92,11 +92,11 @@ pub struct PullRequest {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Merged {
     /// The commit its merge made on the base branch.
-    pub commit: String,
+    pub commit: Sha,
     /// Its base branch.
     pub base: String,
     /// Its head commit.
-    pub head_sha: String,
+    pub head_sha: Sha,
 }
 
 impl PullRequest {
@@ -129,7 +129,7 @@ pub struct ListedPr {
     /// Who opened it.
     pub author: Login,
     /// Its head commit.
-    pub head_sha: String,
+    pub head_sha: Sha,
     /// The paths it changes.
     pub files: Vec<String>,
     /// Open, merged or closed.

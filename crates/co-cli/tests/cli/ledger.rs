@@ -681,7 +681,7 @@ fn resting(text: &str, question: &str, source: Source) -> Form {
 /// A source no decision is.
 fn flow() -> Source {
     Source::File {
-        repository: "ada/company".into(),
+        repository: "ada/company".parse().expect("a repo"),
         path: "docs/flow.md".into(),
         quote: "a hold".into(),
     }

@@ -92,10 +92,10 @@ fn the_main_checkout_is_gits_from_the_checkout_and_its_linked_work_tree() -> Out
 fn a_shared_ref_is_read_from_its_file_and_from_packed_refs() -> Outcome {
     let clone = Clone::open()?;
     let tree = GitDir::of(&clone.tree()).ok_or("git files that answer")?;
-    assert_eq!(tree.commit(ORIGIN_MAIN), Some(clone.head.clone()));
+    assert_eq!(tree.commit(ORIGIN_MAIN), Some(clone.head.parse()?));
     clone.main().run(&["pack-refs", "--all"]);
     assert!(!clone.main().join(".git").join(ORIGIN_MAIN).exists());
-    assert_eq!(tree.commit(ORIGIN_MAIN), Some(clone.head.clone()));
+    assert_eq!(tree.commit(ORIGIN_MAIN), Some(clone.head.parse()?));
     Ok(())
 }
 

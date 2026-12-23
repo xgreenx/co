@@ -61,7 +61,7 @@ impl Desk {
                 quote: "waited".into(),
             }),
             source: Source::File {
-                repository: REPO.into(),
+                repository: REPO.parse().expect("a repo"),
                 path: path.into(),
                 quote: QUOTE.into(),
             },

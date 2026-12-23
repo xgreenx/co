@@ -26,6 +26,7 @@ mod refusal;
 mod replace;
 mod role;
 mod row_id;
+mod sha;
 pub mod shlex;
 mod staff;
 mod subject;
@@ -69,6 +70,7 @@ pub use role::{
     SECURITY_AUDITOR, TEAM_LEAD, WATCHER,
 };
 pub use row_id::{DecisionId, NoteId, ReminderId, RowId, RowIdError};
+pub use sha::{NotASha, Sha};
 pub use staff::{Paused, StaffList, StaffRoute, StaffRow};
 pub use subject::{PullRequestRef, PushRef, ReleaseRef, Repo, RepoError, Subject, SubjectError};
 pub use template::{Template, TemplateError};

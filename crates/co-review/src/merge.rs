@@ -4,7 +4,7 @@
 use std::fmt::{self, Display, Formatter};
 
 use co_core::company::OWNER;
-use co_core::{Decision, GateName, MANAGER, MergedBy, PullRequestRef, Refusal};
+use co_core::{Decision, GateName, MANAGER, MergedBy, PullRequestRef, Refusal, Sha};
 use co_github::{
     FileDiff, GitHub, GitHubError, GitHubReview, MergeMethod, MergeStatus, Merger, Note, PrState, RollupState,
 };
@@ -20,7 +20,7 @@ pub struct MergeRequest<'a> {
     /// The PR.
     pub pr: &'a PullRequestRef,
     /// The head to merge.
-    pub sha: &'a str,
+    pub sha: &'a Sha,
     /// Whether its merger read the points and the checks a call without it stopped on.
     pub read: bool,
 }
@@ -168,7 +168,7 @@ impl Company<'_> {
         if merge.state != PrState::Open {
             return refused(format!("{pr} is {}.", merge.state));
         }
-        if ci.head != sha {
+        if ci.head != sha.as_str() {
             return refused(format!("{pr} is at {}, not {sha}: read what changed first.", ci.head));
         }
         if ci.draft {
@@ -224,7 +224,7 @@ impl Company<'_> {
                 ));
             }
         }
-        let methods = github.merge_methods(repo.as_str()).map_err(failed)?;
+        let methods = github.merge_methods(repo).map_err(failed)?;
         let asked = self.config.approvals.merge.method_of(repo);
         match methods.choose(asked, merge.rebaseable) {
             Some(method) => Ok(Mergeable { request, method }),

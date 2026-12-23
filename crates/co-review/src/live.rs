@@ -34,7 +34,7 @@ impl Live {
         let read = || {
             let got = github.pull_request(Some(&url), None, Path::new("."))?;
             if sha.is_some_and(|sha| sha != got.head_sha) {
-                let commits = github.pr_commits(pr)?.into_iter().collect();
+                let commits = github.pr_commits(pr)?.into_iter().map(String::from).collect();
                 return Ok(Live {
                     head: got.head_sha,
                     commits,
