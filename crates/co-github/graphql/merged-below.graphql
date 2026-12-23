@@ -1,0 +1,20 @@
+# The PRs that a PR's last 100 commits belong to, with the commit each was merged as. `co next`, `co queue` and
+# `co verdict` ask it for a PR whose verdicts were given while it stood on another PR. A parent of the merge commit
+# would be one connection more for each node, and twenty times the cost.
+fragment MergedBelow on PullRequest {
+  commits(last: 100) {
+    nodes {
+      commit {
+        associatedPullRequests(first: 20) {
+          nodes {
+            number
+            headRefOid
+            baseRefName
+            baseRepository { nameWithOwner }
+            mergeCommit { oid }
+          }
+        }
+      }
+    }
+  }
+}

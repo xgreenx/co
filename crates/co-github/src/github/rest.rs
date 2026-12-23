@@ -215,18 +215,18 @@ struct RepoName {
 /// A workflow run, at its latest attempt.
 #[derive(Debug, Deserialize)]
 pub(crate) struct Run {
-    id: u64,
-    html_url: String,
+    pub(crate) id: u64,
+    pub(crate) html_url: String,
     path: String,
     /// None once the fork it came from is gone.
     head_repository: Option<RepoName>,
     /// None for a run of no branch.
-    head_branch: Option<String>,
-    head_sha: Sha,
+    pub(crate) head_branch: Option<String>,
+    pub(crate) head_sha: Sha,
     event: RunEvent,
     status: RunStatus,
     conclusion: Option<Conclusion>,
-    run_attempt: u64,
+    pub(crate) run_attempt: u64,
     run_started_at: Stamp,
 }
 
@@ -255,7 +255,7 @@ pub(crate) struct Approval {
 /// What the person said.
 #[derive(Debug, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "lowercase")]
-enum ApprovalState {
+pub(crate) enum ApprovalState {
     Approved,
     Rejected,
     #[serde(other)]

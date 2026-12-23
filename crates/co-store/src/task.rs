@@ -245,6 +245,10 @@ pub struct Task {
     pub resolutions: IndexMap<String, Recorded<Resolved>>,
     /// Where its last move placed it, which counts while it is open.
     pub moved: Option<Place>,
+    /// Since when the owner has it paused; none while it goes on.
+    pub paused: Option<At>,
+    /// The last setting of whether its pull requests merge without the owner; none before the first.
+    pub without_owner: Option<bool>,
     /// Every event, in order.
     pub events: Vec<Event>,
 }
@@ -409,6 +413,11 @@ impl Task {
                     since: event.at,
                 });
             }
+            Body::Paused(_) => {
+                self.paused.get_or_insert(event.at);
+            }
+            Body::Resumed(_) => self.paused = None,
+            Body::MergesWithoutOwner(set) => self.without_owner = Some(set.on),
             Body::ReposAdded(added) => self.repos.extend(added.repos.iter().cloned()),
             Body::ReposRemoved(removed) => self.repos.retain(|r| !removed.repos.contains(r)),
             // A grant, a window, what they ran, what its leads heard and an old landing order stay in `events`; the
@@ -442,6 +451,11 @@ impl Task {
     /// Where it stands; none while nobody has placed it, and none once it is closed.
     pub fn place(&self) -> Option<Place> {
         self.moved.filter(|_| self.open())
+    }
+
+    /// Whether its pull requests merge without the owner, which they do until somebody sets it otherwise.
+    pub fn merges_without_owner(&self) -> bool {
+        self.without_owner.unwrap_or(true)
     }
 
     /// The order of the company's list: the open tasks by orbit, on each the longest placed first, then those without

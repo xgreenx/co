@@ -463,6 +463,10 @@ impl Carries for MainMerge {
         Ok(false)
     }
 
+    fn on_base(&mut self, _url: &str, _verdict: &Verdict) -> Result<bool, CarryError> {
+        Ok(true)
+    }
+
     fn hold(&mut self, _held: bool) {}
 
     fn expect(&mut self, _urls: &[&str]) {}
