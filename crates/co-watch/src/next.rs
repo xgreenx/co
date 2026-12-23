@@ -184,7 +184,7 @@ impl fmt::Display for Next {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let none = self.moves.is_empty() && self.asks.is_empty() && self.learned.is_empty();
         if none && self.red.is_empty() && self.unread.is_empty() {
-            return writeln!(f, "nothing waits on you");
+            return writeln!(f, "nothing waits on you; the watcher wakes you when something does");
         }
         for m in &self.moves {
             let on = if m.pr.is_empty() {

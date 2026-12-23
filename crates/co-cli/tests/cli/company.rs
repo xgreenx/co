@@ -521,8 +521,11 @@ fn a_plan_edit_briefs_only_the_members_its_changed_rows_name() {
         post.mail("developer"),
         [(Kind::Ask, case.brief("developer", &format!("{ROW_A}\n")))]
     );
+    case.hire("dev-ring", "developer");
     let row = "| C. watcher | dry-peer | `build/co/turnwatch.py` |";
-    let out = case.plan(&format!("{OWNED}{row}\n"));
+    let out = case.plan(&format!("{OWNED}{row}\n| D. ring | dev-ring | `build/co/cli.py` |\n"));
+    let unreached = format!("{}: D names dev-ring, who is not on the task", case.task);
+    assert!(out.contains(&unreached), "{out}");
     assert!(out.contains("to local_peer: dry-peer"), "{out}");
     assert_eq!(
         post.mail("peer"),
