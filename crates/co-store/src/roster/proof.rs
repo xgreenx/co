@@ -24,7 +24,7 @@ pub enum Proof<'p> {
         id: WordId,
         /// When the owner said it.
         at: At,
-        /// What the owner typed.
+        /// What the owner typed, or the sentence of a form without text.
         typed: &'p str,
     },
 }

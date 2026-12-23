@@ -1,5 +1,6 @@
 //! What the owner's words change in a task's log, each once, and what takes them back.
 
+use std::collections::BTreeSet;
 use std::fs;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -514,6 +515,37 @@ fn an_item_put_off_comes_back_by_itself_or_by_a_word() {
 }
 
 /// `hours` after [`AT`].
+/// Break: lift nothing; lift on a word said before the last stop; or write a line again for a word that lifted, or where
+/// no hold stands.
+#[test]
+fn a_go_on_lifts_the_stop_before_it_once() {
+    let desk = Desk::open();
+    let roster = || Roster::of(desk.tasks.store()).expect("the staff log");
+    let said = |form, hour, word| Said {
+        at: at(hour),
+        ..desk.words.press("this Mac, Safari", form, word).expect("a word")
+    };
+    let work = |said: &Said, held| assert_eq!(desk.applied(said).expect("a change"), Applied::Work { held });
+
+    let idle = said(1, 1, Word::GoOn);
+    work(&idle, false);
+    assert_eq!(roster().lifts, BTreeSet::new(), "nothing to lift");
+
+    work(&said(2, 0, Word::Stop), true);
+    let before = desk.applied(&said(3, 0, Word::GoOn)).expect_err("a refusal");
+    assert!(matches!(before, NotChanged::Lift(_)), "{before}");
+    assert!(roster().hold.is_some());
+
+    let go_on = said(4, 1, Word::GoOn);
+    work(&go_on, false);
+    assert_eq!(roster().hold, None);
+    assert_eq!(roster().lifts, BTreeSet::from(["W-0004".to_owned()]));
+
+    work(&said(5, 2, Word::Stop), true);
+    work(&go_on, true);
+    assert!(roster().hold.is_some(), "a word lifts once");
+}
+
 fn at(hours: u64) -> At {
     AT.parse::<At>().expect("a moment") + Duration::from_secs(3600 * hours)
 }
