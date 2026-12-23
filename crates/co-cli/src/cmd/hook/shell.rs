@@ -3,7 +3,7 @@
 //! words, not a whole shell: quotes, escapes, comments and heredoc bodies are honoured, and a command inside a quoted
 //! substitution is not seen.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::fmt;
 use std::iter;
 use std::sync::LazyLock;
@@ -188,22 +188,56 @@ impl Ran {
 
     /// `line` without the bodies of its heredocs and without its comment lines, whose apostrophes open no quote.
     pub fn without_heredocs(line: &str) -> String {
-        let mut script = String::new();
-        let mut ends: Vec<String> = Vec::new();
+        Script::from(line).commands
+    }
+}
+
+/// A line's heredoc.
+#[derive(Debug, PartialEq, Eq)]
+pub struct Heredoc {
+    /// The text line that opens it, which names the program that reads it.
+    pub opened_by: String,
+    /// Its text.
+    pub body: String,
+}
+
+/// A command line taken apart.
+#[derive(Debug, Default)]
+pub struct Script {
+    /// Its commands, without heredocs' bodies and comment lines.
+    pub commands: String,
+    /// Its heredocs, in order.
+    pub heredocs: Vec<Heredoc>,
+}
+
+impl From<&str> for Script {
+    fn from(line: &str) -> Script {
+        let mut script = Script::default();
+        let mut open: VecDeque<(String, Heredoc)> = VecDeque::new();
         for text in line.lines() {
-            match ends.first() {
-                Some(end) if text.trim() == end => {
-                    ends.remove(0);
+            if let Some((end, heredoc)) = open.front_mut() {
+                if text.trim() != end {
+                    heredoc.body.push_str(text);
+                    heredoc.body.push('\n');
+                    continue;
                 }
-                Some(_) => {}
-                None if text.trim_start().starts_with('#') => {}
-                None => {
-                    ends.extend(HEREDOC.captures_iter(text).map(|found| found[1].to_owned()));
-                    script.push_str(text);
-                    script.push('\n');
-                }
+                script.heredocs.extend(open.pop_front().map(|(_, heredoc)| heredoc));
+                continue;
             }
+            if text.trim_start().starts_with('#') {
+                continue;
+            }
+            open.extend(HEREDOC.captures_iter(text).map(|found| {
+                let heredoc = Heredoc {
+                    opened_by: text.to_owned(),
+                    body: String::new(),
+                };
+                (found[1].to_owned(), heredoc)
+            }));
+            script.commands.push_str(text);
+            script.commands.push('\n');
         }
+        script.heredocs.extend(open.into_iter().map(|(_, heredoc)| heredoc));
         script
     }
 }

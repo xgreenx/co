@@ -384,6 +384,9 @@ pub enum Trigger {
     /// A pattern found in the path of a file the call wrote, with a tool or in a Bash line, by the same test as a note's
     /// event.
     Wrote(Pattern),
+    /// A pattern found in the text of a program the call writes, or hands to an interpreter in a heredoc or an argument.
+    /// A program that stands in a file already is not read.
+    Program(Pattern),
     /// A pattern found in a tool's output, a failed call's too.
     Output(Pattern),
     /// A pattern found in a company message: its header line, then its text.
@@ -420,6 +423,9 @@ impl Trigger {
                 call.ran().iter().any(|ran| pattern.is_in(&ran.to_string()))
             }
             (Trigger::Wrote(pattern), Event::Call { call, .. }) => call.wrote().iter().any(|path| pattern.is_in(path)),
+            (Trigger::Program(pattern), Event::Call { call, .. }) => {
+                call.tool.programs().iter().any(|text| pattern.is_in(text))
+            }
             (Trigger::Output(pattern), Event::Call { call, .. }) => pattern.is_in(call.output()),
             (Trigger::Message(pattern), Event::Message { text, .. })
             | (Trigger::Prompt(pattern), Event::Prompt { text, .. }) => pattern.is_in(text),
