@@ -278,10 +278,7 @@ impl Build {
     /// What the owner's page never shows, as `page.toml` lists it. Without the file this refuses, so that no answer
     /// goes out unjudged.
     pub fn unnamed(&self) -> Result<PageList, ConfigError> {
-        Ok(PageList::of(match self.toml::<PageFile>(PAGE) {
-            Err(ConfigError::Read { .. }) => Vec::new(),
-            read => read?.unnamed,
-        }))
+        Ok(PageList::of(self.toml::<PageFile>(PAGE)?.unnamed))
     }
 
     /// The company's own texts that `co recall` searches, as `recall.toml` lists them; none without the file.

@@ -19,7 +19,7 @@ use crate::subject::{PullRequestRef, Repo};
 /// No letter or digit before what follows.
 const START: &str = "(?:^|[^A-Za-z0-9])";
 /// No digit after a number.
-const END: &str = "";
+const END: &str = "(?:[^0-9]|$)";
 /// No letter or digit after a word.
 const STOP: &str = "(?:[^A-Za-z0-9]|$)";
 /// What may stand between a repository, the word and the number.
@@ -170,7 +170,7 @@ impl PageList {
             let Some(task) = entry.task() else { continue };
             let held = stored.get(task);
             let found = held.is_some_and(|held| entry.stands_in(held));
-            if found && !matches!(entry, Unnamed::Task(_)) {
+            if !matches!(entry, Unnamed::Task(_)) {
                 continue;
             }
             hidden.add(&Unnamed::Task(task.clone()));
@@ -252,7 +252,7 @@ impl Hidden {
         for PullRequestRef { repo, number } in self.prs {
             // The list names few of them, so its repository and its number, anywhere in a record, are enough.
             let of = format!("(?i)(?:^|[^A-Za-z0-9_.-]){}(?:[^A-Za-z0-9_-]|$)", escape(repo.name()));
-            let number = format!("{START}0*{number}{STOP}");
+            let number = format!("(?i){START}(?:{PR}{GAP}{{0,3}})?0*{number}{STOP}");
             name(vec![of, number.clone()], None);
             name(vec![number], Some(repo));
         }
@@ -317,7 +317,7 @@ impl PageScreen {
             .collect();
         self.names.iter().any(|name| {
             name.within.as_ref().is_none_or(|repo| repos.contains(repo))
-                && name.at.clone().all(|at| found.iter().any(|text| text.matched(at)))
+                && found.iter().any(|text| name.at.clone().all(|at| text.matched(at)))
         })
     }
 
