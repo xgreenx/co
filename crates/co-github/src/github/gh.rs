@@ -19,8 +19,8 @@ use crate::github::pull_request::{
     PrText, PullRequest, SearchHit, SearchKind, Settlement,
 };
 use crate::github::rest::{
-    Comment, CommitName, Compared, GitCommit, ListedIssue, MergeBase, MergeSettings, Pull, Repository, Review, RunJob,
-    Runs, Side, Standing, Written,
+    Comment, CommitName, Compared, GitCommit, ListedIssue, MergeBase, MergeSettings, Pull, Repository, Review, Runs,
+    Side, Standing, Written,
 };
 use crate::github::{ByPr, GitHub, Merger, Result};
 

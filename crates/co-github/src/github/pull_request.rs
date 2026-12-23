@@ -4,7 +4,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::sync::LazyLock;
 
-use co_core::{AskedMethod, At, PrState, PullRequestRef, Sha, company};
+use co_core::{AskedMethod, At, PrState, PullRequestRef, company};
 use indexmap::IndexSet;
 use serde::Deserialize;
 
