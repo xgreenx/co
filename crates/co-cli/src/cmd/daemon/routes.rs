@@ -57,6 +57,7 @@ use co_store::queue::Queues;
 use co_store::task::KeptFiles;
 use co_usage::Tally;
 use co_watch::deploys::RunNews;
+use co_watch::headchecks::HeadChecks;
 use co_watch::hook::{Arrivals, GitHubSettlements, Misses};
 use co_watch::next::{NextRoute, Nexts};
 use co_watch::prs::{Hears, Prs};
@@ -339,12 +340,13 @@ impl<'d> Routes<'d> {
     ) -> Result<Handlers, Refusal> {
         let Daemon { home, store, id, .. } = self.daemon;
         let staff = self.staff.clone();
+        let checks = Arc::new(HeadChecks::of(self.github.clone()));
         let route = self
             .daemon
-            .notices(&self.room, staff.clone(), self.github.clone(), self.clock.clone())?;
+            .notices(&self.room, staff.clone(), checks.clone(), self.clock.clone())?;
         let prs = Arc::new(Prs::of(
             staff.clone(),
-            self.github.clone(),
+            checks,
             self.screens.clone(),
             self.clock.clone(),
             self.room.clone(),
