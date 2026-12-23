@@ -1,15 +1,17 @@
-//! `wait.add`, `wait.edit`, `wait.done`, `wait.list` and `wait.follow`: the daemon's answers on the owner's list. Who manages is the
-//! daemon's to know, from the caller's process and the staff, never the ask's to say.
+//! `wait.add`, `wait.edit`, `wait.done`, `wait.list`, `wait.blockers` and `wait.follow`: the daemon's answers on the
+//! owner's list. Who manages is the daemon's to know, from the caller's process and the staff, never the ask's to say.
 
 use std::fmt;
+use std::sync::Arc;
 use std::time::Instant;
 
 use co_core::details::Draft;
-use co_core::{At, OneLine as _, PullRequestRef, Refusal};
+use co_core::{At, OneLine as _, PullRequestRef, Refusal, TooLong};
 
 use crate::answer::{Answer, Asking};
 use crate::awaited::{
-    Add, AddRoute, DoneRoute, Edit, EditRoute, Follow, FollowRoute, Followed, Item, Link, ListRoute, NotListed,
+    Add, AddRoute, BlockersRoute, DoneRoute, Edit, EditRoute, Follow, FollowRoute, Followed, Item, Link, ListRoute,
+    NotListed, OwnersBlocker,
 };
 use crate::messages::mailroom::Mailroom;
 use crate::messages::record::{Awaited, AwaitedDone, AwaitedEdited, AwaitedRun, Ending, Record, RunEnding};
@@ -28,9 +30,10 @@ impl Sending {
         }
     }
 
-    /// Refused when `what` is empty, of more than one line or holds a credential.
+    /// Refused when `what` is empty, too long, of more than one line or holds a credential.
     fn sentence(&self, what: &str) -> Result<(), Refusal> {
         self.check(what)?;
+        TooLong::check(what).map_err(|e| Refusal::new(e.to_string()))?;
         match what.is_one_line() {
             true => Ok(()),
             false => Err(Refusal::new(
@@ -206,26 +209,60 @@ impl Answer<ListRoute> for Sending {
     }
 }
 
-impl Answer<FollowRoute> for Sending {
-    /// The list at once when the caller holds none or another, else once it changes, until the poll ends. Whether the
+/// Where the daemon reads the open blockers to the owner.
+pub trait Blockers: Send + Sync {
+    /// Each one, task by task, with its words where `reader` may read the task's texts.
+    fn to_owner(&self, reader: &Asking) -> Result<Vec<OwnersBlocker>, Refusal>;
+}
+
+/// The `wait.blockers` and `wait.follow` answers: the owner's list with the blockers beside its items.
+#[derive(Clone)]
+pub struct Following {
+    /// The mailroom that holds the items, and who manages.
+    pub sending: Sending,
+    /// The blockers.
+    pub blockers: Arc<dyn Blockers>,
+}
+
+impl Answer<BlockersRoute> for Following {
+    fn answer(&self, asking: &Asking, (): ()) -> Result<Vec<OwnersBlocker>, Refusal> {
+        self.blockers.to_owner(asking)
+    }
+}
+
+impl Answer<FollowRoute> for Following {
+    /// The list at once when the caller holds none or another, else once its items change or the poll ends. Whether the
     /// caller manages is read before the wait and after it, so a follower that stops managing learns of it by its next
     /// poll and gets no list.
-    fn answer(&self, asking: &Asking, Follow { known, poll }: Follow) -> Result<Followed, Refusal> {
-        if !self.manages(asking)? {
+    fn answer(&self, asking: &Asking, follow: Follow) -> Result<Followed, Refusal> {
+        if !self.sending.manages(asking)? {
             return Ok(Followed::NotManager);
         }
-        let found = self
-            .room
-            .wait(Instant::now() + poll.min(FollowRoute::POLL), |mailroom| {
-                let changes = mailroom.list_changes();
-                (known != Some(changes)).then(|| Followed::List {
+        let Follow { known, blockers, poll } = follow;
+        let moved = |now: &[OwnersBlocker]| {
+            let held = blockers.as_ref();
+            held.is_some_and(|held| !now.iter().map(|blocker| &blocker.blocker).eq(held))
+        };
+        let room = &self.sending.room;
+        if !moved(&self.blockers.to_owner(asking)?) {
+            room.wait(Instant::now() + poll.min(FollowRoute::POLL), |mailroom| {
+                (known != Some(mailroom.list_changes())).then_some(())
+            });
+        }
+        if !self.sending.manages(asking)? {
+            return Ok(Followed::NotManager);
+        }
+        let blockers = self.blockers.to_owner(asking)?;
+        Ok(room.read(|mailroom| {
+            let changes = mailroom.list_changes();
+            match known != Some(changes) || moved(&blockers) {
+                true => Followed::List {
                     changes,
                     items: items(mailroom),
-                })
-            });
-        Ok(match self.manages(asking)? {
-            true => found.unwrap_or(Followed::Unchanged),
-            false => Followed::NotManager,
-        })
+                    blockers,
+                },
+                false => Followed::Unchanged,
+            }
+        }))
     }
 }

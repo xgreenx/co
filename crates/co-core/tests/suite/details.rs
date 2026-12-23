@@ -1,6 +1,7 @@
 //! What an item that waits for the owner says of itself: read from a command's options, and whole or refused.
 
-use co_core::details::{Choice, Details, Draft, DraftError, Hold, Say};
+use co_core::LONGEST_TEXT;
+use co_core::details::{Choice, Details, Draft, DraftError, Hint, Hold, Say};
 
 /// The answer `text`.
 fn say(text: &str) -> Say {
@@ -14,10 +15,11 @@ fn draft(choices: &[&str]) -> Draft {
         task: Some("T-0001".parse().expect("a task")),
         step: Some("Drawn.".to_owned()),
         why: Some("The printer waits.".to_owned()),
-        act: Some(vec!["Open it.".to_owned()]),
+        act: Some(vec!["Press it.".to_owned()]),
         because: Some("It is cheaper.".to_owned()),
         choices: Some(choices.collect()),
         takes: Some("one press".to_owned()),
+        by: Some("no hurry".to_owned()),
         undo: Some("Until it prints.".to_owned()),
         holds: None,
     }
@@ -83,6 +85,57 @@ fn what_stands_still_is_a_member_a_task_s_row_or_an_item() {
     }
 }
 
+/// Break: measure bytes, and a text of other letters is refused at half its length.
+#[test]
+fn a_text_the_owner_cannot_read_at_once_is_refused() {
+    let of = |length| {
+        let mut given = draft(&["yes: it goes live", "no: it waits"]);
+        given.because = Some("é".repeat(length));
+        given.over(None, &say("yes"))
+    };
+    assert!(of(LONGEST_TEXT).is_ok());
+    let refused = of(LONGEST_TEXT + 1);
+    assert!(matches!(refused, Err(DraftError::Long(_))), "{refused:?}");
+}
+
+/// Break: count a link of an earlier step for none, or one pull request linked twice for two.
+#[test]
+fn what_may_make_the_owner_ask_back_is_hinted() {
+    let hints = |act: &[&str], why: &str| {
+        let mut given = draft(&["yes: it goes live", "no: it waits"]);
+        given.act = Some(act.iter().map(|&step| step.to_owned()).collect());
+        given.why = Some(why.to_owned());
+        given.over(None, &say("yes")).expect("whole details").hints()
+    };
+    let menu = "Open https://github.com/ada/menu/pull/1";
+    let card = "Merge https://github.com/ada/menu/pull/2";
+    assert_eq!(
+        hints(&[menu, "Approve", menu], "The printer waits."),
+        Vec::<Hint>::new()
+    );
+    let read = hints(&["Say yes.", "With a no: read the draft."], "The printer waits.");
+    assert_eq!(read, [Hint::Unlinked(2)]);
+    assert_eq!(hints(&[menu, card], "The printer waits."), [Hint::Several(2)]);
+    assert_eq!(hints(&["Say yes."], "The reason is in the chat."), [Hint::Elsewhere]);
+}
+
+/// A log holds details older than `by`. Break: read `by` as always there, and that log doesn't open.
+#[test]
+fn details_without_an_end_are_read_and_an_edit_asks_for_it() {
+    let mut whole = draft(&["yes: it goes live", "no: it waits"]);
+    let old = Details {
+        by: None,
+        ..whole.clone().over(None, &say("yes")).expect("whole details")
+    };
+    let line = serde_json::to_string(&old).expect("JSON");
+    assert_eq!(serde_json::from_str::<Details>(&line).expect("old details"), old);
+    whole.by = None;
+    assert_eq!(
+        whole.over(Some(&old), &say("yes")),
+        Err(DraftError::Missing(vec!["--by"]))
+    );
+}
+
 /// Break: take a task left out for none, and an item stands without its task by mistake.
 #[test]
 fn an_item_of_no_task_says_so() {
@@ -110,9 +163,9 @@ fn whole_details_keep_their_names_on_the_wire() {
     );
     let details = given.over(None, &say("yes")).expect("whole details");
     let wire = concat!(
-        r#"{"task":"T-0001","step":"Drawn.","why":"The printer waits.","act":["Open it."],"because":"It is cheaper.","#,
+        r#"{"task":"T-0001","step":"Drawn.","why":"The printer waits.","act":["Press it."],"because":"It is cheaper.","#,
         r#""choices":[{"say":"yes","then":"it goes live"},{"say":"no","then":"it waits"}],"takes":"one press","#,
-        r#""undo":"Until it prints.","holds":[{"member":"ada"},{"row":{"task":"T-0001","row":"Menu"}},{"wait":34}]}"#
+        r#""by":"no hurry","undo":"Until it prints.","holds":[{"member":"ada"},{"row":{"task":"T-0001","row":"Menu"}},{"wait":34}]}"#
     );
     assert_eq!(serde_json::to_string(&details).expect("JSON"), wire);
     assert_eq!(serde_json::from_str::<Details>(wire).expect("details"), details);
