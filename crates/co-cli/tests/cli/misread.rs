@@ -22,8 +22,8 @@ fn a_path_after_a_variable_keeps_its_first_letter() {
         ("git show \"$REV:src/a.rs\"", "git show \"${REV}:src/a.rs\""),
         ("git push origin $S:refs/heads/x", "git push origin ${S}:refs/heads/x"),
         (
-            "echo $H:tests $H:ghost $H:fetch",
-            "echo ${H}:tests ${H}:ghost ${H}:fetch",
+            "echo $H:tests $H:ghost $H:fetch $H:Frontend",
+            "echo ${H}:tests ${H}:ghost ${H}:fetch ${H}:Frontend",
         ),
         ("X=$H:lib/x; ls $X > a 2>&1", "X=${H}:lib/x; ls $X > a 2>&1"),
         (

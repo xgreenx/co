@@ -58,6 +58,11 @@ impl Desk {
 
     /// What the hook answers to the Bash call of `line`; none when it says nothing.
     fn answer(&self, line: &str) -> Result<Option<Decision>, Box<dyn Error>> {
+        self.answer_to("Bash", line)
+    }
+
+    /// What the hook answers to the call of `tool` with the command `line`.
+    fn answer_to(&self, tool: &str, line: &str) -> Result<Option<Decision>, Box<dyn Error>> {
         let env = Env(BTreeMap::from(
             [
                 ("HOME", self.home.path().as_os_str()),
@@ -73,7 +78,7 @@ impl Desk {
         };
         let line = serde_json::to_string(line)?;
         let input = format!(
-            r#"{{"session_id":"5f1c-a7","hook_event_name":"PreToolUse","tool_use_id":"toolu_1","cwd":"/work","tool_name":"Bash","tool_input":{{"command":{line},"timeout":30000,"description":"a look","run_in_background":true}}}}"#
+            r#"{{"session_id":"5f1c-a7","hook_event_name":"PreToolUse","tool_use_id":"toolu_1","cwd":"/work","tool_name":"{tool}","tool_input":{{"command":{line},"timeout":30000,"description":"a look","run_in_background":true}}}}"#
         );
         assert_eq!(WriteHook {}.answer(&mut ctx, &input), Ok(ExitCode::SUCCESS));
         if out.is_empty() {
@@ -146,6 +151,18 @@ fn a_misread_line_runs_put_right_with_the_rest_of_its_call() -> Outcome {
         None,
         "nothing to put right"
     );
+    Ok(())
+}
+
+/// Break: leave Monitor out of the tools whose command zsh runs.
+#[test]
+fn a_monitor_s_command_is_put_right_too() -> Outcome {
+    let desk = Desk::open(ON)?;
+    let runs = desk
+        .answer_to("Monitor", "tail -f $H:logs/a")?
+        .and_then(|answer| answer.updated_input)
+        .map(|given| given.command);
+    assert_eq!(runs.as_deref(), Some("tail -f ${H}:logs/a"));
     Ok(())
 }
 

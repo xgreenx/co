@@ -13,7 +13,7 @@ use std::ops::Range;
 /// The letters zsh takes off after `$NAME:`, each a modifier.
 const MODIFIERS: &str = "acehlqrstuAPQ";
 /// The letters that repeat or spread the modifier after them.
-const SPREADERS: &str = "fgw";
+const SPREADERS: &str = "Ffgw";
 /// The programs that read an argument as code of their own.
 const READERS: [&str; 16] = [
     "awk",
