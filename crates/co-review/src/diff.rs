@@ -67,9 +67,7 @@ impl Company<'_> {
             start = read.measure(task, clone)?.sha;
             lines.push(format!("since: {start}, the head of your last {role} verdict"));
         }
-        let files = clone
-            .files(&start, &head)
-            .map_err(|why| Refusal::new(why.to_string()))?;
+        let files = clone.files(&start, &head).map_err(Refusal::from)?;
         lines.extend(["files:".to_owned(), files.trim_end_matches('\n').to_owned()]);
         if let Some(Reviewer { task, member, role }) = &reviewer {
             let before = task.prior(&url, member, role);

@@ -2,7 +2,13 @@
 
 #![deny(dead_code)]
 #![deny(missing_docs)]
-#![deny(clippy::panic, clippy::print_stderr, clippy::print_stdout, clippy::unwrap_used)]
+#![deny(
+    clippy::expect_used,
+    clippy::panic,
+    clippy::print_stderr,
+    clippy::print_stdout,
+    clippy::unwrap_used
+)]
 
 pub mod alertwatch;
 pub mod approved;
@@ -18,6 +24,7 @@ pub mod hook;
 pub mod kernel;
 pub mod next;
 pub mod notesources;
+pub mod pace;
 mod plain;
 pub mod power;
 pub mod prs;

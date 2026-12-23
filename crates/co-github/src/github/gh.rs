@@ -6,9 +6,9 @@ use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::time::Duration;
 
-use co_core::{PullRequestRef, Repo, Sha};
+use co_core::{PrState, PullRequestRef, Repo, Sha};
 
-use crate::github::actions::{ActionsRun, Annotation, Issue, IssueText, Job, JobAttempt, WorkflowRun};
+use crate::github::actions::{ActionsRun, Annotation, Issue, IssueText, JobAttempt, WorkflowRun};
 use crate::github::api::{Api, quoted};
 use crate::github::error::GitHubError;
 use crate::github::graphql::{ActivityRaw, ChecksRaw, FILE, FileAnswer, HeadRaw, MergeStateRaw, SettledRaw, StateRaw};
@@ -16,11 +16,11 @@ use crate::github::listed::{Listed, NewestPr, ViewedPr};
 use crate::github::process::{Run, Tool};
 use crate::github::pull_request::{
     Activity, Ci, Compare, FileDiff, GitHubReview, Head, LinkState, ListedPr, MergeMethod, MergeMethods, MergeState,
-    Note, PrState, PullRequest, SearchHit, SearchKind, Settlement,
+    Note, PullRequest, SearchHit, SearchKind, Settlement,
 };
 use crate::github::rest::{
     Comment, CommitName, Compared, GitCommit, ListedIssue, MergeBase, MergeSettings, Pull, Repository, Review, RunJob,
-    Runs, Standing, Written,
+    Runs, Side, Standing, Written,
 };
 use crate::github::{ByPr, GitHub, Merger, Result};
 
@@ -311,7 +311,7 @@ impl GitHub for Gh {
 
     fn contains(&self, repo: &Repo, ancestor: &Sha, head: &str) -> Result<bool> {
         let standing: Standing = self.api.compared(repo, ancestor.as_str(), head)?;
-        Ok(matches!(standing.status.as_str(), "ahead" | "identical"))
+        Ok(standing.status != Side::Lacking)
     }
 
     fn merge_base(&self, repo: &Repo, base: &str, head: &str) -> Result<Sha> {
@@ -376,9 +376,9 @@ impl GitHub for Gh {
         Ok(runs.map(ActionsRun::from).collect())
     }
 
-    fn run_jobs(&self, repo: &Repo, run: u64) -> Result<Vec<Job>> {
+    fn run_jobs(&self, repo: &Repo, run: u64) -> Result<Vec<u64>> {
         let jobs = self.api.jobs(&format!("repos/{repo}/actions/runs/{run}/jobs"))?;
-        Ok(jobs.into_iter().map(Job::from).collect())
+        Ok(jobs.into_iter().map(|job| job.id).collect())
     }
 
     fn job_attempts(&self, repo: &Repo, run: u64) -> Result<Vec<JobAttempt>> {

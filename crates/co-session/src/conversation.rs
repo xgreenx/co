@@ -10,6 +10,7 @@ use std::sync::{Arc, LazyLock, Mutex, PoisonError, TryLockError};
 use std::time::SystemTime;
 
 use co_core::Replace as _;
+use co_core::pattern;
 use regex::bytes::Regex;
 use serde::{Deserialize, Deserializer, Serialize, Serializer, de, ser};
 
@@ -19,8 +20,7 @@ use crate::prompt::{Prompted, Said, Unparsed};
 use crate::transcript::{Heard, Transcript};
 
 /// An entry's own id, as Claude Code writes it.
-static UUID: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r#"(?-u)"uuid":"([0-9a-f-]{36})""#).expect("UUID is a valid pattern"));
+static UUID: LazyLock<Regex> = pattern!(bytes r#"(?-u)"uuid":"([0-9a-f-]{36})""#);
 
 /// An entry id, 36 ASCII bytes; saved as its text.
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]

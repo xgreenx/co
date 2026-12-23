@@ -5,21 +5,20 @@ use std::sync::LazyLock;
 
 use regex::Regex;
 
+use crate::pattern;
 use crate::text::word;
 
 /// A numbered finding's first line.
-static FINDING: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^\d+\.\s").expect("a valid pattern"));
+static FINDING: LazyLock<Regex> = pattern!(r"^\d+\.\s");
 /// A line opening or closing a Markdown fenced block, whose numbered lines are quoted text, not findings: a list
 /// item's marker when the quote is the item's first line (`   - ```yaml`, `1. ```yaml`), its fence and what follows
 /// it. Any indent, since a quote under a `   - ` sub-bullet sits deeper than CommonMark's three spaces.
-static FENCE: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"^[ \t]*((?:[-*+]|\d{1,9}[.)])[ \t]+)?(`{3,}|~{3,})(.*)").expect("a valid pattern"));
+static FENCE: LazyLock<Regex> = pattern!(r"^[ \t]*((?:[-*+]|\d{1,9}[.)])[ \t]+)?(`{3,}|~{3,})(.*)");
 /// The heading of a section after a verdict's findings, up to its name: the components its diff can affect
 /// or the pass's findings, with a heading's marks before it.
-static SECTION: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"^(?:[#*_]+[ \t]*)?(?:Components|Pass findings)").expect("a valid pattern"));
+static SECTION: LazyLock<Regex> = pattern!(r"^(?:[#*_]+[ \t]*)?(?:Components|Pass findings)");
 /// What follows a section heading's name: words, then a colon ending the line (`## Components:`).
-static SECTION_END: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^[^\n]*:[\s*_]*\z").expect("a valid pattern"));
+static SECTION_END: LazyLock<Regex> = pattern!(r"^[^\n]*:[\s*_]*\z");
 
 /// A verdict's text.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

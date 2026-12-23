@@ -18,13 +18,13 @@ pub mod state;
 use std::collections::BTreeMap;
 use std::path::Path;
 
-use co_core::{PullRequestRef, Repo, Sha};
+use co_core::{PrState, PullRequestRef, Repo, Sha};
 
-use crate::github::actions::{ActionsRun, Annotation, Issue, IssueText, Job, JobAttempt, WorkflowRun};
+use crate::github::actions::{ActionsRun, Annotation, Issue, IssueText, JobAttempt, WorkflowRun};
 use crate::github::error::GitHubError;
 use crate::github::pull_request::{
     Activity, Ci, Compare, FileDiff, GitHubReview, Head, LinkState, ListedPr, MergeMethod, MergeMethods, MergeState,
-    Note, PrState, PullRequest, SearchHit, SearchKind, Settlement,
+    Note, PullRequest, SearchHit, SearchKind, Settlement,
 };
 
 /// A result of a GitHub or git read.
@@ -81,8 +81,8 @@ pub trait GitHub {
     fn repo_default_branch(&self, repo: &Repo) -> Result<String>;
     /// Every workflow run Actions made for a commit, each at its latest attempt.
     fn head_runs(&self, repo: &Repo, sha: &Sha) -> Result<Vec<ActionsRun>>;
-    /// The jobs of a run's latest attempt.
-    fn run_jobs(&self, repo: &Repo, run: u64) -> Result<Vec<Job>>;
+    /// The id of each job of a run's latest attempt, which is its check run's.
+    fn run_jobs(&self, repo: &Repo, run: u64) -> Result<Vec<u64>>;
     /// Every attempt at every job of a run.
     fn job_attempts(&self, repo: &Repo, run: u64) -> Result<Vec<JobAttempt>>;
     /// A job's log, each line led by its timestamp.

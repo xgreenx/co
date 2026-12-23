@@ -170,6 +170,7 @@ impl Field {
         self.row().2
     }
 
+    #[expect(clippy::expect_used, reason = "`FIELDS` has a row for each field")]
     fn row(self) -> &'static (Field, &'static str, &'static str) {
         FIELDS
             .iter()

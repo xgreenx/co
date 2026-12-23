@@ -190,7 +190,7 @@ impl StopHook {
             .and_then(|home| {
                 let table = Table::of(ctx.company.build())?;
                 let kept = Lines::of(&home).replied(&table, &conversation, &reply);
-                kept.map_err(|e| Refusal::new(e.to_string()))
+                kept.map_err(Refusal::from)
             });
         if let Err(error) = kept {
             tracing::warn!(%error, "co hook stop: the reply's line was not kept");

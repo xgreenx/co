@@ -1589,6 +1589,10 @@ fn the_company_store_is_written_from_the_named_checkout_alone() {
             .contains(&format!("written from {} alone", main.display())),
         "{error}"
     );
+    clones
+        .store(&other, Writers::Only(Some(main.clone())))
+        .start()
+        .expect_err("another clone starts no store");
     assert!(!other.join(".tasks").exists());
     let error = write(&clones.store(&main, Writers::Only(None))).expect_err("no writer");
     assert!(
@@ -1600,6 +1604,32 @@ fn the_company_store_is_written_from_the_named_checkout_alone() {
     let nowhere = clones.dir().join("nowhere");
     let error = write(&clones.store(&main, Writers::Only(Some(nowhere)))).expect_err("a checkout gone");
     assert!(error.to_string().contains("written from"), "{error}");
+}
+
+/// Breaks: make the work tree before its first commit, and the second start finds a store with no commit; count a dot
+/// file as an entry, and the started store looks used.
+#[test]
+fn a_store_whose_first_commit_git_refuses_is_started_by_the_next_write() {
+    let clones = Clones::open();
+    let main = clones.clone("main");
+    let store = clones.store(&main, Writers::Only(Some(main.clone())));
+    git(&main, &["config", "user.name", ""]);
+    let error = store.start().expect_err("git commits for nobody");
+    assert!(error.to_string().contains("empty ident name"), "{error}");
+    assert!(!main.join(".tasks").exists());
+    git(&main, &["config", "--unset", "user.name"]);
+    store.start().expect("a store");
+    assert_eq!(
+        git(&main, &["ls-tree", "-r", "--name-only", "tasks"]).trim(),
+        ".gitignore"
+    );
+    assert!(
+        store.is_new().expect("the store's folder"),
+        "its own files are no first task"
+    );
+    store
+        .log("reminders", "reminder", |_| Ok::<_, StoreError>(vec!["{}".to_owned()]))
+        .expect("a write");
 }
 
 /// It reads what another store writes. Break: let `Writers::Nobody` through `may_write`, or check it after `start`, and
@@ -2084,8 +2114,11 @@ fn two_writers_start_a_new_clones_store_once() {
     let main = clones.clone("main");
     let slow = || {
         Watched::new(|call: &Call<'_>| {
-            // Nothing says that the other writer waits for the start's lock, so the start leaves it time to.
             if call.sub == "worktree" && call.names("add") {
+                #[expect(
+                    clippy::disallowed_methods,
+                    reason = "nothing says that the other writer waits for the start's lock"
+                )]
                 thread::sleep(Duration::from_millis(300));
             }
             call.run()

@@ -12,6 +12,7 @@ use co_messages::queue::QueueCheck;
 use co_reader::ReaderToml;
 use co_watch::alertwatch::AlertSource;
 use co_watch::checks::Check;
+use co_watch::pace::Budget;
 use co_watch::runwatch::Watched;
 use co_watch::weekly::WeeklyRuns;
 
@@ -56,6 +57,8 @@ pub enum Setting {
     App,
     /// Who approves and merges, and what a secret looks like.
     Approvals,
+    /// Where the weekly budget's use is read.
+    Budget,
     /// The company's own checks.
     Checks,
     /// The issues somebody is told of.
@@ -76,10 +79,11 @@ pub enum Setting {
 
 impl Setting {
     /// Every one of them.
-    pub const ALL: [Setting; 11] = [
+    pub const ALL: [Setting; 12] = [
         Setting::Alerts,
         Setting::App,
         Setting::Approvals,
+        Setting::Budget,
         Setting::Checks,
         Setting::Issues,
         Setting::Limits,
@@ -96,6 +100,7 @@ impl Setting {
             Setting::Alerts => "alerts.toml",
             Setting::App => "app.toml",
             Setting::Approvals => "approvals.toml",
+            Setting::Budget => "budget.toml",
             Setting::Checks => "checks.toml",
             Setting::Issues => "issues.toml",
             Setting::Limits => "limits.toml",
@@ -122,6 +127,7 @@ impl Setting {
             Setting::Alerts => drop(AlertSource::load(&path)?),
             Setting::App => drop(AppConfig::load(build)?),
             Setting::Approvals | Setting::Routing => drop(Config::load(build)?),
+            Setting::Budget => drop(Budget::load(&path)?),
             Setting::Checks => drop(Check::load(&path)?),
             Setting::Issues => drop(build.issue_watch()?),
             Setting::Limits => drop(build.limits()?),

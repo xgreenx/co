@@ -11,7 +11,7 @@ use std::path::PathBuf;
 
 use co_core::{Approvals, At, Build, Config, DecisionId, ReminderId, json_lines};
 use co_ledger::decisions::{Draft, Ledger, Reach, Said, Sorting};
-use co_ledger::{Day, Reminders};
+use co_ledger::{Day, Reminders, Signature};
 use co_store::store::Store;
 use serde::Deserialize;
 
@@ -131,8 +131,8 @@ fn decision(before: &str, line: &str, approvals: &Approvals, store: &Store) -> R
             settles,
             by,
             at,
-        } => return Ok(ledger.sort(id, Sorting { reach, settles }, &by, at, approvals)?),
-        Written::Ended { id, why, by, at } => return Ok(ledger.end(id, &why, &by, at, approvals)?),
+        } => return Ok(ledger.sort(id, Sorting { reach, settles }, Signature { by: &by, at }, approvals)?),
+        Written::Ended { id, why, by, at } => return Ok(ledger.end(id, &why, Signature { by: &by, at }, approvals)?),
     }
     let read: Ledger = line.parse()?;
     let decision = (*read.newest().first().ok_or("the line records no decision")?).clone();

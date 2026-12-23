@@ -8,8 +8,8 @@ use std::collections::BTreeSet;
 use std::fmt;
 use std::sync::LazyLock;
 
-use co_core::{CommandRunner, Repo, Sha};
-use co_github::{GitHub, ListedPr, PrState};
+use co_core::{CommandRunner, PrState, Repo, Sha, pattern};
+use co_github::{GitHub, ListedPr};
 use jiff::{SignedDuration, Timestamp};
 use regex::Regex;
 
@@ -192,10 +192,10 @@ impl Seen<'_> {
         let mut found = BTreeSet::new();
         for job in self.github.run_jobs(self.source, run.id)? {
             // GitHub keeps no log of a skipped job, which has no steps.
-            if self.github.job_steps(self.source, job.id)?.is_empty() {
+            if self.github.job_steps(self.source, job)?.is_empty() {
                 continue;
             }
-            found.extend(Chrome::all(&self.github.job_log(self.source, job.id)?));
+            found.extend(Chrome::all(&self.github.job_log(self.source, job)?));
         }
         match Vec::from_iter(found)[..] {
             [] => Ok(None),
@@ -227,8 +227,7 @@ struct Chrome([u32; 4]);
 impl Chrome {
     /// Each Chrome whose version `log` prints, as `Google Chrome 158.0.8127.36`.
     fn all(log: &str) -> impl Iterator<Item = Chrome> {
-        static PRINTED: LazyLock<Regex> =
-            LazyLock::new(|| Regex::new(r"\bGoogle Chrome (\d+)\.(\d+)\.(\d+)\.(\d+)\b").expect("a valid pattern"));
+        static PRINTED: LazyLock<Regex> = pattern!(r"\bGoogle Chrome (\d+)\.(\d+)\.(\d+)\.(\d+)\b");
         PRINTED.captures_iter(log).filter_map(|printed| {
             let (_, parts) = printed.extract::<4>();
             let mut version = [0; 4];

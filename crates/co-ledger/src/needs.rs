@@ -12,8 +12,8 @@ pub use item::{Asked, Blocked, Item, Owner, Priority};
 pub use store::{Approved, Project, Question};
 
 use co_core::company::{APP_LOGIN, BOARD_ACCOUNTS, BOARD_FIXTURES, OWNER_LOGIN};
-use co_core::{At, PullRequestRef, PythonJson, SubjectError};
-use co_github::{GitHub, GitHubError, PrState, SearchKind};
+use co_core::{At, PrState, PullRequestRef, PythonJson, Refusal, SubjectError, pattern};
+use co_github::{GitHub, GitHubError, SearchKind};
 use co_store::roster::{Roster, RosterError};
 use co_store::store::{Store, StoreError};
 use co_store::task::{NoCarry, Task, Tasks};
@@ -31,10 +31,7 @@ use crate::log::{LogError, Version};
 use crate::reminders::{Reminder, Reminders};
 
 /// An answer recorded on a question, below the template's empty answer line: `- **Answer (<owner>, 2026-11-26):** …`.
-pub(crate) static ANSWERED: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"(?m)^- \*\*Answer(?: \([^)\n]*\))?(?:\*\*:|:\*\*)[ \t]*\S")
-        .expect("the answer pattern is a valid regex")
-});
+pub(crate) static ANSWERED: LazyLock<Regex> = pattern!(r"(?m)^- \*\*Answer(?: \([^)\n]*\))?(?:\*\*:|:\*\*)[ \t]*\S");
 
 /// The accounts the board searches.
 pub const OWNERS: &[&str] = BOARD_ACCOUNTS;
@@ -74,6 +71,12 @@ pub enum NeedsError {
     /// A search result or task names a PR by no PR link.
     #[error(transparent)]
     Subject(#[from] SubjectError),
+}
+
+impl From<NeedsError> for Refusal {
+    fn from(error: NeedsError) -> Refusal {
+        Refusal::new(error.to_string())
+    }
 }
 
 /// What `co needs` reads: the company's store, GitHub and the accounts it searches.
@@ -294,9 +297,10 @@ impl Needs {
 
         let roster = Roster::of(reads.store)?;
         // A PR of an account the board does not search is asked for by its link.
+        let parked = |pr: &PullRequestRef| ours.get(pr).is_some_and(Item::parked);
         let mut unmerged: Vec<Approved> = Approved::listed(&tasks, &roster)?
             .into_iter()
-            .filter(|done| !waiting.contains(&done.pr) && age(&done.since) >= LEAD)
+            .filter(|done| !waiting.contains(&done.pr) && !parked(&done.pr) && age(&done.since) >= LEAD)
             .collect();
         let listed: Vec<PullRequestRef> = unmerged.iter().map(|done| done.pr.clone()).collect();
         let open = reads.github.pr_states(&listed)?;

@@ -107,6 +107,12 @@ pub enum ReachError {
     NoEvent,
 }
 
+impl From<ReachError> for Refusal {
+    fn from(error: ReachError) -> Refusal {
+        Refusal::new(error.to_string())
+    }
+}
+
 /// Whether a decision holds at a moment.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Hold {

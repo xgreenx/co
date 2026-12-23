@@ -31,7 +31,7 @@ use co_fixtures::github::{FakeGitHub, Repo};
 use co_fixtures::store::GitStore;
 use co_fixtures::tasks::{AT, Stopped};
 use co_fixtures::{Prepared, Program};
-use co_github::{ActionsRun, Conclusion, JobAttempt};
+use co_github::{ActionsRun, Conclusion, JobAttempt, RunEvent, RunStatus};
 use co_messages::messages::mailroom::{History, Mailroom};
 use co_messages::messages::record::Sent;
 use co_messages::messages::room::Room;
@@ -470,9 +470,9 @@ fn checked(rev: &str) -> ActionsRun {
         head_repo: PROGRAM_REPOSITORY.to_owned(),
         head_branch: "main".to_owned(),
         head_sha: sha(rev),
-        status: "completed".to_owned(),
+        status: RunStatus::Completed,
         conclusion: Some(Conclusion::Success),
-        event: "push".to_owned(),
+        event: RunEvent::Other,
         id: 7,
         attempt: 1,
     }
@@ -602,7 +602,7 @@ fn a_commit_without_main_s_passed_checks_is_not_built() {
         (
             &rev,
             vec![ActionsRun {
-                status: "in_progress".to_owned(),
+                status: RunStatus::Open("in_progress".to_owned()),
                 conclusion: None,
                 ..passed.clone()
             }],
@@ -635,7 +635,7 @@ fn a_commit_without_main_s_passed_checks_is_not_built() {
         (
             &rev,
             vec![ActionsRun {
-                event: "pull_request".to_owned(),
+                event: RunEvent::PullRequest,
                 ..passed.clone()
             }],
             "newest: none",
@@ -781,7 +781,7 @@ fn a_red_job_or_an_open_gate_on_main_stops_the_update() {
         ("a red run before one that waits", red, |s| {
             s.tries(LINUX, &[(1, TESTS, true, "failure")]);
             let waits = ActionsRun {
-                event: "workflow_dispatch".to_owned(),
+                event: RunEvent::Other,
                 id: LINUX + 1,
                 ..s.run(LINUX).clone()
             };
@@ -819,7 +819,7 @@ fn a_commit_that_has_not_passed_on_macos_is_built_and_said() {
             Some("has not passed on macOS, the newest run: queued"),
             |s| {
                 s.tries(MACOS, &[(1, MAC, false, "")]);
-                s.run(MACOS).status = "queued".to_owned();
+                s.run(MACOS).status = RunStatus::Open("queued".to_owned());
                 s.run(MACOS).conclusion = None;
             },
         ),

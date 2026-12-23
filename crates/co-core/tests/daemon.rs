@@ -288,6 +288,7 @@ fn a_reply_dripped_past_the_deadline_runs_it_out() {
             if (&stream).write_all(&[byte]).is_err() {
                 return;
             }
+            #[expect(clippy::disallowed_methods, reason = "the daemon drips its reply")]
             thread::sleep(Duration::from_millis(100));
         }
     });
@@ -306,6 +307,7 @@ fn a_daemon_that_takes_the_ask_slowly_runs_out_the_deadline() {
         let (mut piece, mut taken) = ([0; 4096], 0);
         while let Ok(read @ 1..) = (&stream).read(&mut piece) {
             taken += read;
+            #[expect(clippy::disallowed_methods, reason = "the daemon takes the ask slowly")]
             thread::sleep(Duration::from_millis(50));
         }
         taken
@@ -632,6 +634,7 @@ fn a_daemon_that_binds_after_the_ask_found_none_answers_it() {
     fake.stopped();
     let path = fake.path.clone();
     let server = thread::spawn(move || {
+        #[expect(clippy::disallowed_methods, reason = "the daemon stays down a while")]
         thread::sleep(START);
         let listener = Fake::bind(&path);
         let (stream, request) = Fake::take(&listener);
@@ -655,6 +658,7 @@ fn a_route_that_writes_nothing_cut_after_its_ask_is_asked_again_once_the_daemon_
     let server = thread::spawn(move || {
         let (cut, one) = Fake::take(&first);
         drop((cut, first));
+        #[expect(clippy::disallowed_methods, reason = "the daemon stays down a while")]
         thread::sleep(START);
         let second = Fake::bind(&path);
         let (stream, two) = Fake::take(&second);

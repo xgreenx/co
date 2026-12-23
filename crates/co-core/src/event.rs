@@ -12,6 +12,7 @@ use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
 use crate::at::{At, AtError};
 use crate::config::Group;
+use crate::pr_state::PrState;
 use crate::row_id::{DecisionId, NoteId};
 
 /// The lines of a JSON lines text. A value may hold a Unicode line break (U+2028) raw, so only `\n` splits.
@@ -357,8 +358,8 @@ pub struct PrOutside {
 pub struct PrSettled {
     /// The PR's link.
     pub url: String,
-    /// `merged`, `closed` or `open`.
-    pub state: String,
+    /// Merged or closed, or open again.
+    pub state: PrState,
 }
 
 /// A linked PR that merges only once another linked PR settles.

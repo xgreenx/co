@@ -29,7 +29,7 @@ impl Have<'_, '_> {
         let text = form.text.to_string();
         let mut have = Vec::new();
         if let Source::Decision { id } = &form.source {
-            let ledger = Ledger::of(self.store).map_err(|e| Refusal::new(e.to_string()))?;
+            let ledger = Ledger::of(self.store)?;
             let newest = ledger.newest();
             let decision = newest.iter().find(|decision| decision.id == *id);
             have.extend(decision.map(|decision| Opened {

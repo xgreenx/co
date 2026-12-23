@@ -201,14 +201,14 @@ fn the_report_is_one_line_or_the_whole_json() {
 fn judge_runs_once_a_date_and_feeds_misses_spot_and_marks() {
     let desk = Desk::new();
     desk.answer(Some("contradicts"));
-    let out = desk.co(&["--days", WINDOW, "judge"]);
+    let out = desk.co(&["judge", "--days", WINDOW]);
     assert!(out.starts_with("fidelity since "), "{out}");
     assert!(
         out.ends_with("; judge 0 agree, 1 contradict, 0 none of 1; contradicts: developer 1\n"),
         "{out}"
     );
     desk.answer(Some("agrees"));
-    let again = desk.co(&["--days", WINDOW, "judge"]);
+    let again = desk.co(&["judge", "--days", WINDOW]);
     assert_eq!((again, desk.calls().len()), (out, 1), "the stored line, no judge");
     let folder = fs::canonicalize(desk.folder()).expect("the fidelity folder");
     assert_eq!(
@@ -242,15 +242,33 @@ fn judge_runs_once_a_date_and_feeds_misses_spot_and_marks() {
 fn a_later_run_judges_the_failed_cases_again() {
     let desk = Desk::new();
     desk.answer(None);
-    let first = desk.co(&["--days", WINDOW, "judge"]);
+    let first = desk.co(&["judge", "--days", WINDOW]);
     assert!(first.contains("(1 failed)"), "{first}");
     desk.answer(Some("agrees"));
-    let again = desk.co(&["--days", WINDOW, "judge"]);
+    let again = desk.co(&["judge", "--days", WINDOW]);
     assert!(
         again.ends_with("; judge 1 agree, 0 contradict, 0 none of 1\n"),
         "{again}"
     );
     desk.answer(Some("contradicts"));
-    let third = desk.co(&["--days", WINDOW, "judge"]);
+    let third = desk.co(&["judge", "--days", WINDOW]);
     assert_eq!((third, desk.calls().len()), (again, 2), "judged once, then stored");
+}
+
+/// Breaks: take the report's options beside a command, and `--json` goes unheard; or take any number, and a window
+/// ends before it begins.
+#[test]
+fn an_option_no_command_reads_and_a_window_of_no_days_are_refused() {
+    let taken = |args: &[&str]| Line::try_parse_from(["co", "fidelity"].iter().chain(args)).is_ok();
+    for args in [
+        &["--days", "2", "spot"][..],
+        &["--json", "judge"],
+        &["spot", "--days", "2"],
+    ] {
+        assert!(!taken(args), "{args:?}");
+    }
+    for days in ["0", "-1", "nan", "inf", "a week"] {
+        assert!(!taken(&[&format!("--days={days}")]), "{days}");
+    }
+    assert!(taken(&["--days", "0.5"]) && taken(&["judge", "--days", "2"]));
 }

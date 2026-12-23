@@ -5,11 +5,11 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use co_core::company::OWNER;
-use co_core::{Approvals, At, Build, Config, DecisionId, Env, System};
+use co_core::{Approvals, At, Build, Config, DecisionId, Env, PrState, System};
 use co_fixtures::github::{FakeGitHub, Repo as _};
 use co_fixtures::{Program as _, Suite};
 use co_github::github::pull_request::Account;
-use co_github::{Head, Login, PrState, SearchHit, SearchKind};
+use co_github::{Head, Login, SearchHit, SearchKind};
 use co_ledger::decisions::{Draft, Ledger};
 use co_reader::{Server, World};
 use co_store::store::{CURRENT, Store};

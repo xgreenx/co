@@ -12,7 +12,7 @@ use std::path::{Path, PathBuf};
 use std::sync::LazyLock;
 use std::{process, slice};
 
-use co_core::Refusal;
+use co_core::{Refusal, pattern};
 use co_github::{GitHubError, PinState};
 use regex::Regex;
 use serde::Deserialize;
@@ -21,7 +21,7 @@ use thiserror::Error;
 use super::compose::AGENTS;
 use super::personality::{Checkout, EXPORT, Object, PROMPTS, PersonalityError, STAMP, Tree, blob_id, git};
 
-static SHA: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^[0-9a-f]{40}$").expect("a valid pattern"));
+static SHA: LazyLock<Regex> = pattern!(r"^[0-9a-f]{40}$");
 
 /// Whether a company commit is on origin's main, asked of GitHub's checkout only for a pin not served yet.
 pub type PinStates<'p> = &'p dyn Fn(&Path, &str) -> Result<PinState, PinStateError>;

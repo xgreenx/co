@@ -5,11 +5,11 @@ use std::collections::BTreeMap;
 use std::path::Path;
 
 use co_core::company::{APP_LOGIN, BOT_LOGIN, OWNER_LOGIN};
-use co_core::{At, PullRequestRef};
-use co_fixtures::github::{Answer, ScriptedGh};
+use co_core::{At, PrState, PullRequestRef};
+use co_fixtures::github::{Answer, ScriptedGh, opened};
 use co_github::{
-    Asked, ByPr, Ci, GitHub, GitHubError, GitHubReview, Head, ListedPr, Login, MergeStatus, Note, PrState, PullRequest,
-    ReviewDecision, ReviewState, RollupState,
+    Asked, Association, ByPr, Ci, GitHub, GitHubError, GitHubReview, Head, ListedPr, Login, MergeStatus, Note,
+    PullRequest, ReviewDecision, ReviewState, RollupState,
 };
 
 use crate::{repo, sha};
@@ -38,7 +38,7 @@ fn unresolved(stdout: String) -> Answer {
 
 /// An open PR of READABLE at HEAD on `main`, with the count GitHub gives.
 fn at_head(count: u64) -> PullRequest {
-    let mut pr = PullRequest::open(reference(READABLE), HEAD);
+    let mut pr = opened(reference(READABLE), HEAD);
     (pr.base, pr.base_sha, pr.changed_count) = ("main".into(), "b".repeat(40), count);
     pr
 }
@@ -289,7 +289,7 @@ fn a_dismissed_request_for_changes_holds_nothing() {
         body: "Changes requested: the cap is wrong.".into(),
         state,
         author: "bo".into(),
-        association: "MEMBER".into(),
+        association: Association::Member,
         bot: false,
         id: 1,
     };
@@ -311,7 +311,7 @@ fn a_review_keeps_a_line_break_of_unicode() {
             body: format!("a{mark}b"),
             state: ReviewState::Commented,
             author: BOT_LOGIN.into(),
-            association: "NONE".into(),
+            association: Association::Outside,
             bot: true,
             id: 1,
         };

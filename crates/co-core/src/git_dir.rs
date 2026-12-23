@@ -8,7 +8,7 @@ use std::sync::LazyLock;
 
 use regex::Regex;
 
-use crate::{Repo, Sha};
+use crate::{Repo, Sha, pattern};
 
 /// A checkout's git entry: the git folder in the main checkout, a file naming it in a linked work tree.
 const DOT_GIT: &str = ".git";
@@ -21,11 +21,11 @@ const PACKED_REFS: &str = "packed-refs";
 /// The section of a git folder's `config` that says where `origin` is.
 const ORIGIN: &str = r#"[remote "origin"]"#;
 /// A GitHub address of a repository, as a remote's `url` writes it.
-static GITHUB: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"github\.com[:/]([\w.-]+)/([\w.-]+?)(?:\.git)?/?$").expect("a valid pattern"));
+static GITHUB: LazyLock<Regex> = pattern!(r"github\.com[:/]([\w.-]+)/([\w.-]+?)(?:\.git)?/?$");
 
-/// The git folder a checkout's work trees share, as the checkout's own files name it.
+/// A checkout's own folder and the git folder its work trees share, as the checkout's own files name them.
 pub struct GitDir {
+    top: PathBuf,
     common: PathBuf,
 }
 
@@ -55,7 +55,20 @@ impl GitDir {
             Err(e) if e.kind() == ErrorKind::NotFound => git,
             Err(_) => return None,
         };
-        Some(GitDir { common })
+        Some(GitDir {
+            top: top.to_path_buf(),
+            common,
+        })
+    }
+
+    /// The checkout itself, a linked work tree or a main one: the folder that holds its `.git`.
+    pub fn checkout(&self) -> &Path {
+        &self.top
+    }
+
+    /// Whether both are checkouts of one repository: work trees of one git folder, or clones of one `origin`.
+    pub fn same_repository(&self, other: &GitDir) -> bool {
+        self.common == other.common || self.origin().is_some_and(|origin| other.origin() == Some(origin))
     }
 
     /// The main checkout: the folder that holds the shared git folder.

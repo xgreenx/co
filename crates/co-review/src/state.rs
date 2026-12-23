@@ -3,8 +3,8 @@
 
 use std::fmt;
 
-use co_core::{At, Decision, PullRequestRef, Refusal};
-use co_github::{Activity, Ci, GitHub, GitHubError, MergeState, MergeStatus, Note, PrState, RollupState};
+use co_core::{At, Decision, PrState, PullRequestRef, Refusal};
+use co_github::{Activity, Ci, GitHub, MergeState, MergeStatus, Note, RollupState};
 use co_ledger::needs::Blocked;
 use co_store::task::{Task, Tasks};
 use indexmap::IndexMap;
@@ -56,18 +56,13 @@ impl Standing {
 
     /// `pr` as `github` answers it now.
     pub fn read(github: &impl GitHub, pr: &PullRequestRef) -> Result<Standing, Refusal> {
-        let failed = |e: GitHubError| Refusal::new(e.to_string());
         let unread = || Refusal::new(format!("GitHub shows no {pr}."));
         let asked = [pr.clone()];
         Ok(Standing {
             pr: pr.clone(),
-            ci: github.checks(&asked).map_err(failed)?.remove(pr).ok_or_else(unread)?,
-            merge: github
-                .merge_states(&asked)
-                .map_err(failed)?
-                .remove(pr)
-                .ok_or_else(unread)?,
-            activity: github.activity(&asked).map_err(failed)?.remove(pr).ok_or_else(unread)?,
+            ci: github.checks(&asked)?.remove(pr).ok_or_else(unread)?,
+            merge: github.merge_states(&asked)?.remove(pr).ok_or_else(unread)?,
+            activity: github.activity(&asked)?.remove(pr).ok_or_else(unread)?,
         })
     }
 

@@ -3,6 +3,13 @@
 
 #![deny(dead_code)]
 #![deny(missing_docs)]
+#![deny(
+    clippy::expect_used,
+    clippy::panic,
+    clippy::print_stderr,
+    clippy::print_stdout,
+    clippy::unwrap_used
+)]
 
 mod cluster;
 mod config;

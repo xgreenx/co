@@ -3,8 +3,7 @@
 
 use std::collections::{BTreeSet, HashMap};
 
-use co_core::{Body, LearnedOwed, MANAGER, Plan, PrSettled, Refusal, RouteName, Routed, StepTaken, TEAM_LEAD};
-use co_github::PrState;
+use co_core::{Body, LearnedOwed, MANAGER, Plan, PrSettled, PrState, Refusal, RouteName, Routed, StepTaken, TEAM_LEAD};
 use co_store::roster::{FOLDER, Roster};
 use co_store::store::{Write, Writer};
 use co_store::task::{NoCarry, Step, Task, TaskFile, Tasks};
@@ -39,7 +38,7 @@ impl Seen {
         let recorded = task
             .settled
             .iter()
-            .filter_map(|(url, settled)| Some((url.clone(), settled.body.state.parse().ok()?)));
+            .map(|(url, settled)| (url.clone(), settled.body.state));
         let read = states.into_iter().map(|(url, state)| (url.to_owned(), state));
         Seen(recorded.chain(read).collect())
     }
@@ -221,7 +220,7 @@ impl Company<'_> {
             {
                 let settled = PrSettled {
                     url: (*url).to_owned(),
-                    state: state.to_string(),
+                    state,
                 };
                 return Ok(Some(settled.into()));
             }

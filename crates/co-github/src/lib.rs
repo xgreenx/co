@@ -2,22 +2,29 @@
 
 #![deny(dead_code)]
 #![deny(missing_docs)]
-#![deny(clippy::panic, clippy::print_stderr, clippy::print_stdout, clippy::unwrap_used)]
+#![deny(
+    clippy::expect_used,
+    clippy::panic,
+    clippy::print_stderr,
+    clippy::print_stdout,
+    clippy::unwrap_used
+)]
 
 pub mod carry;
 pub mod github;
 
 pub use carry::{Carries, Carry, CarryError, Known, Lines, NoCarry};
 pub use github::actions::{
-    ActionsRun, Annotation, Conclusion, Issue, IssueText, Job, JobAttempt, Unconcluded, WorkflowRun,
+    ActionsRun, Annotation, AnnotationLevel, Conclusion, Issue, IssueText, JobAttempt, RunEvent, RunStatus,
+    Unconcluded, WorkflowRun,
 };
 pub use github::checkout::{Git, GitReads};
 pub use github::error::GitHubError;
 pub use github::gh::Gh;
 pub use github::login::{FirstLine, Login};
 pub use github::pull_request::{
-    Activity, Asked, Ci, Compare, FileDiff, GitHubReview, Head, LinkState, ListedPr, MergeMethod, MergeMethods,
-    MergeState, Note, Outcome, PinState, PrState, PrStateError, PullRequest, SearchHit, SearchKind, Settlement,
+    Activity, Asked, Association, Ci, Compare, FileDiff, GitHubReview, Head, LinkState, ListedPr, MergeMethod,
+    MergeMethods, MergeState, Note, Outcome, PinState, PullRequest, SearchHit, SearchKind, Settlement,
 };
 pub use github::state::{MergeStatus, ReviewDecision, ReviewState, RollupState};
 pub use github::{ByPr, GitHub, Merger};

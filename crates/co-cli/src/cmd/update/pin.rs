@@ -6,7 +6,7 @@ use std::fmt;
 
 use co_core::company::PROGRAM_REPOSITORY;
 use co_core::{Repo, Sha};
-use co_github::{ActionsRun, Conclusion, GitHub, GitHubError, JobAttempt};
+use co_github::{ActionsRun, Conclusion, GitHub, GitHubError, JobAttempt, RunEvent};
 use serde::Deserialize;
 
 /// The folder whose crate names the commit, with the toolchain that builds it.
@@ -25,8 +25,6 @@ const MACOS: Checks = Checks {
     path: ".github/workflows/macos.yml",
     gate: "macos",
 };
-/// The event of a pull request's run.
-const REQUEST: &str = "pull_request";
 
 /// Why a commit is not built.
 #[derive(Debug, thiserror::Error)]
@@ -186,7 +184,7 @@ impl Checks {
         let mut found: Vec<_> = runs
             .iter()
             .filter(|run| run.path == self.path && run.head_repo == pin.repo.as_str() && run.head_sha == pin.rev)
-            .filter(|run| run.head_branch == MAIN && run.event != REQUEST)
+            .filter(|run| run.head_branch == MAIN && run.event != RunEvent::PullRequest)
             .collect();
         found.sort_by_key(|run| Reverse(run.id));
         found

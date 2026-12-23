@@ -245,6 +245,12 @@ pub enum RosterError {
     Store(#[from] StoreError),
 }
 
+impl From<RosterError> for Refusal {
+    fn from(error: RosterError) -> Refusal {
+        Refusal::new(error.to_string())
+    }
+}
+
 /// A session that left the staff.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Left<'r> {

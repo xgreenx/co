@@ -5,9 +5,9 @@ use co_core::{Repo, Sha};
 use serde::Deserialize;
 use serde::de::IgnoredAny;
 
-use crate::github::actions::{ActionsRun, Conclusion, Issue, Job, JobAttempt, WorkflowRun};
+use crate::github::actions::{ActionsRun, Conclusion, Issue, JobAttempt, RunEvent, RunStatus, WorkflowRun};
 use crate::github::graphql::{Author, Post};
-use crate::github::pull_request::{Compare, FileDiff, GitHubReview, MergeMethods, Note, member};
+use crate::github::pull_request::{Association, Compare, FileDiff, GitHubReview, MergeMethods, Note};
 use crate::github::stamp::Stamp;
 use crate::github::state::ReviewState;
 
@@ -51,7 +51,20 @@ impl From<MergeSettings> for MergeMethods {
 /// How a compare's head stands to its base.
 #[derive(Debug, Deserialize)]
 pub(crate) struct Standing {
-    pub(crate) status: String,
+    pub(crate) status: Side,
+}
+
+/// A compare's `status`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum Side {
+    /// The head holds the base and more.
+    Ahead,
+    /// Both are one commit.
+    Identical,
+    /// The head lacks commits of the base.
+    #[serde(other)]
+    Lacking,
 }
 
 /// The commit a compare's sides share.
@@ -63,7 +76,6 @@ pub(crate) struct MergeBase {
 /// A compare.
 #[derive(Debug, Deserialize)]
 pub(crate) struct Compared {
-    status: String,
     files: Vec<FileDiff>,
     merge_base_commit: CommitName,
 }
@@ -71,7 +83,6 @@ pub(crate) struct Compared {
 impl From<Compared> for Compare {
     fn from(compared: Compared) -> Self {
         Self {
-            status: compared.status,
             files: compared.files,
             merge_base: compared.merge_base_commit.sha.into(),
         }
@@ -91,7 +102,7 @@ pub(crate) struct Pull {
 pub(crate) struct Written {
     /// None for a deleted account.
     user: Option<Author>,
-    author_association: Option<String>,
+    author_association: Option<Association>,
     body: Option<String>,
 }
 
@@ -100,7 +111,7 @@ impl Written {
     /// members write, no member of the repository.
     pub(crate) fn ours(self) -> Option<String> {
         let app = |user: &Author| user.bot() && user.login.is_app();
-        let ours = self.author_association.as_deref().is_some_and(member) || self.user.as_ref().is_some_and(app);
+        let ours = self.author_association.is_some_and(Association::inside) || self.user.as_ref().is_some_and(app);
         self.body.filter(|_| ours)
     }
 }
@@ -211,8 +222,8 @@ pub(crate) struct Run {
     /// None for a run of no branch.
     head_branch: Option<String>,
     head_sha: Sha,
-    event: String,
-    status: String,
+    event: RunEvent,
+    status: RunStatus,
     conclusion: Option<Conclusion>,
     run_attempt: u64,
     run_started_at: Stamp,
@@ -260,25 +271,14 @@ pub(crate) struct Jobs {
 /// One attempt at a job.
 #[derive(Debug, Deserialize)]
 pub(crate) struct RunJob {
-    id: u64,
+    pub(crate) id: u64,
     name: String,
-    status: String,
     conclusion: Option<Conclusion>,
     run_attempt: u64,
     /// None or 0 until a machine takes it.
     runner_id: Option<u64>,
     #[serde(default)]
     pub(crate) steps: Vec<Step>,
-}
-
-impl From<RunJob> for Job {
-    fn from(job: RunJob) -> Self {
-        Self {
-            id: job.id,
-            name: job.name,
-            status: job.status,
-        }
-    }
 }
 
 impl From<RunJob> for JobAttempt {

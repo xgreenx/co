@@ -12,11 +12,11 @@ use std::path::Path;
 use co_core::company::OWNER;
 use co_core::{Approvals, At, Build, Config, DecisionId};
 use co_fixtures::Suite;
-use co_ledger::LogError;
 use co_ledger::decisions::{
     Asker, Decision, Draft, Ends, Ledger, Level, Moment, Reach, Recall, Said, SaidError, Sorting, Source, SourceError,
     Unit, WORDS_DECIDE,
 };
+use co_ledger::{LogError, Signature};
 use co_store::store::{CURRENT, Store, StoreError};
 use co_store::task::{Task, TaskFile, Tasks};
 use jiff::civil::date;
@@ -367,8 +367,8 @@ fn a_question_prints_the_owners_answer_before_later_lines() -> Outcome {
                 "# questions\n\n\
              ## Q1 Which parcels does the courier pay for?\n\n- **Situation**: s\n- **Answer**: B, the default.\n\n\
              ## Q4 Should the courier pay a new neighbour's door-bell?\n\n- **Situation**: no bell yet.\n- **Answer**:\n\
-             - **{OWNER} (2026-11-26 ~21:45 UTC, chat):** \"a new bell can be hung, no?\"\n\
-             - **Answer ({OWNER}, 2026-11-26 ~22:35 UTC):** \"Yes, let's ask the porter to look at my new list\".\n\
+             - **{OWNER} (2026-11-26 ~09:15 UTC, chat):** \"a new bell can be hung, no?\"\n\
+             - **Answer ({OWNER}, 2026-11-26 ~10:05 UTC):** \"Yes, let's ask the porter to look at my new list\".\n\
              - **{OWNER} (2026-11-27 ~09:00 UTC):** \"rung?\"\n"
             ),
         )],
@@ -380,7 +380,7 @@ fn a_question_prints_the_owners_answer_before_later_lines() -> Outcome {
         first(&printed),
         format!(
             "T-0132 Q4 Should the courier pay a new neighbour's door-bell? (questions.md) [3 of 3 terms, 5 of 5 words]\n    \
-         :13 - **Answer ({OWNER}, 2026-11-26 ~22:35 UTC):** \"Yes, let's ask the porter to look at my new list\"."
+         :13 - **Answer ({OWNER}, 2026-11-26 ~10:05 UTC):** \"Yes, let's ask the porter to look at my new list\"."
         )
     );
     Ok(())
@@ -740,8 +740,10 @@ fn a_rewritten_line_is_found_by_the_question_it_replaced() -> Outcome {
     let line = records.ledger()?.sort(
         added.id,
         sorting,
-        "dev-1",
-        "2026-12-22T10:00:00+00:00".parse()?,
+        Signature {
+            by: "dev-1",
+            at: "2026-12-22T10:00:00+00:00".parse()?,
+        },
         &records.approvals,
     )?;
     records.log.push_str(&format!("{line}\n"));
@@ -1122,7 +1124,7 @@ fn recall_reads_docs_decisions_and_meetings_and_says_none() -> Outcome {
     records.docs = format!(
         "# Company decisions\n\n- **D-122 The tea break** ({OWNER}, 2026-11-01): \"please switch the \
                     kettle off after lunch\".\n  - **Amended** ({OWNER}, 2026-11-04): \"when the biscuits are out, \
-                    nit\".\n- **D-023 Other** ({OWNER}, 2026-11-02): \"x\".\n"
+                    nit\".\n- **D-002 Other** ({OWNER}, 2026-11-02): \"x\".\n"
     );
     records.task(
         "T-0034",
@@ -1206,7 +1208,7 @@ fn a_bare_id_prints_its_decision_first_and_whole() -> Outcome {
         )
     );
     assert_eq!(
-        records.recalled(&["P-0099"])?,
+        records.recalled(&["P-0004"])?,
         format!("none: no record of {OWNER}'s words matches\n")
     );
     Ok(())

@@ -3,9 +3,9 @@
 use std::time::{Duration, Instant};
 
 use co_core::company::OWNER_LOGIN;
-use co_core::{At, RunError};
-use co_fixtures::github::{Answer, ScriptedGh};
-use co_github::{Compare, FileDiff, GitHub, GitHubError, MergeMethod, Merger, PrState, PullRequest, SearchKind};
+use co_core::{At, PrState, RunError};
+use co_fixtures::github::{Answer, ScriptedGh, opened};
+use co_github::{Compare, FileDiff, GitHub, GitHubError, MergeMethod, Merger, PullRequest, SearchKind};
 
 use crate::{repo, sha};
 
@@ -29,7 +29,7 @@ fn compare_answer(files: &[(String, &str)]) -> String {
 }
 
 fn open_pr(base: &str) -> PullRequest {
-    let mut pr = PullRequest::open(URL.parse().expect("a PR link"), HEAD);
+    let mut pr = opened(URL.parse().expect("a PR link"), HEAD);
     pr.base = base.into();
     pr.base_sha = "b".repeat(40);
     pr
@@ -94,7 +94,6 @@ mod reads {
         assert_eq!(
             found,
             Compare {
-                status: "ahead".into(),
                 files,
                 merge_base: "f".repeat(40)
             }
@@ -263,8 +262,8 @@ fn a_failing_call_is_an_error_with_its_stderr() {
 /// GitHub writes its times with a `Z` and co keeps them as `At`, which writes `+00:00`.
 mod times {
     use super::*;
-    use co_core::{At, PullRequestRef};
-    use co_github::{Login, Note, PrState, Settlement};
+    use co_core::{At, PrState, PullRequestRef};
+    use co_github::{Login, Note, Settlement};
 
     fn at(text: &str) -> At {
         text.parse().expect("co's form of a time")

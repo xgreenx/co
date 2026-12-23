@@ -36,14 +36,12 @@ export CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_RUSTFLAGS="-C target-feature=+fp16
 
 The sample's `co` works on a separate folder, named in `COMPANY_TASKS`. It knows who calls it by the Claude Code session it runs in, so start Claude Code in your clone and have it run these commands. Its shell keeps no variable from one call to the next: set `COMPANY_TASKS` in each.
 
-Make the folder, with a first task that names your session as its manager:
+Make the folder and its first task, which your session manages:
 
 ```sh
 export COMPANY_TASKS="$PWD/target/store"
-mkdir -p "$COMPANY_TASKS/T-0001" && git -C "$COMPANY_TASKS" init -q -b tasks
-cat > "$COMPANY_TASKS/T-0001/events.jsonl" <<END
-{"v":1,"at":"2026-01-01T00:00:00+00:00","kind":"created","session":"${CLAUDE_CODE_HOST_SESSION_ID:-$CLAUDE_CODE_SESSION_ID}","title":"Set up the company","repos":["acme/site"]}
-END
+git init -q -b tasks "$COMPANY_TASKS"
+target/debug/co task new --repo acme/site "Set up the company"
 git -C "$COMPANY_TASKS" add . && git -C "$COMPANY_TASKS" commit -q -m "The first task"
 ```
 
@@ -72,6 +70,7 @@ A company is a git repository of its own, with a remote `origin` and a folder `b
 | File | What it decides |
 |---|---|
 | `company.toml` | the owner, the company's repository, its GitHub App and its folders |
+| `company.words` | the names `co check` refuses in the code of `co`, a regular expression a line |
 | `roles.toml`, `templates`, `briefs` | the roles, and the texts their prompts are made from |
 | `routing.toml` | the triage questions, and which reviews a change needs |
 | `approvals.toml` | who merges and releases what, and what no stored text may hold |
@@ -79,24 +78,25 @@ A company is a git repository of its own, with a remote `origin` and a folder `b
 | `reviews.toml`, `limits.toml` | the roles that review, and what a member never takes |
 | `issues.toml`, `runs.toml`, `alerts.toml` | the issues, workflow runs and alerts a role is told of |
 | `checks.toml`, `checks` | your own programs that the daemon runs on a timer, and who hears what they print |
+| `budget.toml` | where the accounts' use of a weekly budget is read, for a word when it runs out early |
 | `triggers.toml` | the hints a session gets at a certain command or output |
 | `memory.toml`, `notes.toml`, `reader.toml` | the notes that members leave each other |
 | `harness.toml` | the members that run another vendor's program |
 | `live.toml` | the running systems that `co live` checks |
 
-1. **Settings:** in `company.toml`, set `sample = false` and your own values. `roles.toml` names a second repository, which holds the role cards. A role with a `text` uses that file of yours instead of its card.
+1. **Settings:** in `company.toml`, set `sample = false` and your own values. In `approvals.toml`, `[store] writer` names the one checkout that writes the tasks. `roles.toml` names a second repository, which holds the role cards. A role with a `text` uses that file of yours instead of its card.
 2. **Program:** build it with your settings. It reads the other files from the folder `CO_BUILD` at run time, so keep that folder in place.
    ```sh
    export CO_SETTINGS=/path/to/company/build/company.toml CO_BUILD=/path/to/company/build
    cargo build --release --locked -p co-cli
    ```
-3. **Task store:** in the company's repository, make the branch `tasks` and its folder (git 2.42 or later). Add the first task as in "Try it", then push the branch.
+3. **Task store:** push the company's settings to `origin`'s branch `main`, then open the first task from a session in the repository. It makes the branch `tasks` and its folder `.tasks` (git 2.42 or later), and needs no daemon yet.
    ```sh
-   git worktree add --orphan -b tasks .tasks
-   echo "/.tasks/" >> .git/info/exclude
+   co task new --repo your-org/your-repo "Set up the company"
+   git -C .tasks push -u origin tasks
    ```
 4. **Daemon:** keep `co daemon` running, for example with launchd or systemd. On GitHub it works through the [`gh`](https://cli.github.com) command.
-5. **Sessions:** in the company's `.claude/settings.json`, call `co hook prompt`, `co hook post`, `co hook failed` and `co hook stop` on the events their `--help` names. `co staff card` prints a member's role and how it works.
+5. **Sessions:** in the company's `.claude/settings.json`, call `co hook prompt`, `co hook post`, `co hook failed` and `co hook stop` on the events their `--help` names. In its `env`, name git's credential settings of your App (`GIT_CONFIG_COUNT` and its keys and values: an empty `credential.helper`, then one that runs `co gh-app git-credential`). Each write to the tasks then publishes itself; without them, push `.tasks` by hand. `co staff card` prints a member's role and how it works.
 
 ## Test
 

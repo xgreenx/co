@@ -142,7 +142,7 @@ impl WriteHook {
 
     /// Whether the call in the hook's input `text` is refused.
     fn refuses(ctx: &Context<'_>, text: &str) -> Result<bool, Refusal> {
-        let config = MemoryToml::of(ctx.company.build()).map_err(|e| Refusal::new(e.to_string()))?;
+        let config = MemoryToml::of(ctx.company.build())?;
         if !config.only_way() {
             return Ok(false);
         }

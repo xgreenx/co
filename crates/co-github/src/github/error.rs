@@ -1,6 +1,6 @@
 //! How a read of GitHub or of the local checkout fails, one variant per remedy.
 
-use co_core::{Repo, RunError};
+use co_core::{Refusal, Repo, RunError};
 use thiserror::Error;
 
 /// A read that failed. A caller retries a call that failed or timed out; any other variant is an answer the gate
@@ -100,9 +100,6 @@ pub enum GitHubError {
         /// Up to five of the files, comma separated.
         files: String,
     },
-    /// A thing a test double does not hold.
-    #[error("no {0}")]
-    NotFound(String),
 }
 
 impl GitHubError {
@@ -114,5 +111,11 @@ impl GitHubError {
             Self::Run { .. } => false,
             _ => true,
         }
+    }
+}
+
+impl From<GitHubError> for Refusal {
+    fn from(error: GitHubError) -> Refusal {
+        Refusal::new(error.to_string())
     }
 }

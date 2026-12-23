@@ -18,9 +18,9 @@ use co_fixtures::github::FakeGitHub;
 use co_fixtures::tasks::{TaskFolder, URL, session, verdict_of};
 use co_github::github::pull_request::{Account, Label};
 use co_github::{Login, SearchHit, SearchKind};
-use co_ledger::Day;
 use co_ledger::decisions::{self, Draft, Ends, Ledger, Level, Reach};
-use co_ledger::notes::{self, Form, Move, Needed, Notes, Source, Topic, Without};
+use co_ledger::notes::{self, Form, Move, Moving, Needed, Notes, Source, Topic, Without};
+use co_ledger::{Day, Signature};
 use co_messages::envelope::{Envelope, InboxAsk, InboxRoute, Kind, Message, Received, Sender};
 use co_store::store::Writer;
 use co_store::task::{LoadError, NoCarry};
@@ -435,7 +435,7 @@ fn recall_reads_docs_decisions_meetings_and_with_all_threads() -> Outcome {
         &desk.decisions_md,
         format!(
             "# Company decisions\n\n- **D-122 The tea break** ({OWNER}, 2026-11-01): \"please switch the \
-         kettle off after lunch\".\n  - **Amended** ({OWNER}, 2026-11-04): \"when the biscuits are out, nit\".\n- **D-023 \
+         kettle off after lunch\".\n  - **Amended** ({OWNER}, 2026-11-04): \"when the biscuits are out, nit\".\n- **D-002 \
          Other** ({OWNER}, 2026-11-02): \"x\".\n"
         ),
     )?;
@@ -699,14 +699,15 @@ impl Desk {
             .write(|write| write.add_lines(notes::LOG.folder, &[first], "note"))?;
         let (_, second) = Notes::of(self.folder.store())?.move_to(
             id,
-            Move::Live {
-                topic: None,
-                found: None,
-                text: None,
+            Moving {
+                to: Move::Live {
+                    topic: None,
+                    found: None,
+                    text: None,
+                },
+                because: "it holds",
             },
-            "it holds",
-            "reader",
-            now,
+            Signature { by: "reader", at: now },
             &self.config.approvals,
         )?;
         self.folder
@@ -862,14 +863,18 @@ fn recall_answers_everybody_from_the_live_notes() -> Outcome {
                     let known = write.read_log(notes::LOG.folder)?.parse::<Notes>()?;
                     let (_, line) = known.move_to(
                         standing.note.id,
-                        Move::Live {
-                            topic: None,
-                            found: None,
-                            text: None,
+                        Moving {
+                            to: Move::Live {
+                                topic: None,
+                                found: None,
+                                text: None,
+                            },
+                            because: "read",
                         },
-                        "read",
-                        "reader-1",
-                        now,
+                        Signature {
+                            by: "reader-1",
+                            at: now,
+                        },
                         &desk.config.approvals,
                     )?;
                     write.add_lines(notes::LOG.folder, &[line], "note")?;
@@ -994,9 +999,9 @@ fn a_settles_line_that_only_asks_is_refused() -> Outcome {
         );
     }
     for settles in [
-        "when the e2e tests log: now",
-        "When access is given, no second ask",
-        "Whose approval we want is asked as a reviewer.",
+        "when the lunch bell rings: at noon",
+        "When the kettle boils, no second cup",
+        "Whose cup is chipped is asked to bring another.",
     ] {
         let add = DecisionAdd {
             settles: settles.into(),

@@ -125,7 +125,7 @@ fn only_its_owner_reads_the_queue() {
 fn a_second_flag_on_the_same_fact_joins_its_item() {
     let queue = Queue::open();
     let first = queue.flag(Flagged::Fact(FactId(148)), "dev-8", "the bot authors no commits");
-    let other = queue.flag(Flagged::Fact(FactId(7)), "lead-1", "P-0055 replaced it");
+    let other = queue.flag(Flagged::Fact(FactId(7)), "lead-1", "P-0003 replaced it");
     let second = queue.flag(Flagged::Fact(FactId(148)), "dev-5", "D-116 names Bo");
 
     assert_eq!(
@@ -175,7 +175,7 @@ fn a_closed_flag_leaves_the_queue() {
     let queue = Queue::open();
     let first = queue.flag(Flagged::Fact(FactId(148)), "dev-8", "the bot authors no commits");
     let second = queue.flag(Flagged::Fact(FactId(148)), "dev-5", "D-116 names Bo");
-    let other = queue.flag(Flagged::Fact(FactId(7)), "lead-1", "P-0055 replaced it");
+    let other = queue.flag(Flagged::Fact(FactId(7)), "lead-1", "P-0003 replaced it");
 
     queue.close(148, &first, "rewrite");
     assert_eq!(

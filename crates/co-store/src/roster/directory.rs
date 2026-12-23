@@ -45,6 +45,12 @@ pub enum DirectoryError {
     Roster(#[from] RosterError),
 }
 
+impl From<DirectoryError> for Refusal {
+    fn from(error: DirectoryError) -> Refusal {
+        Refusal::new(error.to_string())
+    }
+}
+
 impl Directory {
     /// The members `tasks` assign, in order, a later name over an earlier, and `roster`'s standing ones over both; none
     /// of the sessions that left it.

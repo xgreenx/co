@@ -4,10 +4,10 @@
 use std::convert::Infallible;
 
 use co_core::company::OWNER;
-use co_core::{At, Body, Config, Decision, MemberName, PrSettled, TaskId, Verdict};
-use co_fixtures::github::{Batch, FakeGitHub};
+use co_core::{At, Body, Config, Decision, MemberName, PrSettled, PrState, TaskId, Verdict};
+use co_fixtures::github::{Batch, FakeGitHub, ci_at};
 use co_fixtures::tasks::{HEAD, REPO, TaskFolder, URL, session, verdict_of};
-use co_github::{Carry, Ci, GitHub, Known, MergeMethods, MergeState, MergeStatus, PrState, RollupState};
+use co_github::{Carry, Ci, GitHub, Known, MergeMethods, MergeState, MergeStatus, RollupState};
 use co_messages::envelope::MessageId;
 use co_messages::messages::record::Wake;
 use co_messages::queue::Item;
@@ -110,7 +110,7 @@ fn github(ci: Ci) -> FakeGitHub {
 fn ci(head: &str, state: RollupState, failing: &[&str]) -> Ci {
     Ci {
         failing: failing.iter().map(|name| (*name).to_owned()).collect(),
-        ..Ci::at(head, Some(state), "t9", "main")
+        ..ci_at(head, Some(state), "t9", "main")
     }
 }
 
@@ -371,7 +371,7 @@ fn a_merged_pr_drops() {
     assert_eq!(next.moves, []);
     let settled = PrSettled {
         url: URL.to_owned(),
-        state: "merged".to_owned(),
+        state: PrState::Merged,
     };
     desk.write("developer", settled);
     let next = desk.next(

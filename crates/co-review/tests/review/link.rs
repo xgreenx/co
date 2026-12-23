@@ -5,11 +5,13 @@ use std::collections::BTreeSet;
 
 use co_core::company::{APP_LOGIN, OWNER, OWNER_LOGIN};
 use co_core::{
-    Assigned, Build, Config, Decision, GateName, PrLinked, PrSettled, PullRequestRef, ReposAdded, Scope, Verdict,
+    Assigned, Build, Config, Decision, GateName, PrLinked, PrSettled, PrState, PullRequestRef, ReposAdded, Scope,
+    Verdict,
 };
+use co_fixtures::github::opened;
 use co_fixtures::pr;
 use co_fixtures::tasks::{HEAD, REPO, URL, step, verdict_of};
-use co_github::{Login, PullRequest};
+use co_github::Login;
 use co_review::link::{Link, LinkedFrom, Linking};
 use co_store::task::{NoCarry, Step, Task, Tasks};
 
@@ -38,7 +40,7 @@ impl Pr {
 
     /// `url` at `HEAD` from `branch`, which the App opened on `main` changing `files`, linked from that branch.
     fn on(url: &str, branch: &str, files: &[&str]) -> Outcome<Link> {
-        let mut pr = PullRequest::open(url.parse()?, HEAD);
+        let mut pr = opened(url.parse()?, HEAD);
         pr.head_branch = branch.to_owned();
         Ok(Link {
             pr,
@@ -198,7 +200,7 @@ fn a_settled_pr_and_an_outside_author_s_keep_their_entry() -> Outcome {
     assert_eq!(outside.refused(), already(OTHER));
     let settled = PrSettled {
         url: URL.to_owned(),
-        state: "merged".to_owned(),
+        state: PrState::Merged,
     };
     desk.write_as("manager", settled)?;
     let merged = desk.co("architect").link(&desk.task, &Pr::at(URL)?);
@@ -529,7 +531,7 @@ fn a_hold_on_a_settled_pr_is_refused() -> Outcome {
     desk.co("developer").link(&desk.task, &Pr::at(OTHER)?)?;
     let settled = PrSettled {
         url: OTHER.to_owned(),
-        state: "merged".to_owned(),
+        state: PrState::Merged,
     };
     desk.write_as("manager", settled)?;
     let refusal = desk

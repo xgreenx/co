@@ -20,7 +20,7 @@ use co_core::{Build, CompanySession, Env, Home, MergeTable, Refusal, System};
 use co_github::GitHub;
 use co_messages::queue::QueueCheck;
 use co_staff::wake::CLAUDE_CHILD;
-use co_store::roster::{Session, SessionError};
+use co_store::roster::Session;
 use co_store::store::Store;
 use std::ffi::{OsStr, OsString};
 use std::fmt;
@@ -67,7 +67,16 @@ impl Command for MsgArgs {
                 let github = || company.github().map(|gh| Box::new(gh) as Box<dyn GitHub>);
                 let merges = || company.config().map(|config| config.approvals.merge.clone());
                 let filtered = company.env().0.contains_key(OsStr::new(CLAUDE_CHILD)) && io::stdout().filtered();
-                desk.run(msg, &github, &merges, filtered, &mut *ctx.out)
+                let daemon = desk.daemon()?;
+                msg.run(&mut Mail {
+                    daemon: &daemon,
+                    github: &github,
+                    merges: &merges,
+                    home: &desk.home,
+                    session: &desk.session,
+                    filtered,
+                    out: &mut *ctx.out,
+                })
             }
             MsgArgs::Msg(MsgCommand::Ring(ring)) => ring.run(ctx.company.build()),
         }
@@ -94,20 +103,16 @@ impl Desk {
     /// else the user database's.
     pub fn of(env: &Env, build: &Build) -> Result<Desk, Refusal> {
         let var = |key: &str| env.0.get(OsStr::new(key)).filter(|value| !value.is_empty());
-        let unnamed = |e: SessionError| Refusal::new(e.to_string());
         let copy = Desk::copy(env);
         let tasks = Desk::tasks(env, build)?;
         let session = match copy {
-            Some(_) => Session::from_env(env, None).map_err(unnamed)?,
+            Some(_) => Session::from_env(env, None)?,
             None => {
                 let user = Company::user_home()?;
-                Session::of_process(&user).map_err(unnamed)?
+                Session::of_process(&user)?
             }
         };
-        let session = session
-            .id
-            .parse::<CompanySession>()
-            .map_err(|e| Refusal::new(e.to_string()))?;
+        let session = session.id.parse::<CompanySession>()?;
         let home = match var("HOME") {
             Some(home) => Home::at(home),
             None => Company::user_home()?,
@@ -144,28 +149,6 @@ impl Desk {
             false => StoreKind::Company,
         };
         Ok(Socket::of(&StoreId::of(&self.tasks)?, kind)?)
-    }
-
-    /// Runs `msg` against the store's daemon, with the GitHub `github` opens and the merge table `merges` reads where it
-    /// needs them, printing to `out`. `filtered` as [`Mail::filtered`] says.
-    pub fn run(
-        &self,
-        msg: Msg,
-        github: &Opener<'_>,
-        merges: &Merges<'_>,
-        filtered: bool,
-        out: &mut dyn Write,
-    ) -> Result<ExitCode, Refusal> {
-        let daemon = self.daemon()?;
-        msg.run(&mut Mail {
-            daemon: &daemon,
-            github,
-            merges,
-            home: &self.home,
-            session: &self.session,
-            filtered,
-            out,
-        })
     }
 }
 

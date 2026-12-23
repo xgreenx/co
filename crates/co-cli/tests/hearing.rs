@@ -18,6 +18,7 @@ use co_cli::cmd::msg::ANSWER;
 use co_core::company::OWNER;
 use co_core::{CompanySession, Home, Pid, SessionRecord, SystemClock};
 use co_fixtures::tasks::TaskFolder;
+use co_fixtures::transcript::StopMark;
 use co_messages::members::KeptStaff;
 use co_messages::messages::record::Sent;
 use co_messages::messages::{HELD, LIFTED, PANEL, WATCHER};
@@ -32,7 +33,6 @@ use jiff::{SignedDuration, Timestamp};
 use nix::sys::stat::{Mode, utimes};
 use nix::sys::time::TimeVal;
 use nix::unistd::mkfifo;
-use serde::Serialize;
 use tempfile::TempDir;
 
 const MANAGER: &str = "local_mgr";
@@ -155,19 +155,7 @@ impl Company {
     /// A person's stop `ago`: the marker Claude Code writes when a turn is cut, without its newline.
     fn marker(ago: Duration) -> String {
         let at = Timestamp::now() - SignedDuration::try_from(ago).unwrap_or_else(|e| panic!("{e}"));
-        let marker = Marker {
-            r#type: "user",
-            uuid: "0b1c2d3e-4f50-4617-8293-a4b5c6d7e8f9",
-            timestamp: at.strftime("%Y-%m-%dT%H:%M:%S%.3fZ").to_string(),
-            is_sidechain: false,
-            message: Said {
-                content: [Words {
-                    r#type: "text",
-                    text: "[Request interrupted by user]",
-                }],
-            },
-        };
-        serde_json::to_string(&marker).unwrap_or_else(|e| panic!("{e}"))
+        StopMark::at(at).to_string()
     }
 
     /// The manager's current conversation, one ordinary turn in a project folder of its own, and its record.
@@ -219,28 +207,6 @@ impl Company {
         self.record(pid, &record);
         Running(child)
     }
-}
-
-/// The line Claude Code writes in a transcript when a person cuts a turn.
-#[derive(Serialize)]
-#[serde(rename_all = "camelCase")]
-struct Marker {
-    r#type: &'static str,
-    uuid: &'static str,
-    timestamp: String,
-    is_sidechain: bool,
-    message: Said,
-}
-
-#[derive(Serialize)]
-struct Said {
-    content: [Words; 1],
-}
-
-#[derive(Serialize)]
-struct Words {
-    r#type: &'static str,
-    text: &'static str,
 }
 
 /// A claude this test started, ended when dropped.
