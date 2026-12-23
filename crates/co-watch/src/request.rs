@@ -3,6 +3,7 @@
 
 use std::io::{self, Read, Write};
 use std::net::{Shutdown, TcpStream};
+use std::os::unix::net::UnixStream;
 use std::sync::{Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
@@ -10,6 +11,9 @@ use std::time::{Duration, Instant};
 const HEADERS_MAX: usize = 64;
 /// The most bytes one read of a body takes.
 const CHUNK: usize = 16 * 1024;
+/// The most bytes one write hands the socket. The system gives each wait inside a write the whole time again, so a
+/// large write to a slow reader would outlast its deadline; this many wait once.
+const PIECE: usize = 2048;
 
 /// Why a request was not read. No reason carries text the request sent: it names a header or a size, never a value.
 #[derive(Debug, thiserror::Error)]
@@ -44,24 +48,65 @@ pub enum RequestError {
     /// A body the bodies being read leave no room for.
     #[error("a body holding {0} bytes, past what the bodies being read leave")]
     Busy(usize),
+    /// A body on a request that has none.
+    #[error("a body where none belongs")]
+    Unwanted,
     /// More bytes than the body's length.
     #[error("bytes past the body")]
     Trailing,
 }
 
-/// A connection whose reads end by a deadline, so a slow sender holds it for no longer; its answer has a time of its own.
-pub struct Connection {
-    stream: TcpStream,
+/// A socket a listener accepts, whose reads and writes can each be given a time.
+pub trait Stream: Read + Write {
+    /// The next reads take at most `time` each.
+    fn read_within(&self, time: Duration) -> io::Result<()>;
+    /// The next writes take at most `time` each.
+    fn write_within(&self, time: Duration) -> io::Result<()>;
+    /// Closes the write side: the reader has the whole answer.
+    fn finish(&self) -> io::Result<()>;
+}
+
+impl Stream for TcpStream {
+    fn read_within(&self, time: Duration) -> io::Result<()> {
+        self.set_read_timeout(Some(time))
+    }
+
+    fn write_within(&self, time: Duration) -> io::Result<()> {
+        self.set_write_timeout(Some(time))
+    }
+
+    fn finish(&self) -> io::Result<()> {
+        self.shutdown(Shutdown::Write)
+    }
+}
+
+impl Stream for UnixStream {
+    fn read_within(&self, time: Duration) -> io::Result<()> {
+        self.set_read_timeout(Some(time))
+    }
+
+    fn write_within(&self, time: Duration) -> io::Result<()> {
+        self.set_write_timeout(Some(time))
+    }
+
+    fn finish(&self) -> io::Result<()> {
+        self.shutdown(Shutdown::Write)
+    }
+}
+
+/// A connection whose reads and writes end by a deadline, so a slow sender or reader holds it for no longer.
+pub struct Connection<S> {
+    stream: S,
     deadline: Instant,
 }
 
-impl Connection {
+impl<S: Stream> Connection<S> {
     /// `stream`, read until `deadline`.
-    pub fn new(stream: TcpStream, deadline: Instant) -> Connection {
+    pub fn new(stream: S, deadline: Instant) -> Connection<S> {
         Connection { stream, deadline }
     }
 
-    /// Reads from now on end by `deadline`.
+    /// Reads and writes from now on end by `deadline`.
     pub fn until(&mut self, deadline: Instant) {
         self.deadline = deadline;
     }
@@ -100,18 +145,30 @@ impl Connection {
         Ok(rest)
     }
 
-    /// Writes `answer` and closes the connection's write side. A reader that takes no byte for `stalled` ends it.
-    pub fn answer(&mut self, answer: &[u8], stalled: Duration) -> io::Result<()> {
-        self.stream.set_write_timeout(Some(stalled))?;
-        self.stream.write_all(answer)?;
-        self.stream.shutdown(Shutdown::Write)
+    /// Writes `answer` and closes the connection's write side. A reader that has not taken all of it by `deadline`
+    /// gets no more, however steadily it reads.
+    pub fn answer(&mut self, answer: &[u8], deadline: Instant) -> io::Result<()> {
+        self.until(deadline);
+        self.write_all(answer)?;
+        self.stream.finish()
     }
 }
 
-impl Read for Connection {
+impl<S: Stream> Read for Connection<S> {
     fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
-        self.stream.set_read_timeout(Some(self.left()?))?;
+        self.stream.read_within(self.left()?)?;
         self.stream.read(buf)
+    }
+}
+
+impl<S: Stream> Write for Connection<S> {
+    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+        self.stream.write_within(self.left()?)?;
+        self.stream.write(&buf[..buf.len().min(PIECE)])
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        self.stream.flush()
     }
 }
 
@@ -126,7 +183,7 @@ pub struct RequestHead {
 
 impl RequestHead {
     /// Reads the head off `connection`: about `max` bytes at most, and 64 headers.
-    pub fn read(connection: &mut Connection, max: usize) -> Result<RequestHead, RequestError> {
+    pub fn read<S: Stream>(connection: &mut Connection<S>, max: usize) -> Result<RequestHead, RequestError> {
         let mut buf = Vec::with_capacity(4096);
         let mut chunk = [0; 4096];
         loop {
@@ -179,6 +236,18 @@ impl RequestHead {
         value
             .map(|(_, value)| std::str::from_utf8(value).map_err(|_| RequestError::NotText(name)))
             .transpose()
+    }
+
+    /// Refuses a request that has a body or announces one, of no bytes too: a proxy and a listener could disagree on
+    /// where such a request ends.
+    pub fn bodiless(&self) -> Result<(), RequestError> {
+        if self.one("transfer-encoding")?.is_some() {
+            return Err(RequestError::Chunked);
+        }
+        if self.one("content-length")?.is_some() || !self.rest.is_empty() {
+            return Err(RequestError::Unwanted);
+        }
+        Ok(())
     }
 
     /// The body's length from `Content-Length`, at most `max`; a chunked body refuses.
