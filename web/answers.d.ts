@@ -154,17 +154,17 @@ export interface Shown {
   words: string
   /** Every part of what the press does. A long one goes on in the next of the same name. */
   facts: { name: string; text: string }[]
-  /** What still has to be read, as a red check. */
+  /** What is good to know before a press, as a red check. */
   notes: string[]
-  /** The second question, where one press isn't enough. */
-  again: string | null
+  /** When its last press failed. */
+  failed?: string | null
 }
 
 /** What the page sends; each names the item it is about. */
 export type Sent =
   | ({ send: 'press' } & Press)
-  /** Several at once, in this order. */
-  | { send: 'press_list'; items: number[]; mark: string }
+  /** Several at once, in this order, each at the mark of what was read. */
+  | { send: 'press_list'; items: { item: number; mark: string }[] }
   /** Run the item a list stopped at, as it was read now, then the rest. */
   | { send: 'go_on'; list: number; press: Press }
   /** The sentence of a word; nothing is written down. */
@@ -205,14 +205,13 @@ export interface WordSent {
 }
 
 /** A refusal is one line for the owner. */
-export type AskedWord = { ask: { sentence: string; mark: string } } | { refused: string }
+export type AskedWord = { ask: { sentence: string; mark: string } } | Refused
 /** `undoable`: whether it can be taken back; the others have reached somebody by then. */
-export type SaidWord = { said: { id: string; sentence: string; undoable: boolean } } | { refused: string }
+export type SaidWord = { said: { id: string; sentence: string; undoable: boolean } } | Refused
 
-/** `press.ask`: the question for several, with each of them in full, in the order they run. */
-export interface ReadyList {
-  shown: { again: string; items: { item: number; shown: Shown }[] }
-  mark: string
+/** A press that began nothing, and why. */
+export interface Refused {
+  refused: string
 }
 
 /** Several that were pressed at once: one runs after the other, and the first that is not done stops them. */
@@ -227,8 +226,6 @@ export interface Press {
   item: number
   /** The mark of what was read. */
   mark: string
-  /** Whether the second question had a yes. */
-  again: boolean
 }
 
 /** An open blocker to the owner. */
@@ -453,7 +450,6 @@ export interface Routes {
   'msg.traffic': Moves
   'page.day': Day
   'page.follow': Marks
-  'press.ask': ReadyList
 }
 
 /** A part of the page: its answer, or none when its route gave none. */

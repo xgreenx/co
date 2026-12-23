@@ -4,9 +4,8 @@ import { fill } from './card.js'
 import { clock, el, redraw } from './dom.js'
 import { map } from './map/map.js'
 import { buttons } from './press.js'
-import { question } from './question.js'
 import { forms } from './say/say.js'
-import { askList, askWord, follow, lately, press, pressList, read, say } from './source.js'
+import { askWord, follow, lately, press, pressList, read, say } from './source.js'
 import { arrive, leave, readTo } from './visit.js'
 import { together } from './together.js'
 import { waiting } from './waiting.js'
@@ -39,7 +38,6 @@ const LONGEST_MS = 24 * 60 * 60_000
 const byId = (id) => /** @type {HTMLElement} */ (document.getElementById(id))
 const card = /** @type {HTMLDialogElement} */ (byId('card'))
 let shape = map(byId('shape'), open)
-const second = question()
 /** Reads anew what waits. An old list would say that a press did not start, so without an answer none stays. */
 const look = () =>
   take('waits', 'page.waits', AbortSignal.timeout(LOOK_MS)).catch(() => {
@@ -66,9 +64,9 @@ const answered = (press) =>
   })
 /** The items with a press on its way, alone or in a list: none takes another. @type {Set<number>} */
 const sending = new Set()
-const acts = buttons((sent) => answered(press(sent)), look, draw, second, sending)
+const acts = buttons((sent) => answered(press(sent)), look, draw, sending)
 const several = el('div', 'several')
-const lists = together(several, askList, (sent) => answered(pressList(sent)), look, draw, second, sending, acts.stand)
+const lists = together(several, (sent) => answered(pressList(sent)), look, draw, sending, acts.stand)
 const says = forms(askWord, (sent) => answered(say(sent)))
 byId('say').append(...says.company)
 const list = waitsPage(byId('waits'), acts, several, says)
@@ -157,7 +155,6 @@ function draw() {
   acts.update(waits?.items ?? [])
   lists.update(waits)
   list.update(parts, named())
-  second.check()
   for (const one of opened.values()) one?.update(parts, role)
   drawRole()
   drawView()

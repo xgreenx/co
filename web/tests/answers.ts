@@ -13,7 +13,7 @@ import { waits } from './answers/page.waits.js'
 import { wishes } from './answers/page.wishes.js'
 
 /** The routes that answer with a sample; the test speaks for the others. */
-export type Answers = Omit<Routes, 'page.follow' | 'press.ask'>
+export type Answers = Omit<Routes, 'page.follow'>
 
 export const sample = (): Answers =>
   structuredClone({
