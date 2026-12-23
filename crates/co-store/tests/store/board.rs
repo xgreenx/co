@@ -592,11 +592,10 @@ fn the_page_of_a_task_holds_what_is_open() -> Outcome {
     assert_eq!(
         page.to_string(),
         format!(
-            "{task}  {step}  Gate dry run\nmembers\n  developer: ada, bea\n  manager: {manager}\npull requests, 1 open of \
+            "{task}  {step}  Gate dry run\nmembers\n  developer: ada, bea\n  manager: manager\npull requests, 1 open of \
              2\n  {FIRST}  waiting on author since {since}\nopen blockers\n  B2 to team-lead: which name\nopen rows, \
              1\n  A the gate  ada\n",
             step = loaded.step(),
-            manager = id("manager"),
         )
     );
     Ok(())
