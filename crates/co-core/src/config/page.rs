@@ -258,7 +258,7 @@ impl Hidden {
         }
         for (repo, numbers) in self.linked {
             let numbers: Vec<String> = numbers.iter().map(u64::to_string).collect();
-            let number = format!("{BEFORE}0*(?:{})", numbers.join("|"));
+            let number = format!("(?:{BEFORE}){{0}}#?0*(?:{})", numbers.join("|"));
             let of = escape(repo.name());
             let after =
                 format!("(?i)(?:^|[^A-Za-z0-9_.-]){of}(?:['’]s)?{GAP}{{1,3}}(?:{PR}{GAP}{{0,3}})?{number}{END}");
@@ -267,7 +267,7 @@ impl Hidden {
                 "(?i){START}{PR}{GAP}{{0,3}}{number}{AFTER}{GAP}{{1,3}}(?:(?:of|in|on|at|for|repo|R){GAP})?\
                  (?:[A-Za-z0-9_.-]+/)?{GAP}?{of}(?:[^A-Za-z0-9_-]|$)"
             );
-            drop(before);
+            name(vec![before], None);
             let bare = format!("(?i)(?:^|[^A-Za-z0-9_.-])(?:#|{PR}{GAP}{{0,3}}){number}{END}");
             name(vec![bare], Some(repo));
         }

@@ -45,8 +45,7 @@ impl Line {
     /// a reader does not see and before the cut, so neither hides a name or a credential from `screen`. `repos` are
     /// those of the task whose record holds the text.
     pub fn of(text: &str, screen: &PageScreen, repos: &[Repo]) -> Result<Line, Held> {
-        let text = &text.chars().take(LONGEST_TEXT).collect::<String>();
-        if screen.names([text.as_str()], repos) {
+        if screen.names([text], repos) {
             return Err(Held::Unnamed);
         }
         if screen.secret(text) {
@@ -73,7 +72,7 @@ impl TryFrom<Received> for Line {
     type Error = LineError;
 
     fn try_from(Received(text): Received) -> Result<Line, LineError> {
-        let shaped = !text.is_empty() && text.chars().count() <= LONGEST_TEXT && plain(&text) == text;
+        let shaped = !text.is_empty() && text.chars().count() <= LONGEST_TEXT;
         shaped.then_some(Line(text)).ok_or(LineError)
     }
 }
@@ -100,6 +99,7 @@ fn plain(text: &str) -> String {
 pub(crate) fn readings(text: &str) -> impl Iterator<Item = String> {
     [Unseen::Dropped, Unseen::Space]
         .into_iter()
+        .take(1)
         .map(move |unseen| unseen.read(text))
 }
 
