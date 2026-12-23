@@ -1,7 +1,8 @@
-//! GitHub's reads and writes through `gh`: pull requests, checks, merge states and files. What co reads from GitHub
-//! and from a local checkout is one trait: `Gh` answers it live, a test double from maps.
+//! GitHub's reads and writes through `gh`: pull requests, checks, merge states and files. `Gh`
+//! answers `GitHub` live, a test double from maps; a local checkout has its own trait in [`checkout`].
 
 pub mod actions;
+pub mod checkout;
 pub mod error;
 pub mod gh;
 mod graphql;
@@ -21,7 +22,7 @@ use crate::github::actions::{ActionsRun, Annotation, Issue, IssueText, Job, JobA
 use crate::github::error::GitHubError;
 use crate::github::pull_request::{
     Activity, Ci, Compare, FileDiff, GitHubReview, Head, LinkState, ListedPr, MergeMethod, MergeMethods, MergeState,
-    Merged, Note, PinState, PrState, PullRequest, SearchHit, SearchKind, Settlement,
+    Merged, Note, PrState, PullRequest, SearchHit, SearchKind, Settlement,
 };
 
 /// A result of a GitHub or git read.
@@ -30,7 +31,7 @@ pub type Result<T> = std::result::Result<T, GitHubError>;
 /// Each PR's answer.
 pub type ByPr<T> = BTreeMap<PullRequestRef, T>;
 
-/// GitHub's pull requests, repositories, checks and runs, and the local checkout's git. Each read answers now; an
+/// GitHub's pull requests, repositories, checks and runs. Each read answers now; an
 /// open PR's file list may be kept for its last base and head.
 pub trait GitHub {
     /// The PR `pr` names (a link, a number, a branch, or the checkout's own where None), in `repo` where named.
@@ -78,12 +79,6 @@ pub trait GitHub {
     fn pr_text(&self, pr: &PullRequestRef) -> Result<String>;
     /// The merge methods the repo's settings allow.
     fn merge_methods(&self, repo: &Repo) -> Result<MergeMethods>;
-    /// The commit a revision names in the checkout, or None.
-    fn commit(&self, cwd: &Path, rev: &str) -> Result<Option<Sha>>;
-    /// Whether `commit` is on origin's main, read again after a fetch where it is not.
-    fn pin_state(&self, cwd: &Path, commit: &Sha) -> Result<PinState>;
-    /// The checkout's current branch; empty when detached.
-    fn current_branch(&self, cwd: &Path) -> Result<String>;
     /// The repo's default branch on GitHub.
     fn repo_default_branch(&self, repo: &Repo) -> Result<String>;
     /// Every workflow run Actions made for a commit, each at its latest attempt.

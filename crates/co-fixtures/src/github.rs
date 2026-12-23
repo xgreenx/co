@@ -11,9 +11,9 @@ use std::time::Duration;
 use co_core::{Command, CommandRunner, Env, PullRequestRef, Repo as RepoName, Sha, System};
 use co_github::github::Result;
 use co_github::{
-    ActionsRun, Activity, Annotation, ByPr, Ci, Compare, FileDiff, Gh, GitHub, GitHubError, GitHubReview, Head, Issue,
-    IssueText, Job, JobAttempt, LinkState, ListedPr, Login, MergeMethod, MergeMethods, MergeState, Merged, Merger,
-    Note, PinState, PrState, PullRequest, SearchHit, SearchKind, Settlement, WorkflowRun,
+    ActionsRun, Activity, Annotation, ByPr, Ci, Compare, FileDiff, Gh, GitHub, GitHubError, GitHubReview, GitReads,
+    Head, Issue, IssueText, Job, JobAttempt, LinkState, ListedPr, Login, MergeMethod, MergeMethods, MergeState, Merged,
+    Merger, Note, PinState, PrState, PullRequest, SearchHit, SearchKind, Settlement, WorkflowRun,
 };
 use tempfile::TempDir;
 
@@ -485,6 +485,29 @@ impl FakeGitHub {
     }
 }
 
+impl GitReads for FakeGitHub {
+    fn commit(&self, _cwd: &Path, rev: &str) -> Result<Option<Sha>> {
+        self.commits.get(rev).map(|sha| Self::sha(sha)).transpose()
+    }
+
+    fn pin_state(&self, _cwd: &Path, commit: &Sha) -> Result<PinState> {
+        Ok(
+            match (
+                self.commits.contains_key(commit.as_str()),
+                self.main.contains(commit.as_str()),
+            ) {
+                (false, _) => PinState::Unknown,
+                (true, true) => PinState::Merged,
+                (true, false) => PinState::Unmerged,
+            },
+        )
+    }
+
+    fn current_branch(&self, _cwd: &Path) -> Result<String> {
+        Ok("feature".into())
+    }
+}
+
 impl Merger for FakeGitHub {
     fn merge(&self, pr: &PullRequestRef, sha: &Sha, method: MergeMethod) -> Result<()> {
         self.merged
@@ -704,27 +727,6 @@ impl GitHub for FakeGitHub {
         Ok(self.methods.get(&repo.to_string()).copied().unwrap_or(all))
     }
 
-    fn commit(&self, _cwd: &Path, rev: &str) -> Result<Option<Sha>> {
-        self.commits.get(rev).map(|sha| Self::sha(sha)).transpose()
-    }
-
-    fn pin_state(&self, _cwd: &Path, commit: &Sha) -> Result<PinState> {
-        Ok(
-            match (
-                self.commits.contains_key(commit.as_str()),
-                self.main.contains(commit.as_str()),
-            ) {
-                (false, _) => PinState::Unknown,
-                (true, true) => PinState::Merged,
-                (true, false) => PinState::Unmerged,
-            },
-        )
-    }
-
-    fn current_branch(&self, _cwd: &Path) -> Result<String> {
-        Ok("feature".into())
-    }
-
     fn repo_default_branch(&self, _repo: &RepoName) -> Result<String> {
         Ok(TRUNK.into())
     }
@@ -881,9 +883,9 @@ impl ScriptedGh {
         self.dir.path().join("gh")
     }
 
-    /// The live reads through this `gh`, and through the machine's `git`.
+    /// The live reads through this `gh`.
     pub fn gh(&self) -> Gh {
-        Gh::new(self.path(), "git")
+        Gh::new(self.path())
     }
 
     /// The arguments of each call, in order.

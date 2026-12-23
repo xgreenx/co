@@ -1,4 +1,4 @@
-//! The live `GitHub`: `gh` for GitHub, `git` for the local checkout, each call bounded by a deadline.
+//! The live `GitHub`: `gh`, each call bounded by a deadline.
 
 use std::collections::{BTreeMap, HashMap};
 use std::iter;
@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::time::Duration;
 
-use co_core::{Command, Env, PullRequestRef, Repo, Sha, System};
+use co_core::{PullRequestRef, Repo, Sha};
 use percent_encoding::{AsciiSet, NON_ALPHANUMERIC, utf8_percent_encode};
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
@@ -17,10 +17,10 @@ use crate::github::graphql::{
     ActivityRaw, Answer, Batch, ChecksRaw, FILE, FileAnswer, Fragment, HeadRaw, MergeStateRaw, SettledRaw, StateRaw,
 };
 use crate::github::login::Login;
-use crate::github::process::Run;
+use crate::github::process::{Run, Tool};
 use crate::github::pull_request::{
     Activity, Ci, Compare, FileDiff, GitHubReview, Head, LinkState, ListedPr, MergeMethod, MergeMethods, MergeState,
-    Merged, Note, PinState, PrState, PullRequest, SearchHit, SearchKind, Settlement,
+    Merged, Note, PrState, PullRequest, SearchHit, SearchKind, Settlement,
 };
 use crate::github::rest::{
     Comment, CommitName, Compared, GitCommit, Jobs, ListedIssue, MergeBase, MergeSettings, Pull, Repository, Review,
@@ -31,16 +31,12 @@ use crate::github::{ByPr, GitHub, Merger, Result};
 
 /// The open issues one read of a watched label lists, newest first.
 const ISSUES: usize = 100;
-/// How long one `gh` or `git` call may take.
-pub const DEADLINE: Duration = Duration::from_secs(20);
 /// The most files GitHub's compare lists; a longer list is cut short with no page to follow.
 pub const COMPARE_FILES: usize = 300;
 /// The most files GitHub lists for a PR across all pages.
 pub const PR_FILES: usize = 3000;
 /// How many of a workflow's newest runs one read lists.
 const RUNS: usize = 30;
-/// origin's main as last fetched, by its full name: git reads `origin/main` as a tag or a local branch first.
-pub const ORIGIN_MAIN: &str = "refs/remotes/origin/main";
 
 /// Every ASCII character but letters, digits and `-._~`.
 const ANY: &AsciiSet = &NON_ALPHANUMERIC.remove(b'-').remove(b'.').remove(b'_').remove(b'~');
@@ -55,11 +51,7 @@ fn quoted(text: &str) -> String {
 /// The live implementation. An open PR's file list is kept for its last base and head, since the watcher asks for it
 /// every minute while the PR waits at its merge turn.
 pub struct Gh {
-    gh: PathBuf,
-    git: PathBuf,
-    env: Env,
-    process: System,
-    deadline: Duration,
+    gh: Tool,
     files: Mutex<HashMap<String, KeptFiles>>,
 }
 
@@ -156,40 +148,25 @@ impl ViewedPr {
 }
 
 impl Gh {
-    /// The `gh` and `git` at these paths, each call bounded by `DEADLINE`.
-    pub fn new(gh: impl Into<PathBuf>, git: impl Into<PathBuf>) -> Self {
+    /// The `gh` at this path, each call bounded by `DEADLINE`.
+    pub fn new(gh: impl Into<PathBuf>) -> Self {
         Self {
-            gh: gh.into(),
-            git: git.into(),
-            env: Env::current().real(),
-            process: System::default(),
-            deadline: DEADLINE,
+            gh: Tool::new(gh),
             files: Mutex::new(HashMap::new()),
         }
     }
 
     /// The same, with each call bounded by `deadline` instead.
     pub fn with_deadline(self, deadline: Duration) -> Self {
-        Self { deadline, ..self }
-    }
-
-    /// `program <args>` on the PATH without the company's shims, which would judge co's own calls again.
-    fn command(&self, program: &Path, args: &[&str]) -> Command<'_> {
-        let argv = iter::once(program.to_string_lossy().into_owned()).chain(args.iter().map(|a| (*a).to_owned()));
-        Command::new(argv, self.deadline).env(self.env.clone())
-    }
-
-    fn gh_command(&self, args: &[&str]) -> Command<'_> {
-        self.command(&self.gh, args)
-    }
-
-    fn git_command(&self, cwd: &Path, args: &[&str]) -> Command<'_> {
-        self.command(&self.git, args).cwd(cwd)
+        Self {
+            gh: self.gh.with_deadline(deadline),
+            ..self
+        }
     }
 
     /// What `gh <args>` prints; an error when it fails.
     fn api(&self, args: &[&str]) -> Result<String> {
-        self.gh_command(args).answer(&self.process)
+        self.gh.command(args).answer(&self.gh.process)
     }
 
     /// What `gh <args>` prints, read as JSON.
@@ -239,11 +216,6 @@ impl Gh {
         self.rest(&format!("repos/{repo}/compare/{base}...{head}"))
     }
 
-    /// What `git <args>` prints in `cwd`; an error when it fails.
-    fn git(&self, cwd: &Path, args: &[&str]) -> Result<String> {
-        self.git_command(cwd, args).answer(&self.process)
-    }
-
     /// A GraphQL query's data. A field GitHub cannot resolve, such as a PR in a repo the account cannot see, is null
     /// and the rest stands: gh then exits 1 with the answer still on stdout.
     pub(crate) fn graphql<T: DeserializeOwned>(&self, query: &str, texts: &[(&str, &str)]) -> Result<T> {
@@ -252,8 +224,8 @@ impl Gh {
         let fields: Vec<String> = fields.map(|(name, text)| format!("{name}={text}")).collect();
         let args = ["api", "graphql"].into_iter();
         let args: Vec<&str> = args.chain(fields.iter().flat_map(|field| ["-f", field])).collect();
-        let command = self.gh_command(&args);
-        let done = command.within(&self.process)?;
+        let command = self.gh.command(&args);
+        let done = command.within(&self.gh.process)?;
         let out = if done.stdout.is_empty() { "{}" } else { &done.stdout };
         let answer: Answer<T> = serde_json::from_str(out).map_err(|e| GitHubError::Failed {
             command: "gh api graphql".into(),
@@ -317,20 +289,6 @@ impl Gh {
         Ok(self.rest::<Pull>(&route)?.head.sha.into())
     }
 
-    fn pin_once(&self, cwd: &Path, commit: &Sha) -> Result<PinState> {
-        if self.commit(cwd, commit.as_str())?.as_ref() != Some(commit) {
-            return Ok(PinState::Unknown);
-        }
-        let done = self
-            .git_command(cwd, &["merge-base", "--is-ancestor", commit.as_str(), ORIGIN_MAIN])
-            .within(&self.process)?;
-        Ok(if done.ok() {
-            PinState::Merged
-        } else {
-            PinState::Unmerged
-        })
-    }
-
     /// The text of `files` for an open PR: one compare of its base branch with the head, or, where the compare
     /// reaches GitHub's cap, the PR's own list, read while GitHub holds the same head on both sides of it.
     fn open_files(&self, pr: &PullRequest) -> Result<Vec<FileDiff>> {
@@ -370,16 +328,17 @@ impl Merger for Gh {
             MergeMethod::Merge => "--merge",
             MergeMethod::Squash => "--squash",
         };
-        self.gh_command(&[
-            "pr",
-            "merge",
-            &pr.to_string(),
-            method,
-            "--match-head-commit",
-            sha.as_str(),
-        ])
-        .env(self.env.clone().without_tokens())
-        .answer(&self.process)?;
+        self.gh
+            .command(&[
+                "pr",
+                "merge",
+                &pr.to_string(),
+                method,
+                "--match-head-commit",
+                sha.as_str(),
+            ])
+            .env(self.gh.env.clone().without_tokens())
+            .answer(&self.gh.process)?;
         Ok(())
     }
 }
@@ -393,7 +352,7 @@ impl GitHub for Gh {
         }
         let fields = "url,headRefOid,baseRefName,baseRefOid,author,changedFiles,state,headRefName";
         args.extend(["--json", fields]);
-        let out = self.gh_command(&args).cwd(cwd).answer(&self.process)?;
+        let out = self.gh.command(&args).cwd(cwd).answer(&self.gh.process)?;
         let viewed: ViewedPr = serde_json::from_str(&out).map_err(|_| GitHubError::Shape {
             what: "gh pr view".into(),
             answer: head(&out),
@@ -617,44 +576,6 @@ impl GitHub for Gh {
 
     fn merge_methods(&self, repo: &Repo) -> Result<MergeMethods> {
         Ok(self.rest::<MergeSettings>(&format!("repos/{repo}"))?.into())
-    }
-
-    fn commit(&self, cwd: &Path, rev: &str) -> Result<Option<Sha>> {
-        let named = format!("{rev}^{{commit}}");
-        let done = self
-            .git_command(cwd, &["rev-parse", "--verify", "--quiet", &named])
-            .within(&self.process)?;
-        if !done.ok() {
-            return Ok(None);
-        }
-        let printed = done.stdout.trim();
-        printed.parse().map(Some).map_err(|_| GitHubError::Shape {
-            what: format!("the commit {rev} names in {}", cwd.display()),
-            answer: head(printed),
-        })
-    }
-
-    /// Checked in the clone, then once more after fetching main, so a commit merged since the last fetch counts and a
-    /// branch head never does.
-    fn pin_state(&self, cwd: &Path, commit: &Sha) -> Result<PinState> {
-        let state = self.pin_once(cwd, commit)?;
-        if state == PinState::Merged {
-            return Ok(state);
-        }
-        let fetched = self
-            .git_command(cwd, &["fetch", "--quiet", "origin", "refs/heads/main"])
-            .within(&self.process)?;
-        if !fetched.ok() {
-            return Err(GitHubError::Failed {
-                command: format!("git fetch origin main in {}", cwd.display()),
-                stderr: fetched.stderr.trim().to_owned(),
-            });
-        }
-        self.pin_once(cwd, commit)
-    }
-
-    fn current_branch(&self, cwd: &Path) -> Result<String> {
-        Ok(self.git(cwd, &["branch", "--show-current"])?.trim().to_owned())
     }
 
     fn repo_default_branch(&self, repo: &Repo) -> Result<String> {

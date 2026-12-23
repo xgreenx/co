@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 
 use co_fixtures::github::Repo;
 use co_fixtures::{Prepared, Suite};
-use co_github::{Gh, GitHub, PinState};
+use co_github::{Git, GitReads, PinState};
 
 use crate::sha;
 
@@ -51,7 +51,7 @@ impl MergedPin {
     }
 
     fn state(&self, commit: &str) -> PinState {
-        Gh::new("gh", "git")
+        Git::new("git")
             .pin_state(&self.clone, &sha(commit))
             .expect("a pin state")
     }

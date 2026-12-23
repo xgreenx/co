@@ -10,7 +10,7 @@ use co_core::{
     Plan, PullRequestRef, PythonText, Refusal, Repo, ReposAdded, ReposRemoved, Row, SessionRecords, Sha, Taken,
     Unassigned,
 };
-use co_github::{GitHub, PinState};
+use co_github::{GitReads, PinState};
 use co_ledger::LogError;
 use co_store::roster::{Roster, RosterError, Session};
 use co_store::store::{Store, StoreError, Write, Writer};
@@ -452,7 +452,7 @@ impl Company<'_> {
 
     /// Opens a task `title` on `repos`, pinned for life to `pin`, the company commit its prompts come from;
     /// this session manages it. Only the manager of an open task opens one, since its creator manages it and its
-    /// members' writes reach its repos; an empty store takes its first task from any session. The pin is one `github`
+    /// members' writes reach its repos; an empty store takes its first task from any session. The pin is one `checkout`
     /// finds on origin's main in the `main` checkout: never a branch head or the personality sha, since only main's
     /// commits passed review.
     pub fn new_task(
@@ -460,13 +460,13 @@ impl Company<'_> {
         title: &str,
         repos: &[String],
         pin: &Pin,
-        github: &impl GitHub,
+        checkout: &impl GitReads,
         main: &Path,
     ) -> Result<Task, CompanyError> {
         let names = named_repos(repos)?;
         let Pin(commit) = pin;
         let pin = commit.as_str();
-        let state = github
+        let state = checkout
             .pin_state(main, commit)
             .map_err(|e| Refusal::new(format!("cannot read {pin} in {}: {e}", main.display())))?;
         match state {

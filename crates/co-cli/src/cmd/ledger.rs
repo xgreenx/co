@@ -215,7 +215,7 @@ impl Command for LedgerArgs {
                     .map_err(|e| Refusal::new(format!("no main checkout: {e}")))?;
                 let real = company.env().clone().real();
                 let tool = |name: &str| real.which_real(name, &main).unwrap_or_else(|| PathBuf::from(name));
-                needs.run(&office, &Gh::new(tool("gh"), tool("git")))?
+                needs.run(&office, &Gh::new(tool("gh")))?
             }
             LedgerArgs::Remind(remind) => remind.run(&office)?,
             LedgerArgs::Note(note) => note.run(&office)?,

@@ -91,7 +91,7 @@ impl NewArgs {
             session: company.session()?.clone(),
             carry: Box::new(NoCarry),
         };
-        co.new_task(&self.title, &self.repos, &pin, head.gh(), &main)
+        co.new_task(&self.title, &self.repos, &pin, head.git(), &main)
             .map_err(|e| Refusal::new(e.to_string()))
     }
 }

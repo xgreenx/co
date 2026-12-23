@@ -767,7 +767,7 @@ impl Daemon {
     fn github(&self) -> Arc<Gh> {
         let real = Env::current().real();
         let tool = |name: &str| real.which_real(name, &self.main).unwrap_or_else(|| PathBuf::from(name));
-        Arc::new(Gh::new(tool("gh"), tool("git")))
+        Arc::new(Gh::new(tool("gh")))
     }
 
     /// The tasks branch's commit the store's work tree is at. A store that is not the top of its own work tree, such

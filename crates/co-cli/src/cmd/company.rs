@@ -18,7 +18,7 @@ use co_core::{
     Body, CompanySession, Decision, DecisionId, Home, MANAGER, PullRequestRef, Refusal, Routing, Row, SessionRecords,
     Sha, System, SystemClock, TEAM_LEAD, Verdict,
 };
-use co_github::{Carry, Gh, GitHub, GitHubError, Known, Merger};
+use co_github::{Carry, Gh, Git, GitHub, GitHubError, GitReads, Known, Merger};
 use co_ledger::decisions::Ledger;
 use co_ledger::needs::Question;
 use co_messages::envelope::{Kind, Outgoing, SendRoute, SentTo, StandsRoute};
@@ -773,19 +773,20 @@ impl Command for PrArgs {
             carry: place.carry(&github)?,
             ..place.acting(place.store(&checked)?)?
         };
-        self.act(&mut co, Post { place }, &github, &cwd, &mut *ctx.out)?;
+        self.act(&mut co, Post { place }, &github, &place.git()?, &cwd, &mut *ctx.out)?;
         Ok(ExitCode::SUCCESS)
     }
 }
 
 impl PrArgs {
-    /// Runs it in `co`, reading the PR and the checkout in the folder `cwd` through `github` and sending its messages
-    /// through `post`; what it prints goes to `out`.
+    /// Runs it in `co`, reading the PR through `github` and the checkout in the folder `cwd` through `git`, and sending
+    /// its messages through `post`; what it prints goes to `out`.
     fn act(
         self,
         co: &mut Company<'_>,
         post: Post<'_, '_>,
         github: &(impl GitHub + Merger),
+        git: &Git,
         cwd: &Path,
         out: &mut dyn Write,
     ) -> Result<(), Refusal> {
@@ -816,8 +817,8 @@ impl PrArgs {
                     Some(head) => link::Checkout { branch, head },
                     None if !branch.is_empty() => return Err(Refusal::new("--branch goes with --head")),
                     None => link::Checkout {
-                        branch: github.current_branch(cwd).map_err(read)?,
-                        head: github
+                        branch: git.current_branch(cwd).map_err(read)?,
+                        head: git
                             .commit(cwd, "HEAD")
                             .map_err(read)?
                             .map_or_else(String::new, String::from),
@@ -934,15 +935,24 @@ impl crate::Company<'_> {
         })
     }
 
-    /// GitHub through the main checkout's own `gh` and `git`, never a member's shims.
+    /// GitHub through the main checkout's own `gh`, never a member's shim.
     pub(crate) fn github(&self) -> Result<Gh, Refusal> {
+        Ok(Gh::new(self.real_tool("gh")?))
+    }
+
+    /// A checkout through the main checkout's own `git`, never a member's shim.
+    pub(crate) fn git(&self) -> Result<Git, Refusal> {
+        Ok(Git::new(self.real_tool("git")?))
+    }
+
+    /// The program `name` the main checkout finds past the company's shims.
+    fn real_tool(&self, name: &str) -> Result<PathBuf, Refusal> {
         let main = self
             .build()
             .main_checkout(&System::default())
             .map_err(|e| Refusal::new(format!("no main checkout: {e}")))?;
         let real = self.env().clone().real();
-        let tool = |name: &str| real.which_real(name, &main).unwrap_or_else(|| PathBuf::from(name));
-        Ok(Gh::new(tool("gh"), tool("git")))
+        Ok(real.which_real(name, &main).unwrap_or_else(|| PathBuf::from(name)))
     }
 
     /// The GitHub a read of PR states asks: none on a `COMPANY_TASKS` folder, whose PRs GitHub does not hold.

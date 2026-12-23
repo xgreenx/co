@@ -11,6 +11,7 @@ pub use carry::{Carries, Carry, Known, Lines, NoCarry};
 pub use github::actions::{
     ActionsRun, Annotation, Conclusion, Issue, IssueText, Job, JobAttempt, Unconcluded, WorkflowRun,
 };
+pub use github::checkout::{Git, GitReads};
 pub use github::error::GitHubError;
 pub use github::gh::Gh;
 pub use github::login::{FirstLine, Login};

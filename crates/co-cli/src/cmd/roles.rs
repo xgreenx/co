@@ -8,7 +8,7 @@ use std::process::ExitCode;
 
 use clap::{Args, Subcommand};
 use co_core::{Build, Refusal, Sha};
-use co_github::{Gh, GitHub, PinState};
+use co_github::{Git, GitReads, PinState};
 use co_messages::queue::QueueCheck;
 use co_roles::roles::{
     Catalog, Checkout, Compose, EXPORT, Member, Members, Pass, Personality, PinStateError, PinStates, Pins, Reviewer,
@@ -142,7 +142,7 @@ impl Command for RolesArgs {
         let root = ctx.company.checkout();
         let merged = Merged {
             company: &ctx.company,
-            gh: OnceCell::new(),
+            git: OnceCell::new(),
         };
         let command = match command {
             Action::Hook => {
@@ -166,11 +166,11 @@ impl Command for RolesArgs {
     }
 }
 
-/// GitHub's answer on whether a task pin is merged, its client built on the first question: a serve with nothing new
+/// The checkout's answer on whether a task pin is merged, its reader built on the first question: a serve with nothing new
 /// asks none, and starts no git.
 struct Merged<'r, 'c> {
     company: &'r Company<'c>,
-    gh: OnceCell<Gh>,
+    git: OnceCell<Git>,
 }
 
 impl Merged<'_, '_> {
@@ -178,14 +178,14 @@ impl Merged<'_, '_> {
         let Ok(commit) = commit.parse::<Sha>() else {
             return Ok(PinState::Unknown);
         };
-        let gh = match self.gh.get() {
-            Some(gh) => gh,
+        let git = match self.git.get() {
+            Some(git) => git,
             None => {
-                let gh = self.company.github().map_err(PinStateError::NoClient)?;
-                self.gh.get_or_init(|| gh)
+                let git = self.company.git().map_err(PinStateError::NoClient)?;
+                self.git.get_or_init(|| git)
             }
         };
-        Ok(gh.pin_state(root, &commit)?)
+        Ok(git.pin_state(root, &commit)?)
     }
 }
 
