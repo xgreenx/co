@@ -463,7 +463,7 @@ fn a_stop_holds_all_work_once_and_no_word_takes_it_back() {
     let store = desk.tasks.store();
     let hold = || Roster::of(store).expect("the staff log").hold;
     let stop = |form| desk.words.press("this Mac, Safari", form, Word::Stop).expect("a word");
-    let held = |said| match desk.applied(said).expect("a stop") {
+    let held = |said: &Said| match desk.applied(said).expect("a stop") {
         Applied::Work { held } => held,
         other => panic!("a stop: {other:?}"),
     };
