@@ -1,7 +1,8 @@
 //! What the server answers.
 
+use crate::door::AtDoor;
 use crate::files::File;
-use crate::question::NoAnswer;
+use crate::question::{NoAnswer, json};
 
 /// The headers every answer carries. The page loads from this server alone, stands in no frame, and stays in no cache.
 const HEADERS: &str = "\
@@ -14,29 +15,40 @@ Referrer-Policy: no-referrer\r\n\
 Connection: close\r\n";
 
 /// One answer.
-#[derive(Debug)]
 pub(crate) enum Answer {
     /// 200: a file of the page.
     File(&'static File),
     /// 200: the daemon's answer, as JSON.
     Json(String),
+    /// 200: where a browser at the door stands, as JSON, and the cookie it looks with from now on.
+    AtDoor { json: String, cookie: Option<String> },
     /// 400 where the question does not fit its route, 502 where the daemon has no answer, 503 where too many pages wait;
     /// each with its reason.
     Without(NoAnswer),
     /// 400: a request that was not read whole, or carries a body.
     BadRequest,
-    /// 403: a request to another host than the page's, or a question from another site's page.
+    /// 403: a request that is not the owner's, from a browser that is not let in, or from another site's page.
     Forbidden,
-    /// 404: anything but a `GET` of a file or of a route on the list.
+    /// 404: a path or a method that nothing here has.
     NotFound,
 }
 
 impl Answer {
+    /// Where a browser at the door stands, with the cookie it looks with from now on.
+    pub(crate) fn at_door(at: &AtDoor, cookie: Option<String>) -> Answer {
+        json(at).map_or_else(Answer::Without, |json| Answer::AtDoor { json, cookie })
+    }
+
     /// The whole HTTP/1.1 answer.
     pub(crate) fn bytes(self) -> Vec<u8> {
+        let mut cookie = String::new();
         let (status, kind, text) = match self {
             Answer::File(file) => ("200 OK", file.kind.content_type(), file.text.to_owned()),
             Answer::Json(json) => ("200 OK", "application/json", json),
+            Answer::AtDoor { json, cookie: set } => {
+                cookie.extend(set.map(|set| format!("Set-Cookie: {set}\r\n")));
+                ("200 OK", "application/json", json)
+            }
             Answer::Without(reason @ NoAnswer::Unfit) => ("400 Bad Request", "text/plain", reason.to_string()),
             Answer::Without(reason @ (NoAnswer::Refused | NoAnswer::Silent)) => {
                 ("502 Bad Gateway", "text/plain", reason.to_string())
@@ -47,7 +59,7 @@ impl Answer {
             Answer::NotFound => ("404 Not Found", "text/plain", String::new()),
         };
         let length = text.len();
-        format!("HTTP/1.1 {status}\r\nContent-Type: {kind}\r\nContent-Length: {length}\r\n{HEADERS}\r\n{text}")
+        format!("HTTP/1.1 {status}\r\nContent-Type: {kind}\r\nContent-Length: {length}\r\n{HEADERS}{cookie}\r\n{text}")
             .into_bytes()
     }
 }

@@ -463,6 +463,7 @@ fn only_a_thing_github_does_not_hold_is_an_answer_among_the_refusals() {
     };
     for (stderr, answered) in [
         ("gh: Not Found (HTTP 404)", true),
+        ("gh: Gone (HTTP 410)", true),
         ("gh: No commit found for SHA (HTTP 422)", true),
         ("gh: Bad Gateway (HTTP 502)", false),
         ("gh: API rate limit exceeded (HTTP 403)", false),

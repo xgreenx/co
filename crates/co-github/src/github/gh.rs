@@ -14,11 +14,12 @@ use serde::Serialize;
 use serde::de::IgnoredAny;
 use tempfile::TempDir;
 
-use crate::github::actions::{ActionsRun, Annotation, Issue, IssueText, JobAttempt, RunStand, WorkflowRun};
+use crate::github::actions::{ActionsRun, Annotation, Issue, IssueText, JobAttempt, Landed, RunStand, WorkflowRun};
 use crate::github::api::{Api, quoted};
 use crate::github::error::GitHubError;
 use crate::github::graphql::{
-    ActivityRaw, BaseRaw, ChecksRaw, FILE, FileAnswer, HeadRaw, MergeStateRaw, MergedBelowRaw, SettledRaw, StateRaw,
+    ActivityRaw, BaseRaw, ChecksRaw, FILE, FileAnswer, HeadRaw, MERGED, MergeStateRaw, MergedAnswer, MergedBelowRaw,
+    SettledRaw, StateRaw,
 };
 use crate::github::listed::{Listed, ViewedPr};
 use crate::github::pause::{Pauses, Quota};
@@ -279,6 +280,7 @@ impl GitHub for Gh {
                 stacked_on,
                 into_default,
                 methods: MergeMethods::from(&raw.base_repository),
+                by_itself: raw.auto_merge_request.is_some(),
             };
             found.insert(pr, state);
         }
@@ -542,6 +544,33 @@ impl GitHub for Gh {
         route.push_str(&format!("&per_page={RUNS}"));
         let page: Runs = self.api.of(repo).rest(&route)?;
         Ok(page.workflow_runs.into_iter().map(|run| run.of(workflow)).collect())
+    }
+
+    fn merged(&self, repo: &Repo, head: &Sha, after: Option<&Sha>) -> Result<Vec<Landed>> {
+        let head = head.to_string();
+        let texts = [("owner", repo.owner()), ("name", repo.name()), ("head", head.as_str())];
+        let answer: MergedAnswer = self.api.graphql(MERGED, &texts)?;
+        let found = answer
+            .repository
+            .ok_or_else(|| GitHubError::Unreadable { repo: repo.to_owned() })?;
+        let commits = found.object.ok_or_else(|| GitHubError::NoRef {
+            repo: repo.to_owned(),
+            refs: head.clone(),
+        })?;
+        let merged = commits
+            .history
+            .nodes
+            .into_iter()
+            .take_while(|commit| Some(&commit.oid) != after);
+        Ok(merged
+            .map(|commit| Landed {
+                pr: commit.associated_pull_requests.nodes.first().map(|pr| PullRequestRef {
+                    repo: repo.to_owned(),
+                    number: pr.number,
+                }),
+                commit: commit.oid,
+            })
+            .collect())
     }
 
     /// `gh` unpacks the artifact into a folder of its own, removed again.

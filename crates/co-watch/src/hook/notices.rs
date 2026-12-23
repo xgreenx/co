@@ -26,6 +26,8 @@ use crate::hook::reach::Reach;
 use crate::hook::released::{Approved, Ended};
 use crate::hook::reports::{Reports, Watch};
 use crate::hook::requests::{Requests, Reviews};
+use crate::hook::trunk::Trunk;
+use crate::runwatch::MainRow;
 use co_core::company::OWNER_LOGIN;
 use co_core::daemon::Serves;
 use co_core::{
@@ -39,7 +41,6 @@ use co_messages::messages::record::{Awaited, Ending, Merge, Record, RunNow, Wake
 use co_messages::messages::room::Room;
 use co_messages::messages::{WATCHER, WatcherNotice};
 use co_messages::send::Settlements;
-use co_store::index::Index;
 use co_store::roster::Roster;
 use co_store::task::Task;
 use jiff::{SignedDuration, Timestamp};
@@ -55,6 +56,7 @@ use std::path::PathBuf;
 use std::slice;
 use std::sync::{Arc, Condvar, Mutex, PoisonError};
 use std::thread;
+use std::time::{Duration, Instant};
 
 /// The most news waiting for the worker; past it an event is refused, and GitHub lists the delivery as failed.
 const WAITING: usize = 1024;
@@ -280,7 +282,7 @@ pub struct GitHubPorts<G> {
     pub merges: MergeTable,
     /// What it writes to.
     pub ledgers: Ledgers,
-    /// What is told of the PRs and the issues no task holds.
+    /// What is told of the PRs and the issues no task holds, and of the main branches.
     pub unlinked: Unlinked,
     /// The members' sessions: a notice goes past a member it finds none for.
     pub reach: Arc<dyn Reach>,
@@ -304,6 +306,8 @@ pub struct Unlinked {
     pub reviews: Option<Reviews>,
     /// The issues somebody is to be told of.
     pub reports: Option<Reports>,
+    /// The main branches whose checks are watched.
+    pub mains: Vec<MainRow>,
 }
 
 impl Notices {
@@ -327,6 +331,13 @@ impl Notices {
         let waiting = Arc::new(Waiting::default());
         let queue = Arc::clone(&waiting);
         let reports = unlinked.reports.map(|reports| Watch::of(reports, Arc::clone(&github)));
+        let trunk = Trunk::of(
+            unlinked.mains,
+            Arc::clone(&github),
+            Arc::clone(&staff),
+            limits.clone(),
+            Arc::clone(&reach),
+        );
         let requests = unlinked
             .reviews
             .map(|reviews| Requests::of(reviews, Arc::clone(&staff), limits.clone(), Arc::clone(&github)));
@@ -343,6 +354,7 @@ impl Notices {
             records,
             requests,
             reports,
+            trunk,
             told: LruCache::new(TOLD),
             outside: LruCache::new(TOLD),
             insiders: LruCache::new(TOLD),
@@ -356,9 +368,15 @@ impl Notices {
                 teller.guarded("the start's reads", |teller| teller.awaited_runs());
                 teller.guarded("the start's reads", |teller| teller.catch_up());
                 teller.guarded("the start's reads", |teller| teller.search());
+                teller.guarded("the start's reads", |teller| teller.mains());
                 loop {
-                    let news = queue.next();
-                    teller.guarded("news", |teller| teller.heard(news));
+                    let news = queue.next(teller.rests());
+                    teller.guarded("news", |teller| {
+                        if let Some(news) = news {
+                            teller.heard(news);
+                        }
+                        teller.trunk.overdue(&mut teller.log, teller.clock.now());
+                    });
                 }
             })?;
         Ok(Notices { waiting })
@@ -374,6 +392,9 @@ impl Notices {
         }
         if event.going {
             return Ok(());
+        }
+        if event.kind == Kind::WorkflowRun && event.number.is_none() {
+            self.queue(event, Item::Main(event.repo.clone()))?;
         }
         let repo = event.repo.clone();
         let news = match (News::of(event.kind), event.number, &event.head) {
@@ -456,6 +477,8 @@ enum Item {
     Awaited(Repo),
     /// The issues of a repository, for one somebody is to be told of.
     Issues(Repo),
+    /// The checks on a repository's main branch.
+    Main(Repo),
 }
 
 impl Item {
@@ -498,14 +521,24 @@ impl Waiting {
         Ok(())
     }
 
-    /// The oldest news, once some waits.
-    fn next(&self) -> Item {
+    /// The oldest news, once some waits; none when `rests` passes first.
+    fn next(&self, rests: Option<Duration>) -> Option<Item> {
+        let until = rests.map(|rests| Instant::now() + rests);
         let mut waiting = self.news.lock().unwrap_or_else(PoisonError::into_inner);
         loop {
             if let Some(news) = waiting.pop_front() {
-                return news;
+                return Some(news);
             }
-            waiting = self.came.wait(waiting).unwrap_or_else(PoisonError::into_inner);
+            let Some(until) = until else {
+                waiting = self.came.wait(waiting).unwrap_or_else(PoisonError::into_inner);
+                continue;
+            };
+            let left = until.saturating_duration_since(Instant::now());
+            if left.is_zero() {
+                return None;
+            }
+            let woken = self.came.wait_timeout(waiting, left);
+            (waiting, _) = woken.unwrap_or_else(PoisonError::into_inner);
         }
     }
 }
@@ -532,6 +565,7 @@ struct Teller<G> {
     records: Arc<dyn TaskSettles>,
     requests: Option<Requests<G>>,
     reports: Option<Watch<G>>,
+    trunk: Trunk<G>,
     told: LruCache<Once, ()>,
     outside: LruCache<PullRequestRef, Timestamp>,
     insiders: LruCache<(Repo, u64), bool>,
@@ -559,6 +593,19 @@ impl<G: GitHub> Teller<G> {
         if let Some(reports) = &mut self.reports {
             reports.catch_up(&mut self.log);
         }
+    }
+
+    /// Reads the checks on each watched main branch.
+    fn mains(&mut self) {
+        for repo in self.trunk.repos() {
+            self.heard(Item::Main(repo));
+        }
+    }
+
+    /// How long the worker rests without news, until a red main branch is due to its team lead; none for no such.
+    fn rests(&self) -> Option<Duration> {
+        let left = self.trunk.next()?.duration_since(self.clock.now());
+        Some(Duration::try_from(left).unwrap_or_default())
     }
 
     /// Tells the kept news, oldest first, then `news`, an event having come: news that fails again is kept for the next
@@ -613,6 +660,7 @@ impl<G: GitHub> Teller<G> {
             },
             Item::Runs(repo, sha) => self.released(repo, sha),
             Item::Awaited(repo) => self.awaited(repo),
+            Item::Main(repo) => self.trunk.moved(&mut self.log, repo, self.clock.now()),
             Item::Issues(repo) => match &mut self.reports {
                 Some(reports) => reports.moved(&mut self.log, repo),
                 None => Ok(()),
@@ -1053,13 +1101,14 @@ impl<G: GitHub> Teller<G> {
 
     /// The standing managers' sessions, those fired or off aside.
     fn managers(&self) -> Result<Vec<String>, Untold> {
+        let reached = self.reach.look();
         let read = self.staff.read(|_, roster| {
-            let gone = roster.gone(&self.limits);
-            let managers = roster.members().iter().filter(|member| member.role == MANAGER);
-            managers
-                .map(|member| member.session.clone())
-                .filter(|session| !gone.contains(session))
-                .collect()
+            let present = Present {
+                roster,
+                limits: &self.limits,
+                reached: &*reached,
+            };
+            present.managers()
         });
         read.map_err(|e| {
             tracing::warn!(error = %e, "co watch.github: the managers were not read");
@@ -1147,7 +1196,7 @@ impl<G: GitHub> Teller<G> {
     fn linked(&self, url: &str) -> Result<Option<Linked>, Refusal> {
         let reached = self.reach.look();
         self.staff.read(|index, roster| {
-            let (task, by) = Linked::find(index, url)?;
+            let (task, by) = Linked::find(index.open(), url)?;
             Linked::of(
                 task,
                 by,
@@ -1221,6 +1270,16 @@ pub(crate) struct Present<'p> {
 }
 
 impl Present<'_> {
+    /// The standing managers' sessions, those fired or off aside.
+    pub(crate) fn managers(&self) -> Vec<String> {
+        let gone = self.roster.gone(self.limits);
+        let managers = self.roster.members().iter().filter(|member| member.role == MANAGER);
+        managers
+            .map(|member| member.session.clone())
+            .filter(|session| !gone.contains(session))
+            .collect()
+    }
+
     /// Whether a notice reaches `member`; one in another harness is its launcher's to run.
     fn reaches(&self, member: &str) -> bool {
         !self.roster.is_claude(member) || (self.reached)(member)
@@ -1235,12 +1294,17 @@ pub(crate) struct Linked {
 }
 
 impl Linked {
-    /// The first open task linking `url`, in any case, and the member who linked it.
-    pub(crate) fn find<'i>(index: &'i Index, url: &str) -> Option<(&'i Task, &'i str)> {
-        index.open().find_map(|task| {
+    /// The first of `tasks` linking `url`, in any case, and the member who linked it.
+    pub(crate) fn find<'i>(mut tasks: impl Iterator<Item = &'i Task>, url: &str) -> Option<(&'i Task, &'i str)> {
+        tasks.find_map(|task| {
             let (_, by) = task.prs.iter().find(|(linked, _)| linked.eq_ignore_ascii_case(url))?;
             Some((task, by.as_str()))
         })
+    }
+
+    /// The team lead of `task`, as [`Linked::of`] finds it, else a manager.
+    pub(crate) fn lead(task: &Task, present: &Present<'_>) -> Option<Linked> {
+        Linked::of(task, "", present)
     }
 
     /// Who hears of a PR `by` linked in `task`, or of a release it approved there: the first a notice reaches of `by`
