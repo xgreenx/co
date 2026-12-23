@@ -25,10 +25,12 @@ use crate::store::{Store, StoreError};
 use crate::task::{Staffing, Task};
 
 mod directory;
+mod hire;
 mod seating;
 mod session;
 
 pub use directory::{Directory, DirectoryError};
+pub use hire::Hire;
 pub use seating::{Seating, Sitter};
 pub use session::{Session, SessionError};
 

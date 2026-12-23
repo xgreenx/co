@@ -1,6 +1,6 @@
 //! `co staff hold` and `co staff lift` on the command line: the owner's words checked against what a person typed into the
 //! manager's own conversation, the staff log's line that the ringer and the daemon read, and the daemon asked to tell
-//! the members.
+//! the members. `co staff hire` and `co staff fire` write the same log.
 
 use std::collections::BTreeMap;
 use std::ffi::OsString;
@@ -23,6 +23,7 @@ use co_fixtures::tasks::{AT, Stopped, TaskFolder};
 use co_fixtures::transcript::StopMark;
 use co_messages::envelope::{HeldRoute, MessageId, Recipient, SentTo, Told};
 use co_messages::members::KeptStaff;
+use co_staff::card::Card;
 use co_store::roster::{Change, FOLDER, Roster};
 use co_store::store::{Store, StoreError};
 use co_watch::ring::Staff as _;
@@ -433,6 +434,72 @@ fn a_developer_s_hold_is_refused() {
     );
     assert_eq!(case.roster().hold, None);
     assert_eq!(case.asked(), Vec::<String>::new());
+}
+
+/// A hired session is on the staff, with a card and a review seat, until it is fired; then `co staff card` has none for
+/// it. Break: write no line at the fire, and the seat stays.
+#[test]
+fn a_hired_session_has_a_card_and_a_seat_until_it_is_fired() {
+    let case = Case::new();
+    let seats = |roster: &Roster| -> Vec<String> {
+        let seating = roster.seating(&StaffLimits::default());
+        seating.sitters.into_iter().map(|sitter| sitter.name).collect()
+    };
+    let hire = ["staff", "hire", "local_fresh-1", "reviewer", "--name", "rev-7"];
+    let ran = case.co("manager", &hire, "");
+    assert_eq!((ran.code, ran.err.as_str()), (Some(0), ""));
+    assert!(
+        ran.out
+            .starts_with("hired rev-7, reviewer, session local_fresh-1. In that session, run `"),
+        "{}",
+        ran.out
+    );
+    let roster = case.roster();
+    let member = roster.by_session("local_fresh-1").expect("on the staff");
+    let card = Card::of(member, case.folder.build()).expect("a card");
+    let text = card.text("0123456789abcdef0123456789abcdef01234567", "/opt/co", false);
+    assert!(text.contains("rev-7"), "{text}");
+    assert_eq!(seats(&roster), ["rev-7"]);
+
+    let ran = case.co("manager", &["staff", "fire", "rev-7"], "");
+    assert_eq!(
+        (ran.code, ran.out.as_str(), ran.err.as_str()),
+        (Some(0), "rev-7 left the staff\n", "")
+    );
+    assert_eq!(seats(&case.roster()), Vec::<String>::new());
+    let ran = case.co("fresh-1", &["staff", "card"], "");
+    assert_eq!(
+        (ran.code, ran.err.as_str()),
+        (
+            Some(1),
+            "co: this session is not on the staff: its manager puts it there with `co staff hire`\n"
+        )
+    );
+}
+
+/// A member who manages nothing neither hires nor fires, and a manager's session is never hired: a fire would leave the
+/// task without its manager. Break: drop the check of the hired session, and the manager joins the staff.
+#[test]
+fn only_a_manager_hires_and_never_itself() {
+    let case = Case::new();
+    let hire = |session| ["staff", "hire", session, "developer", "--name", "dev-7"];
+    let refused = |ran: Ran| (ran.code, ran.err);
+    assert_eq!(
+        refused(case.co("developer", &hire("local_fresh-1"), "")),
+        (Some(1), "co: a hire belongs to the manager\n".to_owned())
+    );
+    assert_eq!(
+        refused(case.co("developer", &["staff", "fire", "dev-7"], "")),
+        (Some(1), "co: a fire belongs to the manager\n".to_owned())
+    );
+    assert_eq!(
+        refused(case.co("manager", &hire("local_manager"), "")),
+        (
+            Some(1),
+            "co: session local_manager is a manager's: hire another session\n".to_owned()
+        )
+    );
+    assert_eq!(case.roster().members(), []);
 }
 
 /// A second from now, as a transcript writes a prompt's time: a prompt typed after a hold made now.

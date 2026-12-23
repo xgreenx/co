@@ -57,6 +57,16 @@ impl Session {
         }
     }
 
+    /// The form [`Session::is_name`] takes, for a refusal to name.
+    pub const NAME_FORM: &str = "lowercase letters, digits and dashes, as in the sidebar";
+
+    /// Whether `value` is spelt as a session's name in the sidebar: lowercase letters, digits and dashes, opening with
+    /// a letter or digit.
+    pub fn is_name(value: &str) -> bool {
+        let spelt = |c: char| c.is_ascii_lowercase() || c.is_ascii_digit();
+        value.starts_with(spelt) && value.chars().all(|c| spelt(c) || c == '-')
+    }
+
     /// The session `env` names: its host id, else its conversation's or `claude`; an empty one names none.
     pub fn from_env(env: &Env, claude: Option<&str>) -> Result<Session, SessionError> {
         let named = |key: &str| {

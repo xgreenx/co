@@ -6,14 +6,14 @@ use std::fs;
 use std::path::PathBuf;
 use std::time::SystemTime;
 
-use co_core::company::{OWNER, WORK};
-use co_core::{At, Env, Home};
+use co_core::company::{OWNER, OWNER_LOGIN, OWNER_WORD, WORK};
+use co_core::{At, Build, Env, Home};
 use co_fixtures::Suite;
 use co_fixtures::store::GitStore;
 use co_session::place::Place;
 use co_session::prompt::Prompted;
 use co_store::roster::{
-    CLAUDE, Change, FOLDER, Hold, Mark, Member, RevokesMark, Roster, RosterError, Session, SessionError, Stops,
+    CLAUDE, Change, FOLDER, Hire, Hold, Mark, Member, RevokesMark, Roster, RosterError, Session, SessionError, Stops,
 };
 use co_store::store::StoreError;
 use jiff::Timestamp;
@@ -499,6 +499,70 @@ fn no_session_runs_a_process_with_no_claude_recorded_above_it() {
     assert_eq!(
         Session::of_process(&Home::at(suite.root())),
         Err(SessionError::NoClaude)
+    );
+}
+
+/// A session joins the staff under a free name of its own and one of the build's roles; each refusal names its way
+/// out. Break: drop the check of the names on the staff, and the hire takes dev-9's place without a word.
+#[test]
+fn a_hire_takes_a_free_name_and_a_known_role() {
+    let build = Build::compiled();
+    let now = moment("2026-12-17T10:33:00Z");
+    let roster = [hired("dev-9", "developer", CLAUDE)].roster();
+    let hire = |session, name, role| roster.hire(Hire { session, name, role }, &build, now);
+    let line = |change: Change| change.line().expect("a line");
+    assert_eq!(
+        hire("local_a1", "dev-1", "developer").map(line),
+        Ok(
+            r#"{"v": 1, "kind": "hired", "at": "2026-12-17T10:33:00+00:00", "session": "local_a1", "name": "dev-1", "role": "developer"}"#
+                .to_owned()
+        )
+    );
+    let refused = |session, name, role| hire(session, name, role).expect_err("a refusal").to_string();
+    assert_eq!(
+        refused("dev-1", "dev-1", "developer"),
+        format!("\"dev-1\" is no session id: {}", Session::ID_FORMS)
+    );
+    assert_eq!(
+        refused("local_a1", "Dev 1", "developer"),
+        "session name \"Dev 1\": lowercase letters, digits and dashes, as in the sidebar"
+    );
+    for role in ["boss", "manager"] {
+        let refused = refused("local_a1", "dev-1", role);
+        assert!(
+            refused.starts_with(&format!("no member of the staff has the role {role:?}; roles: ")),
+            "{refused}"
+        );
+    }
+    for name in ["developer", "manager", OWNER_WORD, OWNER_LOGIN] {
+        assert_eq!(
+            refused("local_a1", name, "developer"),
+            format!(
+                "{name} is the address of a role or of the owner, whose messages the member would get: give it another name"
+            )
+        );
+    }
+    assert_eq!(
+        refused("local_a1", "dev-9", "developer"),
+        "dev-9 is session local_dev-9 on the staff: give another name, or first run `co staff fire dev-9`"
+    );
+    assert_eq!(
+        refused("local_dev-9", "dev-1", "developer"),
+        "session local_dev-9 is dev-9 on the staff: first run `co staff fire dev-9`"
+    );
+}
+
+/// A member fired is off the staff; a name no member has is refused.
+#[test]
+fn a_fire_takes_a_member_off_the_staff() {
+    let now = moment("2026-12-17T10:33:00Z");
+    let member = hired("dev-9", "developer", CLAUDE);
+    let roster = [member.clone()].roster();
+    let gone = [member, roster.fire("dev-9", now).expect("a fire")].roster();
+    assert_eq!(gone.members(), []);
+    assert_eq!(
+        gone.fire("dev-9", now).expect_err("a refusal").to_string(),
+        "no member \"dev-9\" on the staff: `co staff list` names them"
     );
 }
 
