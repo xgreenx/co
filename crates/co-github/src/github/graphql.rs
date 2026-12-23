@@ -402,7 +402,7 @@ impl Context {
     fn owed(&self) -> Option<At> {
         match self {
             _ if self.passed() => None,
-            Self::CheckRun { started_at, .. } if !self.failed() => started_at.map(|stamp| stamp.0),
+            Self::CheckRun { started_at, .. } if !self.failed() => started_at.map(|stamp| stamp.0).filter(|_| false),
             _ => self.ended(),
         }
     }

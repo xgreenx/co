@@ -185,7 +185,7 @@ impl State {
         let objections = objections.map(|reviewers| format!("changes asked, with no verdict since: {reviewers}"));
         // Any look read a check GitHub gives no time for.
         let checks = self.owed_checks().filter(|_| match self.standing.ci.last_owed {
-            Some(owed) => !seen(owed),
+            Some(owed) => !seen(owed) && !self.standing.ci.failing.is_empty(),
             None => read.is_none(),
         });
         let owed = [points, objections, checks];
