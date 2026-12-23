@@ -39,6 +39,30 @@ export function body(task, asks) {
   return { id, orbit, radius: Math.min(near ? 116 : 88, 84 + Math.round(3 * Math.sqrt(filled?.all ?? 0))), room: 64 }
 }
 
+/** Whether somebody is on it, or it moves some other way. @param {Task} task @param {number} asks */
+export const awake = (task, asks) => ['work', 'review'].includes(tone(task, asks))
+
+/** How many of its rows are done, none without a plan. @param {Task} task */
+const part = ({ filled }) => (filled ? filled.done / filled.all : undefined)
+
+/**
+ * The task in one sentence, for a voice.
+ * @param {Task} task
+ * @param {number} asks
+ */
+export function spoken(task, asks) {
+  const names = people(task)
+  const share = part(task)
+  const orbit = ORBITS.find(([one]) => one === task.orbit)?.[1]
+  return [
+    called(task),
+    share === undefined ? 'no plan to count' : `${Math.floor(share * 100)} percent done`,
+    orbit ? `on ${orbit}` : 'not placed yet',
+    ...(names.length ? [`on it: ${names.join(', ')}`] : []),
+    ...(asks ? [`${asks} ${asks === 1 ? 'waits' : 'wait'} on you`] : []),
+  ].join(', ')
+}
+
 /** The names that fit, and how many more there are. @param {string[]} names */
 const few = (names) =>
   names.length > 3 ? `${names.slice(0, 2).join(', ')} and ${names.length - 2} more` : names.join(', ')
@@ -61,8 +85,7 @@ export function planet(open) {
      */
     update(task, asks, { x, y, radius }) {
       const names = people(task)
-      const share = task.filled ? task.filled.done / task.filled.all : undefined
-      const orbit = ORBITS.find(([one]) => one === task.orbit)?.[1]
+      const share = part(task)
       button.className = `map-planet ${tone(task, asks)}${quiet(task, asks) ? ' map-quiet' : ''}`
       button.style.setProperty('--x', `${x}px`)
       button.style.setProperty('--y', `${y}px`)
@@ -75,13 +98,7 @@ export function planet(open) {
       on.textContent = names.length ? few(names) : share === undefined ? 'no plan to count' : 'nobody on it'
       sign.hidden = asks === 0
       sign.textContent = `${asks}`
-      button.ariaLabel = [
-        called(task),
-        share === undefined ? 'no plan to count' : `${Math.floor(share * 100)} percent done`,
-        orbit ? `on ${orbit}` : 'not placed yet',
-        ...(names.length ? [`on it: ${names.join(', ')}`] : []),
-        ...(asks ? [`${asks} ${asks === 1 ? 'waits' : 'wait'} on you`] : []),
-      ].join(', ')
+      button.ariaLabel = spoken(task, asks)
     },
   }
 }
