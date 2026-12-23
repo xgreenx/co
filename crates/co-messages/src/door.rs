@@ -16,18 +16,24 @@ use thiserror::Error;
 use crate::answer::{Answer, Asking};
 use crate::members::Staff;
 
+mod desk;
 mod pass;
 mod passkey;
 mod provider;
 mod signed_in;
 
+pub use desk::{
+    BringRoute, Brings, BroughtBy, CloseRoute, DoorNews, EnrollRoute, JoinsRoute, LeaveRoute, Leaving, NoSignIn,
+    ProveRoute, ProvenWith, Proves, ProviderButton, ReopenRoute, SignInDesk, SignInStart, SignOut, SignOutRoute,
+    SignedInRoute, SignsOut, StartRoute, TakeNewRoute, TakeOffRoute,
+};
 use pass::Salt;
 pub use pass::{BrowserLabel, EntryCode, NotABrowserLabel, NotAPass, NotAnEntryCode, Pass, PassDigest};
 pub use passkey::{Encoded, Made, Passkey, PasskeyError, PasskeyKey, Passkeys, Purpose, Signed, Told};
 pub use provider::{BACK, Claim, Code, Errand, Leaves, NotACode, ProviderError, Providers, Returns, Trip, Vouched};
 pub use signed_in::{
     Brought, BrowserHere, Closed, Company, Enrolled, Holds, Joined, Joins, Let, Listed, NewProof, Proof, ProofKind,
-    SignInError, SignIns, SignedIn, Stood,
+    Proven, SignInError, SignIns, SignedIn, Stood,
 };
 
 /// How many browsers wait for their code at once; one more pushes the oldest out.
