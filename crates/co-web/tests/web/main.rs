@@ -15,12 +15,16 @@ use co_messages::door::{EnterRoute, Entered, Knock, KnockRoute, Knocked, Look, L
 use co_messages::envelope::Seq;
 use co_messages::traffic::{Moves, Start, TrafficRoute};
 use co_page::day::{Ask, Day, DayRoute};
+use co_page::decisions::{self, Decisions, DecisionsRoute};
 use co_page::follow::{Follow, FollowRoute, Followed, Marks};
 use co_page::members::{Crew, MembersRoute};
+use co_page::notes::{Learned, NotesRoute};
+use co_page::roles::{RolesRoute, Setups};
 use co_page::switches::{Quiet, Switches, SwitchesRoute};
 use co_page::tasks::{Standing, TasksRoute};
 use co_page::waits::{OnOwner, WaitsRoute};
 use co_page::words::{Heard, WordsRoute};
+use co_watch::versions::{Document, Failed, VersionsRoute};
 use co_web::{AtDoor, PAGES, Proxy, Server, Site};
 use regex::Regex;
 use serde_json::value::RawValue;
@@ -742,6 +746,67 @@ fn a_question_reaches_the_daemon_as_the_routes_own_ask() {
 
     let answer = page.get("/answers/page.words");
     assert_eq!(serde_json::from_str::<Heard>(&answer.body).expect("the answer"), heard);
+}
+
+/// Break: leave the route of a view out of the questions, and the view opens empty.
+#[test]
+fn each_view_that_loads_by_itself_gets_its_answer() {
+    let learned = Learned {
+        notes: Vec::new(),
+        waiting: 1,
+        unread: 2,
+    };
+    let decided = Decisions {
+        decisions: Vec::new(),
+        next: Some("P-0007".parse().expect("a decision")),
+        unread: 3,
+    };
+    let setups = Setups {
+        roles: Vec::new(),
+        unread: 4,
+    };
+    let versions = Document {
+        report: None,
+        failed: Some(Failed { why: None }),
+    };
+    let company = Company::default()
+        .replies::<NotesRoute>(&Reply::Answer(learned.clone()))
+        .replies::<DecisionsRoute>(&Reply::Answer(decided.clone()))
+        .replies::<RolesRoute>(&Reply::Answer(setups.clone()))
+        .replies::<VersionsRoute>(&Reply::Answer(versions.clone()));
+    let page = Page::of(company.clone());
+
+    let answer = page.get("/answers/page.notes");
+    assert_eq!(
+        serde_json::from_str::<Learned>(&answer.body).expect("the answer"),
+        learned
+    );
+    assert_eq!(company.asked::<NotesRoute>(), [()]);
+
+    let answer = page.get("/answers/page.decisions?task=T-0001&before=P-0009");
+    assert_eq!(
+        serde_json::from_str::<Decisions>(&answer.body).expect("the answer"),
+        decided
+    );
+    let ask = decisions::Ask {
+        task: Some("T-0001".parse().expect("a task")),
+        before: Some("P-0009".parse().expect("a decision")),
+    };
+    assert_eq!(company.asked::<DecisionsRoute>(), [ask]);
+
+    let answer = page.get("/answers/page.roles");
+    assert_eq!(
+        serde_json::from_str::<Setups>(&answer.body).expect("the answer"),
+        setups
+    );
+    assert_eq!(company.asked::<RolesRoute>(), [()]);
+
+    let answer = page.get("/answers/versions.read");
+    assert_eq!(
+        serde_json::from_str::<Document>(&answer.body).expect("the answer"),
+        versions
+    );
+    assert_eq!(company.asked::<VersionsRoute>(), [()]);
 }
 
 /// Break: pass on a field that the ask does not know, or the last of two, and the address asks what nobody checked.

@@ -368,6 +368,19 @@ export interface Marks {
   quiet: number
 }
 
+/** Every route the page asks, with its answer. The page's server has a `Question` for each, and answers no other. */
+export interface Routes {
+  'page.tasks': Tasks
+  'page.waits': Waits
+  'page.members': Members
+  'page.notes': Notes
+  'page.roles': Roles
+  'versions.read': Versions
+  'msg.traffic': Moves
+  'page.follow': Marks
+  'press.ask': ReadyList
+}
+
 /** A part of the page: its answer, or none when its route gave none. */
 export interface Parts {
   tasks?: Tasks | null

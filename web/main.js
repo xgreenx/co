@@ -15,7 +15,7 @@ import { versions } from './versions.js'
 import { waiting } from './waiting.js'
 import { waits as waitsPage } from './waits.js'
 
-/** @import { Marks, Parts } from './answers.js' */
+/** @import { Marks, Parts, Routes } from './answers.js' */
 
 /** Each part, its route and the marks that move with it; the first is read first. */
 const PARTS = /** @type {const} */ ([
@@ -229,7 +229,7 @@ addEventListener('popstate', () => {
 /**
  * Reads a part and draws it. What waits is read again when a newer read was drawn or a press was answered meanwhile.
  * @param {keyof Parts} part
- * @param {string} route
+ * @param {keyof Routes} route
  * @param {AbortSignal} signal
  */
 async function take(part, route, signal) {
@@ -261,7 +261,7 @@ let asked
  * Reads a part beside the others, since the daemon may look at GitHub first. No mark tells of a new one, so an open
  * view asks along with the others, and the daemon keeps its answer.
  * @param {keyof Parts} part
- * @param {string} route
+ * @param {keyof Routes} route
  */
 function readBeside(part, route) {
   asked?.abort()
