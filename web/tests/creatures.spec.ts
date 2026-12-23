@@ -1,9 +1,10 @@
 // The members as creatures: built and placed without a browser, so nothing is drawn here.
 
 import { expect, test } from '@playwright/test'
-import { MEMBER } from '../space/look.js'
+import type { OpenAsk } from '../answers.js'
+import { crowd } from '../space/crowd.js'
+import { type Drawn, MEMBER } from '../space/look.js'
 import { creatures } from '../space/look/creatures.js'
-import type { Flier } from '../space/members.js'
 import { type InstancedMesh, Matrix4, PerspectiveCamera, Vector3 } from '../three/three.js'
 
 type Object = ReturnType<typeof creatures>['object']
@@ -19,9 +20,10 @@ function eye(far: number) {
   return eye
 }
 
-const flier = (name: string, role: string | null, x = 0): Flier => ({
+const flier = (name: string, kind?: string, x = 0): Drawn => ({
   name,
-  role,
+  role: null,
+  kind,
   state: 'work',
   at: { x, y: 0, z: 0 },
   to: { x: 1, y: 0, z: 0 },
@@ -52,18 +54,18 @@ test('every kind has a full body and a light one, within what a picture may cost
 // Break: leave `slice(0, MOST_NEAR)` out.
 test('the four largest on the screen are drawn in full, and none from far', async () => {
   const { object, frame } = await flock()
-  const crowd = Array.from({ length: 9 }, (_, i) => flier(`dev-${i + 1}`, 'developer', i * 0.01))
+  const crowd = Array.from({ length: 9 }, (_, i) => flier(`dev-${i + 1}`, 'dart', i * 0.01))
   frame(crowd, eye(from(200)), HEIGHT, 0)
   expect(drawn(object).map(({ count }) => count)).toEqual([4, 5])
   frame(crowd, eye(from(10)), HEIGHT, 1)
   expect(drawn(object).map(({ count }) => count)).toEqual([9])
 })
 
-// Break: give a role that has no kind none, in place of `ANY`.
-test('a member of any role is drawn, in one draw for each kind', async () => {
+// Break: take the kind as it comes, without a look at `KNOWN`.
+test('a member of a kind that is not here is drawn too, in one draw for each kind', async () => {
   const { object, frame } = await flock()
-  const strangers = [flier('a', null), flier('b', 'gardener'), flier('c', 'constructor')]
-  frame([...strangers, flier('d', 'developer')], eye(from(10)), HEIGHT, 0)
+  const strangers = [flier('a'), flier('b', 'gardener'), flier('c', 'constructor')]
+  frame([...strangers, flier('d', 'dart')], eye(from(10)), HEIGHT, 0)
   expect(
     drawn(object)
       .map(({ count }) => count)
@@ -74,8 +76,8 @@ test('a member of any role is drawn, in one draw for each kind', async () => {
 // Break: leave the turn of the body out of what `frame` answers.
 test('what stands lower on the screen reaches further below its place', async () => {
   const { frame } = await flock()
-  const up = { ...flier('a', 'performance-engineer'), to: { x: 0.01, y: 1, z: 0 } }
-  const [flat, steep] = [flier('b', 'performance-engineer'), up].map((one) => frame([one], eye(from(40)), HEIGHT, 0)[0])
+  const up = { ...flier('a', 'needle'), to: { x: 0.01, y: 1, z: 0 } }
+  const [flat, steep] = [flier('b', 'needle'), up].map((one) => frame([one], eye(from(40)), HEIGHT, 0)[0])
   expect(flat).toBeGreaterThan(0)
   expect(steep).toBeGreaterThan(1.5 * flat)
 })
@@ -85,7 +87,7 @@ test('small ones circle a large member near by and never touch it', async () => 
   const { object, frame } = await flock()
   const place = new Matrix4()
   for (const second of [0, 3, 6, 9]) {
-    frame([flier('lead-1', 'team-lead')], eye(from(40)), HEIGHT, second)
+    frame([flier('lead-1', 'shell')], eye(from(40)), HEIGHT, second)
     const [large, small] = drawn(object)
     expect([large.count, small.count]).toEqual([1, 5])
     for (let i = 0; i < 5; i++) {
@@ -93,6 +95,27 @@ test('small ones circle a large member near by and never touch it', async () => 
       expect(new Vector3().setFromMatrixPosition(place).length()).toBeGreaterThan(1.5 * MEMBER)
     }
   }
-  frame([flier('lead-1', 'team-lead')], eye(from(20)), HEIGHT, 10)
+  frame([flier('lead-1', 'shell')], eye(from(20)), HEIGHT, 10)
   expect(drawn(object).map(({ count }) => count)).toEqual([1])
+})
+
+// Breaks: give each role a kind of the page's own; or leave out what `frame` answers.
+test('a role is drawn as the creature the company gives it, and its name knows how far down that reaches', async () => {
+  const spot = (task: string | null) => ({ at: { x: 0, y: task === 'T-0001' ? 200 : 0, z: 0 }, radius: 10 })
+  const look = await flock()
+  const all = crowd(look, spot)
+  // One waits for the other, far below it, and so looks straight down.
+  const members = (['Ada', 'Bo'] as const).map((name) => ({ name, role: name === 'Ada' ? 'cook' : null, state: 'idle' as const, since: null }))
+  const at = '2026-05-04T10:00:00Z'
+  const ask: OpenAsk = { id: 'M-0001', since: at, from: 'Ada', to: 'Bo', read: null, review: false, state: 'waiting', task: 'T-0001' }
+  const drawnAs = (kind: string) => {
+    all.update({ tasks: { tasks: [], unread: 0 }, members: { members }, look: { creatures: { cook: kind } } })
+    all.live({ moves: { asks: [ask], messages: [], more: false } }, false)
+    const { drawn: [ada] } = all.frame(1, true, [], eye(from(40)), HEIGHT, 1)
+    return { reach: ada!.reach, bodies: drawn(look.object).map((one) => look.object.children.indexOf(one)) }
+  }
+  const [needle, moth] = [drawnAs('needle'), drawnAs('moth')]
+  expect(needle.bodies).not.toEqual(moth.bodies)
+  const [flat] = look.frame([flier('Cy', 'needle')], eye(from(40)), HEIGHT, 2)
+  expect(needle.reach).toBeGreaterThan(1.5 * flat!)
 })

@@ -142,6 +142,20 @@ test('what happened to the tasks is read in 3D alone, and only as it moved', asy
   await expect.poll(() => company.reads()).toEqual(['msg.traffic'])
 })
 
+// Break: put the name at a share of `MEMBER` again.
+test('a name stands below the lowest part of its member', async ({ company, page }) => {
+  await company.open()
+  const below = await page.evaluate(async () => {
+    const names = '/space/names.js'
+    const { names: named }: typeof import('../space/names.js') = await import(names)
+    const V = { eye: { near: 0.1 }, size: { w: 900, h: 900 }, seen: () => ({ x: 450, y: 450, deep: 50, unit: 20 }) }
+    const at = { x: 0, y: 0, z: 0 }
+    const [title] = named(document.body)([{ name: 'dev-1', at, reach: 3 }], V as never)
+    return title!.spots.find(({ up }) => up === 0)!.y
+  })
+  expect(below).toBeGreaterThanOrEqual(450 + 3 * 20)
+})
+
 test('a member has its name near by, and none from far', async ({ company, page }) => {
   await company.open()
   await enter(page)
@@ -163,6 +177,7 @@ test('a member flies to the task whose row it takes', async ({ company, page }) 
     const seen = new Set<string>()
     const frame = (fliers: { name: string, state: string }[]) => {
       for (const { name, state } of fliers) if (name === 'dev-1') seen.add(state)
+      return fliers.map(() => 0)
     }
     const flock = () => ({ object: new Group(), frame, close() {} })
     const place = document.body.appendChild(document.createElement('div'))
@@ -189,7 +204,7 @@ test('the members start at their tasks also when their answer comes first', asyn
     const files = ['/space/space.js', '/space/look/plain.js', '/three/three.js']
     const [{ space }, { plain }, { Group }] = await Promise.all(files.map((file) => import(file)))
     const seen = new Set<string>()
-    const flock = () => ({ object: new Group(), frame: (fliers: { state: string }[]) => fliers.forEach(({ state }) => seen.add(state)), close() {} })
+    const flock = () => ({ object: new Group(), frame: (fliers: { state: string }[]) => fliers.map(({ state }) => (seen.add(state), 0)), close() {} })
     const place = document.body.appendChild(document.createElement('div'))
     place.style.cssText = 'position:fixed;inset:0'
     const shape = space(place, () => {}, () => {}, { ...plain, flock })

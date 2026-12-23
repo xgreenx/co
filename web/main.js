@@ -20,6 +20,7 @@ const PARTS = /** @type {const} */ ([
   ['tasks', 'page.tasks', ['store', 'prs']],
   ['members', 'page.members', ['staff']],
   ['traffic', 'msg.traffic', ['mail']],
+  ['look', 'page.look', []],
 ])
 /** So far back a shape that shows the members asks for what happened: nothing older is played. */
 const DAY_MS = 60_000

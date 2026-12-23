@@ -1,4 +1,4 @@
-// The members as living creatures, a kind for each role; round a large one circle a few small ones.
+// The members as living creatures, of the kind that the company gives its role; round a large one circle a few small ones.
 
 import { Vector3 } from '../../three/three.js'
 import { MEMBER } from '../look.js'
@@ -15,13 +15,14 @@ import { needle } from './creatures/kinds/needle.js'
 import { ray } from './creatures/kinds/ray.js'
 import { shell } from './creatures/kinds/shell.js'
 import { sting } from './creatures/kinds/sting.js'
-import { ANY, CREATURE } from './roles.js'
 
-/** @import { Flock } from '../look.js' */
-/** @import { Flier } from '../members.js' */
+/** @import { Drawn, Flock } from '../look.js' */
 /** @import { Creature } from './creatures/herd.js' */
 
 const KINDS = [dart, shell, sting, eye, crown, ray, carrier, needle, bell, lantern, moth, mote]
+const KNOWN = new Set(KINDS.map(({ kind }) => kind))
+/** The kind of a member whose role has none, or one that is not here. */
+const ANY = 'moth'
 const MOST = 256
 /** So many small ones circle a large one. */
 const COMPANY = 5
@@ -60,10 +61,10 @@ export function creatures() {
   }
 }
 
-/** @param {Flier} flier @returns {Creature} */
-const creature = ({ name, role, state, at, to }) => ({
+/** @param {Drawn} flier @returns {Creature} */
+const creature = ({ name, kind = ANY, state, at, to }) => ({
   name,
-  kind: CREATURE.get(role ?? '') ?? ANY,
+  kind: KNOWN.has(kind) ? kind : ANY,
   state,
   at,
   to,

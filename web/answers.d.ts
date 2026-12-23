@@ -312,6 +312,13 @@ export interface Parts {
   traffic?: (Moves & { since: string }) | null
   versions?: Versions | null
   roles?: Roles | null
+  look?: PageLook | null
+}
+
+/** `page.look`: how the page draws the company. The page looks each word up in a list of its own. */
+export interface PageLook {
+  /** The kind of creature the members of a role are, by role. */
+  creatures: Record<string, string>
 }
 
 /** `page.roles`: how each role is set up, in the company's order. */

@@ -1,6 +1,5 @@
 // Many creatures at once: each kind is built twice, in full for one near by and lighter for the rest, and each of the
-// two is
-// one draw for all of that kind.
+// two is one draw for all of that kind.
 
 import {
   BufferAttribute,

@@ -24,7 +24,7 @@ import { view } from './view.js'
 /** @import { Places } from '../map/places.js' */
 /** @import { Thing } from './hands.js' */
 /** @import { Look, Planet } from './look.js' */
-/** @import { Flier } from './members.js' */
+/** @import { Named } from './names.js' */
 /** @import { Title } from './titles.js' */
 
 /**
@@ -274,7 +274,7 @@ export function space(place, open, lost, look = plain) {
     }
   }
 
-  /** @param {Flier[]} fliers the members in the picture */
+  /** @param {Named[]} fliers the members in the picture */
   function write(fliers) {
     const { w, h } = V.size
     /** @param {Thing} thing */
