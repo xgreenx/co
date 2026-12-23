@@ -180,6 +180,14 @@ details.ask:not([open]) { border-color: var(--line); background: none; box-shado
 dialog.card { width: min(46rem, 100% - 2rem); max-width: none; height: min(50rem, 100dvh - 2rem); max-height: none; overflow: hidden; padding: 0; border: 0; border-radius: var(--r-card); background: none; color: var(--ink); box-shadow: 0 1.8rem 5.6rem var(--shade); }
 dialog.card::backdrop { background: color-mix(in srgb, var(--ground) 70%, transparent); }
 
+/* What happened, played back on the map: the map keeps the room above it. */
+.playback { position: sticky; bottom: 0; z-index: 2; display: flex; align-items: center; gap: 1rem; padding: 0.7rem 1.2rem max(0.7rem, env(safe-area-inset-bottom)); background: var(--ground-lit); }
+.playback .beat { display: grid; flex: 1; min-width: 0; padding: 0; border: 0; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; overflow-wrap: anywhere; }
+.playback strong { font-size: var(--t-ask); }
+.playback i { position: absolute; top: 0; left: 0; height: 3px; background: currentColor; transition: width 0.4s; }
+body:has(.playback) .first { display: none; }
+.map-telling :is([data-task], .map-sun):not([data-told]) { opacity: 0.4; }
+
 /* On a phone the card rises from the thumb's side. */
 @media (max-width: 37.5rem) {
   .first { position: fixed; inset: auto 0.75rem max(0.75rem, env(safe-area-inset-bottom)); display: grid; color: inherit; text-decoration: none; }

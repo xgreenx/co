@@ -8,6 +8,7 @@ use co_core::{PullRequestRef, Refusal, RunRef};
 use co_messages::awaited::Link;
 use co_messages::button::Act;
 use co_messages::button::fixed::{Fixed, Look};
+use co_messages::queue::HeldPr;
 use co_review::company::CompanyError;
 
 /// What a button does.
@@ -123,6 +124,12 @@ impl Acts for crate::Company<'_> {
     fn look(&self, act: &Act) -> Result<Look, Refusal> {
         let github = self.github()?;
         let mut co = self.acting(self.reader()?)?;
+        if let Act::Merge { pr, .. } = act {
+            let holds = co.holds.on(pr)?;
+            if !holds.is_empty() {
+                return Ok(Look::Stopped(HeldPr::closes(&holds)));
+            }
+        }
         Ok(co.look_at(&github, self.carry(&github)?, &self.build().buttons()?, act)?)
     }
 }
@@ -154,9 +161,6 @@ impl fmt::Display for Now {
         for note in &shown.notes {
             writeln!(f, "  to read: {note}")?;
         }
-        shown
-            .again
-            .iter()
-            .try_for_each(|again| writeln!(f, "  asked once more: {again}"))
+        Ok(())
     }
 }

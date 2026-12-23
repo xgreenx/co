@@ -1,6 +1,6 @@
 // The page: it holds the answers, reads again what changed, and shows what the address names.
 
-import { clock, el } from './dom.js'
+import { called, clock, el } from './dom.js'
 import { map } from './map/map.js'
 import { buttons } from './press.js'
 import { forms } from './say/say.js'
@@ -94,7 +94,7 @@ const LATER = {
   ring: async (place) => (await import('./ring/ring.js')).ring(place, open),
   versions: async (place) => (await import('./versions.js')).versions(place),
   missed: async (place) =>
-    (await import('./missed.js')).missed(place, open, () => since, () => void readMissed()),
+    (await import('./missed.js')).missed(place, open, () => since, () => void readMissed(), () => void playBack()),
   notes: async (place) => (await import('./notes.js')).notes(place),
   roles: async (place) => (await import('./roles.js')).roles(place, says),
   wishes: async (place) => (await import('./wishes.js')).wishes(place),
@@ -125,7 +125,7 @@ let view = 'shape'
 let parts = {}
 /** @type {Marks | undefined} */
 let marks
-/** When the visit before this one ended. @type {string | undefined} */
+/** Since when the owner was away, as `arrive` tells it. @type {string | undefined} */
 let since
 /** What happened to the tasks lately, for a shape that shows the members. @type {Life['day']} */
 let day
@@ -159,6 +159,9 @@ function draw() {
   drawView()
   void drawCard()
 }
+
+/** The playback that runs on the map. @type {AbortController | undefined} */
+let playing
 
 /** Draws the role that the address names; a card over it leaves it. */
 function drawRole() {
@@ -231,6 +234,7 @@ function drawView() {
   }
   void load(view)
   depth.hidden = view !== 'shape' || !deep
+  if (view !== 'shape') playing?.abort()
   byId('first').hidden = view !== 'shape' || !waiting(parts.waits).length
   if (view === 'missed' && parts.missed) readTo(parts.missed.next ?? parts.missed.until)
 }
@@ -432,6 +436,33 @@ async function readMissed() {
   } finally {
     if (missing === mine) missing = undefined
   }
+}
+
+/** Plays back on the map what the owner missed. */
+async function playBack() {
+  const { missed, tasks } = parts
+  if (!missed) return
+  location.hash = '#shape'
+  playing?.abort()
+  const { signal } = (playing = new AbortController())
+  const { playback } = await import('./playback.js')
+  // On a phone the flat map tells it.
+  if (deep && !shape.live && matchMedia('(pointer: fine)').matches) await choose('space')
+  const names = new Map(tasks?.tasks.map((task) => [task.id, called(task)]))
+  const name = (/** @type {string} */ task) => missed.titles[task] ?? names.get(task) ?? task
+  await playback(byId('shape'), () => shape, missed, name, cardOf, cardClosed, signal)
+}
+
+/** Opens a task's card; an ended task has none. @param {string} task */
+function cardOf(task) {
+  if (parts.tasks?.tasks.some(({ id }) => id === task)) open(task)
+}
+
+/** Ends once no card is open, however it was opened. */
+async function cardClosed() {
+  // One that was just named opens once its script is there.
+  await drawCard()
+  if (dialog.open) await new Promise((done) => dialog.addEventListener('close', done, { once: true }))
 }
 
 /** @param {AbortSignal} signal */
