@@ -10,10 +10,12 @@ use std::str::FromStr;
 use co_core::{At, Doer, Kind, Lenient, PullRequestRef, Repo, RunRef, Sha};
 use serde::{Deserialize, Deserializer, Serialize};
 
+use crate::act::form::WorkflowRef;
 use crate::github::gh::Sign;
 use crate::{AskAgain, Gh, GitHubError, Login, MergeMethod};
 
 pub(crate) mod doers;
+pub(crate) mod form;
 pub(crate) mod program;
 mod pull_request;
 mod release;
@@ -196,7 +198,8 @@ impl Act {
             Act::Merge { pr, .. } | Act::Approve { pr, .. } => pr.to_string(),
             Act::Rerun { run, .. } | Act::ApproveRun { run, .. } => run.to_string(),
             Act::StartWorkflow { repo, workflow, .. } => {
-                format!("https://github.com/{repo}/actions/workflows/{workflow}")
+                let (repo, file) = (repo.clone(), workflow.clone());
+                WorkflowRef { repo, file }.to_string()
             }
             Act::PublishRelease { repo, .. } => format!("https://github.com/{repo}/releases"),
         }
