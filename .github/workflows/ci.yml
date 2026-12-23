@@ -3,7 +3,6 @@ name: CI
 on:
   # `macos.yml` tests main on macOS.
   pull_request:
-    branches: [main]
   push:
     branches: [main]
   workflow_dispatch:
