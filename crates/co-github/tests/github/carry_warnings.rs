@@ -1,7 +1,9 @@
-//! The warnings `Carry` logs where GitHub's answer shows no carry.
+//! What `Carry` answers and logs where GitHub shows no carry, and where it does not answer.
+
+use std::time::Duration;
 
 use co_core::{Decision, Verdict};
-use co_fixtures::github::{FakeGitHub, opened};
+use co_fixtures::github::{Answer, FakeGitHub, ScriptedGh, opened};
 use co_fixtures::logs::Warnings;
 use co_fixtures::tasks::{HEAD, URL, verdict_of};
 use co_github::{Carry, Known};
@@ -52,4 +54,20 @@ fn a_pr_github_has_no_compare_of_counts_the_verdict_for_nothing_and_warns() {
         said.contains("co_github::Carry::kept") && said.contains(URL) && said.contains(HEAD) && said.contains(&given),
         "{said}"
     );
+}
+
+/// A `gh` that hangs told nothing of the PR, so whether the verdict counts is an error, not a no. Break: `answered`
+/// taking a call that ran out of time for GitHub's answer.
+#[test]
+fn a_gh_that_hangs_does_not_tell_whether_a_verdict_counts() {
+    let cache = TempDir::new().expect("a folder");
+    let script = ScriptedGh::new(&[Answer::hung(30)]);
+    let github = script.gh().with_deadline(Duration::from_millis(300));
+    let verdict = Verdict {
+        sha: Some("b".repeat(40)),
+        base_sha: Some("c".repeat(40)),
+        ..verdict_of("reviewer", Decision::Approve)
+    };
+    let mut carry = Carry::new(&github, Known::new(cache.path()), Carry::monotonic());
+    carry.kept(URL, HEAD, &verdict).expect_err("gh did not answer");
 }

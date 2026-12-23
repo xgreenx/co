@@ -1535,6 +1535,26 @@ fn a_push_whose_carry_github_does_not_tell_asks_no_reviewer_to_look_again() {
     assert_eq!(watched.next(), watched.reviewed());
 }
 
+/// GitHub fails the one read of what the pushed merge carries: the push stays owed, and the next event tells it. Break:
+/// take the failed read for a reviewer left behind by nobody, and the architect never hears of the push.
+#[test]
+fn a_push_whose_carry_was_not_read_is_told_at_the_next_event() {
+    let mut github = FakeGitHub {
+        parents_of: [(HEAD.to_owned(), vec!["a".repeat(40), "b".repeat(40)])].into(),
+        ..open_at(HEAD)
+    };
+    github.add(URL, HEAD, &[]);
+    let judged = |folder: &TaskFolder, task: &Task| folder.approve(&task.id, "local_architect", BEFORE);
+    let watched = Watched::with(github, false, judged);
+
+    watched.fail_next(Batch::Bases);
+    watched.event(Kind::PullRequest, Some(9));
+    watched.event(Kind::PullRequestReview, Some(9));
+
+    assert_eq!(watched.next(), watched.past("local_architect"));
+    assert_eq!(watched.next(), watched.reviewed());
+}
+
 /// Recording a task's last merge closes the task, which then names nobody to tell. Break: record the merge first, and a
 /// notice that did not log is never told.
 #[test]
