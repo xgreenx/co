@@ -2,6 +2,7 @@
 //! hold of all work, which holds the queue too.
 
 use std::fs::{self, File};
+use std::io::{BufRead as _, BufReader};
 use std::path::PathBuf;
 use std::process::{Command, Output};
 
@@ -10,6 +11,8 @@ use co_fixtures::Program as _;
 use co_fixtures::tasks::{TaskFolder, session};
 use co_store::roster::{Change, FOLDER};
 use co_store::store::StoreError;
+use nix::sys::stat::Mode;
+use nix::unistd::mkfifo;
 use tempfile::TempDir;
 
 /// The moment of each line of the staff log.
@@ -161,14 +164,22 @@ fn a_member_takes_out_its_own_run_and_a_lead_or_the_manager_anybodys() {
 fn the_owner_s_hold_set_after_a_run_was_added_holds_it_until_the_lift() {
     let case = Case::new();
     case.passes("lead", &["hold", "--because", "quiet"]);
+    // A pipe in place of its log: it ends with the run, so a run that the hold does not stop turns this red.
+    let log = Home::at(case.home.path()).work().join("runs/2.log");
+    mkfifo(&log, Mode::S_IRWXU).expect("a pipe");
     case.passes("ada", &["add", "--", "cargo", "test"]);
+    let mut said = BufReader::new(File::open(log).expect("its log")).lines();
     case.staff(Change::Held {
         at: at(),
         entry: "0a1b2c3d-0000-4000-8000-000000000001".to_owned(),
         words: "stop all work".to_owned(),
     });
     case.passes("lead", &["out", "1", "--because", "over"]);
-    case.ended(1);
+    let held = said.any(|line| {
+        line.expect("a line")
+            .contains("the run starts by itself after the lift")
+    });
+    assert!(held, "it ran");
     fs::write(case.path("journal"), "lifted\n").expect("a note");
     case.staff(Change::Lifted {
         at: at(),
@@ -176,6 +187,7 @@ fn the_owner_s_hold_set_after_a_run_was_added_holds_it_until_the_lift() {
         words: "go on".to_owned(),
         stops: None,
     });
+    said.for_each(drop);
     case.ended(2);
     assert_eq!(case.journal(), "lifted\ncargo test\n");
 }

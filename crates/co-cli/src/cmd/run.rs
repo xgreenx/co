@@ -1,7 +1,7 @@
 //! `co run`: the machine's one queue of builds and tests.
 
 use std::fmt;
-use std::io;
+use std::io::{self, Write as _};
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode};
 use std::sync::Arc;
@@ -149,6 +149,11 @@ impl Stop for StaffHold {
     }
 
     fn lifted(&self) -> Result<(), Refusal> {
+        // The run's log says why nothing happens. A roster that does not read has its warning there.
+        if let Some(hold) = Roster::of(&self.0).ok().and_then(|roster| roster.hold) {
+            writeln!(io::stdout(), "{hold}; the run starts by itself after the lift")
+                .map_err(|error| Refusal::new(format!("the run's log: {error}")))?;
+        }
         self.changed()
     }
 }

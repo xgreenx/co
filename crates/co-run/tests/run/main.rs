@@ -3,7 +3,7 @@
 //! so, so no test waits for a time.
 
 use std::fs::{self, File};
-use std::io;
+use std::io::{self, BufRead as _, BufReader, Write as _};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -24,6 +24,9 @@ const SCRIPT: &str = "CO_RUN_TEST_SCRIPT";
 /// Set where the run's process ends as soon as it has its turn.
 const ENDS: &str = "CO_RUN_TEST_ENDS";
 
+/// What a run says once a stop holds it.
+const HELD: &str = "held";
+
 /// A stop that holds while a file stands, and is lifted by a word on a pipe.
 struct FileStop(PathBuf);
 
@@ -33,6 +36,7 @@ impl Stop for FileStop {
     }
 
     fn lifted(&self) -> Result<(), Refusal> {
+        writeln!(io::stdout(), "{HELD}").map_err(|error| Refusal::new(error.to_string()))?;
         fs::read(self.0.join("lift"))
             .map(drop)
             .map_err(|error| Refusal::new(error.to_string()))
@@ -327,12 +331,19 @@ fn what_a_killed_run_started_still_holds_its_turn() {
 fn a_stop_holds_a_run_until_it_is_lifted() {
     let machine = Machine::new();
     let lift = machine.pipe("lift");
+    machine.add(machine.talking("first"));
+    machine.started("first");
     fs::write(machine.path("stop"), "").expect("a stop");
+    // A pipe in place of its log: it ends with the run, so a run that no stop holds turns this red.
+    let log = machine.pipe("runs/2.log");
     let held = machine.add(machine.what(&["true"]));
-    let word = File::options().write(true).open(&lift).expect("it waits");
+    let mut said = BufReader::new(File::open(log).expect("its log")).lines();
+    machine.go("first");
+    assert!(said.any(|line| line.expect("a line") == HELD), "it ran");
     assert_eq!(machine.state(held), State::Waiting);
     fs::remove_file(machine.path("stop")).expect("a lift");
-    drop(word);
+    fs::write(&lift, "go\n").expect("a word");
+    said.for_each(drop);
     assert_eq!(machine.ended(held), State::Ended(End::Passed));
 }
 
