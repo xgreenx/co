@@ -54,7 +54,10 @@ fn a_text_names_each_kind_of_entry() {
     assert!(screen.missing().is_empty());
     for text in [
         "T-0008",
-        "see t8cv and wait",
+        "see t8-fix and wait",
+        "task 8",
+        "task-0008",
+        "Tasks #8",
         "branch dev/T-0008-colours",
         "T\u{2011}0008",
         "t 0008",
@@ -102,43 +105,88 @@ fn a_task_may_link_thousands_of_pull_requests() {
     assert!(!screen.names(["app#6000"], &[]));
 }
 
-/// A listed pull request and one that a listed task links are named alike, in any case. A bare number counts only in a
-/// record of that repository's task. Break: leave out one of the three patterns, and its texts pass.
+/// A pull request on the list is named by its repository and its number, wherever they stand. Break: ask for them side by
+/// side.
 #[test]
-fn a_text_names_a_pull_request_in_each_spelling() {
+fn a_record_names_a_listed_pull_request_by_repository_and_number() {
     let screen = screen();
     for text in [
         "https://github.com/acme/shop/pull/70",
-        "https://github.com/acme/shop/pull/70/files#diff",
-        LINKED,
-        "acme/shop#70",
         "shop#70",
         "Shop 70",
-        "`shop` #70",
-        "shop PR 70",
-        "shop, pull request #70",
-        "PR 70 of shop",
-        "pull request #70 in acme/shop",
-        "site#41 merged",
+        "PRs 69 and 70 of shop",
+        "shop's PR 70",
+        "gh pr view 70 --repo acme/shop",
+        "the shop sold 70",
     ] {
         assert!(screen.names([text], &[]), "{text}");
     }
+    assert!(screen.names(["acme/shop", "70"], &[]));
     for text in [
         "shop#701",
         "shop 7",
         "my-shop#70",
-        "https://github.com/acme/other/pull/70",
         "PR 70 of shop-tools",
         "PR 70",
-        "#70",
-        "the shop sold 70",
+        "https://github.com/acme/other/pull/70",
     ] {
         assert!(!screen.names([text], &[]), "{text}");
     }
     let (shop, site): (Repo, Repo) = (id("acme/shop"), id("acme/site"));
-    for text in ["#70", "(#70)", "PR 70", "after PR#70 merges"] {
+    for text in ["#70", "PRs 69 and 70", "pull requests 69, 70", "70"] {
         assert!(screen.names([text], std::slice::from_ref(&shop)), "{text}");
         assert!(!screen.names([text], std::slice::from_ref(&site)), "{text}");
+    }
+}
+
+/// One that a listed task links is named in each spelling, in any case, and by a bare number only in a record of its
+/// repository's task. Break: leave out one of the three patterns, or the numbers before or after it in a list.
+#[test]
+fn a_text_names_a_linked_pull_request_in_each_spelling() {
+    let screen = screen();
+    for text in [
+        LINKED,
+        "https://github.com/acme/site/pull/41/files#diff",
+        "acme/site#41",
+        "Site 41",
+        "`site` #41",
+        "site PR 41",
+        "site, pull request #41",
+        "site's PR 41",
+        "site PRs 40, 41",
+        "site #40 and #41",
+        "PR 41 of site",
+        "PR 41 (site)",
+        "PRs 41 and 42 of site",
+        "PRs 40 and 41 of site",
+        "pull request #41 in acme/site",
+        "gh pr view 41 --repo acme/site",
+        "gh pr merge 41 -R acme/site",
+    ] {
+        assert!(screen.names([text], &[]), "{text}");
+    }
+    for text in [
+        "site#411",
+        "site 4",
+        "my-site#41",
+        "PR 41 of site-tools",
+        "PR 41",
+        "#41",
+        "the site sold 41",
+    ] {
+        assert!(!screen.names([text], &[]), "{text}");
+    }
+    let (shop, site): (Repo, Repo) = (id("acme/shop"), id("acme/site"));
+    for text in [
+        "#41",
+        "(#41)",
+        "PR 41",
+        "after PR#41 merges",
+        "PRs 40 and 41",
+        "pull requests 40, 41",
+    ] {
+        assert!(screen.names([text], std::slice::from_ref(&site)), "{text}");
+        assert!(!screen.names([text], std::slice::from_ref(&shop)), "{text}");
     }
 }
 
@@ -166,7 +214,7 @@ fn an_entry_that_finds_nothing_hides_its_whole_task() {
     }
 }
 
-/// Break: cut the text before it is judged, or judge it with the unseen marks in it.
+/// Break: cut the text before it is judged, judge it with the unseen marks in it, or judge one reading alone.
 #[test]
 fn a_line_is_judged_whole_and_without_unseen_marks() {
     let screen = screen();
@@ -186,6 +234,10 @@ fn a_line_is_judged_whole_and_without_unseen_marks() {
     ] {
         assert_eq!(held(&format!("after T-00{mark}08")), Held::Unnamed, "{mark:?}");
         assert_eq!(held(&key.replace("B2", &format!("B{mark}2"))), Held::Secret, "{mark:?}");
+    }
+    for before in ["x\0", "x\u{200b}", "\u{1b}[32m", "x\u{1b}[0m", "x\u{1b}]0;title\u{7}"] {
+        assert_eq!(held(&format!("{before}T-0008")), Held::Unnamed, "{before:?}");
+        assert_eq!(held(&format!("{before}{key}")), Held::Secret, "{before:?}");
     }
     let halved = format!("{}{key}", "x ".repeat(LONGEST_TEXT / 2 - 10));
     assert_eq!(held(&halved), Held::Secret);

@@ -56,7 +56,7 @@ fn a_blocker_goes_up_its_roles_chain_or_to_its_topics_owner() -> Outcome {
 fn a_blocker_to_the_owner_carries_all_it_takes_to_decide() -> Outcome {
     let desk = Desk::open()?;
     let refusal = desk.co("manager").block(&desk.task, &STUCK).refused();
-    let missing = "--step, --why, --act, --because, --choice, --takes, --undo";
+    let missing = "--step, --why, --act, --because, --choice, --takes, --by, --undo";
     assert!(refusal.contains(missing) && !refusal.contains("--task"), "{refusal}");
 
     let whole = Draft {
@@ -66,6 +66,7 @@ fn a_blocker_to_the_owner_carries_all_it_takes_to_decide() -> Outcome {
         because: Some("It is cheaper.".to_owned()),
         choices: Some(vec!["go: it prints".parse()?, "wait: it stands".parse()?]),
         takes: Some("one press".to_owned()),
+        by: Some("no hurry".to_owned()),
         undo: Some("Until it prints.".to_owned()),
         ..Draft::default()
     };

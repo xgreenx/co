@@ -189,6 +189,7 @@ fn whole() -> Draft {
         because: Some("It is cheaper.".to_owned()),
         choices: Some(choices.into()),
         takes: Some("one press".to_owned()),
+        by: Some("no hurry".to_owned()),
         undo: Some("Until it prints.".to_owned()),
         holds: None,
     }
@@ -277,7 +278,7 @@ fn a_new_item_without_what_the_owner_needs_is_refused_naming_all_of_it() {
         Desk::ask::<AddRoute, _>(desk.sending.clone(), BOSS, &add).map(|item| item.n)
     };
     let refused = add(Draft::default()).expect_err("no details");
-    let all = "--task, --step, --why, --act, --because, --choice, --takes, --undo";
+    let all = "--task, --step, --why, --act, --because, --choice, --takes, --by, --undo";
     assert!(refused.contains(all), "{refused}");
     for (details, said) in [
         (

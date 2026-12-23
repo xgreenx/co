@@ -1,12 +1,13 @@
 //! All the owner needs to decide on what waits for them: the task and its step, the situation, what to do and what
 //! follows, what it takes, how it is undone, and what stands still until then.
 
+use std::collections::BTreeSet;
 use std::fmt;
 use std::str::FromStr;
 
 use serde::{Deserialize, Serialize};
 
-use crate::{MemberName, OneLine as _, Refusal, TaskId};
+use crate::{Fold as _, MemberName, OneLine as _, PullRequestRef, Refusal, TaskId, TooLong};
 
 /// What the owner reads of an item that waits for them, whole.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -26,11 +27,54 @@ pub struct Details {
     pub choices: Vec<Choice>,
     /// What it takes of the owner, in presses, pages or minutes.
     pub takes: String,
+    /// Until when an answer helps, or that there is no hurry; none on an item older than this field.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub by: Option<String>,
     /// How it is taken back, or that it can't be.
     pub undo: String,
     /// What stands still until the owner answers.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub holds: Vec<Hold>,
+}
+
+/// What may make the owner ask back about whole details.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
+pub enum Hint {
+    /// The step of this place, from 1, asks to read, open or approve, and no step has given a link by then.
+    #[error("step {0} says to read, open or approve something: give its link there")]
+    Unlinked(usize),
+    /// The steps link this many pull requests, and one answer is for all of them.
+    #[error("the steps link {0} pull requests: one answer is for all of them, so give each its own item")]
+    Several(usize),
+    /// A text sends the owner to the chat for a reason.
+    #[error("a text points to the chat: say it here in full")]
+    Elsewhere,
+}
+
+impl Details {
+    /// What may make the owner ask back.
+    pub fn hints(&self) -> Vec<Hint> {
+        let asks = |step: &str| {
+            let step = step.fold();
+            let mut words = step.split(|c: char| !c.is_alphanumeric());
+            words.any(|word| ["read", "open", "approve"].contains(&word))
+        };
+        let steps = (1..).zip(&self.act).take_while(|(_, step)| !step.contains("https://"));
+        let unlinked = steps.filter(|(_, step)| asks(step)).map(|(n, _)| Hint::Unlinked(n));
+        let linked: BTreeSet<String> = self
+            .act
+            .iter()
+            .flat_map(|step| PullRequestRef::linked(step))
+            .map(|pr| pr.to_string())
+            .collect();
+        let said = [&self.step, &self.why, &self.because].into_iter();
+        let mut said = said.chain(self.choices.iter().map(|choice| &choice.then));
+        let elsewhere = said.any(|text| text.fold().contains("in the chat"));
+        unlinked
+            .chain((linked.len() > 1).then_some(Hint::Several(linked.len())))
+            .chain(elsewhere.then_some(Hint::Elsewhere))
+            .collect()
+    }
 }
 
 /// An answer the owner can give, in a word or a few: `yes`, `no`, `the second draft`.
@@ -249,6 +293,8 @@ pub struct Draft {
     pub choices: Option<Vec<Choice>>,
     /// [`Details::takes`].
     pub takes: Option<String>,
+    /// [`Details::by`].
+    pub by: Option<String>,
     /// [`Details::undo`].
     pub undo: Option<String>,
     /// [`Details::holds`]; an empty one takes the held ones away.
@@ -264,6 +310,9 @@ pub enum DraftError {
     /// A text of more than one line.
     #[error("each text of an item is one line: say it in a sentence or two, and give `--act` once a click")]
     Lines,
+    /// A text longer than the owner reads at once.
+    #[error(transparent)]
+    Long(#[from] TooLong),
     /// Fewer than two answers, or one given twice.
     #[error("the owner chooses between two answers or more, each given once: `--choice \"yes: …\" --choice \"no: …\"`")]
     Choices,
@@ -301,7 +350,7 @@ impl Missing {
 impl Draft {
     /// Each text it gives.
     pub fn texts(&self) -> impl Iterator<Item = &str> {
-        [&self.step, &self.why, &self.because, &self.takes, &self.undo]
+        [&self.step, &self.why, &self.because, &self.takes, &self.by, &self.undo]
             .into_iter()
             .flatten()
             .chain(self.act.iter().flatten())
@@ -335,11 +384,12 @@ impl Draft {
     }
 
     /// The details it gives, and `held`'s where it gives none; refused unless they are whole, with every one still
-    /// missing, unless each text is one line, and unless `recommended` is one of the choices.
+    /// missing, unless each text is one line and not too long, and unless `recommended` is one of the choices.
     pub fn over(self, held: Option<&Details>, recommended: &Say) -> Result<Details, DraftError> {
         if self.texts().any(|text| !text.trim().is_one_line()) {
             return Err(DraftError::Lines);
         }
+        self.texts().try_for_each(TooLong::check)?;
         let mut missing = Missing::default();
         let task = self
             .task
@@ -356,10 +406,21 @@ impl Draft {
         let choices = self.choices.or_else(|| held.map(|held| held.choices.clone()));
         let choices = missing.unless("--choice", choices.filter(|choices| !choices.is_empty()));
         let takes = missing.text("--takes", self.takes, held.map(|held| &held.takes));
+        let by = missing.text("--by", self.by, held.and_then(|held| held.by.as_ref()));
         let undo = missing.text("--undo", self.undo, held.map(|held| &held.undo));
         let holds = self.holds.or_else(|| held.map(|held| held.holds.clone()));
-        match (task, step, why, act, because, choices, takes, undo) {
-            (Some(task), Some(step), Some(why), Some(act), Some(because), Some(choices), Some(takes), Some(undo)) => {
+        match (task, step, why, act, because, choices, takes, by, undo) {
+            (
+                Some(task),
+                Some(step),
+                Some(why),
+                Some(act),
+                Some(because),
+                Some(choices),
+                Some(takes),
+                Some(by),
+                Some(undo),
+            ) => {
                 Choice::offered(&choices, recommended)?;
                 Ok(Details {
                     task,
@@ -369,6 +430,7 @@ impl Draft {
                     because,
                     choices,
                     takes,
+                    by: Some(by),
                     undo,
                     holds: holds.unwrap_or_default(),
                 })

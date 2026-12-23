@@ -11,7 +11,7 @@ use serde::Deserialize;
 
 use crate::config::{Approvals, ConfigError, PAGE};
 use crate::ids::TaskId;
-use crate::line::plain;
+use crate::line::readings;
 use crate::refusal::Refusal;
 use crate::row_id::DecisionId;
 use crate::subject::{PullRequestRef, Repo};
@@ -20,10 +20,16 @@ use crate::subject::{PullRequestRef, Repo};
 const START: &str = "(?:^|[^A-Za-z0-9])";
 /// No digit after a number.
 const END: &str = "(?:[^0-9]|$)";
+/// No letter or digit after a word.
+const STOP: &str = "(?:[^A-Za-z0-9]|$)";
 /// What may stand between a repository, the word and the number.
 const GAP: &str = "[^A-Za-z0-9]";
-/// The words for a pull request; GitHub opens one under `issues/` too.
-const PR: &str = "(?:pr|pull request|pulls?|issues?)";
+/// The words for a pull request, a command on one too; GitHub opens one under `issues/` as well.
+const PR: &str = r"(?:pull requests?|prs?|pulls?|issues?)(?:\s(?:view|diff|checks|checkout|review|comment|edit|ready|merge|close|reopen))?";
+/// The numbers of a list before the one looked for: `69, 70`, `#69 and #70`.
+const BEFORE: &str = r"(?:#?[0-9]+(?:\s?[,/&+]\s?|\s)(?:(?:and|or)\s)?)*#?";
+/// The numbers of a list after it.
+const AFTER: &str = r"(?:(?:\s?[,/&+]\s?|\s)(?:(?:and|or)\s)?#?[0-9]+)*";
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -169,7 +175,7 @@ impl PageList {
             }
             hidden.add(&Unnamed::Task(task.clone()));
             for pr in held.into_iter().flat_map(|held| &held.prs) {
-                hidden.add(&Unnamed::PullRequest(pr.clone()));
+                hidden.linked.entry(pr.repo.clone()).or_default().insert(pr.number);
             }
             if !found {
                 missing.push(entry.clone());
@@ -198,8 +204,11 @@ struct Hidden {
     tasks: BTreeSet<TaskId>,
     rows: Vec<(TaskId, String)>,
     decisions: BTreeSet<DecisionId>,
-    /// The numbers of each repository's pull requests: one pattern holds them all, so the set of patterns stays small.
-    prs: BTreeMap<Repo, BTreeSet<u64>>,
+    /// The pull requests on the list itself.
+    prs: BTreeSet<PullRequestRef>,
+    /// The numbers of those its tasks link, by repository: one pattern holds them all, so the set of patterns stays
+    /// small.
+    linked: BTreeMap<Repo, BTreeSet<u64>>,
 }
 
 impl Hidden {
@@ -212,8 +221,8 @@ impl Hidden {
             Unnamed::Decision { id, .. } => {
                 self.decisions.insert(*id);
             }
-            Unnamed::PullRequest(PullRequestRef { repo, number }) => {
-                self.prs.entry(repo.clone()).or_default().insert(*number);
+            Unnamed::PullRequest(pr) => {
+                self.prs.insert(pr.clone());
             }
         }
     }
@@ -232,7 +241,7 @@ impl Hidden {
         }
         for (task, row) in &self.rows {
             // A row's word alone could be any word.
-            let word = format!("(?i){START}{}(?:[^A-Za-z0-9]|$)", escape(row));
+            let word = format!("(?i){START}{}{STOP}", escape(row));
             name(vec![Hidden::task(task), word], None);
         }
         for id in &self.decisions {
@@ -240,22 +249,25 @@ impl Hidden {
             let number = id.trim_start_matches(['P', '-', '0']);
             name(vec![format!("(?i){START}{}{END}", Hidden::id('p', number))], None);
         }
-        for (repo, numbers) in self.prs {
+        for PullRequestRef { repo, number } in self.prs {
+            // The list names few of them, so its repository and its number, anywhere in a record, are enough.
+            let of = format!("(?i)(?:^|[^A-Za-z0-9_.-]){}(?:[^A-Za-z0-9_-]|$)", escape(repo.name()));
+            let number = format!("{START}0*{number}{STOP}");
+            name(vec![of, number.clone()], None);
+            name(vec![number], Some(repo));
+        }
+        for (repo, numbers) in self.linked {
             let numbers: Vec<String> = numbers.iter().map(u64::to_string).collect();
-            let number = format!("0*(?:{})", numbers.join("|"));
+            let number = format!("{BEFORE}0*(?:{})", numbers.join("|"));
             let of = escape(repo.name());
-            name(
-                vec![format!(
-                    "(?i)(?:^|[^A-Za-z0-9_.-]){of}{GAP}{{1,3}}(?:{PR}{GAP}{{0,3}})?{number}{END}"
-                )],
-                None,
+            let after =
+                format!("(?i)(?:^|[^A-Za-z0-9_.-]){of}(?:['’]s)?{GAP}{{1,3}}(?:{PR}{GAP}{{0,3}})?{number}{END}");
+            name(vec![after], None);
+            let before = format!(
+                "(?i){START}{PR}{GAP}{{0,3}}{number}{AFTER}{GAP}{{1,3}}(?:(?:of|in|on|at|for|repo|R){GAP})?\
+                 (?:[A-Za-z0-9_.-]+/)?{GAP}?{of}(?:[^A-Za-z0-9_-]|$)"
             );
-            name(
-                vec![format!(
-                    "(?i){START}{PR}{GAP}{{0,3}}{number} (?:of|in|on|at|for) (?:[A-Za-z0-9_.-]+/)?{GAP}?{of}(?:[^A-Za-z0-9_-]|$)"
-                )],
-                None,
-            );
+            name(vec![before], None);
             let bare = format!("(?i)(?:^|[^A-Za-z0-9_.-])(?:#|{PR}{GAP}{{0,3}}){number}{END}");
             name(vec![bare], Some(repo));
         }
@@ -267,10 +279,13 @@ impl Hidden {
         })
     }
 
-    /// A task by its id, or as its folders and branches spell it, `t8`, `t8cv`.
+    /// A task by its id, by the word and its number, or as its folders and branches spell it, `t8`, `t8-fix`.
     fn task(task: &TaskId) -> String {
         let number = task.as_str().trim_start_matches(['T', '-', '0']);
-        format!("(?i){START}{}{END}", Hidden::id('t', number))
+        format!(
+            "(?i){START}(?:{}|tasks?{GAP}{{0,3}}0*{number}){END}",
+            Hidden::id('t', number)
+        )
     }
 
     /// The number of an id after its letter: `t8`, `T-0008`, `T 0008`; `t 8` alone is the end of a word and a number.
@@ -296,7 +311,8 @@ impl PageScreen {
     pub fn names<'t>(&self, texts: impl IntoIterator<Item = &'t str>, repos: &[Repo]) -> bool {
         let found: Vec<SetMatches> = texts
             .into_iter()
-            .map(|text| self.patterns.matches(&plain(text)))
+            .flat_map(readings)
+            .map(|text| self.patterns.matches(&text))
             .filter(SetMatches::matched_any)
             .collect();
         self.names.iter().any(|name| {
@@ -307,7 +323,7 @@ impl PageScreen {
 
     /// Whether `text` holds what looks like a credential.
     pub(crate) fn secret(&self, text: &str) -> bool {
-        self.approvals.note_secret(text).is_some()
+        readings(text).any(|text| self.approvals.note_secret(&text).is_some())
     }
 
     /// The entries the store holds nothing for, whose tasks are hidden whole: the manager puts them right.

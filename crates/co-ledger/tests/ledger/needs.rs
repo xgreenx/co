@@ -219,6 +219,7 @@ fn details() -> Details {
         because: "The old key is lost.".into(),
         choices: choices.into(),
         takes: "one press".into(),
+        by: None,
         undo: "Cut the old key again.".into(),
         holds: Vec::new(),
     }

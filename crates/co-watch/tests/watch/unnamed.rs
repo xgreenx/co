@@ -82,14 +82,15 @@ fn a_pull_request_a_listed_task_links_later_is_hidden_from_then_on() {
     assert!(page.hides(&[&later]));
 }
 
-/// Break: judge by the list read at the start.
+/// Break: judge by the list read at the start, or hand on why it does not read, which quotes the line.
 #[test]
 fn a_list_that_breaks_while_the_daemon_runs_refuses() {
     let page = Page::hiding("");
     assert!(page.hides(&[&page.task.id]));
 
-    fs::write(&page.list, "unnamed = [").expect("the list");
-    assert!(page.screens.screen().is_err());
+    fs::write(&page.list, format!("unnamed = [\"{}\"", page.task.id)).expect("the list");
+    let refused = page.screens.screen().expect_err("a refusal").to_string();
+    assert!(!refused.contains(&page.task.id), "{refused}");
 
     fs::remove_file(&page.list).expect("the list goes");
     assert!(page.screens.screen().is_err());
@@ -101,7 +102,8 @@ fn a_listed_task_whose_log_does_not_read_refuses() {
     let page = Page::hiding("");
     let log = page.folder.root().join(&page.task.id).join("events.jsonl");
     fs::write(log, "{\"v\": 1, \"kind\": 3}\n").expect("the log");
-    assert!(page.screens.screen().is_err());
+    let refused = page.screens.screen().expect_err("a refusal").to_string();
+    assert!(!refused.contains(&page.task.id), "{refused}");
 }
 
 /// Break: drop the check of the task that records a decision, and any task's entry hides it alone.

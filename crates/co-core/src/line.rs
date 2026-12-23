@@ -1,17 +1,20 @@
 //! A text of the company's records as the owner's page shows it.
 
 use std::fmt;
+use std::sync::LazyLock;
 
+use regex::Regex;
 use serde::{Deserialize, Serialize};
 
 use crate::config::PageScreen;
+use crate::pattern;
 use crate::subject::Repo;
 use crate::text::LONGEST_TEXT;
 
 /// One line that the page may show: at most [`LONGEST_TEXT`] characters, none of them a control or a mark that turns
 /// or hides text. [`Line::of`] alone judges a text; over the socket a line keeps its shape, and is not judged again.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(try_from = "String", into = "String")]
+#[serde(try_from = "Received", into = "String")]
 pub struct Line(String);
 
 /// Why the page doesn't show a text.
@@ -28,25 +31,29 @@ pub enum Held {
     Secret,
 }
 
+/// A text off the socket, which is a line only in the shape [`Line::of`] writes.
+#[derive(Deserialize)]
+struct Received(String);
+
 /// A text that is no line as [`Line::of`] writes one.
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
-#[error("not one plain line of 1 to {} characters", LONGEST_TEXT)]
-pub struct LineError;
+#[error("not one plain line of 1 to {LONGEST_TEXT} characters")]
+struct LineError;
 
 impl Line {
-    /// `text` as one line, cut where it is longer; held where the page may not show it. The marks a reader does not see
-    /// go first and the cut comes last, so neither hides a name or a credential from `screen`. `repos` are those of the
-    /// task whose record holds the text.
+    /// `text` as one line, cut where it is longer; held where the page may not show it. It is judged without the marks
+    /// a reader does not see and before the cut, so neither hides a name or a credential from `screen`. `repos` are
+    /// those of the task whose record holds the text.
     pub fn of(text: &str, screen: &PageScreen, repos: &[Repo]) -> Result<Line, Held> {
+        if screen.names([text], repos) {
+            return Err(Held::Unnamed);
+        }
+        if screen.secret(text) {
+            return Err(Held::Secret);
+        }
         let text = plain(text);
         if text.is_empty() {
             return Err(Held::Empty);
-        }
-        if screen.names([text.as_str()], repos) {
-            return Err(Held::Unnamed);
-        }
-        if screen.secret(&text) {
-            return Err(Held::Secret);
         }
         if text.chars().count() <= LONGEST_TEXT {
             return Ok(Line(text));
@@ -61,10 +68,10 @@ impl Line {
     }
 }
 
-impl TryFrom<String> for Line {
+impl TryFrom<Received> for Line {
     type Error = LineError;
 
-    fn try_from(text: String) -> Result<Line, LineError> {
+    fn try_from(Received(text): Received) -> Result<Line, LineError> {
         let shaped = !text.is_empty() && text.chars().count() <= LONGEST_TEXT && plain(&text) == text;
         shaped.then_some(Line(text)).ok_or(LineError)
     }
@@ -82,22 +89,50 @@ impl fmt::Display for Line {
     }
 }
 
-/// `text` on one line, with one space for each run of white space and none of the characters a reader does not see.
-pub(crate) fn plain(text: &str) -> String {
-    let mut line = String::with_capacity(text.len());
-    let mut gap = false;
-    for c in text.chars() {
-        if c.is_whitespace() {
-            gap = !line.is_empty();
-        } else if !unseen(c) {
-            if gap {
-                line.push(' ');
-                gap = false;
+/// `text` on one line, with one space for each run of white space and nothing a reader does not see.
+fn plain(text: &str) -> String {
+    Unseen::Dropped.read(text)
+}
+
+/// The ways a judge reads `text`: without what a reader does not see, and with a space where that stood, since a mark
+/// may split a name as well as stand against it.
+pub(crate) fn readings(text: &str) -> impl Iterator<Item = String> {
+    [Unseen::Dropped, Unseen::Space]
+        .into_iter()
+        .map(move |unseen| unseen.read(text))
+}
+
+/// A terminal's command, whole: a colour, a move of the cursor, a window's title.
+static COMMAND: LazyLock<Regex> = pattern!(r"(?:\x1b\[|\x{9b})[0-?]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)");
+
+/// What becomes of the characters a reader does not see.
+#[derive(Clone, Copy)]
+enum Unseen {
+    /// They go, and their neighbours join.
+    Dropped,
+    /// They part their neighbours.
+    Space,
+}
+
+impl Unseen {
+    /// `text` on one line, with one space for each run of white space.
+    fn read(self, text: &str) -> String {
+        let text = COMMAND.replace_all(text, "\0");
+        let mut line = String::with_capacity(text.len());
+        let mut gap = false;
+        for c in text.chars() {
+            if c.is_whitespace() || (unseen(c) && matches!(self, Unseen::Space)) {
+                gap = !line.is_empty();
+            } else if !unseen(c) {
+                if gap {
+                    line.push(' ');
+                    gap = false;
+                }
+                line.push(c);
             }
-            line.push(c);
         }
+        line
     }
-    line
 }
 
 /// A character that shows nothing itself: a control, a joiner, a filler, or a mark that turns the text around it.
