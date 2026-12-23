@@ -47,6 +47,15 @@ details.ask:not([open]) { border-color: var(--line); background: none; box-shado
 #versions .apart td { font-weight: 700; }
 #versions a { color: inherit; }
 
+#missed { max-width: 44rem; margin: 0 auto; }
+#missed h2 { margin: 0; font-size: var(--t-ask); }
+#missed p { margin: 0.2rem 0 0.6rem; }
+#missed ul { margin: 0; padding: 0; list-style: none; }
+#missed li { display: grid; grid-template-columns: minmax(0, 1fr) auto; column-gap: 1rem; align-items: baseline; padding: 0.45rem 0; border-top: 1px solid var(--line); overflow-wrap: anywhere; }
+#missed .name { min-height: var(--touch); padding: 0; border: 0; background: none; color: inherit; font: inherit; font-weight: 600; line-height: var(--touch); text-align: left; }
+#missed button.name { cursor: pointer; }
+#missed li > :last-child { grid-column: 1 / -1; }
+#missed .you > :last-child { color: var(--you); font-weight: 600; }
 #notes { max-width: 44rem; margin: 0 auto; }
 #notes h2 { margin: 0; font-size: var(--t-ask); }
 #notes .way { margin-top: 1.2rem; }

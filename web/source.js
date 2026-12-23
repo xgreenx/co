@@ -20,6 +20,9 @@ export async function read(route, signal) {
   return answer.json()
 }
 
+/** A moment as the daemon reads it: to the second and with its offset, never with a Z. @param {string | number} at */
+export const moment = (at) => new Date(at).toISOString().replace(/\.\d+Z$/, '+00:00')
+
 /** How far back the messages between members are read. */
 const LATELY_MS = 30 * 60_000
 
@@ -29,8 +32,7 @@ const LATELY_MS = 30 * 60_000
  * @returns {Promise<Moves & { since: string }>}
  */
 export async function lately(signal) {
-  // The daemon reads a moment to the second and with its offset, never with a Z.
-  const since = new Date(Date.now() - LATELY_MS).toISOString().replace(/\.\d+Z$/, '+00:00')
+  const since = moment(Date.now() - LATELY_MS)
   return { ...(await read(`msg.traffic?${new URLSearchParams({ since })}`, signal)), since }
 }
 

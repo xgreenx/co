@@ -23,7 +23,8 @@ test('each task stands on its orbit, and another one shows who would switch', as
   expect(wider).toBe(false)
   await page.screenshot({ path: info.outputPath('priorities.png'), fullPage: true })
 
-  await follows.getByRole('button', { name: 'Undo' }).click()
+  await page.getByRole('combobox', { name: 'Orbit of Old maps' }).selectOption('Now')
+  await follows.getByRole('button', { name: 'Undo all' }).click()
   await expect(orbit('Now').locator('.name')).toHaveText(['Garden shop', 'Bus times'])
   expect(sent).toEqual([])
 })
