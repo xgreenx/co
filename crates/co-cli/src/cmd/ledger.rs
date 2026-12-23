@@ -23,9 +23,9 @@ use co_ledger::reminders::{self, Reminders};
 use co_messages::awaited::{Item, ListRoute};
 use co_messages::envelope::{InboxAsk, InboxRoute, Received};
 use co_messages::queue::QueueCheck;
-use co_store::roster::{Directory, Session};
+use co_store::roster::{Directory, Roster, Session};
 use co_store::store::Store;
-use co_store::task::{TaskFile, Tasks};
+use co_store::task::{Task, TaskFile, Tasks};
 use jiff::Timestamp;
 use jiff::civil::Date;
 use jiff::tz::TimeZone;
@@ -245,6 +245,36 @@ pub struct Office<'o> {
     pub now: At,
 }
 
+/// The company's tasks and members, read once for a whole search.
+struct Staffed {
+    tasks: Vec<Task>,
+    directory: Directory,
+}
+
+impl Staffed {
+    /// The tasks and members of `store`.
+    fn of(store: &Store) -> Result<Staffed, LedgerError> {
+        let tasks = store.tasks()?.tasks;
+        let directory = Directory::of(&tasks, &Roster::of(store)?);
+        Ok(Staffed { tasks, directory })
+    }
+
+    /// The task `id`, when its log reads.
+    fn task(&self, id: &str) -> Option<&Task> {
+        self.tasks.iter().find(|task| task.id == id)
+    }
+
+    /// Whom to ask where none of `hits` answers: who leads the open task that comes nearest.
+    fn elsewhere(&self, hits: &Hits) -> String {
+        let open = hits.tasks().filter_map(|id| self.task(id)).filter(|task| task.open());
+        let led = open.filter_map(|task| Some((task, task.lead(&BTreeSet::new())?)));
+        match led.map(|(task, lead)| (&task.id, self.directory.label(lead))).next() {
+            Some((id, lead)) => format!("{NONE_FITS}, or ask {lead}, who leads {id}, the nearest open task.\n"),
+            None => format!("{NONE_FITS}, or ask your team lead.\n"),
+        }
+    }
+}
+
 impl Office<'_> {
     /// The caller's name on the staff, or its session when it is no member.
     pub fn caller(&self) -> Result<String, LedgerError> {
@@ -256,11 +286,10 @@ impl Office<'_> {
     }
 
     /// The caller as recall sorts decisions for them: by the open tasks they are on, today.
-    fn asker(&self) -> Result<Asker<'_, Store>, LedgerError> {
-        let directory = Directory::load(self.store)?;
-        let me = directory.member(self.session);
-        let tasks = self.store.tasks()?.tasks;
-        let mine = tasks
+    fn asker(&self, staffed: &Staffed) -> Result<Asker<'_, Store>, LedgerError> {
+        let me = staffed.directory.member(self.session);
+        let mine = staffed
+            .tasks
             .iter()
             .filter(|task| task.open() && me.is_some_and(|me| task.members.contains_key(me)));
         let moment = Moment::at(self.store, self.today());
@@ -290,15 +319,13 @@ impl Office<'_> {
     /// The units recall searches, in the order ties keep: `docs/decisions.md`, each task's files, each task's
     /// meetings, the company's own texts, then with `mail` the messages, the store's own and then each of `mail` it does
     /// not hold, and each task's review threads. A task whose texts stay with its members gives none to any other caller.
-    fn units(&self, mail: Option<&[Received]>) -> Result<Vec<Unit>, LedgerError> {
+    fn units(&self, staffed: &Staffed, mail: Option<&[Received]>) -> Result<Vec<Unit>, LedgerError> {
         let closed = self.build.closed_tasks()?;
-        let directory = Directory::load(self.store)?;
-        let mut tasks: Vec<String> = Vec::new();
-        for id in self.store.folders()?.into_iter().filter(|id| id.starts_with("T-")) {
-            if closed.named(&id).is_none() || directory.shows(&self.store.load(&id)?, self.session, &closed) {
-                tasks.push(id);
-            }
-        }
+        let shown = |id: &String| {
+            let shows = |task| staffed.directory.shows(task, self.session, &closed);
+            id.starts_with("T-") && (closed.named(id).is_none() || staffed.task(id).is_some_and(shows))
+        };
+        let tasks: Vec<String> = self.store.folders()?.into_iter().filter(shown).collect();
         let mut titles = BTreeMap::new();
         for task in &tasks {
             titles.insert(
@@ -356,21 +383,6 @@ impl Office<'_> {
         Ok(units)
     }
 
-    /// Whom to ask where none of `hits` answers: who leads the open task that comes nearest.
-    fn elsewhere(&self, hits: &Hits) -> Result<String, LedgerError> {
-        let directory = Directory::load(self.store)?;
-        for id in hits.tasks() {
-            let Ok(task) = self.store.load(id) else { continue };
-            if let Some(lead) = task.lead(&BTreeSet::new()).filter(|_| task.open()) {
-                let lead = directory.label(lead);
-                return Ok(format!(
-                    "{NONE_FITS}, or ask {lead}, who leads {id}, the nearest open task.\n"
-                ));
-            }
-        }
-        Ok(format!("{NONE_FITS}, or ask your team lead.\n"))
-    }
-
     /// Whether the owner, rather than a team lead, merges `pr` at its merge turn, by the merge table.
     fn owner_merges(&self, pr: &PullRequestRef) -> bool {
         self.config.approvals.merge.merger_of(&pr.repo) == MergedBy::Owner
@@ -392,9 +404,10 @@ impl RecallArgs {
             .all
             .then(|| daemon::ask::<InboxRoute>(daemon, &every, ANSWER))
             .transpose()?;
-        let units = office.units(mail.as_deref())?;
+        let staffed = Staffed::of(office.store)?;
+        let units = office.units(&staffed, mail.as_deref())?;
         let ledger = Ledger::of(office.store)?;
-        let hits = recall.search(&ledger, &units, &office.asker()?, self.limit);
+        let hits = recall.search(&ledger, &units, &office.asker(&staffed)?, self.limit);
         let notes = known.answer(&self.terms.join(" "), self.limit, self.repo.as_ref());
         let mut printed = notes.nearest + &hits.to_string();
         if self.all && hits.is_empty() {
@@ -402,7 +415,7 @@ impl RecallArgs {
         }
         printed.push_str(&notes.rest);
         if hits.asks() {
-            printed.push_str(&office.elsewhere(&hits)?);
+            printed.push_str(&staffed.elsewhere(&hits));
         }
         Ok(printed)
     }
