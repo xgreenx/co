@@ -95,6 +95,7 @@ impl Acting for World {
         Ok(Before {
             at: Noon.now().into(),
             by: None,
+            program: false,
             newest: None,
             approvals: Vec::new(),
             base: None,

@@ -269,6 +269,7 @@ impl Pressing {
         let before = Before {
             at: from.list.at,
             by: None,
+            program: false,
             newest: None,
             approvals: Vec::new(),
             base: Some(base.clone()),
