@@ -4,13 +4,9 @@ import { fill } from './card.js'
 import { clock, el } from './dom.js'
 import { map } from './map/map.js'
 import { buttons } from './press.js'
-import { priorities } from './priorities.js'
 import { question } from './question.js'
-import { ring } from './ring/ring.js'
-import { roles } from './roles.js'
 import { askList, follow, lately, press, pressList, read } from './source.js'
 import { together } from './together.js'
-import { versions } from './versions.js'
 import { waiting } from './waiting.js'
 import { waits as waitsPage } from './waits.js'
 
@@ -54,10 +50,8 @@ const acts = buttons((sent) => answered(press(sent)), look, draw, second, sendin
 const several = el('div', 'several')
 const lists = together(several, askList, (sent) => answered(pressList(sent)), look, draw, second, sending, acts.stand)
 const list = waitsPage(byId('waits'), acts, several)
-const ranks = priorities(byId('priorities'), open)
-const circle = ring(byId('ring'), open)
-const pins = versions(byId('versions'))
-const setups = roles(byId('roles'))
+
+/** A view draws the answers, and the roles' view the one that the address names. @typedef {{ update(parts: Parts, role?: string): void }} View */
 
 /** Each view's place and its link; the address names it, and the first where it names none. */
 const VIEWS = /** @type {const} */ ([
@@ -66,9 +60,41 @@ const VIEWS = /** @type {const} */ ([
   ['priorities', 'to-priorities'],
   ['ring', 'to-ring'],
   ['versions', 'to-versions'],
+  ['notes', 'to-notes'],
   ['roles', 'to-roles'],
 ])
-/** @type {string} */
+/**
+ * The views whose scripts load when they are opened. Their styles stand in the page: a sheet that comes later makes
+ * Safari scroll to the view that the address names, whenever the page grows.
+ * @type {Partial<Record<typeof VIEWS[number][0], (place: HTMLElement) => Promise<View>>>}
+ */
+const LATER = {
+  priorities: async (place) => (await import('./priorities.js')).priorities(place, open),
+  ring: async (place) => (await import('./ring/ring.js')).ring(place, open),
+  versions: async (place) => (await import('./versions.js')).versions(place),
+  notes: async (place) => (await import('./notes.js')).notes(place),
+  roles: async (place) => (await import('./roles.js')).roles(place),
+}
+/** Those of them that were opened, `null` until their files are there. @type {Map<string, View | null>} */
+const opened = new Map()
+
+/** @param {typeof VIEWS[number][0]} name */
+async function load(name) {
+  const later = LATER[name]
+  if (!later || opened.has(name)) return
+  opened.set(name, null)
+  const place = byId(name)
+  const one = await later(place).catch(() => null)
+  opened.set(name, one)
+  one?.update(parts, role)
+  if (!one) {
+    const again = el('button', 'button', 'Load the page again')
+    again.addEventListener('click', () => location.reload())
+    place.replaceChildren(el('p', 'none', 'This view did not load.'), again)
+  }
+}
+
+/** @type {typeof VIEWS[number][0]} */
 let view = 'shape'
 
 /** @type {Parts} */
@@ -100,9 +126,7 @@ function draw() {
   lists.update(waits)
   list.update(parts, named())
   second.check()
-  ranks.update(parts)
-  circle.update(parts)
-  pins.update(parts)
+  for (const one of opened.values()) one?.update(parts, role)
   drawRole()
   drawView()
   drawCard()
@@ -112,7 +136,7 @@ function draw() {
 function drawRole() {
   const name = location.hash.match(/^#roles\/(.+)$/)?.[1]
   if (!location.hash.startsWith('#task/')) role = name
-  setups.update(parts, role)
+  opened.get('roles')?.update(parts, role)
 }
 
 /** The button between the flat map and the space. */
@@ -170,8 +194,13 @@ function drawView() {
   if (name !== 'task') view = VIEWS.find(([place]) => place === name)?.[0] ?? 'shape'
   for (const [place, link] of VIEWS) {
     byId(place).hidden = place !== view
-    byId(link).ariaCurrent = place === view ? 'page' : null
+    const tab = byId(link)
+    const opens = place === view && !tab.ariaCurrent
+    tab.ariaCurrent = place === view ? 'page' : null
+    // On a phone the tabs are one row wider than the screen.
+    if (opens) tab.parentElement?.scrollTo({ left: tab.offsetLeft - tab.parentElement.offsetLeft - tab.parentElement.clientWidth / 3 })
   }
+  void load(view)
   depth.hidden = view !== 'shape' || !deep
   byId('first').hidden = view !== 'shape' || !waiting(parts.waits).length
 }
@@ -242,6 +271,7 @@ async function take(part, route, signal) {
  */
 function readOpened() {
   if (view === 'versions') readBeside('versions', 'versions.read')
+  if (view === 'notes') readBeside('notes', 'page.notes')
   if (view === 'roles' && !parts.roles) readBeside('roles', 'page.roles')
 }
 
