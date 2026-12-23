@@ -13,7 +13,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::str::FromStr;
 
-use co_core::company::OWNER;
+use co_core::company::{OWNER, PROGRAM_REPOSITORY, REPOSITORY};
 use co_core::{
     At, Blocker, Body, Decision, Event, Group, MANAGER, NoteId, Orbit, PrSettled, PrState, Refusal, Resolved, Route,
     Row, TEAM_LEAD, Verdict, WordId,
@@ -265,6 +265,9 @@ pub struct Task {
 }
 
 impl Task {
+    /// Whether the pull requests of a task merge without the owner before somebody sets it.
+    pub const MERGES_WITHOUT_OWNER: bool = true;
+
     /// Whether `name` is spelt as a task's id and folder are: `T-` and four digits or more.
     pub fn is_id(name: &str) -> bool {
         name.strip_prefix("T-")
@@ -424,6 +427,7 @@ impl Task {
                     since: event.at,
                 });
             }
+            Body::Unplaced(_) => self.moved = None,
             Body::Paused(paused) => {
                 self.paused.get_or_insert(Pause {
                     since: event.at,
@@ -462,14 +466,28 @@ impl Task {
         self.step() != Step::Done
     }
 
-    /// Where it stands; none while nobody has placed it, and none once it is closed.
+    /// Where it stands: where its last move placed it, and before any move on [`Orbit::Next`] for a task on the
+    /// company's own tools. None for another that nobody has placed, and none once it is closed.
     pub fn place(&self) -> Option<Place> {
-        self.moved.filter(|_| self.open())
+        let place = self.moved.or_else(|| {
+            let created = self.events.first().filter(|_| self.on_own_tools())?;
+            Some(Place {
+                orbit: Orbit::Next,
+                since: created.at,
+            })
+        });
+        place.filter(|_| self.open())
+    }
+
+    /// Whether it works in the company's own repositories alone.
+    fn on_own_tools(&self) -> bool {
+        let own = |repo: &String| [&*REPOSITORY, &*PROGRAM_REPOSITORY].contains(&repo.as_str());
+        !self.repos.is_empty() && self.repos.iter().all(own)
     }
 
     /// Whether its pull requests merge without the owner, which they do until somebody sets it otherwise.
     pub fn merges_without_owner(&self) -> bool {
-        self.without_owner.unwrap_or(true)
+        self.without_owner.unwrap_or(Task::MERGES_WITHOUT_OWNER)
     }
 
     /// Why nothing new starts in it: the owner's pause that stands. What runs goes on to its end, its reviews and merges

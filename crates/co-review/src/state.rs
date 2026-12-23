@@ -1,15 +1,17 @@
-//! `co pr state`: where a PR stands, in one short block: its state, head and base, whether it merges now, its checks,
-//! each reviewer's last verdict with the head it judged, and what people wrote since the last push.
+//! `co pr state`: where a PR stands, in one short block: its state, head and base, whether it merges now and who holds
+//! it, its checks, each reviewer's last verdict with the head it judged, and what people wrote since the last push.
 
 use std::fmt;
 
 use co_core::{At, Decision, Group, PrState, PullRequestRef, Refusal, Verdict};
 use co_github::{Activity, Ci, GitHub, MergeState, MergeStatus, Note, RequiredChecks, RollupState};
 use co_ledger::needs::Blocked;
+use co_messages::queue::HeldPr;
 use co_store::task::{OwnChecks, Task, Tasks, Turn};
-use indexmap::IndexMap;
+use indexmap::{IndexMap, IndexSet};
 
 use crate::company::{Company, CompanyError};
+use crate::holds::Held;
 
 /// A PR as GitHub has it: its checks, its merge state, and its pushes and notes.
 #[derive(Clone, Debug)]
@@ -44,17 +46,23 @@ pub struct LastVerdict {
 /// What `co pr state` prints.
 #[derive(Clone, Debug)]
 pub struct State {
+    /// When it was read, by the store's clock, before the first answer: `co pr merge --read` takes it back.
+    pub at: At,
     /// The PR as GitHub has it.
     pub standing: Standing,
     /// The task that links it, and each reviewer's last verdict there; none when no task does.
     pub reviews: Option<(String, Vec<LastVerdict>)>,
     /// What the approves that count at the head come to, given there or carried to it.
     pub approved: Approved,
+    /// The members' holds on it, or why nobody tells them.
+    pub holds: Result<Vec<HeldPr>, Refusal>,
 }
 
 /// What the approves that count at a PR's head come to.
 #[derive(Clone, Debug, Default)]
 pub struct Approved {
+    /// Who gave one, by name.
+    pub by: Vec<String>,
     /// Each check that a role's last verdict there says, where it approves, by the role.
     checks: Vec<(String, String)>,
     /// The review groups the PR needs that none of them meets; none while they do not name what it needs.
@@ -182,6 +190,21 @@ impl fmt::Display for Quoted<'_> {
     }
 }
 
+/// The members behind a task's verdicts.
+trait Reviewers {
+    /// The name of `member`, who gave `verdict`.
+    fn reviewer<'t>(&'t self, member: &'t str, verdict: &'t Verdict) -> &'t str;
+}
+
+impl Reviewers for Task {
+    fn reviewer<'t>(&'t self, member: &'t str, verdict: &'t Verdict) -> &'t str {
+        match verdict.name.as_str() {
+            "" => self.names.get(member).map_or(member, String::as_str),
+            name => name,
+        }
+    }
+}
+
 impl LastVerdict {
     /// Each reviewer's last verdict on the PR `url` in `task`, by member and position, in the order they first spoke.
     fn all(task: &Task, url: &str) -> Vec<LastVerdict> {
@@ -189,15 +212,11 @@ impl LastVerdict {
         for entry in task.thread(url) {
             let Some(verdict) = entry.verdict() else { continue };
             let member = task.member_id(&entry.event.session);
-            let by = match verdict.name.as_str() {
-                "" => task.names.get(member).map_or(member, String::as_str),
-                name => name,
-            };
             last.insert(
                 (member, verdict.role.as_str()),
                 LastVerdict {
                     role: verdict.role.clone(),
-                    by: by.to_owned(),
+                    by: task.reviewer(member, verdict).to_owned(),
                     decision: verdict.decision,
                     checks: verdict.checks.clone(),
                     sha: verdict.sha.clone().unwrap_or_default(),
@@ -212,10 +231,13 @@ impl LastVerdict {
 impl Company<'_> {
     /// Where `pr` stands: as `github` has it, with the verdicts of the task that links it.
     pub fn state(&mut self, github: &impl GitHub, pr: &PullRequestRef) -> Result<State, CompanyError> {
+        let at = At::from(self.store.now());
         let standing = Standing::read(github, pr)?;
         Ok(State {
+            at,
             approved: self.approved(github, pr, &standing.ci.head)?,
             reviews: self.reviews(pr)?,
+            holds: self.holds.on(pr),
             standing,
         })
     }
@@ -239,8 +261,14 @@ impl Company<'_> {
         };
         let mut turns = task.turns(self.carry.as_mut());
         let missing = turns.missing(pr, head, &own)?;
-        let last: IndexMap<&str, &Verdict> = turns
-            .ballots(&url, Some(head), None)?
+        let ballots = turns.ballots(&url, Some(head), None)?;
+        let by: IndexSet<&str> = ballots
+            .iter()
+            .filter(|(_, verdict)| verdict.decision == Decision::Approve)
+            .map(|((member, _), verdict)| task.reviewer(member, verdict))
+            .collect();
+        let by = by.into_iter().map(str::to_owned).collect();
+        let last: IndexMap<&str, &Verdict> = ballots
             .into_iter()
             .map(|((_, role), verdict)| (role, verdict))
             .collect();
@@ -248,7 +276,27 @@ impl Company<'_> {
         let checks = approves
             .flat_map(|(role, last)| last.checks.iter().map(move |check| (role.to_owned(), check.clone())))
             .collect();
-        Ok(Approved { checks, missing })
+        Ok(Approved { by, checks, missing })
+    }
+
+    /// The review groups `pr` needs with no approve that counts at `head`, its author's own left out; none while no task
+    /// links it, or no approve counts there.
+    pub fn empty_places(
+        &mut self,
+        github: &impl GitHub,
+        pr: &PullRequestRef,
+        head: &str,
+    ) -> Result<Option<Vec<Group>>, CompanyError> {
+        let listing = self.store.tasks()?;
+        let Some(task) = listing.task_of(&pr.to_string()) else {
+            return Ok(None);
+        };
+        let own = OwnChecks {
+            config: self.config,
+            github,
+            allowed: false,
+        };
+        Ok(task.turns(self.carry.as_mut()).missing(pr, head, &own)?)
     }
 
     /// The task that links `pr` and each reviewer's last verdict there, as the store holds them now; none when no task
@@ -271,6 +319,10 @@ impl fmt::Display for State {
         writeln!(f, "head: {} into {}", ci.head, ci.base)?;
         if merge.state == PrState::Open {
             writeln!(f, "mergeable: {}", standing.mergeable())?;
+            match &self.holds {
+                Ok(holds) => holds.iter().try_for_each(|hold| writeln!(f, "held: {}", Held(hold)))?,
+                Err(why) => writeln!(f, "held: not known: {why}")?,
+            }
         }
         writeln!(f, "checks: {}", standing.checks())?;
         match &self.reviews {

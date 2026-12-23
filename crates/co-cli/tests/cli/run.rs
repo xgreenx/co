@@ -104,6 +104,43 @@ impl Case {
         File::open(lock).expect("a lock").lock_shared().expect("it ends");
     }
 
+    fn git(&self, args: &[&str]) -> String {
+        let ran = Command::new("git").args(args).current_dir(self.path("clone")).output();
+        let ran = ran.expect("git runs");
+        assert!(
+            ran.status.success(),
+            "git {args:?}: {}",
+            String::from_utf8_lossy(&ran.stderr)
+        );
+        String::from_utf8(ran.stdout).expect("text").trim().to_owned()
+    }
+
+    /// Commits the clone's files as ada/engine's, and has GitHub's check of that commit end with `conclusion`.
+    fn checked(&self, conclusion: &str) {
+        fs::write(self.path("clone/engine.rs"), "fn main() {}\n").expect("a file");
+        self.git(&["remote", "add", "origin", "https://github.com/ada/engine.git"]);
+        self.git(&["add", "engine.rs"]);
+        let author = ["-c", "user.name=ada", "-c", "user.email=ada@example.com"];
+        self.git(&[&author[..], &["commit", "-q", "-m", "engine"]].concat());
+        let commit = self.git(&["rev-parse", "HEAD"]);
+        let runs = format!(
+            r#"{{"workflow_runs":[{{"id":7,"html_url":"https://github.com/ada/engine/actions/runs/7","path":".github/workflows/ci.yml","head_repository":{{"full_name":"ada/engine"}},"head_branch":"brakes","head_sha":"{commit}","event":"pull_request","status":"completed","conclusion":"{conclusion}","run_attempt":1,"run_started_at":"2026-12-17T10:00:00Z"}}]}}"#
+        );
+        let jobs = format!(
+            r#"{{"jobs":[{{"id":8,"name":"ci","conclusion":"{conclusion}","run_attempt":1,"runner_id":1}},{{"id":9,"name":"Lint","conclusion":"{conclusion}","run_attempt":1,"runner_id":1}}]}}"#
+        );
+        let script = [
+            "#!/bin/sh".to_owned(),
+            "case \"$*\" in".to_owned(),
+            format!("*\"actions/runs?head_sha={commit}\"*) echo '{runs}' ;;"),
+            format!("*\"actions/runs/7/jobs\"*) echo '{jobs}' ;;"),
+            "*) echo \"no stand-in for gh $*\" >&2; exit 1 ;;".to_owned(),
+            "esac\n".to_owned(),
+        ]
+        .join("\n");
+        self.path("bin/gh").script(&script).expect("the stand-in gh");
+    }
+
     fn journal(&self) -> String {
         fs::read_to_string(self.path("journal")).unwrap_or_default()
     }
@@ -139,6 +176,51 @@ fn a_program_the_settings_do_not_list_is_refused_and_not_queued() {
         );
     }
     assert_eq!(case.passes("ada", &["list", "--all"]), "the queue is empty\n");
+}
+
+#[test]
+fn a_commit_that_passed_on_github_is_not_queued_unless_only_the_mac_answers() {
+    let case = Case::new();
+    case.checked("success");
+    let said = case.passes("ada", &["add", "--", "cargo", "test"]);
+    let link = "https://github.com/ada/engine/actions/runs/7";
+    assert!(
+        said.starts_with(&format!(
+            "not queued: on GitHub, on Linux, with the commit merged into its base, all passed: {link}\n"
+        )),
+        "{said}"
+    );
+    assert_eq!(case.passes("ada", &["list", "--all"]), "the queue is empty\n");
+    case.passes("ada", &["add", "--mac", "a macOS call", "--", "cargo", "test"]);
+    case.ended(1);
+    assert_eq!(case.journal(), "cargo test\n");
+    // GitHub tested the commit, not what was changed since.
+    fs::write(case.path("clone/engine.rs"), "fn main() { }\n").expect("a change");
+    let said = case.passes("ada", &["add", "--", "cargo", "test"]);
+    assert!(said.contains("GitHub has not tested these files"), "{said}");
+    case.ended(2);
+    assert_eq!(case.journal(), "cargo test\ncargo test\n");
+}
+
+/// Break: ask GitHub for a measurement too, and it ends without a number.
+#[test]
+fn a_run_that_goes_alone_never_takes_githubs_answer() {
+    let case = Case::new();
+    case.checked("success");
+    let said = case.passes("ada", &["add", "--front", "measurement", "--", "cargo", "test"]);
+    assert!(said.starts_with("run 1 waits"), "{said}");
+    case.ended(1);
+    assert_eq!(case.journal(), "cargo test\n");
+}
+
+#[test]
+fn a_commit_whose_jobs_failed_runs_and_hears_which() {
+    let case = Case::new();
+    case.checked("failure");
+    let said = case.passes("ada", &["add", "--", "cargo", "test"]);
+    assert!(said.contains("GitHub's jobs failed: Lint: "), "{said}");
+    case.ended(1);
+    assert_eq!(case.journal(), "cargo test\n");
 }
 
 #[test]

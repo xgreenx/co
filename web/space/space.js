@@ -2,26 +2,30 @@
 // inside moving. A picture is drawn only while something moves.
 
 import { called, el } from '../dom.js'
-import { within } from '../map/camera.js'
+import { turnTo, within } from '../map/camera.js'
 import { places } from '../map/places.js'
 import { awake, spoken } from '../map/planet.js'
 import { ORBITS } from '../orbits.js'
 import { Scene, Vector3, WebGLRenderer } from '../three/three.js'
 import { waiting } from '../waiting.js'
 import { arrows } from './arrows.js'
+import { crowd } from './crowd.js'
 import { ground } from './ground.js'
 import { hands } from './hands.js'
 import { FULL, GONE } from './look.js'
 import { plain } from './look/plain.js'
+import { names } from './names.js'
 import { ring } from './ring.js'
 import { titles } from './titles.js'
 import { touch } from './touch.js'
 import { view } from './view.js'
 
+/** @import { Object3D } from 'three' */
 /** @import { Parts, Shape, Task } from '../answers.js' */
 /** @import { Places } from '../map/places.js' */
 /** @import { Thing } from './hands.js' */
 /** @import { Look, Planet } from './look.js' */
+/** @import { Named } from './names.js' */
 /** @import { Title } from './titles.js' */
 
 /**
@@ -74,7 +78,8 @@ export function space(place, open, lost, look = plain) {
   const heaven = look.sky({ radius: SUN })
   const small = look.far()
   const floor = ground()
-  scene.add(heaven.behind, heaven.sun, floor.group, small.object)
+  const crew = crowd(look.flock(), (task) => (task === null ? sun : bodies.get(task)))
+  scene.add(heaven.behind, heaven.sun, floor.group, small.object, crew.object)
   renderer.setClearColor('#05070c')
 
   const count = el('b', '')
@@ -93,6 +98,7 @@ export function space(place, open, lost, look = plain) {
   place.classList.add('space')
   place.append(sky, outside.layer, home, none)
   const setTitles = titles()
+  const named = names(layer)
 
   /** @type {Thing} */
   const sun = { title: sunTitle, at: new Vector3(), seenAt: new Vector3(), radius: SUN, px: 0, x: 0, y: 0, seen: false }
@@ -244,7 +250,9 @@ export function space(place, open, lost, look = plain) {
     floor.frame(V.at, renderer.getPixelRatio(), company && { x: company.at.x, z: company.at.z, wide: PLANET * 1.24 })
     const lights = order.filter((one) => one.seen).map((one) => ({ at: one.seenAt, px: one.px, share: one.share, awake: one.awake }))
     small.frame(lights, V.eye, V.size.h, clock)
-    write()
+    const balls = [sun, ...order.filter((one) => one.seen && one.px >= FULL)]
+    const members = crew.frame(travels() ? dt : 0, still.matches, balls, V.eye, V.size.h, clock)
+    write(members.drawn)
     if (ready) renderer.render(scene, V.eye)
     if (lively) {
       watch(gap)
@@ -252,7 +260,7 @@ export function space(place, open, lost, look = plain) {
     }
     if (blunt) resize()
     if (!travels() || alone > GONE_MS) return
-    const a = alone < TOUCHED_MS ? PICTURES.touched : calm > 0.4 ? PICTURES.rest : PICTURES.away
+    const a = alone < TOUCHED_MS || members.flies ? PICTURES.touched : calm > 0.4 ? PICTURES.rest : PICTURES.away
     timer = window.setTimeout(ask, 1000 / a - 10)
   }
 
@@ -267,7 +275,8 @@ export function space(place, open, lost, look = plain) {
     }
   }
 
-  function write() {
+  /** @param {Named[]} fliers the members in the picture */
+  function write(fliers) {
     const { w, h } = V.size
     /** @param {Thing} thing */
     const inside = ({ seen, x, y }) => seen && x > 0 && x < w && y > 0 && y < h
@@ -306,6 +315,7 @@ export function space(place, open, lost, look = plain) {
     const shown = [
       { element: sunTitle, spots: inside(sun) ? sunSpots : [], discs, always: true },
       ...byDepth.toSorted((a, b) => rank(b) - rank(a)).map(title),
+      ...named(fliers, V),
     ]
     const covered = [homeBox()]
     const written = setTitles(shown, covered)
@@ -424,11 +434,28 @@ export function space(place, open, lost, look = plain) {
     for (const one of fresh) one.painted = true
     if (!ready) await heaven.paint?.(renderer)
     for (const one of fresh) if (bodies.get(one.id) === one) await one.planet.paint?.(renderer)
+    if (!ready) await crew.paint?.()
     if (signal.aborted) return
     await renderer.compileAsync(scene, V.eye)
     if (signal.aborted) return
+    if (!ready) warm()
     ready = true
     ask()
+  }
+
+  /** Draws all once in one dot, the hidden too: the first draw with a program holds a picture up. */
+  function warm() {
+    /** @type {Object3D[]} */
+    const hidden = []
+    scene.traverse((one) => {
+      if (!one.visible) hidden.push(one)
+      one.visible = true
+    })
+    renderer.setScissor(0, 0, 1, 1)
+    renderer.setScissorTest(true)
+    renderer.render(scene, V.eye)
+    renderer.setScissorTest(false)
+    for (const one of hidden) one.visible = false
   }
 
   function resize() {
@@ -496,7 +523,13 @@ export function space(place, open, lost, look = plain) {
       none.hidden = !!tasks?.tasks.length
       none.textContent = tasks ? 'No open task.' : tasks === null ? 'The tasks have no answer now.' : 'Reading the tasks…'
       lay(parts)
+      crew.update(parts)
       ask()
+    },
+    live(life) {
+      crew.live(life, travels() && performance.now() - touched < GONE_MS)
+      // Else the next picture comes by itself, or none is wanted.
+      if (still.matches) ask()
     },
     close() {
       off.abort()
@@ -507,6 +540,7 @@ export function space(place, open, lost, look = plain) {
       for (const one of [...bodies.values()]) drop(one)
       heaven.close()
       small.close()
+      crew.close()
       floor.close()
       renderer.dispose()
       if (!renderer.getContext().isContextLost()) renderer.forceContextLoss()
@@ -514,10 +548,4 @@ export function space(place, open, lost, look = plain) {
       place.replaceChildren()
     },
   }
-}
-
-/** The shorter way round from one angle to another. @param {number} from @param {number} to */
-function turnTo(from, to) {
-  const round = 2 * Math.PI
-  return ((((to - from + Math.PI) % round) + round) % round) - Math.PI
 }

@@ -18,6 +18,7 @@ use co_store::store::{Store, StoreError, Write, Writer};
 use co_store::task::{Carries, CarryError, LoadError, MissingError, Task, TaskFile, Tasks};
 use thiserror::Error;
 
+use crate::holds::Holds;
 use crate::plan::{HandFile, LastPlanned, Planned, Rewrite};
 use crate::take::{Taker, Takes};
 
@@ -139,6 +140,8 @@ pub struct Company<'a> {
     pub session: Session,
     /// Which earlier verdicts count at a PR's commit, for the `status.md` each write leaves.
     pub carry: Box<dyn Carries<Error = CarryError> + 'a>,
+    /// Which pull requests members hold back from their merge.
+    pub holds: Box<dyn Holds + 'a>,
 }
 
 impl Company<'_> {
@@ -725,7 +728,7 @@ impl Company<'_> {
             if !write.load(task_id)?.open() {
                 return Err(Refusal::new(format!("{task_id} is closed; only an open task has an orbit")).into());
             }
-            self.append(write, task_id, Moved { to }.into(), None)
+            self.append(write, task_id, Moved { to, word: None }.into(), None)
         })
     }
 

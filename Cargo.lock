@@ -410,7 +410,7 @@ dependencies = [
 
 [[package]]
 name = "co-cli"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "cargo_metadata",
  "clap",
@@ -433,6 +433,7 @@ dependencies = [
  "co-sys",
  "co-usage",
  "co-watch",
+ "co-web",
  "hex",
  "jiff",
  "nix",
@@ -789,6 +790,7 @@ dependencies = [
  "co-ledger",
  "co-messages",
  "co-reader",
+ "co-run",
  "co-session",
  "co-store",
  "co-sys",
@@ -820,6 +822,7 @@ dependencies = [
  "co-messages",
  "co-page",
  "co-watch",
+ "flate2",
  "percent-encoding",
  "regex",
  "serde",
@@ -1128,6 +1131,15 @@ name = "fastrand"
 version = "2.5.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "da7c62ceae207dd37ea5b845da6a0696c799f85e97da1ab5b7910be3c1c80223"
+
+[[package]]
+name = "flate2"
+version = "1.1.11"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "626d4928326b646e70f65ed36fc7cf9f206bdb68a0019ee7c6b4709da4e084c4"
+dependencies = [
+ "zlib-rs",
+]
 
 [[package]]
 name = "float8"
@@ -2988,6 +3000,12 @@ dependencies = [
  "windows-sys 0.101.0",
  "zeroize",
 ]
+
+[[package]]
+name = "zlib-rs"
+version = "0.6.10"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "7e4ed0bf7436019eef56a2c8f4a7a7b420b63852ef94040b93a82877682feb14"
 
 [[package]]
 name = "zmij"

@@ -6,6 +6,7 @@
 mod agent;
 mod awaited;
 mod cli;
+mod closed;
 mod command;
 mod company;
 mod cut;
@@ -18,6 +19,7 @@ mod knowledge;
 mod layers;
 mod ledger;
 mod lines;
+mod listening;
 mod misread;
 mod msg;
 mod note_reader;

@@ -13,6 +13,7 @@ use crate::github::login::{FirstLine, Login};
 use crate::github::pull_request::{
     Activity, Asked, Association, Base, Ci, Head, LinkState, MergeMethods, Merged, Note, Settlement, Title,
 };
+use crate::github::reader::Reader;
 use crate::github::stamp::Stamp;
 use crate::github::state::{MergeStatus, ReviewDecision, RollupState};
 
@@ -24,6 +25,14 @@ pub(crate) trait Fragment: DeserializeOwned {
     const TEXT: &'static str;
     /// PRs per query.
     const BATCH: usize;
+    /// Who may read all of it.
+    const READER: Reader = Reader::App;
+
+    /// Whether the App sees here what the login `gh` holds would. GitHub names a member of an organization who shows
+    /// the membership to nobody a contributor or a stranger to it, and says nothing of it.
+    fn whole(&self) -> bool {
+        true
+    }
 }
 
 /// PRs per query that reads up to 200 comments and reviews each.
@@ -99,6 +108,11 @@ impl Author {
     pub(crate) fn bot(&self) -> bool {
         self.bot
     }
+
+    /// Whether the App sees how `author` stands to a repository: a tie it names holds, and no bot has one.
+    fn tied(author: Option<&Author>, association: Association) -> bool {
+        association.inside() || author.is_none_or(Author::bot)
+    }
 }
 
 /// An account by login alone: a commit's user, whose login marks an app, or who merged.
@@ -164,6 +178,23 @@ impl Fragment for ActivityRaw {
     const NAME: &'static str = "Activity";
     const TEXT: &'static str = include_str!("../../graphql/activity.graphql");
     const BATCH: usize = PR_BATCH;
+
+    fn whole(&self) -> bool {
+        let comments = self
+            .comments
+            .nodes
+            .iter()
+            .map(|c| (c.author.as_ref(), c.author_association));
+        let reviews = self
+            .reviews
+            .nodes
+            .iter()
+            .map(|r| (r.author.as_ref(), r.author_association));
+        let mut posts = comments
+            .chain(reviews)
+            .chain([(self.author.as_ref(), self.author_association)]);
+        posts.all(|(author, association)| Author::tied(author, association))
+    }
 }
 
 /// A comment or a review as a note reads it.
@@ -340,6 +371,7 @@ enum Context {
         name: String,
         #[serde(default, deserialize_with = "Conclusion::uppercase")]
         conclusion: Option<Conclusion>,
+        started_at: Option<Stamp>,
         completed_at: Option<Stamp>,
     },
     StatusContext {
@@ -396,6 +428,16 @@ impl Context {
         ended.map(|stamp| stamp.0)
     }
 
+    /// Since when it is owed: a check that failed since it ended, one that runs since it started; none for one that
+    /// passed.
+    fn owed(&self) -> Option<At> {
+        match self {
+            _ if self.passed() => None,
+            Self::CheckRun { started_at, .. } if !self.failed() => started_at.map(|stamp| stamp.0),
+            _ => self.ended(),
+        }
+    }
+
     fn failed(&self) -> bool {
         match self {
             Self::CheckRun { conclusion, .. } => conclusion.as_ref().is_some_and(Conclusion::failed),
@@ -449,6 +491,8 @@ impl Fragment for ChecksRaw {
     const NAME: &'static str = "Checks";
     const TEXT: &'static str = include_str!("../../graphql/checks.graphql");
     const BATCH: usize = PR_BATCH;
+    // The App's token may not read a commit's statuses, which stand among its checks.
+    const READER: Reader = Reader::Holder;
 }
 
 /// Names in their first order, each once.
@@ -471,17 +515,18 @@ impl Ci {
                 .iter()
                 .any(|c| c.name() == name && c.failed() && !c.cancelled())
         };
+        let failed = || {
+            let ran = contexts.iter().filter(|c| c.failed() && !refused(c));
+            ran.filter_map(Context::ended)
+        };
         Some(Self {
             head: commit.oid,
             draft: raw.is_draft,
             state,
             failing: first_of_each(contexts.iter().filter(|c| c.failed()).map(Context::name)),
             refused: first_of_each(contexts.iter().filter(|c| refused(c)).map(Context::name)),
-            failed: contexts
-                .iter()
-                .filter(|c| c.failed() && !refused(c))
-                .filter_map(Context::ended)
-                .min(),
+            failed: failed().min(),
+            last_owed: contexts.iter().filter(|c| !refused(c)).filter_map(Context::owed).max(),
             cancelled: first_of_each(
                 contexts
                     .iter()
@@ -696,6 +741,10 @@ impl Fragment for HeadRaw {
     const NAME: &'static str = "Head";
     const TEXT: &'static str = include_str!("../../graphql/head.graphql");
     const BATCH: usize = PR_BATCH;
+
+    fn whole(&self) -> bool {
+        Author::tied(self.author.as_ref(), self.author_association)
+    }
 }
 
 impl From<HeadRaw> for Head {
@@ -784,6 +833,10 @@ impl Fragment for SettledRaw {
     const NAME: &'static str = "Settled";
     const TEXT: &'static str = include_str!("../../graphql/settled.graphql");
     const BATCH: usize = STATE_BATCH;
+
+    fn whole(&self) -> bool {
+        Author::tied(self.author.as_ref(), self.author_association)
+    }
 }
 
 impl From<SettledRaw> for Settlement {
@@ -816,10 +869,45 @@ pub(crate) struct Oid {
     oid: String,
 }
 
-/// A GraphQL answer's data; null where gh failed whole.
+/// A GraphQL answer's data, null where gh failed whole, and why any part of it is null.
 #[derive(Debug, Deserialize)]
 pub(crate) struct Answer<T> {
     pub(crate) data: Option<T>,
+    #[serde(default = "Vec::new")]
+    pub(crate) errors: Vec<Failure>,
+}
+
+/// Why a field of a GraphQL answer is null.
+#[derive(Debug, Deserialize)]
+pub(crate) struct Failure {
+    #[serde(default)]
+    pub(crate) message: String,
+    /// The field, from the query's root down.
+    #[serde(default)]
+    path: Vec<Step>,
+}
+
+/// One step of a field's path: a name, or a place in a list.
+#[derive(Debug, Deserialize)]
+#[serde(untagged)]
+enum Step {
+    Field(String),
+    Place(IgnoredAny),
+}
+
+impl Failure {
+    /// Whether it is of a field inside the PR `alias` names, which GitHub did resolve. Whom a review is asked of does
+    /// not count: a team the login may not see is no user either way.
+    pub(crate) fn refuses_a_part_of(&self, alias: &str) -> bool {
+        let named = |name: &str| {
+            self.path
+                .iter()
+                .any(|step| matches!(step, Step::Field(field) if field == name))
+        };
+        self.path.len() > 2
+            && matches!(self.path.first(), Some(Step::Field(first)) if first == alias)
+            && !named("requestedReviewer")
+    }
 }
 
 /// One aliased `repository` of a batch: its PR, null where GitHub cannot resolve it.
@@ -834,12 +922,6 @@ pub(crate) type Batch<T> = BTreeMap<String, Option<RepoNode<T>>>;
 
 /// The newest commits of a branch at one of them.
 pub(crate) const MERGED: &str = include_str!("../../graphql/merged.graphql");
-
-/// The merged query's answer: the repository, null where GitHub cannot resolve it.
-#[derive(Debug, Deserialize)]
-pub(crate) struct MergedAnswer {
-    pub(crate) repository: Option<HistoryAt>,
-}
 
 /// A commit's history, null for a commit GitHub cannot resolve.
 #[derive(Debug, Deserialize)]
@@ -868,10 +950,10 @@ pub(crate) struct Numbered {
 /// A file at a commit, and the commit.
 pub(crate) const FILE: &str = include_str!("../../graphql/file.graphql");
 
-/// The file query's answer: the repository, null where GitHub cannot resolve it.
+/// What a query reads of one repository, null where GitHub cannot resolve that.
 #[derive(Debug, Deserialize)]
-pub(crate) struct FileAnswer {
-    pub(crate) repository: Option<FileAt>,
+pub(crate) struct InRepository<T> {
+    pub(crate) repository: Option<T>,
 }
 
 /// A commit, null for a ref GitHub cannot resolve, and what stands at a path of it, null where nothing does. Its

@@ -6,6 +6,7 @@ use std::os::unix::net::{UnixListener, UnixStream};
 use std::thread;
 use std::time::{Duration, Instant};
 
+use co_core::Site;
 use co_core::daemon::Daemon;
 use co_watch::request::{Bodies, Connection, RequestError, RequestHead};
 use co_watch::slots::Slots;
@@ -13,16 +14,15 @@ use co_watch::slots::Slots;
 use crate::answer::Answer;
 use crate::door::{Door, PAGE};
 use crate::files::File;
-use crate::follow::Follower;
-use crate::question::Question;
-use crate::site::Site;
+use crate::question::{Question, Shared};
+use crate::site::Admits as _;
 
 /// The most connections served at once; past them the next waits in the kernel's queue until one ends.
 pub const CONNECTIONS: usize = 16;
 /// The largest head read: the request line and every header.
 const HEAD_MAX: usize = 8 * 1024;
-/// The largest body read: a pass as JSON has 66 bytes.
-const BODY_MAX: usize = 256;
+/// The largest body read: a press on the most items a list takes has under 500 bytes.
+const BODY_MAX: usize = 1024;
 /// Where the daemon's routes stand among the paths.
 const ANSWERS: &str = "/answers/";
 /// How long a connection has to send its head.
@@ -36,7 +36,7 @@ pub struct Server<D> {
     bodies: Bodies,
     slots: Slots,
     daemon: D,
-    follower: Follower,
+    shared: Shared,
 }
 
 impl<D: Daemon + Sync> Server<D> {
@@ -47,7 +47,7 @@ impl<D: Daemon + Sync> Server<D> {
             bodies: Bodies::new(CONNECTIONS * BODY_MAX),
             slots: Slots::new(CONNECTIONS),
             daemon,
-            follower: Follower::default(),
+            shared: Shared::default(),
         }
     }
 
@@ -130,7 +130,10 @@ impl<D: Daemon + Sync> Server<D> {
         if let Some(shut) = door.shut()? {
             return Ok(shut);
         }
-        let answer = question.ask(query, &self.daemon, &self.follower);
+        // Whoever names gzip with a weight gets the answer as it is.
+        let names_gzip = |takes: &str| takes.split(',').any(|one| one.trim() == "gzip");
+        let gzip = question.packs() && head.one("accept-encoding")?.is_some_and(names_gzip);
+        let answer = question.ask(query, &self.daemon, &self.shared);
         // A wait for a change is long enough for the browser to be taken out meanwhile.
         if matches!(question, Question::Follow)
             && let Some(shut) = door.shut()?
@@ -142,7 +145,7 @@ impl<D: Daemon + Sync> Server<D> {
                 tracing::debug!(?question, %reason, "co web: a question has no answer");
                 Answer::Without(reason)
             },
-            Answer::Json,
+            |text| Answer::Json { text, gzip },
         ))
     }
 
@@ -158,6 +161,7 @@ impl<D: Daemon + Sync> Server<D> {
         match head.path() {
             "/door/knock" => door.knock(),
             "/door/enter" => Ok(door.enter(&body)),
+            "/press" => door.press(&body),
             _ => Ok(Answer::NotFound),
         }
     }

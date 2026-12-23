@@ -2,13 +2,16 @@
 
 use std::collections::BTreeMap;
 use std::str::FromStr;
+use std::sync::Arc;
 use std::time::Duration;
 
 use co_core::daemon::{self, Daemon, Route, Unanswered};
 use co_messages::envelope::Seq;
+use co_messages::msg::press::routes::ReadListRoute;
 use co_messages::traffic::TrafficRoute;
 use co_page::day::DayRoute;
 use co_page::follow::{FollowRoute, Marks};
+use co_page::members::MembersRoute;
 use co_page::switches::SwitchesRoute;
 use co_page::tasks::TasksRoute;
 use co_page::waits::WaitsRoute;
@@ -17,10 +20,15 @@ use percent_encoding::percent_decode_str;
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 
+use crate::copies::Copies;
 use crate::follow::Follower;
+use crate::text::Text;
 
 /// How long the daemon has for one answer.
 pub(crate) const DEADLINE: Duration = Duration::from_secs(10);
+
+/// How long it has where it reads GitHub first, for a list one item after the other.
+pub(crate) const GITHUB_DEADLINE: Duration = Duration::from_secs(60);
 
 /// Why a question has no answer. No reason carries a word of the question or of the daemon's.
 #[derive(Clone, Copy, Debug, thiserror::Error)]
@@ -53,12 +61,14 @@ impl From<&Unanswered> for NoAnswer {
 }
 
 /// The routes a page may ask. Each only reads.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) enum Question {
     /// The open tasks.
     Tasks,
     /// What waits on the owner.
     Waits,
+    /// Who the members are.
+    Members,
     /// What happened in the tasks.
     Day,
     /// Who wrote to whom.
@@ -69,6 +79,8 @@ pub(crate) enum Question {
     Words,
     /// Which parts of the page changed.
     Follow,
+    /// What to read before one press on several buttons.
+    ReadList,
 }
 
 impl Question {
@@ -77,34 +89,67 @@ impl Question {
         match name {
             TasksRoute::NAME => Some(Question::Tasks),
             WaitsRoute::NAME => Some(Question::Waits),
+            MembersRoute::NAME => Some(Question::Members),
             DayRoute::NAME => Some(Question::Day),
             TrafficRoute::NAME => Some(Question::Traffic),
             SwitchesRoute::NAME => Some(Question::Switches),
             WordsRoute::NAME => Some(Question::Words),
             FollowRoute::NAME => Some(Question::Follow),
+            ReadListRoute::NAME => Some(Question::ReadList),
             _ => None,
         }
     }
 
     /// The daemon's answer as JSON to the ask that `query` holds, the text behind the address's `?`.
-    pub(crate) fn ask(self, query: &str, daemon: &dyn Daemon, follower: &Follower) -> Result<String, NoAnswer> {
-        let fields = Fields::read(query)?;
+    pub(crate) fn ask(self, query: &str, daemon: &dyn Daemon, shared: &Shared) -> Result<Arc<Text>, NoAnswer> {
+        let read = || {
+            let json = self.read(Fields::read(query)?, daemon, &shared.follower)?;
+            Ok(Arc::new(Text::from(json)))
+        };
+        match self {
+            // What is read before a press is read anew: a copy could carry the mark that a press was just refused for.
+            Question::Follow | Question::ReadList => read(),
+            _ => shared.copies.outcome((self, query.to_owned()), &shared.follower, read),
+        }
+    }
+
+    /// Whether its answer goes out packed. The length of a packed answer tells whether what somebody outside wrote stands
+    /// in it twice, so an answer that also holds a secret never joins these.
+    pub(crate) fn packs(self) -> bool {
+        matches!(self, Question::Tasks)
+    }
+
+    fn read(self, fields: Fields, daemon: &dyn Daemon, follower: &Follower) -> Result<String, NoAnswer> {
         match self {
             Question::Tasks => fields.none().and_then(|ask| answer::<TasksRoute>(&ask, daemon)),
             Question::Waits => fields.none().and_then(|ask| answer::<WaitsRoute>(&ask, daemon)),
+            Question::Members => fields.none().and_then(|ask| answer::<MembersRoute>(&ask, daemon)),
             Question::Day => fields.ask().and_then(|ask| answer::<DayRoute>(&ask, daemon)),
             Question::Traffic => fields.ask().and_then(|ask| answer::<TrafficRoute>(&ask, daemon)),
             Question::Switches => fields.none().and_then(|ask| answer::<SwitchesRoute>(&ask, daemon)),
             Question::Words => fields.none().and_then(|ask| answer::<WordsRoute>(&ask, daemon)),
             Question::Follow => json(&follower.follow(fields.marks()?, daemon)?),
+            Question::ReadList => within::<ReadListRoute>(&fields.items()?, daemon, GITHUB_DEADLINE),
         }
     }
 }
 
+/// What the pages share, so that many ask the daemon no more than one does.
+#[derive(Default)]
+pub(crate) struct Shared {
+    follower: Follower,
+    copies: Copies,
+}
+
 /// The answer of a route that only reads.
 fn answer<R: Route>(ask: &R::Ask, daemon: &dyn Daemon) -> Result<String, NoAnswer> {
+    within::<R>(ask, daemon, DEADLINE)
+}
+
+/// The answer of a route that only reads, and that has `deadline` for it.
+fn within<R: Route>(ask: &R::Ask, daemon: &dyn Daemon, deadline: Duration) -> Result<String, NoAnswer> {
     const { assert!(!R::WRITES, "a page asks no route that writes") };
-    json(&daemon::ask::<R>(daemon, ask, DEADLINE).map_err(|unanswered| NoAnswer::from(&unanswered))?)
+    json(&daemon::ask::<R>(daemon, ask, deadline).map_err(|unanswered| NoAnswer::from(&unanswered))?)
 }
 
 /// What a browser reads.
@@ -156,6 +201,14 @@ impl Fields {
             quiet: self.take("quiet")?,
         };
         self.none().map(|()| Some(marks))
+    }
+
+    /// The numbers of the items a page asks about, parted by commas.
+    fn items(mut self) -> Result<Vec<u32>, NoAnswer> {
+        let items: String = self.take("items")?;
+        self.none()?;
+        let numbers = items.split(',').map(str::parse).collect::<Result<_, _>>();
+        numbers.map_err(|_| NoAnswer::Unfit)
     }
 
     /// Takes out the value of the field `name`, which has to be there.

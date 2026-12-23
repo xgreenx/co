@@ -2,6 +2,7 @@
 
 pub mod inbox;
 mod lately;
+pub mod lists;
 pub mod mailroom;
 pub mod presses;
 pub(crate) mod recent;
@@ -16,11 +17,13 @@ use std::time::Duration;
 use co_core::company::OWNER;
 use co_core::{At, CompanySession, MANAGER, MemberName, PullRequestRef, StoreJson, WordId};
 use co_store::roster::Directory;
+use jiff::Timestamp;
 use serde::Serialize;
 
-use record::{Awaited, Ending, Merge, MergeLine, MessageId, Sent, Wake};
+use record::{Awaited, AwaitedLater, Ending, Merge, MergeLine, MessageId, Sent, Wake};
 
 use crate::envelope::Received;
+use crate::msg::moved::MovedFrom;
 
 pub use co_core::{PANEL, WATCHER};
 /// The watcher's word to every live session when the owner's hold starts.
@@ -64,6 +67,7 @@ impl WatcherNotice {
             answer: false,
             reply: None,
             asks_back: false,
+            moved_from: None,
             follows: None,
             offer: false,
             wake: Some(self.wake),
@@ -116,6 +120,33 @@ impl Awaited {
             text,
             at,
             wake,
+        }
+    }
+}
+
+impl Awaited {
+    /// The watcher's message to who added it that the owner put it off, or took it back, as `later` says.
+    pub(crate) fn moved(&self, later: &AwaitedLater) -> WatcherNotice {
+        let (n, word) = (self.n, later.word);
+        let text = match later.until {
+            Some(until) => {
+                let until = Timestamp::from(until).strftime("%Y-%m-%d %H:%M");
+                format!(
+                    "{OWNER} put item {n} off ({word}): it comes back at {until} UTC. {}",
+                    self.what
+                )
+            }
+            None => format!(
+                "{OWNER} took item {n} back ({word}): it waits on {OWNER} again. {}",
+                self.what
+            ),
+        };
+        WatcherNotice {
+            address: self.by.clone(),
+            to: vec![self.by.clone()],
+            text,
+            at: later.at,
+            wake: Wake::Ride,
         }
     }
 }
@@ -199,12 +230,17 @@ impl Sent {
         } else {
             ""
         };
+        let moved = self
+            .moved_from
+            .as_deref()
+            .map(|from| format!(" ({})", MovedFrom(&label(from))))
+            .unwrap_or_default();
         let reply = self
             .meeting
             .map(|_| format!("reply to its sender: {co} msg send {from} --body-file -\n"))
             .unwrap_or_default();
         format!(
-            "{} from {from} to {} ({}) at {}{kind}\n{}\n{reply}",
+            "{} from {from} to {} ({}) at {}{kind}{moved}\n{}\n{reply}",
             self.id,
             self.address,
             to.join(", "),

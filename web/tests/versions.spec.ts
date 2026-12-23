@@ -34,7 +34,7 @@ test('one version on both networks is no difference', async ({ company, page }) 
   const { report } = company.answers['versions.read']!
   report!.images = report!.images.filter(({ state }) => state === 'same')
   await company.open('/#versions')
-  await expect(page.locator('#versions h2')).toHaveText('1 shown are the same')
+  await expect(page.locator('#versions h2')).toHaveText('1 shown is the same')
 })
 
 test('versions without a report or an answer say so', async ({ company, page }) => {

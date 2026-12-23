@@ -79,6 +79,8 @@ export function together(place, read, send, look, redraw, second, sending, stand
     busy = false
     if (!list) note = 'The question for these has no answer now.'
     draw()
+    // It was off while the question was read; from here the browser finds back to it once the question closes.
+    document.getElementById('press-chosen')?.focus({ preventScroll: true })
     const holds = () => order.every((n) => marks.get(n) === markOf(n) && !sending.has(n))
     if (!list || !holds()) return
     const all = list.shown.items.map(({ item, shown }) =>
@@ -227,8 +229,9 @@ export function together(place, read, send, look, redraw, second, sending, stand
         const now = lists.find((one) => one.list === list)
         if (now ? !same(now, at) : before.some((one) => one.list === list) || !waits) answered.delete(list)
       }
-      const gone = drop()
-      if (gone.length && waits) note = `${gone.map(what).join(', ')}: changed, and no longer chosen.`
+      // Without an answer nothing tells what has changed: the marks say it once there is one.
+      const gone = waits ? drop() : []
+      if (gone.length) note = `${gone.map(what).join(', ')}: changed, and no longer chosen.`
       draw()
     },
   }

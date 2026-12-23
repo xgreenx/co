@@ -163,3 +163,23 @@ test('an answer carries the mark of the item as it is now, and the keyboard neve
   await expect(later).toHaveCount(0)
   await expect(item.locator('summary')).toBeFocused()
 })
+
+test('a form loads when its button is pressed, and says so when it can’t', async ({ company, page }) => {
+  await company.open()
+  const create = page.getByRole('button', { name: 'New task' })
+  await create.waitFor()
+  const before = company.bytes
+  await create.click()
+  await expect(page.getByRole('dialog', { name: 'A new task' })).toBeVisible()
+  expect(company.bytes).toBeGreaterThan(before)
+
+  await page.route('**/say/form.js', (route) => route.abort())
+  await page.reload()
+  await create.click()
+  const again = page.getByRole('button', { name: 'The form did not load. Load the page again' })
+  await expect(again).toBeFocused()
+  await page.unroute('**/say/form.js')
+  await again.click()
+  await create.click()
+  await expect(page.getByRole('dialog', { name: 'A new task' })).toBeVisible()
+})

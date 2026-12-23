@@ -19,6 +19,8 @@ co-messages.workspace = true
 co-page.workspace = true
 # co-watch: how a request is read and answered within a deadline, and the connections served at once.
 co-watch.workspace = true
+# flate2: packs an answer as gzip, which every browser reads.
+flate2.workspace = true
 percent-encoding.workspace = true
 serde.workspace = true
 serde_json.workspace = true
