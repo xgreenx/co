@@ -92,8 +92,8 @@ test('what happened to an ended task is told at the sun', async ({ company, page
 })
 
 // Break: mark the told planet without moving the view to it.
-test('on a phone each told planet stands inside the map', async ({ company, page }, { project }) => {
-  test.skip(project.name === 'laptop', 'A laptop plays it in the space, which shows every planet.')
+test('on a phone each told planet stands inside the map', async ({ company, page, isMobile }) => {
+  test.skip(!isMobile, 'A computer plays it in the space.')
   await away(page, () => company.open())
   await play(page)
   for (const beat of ['1 of 5', '2 of 5', '3 of 5', '4 of 5', '5 of 5']) {
@@ -107,5 +107,28 @@ test('on a phone each told planet stands inside the map', async ({ company, page
     expect(planet.top, beat).toBeGreaterThanOrEqual(sky.top)
     expect(planet.bottom, beat).toBeLessThanOrEqual(sky.bottom)
     await page.clock.runFor(1500)
+  }
+})
+
+// Break: tell a beat without moving the view.
+test('whoever stands near one planet sees each told one all the same', async ({ company, page }, { project }) => {
+  test.skip(project.name !== 'laptop', 'A phone plays it on the flat map, and one browser is enough for the space.')
+  await page.setViewportSize({ width: 900, height: 600 })
+  await away(page, () => company.open())
+  await page.getByRole('button', { name: 'In 3D' }).click()
+  const seen = page.locator('.space-title[data-task]:not(.space-unseen)')
+  await page.clock.runFor(1000)
+  await expect(seen).toHaveCount(5)
+  const { x, y, width, height } = (await page.locator('.space-title[data-task="T-0001"]').boundingBox())!
+  await page.mouse.move(x + width / 2, y + height / 2)
+  for (let i = 0; i < 60; i++) await page.mouse.wheel(0, -60)
+  await page.clock.runFor(3000)
+  await expect(seen).toHaveCount(1)
+  await play(page)
+  for (const beat of ['1 of 5', '2 of 5']) {
+    await expect(page.locator('.playback')).toContainText(beat)
+    await page.clock.runFor(1000)
+    await expect(page.locator('.space-title[data-told]:not(.space-unseen)'), beat).toBeVisible()
+    await page.clock.runFor(2000)
   }
 })

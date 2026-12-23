@@ -142,6 +142,9 @@ export function space(place, open, lost, look = plain) {
     V.fly(null, { z: outer * 0.1, far: V.whole(outer), usual: true, still: quick || still.matches })
     moved()
   }
+  /** Whether a thing stands in the last picture with room for its words. @param {Thing} thing */
+  const stands = ({ x, y, seen }) =>
+    seen && x > STEP_OUT && y > STEP_OUT && x < V.size.w - STEP_OUT && y < V.size.h - 2 * STEP_OUT
   const near = () => order.find((one) => one.px > NEAR && Math.hypot(one.x - V.size.w / 2, one.y - V.size.h / 2) < one.px)
 
   const hand = hands(
@@ -508,8 +511,7 @@ export function space(place, open, lost, look = plain) {
       if (!(target instanceof HTMLElement) || !target.matches(':focus-visible')) return
       const one = target === sunTitle ? sun : order.find(({ title }) => title === target)
       if (!one) return
-      const { x, y, seen } = one
-      if (seen && x > STEP_OUT && y > STEP_OUT && x < V.size.w - STEP_OUT && y < V.size.h - 2 * STEP_OUT) return ask()
+      if (stands(one)) return ask()
       fly(one, V.at.far)
     },
     { signal },
@@ -536,13 +538,17 @@ export function space(place, open, lost, look = plain) {
       if (still.matches) ask()
     },
     tell(beat) {
+      const first = told === undefined
       told = beat?.task
       sky.classList.toggle('space-telling', !!beat)
       for (const one of order) {
         one.title.toggleAttribute('data-told', one.id === told)
         one.planet.wake(shines(one))
       }
-      sunTitle.toggleAttribute('data-told', !!beat && !order.some(({ id }) => id === told))
+      const planet = order.find(({ id }) => id === told)
+      sunTitle.toggleAttribute('data-told', !!beat && !planet)
+      // The first beat follows another view, so nobody sees the jump.
+      if (beat && !stands(planet ?? sun)) whole(first)
       if (beat) crew.again(beat.acts)
       ask()
     },
