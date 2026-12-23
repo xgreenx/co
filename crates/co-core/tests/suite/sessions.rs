@@ -4,7 +4,7 @@
 use std::fs::{self, File};
 use std::time::{Duration, SystemTime};
 
-use co_core::{Pid, Presence, Proc, SessionRecord, SessionRecords, Sessions, StaffList, StaffRow, Wakes};
+use co_core::{Attendance, Pid, Presence, Proc, SessionRecord, SessionRecords, Sessions, StaffList, StaffRow, Wakes};
 
 fn record(host: &str, session: &str, status: &str, updated: i64) -> SessionRecord {
     SessionRecord {
@@ -23,6 +23,7 @@ fn row(session: &str, state: Presence) -> StaffRow {
         role: "developer".to_owned(),
         hired: "2026-12-01".to_owned(),
         state,
+        since: None,
         unread: 0,
         woke: None,
         limits: Vec::new(),
@@ -57,6 +58,65 @@ fn a_member_works_idles_or_is_down_by_its_live_records() {
         Presence::Idle,
         "a session of a terminal has its conversation's id alone"
     );
+}
+
+/// A member works since the first of its busy sessions began to, and idles since the last of its sessions stopped, by
+/// the moment claude records for the status and not by the record's last write. A dead session's moment counts nowhere,
+/// and a member with no live session has none.
+/// Break: read `updatedAt`; every moment is off.
+#[test]
+fn a_member_s_state_stands_since_its_sessions_records_say() {
+    let since = |host: &str, status: &str, changed: i64| -> SessionRecord {
+        let record = format!(
+            r#"{{"hostSessionId": "{host}", "status": "{status}", "statusUpdatedAt": {changed}, "updatedAt": 99000}}"#
+        );
+        serde_json::from_str(&record).expect("a record")
+    };
+    let sessions = Sessions(vec![
+        since("local_dev-1", "idle", 1_000),
+        since("local_dev-1", "busy", 7_000),
+        since("local_dev-1", "busy", 5_000),
+        since("local_rev-1", "idle", 3_000),
+        since("local_rev-1", "idle", 4_999),
+        record("local_arch-1", "c-arch", "idle", 1),
+        since("local_lead-1", "busy", 2_000),
+    ]);
+    let alive = |r: &SessionRecord| r.host_session_id.as_deref() != Some("local_lead-1");
+    let attendance = |member: &str| sessions.attendance(member, alive, false);
+    let at = |state: Presence, since: &str| Attendance {
+        state,
+        since: Some(since.parse().expect("a moment")),
+    };
+
+    assert_eq!(
+        attendance("local_dev-1"),
+        at(Presence::Working, "1970-01-01T00:00:05+00:00")
+    );
+    assert_eq!(
+        attendance("local_rev-1"),
+        at(Presence::Idle, "1970-01-01T00:00:04+00:00")
+    );
+    let untimed = |state: Presence| Attendance { state, since: None };
+    assert_eq!(attendance("local_arch-1"), untimed(Presence::Idle));
+    assert_eq!(attendance("local_lead-1"), untimed(Presence::Down));
+}
+
+/// A record whose status changed at a moment co can't read still says its status, with no moment.
+/// Break: drop `deserialize_with` on `status_updated_at`; the record does not parse.
+#[test]
+fn a_moment_of_another_shape_hides_no_session() {
+    for changed in [r#""soon""#, "1000.5", "null", "{}"] {
+        let record = format!(r#"{{"hostSessionId": "local_dev-1", "status": "busy", "statusUpdatedAt": {changed}}}"#);
+        let sessions = Sessions(vec![serde_json::from_str(&record).expect(changed)]);
+        assert_eq!(
+            sessions.attendance("local_dev-1", |_| true, false),
+            Attendance {
+                state: Presence::Working,
+                since: None
+            },
+            "{changed}"
+        );
+    }
 }
 
 /// The conversation a wake continues is the resumed one, else the newest record's, else the one the member joined

@@ -87,7 +87,7 @@ impl Company<'_> {
         if approvers.is_empty() {
             notes.push("No reviewer approved this commit.".to_owned());
         }
-        notes.extend(state.unread(&files));
+        notes.extend(state.unread());
         let mut why = Vec::new();
         match merges {
             Some((base, how)) => {
