@@ -32,5 +32,6 @@ mod safeguards;
 mod state;
 mod storelink;
 mod unnamed;
+mod versions;
 mod watcher;
 mod weekly;

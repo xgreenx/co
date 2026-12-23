@@ -345,8 +345,8 @@ impl Company<'_> {
             {
                 let named = group.join(" or ");
                 return Err(Refusal::new(format!(
-                    "{url} needs {named} review, and {} is the only {named}: a developer opens the PR and links it; \
-                     you review it.",
+                    "{url} needs {named} review, and {} is the only {named}, who does not review its own: hire a \
+                     second one, or let another member open the PR and link it, and review it yourself.",
                     first.name
                 ))
                 .into());

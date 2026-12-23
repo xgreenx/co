@@ -5,7 +5,7 @@
 use std::fs;
 
 use co_core::company::OWNER;
-use co_core::{Assigned, Body, Joined, Learned, LearnedOwed, MANAGER, SessionRecords, StepTaken};
+use co_core::{Assigned, Body, Event, Joined, Learned, LearnedOwed, MANAGER, SessionRecords, StepTaken};
 use co_review::company::CompanyError;
 use co_store::task::{Step, Tasks};
 
@@ -142,21 +142,18 @@ fn a_closed_task_the_old_manager_owes_an_answer_on_is_the_new_ones_to_answer() -
     };
     moved.desk.write_to(&closed, "manager", done)?;
     moved.desk.write_to(&closed, "developer", Learned { note: None })?;
+    let refusal = moved.handover(OLD, NEW, "manager").refused();
+    let (said, line) = refusal.split_once('\n').ok_or("no line to add")?;
     assert_eq!(
-        moved.handover(OLD, NEW, "manager").refused(),
+        said,
         format!(
-            "{NEW} does not manage {closed}: no `co` command makes a manager, so {OWNER} adds its line by hand first \
-             (MANAGER.md §2)."
+            "{NEW} does not manage {closed}, and no `co` command makes a manager: {OWNER} first adds this line at the \
+             end of {}, and commits it there:",
+            moved.desk.store().root().join(&closed).join("events.jsonl").display()
         )
     );
-    let assigned = Assigned {
-        role: MANAGER.into(),
-        member: NEW.into(),
-        name: "manager".into(),
-        repo: None,
-        reviews: String::new(),
-    };
-    moved.desk.write_to(&closed, "manager", assigned)?;
+    let added = Event::from_json(line)?.ok_or("a kind of event no reader knows")?;
+    moved.desk.write_to(&closed, "manager", added.body)?;
     assert_eq!(moved.handover(OLD, NEW, "manager")?.len(), 2);
     let task = moved.desk.store().load(&closed)?;
     assert_eq!(
@@ -211,23 +208,18 @@ fn a_handover_others_cannot_run_or_of_a_team_member_or_to_a_non_manager_writes_n
             OLD,
             "local_architect",
             "manager",
-            format!(
-                "local_architect does not manage {task}: no `co` command makes a manager, so {OWNER} adds its line by \
-                 hand first (MANAGER.md §2)."
-            ),
+            format!("local_architect does not manage {task}, and no `co` command makes a manager"),
         ),
         (
             OLD,
             "local_stranger",
             "manager",
-            format!(
-                "local_stranger does not manage {task}: no `co` command makes a manager, so {OWNER} adds its line by \
-                 hand first (MANAGER.md §2)."
-            ),
+            format!("local_stranger does not manage {task}, and no `co` command makes a manager"),
         ),
     ] {
         let events = moved.events()?;
-        assert_eq!(moved.handover(old, new, key).refused(), refusal);
+        let said = moved.handover(old, new, key).refused();
+        assert!(said.starts_with(&refusal), "{said}");
         assert_eq!(moved.events()?, events, "{refusal}");
     }
     Ok(())
