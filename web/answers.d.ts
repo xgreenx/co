@@ -392,6 +392,7 @@ export interface Parts {
   notes?: Notes | null
   roles?: Roles | null
   wishes?: Wishes | null
+  look?: PageLook | null
 }
 
 /** `page.wishes`: what the owner wished for, in the list's order. */
@@ -419,6 +420,12 @@ export interface Wish {
   /** The rows the list names and no plan has. */
   lost: { task: string; row: string }[]
   prs: Pick<TaskPr, 'owner' | 'repo' | 'number'>[]
+}
+
+/** `page.look`: how the page draws the company. The page looks each word up in a list of its own. */
+export interface PageLook {
+  /** The kind of creature the members of a role are, by role. */
+  creatures: Record<string, string>
 }
 
 /** `page.roles`: how each role is set up, in the company's order. */

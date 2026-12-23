@@ -32,10 +32,14 @@
  * @property {() => void} close
  */
 
+/** @typedef {Flier & { kind?: string }} Drawn kind: the creature the company gives its role, if any */
+
 /**
  * @typedef {object} Flock the members as they fly
  * @property {Object3D} object
- * @property {(fliers: Flier[], eye: PerspectiveCamera, height: number, seconds: number) => void} frame height: of the screen in px
+ * @property {() => Promise<void>} [paint] what is made once, before the first picture
+ * @property {(fliers: Drawn[], eye: PerspectiveCamera, height: number, seconds: number) => number[]} frame height: of the
+ *   screen in px. It answers how far below its place each flier reaches on the screen, in the space's own length
  * @property {() => void} close
  */
 
