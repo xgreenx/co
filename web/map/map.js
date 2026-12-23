@@ -148,7 +148,9 @@ export function map(place, open) {
     overview.update(planets, reach)
     if ((first || resized) && shown.length) {
       const inner = now.rings.get('now') ?? 0
-      view.begin(Math.min(1, half.x / (inner * now.wide + ROUND), half.y / (inner + ROUND)))
+      const zoom = Math.min(1, half.x / (inner * now.wide + ROUND), half.y / (inner + ROUND))
+      if (first) view.begin(zoom)
+      else view.resize(zoom)
     }
     // Without a task there is no first view yet.
     spread = shown.length ? now : undefined

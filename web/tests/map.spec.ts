@@ -23,6 +23,16 @@ const middle = async (page: Page, id: string) => {
   return { x: box.x + box.width / 2, y: box.y + box.height / 2 }
 }
 
+/** Expects the whole planet within the sky. */
+async function inside(page: Page, id: string) {
+  const sky = (await page.locator('.map-sky').boundingBox())!
+  const { x, y, width, height } = (await planet(page, id).boundingBox())!
+  expect(x).toBeGreaterThan(sky.x)
+  expect(y).toBeGreaterThan(sky.y)
+  expect(x + width).toBeLessThan(sky.x + sky.width)
+  expect(y + height).toBeLessThan(sky.y + sky.height)
+}
+
 /** The map hears of its new size before the next picture. */
 const drawn = (page: Page) =>
   page.evaluate(() => new Promise((drawn) => requestAnimationFrame(() => requestAnimationFrame(drawn))))
@@ -61,16 +71,31 @@ for (const late of ['page.tasks', 'page.waits'] as const)
     answer.resolve()
     await expect(page.locator('#read')).toContainText('Read at')
     await drawn(page)
-    const sky = (await page.locator('.map-sky').boundingBox())!
     for (const id of ['T-0001', 'T-0002']) {
-      const { x, y, width, height } = (await planet(page, id).boundingBox())!
-      expect(x).toBeGreaterThan(sky.x)
-      expect(y).toBeGreaterThan(sky.y)
-      expect(x + width).toBeLessThan(sky.x + sky.width)
-      expect(y + height).toBeLessThan(sky.y + sky.height)
+      await inside(page, id)
       expect((await planet(page, id).locator('b').boundingBox())!.height).toBeGreaterThan(20)
     }
   })
+
+test('the tasks come into view after a drag of the empty sky', async ({ company, page }) => {
+  await page.setViewportSize({ width: 412, height: 839 })
+  const answer = Promise.withResolvers<void>()
+  company.held['page.tasks'] = answer.promise
+  await company.open()
+  await expect(page.locator('.map-sun')).toContainText('wait on you')
+  await drawn(page)
+  const before = (await page.locator('.map-sun').boundingBox())!
+  const sky = (await page.locator('.map-sky').boundingBox())!
+  await page.mouse.move(sky.x + 30, sky.y + 30)
+  await page.mouse.down()
+  await page.mouse.move(sky.x + 230, sky.y + 130, { steps: 4 })
+  await page.mouse.up()
+  await expect.poll(async () => (await page.locator('.map-sun').boundingBox())!.x).toBeGreaterThan(before.x + 50)
+  answer.resolve()
+  await expect(page.locator('#read')).toContainText('Read at')
+  await drawn(page)
+  for (const id of ['T-0001', 'T-0002']) await inside(page, id)
+})
 
 test('a view that somebody chose stays when the head of the page grows', async ({ company, page }) => {
   await page.setViewportSize({ width: 412, height: 839 })

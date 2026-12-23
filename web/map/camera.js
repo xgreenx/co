@@ -60,8 +60,14 @@ export function camera(world, drawn) {
     draw,
     /** @param {Point} point @returns {Point} where it is seen, from the upper left corner */
     onScreen: ({ x, y }) => ({ x: half.x + (x - at.x) * at.zoom, y: half.y + (y - at.y) * at.zoom }),
-    /** The first view, until somebody chooses another. @param {number} zoom */
+    /** The first view of the tasks: whoever moved the empty sky before them chose nothing. @param {number} zoom */
     begin(zoom) {
+      chosen = false
+      motion = undefined
+      Object.assign(at, { x: 0, y: 0, zoom })
+    },
+    /** The first view in a new size, until somebody chooses another. @param {number} zoom */
+    resize(zoom) {
       if (!chosen) at.zoom = zoom
     },
     /** Whether it is on its way somewhere. */
