@@ -46,6 +46,9 @@ export function prLink({ owner, repo, number }) {
   return away(GITHUB + path, `Pull request ${number} of ${repo}`)
 }
 
+/** An address on GitHub in a text, without the marks that close a quote, a bracket or a sentence behind it. */
+const ADDRESS = /(https:\/\/github\.com\/[^\s,;()[\]<>"'`*“”‘’]*[^\s,;()[\]<>"'`*“”‘’.:!?])/
+
 /**
  * What a task is called; its id when its title may not be shown.
  * @param {Pick<Task, 'id' | 'title'>} task
@@ -54,13 +57,14 @@ export const called = (task) => task.title ?? task.id
 
 /**
  * A text with each address on GitHub in it as a link; any other address stays text. The link's words are the address,
- * since a member wrote it: the owner sees whose repository it opens.
+ * since a member wrote it: the owner sees whose repository it opens. One that the browser would read as another
+ * address, by `..` in it, stays text.
  * @param {string} text
  */
 export function linked(text) {
   return text
-    .split(/(https:\/\/github\.com\/[^\s,;)]*[^\s,;).])/)
-    .map((part, i) => (i % 2 ? away(part, part.slice(GITHUB.length)) : part))
+    .split(ADDRESS)
+    .map((part, i) => (i % 2 && new URL(part).href === part ? away(part, part.slice(GITHUB.length)) : part))
 }
 
 /**
