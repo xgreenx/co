@@ -20,8 +20,8 @@ mod follow;
 mod question;
 mod server;
 mod site;
+mod text;
 
 pub use door::AtDoor;
 pub use follow::PAGES;
 pub use server::{CONNECTIONS, Server};
-pub use site::{Proxy, Site};

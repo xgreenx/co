@@ -17,7 +17,7 @@ mod mail;
 mod said;
 mod tell;
 
-pub use change::{Changes, NotChanged};
+pub use change::{Applied, Changes, NotChanged};
 pub use log::LogError;
 pub use mail::WordMail;
 pub use said::{Company, LONGEST, NotSaid, Words};
