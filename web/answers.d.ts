@@ -14,6 +14,10 @@ export interface Task {
   /** What it is for: its first sentence. */
   goal: string | null
   step: Step
+  /** Since when the owner has it paused; none while it goes on. */
+  paused: string | null
+  /** Whether its pull requests merge without the owner. */
+  merges_without_owner: boolean
   /** Its priority; none until somebody has placed it. */
   orbit: Orbit | null
   /** Since when it is on that orbit. */
@@ -25,6 +29,8 @@ export interface Task {
   /** The task's own that hold, the newest first. */
   decisions: Decision[]
   blockers: Blocker[]
+  /** When its log last grew. */
+  last: string
 }
 
 /** A priority. */
