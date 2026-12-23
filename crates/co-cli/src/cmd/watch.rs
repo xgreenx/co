@@ -27,7 +27,6 @@ pub enum WatchArgs {
     Next,
     /// Listen on 127.0.0.1:18795, behind a tunnel at /github, for the GitHub App's webhook deliveries, and
     /// hand each signed one to the co daemon.
-    #[command(alias = "hook-listen")]
     Webhook,
 }
 

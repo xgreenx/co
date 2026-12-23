@@ -636,7 +636,6 @@ fn each_command_meets_the_queue_as_it_says() {
                 "wait list --follow",
                 "next",
                 "webhook",
-                "hook-listen",
                 "hook stop",
                 "hook post",
                 "hook failed",

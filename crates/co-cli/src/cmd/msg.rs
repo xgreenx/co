@@ -134,6 +134,7 @@ impl Desk {
         if let Some(copy) = Desk::copy(env) {
             return Ok(PathBuf::from(copy));
         }
+        Desk::renamed(env)?;
         Company::serves_one()?;
         let main = build
             .main_checkout(&System::default())
@@ -143,8 +144,18 @@ impl Desk {
 
     /// The folder `CO_STORE` names; none where it is unset or empty.
     pub(crate) fn copy(env: &Env) -> Option<&OsString> {
-        let named = |key: &str| env.0.get(OsStr::new(key)).filter(|value| !value.is_empty());
-        named(CO_STORE).or_else(|| named(COMPANY_TASKS))
+        env.0.get(OsStr::new(CO_STORE)).filter(|value| !value.is_empty())
+    }
+
+    /// Refuses an environment that names its copy in `COMPANY_TASKS`, asked where `CO_STORE` names none: the command
+    /// would write to the company's store.
+    pub(crate) fn renamed(env: &Env) -> Result<(), Refusal> {
+        match env.0.get(OsStr::new(COMPANY_TASKS)).filter(|value| !value.is_empty()) {
+            Some(_) => Err(Refusal::new(format!(
+                "{COMPANY_TASKS} is not read: name the copy in {CO_STORE}"
+            ))),
+            None => Ok(()),
+        }
     }
 
     /// The store's daemon, at the socket [`Socket::of`] names for it.
