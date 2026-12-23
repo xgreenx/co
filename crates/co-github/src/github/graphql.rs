@@ -340,6 +340,7 @@ enum Context {
         name: String,
         #[serde(default, deserialize_with = "Conclusion::uppercase")]
         conclusion: Option<Conclusion>,
+        started_at: Option<Stamp>,
         completed_at: Option<Stamp>,
     },
     StatusContext {
@@ -394,6 +395,16 @@ impl Context {
             Self::StatusContext { created_at, .. } => created_at,
         };
         ended.map(|stamp| stamp.0)
+    }
+
+    /// Since when it is owed: a check that failed since it ended, one that runs since it started; none for one that
+    /// passed.
+    fn owed(&self) -> Option<At> {
+        match self {
+            _ if self.passed() => None,
+            Self::CheckRun { started_at, .. } if !self.failed() => started_at.map(|stamp| stamp.0),
+            _ => self.ended(),
+        }
     }
 
     fn failed(&self) -> bool {
@@ -471,17 +482,18 @@ impl Ci {
                 .iter()
                 .any(|c| c.name() == name && c.failed() && !c.cancelled())
         };
+        let failed = || {
+            let ran = contexts.iter().filter(|c| c.failed() && !refused(c));
+            ran.filter_map(Context::ended)
+        };
         Some(Self {
             head: commit.oid,
             draft: raw.is_draft,
             state,
             failing: first_of_each(contexts.iter().filter(|c| c.failed()).map(Context::name)),
             refused: first_of_each(contexts.iter().filter(|c| refused(c)).map(Context::name)),
-            failed: contexts
-                .iter()
-                .filter(|c| c.failed() && !refused(c))
-                .filter_map(Context::ended)
-                .min(),
+            failed: failed().min(),
+            last_owed: contexts.iter().filter(|c| !refused(c)).filter_map(Context::owed).max(),
             cancelled: first_of_each(
                 contexts
                     .iter()

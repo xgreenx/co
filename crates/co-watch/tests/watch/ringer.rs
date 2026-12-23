@@ -254,6 +254,7 @@ struct Launch {
     pid: Mutex<Option<u32>>,
     peek: Mutex<Option<PathBuf>>,
     seen: Mutex<Option<RingState>>,
+    before: Mutex<Option<Meanwhile>>,
     meanwhile: Mutex<Option<Meanwhile>>,
     ended: Mutex<Option<WakeEnd>>,
     continued: Mutex<Option<SessionId>>,
@@ -269,6 +270,9 @@ impl Waker for Launch {
     ) -> Result<Option<SessionId>, WakeEnd> {
         self.ran.lock().unwrap().push(wake.clone());
         self.runs.notify_all();
+        if let Some(before) = self.before.lock().unwrap().take() {
+            before();
+        }
         if let Some(pid) = *self.pid.lock().unwrap() {
             launched(pid).unwrap();
         }
@@ -470,7 +474,7 @@ impl Bench {
         let tick = ringer.tick(self.mail.due().as_deref()).unwrap();
         tick.wakes
             .into_iter()
-            .map(|wake| (wake.clone(), ringer.run(&wake).unwrap()))
+            .map(|wake| (wake.clone(), ringer.run(&wake, &|| ()).unwrap()))
             .collect()
     }
 
@@ -587,7 +591,7 @@ fn a_member_whose_wake_runs_is_not_claimed_again_for_a_new_message() {
         [id("M-200001")],
         "the running wake's claim stands"
     );
-    ringer.run(&first.wakes[0]).unwrap();
+    ringer.run(&first.wakes[0], &|| ()).unwrap();
     assert_eq!(
         bench.tick(&ringer)[0].0.unread,
         [id("M-200002")],
@@ -711,7 +715,7 @@ fn a_claimed_wake_whose_session_came_up_before_it_ran_launches_nothing() {
     bench.mail.owes("peer", &[("M-200001", false)]);
     let tick = ringer.tick(bench.mail.due().as_deref()).unwrap();
     bench.machine.runs(77, Some(PEER), CONVERSATION);
-    assert_eq!(ringer.run(&tick.wakes[0]).unwrap(), Ran::Left(LIVE));
+    assert_eq!(ringer.run(&tick.wakes[0], &|| ()).unwrap(), Ran::Left(LIVE));
     assert_eq!(bench.launched(), []);
     assert_eq!(
         bench.ring().woken[&member(PEER)],
@@ -802,7 +806,7 @@ fn no_more_wakes_run_than_the_limit_and_the_longest_waiting_is_first() {
         [],
         "the next tick waits for a running one to end"
     );
-    ringer.run(&tick.wakes[0]).unwrap();
+    ringer.run(&tick.wakes[0], &|| ()).unwrap();
     let next: Vec<String> = ringer
         .tick(bench.mail.due().as_deref())
         .unwrap()
@@ -950,7 +954,7 @@ fn a_wake_claimed_before_the_owner_s_hold_launches_nothing() {
     bench.mail.owes("peer", &[("M-200001", false)]);
     let tick = ringer.tick(bench.mail.due().as_deref()).unwrap();
     *bench.staff.hold.lock().unwrap() = true;
-    assert_eq!(ringer.run(&tick.wakes[0]).unwrap(), Ran::Left(&HELD));
+    assert_eq!(ringer.run(&tick.wakes[0], &|| ()).unwrap(), Ran::Left(&HELD));
     *bench.staff.hold.lock().unwrap() = false;
     assert_eq!(bench.tick(&ringer).len(), 1, "the lift wakes it again");
 }
@@ -1064,7 +1068,7 @@ fn a_wake_claimed_before_the_roster_stopped_reading_launches_nothing() {
     bench.mail.owes("peer", &[("M-200001", false)]);
     let tick = ringer.tick(bench.mail.due().as_deref()).unwrap();
     *bench.staff.unread.lock().unwrap() = true;
-    assert_eq!(ringer.run(&tick.wakes[0]).unwrap(), Ran::Left(UNREAD));
+    assert_eq!(ringer.run(&tick.wakes[0], &|| ()).unwrap(), Ran::Left(UNREAD));
     assert_eq!(bench.launched(), []);
 }
 
@@ -1102,7 +1106,10 @@ fn a_wake_the_hold_ended_is_retried_at_once() {
         .lock()
         .unwrap()
         .push_back(Err(WakeEnd::Failed("claude was killed".into())));
-    assert!(matches!(ringer.run(&wake).unwrap(), Ran::Ended(WakeEnd::Failed(_))));
+    assert!(matches!(
+        ringer.run(&wake, &|| ()).unwrap(),
+        Ran::Ended(WakeEnd::Failed(_))
+    ));
     bench.mail.owes("peer", &[("M-200001", false)]);
     assert_eq!(bench.tick(&ringer).len(), 1);
 }
@@ -1166,7 +1173,7 @@ fn an_earlier_ringer_s_wake_that_ended_well_counts_its_messages_woken() {
         Default::default(),
         "this ringer's own claim stands"
     );
-    assert_eq!(ringer.run(&claimed.wakes[0]).unwrap(), Ran::Woke);
+    assert_eq!(ringer.run(&claimed.wakes[0], &|| ()).unwrap(), Ran::Woke);
     assert_eq!(*bench.launch.asked.lock().unwrap(), [member(PEER)]);
 }
 
@@ -1253,7 +1260,7 @@ fn an_earlier_ringer_s_wake_within_the_limit_is_left_to_run() {
     let bench = Bench::peer();
     bench.left(&launched_earlier());
     bench.machine.running.lock().unwrap().insert(4242, "start 4242".into());
-    *bench.hands.0.lock().unwrap() = WAKE_LIMIT.as_secs();
+    *bench.hands.0.lock().unwrap() = WAKE_LIMIT.as_secs() - 1;
     let ringer = bench.ringer();
     bench.mail.owes("peer", &[("M-200002", false)]);
     assert_eq!(bench.tick(&ringer), []);
@@ -1939,6 +1946,66 @@ fn a_hold_appended_while_a_wake_runs_ends_it() {
     assert_eq!(*bench.machine.ended.lock().unwrap(), [(pid, false)], "asked to end");
     claude.kill().unwrap();
     claude.wait().unwrap();
+}
+
+/// The owner's hold, appended after a wake's claude started and before its pid is saved, asks that wake to end: the
+/// saved pid ticks the loop. Break: send no `Launched` event.
+#[test]
+fn a_hold_right_before_a_wakes_pid_is_saved_ends_it() {
+    let bench = Bench::peer();
+    let daemon = Arc::new(Appends::default());
+    daemon.append("peer", &["M-200001"]);
+    let mut ringing = bench.ringing(&daemon);
+    let (appended, held) = mpsc::channel();
+    let (save, saves) = mpsc::channel();
+    let (over, ends) = mpsc::channel::<()>();
+    let before = {
+        let (staff, machine, log) = (bench.staff.clone(), bench.machine.clone(), bench.staff_log());
+        move || {
+            machine.running.lock().unwrap().insert(4242, "start 4242".into());
+            *staff.hold.lock().unwrap() = true;
+            let mut file = fs::OpenOptions::new().append(true).open(log).unwrap();
+            file.write_all(format!("{HELD_LINE}\n").as_bytes()).unwrap();
+            appended.send(()).unwrap();
+            saves.recv_timeout(HEARD_WITHIN).unwrap();
+        }
+    };
+    *bench.launch.pid.lock().unwrap() = Some(4242);
+    *bench.launch.before.lock().unwrap() = Some(Box::new(before));
+    // A claude no one asks to end ends by itself, which gives the turn below its event.
+    *bench.launch.meanwhile.lock().unwrap() = Some(Box::new(move || {
+        ends.recv_timeout(HEARD_WITHIN).ok();
+    }));
+    ringing.turn();
+    held.recv_timeout(HEARD_WITHIN).unwrap();
+    ringing.turn();
+    assert!(bench.machine.ended.lock().unwrap().is_empty(), "no pid is known yet");
+    save.send(()).unwrap();
+    let saved = Instant::now();
+    ringing.turn();
+    assert!(saved.elapsed() < HEARD_WITHIN, "it ended by itself");
+    assert_eq!(*bench.machine.ended.lock().unwrap(), [(4242, false)], "asked to end");
+    over.send(()).unwrap();
+}
+
+/// A timed rule whose instant came between two ticks is due now, and once a tick answered it, it is no more. Break:
+/// leave out the times before now.
+#[test]
+fn a_time_that_came_since_the_last_tick_is_due_now() {
+    let bench = Bench::peer();
+    bench.machine.running.lock().unwrap().insert(4242, "start 4242".into());
+    bench.left(&launched_earlier());
+    let ringer = bench.ringer();
+    *bench.staff.hold.lock().unwrap() = true;
+    let started = Timestamp::from(Bench::now());
+    ringer.tick(None).unwrap();
+    *bench.hands.0.lock().unwrap() = HOLD_GRACE.as_secs() - 1;
+    ringer.tick(None).unwrap();
+    *bench.hands.0.lock().unwrap() = HOLD_GRACE.as_secs() + 1;
+    assert_eq!(ringer.next(), Some(started + HOLD_GRACE), "the kill");
+    ringer.tick(None).unwrap();
+    assert_eq!(*bench.machine.ended.lock().unwrap(), [(4242, false), (4242, true)]);
+    assert_eq!(ringer.next(), Some(started + WAKE_LIMIT), "the kill is behind");
 }
 
 /// A hold as `co hold` appends it to the staff log.

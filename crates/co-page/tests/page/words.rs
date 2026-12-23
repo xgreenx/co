@@ -92,6 +92,7 @@ impl Said {
             no_deadline: false,
             answer: true,
             reply: Some(item),
+            moved_from: None,
             asks_back: false,
             follows: None,
             offer: false,

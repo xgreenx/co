@@ -97,9 +97,10 @@ function sum(all) {
 /**
  * @param {HTMLElement} place
  * @param {(task: string) => void} open
+ * @param {() => string | undefined} since when the owner was last here
  * @param {() => void} again reads it anew, up to now
  */
-export function missed(place, open, again) {
+export function missed(place, open, since, again) {
   /** What stands there, so that an answer that changes none of it leaves an opened list open. @type {string | undefined} */
   let says
 
@@ -123,9 +124,9 @@ export function missed(place, open, again) {
   return {
     /**
      * @param {Parts} parts
-     * @param {string | undefined} since when the owner was last here
      */
-    update({ missed, tasks, waits }, since) {
+    update({ missed, tasks, waits }) {
+      const from = since()
       const going = new Map(tasks?.tasks.map((task) => [task.id, called(task)]))
       const all = changes(missed?.events ?? [], new Set(waiting(waits).map(({ task }) => task)))
       const rows = all.map((one) => ({
@@ -133,10 +134,10 @@ export function missed(place, open, again) {
         title: missed?.titles[one.task] ?? going.get(one.task) ?? one.task,
         opens: going.has(one.task),
       }))
-      const now = JSON.stringify([since, missed === undefined ? 'reading' : missed && { ...missed, events: [] }, rows])
+      const now = JSON.stringify([from, missed === undefined ? 'reading' : missed && { ...missed, events: [] }, rows])
       if (now === says) return
       says = now
-      if (!since)
+      if (!from)
         return place.replaceChildren(
           el('p', 'none quiet', 'This is your first visit. Next time, what changed since stands here.'),
         )
@@ -148,7 +149,7 @@ export function missed(place, open, again) {
       const more = rows.length - SHOWN
       place.replaceChildren(
         el('h2', '', all.length ? sum(all) : 'Nothing changed'),
-        el('p', 'quiet', `From ${moment(since)}, your last visit, to ${moment(missed.next ?? missed.until)}`),
+        el('p', 'quiet', `From ${moment(from)}, your last visit, to ${moment(missed.next ?? missed.until)}`),
         el('ul', '', ...lines.slice(0, SHOWN)),
         ...(more > 0
           ? [el('details', '', el('summary', '', `${some(more, 'more task')}`), el('ul', '', ...lines.slice(SHOWN)))]
