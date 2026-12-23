@@ -54,6 +54,7 @@ impl Company {
         let sources = Sources {
             journal: Some(self.journal()),
             list: self.list(),
+            quiet: Some(self.quiet()),
             sessions: SessionRecords(self.home.path().join("sessions")),
         };
         Moves::start(Arc::clone(&self.room), sources).expect("a follower")
@@ -65,6 +66,10 @@ impl Company {
 
     fn list(&self) -> PathBuf {
         self.home.path().join("build/page.toml")
+    }
+
+    fn quiet(&self) -> PathBuf {
+        self.home.path().join("quiet")
     }
 
     /// A write of `task` lands in the store.
@@ -142,6 +147,20 @@ fn a_list_taken_away_and_written_anew_moves_what_is_unnamed_each_time() {
     let before = company.room.moves(Part::Unnamed);
     fs::write(company.list(), r#"unnamed = ["T-0008"]"#).expect("a list");
     company.moved(Part::Unnamed, before);
+    drop(moves);
+}
+
+/// Break: leave the quiet file out of the followed files.
+#[test]
+fn a_machine_that_goes_quiet_and_back_moves_quiet_each_time() {
+    let company = Company::open();
+    let moves = company.follow();
+    fs::write(company.quiet(), "").expect("a quiet machine");
+    company.moved(Part::Quiet, 0);
+
+    let before = company.room.moves(Part::Quiet);
+    fs::remove_file(company.quiet()).expect("full speed");
+    company.moved(Part::Quiet, before);
     drop(moves);
 }
 

@@ -34,6 +34,7 @@ co-page.workspace = true
 co-reader.workspace = true
 co-review.workspace = true
 co-roles.workspace = true
+co-run.workspace = true
 co-session.workspace = true
 co-staff.workspace = true
 co-store.workspace = true
