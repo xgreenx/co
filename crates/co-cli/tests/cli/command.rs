@@ -210,7 +210,7 @@ fn a_forward_step_runs_over_an_unread_notice() {
     let case = Case::new("local_developer");
     let daemon = case.daemon(vec![Item::Unread {
         id: "M-0001".parse::<MessageId>().expect("an id"),
-        from: MemberName("co-watch".to_owned()),
+        from: member_name("co-watch"),
         at: "2026-12-17T18:00:00+00:00".parse::<At>().expect("a moment"),
         wake: Wake::Now,
         quiet: true,
