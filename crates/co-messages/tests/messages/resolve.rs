@@ -40,10 +40,10 @@ use serde::de::DeserializeOwned;
 use serde_json::value::to_raw_value;
 use tempfile::TempDir;
 
-const ME: &str = "local_me";
+pub(crate) const ME: &str = "local_me";
 const LEAD: &str = "local_lead";
 const OTHER: &str = "local_other";
-const BOSS: &str = "local_boss";
+pub(crate) const BOSS: &str = "local_boss";
 /// The session that was `other` before `local_other`, off the staff.
 const BEFORE: &str = "local_before";
 /// The session that was `gone` on the staff, a name no member has now.
@@ -178,16 +178,16 @@ impl Clock for Hands {
     }
 }
 
-fn start() -> Timestamp {
+pub(crate) fn start() -> Timestamp {
     "2026-12-18T12:00:00Z".parse().expect("a moment")
 }
 
 /// A mailroom past its genesis line, and the routes that send, read and resolve in it.
-struct Desk {
+pub(crate) struct Desk {
     folder: TempDir,
-    room: Arc<Room>,
+    pub(crate) room: Arc<Room>,
     clock: Arc<Hands>,
-    sending: Sending,
+    pub(crate) sending: Sending,
     reading: Reading,
     /// GitHub's runs, as the settlements read them.
     runs: Arc<Mutex<BTreeMap<u64, RunNow>>>,
@@ -851,12 +851,12 @@ fn a_member_that_is_no_manager_follows_nothing() {
 }
 
 impl Desk {
-    fn new() -> Desk {
+    pub(crate) fn new() -> Desk {
         Desk::limited(StaffLimits::default())
     }
 
     /// The desk whose members never take what `limits` lists.
-    fn limited(limits: StaffLimits) -> Desk {
+    pub(crate) fn limited(limits: StaffLimits) -> Desk {
         let folder = tempfile::tempdir().expect("a folder");
         let history = History {
             tasks: "9a8b7c".into(),
@@ -898,7 +898,11 @@ impl Desk {
     }
 
     /// `who`'s ask on route `R`, answered by `answer` as the wire carries it.
-    fn ask<R: Route, A: Answer<R> + 'static>(answer: A, who: &'static str, ask: &R::Ask) -> Result<R::Answer, String>
+    pub(crate) fn ask<R: Route, A: Answer<R> + 'static>(
+        answer: A,
+        who: &'static str,
+        ask: &R::Ask,
+    ) -> Result<R::Answer, String>
     where
         R::Ask: Serialize,
         R::Answer: DeserializeOwned,
@@ -912,7 +916,7 @@ impl Desk {
     }
 
     /// `from`'s ask to `to`, its id.
-    fn send(&self, from: &'static str, to: &str, text: &str) -> MessageId {
+    pub(crate) fn send(&self, from: &'static str, to: &str, text: &str) -> MessageId {
         let outgoing = Outgoing {
             address: to.to_owned(),
             text: text.to_owned(),
@@ -940,12 +944,12 @@ impl Desk {
     }
 
     /// The message `id` as the log holds it.
-    fn logged(&self, id: MessageId) -> Sent {
+    pub(crate) fn logged(&self, id: MessageId) -> Sent {
         let line = self.room.read(|mailroom| mailroom.line(id)).expect("it is logged");
         line.message().expect("the log reads")
     }
 
-    fn resolve(&self, who: &'static str, resolve: Resolve) -> Result<Resolved, String> {
+    pub(crate) fn resolve(&self, who: &'static str, resolve: Resolve) -> Result<Resolved, String> {
         Desk::ask::<ResolveRoute, _>(self.sending.clone(), who, &resolve)
     }
 
@@ -962,7 +966,7 @@ impl Desk {
     }
 
     /// `who`'s open items once it read every message to it.
-    fn open(&self, who: &'static str) -> Vec<Item> {
+    pub(crate) fn open(&self, who: &'static str) -> Vec<Item> {
         let unread: Vec<MessageId> = self
             .room
             .read(|mailroom| mailroom.inbox(who).unread().map(|sent| sent.id).collect());

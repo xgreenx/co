@@ -14,7 +14,7 @@ use co_reader::ReaderToml;
 use co_watch::alertwatch::AlertSource;
 use co_watch::checks::Check;
 use co_watch::pace::Budget;
-use co_watch::runwatch::Watched;
+use co_watch::runwatch::{MainRow, Watched};
 use co_watch::weekly::WeeklyRuns;
 
 use crate::cmd::hook::repaired::ShellToml;
@@ -209,13 +209,16 @@ impl Setting {
             Setting::Limits => drop(build.limits()?),
             Setting::Memory => MemoryToml::of(build).map(|_| ())?,
             Setting::Notes => drop(build.closed_tasks()?),
-            Setting::Page => drop(build.unnamed()?),
+            Setting::Page => {
+                build.unnamed()?;
+                build.page_look()?;
+            }
             Setting::Projects => drop(build.projects()?),
             Setting::Reader => drop(ReaderToml::of(build)?),
             Setting::Recall => drop(build.guides()?),
             Setting::Reviews => drop(build.review_task()?),
             Setting::Roles => drop(WeeklyRuns::schedules(build)?),
-            Setting::Runs => drop(Watched::load(&path)?),
+            Setting::Runs => drop((Watched::load(&path)?, MainRow::load(&path)?)),
             Setting::Shell => drop(ShellToml::of(build)?),
             Setting::Triggers => drop(Table::of(build)?),
             Setting::Wake => drop(build.wake_servers()?),

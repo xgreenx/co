@@ -12,9 +12,9 @@ use co_core::{PrState, PullRequestRef, Repo as RepoName, RunRef, Sha};
 use co_github::github::Result;
 use co_github::{
     ActionsRun, Activity, Annotation, Base, ByPr, Ci, Compare, FileDiff, Gh, GitHub, GitHubError, GitHubReview,
-    GitReads, Head, Issue, IssueText, JobAttempt, LinkState, Login, MergeMethod, MergeMethods, MergeState, Merged,
-    Merger, Note, PR_FILES, PinState, PostId, PrText, PullRequest, RollupState, RunStand, SearchHit, SearchKind,
-    Settlement, WorkflowRun,
+    GitReads, Head, Issue, IssueText, JobAttempt, Landed, LinkState, Login, MergeMethod, MergeMethods, MergeState,
+    Merged, Merger, Note, PR_FILES, PinState, PostId, PrText, PullRequest, RollupState, RunStand, SearchHit,
+    SearchKind, Settlement, WorkflowRun,
 };
 use tempfile::TempDir;
 
@@ -57,6 +57,7 @@ pub fn ci_at(head: impl Into<String>, state: Option<RollupState>, branch: &str, 
         failing: Vec::new(),
         refused: Vec::new(),
         failed: None,
+        last_owed: None,
         cancelled: Vec::new(),
         running: Vec::new(),
         required: Vec::new(),
@@ -67,6 +68,9 @@ pub fn ci_at(head: impl Into<String>, state: Option<RollupState>, branch: &str, 
         passed: Vec::new(),
     }
 }
+
+/// What a test has happen while the fake answers a read.
+pub type Meanwhile = Box<dyn FnOnce() + Send>;
 
 /// A GitHub answered from maps a test fills: each read answers from its map, a missing entry as GitHub answers an
 /// unknown one. With `clone`, a commit's parents and every compare are read from that local repository, as GitHub
@@ -139,6 +143,8 @@ pub struct FakeGitHub {
     pub jobs: BTreeMap<(String, u64), Vec<u64>>,
     /// Each job's log by repository and job id.
     pub logs: BTreeMap<(String, u64), String>,
+    /// A branch's commits, newest first, by repository.
+    pub merged_in: BTreeMap<String, Vec<Landed>>,
     /// GitHub's compares by base and head.
     pub compares: BTreeMap<(String, String), Compare>,
     /// The compare every pair answers with where `compares` names none.
@@ -151,6 +157,8 @@ pub struct FakeGitHub {
     pub failing_once: Mutex<BTreeSet<Batch>>,
     /// What the first read of the PRs' states answers, in place of `settled`.
     pub settled_first: Mutex<Option<BTreeMap<String, Settlement>>>,
+    /// What happens once, while a read of the PRs' states is in flight.
+    pub while_settling: Mutex<Option<Meanwhile>>,
     /// Each commit's parents, answered before `clone`'s for every sha it names.
     pub parents_of: BTreeMap<String, Vec<String>>,
     /// Whether every parents read fails.
@@ -629,6 +637,14 @@ impl GitHub for FakeGitHub {
     }
 
     fn settlements(&self, prs: &[PullRequestRef]) -> Result<ByPr<Settlement>> {
+        let meanwhile = self
+            .while_settling
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .take();
+        if let Some(meanwhile) = meanwhile {
+            meanwhile();
+        }
         let first = self.settled_first.lock().unwrap_or_else(PoisonError::into_inner).take();
         self.by_pr(Batch::Settlements, first.as_ref().unwrap_or(&self.settled), prs)
     }
@@ -833,6 +849,15 @@ impl GitHub for FakeGitHub {
             .ok_or_else(|| Self::none(format!("no artifact {name} of run {}", run.id)))
     }
 
+    fn merged(&self, repo: &RepoName, head: &Sha, after: Option<&Sha>) -> Result<Vec<Landed>> {
+        let commits = self.merged_in.get(&repo.to_string()).cloned().unwrap_or_default();
+        Ok(commits
+            .into_iter()
+            .skip_while(|merged| merged.commit != *head)
+            .take_while(|merged| Some(&merged.commit) != after)
+            .collect())
+    }
+
     fn annotations(&self, _repo: &RepoName, _check_run: u64) -> Result<Vec<Annotation>> {
         Ok(Vec::new())
     }
@@ -909,6 +934,7 @@ d=$(dirname "$0")
 n=$(($(cat "$d/count") + 1))
 echo "$n" > "$d/count"
 for a in "$@"; do printf '%s\0' "$a"; done > "$d/call.$n"
+printf '%s' "$GH_TOKEN" > "$d/token.$n"
 case "$*" in *"--input -") cat > "$d/body.$n" ;; esac
 [ -f "$d/out.$n" ] || n=$(cat "$d/last")
 [ -f "$d/hang.$n" ] && exec sleep "$(cat "$d/hang.$n")"
@@ -952,13 +978,24 @@ impl ScriptedGh {
         fs::read_to_string(self.dir.path().join(format!("body.{n}"))).expect("a call with a body")
     }
 
-    /// The arguments of each call, in order.
-    pub fn calls(&self) -> Vec<Vec<String>> {
-        let count: usize = fs::read_to_string(self.dir.path().join("count"))
+    /// The token each call ran with, in order; empty for one on the login `gh` holds.
+    pub fn tokens(&self) -> Vec<String> {
+        (1..=self.count())
+            .map(|n| fs::read_to_string(self.dir.path().join(format!("token.{n}"))).unwrap_or_default())
+            .collect()
+    }
+
+    /// How many calls it answered.
+    fn count(&self) -> usize {
+        fs::read_to_string(self.dir.path().join("count"))
             .ok()
             .and_then(|c| c.trim().parse().ok())
-            .unwrap_or(0);
-        (1..=count)
+            .unwrap_or(0)
+    }
+
+    /// The arguments of each call, in order.
+    pub fn calls(&self) -> Vec<Vec<String>> {
+        (1..=self.count())
             .map(|n| {
                 let raw = fs::read_to_string(self.dir.path().join(format!("call.{n}"))).unwrap_or_default();
                 raw.split_terminator('\0').map(str::to_owned).collect()

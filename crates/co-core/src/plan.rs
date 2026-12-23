@@ -78,19 +78,31 @@ fn whole(text: &str, name: &str, beside: fn(char) -> bool) -> Option<usize> {
         .map(|(at, _)| at)
 }
 
-/// The names of the rows that the cell under `name` says the row comes after, one text a clause; links and notes in
-/// parentheses name none.
-fn clauses(name: &str, cell: &str) -> Vec<String> {
+/// What the cell under `name` says the row comes after.
+fn clauses(name: &str, cell: &str) -> Vec<After> {
     let cell = LINK.replace_all(cell, "");
     let cell = match WAITED_FOR.contains(&name) {
         true => format!("after {cell}"),
         false => cell.into_owned(),
     };
-    let named = |found: Captures<'_>| {
-        let clause = PARENS.replace_all(found.get(1)?.as_str(), "");
-        NAMED.find(&clause).map(|names| names.as_str().to_owned())
+    let clause = |found: Captures<'_>| {
+        let text = found.get(1)?.as_str();
+        let clause = PARENS.replace_all(text, "");
+        NAMED.find(&clause).map(|names| After {
+            names: names.as_str().to_owned(),
+            text: text.trim().to_owned(),
+        })
     };
-    AFTER.captures_iter(&cell).filter_map(named).collect()
+    AFTER.captures_iter(&cell).filter_map(clause).collect()
+}
+
+/// One clause of a row's cells on what it comes after, links left out.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct After {
+    /// The names it starts with, notes in parentheses left out.
+    names: String,
+    /// The whole of it, to its `;`.
+    pub text: String,
 }
 
 /// How many characters of a row's label a list of rows shows.
@@ -111,8 +123,8 @@ pub struct Row {
     pub files: String,
     /// The `runs in parallel with` cell: the rows it runs beside, or those it waits for. Empty in a table without one.
     pub beside: String,
-    /// The names its cells, but for the first and the files, say it comes after, one text a clause.
-    pub after: Vec<String>,
+    /// What its cells, but for the first and the files, say it comes after.
+    pub after: Vec<After>,
 }
 
 impl Row {
@@ -174,7 +186,7 @@ impl Row {
 
     /// Whether it says that it comes after `other`, another row of its plan.
     fn comes_after(&self, other: &Row) -> bool {
-        let named = |clause: &String| whole(clause, other.id(), name_char).is_some();
+        let named = |clause: &After| whole(&clause.names, other.id(), name_char).is_some();
         self.id() != other.id() && self.after.iter().any(named)
     }
 

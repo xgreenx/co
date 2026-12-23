@@ -49,7 +49,7 @@ pub use merge::{
 pub use notes::ClosedTasks;
 use notes::NotesFile;
 use page::PageFile;
-pub use page::{PageList, PageScreen, Screens, Stored, Unnamed, UnnamedError, VersionsReport};
+pub use page::{PageList, PageLook, PageScreen, Screens, Stored, Unnamed, UnnamedError, VersionsReport};
 pub use projects::{ProjectName, ProjectNameError, Projects};
 use roles::Roles;
 pub use roles::{Effort, RoleSettings};
@@ -74,7 +74,7 @@ const LAUNCHER_FILES: [&str; 7] = [
 const REVIEWS: &str = "reviews.toml";
 /// The task whose plan takes the notes a program could replace, and the tasks whose texts stay with their members.
 const NOTES: &str = "notes.toml";
-/// What the owner's page never shows.
+/// What the owner's page never shows, and its look.
 const PAGE: &str = "page.toml";
 /// What the machine's queue of builds and tests may start.
 const LANES: &str = "lanes.toml";
@@ -312,6 +312,13 @@ impl Build {
         Ok(PageList::of(self.toml::<PageFile>(PAGE)?))
     }
 
+    /// How the owner's page draws and names the company, as `page.toml` says. A creature for a role `roles.toml` lacks
+    /// is refused.
+    pub fn page_look(&self) -> Result<PageLook, ConfigError> {
+        let roles = self.toml::<Roles>("roles.toml")?.role;
+        PageLook::of(self.toml(PAGE)?, roles.into_keys())
+    }
+
     /// The file that lists what the owner wished for, by its path among the tasks, as `page.toml` names it.
     pub fn wishes(&self) -> Result<Option<String>, ConfigError> {
         Ok(self.toml::<PageFile>(PAGE)?.wishes)
@@ -504,6 +511,22 @@ impl Config {
             groups.extend_from_slice(gate.requires_for(repo.as_str()));
         }
         groups.narrowest()
+    }
+
+    /// The review groups every PR in `repo` needs whatever it changes, without those whose approve also meets a group a
+    /// path of `files` or one of `tags` asks for: what a PR requires names the narrower of the two alone.
+    pub fn whatever_it_changes(&self, repo: &Repo, files: &[String], tags: &[&Group]) -> Vec<&Group> {
+        let gate = self.approvals.gate(GateName::Merge);
+        let gate = gate.map_or(&[][..], |gate| gate.requires_for(repo.as_str()));
+        let paths = self.routing.path_groups(repo.as_str(), files);
+        let asked: Vec<&Group> = paths.chain(tags.iter().copied()).collect();
+        let every = self.routing.always.iter().chain(gate);
+        every
+            .filter(|group| {
+                let meets = |by: &&Group| group.iter().all(|role| by.contains(role));
+                !asked.iter().any(meets)
+            })
+            .collect()
     }
 
     fn check(&self) -> Result<(), ConfigError> {

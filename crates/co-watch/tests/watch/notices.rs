@@ -28,11 +28,12 @@ use co_reader::ReportReader;
 use co_store::roster::{Change, FOLDER};
 use co_store::store::{Store, Writer};
 use co_store::task::{LoadError, NoCarry, Step, Task, Tasks as _};
-use co_watch::event::{By, GitHubEvent, GitHubRoute, OutsidePost};
+use co_watch::event::{By, GitHubEvent, GitHubRoute, OutsidePost, PrChange};
 use co_watch::hook::{
     AGAIN, AN_HOUR, Addressed, GitHubPorts, Kind, Ledgers, Notices, Notify, READINGS, Reach, Reports, Reviews,
     RoomNotices, Settles, TaskSettles, Unlinked,
 };
+use co_watch::runwatch::MainRow;
 use jiff::SignedDuration;
 use serde_json::value::{RawValue, to_raw_value};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
@@ -61,7 +62,7 @@ const BRANCH: &str = "t010-gw-notices";
 const FLOOD: u64 = 10_000;
 
 /// A notice the route logged: its member, its text and when it reaches the member.
-type Heard = (String, String, Wake);
+pub(crate) type Heard = (String, String, Wake);
 
 /// Each notice the route logs; with `held`, each waits for the test's release after it. The next `refusing` notices are
 /// refused unlogged, the next `panicking` panic, and the next `unread` reads of the log fail. `logged` holds each text
@@ -174,7 +175,7 @@ impl CommandRunner for Prints {
 type Logged = Arc<Mutex<HashMap<String, HashSet<String>>>>;
 
 /// No ask waits on any PR.
-struct NoParks;
+pub(crate) struct NoParks;
 
 /// The members no session can take a notice for.
 #[derive(Default)]
@@ -259,21 +260,22 @@ impl TaskSettles for Recording {
 /// What each worker of a test stands on: the store, the GitHub it reads, the texts logged, the home its co and caches
 /// are in, the task that reviews what requests the owner's review, if one does, and the clock the issues are told by.
 #[derive(Clone)]
-struct Ground {
+pub(crate) struct Ground {
     store: Arc<Store>,
-    github: Arc<FakeGitHub>,
+    pub(crate) github: Arc<FakeGitHub>,
     logged: Logged,
     home: Home,
     reviewing: Option<String>,
-    clock: Moved,
+    pub(crate) clock: Moved,
     reach: Arc<dyn Reach>,
     limits: StaffLimits,
     claude: Prints,
+    pub(crate) mains: Vec<MainRow>,
 }
 
 impl Ground {
     /// `folder`'s store and `github`, with a log of its own; no task reviews, and a session is found for everybody.
-    fn of(folder: &TaskFolder, github: FakeGitHub) -> Ground {
+    pub(crate) fn of(folder: &TaskFolder, github: FakeGitHub) -> Ground {
         Ground {
             store: Arc::new(Store::folder(folder.root().to_owned())),
             github: Arc::new(github),
@@ -284,15 +286,16 @@ impl Ground {
             reach: Arc::new(Lost::default()),
             limits: StaffLimits::default(),
             claude: Prints::default(),
+            mains: Vec::new(),
         }
     }
 }
 
 /// A worker over a store: the route, the notices it logs, the release of a held one, how many next notices its log
 /// refuses, how many panic and how many next reads of the log fail, and what it records in tasks.
-struct Worker {
-    notices: Notices,
-    told: Receiver<Heard>,
+pub(crate) struct Worker {
+    pub(crate) notices: Notices,
+    pub(crate) told: Receiver<Heard>,
     release: Sender<()>,
     refusing: Arc<AtomicUsize>,
     panicking: Arc<AtomicUsize>,
@@ -303,7 +306,7 @@ struct Worker {
 impl Worker {
     /// The route over `on`'s store, reading its GitHub and telling its review requests, its worker waiting after each
     /// notice for a release when `held`.
-    fn start(on: &Ground, routing: &Routing, held: bool, settles: Arc<dyn Settles>) -> Worker {
+    pub(crate) fn start(on: &Ground, routing: &Routing, held: bool, settles: Arc<dyn Settles>) -> Worker {
         let (send, told) = mpsc::channel();
         let (release, releases) = mpsc::channel();
         let refusing = Arc::new(AtomicUsize::new(0));
@@ -341,6 +344,7 @@ impl Worker {
                 sends: notify.clone(),
                 clock: Arc::new(on.clock.clone()),
             }),
+            mains: on.mains.clone(),
         };
         let ports = GitHubPorts {
             staff,
@@ -377,13 +381,13 @@ impl Worker {
     }
 
     /// The next notice logged.
-    fn next(&self) -> Heard {
+    pub(crate) fn next(&self) -> Heard {
         self.told.recv_timeout(TOLD).expect("a notice")
     }
 }
 
 /// The route's handler as the socket asks it, its answer read back.
-trait FromSocket {
+pub(crate) trait FromSocket {
     /// The answer to `ask`.
     fn asked(&self, ask: &RawValue) -> Reply<()>;
 }
@@ -416,6 +420,22 @@ fn event_as(kind: Kind, number: Option<u64>, going: bool) -> Box<RawValue> {
         head: None,
         outside: None,
         going,
+        change: None,
+    };
+    to_raw_value(&event).expect("an event's JSON")
+}
+
+/// PR `number`'s own event, which did `change` to it and names its `head`.
+fn changed(number: u64, change: PrChange, head: &str) -> Box<RawValue> {
+    let event = GitHubEvent {
+        delivery: Some("72d3162e-cc78-11e3-81ab-4c9367dc0958".parse().expect("a delivery id")),
+        kind: Kind::PullRequest,
+        repo: REPO.parse().expect("a repo"),
+        number: Some(number),
+        head: Some(head.parse().expect("a sha")),
+        outside: None,
+        going: false,
+        change: Some(change),
     };
     to_raw_value(&event).expect("an event's JSON")
 }
@@ -433,12 +453,13 @@ fn outside(by: By, id: u64) -> Box<RawValue> {
             by,
         }),
         going: false,
+        change: None,
     };
     to_raw_value(&event).expect("an event's JSON")
 }
 
 /// The end of a run at `sha` of the task's repo, which no PR's head is.
-fn run_ended(sha: &str) -> Box<RawValue> {
+pub(crate) fn run_ended(sha: &str) -> Box<RawValue> {
     let event = GitHubEvent {
         delivery: Some("72d3162e-cc78-11e3-81ab-4c9367dc0958".parse().expect("a delivery id")),
         kind: Kind::WorkflowRun,
@@ -447,6 +468,7 @@ fn run_ended(sha: &str) -> Box<RawValue> {
         head: Some(sha.parse().expect("a sha")),
         outside: None,
         going: false,
+        change: None,
     };
     to_raw_value(&event).expect("an event's JSON")
 }
@@ -1083,7 +1105,7 @@ impl Links for TaskFolder {
 }
 
 /// The test's roster writes.
-trait Staffs {
+pub(crate) trait Staffs {
     /// Hires the member running `session`, named by it.
     fn hire(&self, session: &str);
     /// Hires, then fires, the member running each of `sessions`.
@@ -1093,7 +1115,7 @@ trait Staffs {
 }
 
 /// The hire of the manager running `session`, named by it.
-fn managing(session: &str) -> Change {
+pub(crate) fn managing(session: &str) -> Change {
     Change::Hired {
         at: AT.parse().expect("co's form of a time"),
         session: session.into(),
@@ -1380,6 +1402,42 @@ fn a_push_tells_each_reviewer_it_left_behind_how_to_read_what_changed_once() {
     again.event(Kind::CheckSuite, Some(9));
     let (_, passed, _) = again.next();
     assert_eq!(passed, format!("{}: {URL}: CI passed at 0123456", watched.task));
+}
+
+/// Break: take a label, or a push of a PR nobody judged, for news of any kind, and GitHub is asked for its state.
+#[test]
+fn a_label_and_a_push_nobody_waits_for_read_no_state() {
+    let watched = Watched::with(open_at(HEAD), false, |_, _| {});
+    // The start reads the state of each linked PR once.
+    watched.event(Kind::PullRequestReview, Some(9));
+    assert_eq!(watched.next(), watched.reviewed());
+    watched.ground.github.batched.lock().expect("the reads").clear();
+
+    for change in [PrChange::Aside, PrChange::Pushed] {
+        assert_eq!(watched.ask(&changed(9, change, HEAD)), Reply::Answer(()));
+    }
+
+    watched.ground.github.say(URL, comment("bo", 3));
+    watched.event(Kind::IssueComment, Some(9));
+    assert_eq!(watched.next(), watched.commented("bo", 3));
+    assert_eq!(watched.ground.github.batched(Batch::Settlements), [] as [String; 0]);
+}
+
+/// GitHub delivers a push again after a later one was judged. Break: take the head from the delivery, and the reviewer
+/// of the last head is sent to the one before it.
+#[test]
+fn a_push_delivered_late_tells_only_whom_the_head_github_holds_left_behind() {
+    let judged = |folder: &TaskFolder, task: &Task| {
+        folder.approve(&task.id, "local_architect", BEFORE);
+        folder.approve(&task.id, "local_peer", HEAD);
+    };
+    let watched = Watched::with(open_at(HEAD), false, judged);
+
+    assert_eq!(watched.ask(&changed(9, PrChange::Pushed, MERGE)), Reply::Answer(()));
+    watched.event(Kind::PullRequestReview, Some(9));
+
+    assert_eq!(watched.next(), watched.past("local_architect"));
+    assert_eq!(watched.next(), watched.reviewed());
 }
 
 /// Break: ask that a reviewer has a role on the task, and neither standing one hears of the push; drop each verdict of
@@ -1699,7 +1757,7 @@ fn a_pr_no_open_task_links_costs_no_github_call() {
 #[test]
 fn a_review_requested_on_an_unlinked_pr_is_told_to_the_review_tasks_lead_once_per_head() {
     let watched = Watched::reviewing(heads([(pr(12), asking())]));
-    watched.event(Kind::PullRequest, Some(12));
+    assert_eq!(watched.ask(&changed(12, PrChange::Aside, HEAD)), Reply::Answer(()));
     assert_eq!(watched.next(), watched.requested(HEAD));
 
     watched.event(Kind::PullRequest, Some(12));
@@ -1708,7 +1766,10 @@ fn a_review_requested_on_an_unlinked_pr_is_told_to_the_review_tasks_lead_once_pe
     assert_eq!(watched.next(), watched.reviewed());
 
     let moved = watched.pushed(12);
-    moved.event(Kind::PullRequest, Some(12));
+    assert_eq!(
+        moved.notices.asked(&changed(12, PrChange::Pushed, MERGE)),
+        Reply::Answer(())
+    );
     assert_eq!(moved.next(), watched.requested(MERGE));
 }
 
@@ -1853,6 +1914,7 @@ fn a_pr_that_is_linked_or_waits_on_no_review_of_the_owner_s_tells_no_lead() {
         head: None,
         outside: None,
         going: false,
+        change: None,
     };
     let taken = watched.ask(&to_raw_value(&event).expect("an event's JSON"));
     assert_eq!(taken, Reply::Answer(()));
@@ -3035,6 +3097,7 @@ fn parked_until(pr: &str) -> [Record; 2] {
         answer: false,
         reply: None,
         asks_back: false,
+        moved_from: None,
         follows: None,
         offer: false,
         wake: None,
@@ -3190,6 +3253,7 @@ fn merge_line(pr: &str, sha: &str) -> [Record; 2] {
         answer: false,
         reply: None,
         asks_back: false,
+        moved_from: None,
         follows: None,
         offer: false,
         wake: None,
@@ -3614,6 +3678,7 @@ impl Merges for Watched {
             head: None,
             outside: None,
             going: false,
+            change: None,
         };
         let event = to_raw_value(&event).expect("an event's JSON");
         assert_eq!(self.notices.asked(&event), Reply::Answer(()));

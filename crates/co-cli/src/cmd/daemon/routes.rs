@@ -9,6 +9,7 @@ use co_core::{Build, Clock, LauncherRoots, Refusal, SessionRecords, StaffLimits,
 use co_github::{Gh, KeptCarry, Known};
 use co_messages::answer::Served;
 use co_messages::awaited;
+use co_messages::door::{Door, DoorListRoute, DoorLooks, Enters, Knocks, LetInRoute, PutOutRoute};
 use co_messages::envelope::{
     EndedRoute, HeldRoute, InboxRoute, PostRoute, PromptRoute, ReadRoute, SendRoute, ShowRoute, StandsRoute,
     UnreadRoute, WaitRoute, WhoamiRoute,
@@ -16,6 +17,7 @@ use co_messages::envelope::{
 use co_messages::members::{KeptBlockers, KeptStaff, Walk};
 use co_messages::messages::room::Room;
 use co_messages::msg::awaited::Following;
+use co_messages::msg::begun::Begun;
 use co_messages::msg::delivered::Deliveries;
 use co_messages::msg::due::Ringing;
 use co_messages::msg::held::HoldNotices;
@@ -29,16 +31,20 @@ use co_messages::msg::whoami::Whoami;
 use co_messages::queue::{GateRoute, MergeLinesRoute, OpenRoute, ResolveRoute};
 use co_messages::send::Sending;
 use co_messages::server::{Limits, Server};
-use co_messages::word::{self, Words};
+use co_messages::word::{self, WordMail, Words};
 use co_page::day::Days;
+use co_page::decisions::EveryDecision;
 use co_page::follow::Follows;
+use co_page::look::Looks;
 use co_page::members::Crews;
 use co_page::notes::LiveNotes;
 use co_page::roles::RoleSetups;
+use co_page::rows::TaskPlan;
 use co_page::switches::Switched;
 use co_page::tasks::OpenTasks;
 use co_page::waits::OwnerWaits;
 use co_page::wishes::WishList;
+use co_page::words::OwnerWords;
 use co_review::company::CompanyError;
 use co_review::decided::holding_counts;
 use co_staff::wake::COMPACT_WINDOW;
@@ -77,6 +83,8 @@ pub struct Routes<'d> {
     carry: Arc<KeptCarry>,
     /// The judge of what the owner's page shows.
     screens: Arc<StoreScreens>,
+    /// Which asks their members have begun.
+    begun: Arc<Begun>,
     /// The owner's words from the page.
     words: Arc<Words>,
 }
@@ -113,6 +121,7 @@ impl<'d> Routes<'d> {
             hearing: Arc::new(hearing),
             limits: Arc::new(daemon.limits()?),
             screens,
+            begun: Arc::default(),
             daemon,
         })
     }
@@ -120,6 +129,22 @@ impl<'d> Routes<'d> {
     /// The judgements of members' stops the handlers ask.
     pub fn hearing(&self) -> Arc<StoreHearing> {
         Arc::clone(&self.hearing)
+    }
+
+    /// Which asks their members have begun, as each tool call's `msg.post` marks them.
+    pub fn begun(&self) -> Arc<Begun> {
+        Arc::clone(&self.begun)
+    }
+
+    /// What sends the owner's words to who reads them.
+    pub fn word_mail(&self) -> WordMail {
+        WordMail {
+            words: Arc::clone(&self.words),
+            room: Arc::clone(&self.room),
+            staff: self.staff.clone(),
+            limits: Arc::clone(&self.limits),
+            clock: self.clock.clone(),
+        }
     }
 
     /// The server of every route: the messages', the company's views', GitHub's events', which tells `arrived` of
@@ -157,6 +182,7 @@ impl<'d> Routes<'d> {
             staff: self.staff.clone(),
             hearing: self.hearing.clone(),
             deliveries: Arc::clone(&deliveries),
+            begun: self.begun(),
             clock: self.clock.clone(),
         };
         let reading = Reading {
@@ -202,6 +228,12 @@ impl<'d> Routes<'d> {
                 build: self.daemon.build.clone(),
             }),
         };
+        let door = Arc::new(Door::open(
+            state.join(Door::FILE),
+            self.staff.clone(),
+            self.hearing.clone(),
+            self.clock.clone(),
+        ));
         let ringing = Ringing {
             room: self.room.clone(),
             staff: self.staff.clone(),
@@ -236,6 +268,12 @@ impl<'d> Routes<'d> {
             )),
             Arc::new(Served::<awaited::FollowRoute, _>::of(following, identify.clone())),
             Arc::new(carried),
+            Arc::new(Knocks(door.clone())),
+            Arc::new(Enters(door.clone())),
+            Arc::new(DoorLooks(door.clone())),
+            Arc::new(Served::<LetInRoute, _>::of(door.clone(), identify.clone())),
+            Arc::new(Served::<PutOutRoute, _>::of(door.clone(), identify.clone())),
+            Arc::new(Served::<DoorListRoute, _>::of(door, identify.clone())),
             Arc::new(Served::<word::AskRoute, _>::of(self.words.clone(), identify.clone())),
             Arc::new(Served::<word::ShowRoute, _>::of(self.words.clone(), identify.clone())),
             Arc::new(Served::<InboxRoute, _>::of(reading.clone(), identify.clone())),
@@ -324,17 +362,37 @@ impl<'d> Routes<'d> {
             staff: self.staff.clone(),
             screens: self.screens.clone(),
         };
+        let rows = TaskPlan {
+            store: store.clone(),
+            staff: self.staff.clone(),
+            screens: self.screens.clone(),
+        };
         let learned = LiveNotes {
             store: store.clone(),
             staff: self.staff.clone(),
             screens: self.screens.clone(),
             shown: self.daemon.home.notes_shown(),
         };
+        let decisions = EveryDecision {
+            store: store.clone(),
+            staff: self.staff.clone(),
+            screens: self.screens.clone(),
+            build: self.daemon.build.clone(),
+        };
         let days = Days {
             staff: self.staff.clone(),
             screens: self.screens.clone(),
         };
+        let looks = Looks {
+            build: self.daemon.build.clone(),
+        };
         let waits = OwnerWaits {
+            room: self.room.clone(),
+            staff: self.staff.clone(),
+            screens: self.screens.clone(),
+        };
+        let words = OwnerWords {
+            words: self.words.clone(),
             room: self.room.clone(),
             staff: self.staff.clone(),
             screens: self.screens.clone(),
@@ -360,13 +418,17 @@ impl<'d> Routes<'d> {
             Arc::new(wishes),
             Arc::new(queues),
             Arc::new(standings),
+            Arc::new(rows),
             Arc::new(learned),
+            Arc::new(decisions),
             Arc::new(days),
+            Arc::new(looks),
             Arc::new(follows),
             Arc::new(crews),
             Arc::new(open),
             Arc::new(switched),
             Arc::new(waits),
+            Arc::new(words),
         ]
     }
 }

@@ -2,6 +2,7 @@
 
 pub mod inbox;
 mod lately;
+pub mod lists;
 pub mod mailroom;
 pub mod presses;
 pub(crate) mod recent;
@@ -14,13 +15,14 @@ use std::sync::LazyLock;
 use std::time::Duration;
 
 use co_core::company::OWNER;
-use co_core::{At, CompanySession, MANAGER, MemberName, PullRequestRef, StoreJson};
+use co_core::{At, CompanySession, MANAGER, MemberName, PullRequestRef, StoreJson, WordId};
 use co_store::roster::Directory;
 use serde::Serialize;
 
 use record::{Awaited, Ending, Merge, MergeLine, MessageId, Sent, Wake};
 
 use crate::envelope::Received;
+use crate::msg::moved::MovedFrom;
 
 pub use co_core::{PANEL, WATCHER};
 /// The watcher's word to every live session when the owner's hold starts.
@@ -64,6 +66,7 @@ impl WatcherNotice {
             answer: false,
             reply: None,
             asks_back: false,
+            moved_from: None,
             follows: None,
             offer: false,
             wake: Some(self.wake),
@@ -132,6 +135,11 @@ impl Sent {
             })
     }
 
+    /// The owner's word it carries; none for any other sender's.
+    pub fn word(&self) -> Option<WordId> {
+        self.sender.parse().ok()
+    }
+
     /// Whether `member` may open it: its sender, or a member it went to.
     pub fn opens_to(&self, member: &str) -> bool {
         self.sender == member || self.to.iter().any(|to| to == member)
@@ -142,10 +150,11 @@ impl Sent {
         self.wakes() == Wake::Now
     }
 
-    /// Whether it ends its recipient's quiet window at once: a line from the owner's panel or a manager, an
+    /// Whether it ends its recipient's quiet window at once: a line from the owner or a manager, an
     /// answer to the recipient's own ask, which unblocks it, or the watcher's word of the owner's hold or lift.
     pub fn rushes(&self, directory: &Directory) -> bool {
         self.sender == PANEL
+            || self.word().is_some()
             || self.answer
             || self.sender == WATCHER && (self.text == *HELD || self.text == *LIFTED)
             || directory.holds(MANAGER, &self.sender)
@@ -193,12 +202,17 @@ impl Sent {
         } else {
             ""
         };
+        let moved = self
+            .moved_from
+            .as_deref()
+            .map(|from| format!(" ({})", MovedFrom(&label(from))))
+            .unwrap_or_default();
         let reply = self
             .meeting
             .map(|_| format!("reply to its sender: {co} msg send {from} --body-file -\n"))
             .unwrap_or_default();
         format!(
-            "{} from {from} to {} ({}) at {}{kind}\n{}\n{reply}",
+            "{} from {from} to {} ({}) at {}{kind}{moved}\n{}\n{reply}",
             self.id,
             self.address,
             to.join(", "),

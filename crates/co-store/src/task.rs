@@ -2,6 +2,7 @@
 
 mod file;
 mod judged;
+mod missing;
 mod owners;
 mod read;
 mod status;
@@ -12,11 +13,13 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::str::FromStr;
 
+use co_core::company::OWNER;
 use co_core::{
     At, Blocker, Body, Decision, Event, Group, MANAGER, NoteId, Orbit, PrSettled, PrState, Refusal, Resolved, Route,
-    Row, TEAM_LEAD, Verdict,
+    Row, TEAM_LEAD, Verdict, WordId,
 };
 use indexmap::IndexMap;
+use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
@@ -25,6 +28,7 @@ use crate::roster::Session;
 pub use co_github::{Carries, CarryError, MergeState, NoCarry};
 pub use file::TaskFile;
 pub(crate) use judged::Judged;
+pub use missing::{MissingError, OwnChecks};
 pub use owners::{Merger, Merges, Moves, Owners, Staffing};
 pub use read::{Listing, LoadError, Tasks};
 pub use turn::{Cast, Entry, Round, Seat, Seated, SeatedError, SinceSize, Turn, Turns, Who};
@@ -184,6 +188,15 @@ pub struct Place {
     pub since: At,
 }
 
+/// The owner's pause of a task.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Pause {
+    /// Since when.
+    pub since: At,
+    /// The owner's word that began it.
+    pub word: WordId,
+}
+
 /// What a task's log folds to: its title and repos, who holds which role in it and the repos each works in, the PRs
 /// it links and their state, the verdicts and blockers recorded on it, and every event in order. Each map keeps the
 /// order its keys were first written in, as the log has them.
@@ -243,8 +256,8 @@ pub struct Task {
     pub resolutions: IndexMap<String, Recorded<Resolved>>,
     /// Where its last move placed it, which counts while it is open.
     pub moved: Option<Place>,
-    /// Since when the owner has it paused; none while it goes on.
-    pub paused: Option<At>,
+    /// The owner's pause that stands; none while it goes on.
+    pub paused: Option<Pause>,
     /// The last setting of whether its pull requests merge without the owner; none before the first.
     pub without_owner: Option<bool>,
     /// Every event, in order.
@@ -252,6 +265,9 @@ pub struct Task {
 }
 
 impl Task {
+    /// Whether the pull requests of a task merge without the owner before somebody sets it.
+    pub const MERGES_WITHOUT_OWNER: bool = true;
+
     /// Whether `name` is spelt as a task's id and folder are: `T-` and four digits or more.
     pub fn is_id(name: &str) -> bool {
         name.strip_prefix("T-")
@@ -411,8 +427,12 @@ impl Task {
                     since: event.at,
                 });
             }
-            Body::Paused(_) => {
-                self.paused.get_or_insert(event.at);
+            Body::Unplaced(_) => self.moved = None,
+            Body::Paused(paused) => {
+                self.paused.get_or_insert(Pause {
+                    since: event.at,
+                    word: paused.word,
+                });
             }
             Body::Resumed(_) => self.paused = None,
             Body::MergesWithoutOwner(set) => self.without_owner = Some(set.on),
@@ -453,7 +473,18 @@ impl Task {
 
     /// Whether its pull requests merge without the owner, which they do until somebody sets it otherwise.
     pub fn merges_without_owner(&self) -> bool {
-        self.without_owner.unwrap_or(true)
+        self.without_owner.unwrap_or(Task::MERGES_WITHOUT_OWNER)
+    }
+
+    /// Why nothing new starts in it: the owner's pause that stands. What runs goes on to its end, its reviews and merges
+    /// too.
+    pub fn pause_refusal(&self) -> Option<Refusal> {
+        let Pause { since, word } = self.paused?;
+        let since = Timestamp::from(since).strftime("%Y-%m-%d %H:%M");
+        Some(Refusal::new(format!(
+            "{OWNER} paused {} at {since} UTC ({word}): nobody starts anything new in it until {OWNER} lets it go on.",
+            self.id
+        )))
     }
 
     /// The order of the company's list: the open tasks by orbit, on each the longest placed first, then those without

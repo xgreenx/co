@@ -20,7 +20,7 @@ pub(crate) fn plan(rows: &[&str]) -> String {
 }
 
 fn moved(to: Orbit) -> Body {
-    Moved { to }.into()
+    Moved { to, word: None }.into()
 }
 
 impl Page {
@@ -137,7 +137,14 @@ fn a_task_says_since_when_it_is_paused_and_whether_it_merges_without_the_owner()
     let word = |id: &str| id.parse().expect("a word");
     let paused = |id| -> Body { Paused { word: word(id) }.into() };
     let resumed = || -> Body { Resumed { word: word("W-0003") }.into() };
-    let set = |on| -> Body { MergesWithoutOwner { on, decision: None }.into() };
+    let set = |on| -> Body {
+        MergesWithoutOwner {
+            on,
+            decision: None,
+            word: None,
+        }
+        .into()
+    };
     let after = |bodies: Vec<Body>| {
         let page = Page::open();
         for (second, body) in (1..).zip(bodies) {

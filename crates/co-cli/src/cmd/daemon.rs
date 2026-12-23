@@ -3,6 +3,7 @@
 pub mod hearing;
 pub mod managers;
 pub mod now;
+pub mod present;
 pub mod routes;
 pub mod spent;
 pub mod staffed;
@@ -32,9 +33,11 @@ use co_github::{Carry, Gh, Known};
 use co_messages::members::KeptStaff;
 use co_messages::messages::mailroom::{History, Mailroom, Writer};
 use co_messages::messages::room::Room;
+use co_messages::msg::begun::Begun;
 use co_messages::msg::notices::WatcherSends;
 use co_messages::queue::QueueCheck;
 use co_messages::server::Server;
+use co_messages::word::WordMail;
 use co_reader::{ReaderToml, ReportReader};
 use co_review::company::Company;
 use co_review::step::Seen;
@@ -61,19 +64,22 @@ use co_watch::pace::{Budget, Pace};
 use co_watch::power::{Pmset, Power};
 use co_watch::reminders::DueReminders;
 use co_watch::ring::RingState;
-use co_watch::runwatch::{Runs, Watched};
+use co_watch::runwatch::{MainRow, Runs, Watched};
 use co_watch::safeguards::Safeguards;
 use co_watch::storelink::StoreLink;
+use co_watch::unbegun::{Clocks, Unbegun};
 use co_watch::unnamed::{LostEntries, StoreScreens};
 use co_watch::weekly::WeeklyRuns;
 
 use super::msg::ring::Machine;
 use hearing::StoreHearing;
+use present::Present;
 use routes::Routes;
 use spent::TallySpending;
 use staffed::StoreStaffed;
 
 use crate::cmd::msg::Print;
+use crate::cmd::reading::AppReads;
 use crate::{Checked, Command as CliCommand, Context};
 
 /// The store's message log, which the daemon's log starts from.
@@ -183,6 +189,8 @@ pub struct Started {
     tally: Arc<Tally>,
     /// GitHub's events whose delivery failed, asked for once the log is open; the company's daemon's alone.
     missed: Option<Missed>,
+    /// What sends the owner's words that no message carries yet, once the log is open.
+    word_mail: WordMail,
 }
 
 impl Started {
@@ -203,6 +211,7 @@ impl Started {
             reads,
             tally,
             missed,
+            word_mail,
         } = self;
         let (ended, end) = mpsc::channel();
         let unopened = ended.clone();
@@ -215,6 +224,9 @@ impl Started {
                     let opening = Instant::now();
                     room.open(log.open()?);
                     tracing::debug!("co daemon: the mailroom opened in {} ms", opening.elapsed().as_millis());
+                    if let Err(error) = word_mail.deliver() {
+                        tracing::error!(%error, "co daemon: a word of the owner's did not go out as a message");
+                    }
                     if let Some(missed) = missed {
                         thread::Builder::new()
                             .name("co missed".to_owned())
@@ -265,6 +277,17 @@ impl Started {
         drop(writer);
         served
     }
+}
+
+/// What the duties hold together with the routes.
+struct Shared {
+    /// The store's one fold of the members and their plans.
+    kept: Arc<KeptStaff>,
+    /// The judge of the page's entries.
+    screens: Arc<StoreScreens>,
+    tally: Arc<Tally>,
+    /// Which asks their members have begun, as the routes mark them.
+    begun: Arc<Begun>,
 }
 
 /// A store and the folders its daemon keeps for it. Its state, its socket, and the session records and transcripts it
@@ -362,7 +385,13 @@ impl Daemon {
         let screens = self.screens(Arc::clone(&kept), Arc::clone(&room));
         let routes = Routes::of(self, Arc::clone(&room), Arc::clone(&kept), Arc::clone(&screens))?;
         let server = routes.server(Arc::clone(&tally), arriving, missing)?;
-        let duties = self.duties(&room, kept, screens, &tally)?;
+        let shared = Shared {
+            kept,
+            screens,
+            tally: Arc::clone(&tally),
+            begun: routes.begun(),
+        };
+        let duties = self.duties(&room, shared)?;
         let moves = Moves::start(Arc::clone(&room), self.sources()?)
             .map_err(|e| Refusal::new(format!("co daemon: what follows the company's changes: {e}")))?;
         let listener = self.listener()?;
@@ -383,6 +412,7 @@ impl Daemon {
             reads: self.reads(),
             tally,
             missed: self.missed(Signals { arrived, missed }),
+            word_mail: routes.word_mail(),
         })
     }
 
@@ -431,6 +461,7 @@ impl Daemon {
         let unlinked = Unlinked {
             reviews: self.reviews(),
             reports: self.reports(room, clock.clone())?,
+            mains: self.mains(),
         };
         let notify = Arc::new(RoomNotices {
             room: Arc::clone(room),
@@ -482,6 +513,18 @@ impl Daemon {
         Some(Reviews {
             task,
             owners: app.installations.into_keys().collect(),
+        })
+    }
+
+    /// The main branches `runs.toml` has watched, for the company's daemon alone. None where the file does not read; the
+    /// log says why.
+    fn mains(&self) -> Vec<MainRow> {
+        if !self.company {
+            return Vec::new();
+        }
+        MainRow::load(&self.main.join(RUNS)).unwrap_or_else(|error| {
+            tracing::error!(%error, "co daemon: no main branch is watched");
+            Vec::new()
         })
     }
 
@@ -587,18 +630,17 @@ impl Daemon {
     /// The watcher's timed duties over `room`, each on its thread, for the company's daemon alone: a test's copy of a
     /// store must reach no cluster. A message waits for the room's log to open. A duty whose settings do not read does
     /// not start, and the log says why. The safeguard stops, the due rows, the weekly runs and the approved PRs read
-    /// the members and their plans through `kept`, the store's one fold, and the lost entries come from
-    /// `screens`, the routes' own judge.
-    fn duties(
-        &self,
-        room: &Arc<Room>,
-        kept: Arc<KeptStaff>,
-        screens: Arc<StoreScreens>,
-        tally: &Arc<Tally>,
-    ) -> Result<Option<Running>, Refusal> {
+    /// the members and their plans through what the routes hold too, `shared`.
+    fn duties(&self, room: &Arc<Room>, shared: Shared) -> Result<Option<Running>, Refusal> {
         if !self.company {
             return Ok(None);
         }
+        let Shared {
+            kept,
+            screens,
+            tally,
+            begun,
+        } = shared;
         let runner: Arc<dyn CommandRunner + Send + Sync> = Arc::new(System::default());
         let clock = Arc::new(SystemClock);
         let duties = Arc::new(Duties {
@@ -645,7 +687,7 @@ impl Daemon {
             }) => {
                 let limits = self.limits()?;
                 let spending = TallySpending {
-                    tally: Arc::clone(tally),
+                    tally,
                     standings: self.standings(room, limits.clone()),
                     limits,
                 };
@@ -661,6 +703,14 @@ impl Daemon {
         }
         let list = Build::at(self.main.join(BUILD)).page_file();
         running.start(&duties, LostEntries { screens, list }).map_err(started)?;
+        let unbegun = Unbegun {
+            sends: duties.sends.clone(),
+            begun,
+            staff: Arc::clone(&kept),
+            attendance: Present(self.standings(room, self.limits()?)),
+            clocks: Clocks::default(),
+        };
+        running.start(&duties, unbegun).map_err(started)?;
         let staff = StoreStaffed::of(&self.home, Arc::clone(&kept), self.store.clone());
         running.start(&duties, Safeguards { staff }).map_err(started)?;
         let store = self.store.clone();
@@ -669,7 +719,7 @@ impl Daemon {
             .map_err(started)?;
         let approved = Approved {
             staff: Arc::clone(&kept),
-            merge: self.config.approvals.merge.clone(),
+            config: self.config.clone(),
             github: self.github(),
             known: Known::home(&self.home),
         };
@@ -710,11 +760,12 @@ impl Daemon {
         Arc::new(StoreScreens::of(build, approvals, staff, self.store.clone(), room))
     }
 
-    /// GitHub through the main checkout's real `gh` and `git`, past the shims.
+    /// GitHub through the main checkout's real `gh`, past the shims, read as the App where it is installed.
     fn github(&self) -> Arc<Gh> {
         let real = Env::current().real();
         let tool = |name: &str| real.which_real(name, &self.main).unwrap_or_else(|| PathBuf::from(name));
-        Arc::new(Gh::new(tool("gh")))
+        let build = Build::at(self.main.join(BUILD));
+        Arc::new(Gh::new(tool("gh")).reading_with(AppReads(build)))
     }
 
     /// The tasks branch's commit the store's work tree is at. A store that is not the top of its own work tree, such

@@ -1,12 +1,16 @@
 //! What each route of the owner's page answers over a folder of task logs.
 
 mod day;
+mod decisions;
 mod follow;
+mod look;
 mod members;
 mod notes;
 mod parts;
 mod roles;
+mod rows;
 mod switches;
 mod tasks;
 mod waits;
 mod wishes;
+mod words;
