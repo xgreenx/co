@@ -9,6 +9,11 @@ use co_messages::queue::HeldPr;
 pub trait Holds {
     /// The holds on `pr`. An error where nobody tells them, and then nothing merges.
     fn on(&self, pr: &PullRequestRef) -> Result<Vec<HeldPr>, Refusal>;
+
+    /// Whether a hold may stand on any pull request: no is sure, yes is not.
+    fn may_be(&self) -> bool {
+        true
+    }
 }
 
 /// The holds of a company that judges no merge: it tells none, so nothing merges through it.

@@ -532,6 +532,11 @@ impl Mailroom {
         self.index.holds.get(pr).map(Vec::as_slice).unwrap_or_default()
     }
 
+    /// Whether a hold stands on any pull request.
+    pub fn holds_any(&self) -> bool {
+        self.index.holds.values().any(|holds| !holds.is_empty())
+    }
+
     /// How far `member` was shown the owner's decisions the last time; none before the first.
     pub fn decisions_shown(&self, member: &str) -> Option<&DecisionsShown> {
         self.index.decisions_shown.get(member)

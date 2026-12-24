@@ -234,7 +234,7 @@ impl Pressing {
             return Ok(Some(Stand::Listed { list }));
         }
         let names = self.staff.reach();
-        let held = self.room.read(|mailroom| Self::held(mailroom, &names, item))?;
+        let mut held = self.room.read(|mailroom| Self::held(mailroom, &names, item))?;
         let conflict = Self::conflict(&self.room, item);
         let stand = self.ready_or_not(item, look)?;
         if held.is_empty() && conflict.is_none() {
@@ -243,6 +243,10 @@ impl Pressing {
         let (why, failed) = match stand {
             Some(Stand::Ready(_)) => (Vec::new(), None),
             Some(Stand::Stopped { why }) => (why, None),
+            Some(Stand::Held { by, why, failed }) => {
+                held.extend(by);
+                (why, failed)
+            }
             Some(Stand::Failed {
                 at,
                 why,
@@ -305,6 +309,10 @@ impl Pressing {
                 Ok(Ready { shown, mark })
             }
             Look::Stopped(why) => Err(why),
+            Look::Held { by, why } => {
+                let failed = press.as_ref().and_then(PressedAct::failed);
+                return Ok(Some(Stand::Held { by, why, failed }));
+            }
         };
         Ok(Some(match (press, ready) {
             (Some(failed), ready) => failed.stand(ready.ok()),
@@ -642,6 +650,7 @@ impl Pressing {
                 self.write_down(item, origin, step, act.clone())
             }
             Look::Stopped(why) => Err(NotPressed::Stopped(item.n, why.join(" "))),
+            Look::Held { by, .. } => Err(NotPressed::OnHold(item.n, HeldPr::closes(&by))),
         }
     }
 }

@@ -43,6 +43,10 @@ impl Holds for RoomHolds<'_> {
         let LiveLooks { room, store, .. } = self.0;
         Ok(room.held(&store.reach()?.directory, slice::from_ref(pr)))
     }
+
+    fn may_be(&self) -> bool {
+        self.0.room.holds_any()
+    }
 }
 
 impl Looks for LiveLooks {
