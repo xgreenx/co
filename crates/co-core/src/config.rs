@@ -61,7 +61,7 @@ use routing::RoutingFile;
 pub use routing::{PathRule, Question, Route, Routing};
 pub use slack::{
     SlackAnswers, SlackChannel, SlackGrant, SlackIdError, SlackLevel, SlackLimits, SlackPerson, SlackPlace,
-    SlackRevision, SlackSettings, SlackSource, SlackStanding, SlackWorkspace,
+    SlackRevision, SlackRight, SlackSettings, SlackSource, SlackStanding, SlackWorkspace,
 };
 pub use wake::WakeServers;
 
