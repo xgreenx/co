@@ -14,7 +14,7 @@ use co_core::{
 };
 use co_ledger::decisions::Settles as _;
 use co_store::raised::TaskQuestions;
-use co_store::roster::Directory;
+use co_store::roster::{Directory, Session};
 use co_store::store::Store;
 use co_store::task::{Task, TaskFile, Tasks as _};
 use jiff::{SignedDuration, Timestamp};

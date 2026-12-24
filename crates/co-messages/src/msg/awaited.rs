@@ -26,7 +26,7 @@ impl Sending {
     }
 
     /// Refused for anyone but a manager.
-    fn managers_alone(&self, asking: &Asking) -> Result<(), Refusal> {
+    pub(crate) fn managers_alone(&self, asking: &Asking) -> Result<(), Refusal> {
         match self.manages(asking)? {
             true => Ok(()),
             false => Err(Refusal::new("the owner's list is a manager's to change")),
