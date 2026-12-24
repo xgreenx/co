@@ -9,7 +9,7 @@ use std::process::ExitCode;
 use clap::Args;
 use co_adapters::config::HarnessToml;
 use co_command::ghapp::AppConfig;
-use co_core::{Build, Config, Refusal, System};
+use co_core::{Build, Config, Refusal};
 use co_memory::config::MemoryToml;
 use co_messages::queue::QueueCheck;
 use co_reader::ReaderToml;
@@ -41,11 +41,7 @@ impl Command for SettingsArgs {
     /// first that does not read is the refusal. A switch that a file leaves out is told on standard error: `co update`
     /// reads the names.
     fn run(self, ctx: &mut Context<'_>, _checked: Checked<Self>) -> Result<ExitCode, Refusal> {
-        let main = ctx
-            .company
-            .build()
-            .main_checkout(&System::default())
-            .map_err(|e| Refusal::new(format!("co settings: no main checkout: {e}")))?;
+        let main = ctx.company.main_checkout()?;
         let build = Build::at(main.join("build"));
         for setting in Setting::ALL {
             setting

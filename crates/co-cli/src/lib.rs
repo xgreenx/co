@@ -465,11 +465,15 @@ impl<'a> Company<'a> {
         if let Some(main) = self.main.get() {
             return Ok(main.clone());
         }
-        let main = self
-            .build
-            .main_checkout(&System::default())
-            .map_err(|e| Refusal::new(format!("no main checkout: {e}")))?;
+        let main = Company::main_checkout_of(&self.build)?;
         Ok(self.main.get_or_init(|| main).clone())
+    }
+
+    /// The main checkout `build` lies in.
+    pub(crate) fn main_checkout_of(build: &Build) -> Result<PathBuf, Refusal> {
+        build
+            .main_checkout(&System::default())
+            .map_err(|e| Refusal::new(format!("no main checkout: {e}")))
     }
 
     /// Whether this binary may open a company's own store. One that serves the sample is refused: its owner is no word
@@ -524,8 +528,12 @@ impl<'a> Company<'a> {
         if self.copy()?.is_some() {
             return Ok(self.session()?.claude.clone());
         }
-        let user = Company::user_home()?;
-        Ok(SessionRecords(user.claude_sessions()).conversation(&Pid::own().ancestors()))
+        Ok(Company::user_records()?.conversation(&Pid::own().ancestors()))
+    }
+
+    /// Claude Code's records of its running sessions, under [`Company::user_home`].
+    pub(crate) fn user_records() -> Result<SessionRecords, Refusal> {
+        Ok(SessionRecords(Company::user_home()?.claude_sessions()))
     }
 
     /// The caller's name as the company's directory in `store` gives it, or its session id when it is no member.

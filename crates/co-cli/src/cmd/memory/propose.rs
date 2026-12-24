@@ -10,12 +10,11 @@ mod witness;
 
 use std::error::Error;
 use std::fmt;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::{env, fs, io, iter};
 
 use co_core::company::OWNER;
 use co_core::{Approvals, At, NoteId, Refusal};
-use co_github::Gh;
 use co_ledger::decisions::{Decision, Hold, Ledger, Moment, Unit};
 use co_ledger::notes::{self, Event, Form, Needed, Notes, Source, State, Without};
 use co_memory::search::Bm25;
@@ -37,7 +36,6 @@ use crate::Company;
 use crate::cmd::hook::heard::{Fired, Firings, Transcripts};
 use crate::cmd::hook::workplace::Workplace;
 use crate::cmd::ledger::LedgerError;
-use crate::cmd::reading::AppReads;
 use answers::{Harm, Line, Said};
 use sources::Untold;
 use witness::{Asked, Sought, Stood};
@@ -285,9 +283,7 @@ impl Proposal<'_> {
             .map_err(|e| refused("your transcript", &e))?
             .ok_or_else(|| Refusal::new("your session has no transcript yet"))?;
         let main = company.main_checkout()?;
-        let real = company.env().clone().real();
-        let tool = |name: &str| real.which_real(name, &main).unwrap_or_else(|| PathBuf::from(name));
-        let github = Gh::new(tool("gh")).reading_with(AppReads(company.build().clone()));
+        let github = company.github()?;
         let docs = company.build().decisions_md();
         let rulings = fs::read_to_string(&docs).map_err(|e| refused("docs/decisions.md", &e))?;
         let roles: Vec<String> = Catalog::load(company.build())

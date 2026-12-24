@@ -410,6 +410,13 @@ impl Env {
                     && !candidate.is_shim()
             })
     }
+
+    /// The program `tool` past the company's shims, a relative entry of PATH read from `cwd`; its bare name where PATH
+    /// has none.
+    pub fn real_tool(&self, tool: &str, cwd: &Path) -> PathBuf {
+        let real = self.clone().real();
+        real.which_real(tool, cwd).unwrap_or_else(|| PathBuf::from(tool))
+    }
 }
 
 /// A program's file.
