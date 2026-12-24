@@ -8,7 +8,7 @@ use co_sys::FileLock;
 fn a_lock_let_go_is_free_whoever_has_a_copy_of_its_file() {
     let folder = tempfile::tempdir().expect("a folder");
     let path = folder.path().join("lock");
-    let held = FileLock::try_open(&path).expect("it opens").expect("nobody holds it");
+    let held = FileLock::open(&path).expect("nobody holds it");
     let copy = held.file().try_clone().expect("a copy");
     assert!(FileLock::try_open(&path).expect("it opens").is_none(), "held");
     drop(held);
