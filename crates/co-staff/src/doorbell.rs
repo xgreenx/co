@@ -43,6 +43,9 @@ struct Bell<'s> {
     to: &'s str,
 }
 
+/// The folder of the sessions' sockets and of their message waits, in the home's cache.
+pub const INBOX: &str = "co-inbox";
+
 /// The folder each session listens in, on `<session>.sock`, and how long a ring waits there.
 #[derive(Clone, Debug)]
 pub struct Doorbell {
@@ -53,7 +56,7 @@ pub struct Doorbell {
 impl Doorbell {
     /// The doorbell of the sessions under `home`: `~/.cache/co-inbox`, where the mod listens.
     pub fn of(home: &Home) -> Doorbell {
-        Doorbell::at(home.path().join(".cache").join("co-inbox"), RING_TIMEOUT)
+        Doorbell::at(home.cache(INBOX), RING_TIMEOUT)
     }
 
     /// The doorbell of the sessions listening in `sockets`, each ring's connect and write waiting up to `timeout`,
