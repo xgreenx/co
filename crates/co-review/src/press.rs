@@ -234,7 +234,7 @@ impl<'a> Company<'a> {
             Ruling::Owner(why) => vec![Self::plain(why)],
             Ruling::Company => Vec::new(),
         };
-        needs.extend(self.asking_parts(github, request)?);
+        drop(self.asking_parts(github, request)?);
         if !needs.is_empty() {
             more.push(ShownPart::new("It needs you for", needs.join("; ")));
         }
