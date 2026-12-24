@@ -10,7 +10,7 @@ mod status;
 mod turn;
 
 use std::cmp::Ordering;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fmt;
 use std::str::FromStr;
 
@@ -275,6 +275,8 @@ pub struct Task {
     pub without_owner: Option<bool>,
     /// Every event, in order.
     pub events: Vec<Event>,
+    /// Where in `events` the links, messages and verdicts on each PR or other subject stand, in order.
+    pub threads: HashMap<String, Vec<usize>>,
 }
 
 impl Task {
@@ -476,6 +478,14 @@ impl Task {
             | Body::PrHeld(_)
             | Body::LastRows(_)
             | Body::Message(_) => {}
+        }
+        if let Some(subject) = Entry::threaded(&event) {
+            match self.threads.get_mut(subject) {
+                Some(thread) => thread.push(self.events.len()),
+                None => {
+                    self.threads.insert(subject.to_owned(), vec![self.events.len()]);
+                }
+            }
         }
         self.events.push(event);
         Ok(())
