@@ -16,5 +16,6 @@ mod queue;
 mod roster;
 mod snapshot;
 mod tasks;
+mod template;
 mod turns;
 mod write;

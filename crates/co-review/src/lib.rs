@@ -16,6 +16,7 @@ pub mod change;
 pub mod company;
 pub mod decided;
 pub mod diff;
+pub mod fence;
 pub mod findings;
 pub mod holds;
 pub mod last_row;

@@ -26,7 +26,7 @@ use thiserror::Error;
 use crate::Company;
 use crate::cmd::hook::call::ToolCall;
 use crate::cmd::hook::triggers::{EXITED, Telling, Tellings, Told};
-use co_core::shell::{Ran, Script};
+use co_usage::shell::{Ran, Script};
 
 /// The shells whose `-c` runs a line of commands.
 pub(crate) const SHELLS: [&str; 3] = ["sh", "bash", "zsh"];

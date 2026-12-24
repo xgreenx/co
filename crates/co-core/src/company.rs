@@ -1,5 +1,5 @@
 //! The company this co serves. It reads the settings once, at its start, from `<program>.toml` beside it. Without that
-//! file it serves the company it was built with, the sample in a build of cargo's own. No flag, variable or current folder
+//! file it serves the company it was built with; the sample only where cargo built it. No flag, variable or current folder
 //! names other settings.
 
 use std::fmt::{self, Debug, Display, Formatter};
@@ -74,8 +74,8 @@ pub enum SettingsError {
     /// Its own path is unknown.
     #[error("this program's own path is unknown: {0}")]
     Program(#[source] io::Error),
-    /// An installed program without a settings file beside it.
-    #[error("no company's settings: {} is missing", .0.display())]
+    /// No settings file beside the program.
+    #[error("no settings yet: no file {} beside {}", .0.file_name().unwrap_or_default().display(), .0.with_extension("").display())]
     Missing(PathBuf),
     /// The file beside it cannot be read.
     #[error("{} is unreadable: {source}", .file.display())]
@@ -124,7 +124,9 @@ impl Here {
             }
             Ok(None) => {
                 let settings = Settings::read(Path::new(env!("CO_SETTINGS")), BUILT_IN)?;
-                if settings.sample && build.is_some() {
+                // A developer's or a test's program lies where cargo put it.
+                let as_built = fs::canonicalize(env!("CO_OUTPUT")).is_ok_and(|output| program.starts_with(output));
+                if settings.sample && !as_built {
                     return Err(SettingsError::Missing(file));
                 }
                 (settings, PathBuf::from(BUILT_IN_TABLES))

@@ -718,11 +718,17 @@ impl Cli {
     /// standard error when co refused it.
     pub fn run(self) -> ExitCode {
         if let Err(e) = Settings::check() {
-            let refusal = match (e, &self.command) {
-                (SettingsError::Missing(file), Area::Update(_)) => UpdateArgs::restored(file.clone()),
-                (e, _) => Refusal::of(e),
+            let said = match (e, &self.command) {
+                (SettingsError::Missing(file), Area::Update(_)) => {
+                    format!("co: {}", UpdateArgs::restored(file.clone()))
+                }
+                (SettingsError::Missing(_), _) => format!(
+                    "co has {e}\nSet up a company:   https://github.com/xgreenx/co#set-up-a-company\n\
+                     Look around first:  co --help"
+                ),
+                (e, _) => format!("co: {e}"),
             };
-            writeln!(io::stderr(), "co: {refusal}").ok();
+            writeln!(io::stderr(), "{said}").ok();
             return ExitCode::FAILURE;
         }
         let env = Env::current();

@@ -30,7 +30,7 @@ use thiserror::Error;
 use crate::Context;
 use crate::cmd::hook::call::{ToolCall, ToolInput, ToolResponse};
 use crate::cmd::hook::heard::commands;
-use co_core::shell::{Ran, Then};
+use co_usage::shell::{Ran, Then};
 
 /// The trigger table's name in the build folder.
 const TABLE: &str = "triggers.toml";
