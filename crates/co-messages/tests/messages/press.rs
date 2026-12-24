@@ -474,7 +474,8 @@ fn a_held_merge_says_who_holds_it_and_takes_no_press() {
     assert_eq!(page.started(), [(merge(false), true)]);
 }
 
-/// Break: tell of a hold, that of a request it joins too, or of a conflict alone, and the owner never learns that his last press failed, when, nor where to look.
+/// Break: tell of a hold, that of a request it joins too, or of a conflict alone, and the owner never learns that his
+/// last press failed, when, nor where to look.
 #[test]
 fn a_merge_that_waits_for_a_member_keeps_how_its_last_press_failed() {
     let page = Page::with(merge(false), vec![not_done("A rule holds it back.")]);
