@@ -1,7 +1,7 @@
 // The card of a task: one screen of tiles, each of which opens over the whole card and goes back. The tile that waits on
 // the owner acts in place. Its layout follows its own size, so it stands in any place.
 
-import { deployments } from './deploys.js'
+import { COUNTS, deployments } from './deploys.js'
 import { held } from './held.js'
 import { crew, everyone, mates } from './team.js'
 import { called, day, el, ending, linked, moment, prLink, swap } from './dom.js'
@@ -348,6 +348,8 @@ export function card(place, acts, says, close) {
   const people = el('ul', 'mates')
   const words = talk()
   let drawTeam = () => {}
+  /** Counts the team's minutes on while the card is open. @type {ReturnType<typeof setInterval> | undefined} */
+  let minutes
   /** Since when each row is taken. @type {Map<string | null, string | null>} */
   let since = new Map()
   const takes = held(plan, ({ rows }) => {
@@ -472,6 +474,7 @@ export function card(place, acts, says, close) {
 
     team.more.textContent = on.length ? `${on.length}` : ''
     takes.show(task.id)
+    minutes ??= setInterval(() => drawTeam(), COUNTS)
     drawTeam = () => {
       const all = mates(task, parts, since)
       team.fill(crew(all, parts))
@@ -513,6 +516,8 @@ export function card(place, acts, says, close) {
       words.clear()
       deploys.clear()
       takes.clear()
+      clearInterval(minutes)
+      minutes = undefined
       place.replaceChildren()
     },
   }

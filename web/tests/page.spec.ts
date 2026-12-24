@@ -29,7 +29,7 @@ test('the card opens by a press, tells the task, and closes by "back"', async ({
   await expect(card.locator('.status li')).toHaveText(['Calendar: days without deliverydev-1'])
   await page.screenshot({ path: info.outputPath('card.png') })
   await card.getByRole('button', { name: 'Open Team' }).click({ position: { x: 20, y: 12 } })
-  await expect(card.locator('.page .pieces')).toHaveText(/^dev-1at work since \d\d:00dev-2at rest since 2 May, \d\d:00rev-1wakes for messages$/)
+  await expect(card.locator('.page .mates li')).toHaveText(['developer, dev-1Calendar: days without delivery', 'developer, dev-2At resthas Basket: seeds by weight', 'reviewer, rev-1Wakes for messageshas Basket: seeds by weight'])
   await card.getByRole('button', { name: 'Back' }).click()
   await card.getByRole('button', { name: 'Open Status' }).click({ position: { x: 20, y: 12 } })
   await expect(card.locator('.prs').getByRole('link').first()).toHaveAttribute('href', 'https://github.com/acme/site/pull/12')

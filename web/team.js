@@ -31,6 +31,9 @@ export function mates(task, { members, traffic }, taken) {
   return all.sort((a, b) => place(a) - place(b) || (a.since ?? '~').localeCompare(b.since ?? '~'))
 }
 
+/** The role in words; nothing for a member that nobody knows. @param {Mate} mate */
+const role = ({ member }) => member?.role?.replaceAll('-', ' ') ?? ''
+
 /** @param {Mate} mate */
 const state = ({ works, waits }) => (works ? 'works' : waits ? 'waits' : 'rests')
 
@@ -45,7 +48,7 @@ export const crew = (all, parts) =>
   all.length
     ? el('ul', 'some', ...all.map((mate) => {
       const { name, member, works, waits } = mate
-      const one = el('li', state(mate), emblem(mate, parts, 20), el('span', '', member?.role ?? name), el('small', '', works ? long(mate) || 'at work' : waits ? 'waits' : 'rests'))
+      const one = el('li', state(mate), emblem(mate, parts, 20), el('span', '', role(mate) || name), el('small', '', works ? long(mate) || 'at work' : waits ? 'waits' : 'rests'))
       one.title = name
       return one
     }))
@@ -63,7 +66,7 @@ export function everyone(all, parts) {
     const from = since ? `since ${moment(since)}` : ''
     return el('li', `${state(mate)}${under(mate) ? ' under' : ''}`,
       emblem(mate, parts, 40),
-      el('div', '', el('small', '', [member?.role, name].filter(Boolean).join(', ')), el('b', '', now), el('small', '', [from, has].filter(Boolean).join(', '))),
+      el('div', '', el('small', '', [role(mate), name].filter(Boolean).join(', ')), el('b', '', now), el('small', '', [from, has].filter(Boolean).join(', '))),
       el('span', 'long', long(mate)))
   }))
 }

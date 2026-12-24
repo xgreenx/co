@@ -8,7 +8,7 @@ import { svg } from './svg.js'
 /** @import { Deploy, DeployStep } from './answers.js' */
 
 /** How often the time that is left is counted anew, ms. */
-const COUNTS = 10_000
+export const COUNTS = 10_000
 const MINUTE = 60_000
 /** With more steps than this the tile names the one that goes on alone. */
 const NAMED = 5
