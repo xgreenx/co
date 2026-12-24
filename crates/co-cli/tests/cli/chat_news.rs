@@ -3,11 +3,12 @@
 use std::time::{Duration, Instant};
 use std::{fs, slice, thread};
 
-use co_core::{Body, KeptBack, PrLinked, PrSettled, PrState, Released, TaskId};
+use co_cli::cmd::slack::news::Happened;
+use co_core::{Body, Clock as _, KeptBack, PrLinked, PrSettled, PrState, Released, TaskId};
 use co_fixtures::tasks::{URL, step};
 use co_messages::messages::room::Part;
 use co_slack::{News, NewsId, NewsKind, TaskNews, TaskNewsKind};
-use co_store::task::Step;
+use co_store::task::{Step, Tasks as _};
 use jiff::SignedDuration;
 
 use crate::chat_tasks::{ADA, Office, Outcome, message, words};
@@ -135,6 +136,21 @@ fn news_after_the_file_is_gone_still_reaches_the_thread() -> Outcome {
         "{heard:?}"
     );
     assert_eq!(given.hears(heard.last().map(|(id, _)| *id))?, []);
+    Ok(())
+}
+
+/// An update may read an event that the co before it left out. Break: know what is told by its event's place in the log.
+#[test]
+fn nothing_is_told_twice_once_an_older_event_is_read() -> Outcome {
+    let given = Given::open()?;
+    given.writes(linked())?;
+    let last = given.hears(None)?.last().map(|(id, _)| *id);
+    let mut task = given.office.company.store().load(given.id.as_str())?;
+    let first = task.events.first().ok_or("no event")?.clone();
+    task.events.insert(0, first);
+    let (file, now) = (&given.office.tasks.file, given.office.clock.now());
+    let told = file.change(|handed| handed.tell(&Happened::all(&task), &[], last, now))?;
+    assert_eq!(told, []);
     Ok(())
 }
 
