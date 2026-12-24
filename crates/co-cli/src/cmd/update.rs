@@ -1,9 +1,9 @@
-//! `update`: fetches the program GitHub built of the commit of co's own repository that the main checkout pins, or builds
-//! that commit where the pin holds no checksum of one, or the committed `build/rust` where it pins none, into
+//! `update`: fetches the program GitHub built of the commit of co's own repository that the main checkout pins, or
+//! builds that commit where the pin holds no checksum of one, or the committed `build/rust` where it pins none, into
 //! `bin/co-<tree>`, turns the symlink `bin/co-current` to it once it answers the `--help` of every command it lists,
-//! puts the company's acts and the page its settings name beside it, and restarts the launchd jobs that run it, as it does when the settings they read
-//! at their start changed and still read; `commands`, that list; and the ask by which the daemon tells the managers what
-//! stopped an update.
+//! puts the company's acts and the page its settings name beside it, and restarts the launchd jobs that run it, as it
+//! does when the settings they read at their start changed and still read; `commands`, that list; and the ask by which
+//! the daemon tells the managers what stopped an update.
 
 use std::convert::Infallible;
 use std::env;
