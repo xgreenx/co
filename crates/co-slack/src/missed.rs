@@ -1,11 +1,11 @@
 //! The places and threads that are still to be looked through for what was said while nobody listened, over a restart.
 
 use std::fs;
-use std::io::{self, ErrorKind};
+use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::{Condvar, Mutex, PoisonError};
 
-use co_core::{SlackConversation, SlackTime};
+use co_core::{IfThere as _, Replace as _, SlackConversation, SlackTime};
 use serde::{Deserialize, Serialize};
 
 /// The file with them, in the application's folder.
@@ -51,14 +51,13 @@ impl Missed {
     /// Those that `folder` holds.
     pub(crate) fn of(folder: &Path) -> Missed {
         let file = folder.join(MISSED);
-        let waiting = match fs::read(&file) {
-            Ok(text) => serde_json::from_slice(&text)
+        let waiting = match fs::read(&file).if_there() {
+            Ok(Some(text)) => serde_json::from_slice(&text)
                 .inspect_err(|error| tracing::warn!(%error, "slack: what is to be looked through does not read"))
                 .unwrap_or_default(),
+            Ok(None) => Vec::new(),
             Err(error) => {
-                if error.kind() != ErrorKind::NotFound {
-                    tracing::warn!(%error, "slack: what is to be looked through does not read");
-                }
+                tracing::warn!(%error, "slack: what is to be looked through does not read");
                 Vec::new()
             }
         };
@@ -104,11 +103,7 @@ impl Missed {
     }
 
     fn write(&self, waiting: &[Look]) {
-        let write = || -> io::Result<()> {
-            let spare = self.file.with_extension("new");
-            fs::write(&spare, serde_json::to_vec(waiting)?)?;
-            fs::rename(&spare, &self.file)
-        };
+        let write = || -> io::Result<()> { self.file.replace_with(&serde_json::to_vec(waiting)?) };
         if let Err(error) = write() {
             tracing::warn!(%error, "slack: what is to be looked through is not written down");
         }

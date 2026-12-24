@@ -66,6 +66,9 @@ impl fmt::Display for Whole<'_> {
             }
         }
         writeln!(f, "Settles: {}", decision.settles)?;
+        if let Some(keeps) = &decision.keeps {
+            writeln!(f, "Keeps for {OWNER}: {keeps}")?;
+        }
         if let Some(reach) = &decision.reach {
             writeln!(f, "For: {}", reach.level())?;
             writeln!(f, "Ends: {}", reach.ends())?;

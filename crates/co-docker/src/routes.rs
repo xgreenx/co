@@ -1,11 +1,15 @@
 //! What a member asks of the machine, and how it stands.
 
+use std::path::PathBuf;
+
 use co_core::daemon::Route;
-use co_core::{OneLine as _, TaskId};
+use co_core::{OneLine as _, Refusal, TaskId};
 use jiff::{SignedDuration, Timestamp};
 use serde::{Deserialize, Serialize};
 
 use crate::holds::{Hold, HoldError};
+use crate::machine::Machine;
+use crate::rules::{DockerRules, Mount};
 
 /// The most characters a reason has.
 const LONGEST: usize = 200;
@@ -142,11 +146,10 @@ pub enum NotHeld {
 }
 
 /// Whether the machine runs.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Power {
     /// Nobody has looked yet, or the last look failed.
-    #[default]
     Unknown,
     /// It is off.
     Off,
@@ -159,7 +162,7 @@ pub enum Power {
 }
 
 /// How the machine stands.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Stands {
     /// Whether it runs.
     pub power: Power,
@@ -169,4 +172,82 @@ pub struct Stands {
     pub holds: Vec<Hold>,
     /// When it goes off unless somebody holds it before; none while it is held or off.
     pub off_at: Option<Timestamp>,
+    /// Why the owner's last wish came to nothing.
+    pub refused: Option<String>,
+    /// What it is given.
+    pub given: Given,
+}
+
+/// What the settings give the machine.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Given {
+    /// Its processor cores.
+    pub cores: u32,
+    /// Its memory, in GiB.
+    pub memory_gib: u32,
+    /// The folders its containers see.
+    pub mounts: Vec<Mount>,
+    /// How long one hold lasts at most.
+    pub longest: SignedDuration,
+}
+
+impl Stands {
+    /// The folders of this computer that containers can see once `machine`, off now, starts again, by whoever starts
+    /// it; none unless it is off and its settings say so.
+    pub fn sees_next(&self, machine: &Machine<'_>) -> Option<Vec<PathBuf>> {
+        if self.power != Power::Off {
+            return None;
+        }
+        let mut folders = machine
+            .mounted()
+            .inspect_err(|error| tracing::warn!(%error, "docker: what its containers can see is not known"))
+            .ok()?;
+        let given = self.given.mounts.iter();
+        folders.extend(given.map(|mount| machine.home.path().join(mount.path.as_path())));
+        Some(folders)
+    }
+}
+
+impl From<Given> for Stands {
+    /// How it stands before the first look at it.
+    fn from(given: Given) -> Stands {
+        Stands {
+            power: Power::Unknown,
+            on_since: None,
+            holds: Vec::new(),
+            off_at: None,
+            refused: None,
+            given,
+        }
+    }
+}
+
+impl From<&DockerRules> for Given {
+    fn from(rules: &DockerRules) -> Given {
+        Given {
+            cores: rules.cores.get(),
+            memory_gib: rules.memory_gib.get(),
+            mounts: rules.mounts.clone(),
+            longest: rules.longest,
+        }
+    }
+}
+
+/// What the owner wants of the machine.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Wish {
+    /// It runs for the longest time from now on, whatever members hold.
+    Hold,
+    /// The owner needs it no more.
+    Done,
+}
+
+/// The machine, as the owner's page shows it and asks for it.
+pub trait OwnersMachine: Send + Sync {
+    /// How it stands. It waits for no start and no stop.
+    fn stands(&self) -> Stands;
+
+    /// Asks for `wish` and waits for nothing: how the machine stands says what became of it.
+    fn wish(&self, wish: Wish) -> Result<(), Refusal>;
 }

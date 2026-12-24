@@ -1,5 +1,6 @@
 //! A task: its log of events, its turns and who moves next.
 
+mod ahead;
 mod file;
 mod judge;
 mod judged;
@@ -16,16 +17,16 @@ use std::str::FromStr;
 
 use co_core::company::{OWNER, PROGRAM_REPOSITORY, REPOSITORY};
 use co_core::{
-    At, Blocker, Body, Decision, Event, Group, MANAGER, NoteId, Orbit, PrSettled, PrState, PullRequestRef, Refusal,
-    Resolved, Route, RouteName, Row, RunRef, TEAM_LEAD, Verdict, WordId,
+    At, Blocker, Body, Event, Group, MANAGER, Minute, NoteId, Orbit, PrSettled, PrState, Refusal, Resolved, Route,
+    RouteName, Row, RunRef, TEAM_LEAD, Verdict, WordId,
 };
 use indexmap::IndexMap;
-use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
 use crate::roster::Session;
 
+pub use ahead::Ahead;
 pub use co_github::{Carries, CarryError, MergeState, NoCarry};
 pub use file::TaskFile;
 pub use judge::{Judge, KeptFiles, Said};
@@ -142,13 +143,7 @@ impl FromStr for Step {
     }
 }
 
-impl TryFrom<String> for Step {
-    type Error = StepError;
-
-    fn try_from(text: String) -> Result<Step, StepError> {
-        text.parse()
-    }
-}
+co_core::from_text!(Step);
 
 impl From<Step> for String {
     fn from(step: Step) -> String {
@@ -188,6 +183,17 @@ impl<B: Clone> Recorded<B> {
             body: body.clone(),
         }
     }
+}
+
+/// A verdict as its event recorded it: when, by which session, and the verdict.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Given<'t> {
+    /// When.
+    pub at: At,
+    /// The session that gave it.
+    pub session: &'t str,
+    /// The verdict.
+    pub body: &'t Verdict,
 }
 
 /// A log that folds to no task.
@@ -292,8 +298,8 @@ pub struct Task {
     /// Each tagged PR's review groups by importance, as routing.toml gave them at the tag: the turn adds those of the
     /// tags standing, since a write records the groups without them.
     pub tagged: IndexMap<String, IndexMap<String, Vec<Group>>>,
-    /// Every verdict.
-    pub verdicts: Vec<Recorded<Verdict>>,
+    /// Where in `events` the verdicts stand, in order.
+    pub judged: Vec<usize>,
     /// Each blocker, by its id.
     pub blockers: IndexMap<String, Recorded<Blocker>>,
     /// Each resolution, by the id of the blocker it resolves.
@@ -470,7 +476,7 @@ impl Task {
                     groups.shift_remove(&untagged.importance);
                 }
             }
-            Body::Verdict(verdict) => self.verdicts.push(Recorded::of(&event, verdict)),
+            Body::Verdict(_) => self.judged.push(self.events.len()),
             Body::Blocker(blocker) => {
                 self.blockers.insert(blocker.id.clone(), Recorded::of(&event, blocker));
             }
@@ -578,9 +584,16 @@ impl Task {
         self.without_owner.unwrap_or(Task::MERGES_WITHOUT_OWNER)
     }
 
+    /// The link of the PR `url`, in any case, as the task spells it, and who linked it.
+    pub fn linked(&self, url: &str) -> Option<(&str, &str)> {
+        let mut links = self.prs.iter();
+        let (linked, by) = links.find(|(linked, _)| linked.eq_ignore_ascii_case(url))?;
+        Some((linked, by))
+    }
+
     /// Whether it links the PR `url`, in any case, and asks the owner about each of its merges.
     pub fn asks_owner(&self, url: &str) -> bool {
-        !self.merges_without_owner() && self.prs.keys().any(|linked| linked.eq_ignore_ascii_case(url))
+        !self.merges_without_owner() && self.linked(url).is_some()
     }
 
     /// Since when it asks the owner about each merge; none while it does not.
@@ -596,7 +609,7 @@ impl Task {
     /// too.
     pub fn pause_refusal(&self) -> Option<Refusal> {
         let Pause { since, word } = self.paused?;
-        let since = Timestamp::from(since).strftime("%Y-%m-%d %H:%M");
+        let since = Minute::from(since);
         Some(Refusal::new(format!(
             "{OWNER} paused {} at {since} UTC ({word}): nobody starts anything new in it until {OWNER} lets it go on.",
             self.id
@@ -780,10 +793,17 @@ impl Task {
         self.prs.get(url).map(String::as_str)
     }
 
-    /// Whether a PR is linked, no verdict was `changes` and nobody was blocked.
-    pub fn quiet(&self) -> bool {
-        let changes = self.verdicts.iter().any(|v| v.body.decision == Decision::Changes);
-        !self.prs.is_empty() && self.blockers.is_empty() && !changes
+    /// Every verdict, in the order given.
+    pub fn verdicts(&self) -> impl DoubleEndedIterator<Item = Given<'_>> {
+        let events = self.judged.iter().filter_map(|&at| self.events.get(at));
+        events.filter_map(|event| match &event.body {
+            Body::Verdict(body) => Some(Given {
+                at: event.at,
+                session: &event.session,
+                body,
+            }),
+            _ => None,
+        })
     }
 
     /// The blockers no resolution answered, in the order raised, each with who raised it and when.
@@ -795,18 +815,9 @@ impl Task {
             .collect()
     }
 
-    /// Whether an open blocker links `pr`, which waits on that blocker's word.
-    pub fn blocks(&self, pr: &PullRequestRef) -> bool {
-        let blockers = self.open_blockers();
-        let mut linked = blockers
-            .iter()
-            .flat_map(|raised| PullRequestRef::linked(&raised.body.what));
-        linked.any(|other| other == *pr)
-    }
-
     /// Every subject the task links or holds a verdict on.
     pub fn subjects(&self) -> BTreeSet<&str> {
-        let verdicts = self.verdicts.iter().map(|v| v.body.subject.as_str());
+        let verdicts = self.verdicts().map(|v| v.body.subject.as_str());
         self.prs.keys().map(String::as_str).chain(verdicts).collect()
     }
 }

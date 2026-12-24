@@ -8,7 +8,8 @@ use clap::{Args, Subcommand};
 use co_core::daemon::{Daemon, ask};
 use co_core::{Refusal, TaskId};
 use co_docker::{
-    AskExtend, AskHold, Because, DoneRoute, ExtendRoute, Held, HoldRoute, Holder, LookRoute, Power, Stands,
+    AskExtend, AskHold, Because, DockerRules, DoneRoute, ExtendRoute, Given, Held, HoldRoute, Holder, LookRoute, Mount,
+    Power, Stands,
 };
 use co_messages::queue::QueueCheck;
 use jiff::{SignedDuration, Timestamp};
@@ -17,7 +18,7 @@ use super::msg::Print as _;
 use crate::{Checked, Command, Context};
 
 /// How long a look waits.
-const LOOK: Duration = Duration::from_secs(30);
+pub(crate) const LOOK: Duration = Duration::from_secs(30);
 
 /// How long a hold waits: a stop on its way may take 13 minutes and the start after it 5.
 const TURN: Duration = Duration::from_secs(20 * 60);
@@ -81,14 +82,15 @@ impl fmt::Display for Moment {
 }
 
 /// A hold just given, with what its holder must know.
-struct Given {
+struct Taken {
     task: TaskId,
     held: Held,
+    given: Given,
 }
 
-impl fmt::Display for Given {
+impl fmt::Display for Taken {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let Given { task, held } = self;
+        let Taken { task, held, given } = self;
         writeln!(
             f,
             "Docker answers; you hold its machine for {task} until {}.",
@@ -100,10 +102,27 @@ impl fmt::Display for Given {
         if !held.running.is_empty() {
             writeln!(f, "These containers run already: {}.", held.running.join(", "))?;
         }
+        writeln!(f, "{}", Seen(&given.mounts))?;
         writeln!(
             f,
             "Longer: `co docker extend {task}`. Finished: `co docker done {task}`."
         )
+    }
+}
+
+/// What the containers see of this computer.
+struct Seen<'a>(&'a [Mount]);
+
+impl fmt::Display for Seen<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self.0 {
+            [] => write!(f, "Its containers see no folder of this computer."),
+            mounts => write!(
+                f,
+                "Its containers see these folders of this computer, and any other path as an empty one: {}.",
+                mounts.iter().map(ToString::to_string).collect::<Vec<_>>().join(", ")
+            ),
+        }
     }
 }
 
@@ -125,6 +144,13 @@ impl fmt::Display for Shown {
             Some(since) => writeln!(f, ", since {}.", Moment(since))?,
             None => writeln!(f, ".")?,
         }
+        let Given {
+            cores,
+            memory_gib,
+            mounts,
+            ..
+        } = &stands.given;
+        writeln!(f, "It gets {cores} cores and {memory_gib} GiB. {}", Seen(mounts))?;
         for hold in &stands.holds {
             match &hold.holder {
                 Holder::Member { name, task } => write!(f, "- {name} for {task}")?,
@@ -159,8 +185,10 @@ impl DockerArgs {
                     because,
                     span,
                 };
+                // Asked first, so that its failure leaves nobody holding the machine.
+                let given = ask::<LookRoute>(daemon, &(), LOOK)?.given;
                 let held = ask::<HoldRoute>(daemon, &asked, TURN)?;
-                Given { task, held }.to_string()
+                Taken { task, held, given }.to_string()
             }
             Some(DockerAct::Extend(ExtendArgs { task, span })) => {
                 let until = ask::<ExtendRoute>(daemon, &AskExtend { task, span }, TURN)?;
@@ -180,7 +208,7 @@ impl Command for DockerArgs {
     }
 
     fn run(self, ctx: &mut Context<'_>, _checked: Checked<Self>) -> Result<ExitCode, Refusal> {
-        if ctx.company.build().docker()?.is_none() {
+        if DockerRules::of(ctx.company.build())?.is_none() {
             return Err(Refusal::new(
                 "no `docker.toml` describes a machine, so co neither starts nor stops one",
             ));

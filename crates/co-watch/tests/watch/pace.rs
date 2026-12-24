@@ -3,7 +3,7 @@
 use std::fs;
 use std::path::Path;
 
-use co_core::{MANAGER, Refusal};
+use co_core::{Build, ConfigError, MANAGER, Refusal};
 use co_messages::messages::record::Wake;
 use co_usage::Document;
 use co_usage::document::TaskSpend;
@@ -61,10 +61,9 @@ impl Desk {
         self.duty.pass(&mut self.told, now).expect("a pass")
     }
 
-    fn budget(&self, text: &str) -> Result<Budget, PaceError> {
-        let path = self.folder.path().join("budget.toml");
-        fs::write(&path, text).expect("the settings");
-        Budget::load(&path)
+    fn budget(&self, text: &str) -> Result<Budget, ConfigError> {
+        fs::write(self.folder.path().join("budget.toml"), text).expect("the settings");
+        Budget::of(&Build::at(self.folder.path()))
     }
 }
 
@@ -175,11 +174,15 @@ fn it_follows_the_accounts_file_and_fails_without_it() {
 #[test]
 fn the_settings_name_the_file_or_none() {
     let desk = Desk::new(None);
+    assert!(matches!(
+        Budget::of(&Build::at(desk.folder.path())),
+        Err(ConfigError::Read { .. })
+    ));
     let budget = desk.budget("accounts = \"a/b.json\"").expect("the settings");
     assert_eq!(budget.accounts.as_deref(), Some(Path::new("a/b.json")));
     assert_eq!(budget.counted, None);
     let listed = desk.budget("accounts = \"a\"\ncounted = \"b\"").expect("the settings");
     assert_eq!(listed.counted.as_deref(), Some(Path::new("b")));
     assert_eq!(desk.budget("# none").expect("the settings").accounts, None);
-    assert!(matches!(desk.budget("file = \"a\""), Err(PaceError::Settings { .. })));
+    assert!(matches!(desk.budget("file = \"a\""), Err(ConfigError::Toml { .. })));
 }

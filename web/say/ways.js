@@ -1,6 +1,7 @@
 // The forms at what waits, at a role and at a task, each beside what it is about.
 
 import { called, el } from '../dom.js'
+import { ended } from '../waiting.js'
 
 /** @import { Orbit, Parts, RoleSetup, Task, Word } from '../answers.js' */
 /** @import { forms } from './say.js' */
@@ -54,6 +55,12 @@ export function ways({ send, button, turn }, draw) {
       /** What blocks a task has no number, so an answer to it is a word about the task. @param {string} text @returns {Word} */
       const words = (text) => (n === undefined || !mark ? { says: 'about', task: `${task}`, text: `“${what}”: ${text}` } : { says: 'answer', item: n, mark, text })
       const brief = where === 'tile'
+      /** The buttons have the same words at each question, so they carry which one they answer. @param {HTMLElement} buttons */
+      const at = (buttons) => {
+        buttons.dataset.mark = mark ?? what
+        buttons.dataset.key = [wait.key, ...(wait.answered ? [wait.answered.at] : [])].join(' ')
+        return buttons
+      }
       /** @param {string} text */
       const keep = (text) => {
         given.set(read(wait), { text, before: wait.answered?.at })
@@ -65,7 +72,7 @@ export function ways({ send, button, turn }, draw) {
       // On its page the list says it itself, with its time.
       const said = brief || !wait.answered ? [line] : []
       if (answer !== undefined && !changing.has(read(wait))) {
-        return [...said, el('div', 'buttons', plain('Change it', () => { changing.add(read(wait)); draw() }))]
+        return [...said, at(el('div', 'buttons', plain('Change it', () => { changing.add(read(wait)); draw() })))]
       }
       const choices = (details?.choices ?? []).map(({ say }) => {
         const one = button(brief ? say : `Answer: ${say}`, ({ answer }) => answer(words, wait, keep, brief, say))
@@ -86,10 +93,10 @@ export function ways({ send, button, turn }, draw) {
       const last = answer !== undefined
         ? [plain('Keep it', () => { changing.delete(read(wait)); draw() })]
         : n === undefined ? [] : [button('Later', ({ later }) => later(n, wait))]
-      const all = el('div', 'buttons says', ...choices, own, ...last)
-      // An item whose question alone was edited has another mark behind the same buttons.
-      all.dataset.mark = mark ?? what
-      return answer === undefined ? [all] : [...said, all]
+      const all = at(el('div', 'buttons says', ...choices, own, ...last))
+      // The list says it beside what follows each answer.
+      const over = brief ? (details?.choices ?? []).flatMap(({ say, ends }) => (ends ? [el('p', 'ends', `“${say}” ends ${ended(ends)}`)] : [])) : []
+      return [...(answer === undefined ? [] : said), ...over, all]
     },
     /** The forms at a role. @param {RoleSetup} role */
     role({ id, title, members }) {
@@ -118,7 +125,7 @@ export function ways({ send, button, turn }, draw) {
         : turn('Only critical requests need me', 'The others merge once their checks and reviews are done.', { says: 'free', task: task.id, on: true })
       const all = el('div', 'buttons says', ...moves, ...people, pause, own)
       // Their forms name the task and the members, which the buttons don't show.
-      all.dataset.about = [called(task), ...near].join(', ')
+      all.dataset.about = [task.id, called(task), ...near, '', ...free].join(', ')
       return all
     },
   }

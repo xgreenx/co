@@ -105,6 +105,7 @@ pub(crate) fn sample() -> Outcome<DiskStands> {
         store: company.store(),
         log: home.join("runs"),
         screens: company.screens(),
+        docker: None,
     });
     looks.serve(AskDisk { again: true })?;
     let looked = |_: &_| looks.serve(AskDisk::default()).ok().filter(|stands| !stands.looking);

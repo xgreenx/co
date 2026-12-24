@@ -5,8 +5,9 @@ use std::fs;
 use std::os::unix::fs::symlink;
 use std::path::PathBuf;
 
-use co_core::{Build, Home, RoleSettings, WakeServers};
+use co_core::{Build, Home, RoleSettings};
 use co_staff::profile::{Profile, UNUSED_TOOLS};
+use co_staff::servers::WakeServers;
 
 /// A home with a member's clone in the work folder.
 fn home() -> (tempfile::TempDir, Home) {
@@ -62,7 +63,7 @@ fn on_call_and_the_process_contractor_keep_their_servers() {
 #[test]
 fn every_role_is_handed_the_servers_of_wake_toml() {
     let (_dir, home) = home();
-    let servers = Build::compiled().wake_servers().expect("wake.toml reads");
+    let servers = WakeServers::of(&Build::compiled()).expect("wake.toml reads");
     let handed = |role: &str, servers: &WakeServers| {
         let flags = sample(role).argv(&home, servers);
         let handed = flags
@@ -104,7 +105,7 @@ fn a_name_that_climbs_or_a_linked_folder_adds_no_directory() {
     let (_dir, home) = home();
     symlink(home.work(), home.work().join("linked")).expect("a link");
     fs::create_dir(home.watcher()).expect("the watcher's folder");
-    fs::create_dir(home.review_pass()).expect("the passes' folder");
+    fs::create_dir(home.work().join("review-pass")).expect("the passes' folder");
     let added: Vec<(&str, Vec<PathBuf>)> = [
         "..",
         "dev-2/../..",
@@ -126,4 +127,23 @@ fn a_name_that_climbs_or_a_linked_folder_adds_no_directory() {
     .filter(|(_, added)| !added.is_empty())
     .collect();
     assert_eq!(added, []);
+}
+
+/// Claude reads the servers as its `--mcp-config` writes them. A company without the table hands a wake none, and a
+/// header, which a token could stand in, has no place in it. Break: name the helper `headers_helper` in the JSON too.
+#[test]
+fn the_wake_servers_read_as_claude_takes_them() {
+    let folder = tempfile::tempdir().expect("a folder");
+    let build = Build::at(folder.path());
+    assert!(WakeServers::of(&build).expect("no wake.toml").is_empty());
+
+    let servers = WakeServers::of(&Build::compiled()).expect("wake.toml reads");
+    assert_eq!(
+        servers.to_string(),
+        r#"{"mcpServers":{"maps":{"type":"http","url":"http://127.0.0.1:7000/mcp","headersHelper":"${HOME}/acme/maps-headers.sh"}}}"#
+    );
+
+    let header = "[server.maps]\nurl = \"http://127.0.0.1:7000/mcp\"\nheaders = { Authorization = \"Bearer t\" }\n";
+    fs::write(folder.path().join("wake.toml"), header).expect("a file");
+    WakeServers::of(&build).expect_err("a header in the file");
 }

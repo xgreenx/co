@@ -12,7 +12,7 @@ use std::path::{Path, PathBuf};
 use std::sync::LazyLock;
 use std::time::Duration;
 
-use co_core::{Command, CommandRunner, Env, Realpath, System, pattern};
+use co_core::{Command, CommandRunner, Env, IfThere as _, OneLine as _, Realpath, System, pattern};
 use percent_encoding::percent_decode_str;
 use regex::Regex;
 use thiserror::Error;
@@ -137,7 +137,7 @@ impl InRepo for Path {
                 .find(|a| !a.starts_with('-'))
                 .map(|a| (*a).to_owned())
                 .unwrap_or_default(),
-            stderr: stderr.split_whitespace().collect::<Vec<_>>().join(" "),
+            stderr: stderr.one_line(),
         };
         let done = System::default().run(&command).map_err(|e| failed(e.to_string()))?;
         if !done.succeeded() {
@@ -261,11 +261,11 @@ impl Repo {
     /// The commits a shallow clone was cut at: fetched, though none of its refs reaches them.
     fn boundary(&self) -> Result<Vec<String>, WorkError> {
         let cut = self.common.join("shallow");
-        match fs::read_to_string(&cut) {
-            Ok(text) => Ok(text.split_whitespace().map(str::to_owned).collect()),
-            Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(Vec::new()),
-            Err(source) => Err(WorkError::Unreadable { path: cut, source }),
-        }
+        let text = fs::read_to_string(&cut)
+            .if_there()
+            .map_err(|source| WorkError::Unreadable { path: cut, source })?
+            .unwrap_or_default();
+        Ok(text.split_whitespace().map(str::to_owned).collect())
     }
 
     fn worktrees(&self) -> Result<Vec<PathBuf>, WorkError> {

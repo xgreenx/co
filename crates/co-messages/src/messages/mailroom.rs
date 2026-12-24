@@ -6,18 +6,18 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::fmt;
-use std::fs::{self, DirBuilder, File, OpenOptions};
+use std::fs::{self, File, OpenOptions};
 use std::io::{self, BufRead, BufReader, Read as _, Write as _};
-use std::os::unix::fs::{DirBuilderExt, FileExt as _};
+use std::os::unix::fs::FileExt as _;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
 use crate::messages::WatcherNotice;
 use co_core::details::Details;
-use co_core::{At, PullRequestRef, QuestionId, RunRef, TaskId, WATCHER, WordId};
+use co_core::{At, PullRequestRef, QuestionId, Repo, RunRef, TaskId, WATCHER, WordId};
 use co_github::Act;
 use co_store::store::CURRENT;
-use co_sys::FileLock;
+use co_sys::{FileLock, OwnFolder as _};
 use sha2::{Digest, Sha256};
 use thiserror::Error;
 
@@ -200,11 +200,7 @@ impl Mailroom {
             path: folder.to_owned(),
             source,
         };
-        DirBuilder::new()
-            .recursive(true)
-            .mode(0o700)
-            .create(folder)
-            .map_err(in_folder)?;
+        folder.make_own().map_err(in_folder)?;
         let turn = FileLock::open(&folder.join(START_LOCK)).map_err(in_folder)?;
         let own = LogFile::of(folder, CURRENT);
         if own.path.exists() {
@@ -274,9 +270,9 @@ impl Mailroom {
                 }
             }
             match &record {
-                Record::Unknown => index.unknown.count(own.kind(line, number)?),
+                Record::Unknown => index.skips(own.kind(line, number)?),
                 Record::Imported(imported) => match own.imported(imported, number)? {
-                    Record::Unknown => index.unknown.count(own.kind(imported.line.as_bytes(), number)?),
+                    Record::Unknown => index.skips(own.kind(imported.line.as_bytes(), number)?),
                     inner => index.add(&inner, at),
                 },
                 _ => index.add(&record, at),
@@ -532,6 +528,24 @@ impl Mailroom {
         self.index.holds.get(pr).map(Vec::as_slice).unwrap_or_default()
     }
 
+    /// The holds that stand on the pull requests of `repo`, by pull request, each one's in the order set.
+    pub(crate) fn repo_holds(&self, repo: &Repo) -> Vec<PrHold> {
+        let mut holds: Vec<_> = self.index.holds.iter().filter(|(pr, _)| pr.repo == *repo).collect();
+        holds.sort_by_key(|(pr, _)| pr.number);
+        holds.into_iter().flat_map(|(_, holds)| holds.clone()).collect()
+    }
+
+    /// Whether a hold stands on any pull request.
+    pub fn holds_any(&self) -> bool {
+        self.index.holds.values().any(|holds| !holds.is_empty())
+    }
+
+    /// The switch that lets merge lines merge by themselves, while it stands. Off without one, and from a line of a
+    /// kind this co does not know on, which may be a stop.
+    pub fn self_merge(&self) -> Option<&Switch> {
+        self.index.self_merge.as_ref()
+    }
+
     /// How far `member` was shown the owner's decisions the last time; none before the first.
     pub fn decisions_shown(&self, member: &str) -> Option<&DecisionsShown> {
         self.index.decisions_shown.get(member)
@@ -626,10 +640,11 @@ impl Mailroom {
         self.awaited_items().map(|item| self.item(item))
     }
 
-    /// `item` as it is read, with the time it comes back at, where the owner put it off.
+    /// `item` as it is read, with the time it comes back at, where the owner put it off, and the question it asks.
     pub(crate) fn item(&self, item: &Awaited) -> Item {
         Item {
             until: self.put_off(item.n).last().and_then(|later| later.until),
+            question: self.questions().on_item(item.n).map(|open| open.question.id),
             ..Item::from(item)
         }
     }
@@ -909,11 +924,7 @@ impl Writer {
             path: path.clone(),
             source,
         };
-        DirBuilder::new()
-            .recursive(true)
-            .mode(0o700)
-            .create(folder)
-            .map_err(io)?;
+        folder.make_own().map_err(io)?;
         match FileLock::try_open(&path).map_err(io)? {
             Some(lock) => Ok(Writer { _lock: lock }),
             None => Err(MailroomError::Held { path }),
@@ -1119,6 +1130,8 @@ struct Index {
     holds: HashMap<PullRequestRef, Vec<PrHold>>,
     /// The ask gate, while it stands.
     gate: Option<AskGate>,
+    /// The switch that lets merge lines merge by themselves, while it stands.
+    self_merge: Option<Switch>,
     /// The items on the owner's list, by their numbers.
     items: BTreeMap<u32, Awaited>,
     /// The items of a task that left it, by their numbers.
@@ -1245,6 +1258,8 @@ impl Index {
                 })
             }
             Record::Ungated(_) => self.gate = None,
+            Record::SelfMergeOn(switch) => self.self_merge = Some(switch.clone()),
+            Record::SelfMergeOff(_) => self.self_merge = None,
             Record::PrHeld(hold) => {
                 self.list_changes += 1;
                 let holds = self.holds.entry(hold.pr.clone()).or_default();
@@ -1470,13 +1485,19 @@ impl Index {
             if !line.trim_ascii().is_empty() {
                 let record = file.record(line, number)?;
                 match record {
-                    Record::Unknown => self.unknown.count(file.kind(line, number)?),
+                    Record::Unknown => self.skips(file.kind(line, number)?),
                     record => self.add(&record, LineAt::of(Part::History, at, number, line)),
                 }
             }
             Ok(true)
         })?;
         Ok(hex::encode(hash.finalize()))
+    }
+
+    /// Passes over a line of `kind`, which this co does not know: nothing merges by itself after it.
+    fn skips(&mut self, kind: String) {
+        self.unknown.count(kind);
+        self.self_merge = None;
     }
 }
 

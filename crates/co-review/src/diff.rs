@@ -37,10 +37,8 @@ impl Company<'_> {
         let url = pr.reference.to_string();
         let unfetched = |why: ChangeError| match why {
             ChangeError::Missing { .. } | ChangeError::NoMergeBase { .. } => Refusal::new(format!(
-                "{why}: `git -C {} fetch origin {} {}`",
-                clone.path().display(),
-                pr.base_sha,
-                pr.head_sha
+                "{why}: {}",
+                clone.fetch([pr.base_sha.as_str(), pr.head_sha.as_str()])
             )),
             other => Refusal::new(other.to_string()),
         };

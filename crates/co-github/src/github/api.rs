@@ -212,10 +212,7 @@ impl Calls<'_> {
         self.ask(|app| {
             self.api.asked(args, app, |done| match done.ok() {
                 true => Ok(done.stdout),
-                false => Err(GitHubError::Failed {
-                    command: self.api.tool.command(args).line(),
-                    stderr: done.stderr.trim().to_owned(),
-                }),
+                false => Err(done.failed(self.api.tool.command(args).line())),
             })
         })
     }
@@ -285,8 +282,9 @@ impl Calls<'_> {
 }
 
 /// A GraphQL string literal, which JSON's string syntax is.
+#[expect(clippy::expect_used, reason = "a text always serializes")]
 fn literal(text: &str) -> String {
-    serde_json::Value::from(text).to_string()
+    serde_json::to_string(text).expect("a text serializes")
 }
 
 /// The first 200 characters of an answer, for an error.

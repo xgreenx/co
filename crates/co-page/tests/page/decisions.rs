@@ -1,15 +1,16 @@
 //! `page.decisions`: what it says of each decision, in which pieces, and what it keeps off the page.
 
-use std::fs;
 use std::sync::Arc;
+use std::{fs, iter};
 
 use co_core::daemon::Serves as _;
-use co_core::{Build, Config, DecisionId, Line, Way};
+use co_core::{Build, Config, DecisionId, Way};
 use co_ledger::decisions::{Draft, Ends, LOG, Ledger, Level, Reach, Spoken};
 use co_page::decisions::{Ask, Decisions, DecisionsRoute, EveryDecision, OwnerSaid};
+use co_shown::Line;
 use co_store::store::{CURRENT, Store};
 
-use crate::day::{Page, at};
+use crate::day::{Page, at, created};
 
 /// The owner's word on the cart, recorded in T-0001.
 pub(crate) fn cart() -> Draft {
@@ -22,6 +23,7 @@ pub(crate) fn cart() -> Draft {
         supersedes: None,
         reach: None,
         word: None,
+        keeps: None,
     }
 }
 
@@ -61,6 +63,24 @@ impl Page {
             })
             .collect();
         fs::write(log, text).expect("the log");
+        ids
+    }
+
+    /// `draft` recorded as [`Page::says`] and then `times` - 1 times more, each with the next id.
+    fn says_often(&self, draft: Draft, times: usize) -> Vec<DecisionId> {
+        let [first] = self.says([draft])[..] else {
+            panic!("one decision")
+        };
+        let log = self.home.path().join("tasks").join(LOG.folder).join(CURRENT);
+        let text = fs::read_to_string(&log).expect("the log");
+        let line = text.lines().last().expect("its line");
+        let ids: Vec<DecisionId> = iter::successors(Some(first), |id| Some(id.next()))
+            .take(times)
+            .collect();
+        let more = ids[1..]
+            .iter()
+            .map(|id| line.replace(&first.to_string(), &id.to_string()) + "\n");
+        fs::write(&log, text.clone() + &more.collect::<String>()).expect("the log");
         ids
     }
 
@@ -119,7 +139,7 @@ fn every_decision_says_what_replaced_it() {
 #[test]
 fn a_task_has_those_recorded_in_it_and_those_that_hold_for_it() {
     let page = Page::open();
-    page.log("T-0002", 0, "local_manager", crate::day::created());
+    page.log("T-0002", 0, "local_manager", created());
     let elsewhere = |task: &str| {
         Reach::of(
             Level::Task {
@@ -161,7 +181,7 @@ fn a_long_list_comes_in_pieces() {
     let most = DecisionsRoute::MOST;
     // P-0012 is on the list.
     let nowhere = Draft { task: None, ..cart() };
-    let recorded = page.says(vec![nowhere; most + 2]);
+    let recorded = page.says_often(nowhere, most + 2);
 
     let first = page.decisions(Ask::default());
     assert_eq!((first.decisions.len(), first.next), (most, Some(recorded[1])));

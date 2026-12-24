@@ -16,7 +16,7 @@ use co_cli::{Command as _, Context};
 use co_core::company::{CHECKOUT, OWNER};
 use co_core::daemon::{Request, Route as _};
 use co_core::{
-    At, Body, Build, Env, PrLinked, PrSettled, PrState, QuestionId, Refusal, SessionRecord, SystemClock, TaskId,
+    At, Blocker, Body, Build, Env, PrLinked, PrSettled, PrState, Refusal, SessionRecord, SystemClock, TaskId,
 };
 use co_fixtures::github::FakeGitHub;
 use co_fixtures::member_name;
@@ -30,8 +30,9 @@ use co_messages::envelope::{
 };
 use co_messages::messages::record::Wake;
 use co_messages::msg::decisions::{DecisionsAsk, DecisionsRoute};
-use co_messages::question;
+use co_messages::question::{self, AskRoute, Asking, Placed};
 use co_messages::queue::{Item, QueueCheck, Resolve, ResolveRoute, Resolved, ReviewAsk, Stop};
+use co_store::raised::TaskQuestions;
 use co_store::roster::{Change, FOLDER};
 use co_store::store::{Store, StoreError};
 use co_store::task::{Step, TaskFile, Tasks};
@@ -99,7 +100,7 @@ enum Written {
     Resolution(Resolve),
     Shown(MessageId),
     Read(Vec<MessageId>),
-    Task(TaskId),
+    Tasks(Vec<TaskId>),
 }
 
 impl Post {
@@ -222,15 +223,17 @@ impl Case {
         let (taken, stands, refusal) = (post.clone(), stands.map(str::to_owned), refusal.map(str::to_owned));
         let tasks = self.folder.root().to_owned();
         // A notice's ask is the message, a resolution's the resolution and a shown message's its id, a read mark's the
-        // ids, an open question's the task; every other route asks nothing.
+        // ids, the questions' the tasks; every other route asks nothing.
         stand_in.serve(
             move |asked: Request<Option<Written>>| match (asked.route.as_str(), asked.ask, &refusal) {
                 (StandsRoute::NAME, _, _) => Answer::of(&stands),
                 (SendRoute::NAME, Some(_), Some(refusal)) => Answer::refused(refusal),
                 (SendRoute::NAME, Some(Written::Message(outgoing)), None) => Answer::of(&taken.take(outgoing)),
                 (ResolveRoute::NAME, Some(Written::Resolution(resolve)), None) => Answer::of(&taken.resolve(resolve)),
-                (question::OpenRoute::NAME, Some(Written::Task(task)), _) if tasks.join(task.as_str()).is_dir() => {
-                    Answer::of(&Vec::<QuestionId>::new())
+                (question::RaisedRoute::NAME, Some(Written::Tasks(asked)), _)
+                    if asked.iter().all(|task| tasks.join(task.as_str()).is_dir()) =>
+                {
+                    Answer::of(&TaskQuestions::default())
                 }
                 (DecisionsRoute::NAME, Some(Written::Decisions(DecisionsAsk::New)), _) => {
                     taken.1.lock().expect("the queue").decided = true;
@@ -900,32 +903,61 @@ fn a_brief_that_fails_is_said_and_the_plan_stays() {
     assert_eq!(case.file("plan.md"), OWNED);
 }
 
-/// Breaks: print `B1` with no addressee, and the member does not learn who answers; leave out the line of `co ask`;
-/// check the queue for a blocker or its answer, and neither runs while the daemon is down.
+/// Breaks: ask the question without `blocks`; take an `--option` as an answer; write the blocker where no daemon runs.
 #[test]
-fn a_blocker_names_its_addressee_and_it_and_its_answer_run_with_no_daemon() {
+fn a_blocker_is_a_question_that_holds_its_task() {
     let case = Case::new();
-    let args = [
-        "block",
-        &case.task,
-        "stuck",
-        "--option",
-        "wait",
-        "--option",
-        "go",
-        "--recommend",
-        "go",
-    ];
-    let ran = case.co("developer", &args, "");
-    assert_eq!(
-        (ran.code, ran.out.as_str()),
-        (
-            Some(0),
-            "B1 to team-lead\nA question of a task goes with `co ask`: its answer comes back to you by itself.\n"
-        ),
+    let args = ["block", &case.task, "stuck", "--why", "The oven is cold."];
+    let ran = case.co("developer", &[&args[..], &["--option", "wait"]].concat(), "");
+    assert_eq!(ran.code, Some(2));
+    assert!(
+        ran.err.contains("--choice \"yes: ") && ran.err.contains("--why"),
         "{}",
         ran.err
     );
+    let ran = case.co("developer", &args, "");
+    assert_eq!((ran.code, ran.out.as_str()), (Some(1), ""), "{}", ran.err);
+
+    let placed = Placed {
+        id: "Q-0001".parse().expect("a question"),
+        to: "team-lead".to_owned(),
+        members: vec!["dry-team-lead".parse().expect("a name")],
+        item: None,
+    };
+    let stand_in = StandIn {
+        home: case.home.path(),
+        tasks: case.folder.root(),
+    };
+    stand_in.serve(move |asked: Request<Asking>| {
+        let ask = asked.ask;
+        match asked.route == AskRoute::NAME && ask.blocks && ask.what == "stuck" {
+            true => Answer::of(&placed),
+            false => Answer::refused("no blocker"),
+        }
+    });
+    let ran = case.co("developer", &args, "");
+    assert_eq!((ran.code, ran.err.as_str()), (Some(0), ""));
+    assert!(ran.out.starts_with("Q-0001 "), "{}", ran.out);
+    let task = case.folder.store().load(&case.task).expect("the task");
+    assert!(task.blockers.is_empty());
+}
+
+/// Break: check the queue for the answer to a blocker, and it does not run while the daemon is down.
+#[test]
+fn the_answer_to_a_blocker_runs_with_no_daemon() {
+    let case = Case::new();
+    let blocker = Blocker {
+        id: "B1".to_owned(),
+        role: "developer".to_owned(),
+        what: "stuck".to_owned(),
+        to: "team-lead".to_owned(),
+        options: Vec::new(),
+        recommend: "go".to_owned(),
+        details: None,
+    };
+    case.folder
+        .append(&case.task, &session("local_developer"), blocker.into(), None)
+        .expect("a blocker");
     let ran = case.co("team-lead", &["resolve", &case.task, "B1", "go"], "");
     assert_eq!((ran.code, ran.out.as_str(), ran.err.as_str()), (Some(0), "", ""));
     let task = case.folder.store().load(&case.task).expect("the task");
@@ -1556,11 +1588,8 @@ fn a_message_that_fails_leaves_the_verdict_and_names_whom_to_wake() {
         "{out}"
     );
     let task = desk.case.folder.store().load(&desk.case.task).expect("the task");
-    let last = task.verdicts.last().expect("a verdict");
-    assert_eq!(
-        (last.session.as_str(), last.body.role.as_str()),
-        ("local_peer", "developer")
-    );
+    let last = task.verdicts().next_back().expect("a verdict");
+    assert_eq!((last.session, last.body.role.as_str()), ("local_peer", "developer"));
 }
 
 /// A verdict whose PR's carry GitHub does not tell is recorded and exits well, naming nobody's turn; a `changes` says
@@ -1585,7 +1614,7 @@ fn a_carry_github_does_not_tell_leaves_the_verdict() {
                   local_developer --body-file -`\n";
     assert_eq!(recorded(&out, "changes").as_deref(), Some(untold), "{out}");
     let task = desk.case.folder.store().load(&desk.case.task).expect("the task");
-    let last = task.verdicts.last().expect("a verdict");
+    let last = task.verdicts().next_back().expect("a verdict");
     assert_eq!(last.session, "local_peer");
 }
 

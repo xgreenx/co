@@ -4,8 +4,9 @@ use std::fs;
 use std::sync::Arc;
 
 use co_core::daemon::Serves;
-use co_core::{Build, Line, Presence, Refusal, StaffList, StaffRoute, StaffRow};
+use co_core::{Build, Presence, Refusal, StaffList, StaffRoute, StaffRow};
 use co_page::members::{Crew, Crews, Member};
+use co_shown::Line;
 use tempfile::TempDir;
 
 use crate::day::{LIST, Listed};

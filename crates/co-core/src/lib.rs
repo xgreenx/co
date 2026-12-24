@@ -19,6 +19,7 @@ mod config;
 pub mod daemon;
 pub mod details;
 mod event;
+mod file_stamp;
 mod git_dir;
 mod globs;
 mod home;
@@ -28,10 +29,8 @@ mod json;
 mod launchd;
 mod leaving;
 mod lenient;
-mod line;
 mod okapi;
 mod orbit;
-mod passage;
 mod pattern;
 mod plan;
 mod pr_state;
@@ -41,6 +40,7 @@ mod refusal;
 mod replace;
 mod role;
 mod row_id;
+mod seen;
 mod sha;
 pub mod shell;
 pub mod shlex;
@@ -48,11 +48,13 @@ mod staff;
 mod subject;
 mod template;
 mod text;
+mod there;
 mod tool_use;
 mod verdict;
 mod way;
+mod written;
 
-pub use at::{At, AtError};
+pub use at::{At, AtError, Minute};
 pub use chat::{ChatMessage, ChatPerson, ChatRecord, ChatRecordError, ChatStep, ChatWords};
 pub use clock::{Clock, SystemClock};
 pub use conclusion::{Conclusion, Unconcluded};
@@ -64,6 +66,7 @@ pub use event::{
     ReposRemoved, Resolved, Resumed, RouteName, Routed, RunGranted, Scope, Standing, StepTaken, Tags, Taken, Trigger,
     Unassigned, Unplaced, Verdict, WindowGranted, json_lines,
 };
+pub use file_stamp::FileStamp;
 pub use git_dir::GitDir;
 pub use globs::Globs;
 pub use home::Home;
@@ -73,10 +76,8 @@ pub use json::StoreJson;
 pub use launchd::LaunchdJob;
 pub use leaving::{Leaving, Proof, Stays};
 pub use lenient::{Lenient, Object};
-pub use line::{Held, Line, WrittenOut};
 pub use okapi::Okapi;
 pub use orbit::Orbit;
-pub use passage::Passage;
 pub use plan::{Label, Plan, Row, TableLine, unmarked};
 pub use pr_state::{PrState, PrStateError};
 pub use process::{
@@ -94,11 +95,14 @@ pub use role::{
     SECURITY_AUDITOR, TEAM_LEAD, WATCHER,
 };
 pub use row_id::{ChatTaskId, DecisionId, NoteId, QuestionId, ReminderId, RowId, RowIdError, WordId};
-pub use sha::{NotASha, Sha};
+pub use seen::{AsSeen, WrittenOut};
+pub use sha::{NotASha, Sha, ShortSha};
 pub use staff::{StaffList, StaffRoute, StaffRow};
 pub use subject::{PullRequestRef, PushRef, ReleaseRef, Repo, RepoError, RunRef, Subject, SubjectError};
 pub use template::{Template, TemplateError};
-pub use text::{EveryLine, Fold, LONGEST_TEXT, OneLine, STOPWORDS, TooLong};
+pub use text::{Beginning, EveryLine, Fold, Headed, Hex, LONGEST_TEXT, OneLine, STOPWORDS, TooLong};
+pub use there::IfThere;
 pub use tool_use::ToolUseId;
 pub use verdict::VerdictText;
 pub use way::{EachWay, Way};
+pub use written::named;

@@ -1,10 +1,11 @@
 //! Who holds the machine, until when, and what is due at a moment: a reminder, the end of a hold, or the machine's own.
 
-use co_core::{DockerRules, MemberName, TaskId};
+use co_core::{MemberName, TaskId};
 use jiff::{SignedDuration, Timestamp};
 use serde::{Deserialize, Serialize};
 
 use crate::routes::Because;
+use crate::rules::DockerRules;
 
 /// Whose a hold is.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

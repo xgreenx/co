@@ -8,16 +8,18 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use co_core::daemon::Serves as _;
-use co_core::{Build, Command, CommandRunner, Done, RunError, System, SystemClock};
+use co_core::{Build, Command, CommandRunner, Done, Refusal, RunError, System, SystemClock};
 use co_disk::KindName;
-use co_docker::GaveBack;
+use co_docker::{Because, GaveBack, Given, Hold as DockerHold, Holder, OwnersMachine, Power, Stands, Wish};
 use co_messages::button::Mark;
 use co_messages::messages::mailroom::{History, Mailroom};
 use co_messages::messages::room::{Part, Room};
 use co_messages::msg::press::routes::FreesDisk as _;
 use co_page::disk::{AskDisk, DiskLooker, DiskLooks, DiskStands};
+use co_page::machine::ShownHolder;
 use co_store::roster::{Change, FOLDER, Hold};
 use co_store::store::Store;
+use jiff::SignedDuration;
 use tempfile::TempDir;
 
 use crate::day::{LIST, Listed};
@@ -62,6 +64,47 @@ impl CommandRunner for Machine {
     }
 }
 
+/// A machine that stands so, and that a member and the owner hold.
+struct Held(Power);
+
+impl OwnersMachine for Held {
+    fn stands(&self) -> Stands {
+        let moment = |time: &str| format!("2100-01-01T{time}:00Z").parse().expect("a moment");
+        let hold = |holder: Holder, because: Option<&str>| DockerHold {
+            holder,
+            because: because.map(|text| Because::try_from(text.to_owned()).expect("a reason")),
+            since: moment("10:00"),
+            until: moment("10:30"),
+            reminded: false,
+        };
+        let member = |task: &str| Holder::Member {
+            name: "dev-1".parse().expect("a name"),
+            task: task.parse().expect("a task"),
+        };
+        Stands {
+            power: self.0,
+            on_since: Some(moment("10:00")),
+            holds: vec![
+                hold(member("T-0001"), Some("the tests")),
+                hold(member("T-0008"), Some("as T-0008 asks")),
+                hold(Holder::Owner, None),
+            ],
+            off_at: None,
+            refused: None,
+            given: Given {
+                cores: 4,
+                memory_gib: 8,
+                mounts: Vec::new(),
+                longest: SignedDuration::from_mins(30),
+            },
+        }
+    }
+
+    fn wish(&self, _: Wish) -> Result<(), Refusal> {
+        Ok(())
+    }
+}
+
 /// A home whose cache holds one file, and the company's checkout beside it.
 struct Page {
     home: TempDir,
@@ -74,6 +117,11 @@ struct Page {
 impl Page {
     /// A page over settings that origin's main holds as `main`, and the working tree as `tree`.
     fn open(main: &str, tree: &str, docker: i32) -> Page {
+        Page::beside(main, tree, docker, Power::On)
+    }
+
+    /// The same beside a machine that stands so.
+    fn beside(main: &str, tree: &str, docker: i32, power: Power) -> Page {
         let home = tempfile::tempdir().expect("a folder");
         let company = home.path().join("company");
         fs::create_dir_all(home.path().join("cache")).expect("a cache");
@@ -109,6 +157,7 @@ impl Page {
             store: Arc::clone(&store),
             log: home.path().join("runs"),
             screens: Arc::new(Listed(Build::at(company.join("build")))),
+            docker: Some(Arc::new(Held(power))),
         });
         Page {
             home,
@@ -200,6 +249,28 @@ fn the_last_look_is_answered_until_the_next_is_ready() {
     page.go.send(()).expect("a machine");
 }
 
+/// Break: leave a hold's reason or its task unscreened, and the page names what it never shows.
+#[test]
+fn the_machine_stands_beside_the_disk_with_who_holds_it() {
+    let page = Page::open(CACHE, CACHE, 0);
+    let docker = page.ask(false).docker.expect("a machine");
+    let size = (docker.cores, docker.memory_gib, docker.minutes);
+    assert_eq!((docker.power, size), (Power::On, (4, 8, 30)));
+    let because: Vec<Option<&str>> = docker.holds.iter().map(|hold| hold.because.as_deref()).collect();
+    assert_eq!(
+        because,
+        [Some("the tests"), Some("a name the page does not show"), None]
+    );
+    let holder = |task: Option<&str>| {
+        Some(ShownHolder {
+            name: Some("dev-1".parse().expect("a name")),
+            task: task.map(|task| task.parse().expect("a task")),
+        })
+    };
+    let by: Vec<Option<ShownHolder>> = docker.holds.into_iter().map(|hold| hold.by).collect();
+    assert_eq!(by, [holder(Some("T-0001")), holder(None), None]);
+}
+
 /// Break: read the settings from the working tree.
 #[test]
 fn a_line_of_the_working_tree_alone_lets_nothing_go() {
@@ -225,6 +296,20 @@ fn all_stays_while_docker_does_not_answer() {
     assert!(looked.docker_off);
     assert!(looked.kinds.iter().all(|kind| kind.goes.is_empty()));
     assert!(page.has_package());
+}
+
+/// Breaks: judge by the settings while the machine starts; or call the look one that Docker answered.
+#[test]
+fn a_look_goes_by_the_machine_s_settings_only_while_it_is_off() {
+    for (power, off) in [(Power::Off, true), (Power::Starting, false)] {
+        let page = Page::beside(CACHE, CACHE, 1, power);
+        let own = page.home.path().join(".colima/default");
+        fs::create_dir_all(&own).expect("the machine's folder");
+        fs::write(own.join("colima.yaml"), "mounts:\n  - location: ~/shared\n").expect("its file");
+        let looked = page.looked();
+        assert_eq!((looked.by_settings, looked.docker_off), (off, !off), "{power:?}");
+        assert_eq!(looked.kinds[1].things, usize::from(off), "{power:?}");
+    }
 }
 
 /// Breaks: begin a second run at a second press; or show the page the old look once the run ended.

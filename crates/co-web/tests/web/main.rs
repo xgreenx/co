@@ -10,8 +10,8 @@ use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 
+use co_core::Way;
 use co_core::daemon::{Daemon, Reply, Route, Unanswered};
-use co_core::{PageLook, SignIn, Site, Way};
 use co_messages::button::{Sent, Stand};
 use co_messages::door::{
     AnswersRoute, BringRoute, Brings, Brought, BroughtBy, Encoded, Errand, Holds, Joined, Joins, JoinsRoute, Knock,
@@ -39,6 +39,7 @@ use co_page::talk::{self, Talk, TalkRoute};
 use co_page::tasks::{Standing, TasksRoute};
 use co_page::waits::{OnOwner, WaitsRoute};
 use co_page::wishes::{Wishes, WishesRoute};
+use co_shown::{PageLook, SignIn, Site};
 use co_watch::versions::{Document, Failed, VersionsRoute};
 use co_web::{AtDoor, CONNECTIONS, PAGES, Server};
 use flate2::read::GzDecoder;
@@ -1800,9 +1801,11 @@ fn each_ask_for_a_new_look_at_the_disk_reaches_the_daemon() {
         free: 7,
         kinds: Vec::new(),
         docker_off: false,
+        by_settings: false,
         freeing: None,
         run: None,
         run_failed: None,
+        docker: None,
     };
     let company = Company::default().replies::<DiskRoute>(&Reply::Answer(stands.clone()));
     let page = Page::of(company.clone());

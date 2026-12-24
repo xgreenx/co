@@ -37,10 +37,28 @@ const ANSWER_WRITE: Duration = Duration::from_secs(1);
 /// queue until one ends.
 pub const CONNECTIONS: usize = 16;
 /// How long a connection has to send its head, counted from accept: GitHub sends it at once.
-pub const HEAD_DEADLINE: Duration = Duration::from_secs(2);
+const HEAD_DEADLINE: Duration = Duration::from_secs(2);
 /// How long a connection has to send its head and body, counted from accept: well under the 10 s GitHub waits for
 /// an answer, so a slot frees itself.
-pub const READ_DEADLINE: Duration = Duration::from_secs(5);
+const READ_DEADLINE: Duration = Duration::from_secs(5);
+/// How long a connection has to send what it brings, counted from accept.
+#[derive(Clone, Copy, Debug)]
+pub struct Deadlines {
+    /// For its head.
+    pub head: Duration,
+    /// For its head and body.
+    pub read: Duration,
+}
+
+impl Default for Deadlines {
+    fn default() -> Deadlines {
+        Deadlines {
+            head: HEAD_DEADLINE,
+            read: READ_DEADLINE,
+        }
+    }
+}
+
 /// How long the daemon has to take an event; with the read deadline and the answer's write, GitHub has its answer
 /// within its 10 s.
 const HAND_OFF: Duration = Duration::from_secs(3);
@@ -55,11 +73,13 @@ pub struct Listener<D> {
     slots: Slots,
     bodies: Bodies,
     counts: Counts,
+    deadlines: Deadlines,
 }
 
 impl<D: Daemon + Sync> Listener<D> {
-    /// A listener checking deliveries with `secret` and handing their events to `daemon`.
-    pub fn new(secret: Secret, daemon: D) -> Listener<D> {
+    /// A listener checking deliveries with `secret` and handing their events to `daemon`; a connection has until
+    /// `deadlines`.
+    pub fn new(secret: Secret, daemon: D, deadlines: Deadlines) -> Listener<D> {
         Listener {
             secret,
             daemon,
@@ -67,6 +87,7 @@ impl<D: Daemon + Sync> Listener<D> {
             slots: Slots::new(CONNECTIONS),
             bodies: Bodies::new(BODIES),
             counts: Counts::default(),
+            deadlines,
         }
     }
 
@@ -124,7 +145,7 @@ impl<D: Daemon + Sync> Listener<D> {
     /// Reads one request off `stream` and answers it; `missing` hears of one GitHub is to send again.
     fn answer(&self, stream: TcpStream, missing: &SyncSender<()>) {
         let accepted = Instant::now();
-        let mut connection = Connection::new(stream, accepted + HEAD_DEADLINE);
+        let mut connection = Connection::new(stream, accepted + self.deadlines.head);
         let status = match self.take(&mut connection, accepted) {
             Ok(status) => status,
             Err(refused) => {
@@ -146,12 +167,12 @@ impl<D: Daemon + Sync> Listener<D> {
         }
     }
 
-    /// The checks in order: the head within [`HEAD_DEADLINE`] of `accepted`; a POST to `/github`; a length within the
-    /// cap; a signature; the body within what [`BODIES`] leaves, within [`READ_DEADLINE`] and
+    /// The checks in order: the head within its deadline from `accepted`; a POST to `/github`; a length within the
+    /// cap; a signature; the body within what [`BODIES`] leaves, within its deadline and
     /// its signature checked in constant time; only then the event's kind, the delivery's id and the body's JSON.
     fn take(&self, connection: &mut Connection<TcpStream>, accepted: Instant) -> Result<Status, Refused> {
         let head = RequestHead::read(connection, HEAD_MAX)?;
-        connection.until(accepted + READ_DEADLINE);
+        connection.until(accepted + self.deadlines.read);
         if head.method() != "POST" || head.path() != PATH {
             return Err(Refused::NotHook);
         }

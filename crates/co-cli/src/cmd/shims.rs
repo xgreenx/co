@@ -10,7 +10,7 @@ use clap::Subcommand;
 use co_command::ghapp::{App, AppConfig, GhApp, Operation};
 use co_command::git::GitSettings;
 use co_command::shim::{Advice, Public, Shim};
-use co_core::{Build, Env, Home, Refusal};
+use co_core::{Acts, Build, Env, Home, Refusal};
 use co_messages::queue::QueueCheck;
 
 use crate::cmd::env_file::EnvFile;
@@ -116,13 +116,14 @@ pub enum GhAppArgs {
         /// owner/name
         repo: String,
     },
-    /// git's credential helper; git runs it, with get, store or erase.
+    /// git's credential helper; git runs it, with get, store or erase. It gives the App's token where `acts.toml` has
+    /// the App push, and nothing where it names the owner.
     GitCredential {
         /// get, store or erase; any other is ignored, as gitcredentials(7) asks of a helper.
         operation: Operation,
     },
-    /// The real gh, as `bin/shims/gh` runs it: a read or `gh pr merge` on the owner's login, every other call with the
-    /// App's token for its repository.
+    /// The real gh, as `bin/shims/gh` runs it: a read on the owner's login or the App's, and a write on the login
+    /// `acts.toml` names for it: a merge on the owner's where it names none, every other on the App's.
     #[command(disable_help_flag = true)]
     Gh {
         /// gh's arguments.
@@ -142,7 +143,7 @@ impl GhAppArgs {
         };
         let answered = AppConfig::load(build).and_then(|config| {
             let app = App::new(config);
-            call.answer(&app, &app.cache, &mut io::stdin(), &mut io::stdout())
+            call.answer(&app, &Acts::installed(build), &mut io::stdin(), &mut io::stdout())
         });
         match answered {
             Ok(()) => ExitCode::SUCCESS,
@@ -196,11 +197,13 @@ impl RealGh<'_> {
             Ok(home) => env.0.insert("HOME".into(), home.path().into()),
             Err(e) => return format!("this user's home folder: {e}"),
         };
+        let acts = Acts::installed(self.build);
         let shim = Shim {
             real,
             env: &env,
             cwd,
             public: public.as_ref(),
+            acts: &acts,
         };
         let Advice { lines, input } = match shim.advice(&self.args, &mut io::stdin()) {
             Ok(advice) => advice,

@@ -4,20 +4,24 @@ use std::sync::Arc;
 
 use co_core::company::OWNER_WORD;
 use co_core::daemon::Serves as _;
-use co_core::details::Details;
-use co_core::{Blocker, Build, Clock, Config, Created, Line, Way};
+use co_core::details::{Details, His};
+use co_core::{Blocker, Build, Clock, Config, Created, DecisionId, Way};
+use co_ledger::decisions::Draft;
 use co_messages::awaited::Item;
 use co_messages::messages::mailroom::{History, Mailroom};
 use co_messages::messages::record::{Awaited, AwaitedEdited, AwaitedLater, Record};
 use co_messages::messages::room::Room;
 use co_messages::msg::buttons::KeptButtons;
 use co_messages::word::{Came, Form, Word, Words};
-use co_page::waits::{OnOwner, OwnerWaits, WaitingHold};
+use co_page::waits::{Ended, OnOwner, Owned, OwnerWaits, WaitingHold, WaitingItem};
+use co_shown::Line;
+use co_store::store::Store;
 
 use jiff::Timestamp;
 
 use crate::button::Told;
 use crate::day::{Page, assigned, at, blocker, created, linked, resolved, step};
+use crate::decisions::cart;
 use crate::talk::Everybody;
 
 /// A text that shows nothing of what turns it around, and carries its markup as it is.
@@ -63,6 +67,17 @@ pub(crate) fn details(undo: &str) -> Details {
         holds: ["dev-1", "T-0001/Menu"]
             .map(|text| text.parse().expect("a hold"))
             .into(),
+        his: None,
+    }
+}
+
+/// Item `n` of T-0001, whose first answer ends the decision `id`.
+fn ending(n: u32, id: DecisionId) -> Awaited {
+    let mut ending = details("Paint it again.");
+    ending.choices[0].replaces = Some(id);
+    Awaited {
+        details: Some(ending),
+        ..item(n, "Paint the cart blue")
     }
 }
 
@@ -159,6 +174,7 @@ impl Page {
             Arc::new(buttons)
         });
         OwnerWaits {
+            store: Arc::new(Store::folder(self.home.path().join("tasks"))),
             room,
             words: Arc::new(self.words(item(1, "Pick a name"))),
             buttons,
@@ -198,6 +214,88 @@ fn an_item_comes_whole_with_who_asks() {
     let read: Option<Details> = serde_json::from_str(&shown).expect("the same shape");
     assert_eq!(read, Some(details("Close it again.")));
     assert_eq!((waits.hidden, waits.unread), (0, 0));
+}
+
+/// Breaks: leave out what an answer ends; say of every answer that it does.
+#[test]
+fn an_answer_that_ends_a_decision_says_what_that_one_settled() {
+    let page = Page::open();
+    let red = page.says([cart()]).pop().expect("a decision");
+    let waits = page.waits(vec![ending(1, red)]);
+    let choices = &waits.items[0].details.as_ref().expect("the details").choices;
+    let ends: Vec<_> = choices.iter().map(|choice| choice.ends.as_ref()).collect();
+    let [Some(Ended::Decision { id, settles }), None] = ends[..] else {
+        panic!("the first alone ends one: {ends:?}");
+    };
+    assert_eq!((*id, settles.as_str()), (red, "The cart is red."));
+}
+
+/// Breaks: hold the item back with the decision, or say what that one settled.
+#[test]
+fn an_answer_that_ends_a_decision_the_page_may_not_show_stays_and_does_not_name_it() {
+    let page = Page::open();
+    let named = |settles: &str| Draft {
+        settles: settles.into(),
+        ..cart()
+    };
+    let secret = format!("Use npm_{}", "a1B2c3D4e5F6".repeat(3));
+    let recorded_elsewhere = Draft {
+        task: Some("T-0008".into()),
+        ..cart()
+    };
+    let held = page.says([named("The till of T-0008 is red."), named(&secret), recorded_elsewhere]);
+    let nobodys = "P-0999".parse().expect("a decision");
+    let items: Vec<Awaited> = held
+        .into_iter()
+        .chain([nobodys])
+        .zip(1..)
+        .map(|(id, n)| ending(n, id))
+        .collect();
+    let waits = page.waits(items);
+    assert_eq!(waits.hidden, 0);
+    let ends = |item: &WaitingItem| item.details.as_ref().expect("the details").choices[0].ends.clone();
+    assert_eq!(
+        waits.items.iter().map(ends).collect::<Vec<_>>(),
+        vec![Some(Ended::Earlier); 4]
+    );
+}
+
+/// Breaks: leave out what a decision keeps; or show the words of one that names what the page never shows.
+#[test]
+fn an_item_says_what_makes_it_the_owners_to_decide() {
+    let page = Page::open();
+    let keeping = |keeps: &str| Draft {
+        keeps: Some(keeps.into()),
+        ..cart()
+    };
+    let kept = page.says([keeping("each new colour"), keeping("the till of T-0008")]);
+    let decisions = kept.into_iter().map(His::Decision);
+    let items = decisions
+        .chain([His::Topic("prices".into())])
+        .zip(1..)
+        .map(|(his, n)| Awaited {
+            details: Some(Details {
+                his: Some(his),
+                ..details("Close it again.")
+            }),
+            ..item(n, "Pick a name")
+        });
+    let waits = page.waits(items.collect());
+    assert_eq!(waits.hidden, 0);
+    let his: Vec<_> = waits
+        .items
+        .iter()
+        .map(|item| item.details.as_ref().expect("the details").his.as_ref())
+        .collect();
+    let [
+        Some(Owned::Decision { id: _, keeps }),
+        Some(Owned::Earlier),
+        Some(Owned::Topic(topic)),
+    ] = his[..]
+    else {
+        panic!("a decision, one unnamed and a topic: {his:?}");
+    };
+    assert_eq!((keeps.as_str(), topic.as_str()), ("each new colour", "prices"));
 }
 
 /// Break: leave the answer out, or read it from anything else than the log.

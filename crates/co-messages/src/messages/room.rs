@@ -7,7 +7,8 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, OnceLock, PoisonError};
 use std::time::Instant;
 
-use co_core::{At, PullRequestRef, RunRef, Sha};
+use co_core::{At, PullRequestRef, Refusal, RunRef, Sha, TaskId};
+use co_store::raised::{TaskQuestions, TellsQuestions};
 
 use super::mailroom::{Mailroom, MailroomError, Tail};
 use super::record::{Ending, Merge, MessageId, Record, RunNow};
@@ -94,6 +95,12 @@ impl Moves {
             Part::Disk => &self.disk,
             Part::Deploys => &self.deploys,
         }
+    }
+}
+
+impl TellsQuestions for Room {
+    fn of(&self, tasks: &[TaskId]) -> Result<TaskQuestions, Refusal> {
+        Ok(self.read(|mailroom| mailroom.questions().of(tasks)))
     }
 }
 

@@ -7,10 +7,14 @@ use std::ffi::OsString;
 use std::fs;
 use std::path::PathBuf;
 
-use co_core::{Build, Home, RoleSettings, WakeServers};
+use co_core::{Build, Home, RoleSettings};
 use co_store::roster::{Member, Roster, RosterError};
 use co_store::store::Store;
 
+use crate::servers::WakeServers;
+
+/// The folder of review results in the work folder, where no member of its name works.
+const PASSES: &str = "review-pass";
 /// Built-in tools no card uses: artifacts and designs, schedules and pushes to the owner's devices, notebooks, LSP,
 /// the Skill tool (cards read a skill with cat), plugin and skill searches, and questions or plans for a person a wake
 /// turn does not have.
@@ -101,7 +105,7 @@ impl Profile {
             .name
             .split('-')
             .all(|part| !part.is_empty() && part.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit()));
-        let reserved = [home.watcher(), home.review_pass()]
+        let reserved = [home.watcher(), home.work().join(PASSES)]
             .iter()
             .any(|folder| folder.file_name().is_some_and(|name| *name == *self.name));
         if !plain || reserved {

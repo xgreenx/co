@@ -1,7 +1,7 @@
 //! What an item that waits for the owner says of itself: read from a command's options, and whole or refused.
 
-use co_core::LONGEST_TEXT;
-use co_core::details::{Choice, Details, Draft, DraftError, Hint, Hold, Say};
+use co_core::details::{Choice, ChoiceError, Details, Draft, DraftError, Hint, His, Hold, Say};
+use co_core::{DecisionId, LONGEST_TEXT};
 
 /// The answer `text`.
 fn say(text: &str) -> Say {
@@ -74,6 +74,23 @@ fn an_answer_is_short_and_says_what_follows() {
     }
 }
 
+/// Breaks: keep the decision in the answer's words; write the field where there is none, and every item gets another
+/// mark.
+#[test]
+fn an_answer_names_the_decision_it_replaces() {
+    let choice: Choice = "yes (replaces P-0007): it goes live".parse().expect("a choice");
+    assert_eq!((choice.say.as_str(), choice.then.as_str()), ("yes", "it goes live"));
+    assert_eq!(choice.replaces, Some(DecisionId::after(6)));
+    assert_eq!(choice.to_string(), "yes (replaces P-0007): it goes live");
+    let wrong = "yes (replaces nothing): it goes live".parse::<Choice>();
+    assert_eq!(wrong, Err(ChoiceError::Replaces("nothing".to_owned())));
+
+    let plain: Choice = "yes: it goes live".parse().expect("a choice");
+    let kept = serde_json::to_string(&plain).expect("a line");
+    assert!(!kept.contains("replaces"), "{kept}");
+    assert_eq!(serde_json::from_str::<Choice>(&kept).expect("a choice"), plain);
+}
+
 /// Break: read a task's id, or an item's number, as a member's name, and its sign stands on nobody.
 #[test]
 fn what_stands_still_is_a_member_a_task_s_row_or_an_item() {
@@ -134,6 +151,23 @@ fn details_without_an_end_are_read_and_an_edit_asks_for_it() {
         whole.over(Some(&old), &say("yes")),
         Err(DraftError::Missing(vec!["--by"]))
     );
+}
+
+/// A later co may write another reason. Break: refuse one, and a log with it doesn't open after a step back.
+#[test]
+fn details_whose_reason_this_co_does_not_know_are_read_without_it() {
+    let plain = draft(&["yes: it goes live", "no: it waits"])
+        .over(None, &say("yes"))
+        .expect("whole details");
+    let named = Details {
+        his: Some(His::Topic("deploy".to_owned())),
+        ..plain.clone()
+    };
+    let line = serde_json::to_string(&named).expect("JSON");
+    assert_eq!(serde_json::from_str::<Details>(&line).expect("details"), named);
+    let later = line.replace(r#"{"topic":"deploy"}"#, r#"{"weather":["rain"]}"#);
+    assert_ne!(later, line);
+    assert_eq!(serde_json::from_str::<Details>(&later).expect("later details"), plain);
 }
 
 /// Break: take a task left out for none, and an item stands without its task by mistake.

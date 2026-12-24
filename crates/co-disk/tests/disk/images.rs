@@ -64,7 +64,8 @@ impl CommandRunner for Docker {
 }
 
 /// Breaks: count the download for the size; go by an image's first name alone; remove one that a container was made from,
-/// one the settings do not name, or one no registry confirms; or let Docker remove its parents too.
+/// or while nobody can say, one the settings do not name, or one no registry confirms; or let Docker remove its parents
+/// too.
 #[test]
 fn an_image_goes_only_where_its_registry_holds_it_and_no_container_was_made_from_it() {
     let mut home = Home::new();
@@ -76,7 +77,7 @@ fn an_image_goes_only_where_its_registry_holds_it_and_no_container_was_made_from
         home: home.folder.path(),
         runner: &docker,
     };
-    let users = Users::now(&docker);
+    let users = Users::now(&docker, None);
     let look = disk.look(SystemClock.now().into(), &users).expect("a look");
     let seen = look.kinds.into_iter().find(|kind| kind.kind == KindName::Images);
     let seen = seen.expect("the images");
@@ -107,11 +108,20 @@ fn an_image_goes_only_where_its_registry_holds_it_and_no_container_was_made_from
         ]
     );
 
+    // Docker went off after it named its images.
+    let off = Users {
+        docker_off: true,
+        ..Users::default()
+    };
+    let look = disk.look(SystemClock.now().into(), &Ok(off)).expect("a look");
+    let unknown = look.kinds.into_iter().find(|kind| kind.kind == KindName::Images);
+    assert_eq!(unknown.expect("the images").goes, []);
+
     let log = RunLog::at(home.path("runs.jsonl"));
     let run = Run {
         disk: &disk,
         log: &log,
-        users: &|| Users::now(&docker),
+        users: &|| Users::now(&docker, None),
         stopped: &|| false,
         clock: &SystemClock,
     };

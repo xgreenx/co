@@ -2,18 +2,18 @@
 //! lives; `<id>.build`, which what it started holds; `<id>.log`, the output; and `<id>.out` once somebody took it out.
 
 use std::collections::BTreeSet;
-use std::fs::{self, DirBuilder, File, TryLockError};
+use std::fs::{self, File, TryLockError};
 use std::io::{self, Read as _, Seek as _, Write as _};
 use std::num::NonZeroUsize;
-use std::os::unix::fs::{DirBuilderExt as _, MetadataExt as _, OpenOptionsExt as _};
+use std::os::unix::fs::{MetadataExt as _, OpenOptionsExt as _};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::mpsc;
 use std::thread;
 use std::time::Duration;
 
-use co_core::{At, Home, Refusal, Replace as _};
-use co_sys::NewSession as _;
+use co_core::{At, Home, IfThere as _, Refusal, Replace as _};
+use co_sys::{NewSession as _, OwnFolder as _};
 use jiff::{SignedDuration, Timestamp};
 use rustix::io::Errno;
 use rustix::process::{Pid, Signal, kill_process_group};
@@ -26,7 +26,7 @@ use crate::entry::{Entry, Out, State, VERSION, What};
 /// number given.
 const ORDER: &str = "order";
 /// How long a run told to end has before it is killed.
-const GRACE: Duration = Duration::from_secs(10);
+pub const GRACE: Duration = Duration::from_secs(10);
 /// How long the files of a run that is over stay.
 const KEPT: SignedDuration = SignedDuration::from_hours(7 * 24);
 /// The queue's folder, among the members' clones.
@@ -139,11 +139,7 @@ impl Runs {
     /// The queue in `folder`, which is made, for its owner alone, where it is missing.
     pub fn at(folder: impl Into<PathBuf>) -> Result<Runs, RunsError> {
         let folder = folder.into();
-        DirBuilder::new()
-            .recursive(true)
-            .mode(0o700)
-            .create(&folder)
-            .map_err(RunsError::io(&folder))?;
+        folder.make_own().map_err(RunsError::io(&folder))?;
         Ok(Runs { folder })
     }
 
@@ -230,10 +226,7 @@ impl Runs {
         // Its own file goes last: it is what the folder lists a run by.
         for kind in ["log", "build", "out", "lock", "json"] {
             let path = self.file(id, kind);
-            match fs::remove_file(&path) {
-                Err(error) if error.kind() != io::ErrorKind::NotFound => return Err(RunsError::io(&path)(error)),
-                _ => {}
-            }
+            fs::remove_file(&path).if_there().map_err(RunsError::io(&path))?;
         }
         Ok(())
     }
@@ -252,9 +245,8 @@ impl Runs {
 
     /// A document of the folder; none where there is no such file.
     fn read<T: DeserializeOwned>(path: &Path) -> Result<Option<T>, RunsError> {
-        let bytes = match fs::read(path) {
-            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
-            read => read.map_err(RunsError::io(path))?,
+        let Some(bytes) = fs::read(path).if_there().map_err(RunsError::io(path))? else {
+            return Ok(None);
         };
         serde_json::from_slice(&bytes)
             .map(Some)
@@ -266,9 +258,8 @@ impl Runs {
 
     /// Whether somebody holds the lock at `path`.
     fn held(path: &Path) -> Result<bool, RunsError> {
-        let file = match File::open(path) {
-            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(false),
-            opened => opened.map_err(RunsError::io(path))?,
+        let Some(file) = File::open(path).if_there().map_err(RunsError::io(path))? else {
+            return Ok(false);
         };
         match file.try_lock_shared() {
             Ok(()) => Ok(false),
@@ -279,10 +270,10 @@ impl Runs {
 
     /// Waits until nobody holds the lock at `path`.
     fn freed(path: &Path) -> Result<(), RunsError> {
-        match File::open(path) {
-            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
-            opened => opened.and_then(|file| file.lock_shared()).map_err(RunsError::io(path)),
-        }
+        let Some(file) = File::open(path).if_there().map_err(RunsError::io(path))? else {
+            return Ok(());
+        };
+        file.lock_shared().map_err(RunsError::io(path))
     }
 
     /// Whether `lock` is the lock file of run `id`.
@@ -395,9 +386,9 @@ impl Runs {
         Ok(())
     }
 
-    /// Takes run `id` out: its process and all it started end, by force once they had [`GRACE`]. False when something
-    /// it started goes on, outside its group.
-    pub fn take_out(&self, id: u64, out: &Out) -> Result<bool, RunsError> {
+    /// Takes run `id` out: its process and all it started end, by force once they had `grace`, in a command [`GRACE`].
+    /// False when something it started goes on, outside its group.
+    pub fn take_out(&self, id: u64, out: &Out, grace: Duration) -> Result<bool, RunsError> {
         let order = self.order()?;
         let seen = self.one(id)?;
         if !seen.state.open() {
@@ -429,7 +420,7 @@ impl Runs {
             let runs = self.clone();
             let (told, gone) = mpsc::channel();
             thread::spawn(move || told.send(runs.gone(id)));
-            if gone.recv_timeout(GRACE).is_ok() {
+            if gone.recv_timeout(grace).is_ok() {
                 return Ok(true);
             }
         }

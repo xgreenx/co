@@ -4,7 +4,7 @@ use std::fs;
 use std::io;
 use std::path::PathBuf;
 
-use co_core::{Refusal, Replace as _};
+use co_core::{IfThere as _, Refusal, Replace as _};
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 use thiserror::Error;
@@ -54,12 +54,12 @@ pub struct StateFile<T> {
 impl<T: DeserializeOwned + Default> StateFile<T> {
     /// The state saved at `path`; the default state where none was saved yet.
     pub fn open(path: PathBuf) -> Result<StateFile<T>, StateError> {
-        let saved = match fs::read(&path) {
-            Ok(bytes) => serde_json::from_slice(&bytes).map_err(|error| StateError::Shape {
+        let saved = match fs::read(&path).if_there() {
+            Ok(Some(bytes)) => serde_json::from_slice(&bytes).map_err(|error| StateError::Shape {
                 path: path.clone(),
                 error,
             })?,
-            Err(error) if error.kind() == io::ErrorKind::NotFound => T::default(),
+            Ok(None) => T::default(),
             Err(error) => return Err(StateError::Read { path, error }),
         };
         Ok(StateFile { path, saved })

@@ -2,8 +2,9 @@
 
 use std::slice;
 
-use co_core::{At, Held, Line, Repo};
+use co_core::{At, Repo};
 use co_messages::button::{Act, LastFailure, Mark, Ready, Shown, Stand};
+use co_shown::{Held, Line};
 use serde::{Deserialize, Serialize};
 
 use crate::reader::Reader;
@@ -115,6 +116,9 @@ pub struct WaitingFact {
 /// A member's hold on what a button merges.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct WaitingHolder {
+    /// The pull request held, where the button's own joins it; none for the button's own.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub part: Option<Line>,
     /// Who holds it.
     pub by: Line,
     /// Since when.
@@ -172,7 +176,9 @@ impl Reader {
             },
             Stand::Held { by, why, failed } => {
                 let holds = by.iter().map(|hold| {
+                    let part = (act.pr() != Some(&hold.pr)).then(|| page(&hold.pr.to_string()));
                     Ok(WaitingHolder {
+                        part: part.transpose()?,
                         by: line(&hold.by)?,
                         since: hold.at,
                         reason: self.each(slice::from_ref(&hold.reason), repos)?,

@@ -10,6 +10,7 @@ use co_core::{
 };
 use co_github::GitHub;
 use co_store::roster::{Member, Roster, Session};
+use co_store::store::{Store, StoreError};
 use co_store::task::{Task, TaskFile, Tasks};
 use jiff::civil::Date;
 use similar::{ChangeTag, TextDiff};
@@ -308,12 +309,20 @@ impl<'a> Lines<'a> {
 /// push gate's authors come from it, so either writes only while the file reads exactly so.
 pub(crate) struct LastPlanned<'a> {
     /// The task.
-    pub task_id: &'a str,
+    task_id: &'a str,
     /// The text `co plan` last wrote; empty when it wrote none.
-    pub text: String,
+    text: String,
 }
 
-impl LastPlanned<'_> {
+impl<'a> LastPlanned<'a> {
+    /// The plan of `task_id` as `store`'s last commit holds it from `co plan`.
+    pub fn of(store: &Store, task_id: &'a str) -> Result<LastPlanned<'a>, StoreError> {
+        Ok(LastPlanned {
+            task_id,
+            text: store.snapshot()?.planned(task_id)?,
+        })
+    }
+
     /// Why a write over `held` is refused: rows, or else the header, read otherwise than `co plan` last wrote them.
     pub fn refusal(&self, held: &str) -> Option<Refusal> {
         if held == self.text {
@@ -457,11 +466,11 @@ impl Planned {
 
     /// The lines the write added or changed, trimmed.
     pub fn added(&self) -> BTreeSet<String> {
-        let diff = self.diff();
-        diff.lines()
-            .filter(|line| !line.starts_with("+++"))
-            .filter_map(|line| line.strip_prefix('+'))
-            .map(|line| line.trim().to_owned())
+        let (before, after) = (Lines::of(&self.before), Lines::of(&self.after));
+        TextDiff::from_slices(&before.0, &after.0)
+            .iter_all_changes()
+            .filter(|change| change.tag() == ChangeTag::Insert)
+            .map(|change| change.value().trim().to_owned())
             .collect()
     }
 

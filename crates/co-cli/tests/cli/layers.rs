@@ -1,14 +1,28 @@
 //! The layer table: every workspace crate names its layer, and depends only on crates of a lower layer; its tests
 //! also use the test drivers of a crate marked `harness`. Every crate takes the workspace's lints, which forbid
-//! `unsafe`, but the one marked `unsafe_allowed`. A library or binary that builds no test program holds no test, and
-//! no two test programs share a name.
+//! `unsafe`, but the one marked `unsafe_allowed`. A library or binary that builds no test program holds no test. No
+//! two test programs share a name, and a crate's tests are one program but for those in [`APART`]. The crate below all
+//! others names the most lines its source may have.
 
 use cargo_metadata::{DependencyKind, Metadata, MetadataCommand, Package, Target};
 use serde::Deserialize;
 use std::collections::BTreeMap;
 use std::error::Error;
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
+
+/// The test programs beside their crate's own, each `<crate>: <program>`, since `cargo test` runs a program's tests as
+/// threads of one process. Each is linked in every build of the crate's tests.
+const APART: [&str; 4] = [
+    // It runs a binary it has just written, which Linux refuses while a child another test started still holds it open.
+    "co-cli: update",
+    // Its code takes over its process's signals.
+    "co-command: timeout",
+    // A child another test starts holds a copy of a listener until it execs.
+    "co-core: daemon_client",
+    // A child another test starts holds a copy of the publisher's lock until it execs.
+    "co-store: publish",
+];
 
 /// A lint table: each tool's lints by name, each with its level, or its level and priority.
 type LintTable = BTreeMap<String, BTreeMap<String, Lint>>;
@@ -81,6 +95,8 @@ struct Place {
     /// The crate leaves the workspace's `unsafe_code = "forbid"`.
     #[serde(default)]
     unsafe_allowed: bool,
+    /// The most lines its source may have; none for a crate that may grow.
+    lines: Option<usize>,
 }
 
 impl Place {
@@ -199,6 +215,49 @@ impl Workspace {
         Ok(found)
     }
 
+    /// The crates that name the most lines their source may have.
+    fn bounded(&self) -> Vec<String> {
+        self.places()
+            .into_iter()
+            .filter_map(|(name, place)| place.ok()?.lines.map(|_| name))
+            .collect()
+    }
+
+    /// Each crate whose source has more lines than its manifest allows.
+    fn outgrown(&self) -> Result<Vec<String>, Box<dyn Error>> {
+        let mut found = Vec::new();
+        for package in self.0.workspace_packages() {
+            let Some(most) = Place::try_from(package)?.lines else {
+                continue;
+            };
+            let mut lines = 0;
+            for file in Workspace::sources(package)? {
+                lines += fs::read_to_string(file)?.lines().count();
+            }
+            if lines > most {
+                found.push(format!("{}: {lines} lines, at most {most}", package.name));
+            }
+        }
+        Ok(found)
+    }
+
+    /// The Rust files under the `src/` of `package`.
+    fn sources(package: &Package) -> Result<Vec<PathBuf>, Box<dyn Error>> {
+        let mut found = Vec::new();
+        let mut folders = vec![package.manifest_path.with_file_name("src").into_std_path_buf()];
+        while let Some(folder) = folders.pop() {
+            for entry in fs::read_dir(&folder)? {
+                let path = entry?.path();
+                if path.is_dir() {
+                    folders.push(path);
+                } else if path.extension().is_some_and(|extension| extension == "rs") {
+                    found.push(path);
+                }
+            }
+        }
+        Ok(found)
+    }
+
     /// Each name that test programs of more than one crate have, with those crates.
     fn shared_test_names(&self) -> Vec<String> {
         let mut crates: BTreeMap<&str, Vec<&str>> = BTreeMap::new();
@@ -213,6 +272,20 @@ impl Workspace {
             .collect()
     }
 
+    /// The test programs of each crate beside the one of its folder, each `<crate>: <program>`, in the order of names.
+    fn programs_apart(&self) -> Vec<String> {
+        let mut apart = Vec::new();
+        for package in self.0.workspace_packages() {
+            let mut tests: Vec<&Target> = package.targets.iter().filter(|target| target.is_test()).collect();
+            if let Some(own) = tests.iter().position(|test| test.src_path.ends_with("main.rs")) {
+                tests.remove(own);
+            }
+            apart.extend(tests.iter().map(|test| format!("{}: {}", package.name, test.name)));
+        }
+        apart.sort();
+        apart
+    }
+
     /// Each line that marks a test under the `src/` of a crate with a library or binary there set `test = false`:
     /// cargo builds no test program for that target, so its tests never run, and no lint names them.
     fn unrun_tests(&self) -> Result<Vec<String>, Box<dyn Error>> {
@@ -223,23 +296,12 @@ impl Workspace {
             if !package.targets.iter().any(untested) {
                 continue;
             }
-            let mut folders = vec![src.into_std_path_buf()];
-            while let Some(folder) = folders.pop() {
-                for entry in fs::read_dir(&folder)? {
-                    let path = entry?.path();
-                    if path.is_dir() {
-                        folders.push(path);
-                        continue;
-                    }
-                    if path.extension().is_none_or(|extension| extension != "rs") {
-                        continue;
-                    }
-                    let shown = path.strip_prefix(&self.0.workspace_root)?.display();
-                    for (at, line) in fs::read_to_string(&path)?.lines().enumerate() {
-                        let line = line.trim_start();
-                        if line.starts_with("#[test]") || line.starts_with("#[tokio::test") {
-                            found.push(format!("{shown}:{}", at + 1));
-                        }
+            for path in Workspace::sources(package)? {
+                let shown = path.strip_prefix(&self.0.workspace_root)?.display();
+                for (at, line) in fs::read_to_string(&path)?.lines().enumerate() {
+                    let line = line.trim_start();
+                    if line.starts_with("#[test]") || line.starts_with("#[tokio::test") {
+                        found.push(format!("{shown}:{}", at + 1));
                     }
                 }
             }
@@ -319,6 +381,16 @@ fn every_crate_takes_the_workspace_lints_but_the_one_marked_unsafe_allowed() -> 
     Ok(())
 }
 
+/// A change of `co-core` builds every other crate again, so what only some of them use stands in a crate above it.
+/// Break: take `lines` out of its manifest, or set it to 100.
+#[test]
+fn co_core_alone_is_bounded_and_keeps_its_bound() -> Result<(), Box<dyn Error>> {
+    let workspace = Workspace::read()?;
+    assert_eq!(workspace.bounded(), ["co-core"]);
+    assert_eq!(workspace.outgrown()?, Vec::<String>::new());
+    Ok(())
+}
+
 /// Break: leave `license.workspace` out of one crate.
 #[test]
 fn every_crate_carries_the_licence() -> Result<(), Box<dyn Error>> {
@@ -344,6 +416,13 @@ fn a_target_that_builds_no_test_program_holds_no_test() -> Result<(), Box<dyn Er
 #[test]
 fn every_test_program_has_a_name_of_its_own() -> Result<(), Box<dyn Error>> {
     assert_eq!(Workspace::read()?.shared_test_names(), Vec::<String>::new());
+    Ok(())
+}
+
+/// Break: move a crate's test file beside its folder of tests.
+#[test]
+fn a_crate_s_tests_are_one_program_but_for_those_named() -> Result<(), Box<dyn Error>> {
+    assert_eq!(Workspace::read()?.programs_apart(), APART);
     Ok(())
 }
 

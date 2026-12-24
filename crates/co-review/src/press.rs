@@ -2,13 +2,15 @@
 //! and what stops it.
 
 use co_core::company::OWNER;
-use co_core::{Buttons, Critical, Doing, PullRequestRef, Refusal, Ruling, Sha};
+use co_core::{Critical, PullRequestRef, Refusal, Ruling, Sha};
 use co_github::{Carry, FileDiff, Gh, GitHub, GitHubError, MergeMethod, MergeStatus};
 use co_messages::button::fixed::{Fixed, Look};
-use co_messages::button::{Act, Shown, ShownPart};
+use co_messages::button::{Act, Buttons, Doing, Shown, ShownPart};
+use co_messages::queue::HeldPr;
+use co_store::task::{Task, Tasks as _};
 
 use crate::company::{Company, CompanyError};
-use crate::merge::{MergeRequest, Stop, StopKind};
+use crate::merge::{MergeRequest, PartStop, Stop, StopKind};
 use crate::state::State;
 
 impl State {
@@ -58,6 +60,25 @@ impl<'a> Company<'a> {
         })
     }
 
+    /// The holds on the requests that `request` joins, then each of these whose task asks the owner, with that task.
+    /// Nothing tells a press that it is of a joint request but the parts its head holds.
+    fn parts(&self, github: &impl GitHub, request: MergeRequest) -> Result<(Vec<HeldPr>, Vec<String>), CompanyError> {
+        let (mut held, mut asking) = (Vec::new(), Vec::new());
+        // Its description is read from GitHub only where a hold may stand or a task asks at all.
+        if !self.holds.may_be() && self.store.tasks()?.tasks.iter().all(Task::merges_without_owner) {
+            return Ok((held, asking));
+        }
+        for stop in self.stopped_parts(github, &MergeRequest { joint: true, ..request })? {
+            match stop {
+                PartStop::Held(hold) => held.push(hold),
+                PartStop::AsksOwner { part, task } => {
+                    asking.push(format!("{part}, which it joins: {}", Critical::Task(task)));
+                }
+            }
+        }
+        Ok((held, asking))
+    }
+
     /// `why` in the words written for its path, where somebody wrote some.
     fn plain(why: Critical) -> String {
         match why {
@@ -95,7 +116,8 @@ impl<'a> Company<'a> {
     /// request's. A merge has a button unless GitHub itself refuses it, but for an approval that the press gives first
     /// and a draft that it marks ready: every stop of the company's own is a note there. An approval has one while the
     /// pull request is open at the act's head, and what keeps that from merging is read with it. A member's hold
-    /// on a merge is not told here: whoever takes the press looks for one.
+    /// on the merged request itself is not told here, only one on a request it joins: whoever takes the press looks for
+    /// the first.
     pub fn before_press(
         &mut self,
         github: &impl GitHub,
@@ -192,9 +214,14 @@ impl<'a> Company<'a> {
                 "{OWNER} opened {pr}, and GitHub lets nobody approve their own."
             ));
         }
+        let (held, asking) = self.parts(github, request)?;
+        if merges.is_some() && !held.is_empty() {
+            return Ok(Some(Look::Held { by: held, why }));
+        }
         if !why.is_empty() {
             return Ok(Some(Look::Stopped(why)));
         }
+        notes.extend(HeldPr::closes(&held));
 
         let paths: Vec<String> = files.iter().flat_map(FileDiff::paths).map(str::to_owned).collect();
         let says = buttons.meaning(Doing::Merge {
@@ -214,8 +241,13 @@ impl<'a> Company<'a> {
             more.push(ShownPart::new("Approved by", approvers.join(", ")));
         }
         let table = &self.config.approvals.merge;
-        if let Ruling::Owner(why) = state.approved.said.ruling(table, &pr.repo, &files) {
-            more.push(ShownPart::new("It needs you for", Self::plain(why)));
+        let mut needs = match state.approved.said.ruling(table, &pr.repo, &files) {
+            Ruling::Owner(why) => vec![Self::plain(why)],
+            Ruling::Company => Vec::new(),
+        };
+        needs.extend(asking);
+        if !needs.is_empty() {
+            more.push(ShownPart::new("It needs you for", needs.join("; ")));
         }
         if merges.is_none() && by_itself {
             let lands = "This approval merges it: GitHub does so by itself once nothing else is missing.";

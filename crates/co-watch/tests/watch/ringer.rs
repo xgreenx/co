@@ -1973,11 +1973,14 @@ fn a_hold_right_before_a_wakes_pid_is_saved_ends_it() {
     held.recv_timeout(HEARD_WITHIN).unwrap();
     ringing.turn();
     assert!(bench.machine.ended.lock().unwrap().is_empty(), "no pid is known yet");
-    save.send(()).unwrap();
     let saved = Instant::now();
-    ringing.turn();
-    assert!(saved.elapsed() < HEARD_WITHIN, "it ended by itself");
+    save.send(()).unwrap();
+    // macOS may tell of one append twice, as grown and as written, so a turn here may be the log's once more.
+    while bench.machine.ended.lock().unwrap().is_empty() && saved.elapsed() < HEARD_WITHIN {
+        ringing.turn();
+    }
     assert_eq!(*bench.machine.ended.lock().unwrap(), [(4242, false)], "asked to end");
+    assert!(saved.elapsed() < HEARD_WITHIN, "it ended by itself");
     over.send(()).unwrap();
 }
 

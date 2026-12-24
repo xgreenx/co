@@ -13,12 +13,11 @@ use std::str::FromStr;
 use std::sync::Arc;
 
 use clap::{Args, Subcommand};
-use co_core::company::{OWNER, OWNER_WORD};
+use co_core::company::OWNER;
 use co_core::daemon::ask;
-use co_core::details::Draft;
 use co_core::{
-    Acts, ActsError, At, Body, CompanySession, Config, Decision, DecisionId, MANAGER, PullRequestRef, QuestionId,
-    Refusal, Routing, Row, SessionRecords, Sha, Subject, System, TEAM_LEAD, TaskId, Verdict,
+    Acts, ActsError, At, Body, CompanySession, Config, Decision, DecisionId, MANAGER, PullRequestRef, Refusal, Routing,
+    Row, Sha, ShortSha as _, Subject, TEAM_LEAD, TaskId, Verdict,
 };
 use co_github::{AskAgain, Carry, Gh, Git, GitHub, GitReads, Known};
 use co_ledger::decisions::Ledger;
@@ -32,7 +31,6 @@ use co_messages::queue::{
     HeldPr, HoldPr, HoldRoute, HoldsRoute, Item, MergeLinesRoute, QueueCheck, Resolve, ResolveRoute, ReviewAsk, Stop,
     UnholdRoute,
 };
-use co_review::block::Block;
 use co_review::change::Checkout;
 use co_review::company::{Assignment, Company};
 use co_review::diff::DiffAsk;
@@ -42,9 +40,9 @@ use co_review::link::{Link, LinkedFrom, Linking};
 use co_review::live::Live;
 use co_review::merge::{Attempt, MergeRequest, Merged, Merging};
 use co_review::plan::{Freed, HandFile, Planned, Rewrite};
-use co_review::questions::Questions;
 use co_review::verdict::{Judgment, Word};
 use co_staff::card::RECENT_ASK;
+use co_store::raised::{TaskQuestions, TellsQuestions};
 use co_store::roster::{Directory, Member, Roster};
 use co_store::store::Store;
 use co_store::task::{Carries, CarryError, Entry, Step, Task, Tasks};
@@ -54,10 +52,10 @@ use co_watch::ring::Processes;
 use jiff::tz::TimeZone;
 use jiff::{SignedDuration, Timestamp};
 
-use crate::cmd::awaited::{DetailsArgs, Hinted};
 use crate::cmd::doers::CompanyDoers;
 use crate::cmd::msg::ring::Machine;
 use crate::cmd::msg::{ANSWER, BodyFile, Print, Sent};
+use crate::cmd::question::BlockArgs;
 use crate::cmd::reading::AppReads;
 use crate::main_head::MainHead;
 use crate::{Checked, Command, Context};
@@ -74,9 +72,9 @@ pub enum CompanyArgs {
     /// A PR of a task.
     #[command(subcommand)]
     Pr(PrArgs),
-    /// Record a blocker; co addresses it by the escalation chain.
+    /// Ask a question that holds its task: until the answer the task has no other move. For the rest it is `co ask`.
     Block(BlockArgs),
-    /// Record the decision on a blocker.
+    /// Record the decision on a blocker `B1`; a question, `Q-0001`, takes `co answer`.
     Resolve(ResolveArgs),
 }
 
@@ -158,28 +156,7 @@ pub enum ForwardArgs {
     },
 }
 
-/// `co block`: a blocker of a task.
-#[derive(Debug, Args)]
-pub struct BlockArgs {
-    /// The task.
-    id: TaskId,
-    /// What blocks.
-    what: String,
-    /// An option to choose from; once per option. A blocker to the owner takes `--choice` in its place.
-    #[arg(long = "option", conflicts_with = "choices")]
-    options: Vec<String>,
-    /// The option this session recommends.
-    #[arg(long)]
-    recommend: String,
-    /// The escalation topic whose owner it goes to, instead of the role's chain.
-    #[arg(long)]
-    topic: Option<String>,
-    /// What the owner needs to decide on it, for a blocker to the owner: each option of it but `--holds`.
-    #[command(flatten)]
-    details: DetailsArgs,
-}
-
-/// `co resolve`: the decision on a blocker.
+/// `co resolve`: the decision on a blocker of the task's own log; a question takes `co answer`.
 #[derive(Debug, Args)]
 pub struct ResolveArgs {
     /// The task.
@@ -295,8 +272,7 @@ impl Command for ForwardArgs {
             ForwardArgs::Handover { old, new } => {
                 // The user database's home, where `co` reads its own session: `HOME` points at no records of a
                 // command's choosing.
-                let user = crate::Company::user_home()?;
-                let moved = co.handover(&old, &new, &SessionRecords(user.claude_sessions()))?;
+                let moved = co.handover(&old, &new, &crate::Company::user_records()?)?;
                 match moved.is_empty() {
                     true => out.print(format_args!("{old} manages no open task\n"))?,
                     false => out.print(moved.iter().map(|line| format!("{line}\n")).collect::<String>())?,
@@ -368,49 +344,6 @@ impl Command for ForwardArgs {
             ForwardArgs::Step { id, step, note } => {
                 co.step(id.as_str(), step, &note)?;
             }
-        }
-        Ok(ExitCode::SUCCESS)
-    }
-}
-
-impl Command for BlockArgs {
-    fn queue(&self) -> QueueCheck {
-        QueueCheck::Stop(Stop::Block)
-    }
-
-    fn run(self, ctx: &mut Context<'_>, checked: Checked<Self>) -> Result<ExitCode, Refusal> {
-        let place = &ctx.company;
-        let mut co = place.acting(place.store(&checked)?)?;
-        let BlockArgs {
-            id,
-            what,
-            options,
-            recommend,
-            topic,
-            details,
-        } = self;
-        let details = Some(details.draft(None)).filter(|draft| *draft != Draft::default());
-        let task = co.block(
-            id.as_str(),
-            &Block {
-                what: &what,
-                options: &options,
-                recommend: &recommend,
-                topic: topic.as_deref(),
-                details: details.as_ref(),
-            },
-        )?;
-        let blocker = task
-            .blockers
-            .values()
-            .last()
-            .ok_or_else(|| Refusal::new(format!("{id} holds no blocker")))?;
-        let hinted = Hinted(blocker.body.details.as_ref());
-        ctx.out
-            .print(format_args!("{} to {}\n{hinted}", blocker.body.id, blocker.body.to))?;
-        if blocker.body.to != OWNER_WORD {
-            ctx.out
-                .print("A question of a task goes with `co ask`: its answer comes back to you by itself.\n")?;
         }
         Ok(ExitCode::SUCCESS)
     }
@@ -681,11 +614,11 @@ impl VerdictArgs {
             clone: self.clone.as_deref(),
         })?;
         let recorded = task
-            .verdicts
-            .last()
+            .verdicts()
+            .next_back()
             .ok_or_else(|| Refusal::new(format!("{} holds no verdict", task.id)))?;
-        out.print(Recorded(&recorded.body))?;
-        let times = task.verdict_times(&subject, task.member_id(&recorded.session), &recorded.body.role);
+        out.print(Recorded(recorded.body))?;
+        let times = task.verdict_times(&subject, task.member_id(recorded.session), &recorded.body.role);
         if let [.., found, _] = times.as_slice() {
             for word in &words {
                 out.print(format_args!("left open by {}\n", word.said(&task, &subject, *found)))?;
@@ -711,7 +644,7 @@ impl VerdictArgs {
         if let Some(pr) = pr.as_ref().filter(|_| at_head) {
             let asked = Asked { task: &task, pr };
             Post::landed(
-                post.answer(&asked, task.member_id(&recorded.session), &recorded.body),
+                post.answer(&asked, task.member_id(recorded.session), recorded.body),
                 format!("the answer to the ask for a review of {pr}"),
             );
         }
@@ -1134,7 +1067,7 @@ impl fmt::Display for Tagged<'_> {
     }
 }
 
-/// The holds and the open questions as the daemon tells them.
+/// The holds as the daemon tells them.
 struct Told<'c, 'a>(&'c crate::Company<'a>);
 
 impl Holds for Told<'_, '_> {
@@ -1144,10 +1077,10 @@ impl Holds for Told<'_, '_> {
     }
 }
 
-impl Questions for Told<'_, '_> {
-    fn open(&self, task: &TaskId) -> Result<Vec<QuestionId>, Refusal> {
-        let asked = ask::<question::OpenRoute>(self.0.daemon()?, task, ANSWER);
-        asked.map_err(|e| Refusal::new(format!("cannot tell whether {task} has an open question: {e}")))
+impl TellsQuestions for crate::Company<'_> {
+    fn of(&self, tasks: &[TaskId]) -> Result<TaskQuestions, Refusal> {
+        let asked = ask::<question::RaisedRoute>(self.daemon()?, &tasks.to_vec(), ANSWER);
+        asked.map_err(|e| Refusal::new(format!("cannot tell the open questions: {e}")))
     }
 }
 
@@ -1163,7 +1096,7 @@ impl crate::Company<'_> {
             session: self.session()?.clone(),
             carry: Box::new(None::<Carry<'_>>),
             holds: Box::new(Told(self)),
-            questions: Box::new(Told(self)),
+            questions: Box::new(self),
         })
     }
 
@@ -1184,12 +1117,7 @@ impl crate::Company<'_> {
 
     /// The program `name` the main checkout finds past the company's shims.
     fn real_tool(&self, name: &str) -> Result<PathBuf, Refusal> {
-        let main = self
-            .build()
-            .main_checkout(&System::default())
-            .map_err(|e| Refusal::new(format!("no main checkout: {e}")))?;
-        let real = self.env().clone().real();
-        Ok(real.which_real(name, &main).unwrap_or_else(|| PathBuf::from(name)))
+        Ok(self.env().real_tool(name, &self.main_checkout()?))
     }
 
     /// The GitHub a read of PR states asks: none on a `CO_STORE` folder, whose PRs GitHub does not hold.
@@ -1654,10 +1582,10 @@ impl Written<'_> {
     /// Says that the PR's developer did not hear of the `changes` just recorded, and how the writer tells it; nothing
     /// after another verdict, or the developer's own.
     fn untold(&self, out: &mut dyn Write) -> Result<(), Refusal> {
-        let Some(verdict) = self.task.verdicts.last() else {
+        let Some(verdict) = self.task.verdicts().next_back() else {
             return Ok(());
         };
-        let writer = self.task.member_id(&verdict.session);
+        let writer = self.task.member_id(verdict.session);
         let developer = self.task.developer(self.url, &self.roster.fired);
         if let Some(to) = developer.filter(|to| *to != writer && verdict.body.decision == Decision::Changes) {
             let label = self.label(to);
@@ -1785,7 +1713,7 @@ impl Written<'_> {
         }
         let mut turns = task.turns(carry);
         let sha = turns.turn(url)?.and_then(|turn| turn.sha).unwrap_or_default();
-        let short: String = sha.chars().take(7).collect();
+        let short = sha.short_sha();
         let writer = task.member_id(&last.event.session);
         let mut told = Vec::new();
         let leads = turns.leads(url)?.into_iter();
@@ -1846,7 +1774,7 @@ impl Written<'_> {
         if settled {
             out.print(format_args!("{}: no one to wake\n", turn.who))?;
         }
-        let short: String = turn.sha.as_deref().unwrap_or_default().chars().take(7).collect();
+        let short = turn.sha.as_deref().unwrap_or_default().short_sha();
         for member in wake.into_iter().filter(|member| !told.iter().any(|t| t == member)) {
             let label = self.label(member);
             out.print(format_args!(

@@ -17,24 +17,25 @@ test = false
 co-core.workspace = true
 # co-store: the ask's tasks are the board's own listed tasks.
 co-store.workspace = true
+co-sys.workspace = true
 # hex, sha2: a kept log's file names, a digest of its path.
 hex.workspace = true
 # indexmap: the document's maps keep the order each task, member and kind was first counted in.
 indexmap.workspace = true
 # jiff's serde: a kept turn's times and the counted history's days, as RFC 3339 text.
 jiff = { workspace = true, features = ["serde"] }
-# libc: the O_NOFOLLOW and O_NONBLOCK constants only; the workspace forbids `unsafe` calls.
-libc.workspace = true
 memchr.workspace = true
 # memmap2: the read buffer's pages, which leave the process's footprint when the reader lets them go; a freed
 # allocation that size stays in it on macOS.
 memmap2.workspace = true
 regex.workspace = true
-serde.workspace = true
+# serde's rc: refs that many turns name are held once.
+serde = { workspace = true, features = ["rc"] }
 # raw_value: a tool call's arguments and a message's content are read as their JSON text first, then as the shape a
 # reader needs.
 serde_json = { workspace = true, features = ["raw_value"] }
 sha2.workspace = true
+thiserror.workspace = true
 tracing.workspace = true
 
 [dev-dependencies]

@@ -7,7 +7,7 @@ use co_review::plan::HandFile;
 use co_store::roster::CLAUDE;
 use co_store::task::{Step, Tasks};
 
-use crate::fixture::{Desk, Outcome, Refused, STUCK};
+use crate::fixture::{Desk, Outcome, Refused, stuck};
 use crate::new::{self, PIN};
 
 /// The staffed task, on which `local_before` holds a role beside `local_<heir>`: both were hired as `name`, and
@@ -53,12 +53,13 @@ fn a_team_lead_that_left_writes_nothing_and_the_one_with_its_name_does() -> Outc
     let desk = &replaced.desk;
     let task = desk.task.as_str();
     let base = desk.held("plan.md")?;
+    desk.write_as("developer", stuck("team-lead"))?;
     let events = desk.store().load(task)?.events.len();
 
     let mut before = desk.co("before");
     let refused = [
         before.step(task, Step::Knowledge, "").refused(),
-        before.block(task, &STUCK).refused(),
+        before.resolve(task, "B1", "go").refused(),
         before.learned(task, Learned { note: None }).refused(),
         before
             .plan(&desk.rewrite(HandFile::Plan, "# theirs\n", Some(&base)))
@@ -70,7 +71,7 @@ fn a_team_lead_that_left_writes_nothing_and_the_one_with_its_name_does() -> Outc
     assert_eq!(desk.held("plan.md")?, base);
 
     let mut now = desk.co("team-lead");
-    now.block(task, &STUCK)?;
+    now.resolve(task, "B1", "go")?;
     now.plan(&desk.rewrite(HandFile::Plan, "# mine\n", Some(&base)))?;
     assert_eq!(now.step(task, Step::Knowledge, "")?.step(), Step::Knowledge);
     Ok(())
@@ -83,7 +84,7 @@ const PLAN: &str = "| row | owner | files | state |\n|---|---|---|---|\n\
 
 /// The conversation of a reviewer that left, taken up by the standing session with its name: it takes a row under its
 /// own id, and writes on. Breaks: a `take` that reads the taker through that conversation gives the row to the session
-/// that left, and the block is refused; a `take_refusal` that does refuses the row to the reviewer that left; a
+/// that left, and the answer is refused; a `take_refusal` that does refuses the row to the reviewer that left; a
 /// `refused_take` that does names no row it could take.
 #[test]
 fn a_conversation_that_joined_as_a_member_that_left_takes_a_row_as_the_standing_one() -> Outcome {
@@ -122,7 +123,8 @@ fn a_conversation_that_joined_as_a_member_that_left_takes_a_row_as_the_standing_
         desk.file("plan.md")
             .contains("| A. the gate | dev-1 (took; was free (developer)) |")
     );
-    now.block(task, &STUCK)?;
+    desk.write_as("manager", stuck(DEVELOPER))?;
+    now.resolve(task, "B1", "go")?;
     Ok(())
 }
 
@@ -150,7 +152,8 @@ fn a_manager_that_left_opens_no_task_and_hands_none_over() -> Outcome {
 #[test]
 fn a_member_the_staff_never_held_writes_on() -> Outcome {
     let desk = Desk::open()?;
-    desk.co("developer").block(&desk.task, &STUCK)?;
-    assert_eq!(desk.store().load(&desk.task)?.blockers.len(), 1);
+    desk.write_as("manager", stuck(DEVELOPER))?;
+    desk.co("developer").resolve(&desk.task, "B1", "go")?;
+    assert_eq!(desk.store().load(&desk.task)?.resolutions.len(), 1);
     Ok(())
 }

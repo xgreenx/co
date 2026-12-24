@@ -7,6 +7,7 @@ mod catalog;
 mod company;
 mod compose;
 mod fixture;
+mod knowledge;
 mod personality;
 mod pinned;
 mod release;

@@ -31,7 +31,7 @@ pub use spoken::Spoken;
 pub use unseen::{OwnRows, Since};
 
 use co_core::company::OWNER;
-use co_core::{Approvals, At, ClosedTasks, DecisionId, Refusal, TaskId, WordId};
+use co_core::{Approvals, At, ClosedTasks, DecisionId, OneLine as _, Refusal, TaskId, WordId};
 use co_store::store::StoreError;
 use co_store::task::{Task, Tasks};
 use jiff::Timestamp;
@@ -76,6 +76,9 @@ pub struct Decision {
     /// For whom it holds and what ends it; none until somebody sorts it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reach: Option<Reach>,
+    /// What stays the owner's to decide where it holds, in one line: a question about it goes straight to the owner.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub keeps: Option<String>,
     /// The word from the owner's page that holds the words; none for words the owner said elsewhere.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub word: Option<Spoken>,
@@ -102,6 +105,8 @@ pub struct Draft {
     pub supersedes: Option<DecisionId>,
     /// For whom it holds and what ends it, as [`Reach::check`] let it through.
     pub reach: Option<Reach>,
+    /// What stays the owner's to decide where it holds.
+    pub keeps: Option<String>,
     /// The word from the owner's page that holds the words, looked up in this Mac's own log.
     pub word: Option<Spoken>,
 }
@@ -228,11 +233,16 @@ impl Draft {
         if words.is_empty() || settles.is_empty() {
             return Err(Refusal::new(format!("a decision needs {OWNER}'s words and the line it settles")).into());
         }
+        let keeps = self.keeps.as_deref().map(|keeps| keeps.one_line());
+        if keeps.as_deref() == Some("") {
+            return Err(Refusal::new(format!("say what the decision keeps for {OWNER}, or leave it out")).into());
+        }
         let ends = self.reach.as_ref().map(|reach| reach.ends().to_string());
         clean(
             approvals,
             &format!(
-                "{words}\n{settles}\n{}\n{}\n{}",
+                "{words}\n{settles}\n{}\n{}\n{}\n{}",
+                keeps.as_deref().unwrap_or_default(),
                 self.source,
                 ends.unwrap_or_default(),
                 self.word.as_ref().map_or("", |word| &word.sentence)
@@ -244,7 +254,12 @@ impl Draft {
             return Err(Refusal::new(format!("{task} is no task")).into());
         }
         self.source.check(tasks, &words)?;
-        Ok(Checked(Draft { words, settles, ..self }))
+        Ok(Checked(Draft {
+            words,
+            settles,
+            keeps,
+            ..self
+        }))
     }
 }
 
@@ -337,6 +352,11 @@ impl Ledger {
         self.current.values()
     }
 
+    /// Whether `id` is recorded and nothing replaced it.
+    pub fn stands(&self, id: DecisionId) -> bool {
+        self.current.contains_key(&id)
+    }
+
     /// The decisions `id` replaced, the one it superseded first, then the one that one superseded, and so on.
     pub fn replaced(&self, id: DecisionId) -> &[Decision] {
         self.replaced.get(&id).map_or(&[], Vec::as_slice)
@@ -424,6 +444,7 @@ impl Ledger {
             source: draft.source,
             supersedes: draft.supersedes,
             reach: draft.reach,
+            keeps: draft.keeps,
             word: draft.word,
             asked: None,
         };

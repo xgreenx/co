@@ -97,7 +97,7 @@ A company is a git repository of its own, with a remote `origin` and a folder `b
 | `projects.toml` | the repositories of each project |
 | `issues.toml`, `runs.toml`, `alerts.toml` | the issues, workflow runs and alerts a role is told of; the main branches whose red checks are told to who broke them |
 | `deploys.toml` | the workflows whose runs deploy something: how each run ended stands in its task's log |
-| `checks.toml`, `checks` | your own programs that the daemon runs on a timer, and who hears what they print |
+| `checks.toml`, `checks` | your own programs that the daemon runs on a timer, one that needs Docker not before it answers, and who hears what they print |
 | `budget.toml` | where the accounts' use of a weekly budget is read, for a word when it runs out early |
 | `triggers.toml` | the hints a session gets at a certain command or output |
 | `shell.toml` | the members whose Bash commands are put right where zsh would misread them, and whether a command that names a path `.claude/settings.json` closes is refused; without the file, neither happens |
@@ -262,7 +262,7 @@ npx playwright install chromium webkit
 npm test
 ```
 
-The checks of a pull request leave the browsers out: `npm test` runs on `main`, after the merge.
+The checks of a pull request leave the browsers out: `npm test` runs on `main`, after the merge, once for each state of `web/`: `ci` names the run that passed it.
 
 ## Licence
 

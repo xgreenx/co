@@ -1,0 +1,457 @@
+//! The company a command runs in: Python's `cli.run` choice of store and session, each part read on first use.
+
+use std::collections::BTreeMap;
+use std::ffi::{OsStr, OsString};
+use std::fs;
+use std::io::{self, BufRead, Read, Write};
+use std::os::unix::fs::symlink;
+use std::path::Path;
+use std::process::{Command, ExitCode, Stdio};
+
+use co_cli::cmd::daemon::Daemon;
+use co_cli::cmd::hook::settings::SettingsHook;
+use co_cli::cmd::hook::{Hook, HookArgs};
+use co_cli::cmd::shims::ShimsArgs;
+use co_cli::cmd::task::{NewArgs, TaskArgs, TaskCommand};
+use co_cli::{Checked, Command as CliCommand, Company, Context};
+use co_core::{At, Build, Env, Home, MANAGER, Pid, Refusal, SessionRecords, SystemClock};
+use co_fixtures::store::git;
+use co_fixtures::tasks::{AT, REPO, Stopped, session};
+use co_fixtures::{Program, Suite};
+use co_messages::queue::{QueueCheck, Stop};
+use co_store::roster::FOLDER;
+use co_store::store::{Store, StoreError, Writer};
+use co_store::task::{NoCarry, Tasks as _};
+
+/// Where the headless claude writes the session it runs as.
+const ANSWER: &str = "CO_CLI_TEST_ANSWER";
+
+fn env(vars: &[(&str, &Path)]) -> Env {
+    Env(vars
+        .iter()
+        .map(|(key, value)| (OsString::from(key), value.as_os_str().to_owned()))
+        .chain([(OsString::from("CLAUDE_CODE_HOST_SESSION_ID"), OsString::from("local_x"))])
+        .collect::<BTreeMap<_, _>>())
+}
+
+#[test]
+fn a_company_tasks_folder_is_the_store_and_the_environment_names_the_session() {
+    let suite = Suite::open().expect("a folder");
+    let env = env(&[("CO_STORE", suite.root()), ("HOME", suite.root())]);
+    let company = Company::new(&env, Build::compiled(), SystemClock);
+    let store = company.reader().expect("the folder's store");
+    assert_eq!(store.root(), suite.root());
+    assert!(
+        std::ptr::eq(store, company.reader().expect("the same store")),
+        "read once"
+    );
+    assert_eq!(company.session().expect("a session").id, "local_x");
+}
+
+/// A `CO_STORE` that is the company's own store, the main checkout's `.tasks`, or a folder inside it, by any link,
+/// names no session and opens no store, nor one that climbs by `..`; a copy beside it does both.
+///
+/// Break: take the folder `CO_STORE` names as given, and the environment names the session on the company's
+/// store.
+#[test]
+fn a_company_tasks_folder_in_the_company_store_is_refused() {
+    let suite = Suite::open().expect("a folder");
+    let main = suite.root().join("main");
+    fs::create_dir_all(main.join(".git")).expect("the main checkout's git folder");
+    fs::write(main.join(".git").join("HEAD"), "ref: refs/heads/main\n").expect("its HEAD");
+    let build = main.join("build");
+    let store = main.join(".tasks");
+    let copy = suite.root().join("copy");
+    for folder in [&build, &store.join("T-0001"), &copy] {
+        fs::create_dir_all(folder).expect("a folder");
+    }
+    let linked = suite.root().join("linked");
+    symlink(&store, &linked).expect("a link to the store");
+    let task = suite.root().join("task");
+    symlink(store.join("T-0001"), &task).expect("a link to a task's folder");
+    for named in [
+        store.clone(),
+        linked.clone(),
+        store.join("T-0001"),
+        linked.join("T-0002"),
+        task.clone(),
+        task.join("new").join("deeper"),
+    ] {
+        let vars = env(&[("CO_STORE", named.as_path()), ("HOME", suite.root())]);
+        let company = Company::new(&vars, Build::at(&build), SystemClock);
+        let refused = company.session().expect_err("no session on the company's store");
+        assert!(
+            refused.to_string().starts_with("CO_STORE names the company's store"),
+            "{}: {refused}",
+            named.display()
+        );
+        assert!(company.reader().is_err(), "{}", named.display());
+    }
+    let climbs = copy.join("..").join("main").join(".tasks");
+    let vars = env(&[("CO_STORE", climbs.as_path()), ("HOME", suite.root())]);
+    let company = Company::new(&vars, Build::at(&build), SystemClock);
+    let refused = company.session().expect_err("no session on a path that climbs");
+    assert!(
+        refused.to_string().ends_with("name the folder without `..`"),
+        "{refused}"
+    );
+    let vars = env(&[("CO_STORE", copy.as_path()), ("HOME", suite.root())]);
+    let company = Company::new(&vars, Build::at(&build), SystemClock);
+    assert_eq!(company.session().expect("a session").id, "local_x");
+    assert_eq!(company.reader().expect("the copy's store").root(), copy);
+}
+
+/// A binary of the sample's settings opens the store `CO_STORE` names and no company's own.
+///
+/// Break: open the main checkout's store whatever the settings, and the sample's owner reads and writes its rows.
+#[test]
+fn a_binary_of_the_sample_opens_no_company_s_store() {
+    let suite = Suite::open().expect("a folder");
+    let main = suite.root().join("main");
+    fs::create_dir_all(main.join(".git")).expect("the main checkout's git folder");
+    fs::write(main.join(".git").join("HEAD"), "ref: refs/heads/main\n").expect("its HEAD");
+    fs::create_dir_all(main.join(".tasks")).expect("the company's store");
+    let build = main.join("build");
+    fs::create_dir(&build).expect("the company's tables");
+    let vars = env(&[("HOME", suite.root())]);
+    let company = Company::new(&vars, Build::at(&build), SystemClock);
+    let refused = company.reader().map(|_| ()).expect_err("no store of a company");
+    assert!(refused.to_string().contains("the sample's settings"), "{refused}");
+    let refused = Daemon::at(&Build::compiled(), Home::at(suite.root()), None)
+        .map(|_| ())
+        .expect_err("no daemon of a company");
+    assert!(refused.to_string().contains("the sample's settings"), "{refused}");
+    let vars = env(&[("CO_STORE", suite.root()), ("HOME", suite.root())]);
+    let company = Company::new(&vars, Build::compiled(), SystemClock);
+    assert_eq!(company.reader().expect("the copy's store").root(), suite.root());
+}
+
+/// A forward step that appends a line to the staff log of the store its check opens.
+struct Logs;
+
+impl CliCommand for Logs {
+    fn queue(&self) -> QueueCheck {
+        QueueCheck::Stop(Stop::Hold)
+    }
+
+    fn run(self, ctx: &mut Context<'_>, checked: Checked<Self>) -> Result<ExitCode, Refusal> {
+        let line = r#"{"v": 1, "kind": "forged"}"#.to_owned();
+        ctx.company
+            .store(&checked)?
+            .log(FOLDER, "staff", |_| Ok::<_, StoreError>(vec![line]))
+            .map_err(|e| Refusal::new(e.to_string()))?;
+        Ok(ExitCode::SUCCESS)
+    }
+}
+
+/// A copy `CO_STORE` names that holds a link to a folder of the company's store names the session, as any copy
+/// does, but its writes land only in itself: the write through the link is refused and the company's staff log keeps
+/// what it held.
+///
+/// Break: open the copy as a plain folder, and the line lands in the company's staff log.
+#[test]
+fn a_copy_s_write_through_a_link_into_the_company_store_is_refused() {
+    let suite = Suite::open().expect("a folder");
+    let main = suite.root().join("main");
+    fs::create_dir_all(main.join(".git")).expect("the main checkout's git folder");
+    fs::write(main.join(".git").join("HEAD"), "ref: refs/heads/main\n").expect("its HEAD");
+    let build = main.join("build");
+    let store = main.join(".tasks");
+    let copy = suite.root().join("copy");
+    for folder in [&build, &store, &copy] {
+        fs::create_dir_all(folder).expect("a folder");
+    }
+    Store::folder(&store)
+        .log(FOLDER, "staff", |_| Ok::<_, StoreError>(vec![r#"{"v": 1}"#.to_owned()]))
+        .expect("the company's staff log");
+    let staff = store.join(FOLDER).join("events.jsonl");
+    let held = fs::read_to_string(&staff).expect("the company's staff log");
+    symlink(store.join(FOLDER), copy.join(FOLDER)).expect("a link to the company's staff folder");
+    let vars = env(&[("CO_STORE", copy.as_path()), ("HOME", suite.root())]);
+    let mut out = Vec::new();
+    let mut ctx = Context {
+        company: Company::new(&vars, Build::at(&build), SystemClock),
+        out: &mut out,
+    };
+    assert_eq!(ctx.company.session().expect("a session on the copy").id, "local_x");
+
+    let refused = ctx.run(Logs).expect_err("no write into the company's store");
+
+    assert!(
+        refused.to_string().contains("lands in the company's own store"),
+        "{refused}"
+    );
+    assert_eq!(fs::read_to_string(&staff).expect("the company's staff log"), held);
+}
+
+/// A company without `app.toml` has no App: `co hook settings` prints no git settings, and `co shims` asks for none
+/// and for no gh shim. With the file both do. Break: leave the file out of either command.
+#[test]
+fn a_company_without_an_app_is_asked_for_none_of_its_settings() {
+    let suite = Suite::open().expect("a folder");
+    let build = suite.root().join("build");
+    fs::create_dir_all(&build).expect("a build folder");
+    let vars = env(&[("HOME", suite.root())]);
+    let said = |args: Option<HookArgs>| {
+        let mut out = Vec::new();
+        let mut ctx = Context {
+            company: Company::new(&vars, Build::at(&build), SystemClock),
+            out: &mut out,
+        };
+        let code = match args {
+            Some(hook) => ctx.run(hook),
+            None => ctx.run(ShimsArgs::Shims),
+        };
+        assert_eq!(code.expect("an answer"), ExitCode::SUCCESS);
+        String::from_utf8(out).expect("text")
+    };
+    let settings = || said(Some(HookArgs::Hook(Hook::Settings(SettingsHook {}))));
+    assert_eq!(said(None), "");
+    assert!(!settings().contains("GIT_CONFIG_COUNT"), "{}", settings());
+
+    fs::write(build.join("app.toml"), "no = [toml").expect("a file that does not read");
+
+    let shims = said(None);
+    assert!(shims.contains("differ from co's at GIT_CONFIG_COUNT"), "{shims}");
+    assert!(shims.contains("so PATH stays as it is"), "{shims}");
+    assert!(settings().contains("GIT_CONFIG_COUNT"), "{}", settings());
+}
+
+#[test]
+fn without_a_store_folder_the_variable_names_no_session() {
+    let suite = Suite::open().expect("a folder");
+    let empty = Path::new("");
+    for env in [
+        env(&[("HOME", suite.root())]),
+        env(&[("HOME", suite.root()), ("CO_STORE", empty)]),
+    ] {
+        let company = Company::new(&env, Build::compiled(), SystemClock);
+        let named = company.session().ok().map(|session| session.id.clone());
+        assert_ne!(
+            named.as_deref(),
+            Some("local_x"),
+            "the Claude Code process above, if any"
+        );
+        let refused = company.reader().map(|_| ()).expect_err("the company's store is meant");
+        assert!(refused.to_string().contains("opens no company's store"), "{refused}");
+    }
+}
+
+/// A copy named by `COMPANY_TASKS` alone is read, and `CO_STORE` goes before it. Break: read one of the names.
+#[test]
+fn a_copy_goes_by_either_name() {
+    let suite = Suite::open().expect("a folder");
+    let copy = suite.root().join("copy");
+    fs::create_dir_all(&copy).expect("a folder");
+    let climbs = suite.root().join("..");
+    let read = |vars: &[(&str, &Path)]| {
+        let env = env(vars);
+        let company = Company::new(&env, Build::compiled(), SystemClock);
+        company.reader().map(|_| ()).map_err(|refused| refused.to_string())
+    };
+    let home = ("HOME", suite.root());
+    assert_eq!(read(&[home, ("COMPANY_TASKS", &copy)]), Ok(()));
+    assert_eq!(read(&[home, ("COMPANY_TASKS", &climbs), ("CO_STORE", &copy)]), Ok(()));
+    let refused = read(&[home, ("COMPANY_TASKS", &climbs)]).expect_err("it climbs");
+    assert!(refused.contains("name the folder without `..`"), "{refused}");
+}
+
+#[test]
+fn a_record_forged_under_the_home_a_command_sets_names_no_session() {
+    let suite = Suite::open().expect("a folder");
+    let home = suite.root().join("home");
+    let sessions = home.join(".claude").join("sessions");
+    fs::create_dir_all(&sessions).expect("the forged home's records");
+    let bin = suite.root().join("bin");
+    fs::create_dir_all(&bin).expect("a folder for the claude");
+    let claude = bin.join("claude");
+    claude
+        .copy_of(&std::env::current_exe().expect("this test binary"))
+        .expect("a claude");
+    let answer = suite.root().join("answer");
+    let mut child = Command::new(&claude)
+        .args([
+            "--ignored",
+            "--exact",
+            "--nocapture",
+            "--test-threads=1",
+            "context::headless_child",
+        ])
+        .env_clear()
+        .env("PATH", std::env::var_os("PATH").unwrap_or_default())
+        .env("HOME", &home)
+        .env(ANSWER, &answer)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .expect("the claude starts");
+    // On Linux a child just started may still name the program that started it: its first byte says it runs its own.
+    let output = child.stdout.as_mut().expect("its output");
+    output.read_exact(&mut [0]).expect("the claude's first byte");
+    let pid = i32::try_from(child.id()).expect("a pid");
+    let started = Pid(pid).read().expect("its process").start().started;
+    let record = format!(r#"{{"pid": {pid}, "procStart": "{started}", "sessionId": "local_forged"}}"#);
+    fs::write(sessions.join(format!("{pid}.json")), record).expect("the forged record");
+    let forged = SessionRecords(sessions.clone()).claude_session(&Pid(pid).ancestors());
+    let forged = forged.map(|(id, _)| id);
+    assert_eq!(
+        forged.as_deref(),
+        Some("local_forged"),
+        "read under that home, the record names the claude"
+    );
+    child
+        .stdin
+        .take()
+        .expect("its input")
+        .write_all(b"go\n")
+        .expect("the claude reads");
+    let ended = child.wait().expect("the claude ends");
+    assert!(ended.success(), "{ended}");
+    let named = fs::read_to_string(&answer).expect("the claude's answer");
+    assert!(!named.is_empty());
+    assert_ne!(named, "session local_forged");
+}
+
+/// The headless claude the forged-home case starts: it waits for its record, then writes which session it runs as.
+#[test]
+#[ignore = "the child the forged-home case starts"]
+fn headless_child() {
+    let mut go = String::new();
+    io::stdin().lock().read_line(&mut go).expect("the parent's go");
+    let env = Env::current();
+    let company = Company::new(&env, Build::compiled(), SystemClock);
+    let named = match company.session() {
+        Ok(session) => format!("session {}", session.id),
+        Err(refused) => format!("refused: {refused}"),
+    };
+    let answer = std::env::var_os(ANSWER).expect("the parent names the answer's file");
+    fs::write(answer, named).expect("the parent reads");
+}
+
+#[test]
+fn the_company_store_outside_a_checkout_is_refused_and_a_command_needing_none_runs() {
+    let suite = Suite::open().expect("a folder");
+    let env = env(&[("HOME", suite.root())]);
+    let company = Company::new(&env, Build::at(suite.root().join("build")), SystemClock);
+    let refused = company.reader().expect_err("no git above the build folder");
+    assert!(refused.to_string().starts_with("no main checkout: "), "{refused}");
+    assert_eq!(
+        company.env().0.get(OsStr::new("HOME")).map(OsString::as_os_str),
+        Some(suite.root().as_os_str())
+    );
+    assert!(company.now() > jiff::Timestamp::UNIX_EPOCH);
+}
+
+#[test]
+fn home_is_the_variables_else_the_user_databases() {
+    let suite = Suite::open().expect("a folder");
+    let set = env(&[("HOME", suite.root())]);
+    let company = Company::new(&set, Build::compiled(), SystemClock);
+    assert_eq!(company.home().expect("a home").path(), suite.root());
+    let empty = env(&[("HOME", Path::new(""))]);
+    let company = Company::new(&empty, Build::compiled(), SystemClock);
+    let user = Home::of_user().expect("this user's home");
+    assert_eq!(company.home().expect("a home").path(), user.path());
+}
+
+/// A hold that opens the task `One` through the store its check opens, and prints the moment each of its events
+/// records.
+struct Opens;
+
+impl CliCommand for Opens {
+    fn queue(&self) -> QueueCheck {
+        QueueCheck::Stop(Stop::Hold)
+    }
+
+    fn run(self, ctx: &mut Context<'_>, checked: Checked<Self>) -> Result<ExitCode, Refusal> {
+        let company = &ctx.company;
+        let writer = Writer {
+            session: &session("local_x"),
+            routing: &company.config()?.routing,
+            carry: &mut NoCarry,
+        };
+        let task = company
+            .store(&checked)?
+            .create("One", &[REPO.into()], writer, company.build())
+            .map_err(|e| Refusal::new(e.to_string()))?;
+        for event in &task.events {
+            writeln!(ctx.out, "{}", event.at).map_err(|e| Refusal::new(e.to_string()))?;
+        }
+        Ok(ExitCode::SUCCESS)
+    }
+}
+
+#[test]
+fn the_store_stamps_its_events_by_the_company_s_clock() {
+    let suite = Suite::open().expect("a folder");
+    let env = env(&[("CO_STORE", suite.root()), ("HOME", suite.root())]);
+    let mut out = Vec::new();
+    let mut ctx = Context {
+        company: Company::new(&env, Build::compiled(), Stopped),
+        out: &mut out,
+    };
+    assert_eq!(ctx.run(Opens).expect("a new task"), ExitCode::SUCCESS);
+    assert_eq!(At::from(ctx.company.now()).to_string(), AT);
+    assert_eq!(String::from_utf8(out).expect("text"), format!("{AT}\n"));
+}
+
+/// The settings folder at `from`, copied to `to`.
+fn copy(from: &Path, to: &Path) {
+    fs::create_dir_all(to).expect("a folder");
+    for entry in fs::read_dir(from).expect("the settings") {
+        let entry = entry.expect("a setting");
+        let to = to.join(entry.file_name());
+        match entry.path().is_dir() {
+            true => copy(&entry.path(), &to),
+            false => {
+                fs::copy(entry.path(), to).expect("a copied setting");
+            }
+        }
+    }
+}
+
+/// A new company, its repository with the sample's settings, no store and no daemon: `co task new` makes the store with
+/// its first task, managed by the caller; the next forward step waits for a daemon.
+///
+/// Breaks: ask the daemon for the queue of a store that holds nothing, and the first task is refused; ask it of none,
+/// and the second task opens unasked.
+#[test]
+fn the_first_task_of_a_new_company_makes_its_store_and_needs_no_daemon() {
+    let suite = Suite::open().expect("a folder");
+    let main = suite.root().join("main");
+    git(suite.root(), &["init", "-q", "--bare", "-b", "main", "origin.git"]);
+    git(suite.root(), &["init", "-q", "-b", "main", "main"]);
+    copy(Build::compiled().path(), &main.join("build"));
+    git(&main, &["add", "."]);
+    git(&main, &["commit", "-q", "-m", "The settings"]);
+    git(&main, &["remote", "add", "origin", "../origin.git"]);
+    git(&main, &["push", "-q", "origin", "main"]);
+    let tasks = suite.root().join("tasks");
+    let home = tempfile::Builder::new()
+        .prefix("co")
+        .tempdir_in("/tmp")
+        .expect("a short home");
+    let path = std::env::var_os("PATH").expect("a PATH");
+    let vars = env(&[("CO_STORE", &tasks), ("HOME", home.path()), ("PATH", Path::new(&path))]);
+    let mut out = Vec::new();
+    let mut open = |title: &str| {
+        let mut ctx = Context {
+            company: Company::new(&vars, Build::at(main.join("build")), SystemClock),
+            out: &mut out,
+        };
+        ctx.run(TaskArgs::Task(TaskCommand::New(NewArgs {
+            title: title.to_owned(),
+            repos: vec![REPO.to_owned()],
+            pin: None,
+        })))
+    };
+    assert_eq!(
+        open("Set up the company").expect("the first task opens"),
+        ExitCode::SUCCESS
+    );
+    let task = Store::folder(&tasks).load("T-0001").expect("the first task");
+    assert_eq!(task.title, "Set up the company");
+    assert_eq!(task.role_of(&session("local_x")), Some(MANAGER));
+    let refused = open("The second").expect_err("no daemon says what waits");
+    assert!(refused.to_string().starts_with("cannot read your queue: "), "{refused}");
+}

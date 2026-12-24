@@ -4,11 +4,12 @@ use std::fs;
 use std::sync::Arc;
 
 use co_core::daemon::Serves as _;
-use co_core::{Build, Config, Effort, Line, MemberName, Passage};
+use co_core::{Build, Config, Effort, MemberName};
 use co_fixtures::github::Repo as _;
 use co_fixtures::roles::{ORG, REVIEWER, ROLES};
 use co_page::link::PrLink;
 use co_page::roles::{ALWAYS, PromptPart, RoleSetup, RoleSetups, Setups};
+use co_shown::{Line, Passage};
 use co_store::roster::{Change, FOLDER as STAFF};
 use co_store::store::CURRENT;
 
@@ -165,16 +166,12 @@ fn a_role_says_how_it_is_set_up() {
     );
 }
 
-/// Break: take the `#` inside the block of code for a heading.
+/// Break: show the head of the prompt's file as its first part, or take the `#` inside the block of code for a heading.
 #[test]
-fn a_prompt_is_cut_at_its_headings() {
+fn a_prompt_is_cut_at_its_headings_past_its_head() {
     let company = Company::open();
     let code = "Load `tests-first`:\n\n```sh\n# not a heading\n```";
-    let parts = [
-        "0 |---\nname: developer\n---".to_owned(),
-        "1 Developer|You write code.".to_owned(),
-        format!("2 Tests|{code}"),
-    ];
+    let parts = ["1 Developer|You write code.".to_owned(), format!("2 Tests|{code}")];
     assert_eq!(company.parts(), parts);
 }
 
@@ -211,7 +208,7 @@ fn a_part_with_a_credential_is_held() {
 fn a_prompt_that_did_not_merge_does_not_show() {
     let company = Company::open();
     company.write(".claude/agents/developer.md", "# Mine alone\n");
-    assert_eq!(company.parts().len(), 3);
+    assert_eq!(company.parts().len(), 2);
 }
 
 /// Break: call every member's prompt current.

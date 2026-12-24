@@ -4,10 +4,12 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::sync::LazyLock;
 
 use co_core::company::OWNER;
-use co_core::{EveryLine, Projects, Repo};
+use co_core::{DecisionId, EveryLine, Repo};
 use co_store::task::{Task, TaskFile, Tasks};
 
 use super::{Decision, Hold, Ledger, Level, Moment, Over, Reach, RowName};
+
+use crate::projects::Projects;
 
 /// A task's page of its decisions, in its folder: a print for people, which co never reads.
 pub const PAGE: TaskFile = TaskFile::Decisions;
@@ -122,6 +124,12 @@ impl<'l> Holding<'l> {
     /// Those of its own that a member with `rows` follows: the rows' and the whole task's.
     pub fn for_rows(&self, rows: &[RowName]) -> impl Iterator<Item = &Held<'l>> {
         self.own.iter().filter(move |held| held.is_for(rows))
+    }
+
+    /// The decision `id` where it holds for a member with `rows`, a wider one too.
+    pub fn holds_for(&self, id: DecisionId, rows: &[RowName]) -> Option<&'l Decision> {
+        let mut holding = self.for_rows(rows).chain(&self.wider).map(|held| held.decision);
+        holding.find(|decision| decision.id == id)
     }
 
     /// How many of its own hold for other rows alone.

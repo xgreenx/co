@@ -42,8 +42,8 @@ void main() {
 varying vec3 c;
 varying float r;
 void main() {
-  float off = length(gl_PointCoord - .5) * 5. * r, disc = smoothstep(r + .6, r - .6, off);
-  gl_FragColor = vec4(c * (disc + .30 * exp(-off / r * 1.4) * smoothstep(2.5 * r, 1.5 * r, off)), disc * max(c.r, max(c.g, c.b)));
+  float off = length(gl_PointCoord - .5) * 5. * r, disc = 1. - smoothstep(r - .6, r + .6, off);
+  gl_FragColor = vec4(c * (disc + .30 * exp(-off / r * 1.4) * (1. - smoothstep(1.5 * r, 2.5 * r, off))), disc * max(c.r, max(c.g, c.b)));
 }`,
   })
   const object = new Points(geometry, material)

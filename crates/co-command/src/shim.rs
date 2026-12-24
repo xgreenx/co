@@ -1,7 +1,7 @@
-//! The gh shim: the real gh with its arguments, run on the owner's login for a read or a merge and on the App's token
-//! for every other call. Aliases and extensions are resolved first; a shell alias keeps the owner's login, as its own
-//! gh calls meet the shim. The text a call writes to a PR, an issue or a release is read first, and its writer told
-//! what in it a reader cannot follow. Beside it, the timeout shim.
+//! The gh shim: the real gh with its arguments, run on the owner's login for a read and for a write acts.toml gives the
+//! owner, such as a merge, and on the App's token for every other. Aliases and extensions are resolved first; a shell
+//! alias keeps the owner's login, as its own gh calls meet the shim. The text a call writes to a PR, an issue or a
+//! release is read first, and its writer told what in it a reader cannot follow. Beside it, the timeout shim.
 
 mod env;
 mod folder;
@@ -19,7 +19,7 @@ use std::io;
 use std::time::Duration;
 
 use co_core::company::OWNER;
-use co_core::{Command, CommandRunner, Done, Env, Repo, RunError, System};
+use co_core::{Acts, ActsError, Command, CommandRunner, Done, Env, Repo, RunError, System};
 use thiserror::Error;
 
 use crate::ghapp::AppError;
@@ -70,6 +70,12 @@ pub enum ShimError {
     /// The App gave no token for the repository a gh call writes to.
     #[error("no App token for this gh call: {0}")]
     App(#[from] AppError),
+    /// acts.toml names nobody, so who writes is not known.
+    #[error("whose login this gh call takes is not known: {0}")]
+    Acts(String),
+    /// A program of the company's own merges there, which gh does not run.
+    #[error("in {0} a program of the company's merges: `co pr merge` starts it")]
+    Program(Repo),
     /// The search of a text written where strangers read it found something, or did not run.
     #[error("strangers read {repo}, so its texts are searched first, and this one is not sent: {said}")]
     Public {
@@ -108,6 +114,8 @@ pub struct Shim<'a> {
     pub cwd: &'a str,
     /// The repository strangers read, whose texts are searched first; None where there is none.
     pub public: Option<&'a Public>,
+    /// Who does each kind of act, or why that is not known: then no call writes.
+    pub acts: &'a Result<Acts, ActsError>,
 }
 
 impl Shim<'_> {

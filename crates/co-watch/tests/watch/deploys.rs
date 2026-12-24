@@ -1,10 +1,11 @@
 //! The ends of deployments: which task's log tells of one, and that it tells each attempt once.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::fs;
 use std::sync::Arc;
 use std::time::Duration;
 
-use co_core::{At, Body, Conclusion, Deployed, PrLinked, RunRef};
+use co_core::{At, Body, Build, Conclusion, Deployed, PrLinked, RunRef};
 use co_fixtures::github::FakeGitHub;
 use co_fixtures::tasks::{TaskFolder, URL, session};
 use co_github::{JobAttempt, Landed, RunStatus, WorkflowRun};
@@ -197,6 +198,17 @@ fn link(id: u64) -> RunRef {
     format!("https://github.com/{REPO}/actions/runs/{id}")
         .parse()
         .expect("a link")
+}
+
+/// Break: refuse a build without the file, or take a file that does not parse for one without rows.
+#[test]
+fn a_build_without_the_file_deploys_nothing() {
+    let folder = tempfile::tempdir().expect("a build folder");
+    let build = Build::at(folder.path());
+    assert_eq!(DeployRow::all(&build).expect("no rows"), []);
+    fs::write(folder.path().join("deploys.toml"), "deploy = 1").expect("the file");
+    let refused = DeployRow::all(&build).expect_err("no rows in it").to_string();
+    assert!(refused.starts_with("deploys.toml does not parse: "), "{refused}");
 }
 
 /// Break: write at the first look, or write without a look at the log, and an attempt stands there twice.

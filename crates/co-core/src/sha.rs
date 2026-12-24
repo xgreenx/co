@@ -22,6 +22,18 @@ impl Sha {
     }
 }
 
+/// A commit's name as a message shows it.
+pub trait ShortSha {
+    /// Its first seven characters, or all of a shorter text.
+    fn short_sha(&self) -> &str;
+}
+
+impl ShortSha for str {
+    fn short_sha(&self) -> &str {
+        self.get(..7).unwrap_or(self)
+    }
+}
+
 impl FromStr for Sha {
     type Err = NotASha;
 
@@ -40,16 +52,4 @@ impl fmt::Display for Sha {
     }
 }
 
-impl TryFrom<String> for Sha {
-    type Error = NotASha;
-
-    fn try_from(sha: String) -> Result<Sha, NotASha> {
-        sha.parse()
-    }
-}
-
-impl From<Sha> for String {
-    fn from(sha: Sha) -> String {
-        sha.0
-    }
-}
+crate::as_text!(Sha);

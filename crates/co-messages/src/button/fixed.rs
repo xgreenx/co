@@ -4,10 +4,11 @@
 
 use std::collections::BTreeMap;
 
-use co_core::{Buttons, Doing, Meaning, Repo, RunRef, Sha};
+use co_core::{Repo, RunRef, Sha};
 use co_github::{ActionsRun, FormError, Gh, GitHub as _, GitHubError, Placed, Publication, StartForm, WorkflowRef};
 
-use crate::button::{Act, Shown, ShownPart};
+use crate::button::{Act, Buttons, Doing, Meaning, Shown, ShownPart};
+use crate::queue::HeldPr;
 
 /// Where a repository keeps its workflows.
 const WORKFLOWS: &str = ".github/workflows/";
@@ -26,6 +27,13 @@ pub enum Look {
     Ready(Box<Shown>),
     /// It can't, one reason each.
     Stopped(Vec<String>),
+    /// It can't, for members hold requests that its pull request joins.
+    Held {
+        /// The holds.
+        by: Vec<HeldPr>,
+        /// What else stops it, one reason each.
+        why: Vec<String>,
+    },
 }
 
 /// Why an act can't be shown.

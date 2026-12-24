@@ -66,6 +66,7 @@ pub struct Wait {
     hearing: Arc<dyn Hearing>,
     deliveries: Arc<Deliveries>,
     clock: Arc<dyn Clock + Send + Sync>,
+    every: Duration,
 }
 
 /// What one look at a member's unread messages found.
@@ -77,18 +78,21 @@ enum Look {
 }
 
 impl Wait {
-    /// The answer over `room`, reading the rest through `hearing` and `deliveries`, its time told by `clock`.
+    /// The answer over `room`, reading the rest through `hearing` and `deliveries`, its time told by `clock`; it looks
+    /// again `every` so often, in the daemon each [`LOOK`].
     pub fn new(
         room: Arc<Room>,
         hearing: Arc<dyn Hearing>,
         deliveries: Arc<Deliveries>,
         clock: Arc<dyn Clock + Send + Sync>,
+        every: Duration,
     ) -> Wait {
         Wait {
             room,
             hearing,
             deliveries,
             clock,
+            every,
         }
     }
 
@@ -132,8 +136,8 @@ impl Wait {
 
 impl Answer<WaitRoute> for Wait {
     /// Looks at once, then again whenever the caller's unread messages change, the clock makes one due, or, while one
-    /// that prompts is unread, [`LOOK`] passes, until one is due or the poll, at most [`WaitRoute::POLL`], is up; the
-    /// wait's first poll answers none before [`LOOK`] passes, or its end when that comes sooner, and then everything
+    /// that prompts is unread, `every` passes, until one is due or the poll, at most [`WaitRoute::POLL`], is up; the
+    /// wait's first poll answers none before `every` passes, or its end when that comes sooner, and then everything
     /// unread. A due message the model answered by now is marked read, and the look runs again; one in the request it
     /// still answers is left out. The mailroom's lock is held only to read the caller's unread messages. The inbox is
     /// the member's, whichever of its sessions asks; while it waits on the room, a send to the member says its session
@@ -142,7 +146,7 @@ impl Answer<WaitRoute> for Wait {
         let member = &asking.member;
         let started = Instant::now();
         let ends = started + ask.poll.min(WaitRoute::POLL);
-        let mut opens = ask.first.then(|| ends.min(started + LOOK));
+        let mut opens = ask.first.then(|| ends.min(started + self.every));
         let unread = |mailroom: &Mailroom| -> Vec<Sent> { mailroom.inbox(member.as_str()).unread().cloned().collect() };
         let mut looked: Option<Vec<MessageId>> = None;
         let mut next = Instant::now();
@@ -184,7 +188,7 @@ impl Answer<WaitRoute> for Wait {
                 return Ok(None);
             }
             let by_clock = until.and_then(|until| Duration::try_from(until.duration_since(now)).ok());
-            let again = prompts.then(|| at + by_clock.unwrap_or(LOOK).min(LOOK));
+            let again = prompts.then(|| at + by_clock.unwrap_or(self.every).min(self.every));
             next = ends.min(again.unwrap_or(ends)).min(opens.unwrap_or(ends));
         }
     }

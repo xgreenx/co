@@ -144,11 +144,15 @@ impl Clock for Shared {
     fn now(&self) -> Timestamp {
         self.0.now()
     }
+
+    fn sleep(&self, time: Duration) {
+        self.0.sleep(time);
+    }
 }
 
 pub use gate::Checked;
 
-/// The queue check, its proof and the store it opens, in a module of their own: only [`Context::run`] makes a
+/// The queue check, its proof and the store it opens, in a module of their own: only [`Context::run_within`] makes a
 /// [`Checked`], and only a check that is no read opens the company's store to write.
 mod gate {
     use super::{Command, Company, Context, Copied, ExitCode, Held, Landing, QueueCheck, Refusal, Shared};
@@ -160,9 +164,10 @@ mod gate {
     use std::cell::OnceCell;
     use std::marker::PhantomData;
     use std::sync::Arc;
+    use std::time::Duration;
 
-    /// Proof that [`Context::run`] checked the command `C` against its caller's queue, at the level `C` declared,
-    /// and let it run. Only `Context::run` makes one, and [`Checked::hand`] passes it on only at the same level.
+    /// Proof that [`Context::run_within`] checked the command `C` against its caller's queue, at the level `C` declared,
+    /// and let it run. Only `Context::run_within` makes one, and [`Checked::hand`] passes it on only at the same level.
     ///
     /// No other code makes one:
     ///
@@ -183,7 +188,7 @@ mod gate {
     /// and a stop's check runs no forward step's body:
     ///
     /// ```compile_fail,E0308
-    /// use co_cli::cmd::company::{BlockArgs, ForwardArgs};
+    /// use co_cli::cmd::{company::ForwardArgs, question::BlockArgs};
     /// use co_cli::{Checked, Command, Context};
     ///
     /// fn reuse(ctx: &mut Context<'_>, checked: Checked<BlockArgs>, step: ForwardArgs) {
@@ -225,6 +230,11 @@ mod gate {
         /// write of a new store, a stop, a resolution or a read at once. While only messages its transcript holds are
         /// open, the step waits for the model's line there.
         pub fn run<C: Command>(&mut self, command: C) -> Result<ExitCode, Refusal> {
+            self.run_within(command, Landing::DEADLINE)
+        }
+
+        /// [`Context::run`], the step waiting for the model's line no longer than `deadline`.
+        pub fn run_within<C: Command>(&mut self, command: C, deadline: Duration) -> Result<ExitCode, Refusal> {
             let level = command.queue();
             // A store that holds nothing holds no item either, and its first write may come before its daemon.
             if level == QueueCheck::Forward && !self.company.writer()?.is_new()? {
@@ -235,7 +245,7 @@ mod gate {
                 };
                 let mut open = look()?;
                 if let Some(landing) = Landing::of(&open) {
-                    open = landing.wait(look)?;
+                    open = landing.wait(deadline, look)?;
                 }
                 if !open.is_empty() {
                     return Err(Refusal::new(self.held(open).to_string()));
@@ -466,11 +476,15 @@ impl<'a> Company<'a> {
         if let Some(main) = self.main.get() {
             return Ok(main.clone());
         }
-        let main = self
-            .build
-            .main_checkout(&System::default())
-            .map_err(|e| Refusal::new(format!("no main checkout: {e}")))?;
+        let main = Company::main_checkout_of(&self.build)?;
         Ok(self.main.get_or_init(|| main).clone())
+    }
+
+    /// The main checkout `build` lies in.
+    pub(crate) fn main_checkout_of(build: &Build) -> Result<PathBuf, Refusal> {
+        build
+            .main_checkout(&System::default())
+            .map_err(|e| Refusal::new(format!("no main checkout: {e}")))
     }
 
     /// Whether this binary may open a company's own store. One that serves the sample is refused: its owner is no word
@@ -525,8 +539,12 @@ impl<'a> Company<'a> {
         if self.copy()?.is_some() {
             return Ok(self.session()?.claude.clone());
         }
-        let user = Company::user_home()?;
-        Ok(SessionRecords(user.claude_sessions()).conversation(&Pid::own().ancestors()))
+        Ok(Company::user_records()?.conversation(&Pid::own().ancestors()))
+    }
+
+    /// Claude Code's records of its running sessions, under [`Company::user_home`].
+    pub(crate) fn user_records() -> Result<SessionRecords, Refusal> {
+        Ok(SessionRecords(Company::user_home()?.claude_sessions()))
     }
 
     /// The caller's name as the company's directory in `store` gives it, or its session id when it is no member.

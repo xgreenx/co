@@ -9,7 +9,7 @@ use std::collections::BTreeSet;
 use std::fmt;
 use std::path::Path;
 
-use co_core::Build;
+use co_core::{Build, OneLine as _, Sha, ShortSha as _};
 
 use super::catalog::Catalog;
 use super::compose::Compose;
@@ -37,12 +37,7 @@ pub enum Pass {
 
 /// An error as one line, its whitespace runs single spaces.
 fn line(e: &dyn fmt::Display) -> String {
-    e.to_string().split_whitespace().collect::<Vec<_>>().join(" ")
-}
-
-/// The first seven characters of a commit.
-fn short(commit: &str) -> &str {
-    commit.get(..7).unwrap_or(commit)
+    e.to_string().one_line()
 }
 
 /// A checkout's role files at its personality pin, with what tells which task pins are merged.
@@ -67,28 +62,28 @@ impl Roles<'_> {
         let checkout = Checkout(self.root.to_path_buf());
         for (commit, tasks) in checkout.kept()? {
             let tasks = tasks.join(", ");
-            let pin = TaskPin::new(self.root, &commit);
+            let pin = TaskPin::new(self.root, commit.as_str());
             let stamped = match pass {
                 Pass::New => pin.served(),
                 Pass::Verify => None,
             };
             let pin = match stamped.is_none() && (pass == Pass::Verify || !pin.written()) {
                 false => pin,
-                true => match TaskPin::resolve(self.root, &commit, self.pin_state) {
+                true => match TaskPin::resolve(self.root, commit.as_str(), self.pin_state) {
                     Ok(pin) => pin,
                     Err(PersonalityError::NotACommit(_)) => {
-                        checkout.forget(&commit)?;
+                        checkout.forget(commit.as_str())?;
                         served.changed.push(format!(
                             "dropped pin {} of {tasks}: not a company commit, so an old personality pin; sync again \
                              with the task's pin",
-                            short(&commit)
+                            commit.as_str().short_sha()
                         ));
                         continue;
                     }
                     Err(e) => {
                         served.problems.push(format!(
                             "task pin {} of {tasks} cannot be read: {}",
-                            short(&commit),
+                            commit.as_str().short_sha(),
                             line(&e)
                         ));
                         continue;
@@ -144,9 +139,9 @@ impl Roles<'_> {
     fn serve_pin(
         &self,
         pin: &TaskPin,
-        stamped: Option<String>,
+        stamped: Option<Sha>,
         pass: Pass,
-    ) -> Result<(String, Vec<String>), PersonalityError> {
+    ) -> Result<(Sha, Vec<String>), PersonalityError> {
         let personality = match stamped {
             Some(personality) => personality,
             None => {
@@ -160,7 +155,7 @@ impl Roles<'_> {
                 personality
             }
         };
-        let at = self.personality.at(&personality);
+        let at = self.personality.at(personality.clone());
         let synced = match pass {
             Pass::New => at.sync()?,
             Pass::Verify => at.repair()?,
@@ -195,11 +190,11 @@ impl Roles<'_> {
     /// For each task pin kept here: its personality export and its prompts against their commits. Every pin's files
     /// are read in one git process, and each personality export is checked once, however many pins name it.
     fn pin_drift(&self) -> Result<Vec<String>, PersonalityError> {
-        let resolved: Vec<(String, Vec<String>, Result<TaskPin, PersonalityError>)> = Checkout(self.root.to_path_buf())
+        let resolved: Vec<(Sha, Vec<String>, Result<TaskPin, PersonalityError>)> = Checkout(self.root.to_path_buf())
             .kept()?
             .into_iter()
             .map(|(commit, tasks)| {
-                let pin = TaskPin::resolve(self.root, &commit, self.pin_state);
+                let pin = TaskPin::resolve(self.root, commit.as_str(), self.pin_state);
                 (commit, tasks, pin)
             })
             .collect();
@@ -215,10 +210,10 @@ impl Roles<'_> {
             let drift = pin.and_then(|pin| {
                 let files = committed
                     .next()
-                    .unwrap_or_else(|| Err(PersonalityError::NotACommit(commit.clone())))?;
+                    .unwrap_or_else(|| Err(PersonalityError::NotACommit(commit.to_string())))?;
                 let mut found = Vec::new();
                 if exports.insert(files.personality.clone()) {
-                    found.extend(self.personality.at(&files.personality).drift()?);
+                    found.extend(self.personality.at(files.personality.clone()).drift()?);
                 }
                 found.extend(pin.drift_from(&files)?);
                 Ok(found)
@@ -227,7 +222,7 @@ impl Roles<'_> {
                 Ok(found) => problems.extend(found),
                 Err(e) => problems.push(format!(
                     "task pin {} of {}: {}",
-                    short(&commit),
+                    commit.as_str().short_sha(),
                     tasks.join(", "),
                     line(&e)
                 )),

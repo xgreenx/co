@@ -17,7 +17,7 @@ use co_store::task::{Task, Tasks as _};
 use tempfile::TempDir;
 
 use crate::question_owner::{Book, questioning};
-use crate::resolve::{BOSS, Desk, ME};
+use crate::resolve::{BOSS, Desk, ME, start};
 use crate::word::{Press as _, sent};
 
 const SAFARI: &str = "this Mac, Safari";
@@ -135,11 +135,10 @@ impl Post {
 
     /// The messages of the word `word`, in the order logged.
     pub(crate) fn messages(&self, word: WordId) -> Vec<Sent> {
-        let ids = self.desk.room.read(|mailroom| {
-            mailroom
-                .traffic()
-                .sent_since(&word.to_string(), crate::resolve::start().into())
-        });
+        let ids = self
+            .desk
+            .room
+            .read(|mailroom| mailroom.traffic().sent_since(&word.to_string(), start().into()));
         ids.into_iter().map(|id| self.desk.logged(id)).collect()
     }
 

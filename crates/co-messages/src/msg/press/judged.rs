@@ -2,8 +2,9 @@
 
 use std::sync::Arc;
 
-use co_core::{Line, PageScreen, Refusal, Repo, Screens};
+use co_core::{Refusal, Repo};
 use co_github::Act;
+use co_shown::{Line, PageScreen, Screens};
 
 use super::routes::Became;
 use crate::button::list::ListItem;
@@ -76,11 +77,11 @@ impl Judge {
         let shown = match &became {
             Became::One(stand) => self.shows(&stand.texts()),
             Became::List(list) => list.items.iter().all(|item| self.shows(&item.texts())),
-            Became::Word(_) | Became::Freeing { .. } => true,
+            Became::Word(_) | Became::Freeing { .. } | Became::Docker { .. } => true,
         };
         shown.then(|| match became {
             Became::Word(word) => Became::Word(self.word(word)),
-            Became::One(_) | Became::List(_) | Became::Freeing { .. } => became,
+            Became::One(_) | Became::List(_) | Became::Freeing { .. } | Became::Docker { .. } => became,
         })
     }
 

@@ -3,7 +3,8 @@
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
 
-use co_core::{Build, Config, PageScreen, Refusal, Screens};
+use co_core::{Build, Config, Refusal};
+use co_shown::{PageList, PageScreen, Screens};
 
 /// The judge over the sample's `page.toml` and an empty store, until the list no longer reads.
 pub(crate) struct Judge(Mutex<Option<Arc<PageScreen>>>);
@@ -12,7 +13,7 @@ impl Judge {
     pub(crate) fn sample() -> Judge {
         let build = Build::compiled();
         let approvals = Config::load(&build).expect("the sample loads").approvals;
-        let list = build.unnamed().expect("the list reads");
+        let list = PageList::of(&build).expect("the list reads");
         let screen = list.screen(&BTreeMap::new(), approvals).expect("a judge");
         Judge(Mutex::new(Some(Arc::new(screen))))
     }

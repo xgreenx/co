@@ -7,6 +7,7 @@ use std::time::{Duration, Instant};
 
 use co_core::daemon::Serves as _;
 use co_core::{At, Refusal, Way};
+use co_docker::{OwnersMachine, Stands, Wish};
 use co_fixtures::tasks::AT;
 use co_github::Seen;
 use co_messages::button::list::ListStand;
@@ -59,6 +60,22 @@ impl FreesDisk for Disk {
     }
 }
 
+/// A machine that can be held, and not let go.
+struct Docker;
+
+impl OwnersMachine for Docker {
+    fn stands(&self) -> Stands {
+        unreachable!("no press asks how it stands")
+    }
+
+    fn wish(&self, wish: Wish) -> Result<(), Refusal> {
+        match wish {
+            Wish::Hold => Ok(()),
+            Wish::Done => Err(Refusal::new("the keeper has ended")),
+        }
+    }
+}
+
 impl Office {
     fn new() -> Office {
         Office {
@@ -77,6 +94,7 @@ impl Office {
             words: Arc::clone(&self.post.mail),
             judges: self.screened.judges(),
             disk: Arc::new(Disk),
+            docker: Some(Arc::new(Docker)),
         }
     }
 
@@ -459,6 +477,7 @@ fn a_copy_takes_the_owner_s_words_and_starts_nothing() {
         Sent::Skip { list, item: 1 },
         Sent::End { list },
         free,
+        Sent::Docker { wish: Wish::Hold },
     ];
     for sent in presses {
         let became = takes(&press, sent.clone());
@@ -628,6 +647,21 @@ fn the_disk_is_freed_for_the_owner_s_browser_alone_and_a_refusal_says_why() {
     assert_eq!(office.takes(&look, free(Disk::mark())), None);
 }
 
+/// Breaks: hold it for a pass that no browser holds; or keep the reason for a refusal from the page.
+#[test]
+fn docker_s_machine_is_held_for_the_owner_s_browser_alone() {
+    let office = Office::new();
+    let Let { look, press, .. } = office.desk.inside("Safari");
+    let wish = |wish: Wish| Sent::Docker { wish };
+    let held = Became::Docker { docker: Wish::Hold };
+    let line = serde_json::to_string(&held).expect("its line");
+    assert_eq!(line, r#"{"docker":"hold"}"#, "the page reads this field");
+    assert_eq!(office.takes(&press, wish(Wish::Hold)), Some(held));
+    let why = Became::Word(Worded::Refused("the keeper has ended".to_owned()));
+    assert_eq!(office.takes(&press, wish(Wish::Done)), Some(why));
+    assert_eq!(office.takes(&look, wish(Wish::Hold)), None);
+}
+
 /// Break: rename a field or a kind, and a page that stands open says nothing any more.
 #[test]
 fn a_word_and_its_answers_have_the_page_s_shape() {
@@ -637,6 +671,7 @@ fn a_word_and_its_answers_have_the_page_s_shape() {
     for sent in [
         format!(r#"{{"send":"ask","word":{word}}}"#),
         format!(r#"{{"send":"free_disk","marks":["{mark}"]}}"#),
+        r#"{"send":"docker","wish":"hold"}"#.to_owned(),
         format!(r#"{{"send":"word","form":"{number}","word":{word},"mark":"{mark}"}}"#),
     ] {
         let read: Sent = serde_json::from_str(&sent).expect("a word");

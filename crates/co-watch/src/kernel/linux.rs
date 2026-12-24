@@ -11,7 +11,7 @@ use std::sync::mpsc::Sender;
 use jiff::Timestamp;
 use rustix::event::{PollFd, PollFlags, poll};
 use rustix::fs::inotify::{self, CreateFlags, ReadFlags, WatchFlags};
-use rustix::io::{Errno, ioctl_fionread};
+use rustix::io::{Errno, ioctl_fionread, read};
 use rustix::process::{Pid, PidfdFlags, pidfd_open};
 use rustix::time::{
     Itimerspec, TimerfdClockId, TimerfdFlags, TimerfdTimerFlags, Timespec, timerfd_create, timerfd_settime,
@@ -178,7 +178,7 @@ impl Notify {
     /// The time asked for, once it has come; a time set anew since the wake has not.
     fn rang(&self) -> io::Result<Vec<Input>> {
         let mut times = [0; size_of::<u64>()];
-        match rustix::io::read(&self.alarm, &mut times) {
+        match read(&self.alarm, &mut times) {
             Ok(_) => Ok(vec![Input::Due]),
             Err(Errno::AGAIN | Errno::INTR) => Ok(Vec::new()),
             Err(error) => Err(error.into()),

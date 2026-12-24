@@ -2,14 +2,14 @@
 
 use std::collections::BTreeSet;
 use std::fmt;
-use std::fs::{self, DirBuilder, File, OpenOptions};
+use std::fs::{self, File, OpenOptions};
 use std::io::{self, Write};
-use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
+use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
-use std::str::{self, FromStr};
+use std::str;
 
-use co_core::WrittenOut;
-use co_sys::{Bytes, FreeSpace as _};
+use co_core::{Hex as _, IfThere as _, WrittenOut};
+use co_sys::{Bytes, FreeSpace as _, OwnFolder as _};
 use jiff::{SignedDuration, Timestamp};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -49,37 +49,9 @@ impl Sum {
     const DIGITS: usize = 64;
 }
 
-impl FromStr for Sum {
-    type Err = NotASum;
-
-    fn from_str(text: &str) -> Result<Sum, NotASum> {
-        let hex = |b: u8| matches!(b, b'0'..=b'9' | b'a'..=b'f');
-        match text.len() == Sum::DIGITS && text.bytes().all(hex) {
-            true => Ok(Sum(text.to_owned())),
-            false => Err(NotASum),
-        }
-    }
-}
-
-impl TryFrom<String> for Sum {
-    type Error = NotASum;
-
-    fn try_from(text: String) -> Result<Sum, NotASum> {
-        text.parse()
-    }
-}
-
-impl From<Sum> for String {
-    fn from(sum: Sum) -> String {
-        sum.0
-    }
-}
-
-impl fmt::Display for Sum {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(&self.0)
-    }
-}
+co_core::checked_text!(Sum, |text| text.len() == Sum::DIGITS && text.is_hex(), NotASum, |_| {
+    NotASum
+});
 
 /// What the owner's computer called a file: one line, with each character a reader does not see written out. It names
 /// nothing on this machine.
@@ -266,9 +238,8 @@ impl Files {
 
     /// Where the file with this sum lies, whatever kind it was found to be; none where there is none.
     pub fn path(&self, sum: &Sum) -> io::Result<Option<PathBuf>> {
-        let listed = match fs::read_dir(&self.folder) {
-            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
-            listed => listed?,
+        let Some(listed) = fs::read_dir(&self.folder).if_there()? else {
+            return Ok(None);
         };
         for entry in listed {
             let path = entry?.path();
@@ -294,7 +265,7 @@ impl Files {
 
     /// Makes the folder where there is none: nobody else reads in it.
     fn make(&self) -> io::Result<()> {
-        DirBuilder::new().recursive(true).mode(0o700).create(&self.folder)
+        self.folder.make_own()
     }
 
     /// A new file, which takes its bytes as they are written to it.
@@ -363,9 +334,7 @@ struct Part(PathBuf);
 impl Drop for Part {
     fn drop(&mut self) {
         // Once kept, it has another name.
-        if let Err(error) = fs::remove_file(&self.0)
-            && error.kind() != io::ErrorKind::NotFound
-        {
+        if let Err(error) = fs::remove_file(&self.0).if_there() {
             tracing::warn!(path = %self.0.display(), %error, "a file that did not arrive whole stays an hour");
         }
     }

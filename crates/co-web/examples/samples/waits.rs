@@ -5,10 +5,10 @@ use std::sync::Arc;
 
 use co_core::daemon::Serves as _;
 use co_core::details::Details;
-use co_core::{Acts, Blocker, Config, Doer, Doing, Refusal};
+use co_core::{Acts, Blocker, Config, Doer, Refusal};
 use co_github::{ActError, Acting, Before, MergeMethod, Seen};
 use co_messages::button::fixed::Look;
-use co_messages::button::{Act, Shown, ShownPart};
+use co_messages::button::{Act, Buttons, Doing, Shown, ShownPart};
 use co_messages::messages::record::{Awaited, Record};
 use co_messages::messages::room::Room;
 use co_messages::msg::buttons::KeptButtons;
@@ -28,7 +28,7 @@ impl Looks for Ready {
         let Act::Merge { pr, base, .. } = act else {
             return Err(Refusal::new("the one button merges"));
         };
-        let buttons = Build::compiled().buttons()?;
+        let buttons = Buttons::of(&Build::compiled())?;
         let meaning = buttons.meaning(Doing::Merge {
             repo: &pr.repo,
             branch: base,
@@ -114,6 +114,7 @@ fn sundays() -> Outcome<Awaited> {
             by: Some("before June".into()),
             undo: "Close Sundays again; orders already placed are still driven.".into(),
             holds: vec!["T-0001/Calendar".parse()?, "dev-1".parse()?],
+            his: None,
         }),
         ..item(1, LEAD, "2026-05-04T09:30:00+00:00", "Offer delivery on Sundays?")?
     })
@@ -137,6 +138,7 @@ fn calendar() -> Outcome<Awaited> {
             by: None,
             undo: "Merge the change that takes it out again.".into(),
             holds: Vec::new(),
+            his: None,
         }),
         button: Some(Act::Merge {
             pr: url.parse()?,
@@ -181,6 +183,7 @@ pub(crate) fn sample() -> Outcome<OnOwner> {
         clock.clone(),
     );
     let route = OwnerWaits {
+        store: company.store(),
         buttons: Some(company.buttons(&room)?),
         room,
         words: Arc::new(words),

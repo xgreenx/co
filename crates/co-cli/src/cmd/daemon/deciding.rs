@@ -47,7 +47,12 @@ impl LedgerDecides {
 
 impl Decides for LedgerDecides {
     fn decide(&self, answer: &OwnersAnswer<'_>) -> Result<DecisionId, Refusal> {
-        let OwnersAnswer { about, settles, said } = *answer;
+        let OwnersAnswer {
+            about,
+            settles,
+            replaces,
+            said,
+        } = *answer;
         let words = said.quote().map_err(|e| Refusal::new(e.to_string()))?;
         let refused = |e: &dyn ToString| Refusal::new(e.to_string());
         self.store.write(|write| {
@@ -62,13 +67,15 @@ impl Decides for LedgerDecides {
                 settles: settles.to_owned(),
                 task: Some(about.task.to_string()),
                 source: said.id.into(),
-                supersedes: None,
+                // One that was replaced since then is replaced already; the answer stands all the same.
+                supersedes: replaces.filter(|older| ledger.stands(*older)),
                 reach: Some(Self::reach(about, write)?),
                 word: Some(Spoken {
                     id: said.id,
                     sentence: said.sentence.clone(),
                     way: said.way,
                 }),
+                keeps: None,
             };
             let checked = draft.checked(&self.config.approvals, &*write)?;
             let now: At = SystemClock.now().into();

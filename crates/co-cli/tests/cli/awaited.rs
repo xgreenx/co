@@ -6,14 +6,14 @@ use co_cli::cmd::awaited::button::{Acts, ButtonArgs, Wanted};
 use co_cli::cmd::awaited::{DetailsArgs, WaitAdd, WaitCommand, WaitDone, WaitList, WaitShow};
 use co_core::daemon::Unanswered;
 use co_core::details::{Details, Draft};
-use co_core::{Build, Meaning, Refusal};
+use co_core::{Build, Refusal};
 use co_github::MergeMethod;
 use co_messages::awaited::{
     Add, AddRoute, BlockerRef, DoneRoute, EditRoute, Follow, FollowRoute, Followed, Item, Line, Link, ListRoute,
     OwnersBlocker,
 };
 use co_messages::button::fixed::Look;
-use co_messages::button::{Act, Shown};
+use co_messages::button::{Act, Meaning, Shown};
 use std::process::ExitCode;
 use std::time::Duration;
 
@@ -40,6 +40,7 @@ fn item(n: u32, link: Option<&str>) -> Item {
         details: None,
         button: None,
         until: None,
+        question: None,
     }
 }
 

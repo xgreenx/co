@@ -6,15 +6,16 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use co_core::daemon::{Route, Serves};
-use co_core::{At, Build, Clock, DecisionId, Line, MemberName, Passage, Refusal, Repo, Screens, TaskId, WordId};
-use co_ledger::Day;
+use co_core::{At, Build, Clock, DecisionId, MemberName, Refusal, Repo, TaskId, WordId};
 use co_ledger::decisions::{Decision, Ledger, Saying};
+use co_ledger::{Day, Projects};
 use co_messages::files::Attached;
 use co_messages::members::KeptStaff;
 use co_messages::messages::mailroom::MailroomError;
 use co_messages::messages::record::{Sent, Until};
 use co_messages::messages::room::Room;
 use co_messages::word::{Said, Word, Words};
+use co_shown::{Line, Passage, Screens};
 use co_store::store::Store;
 use co_store::task::{TaskFile, Tasks as _};
 use serde::{Deserialize, Serialize};
@@ -162,7 +163,7 @@ impl Serves for TaskTalk {
     /// the page never shows is refused in the words of one that does not exist.
     fn serve(&self, Ask { task, before }: Ask) -> Result<Talk, Refusal> {
         let reader = Reader::of(&self.staff, &*self.screens)?;
-        let projects = self.build.projects()?;
+        let projects = Projects::of(&self.build)?;
         let (title, places) = self.staff.read(|index, _| {
             let known = index
                 .tasks()

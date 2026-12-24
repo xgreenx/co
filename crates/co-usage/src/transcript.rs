@@ -9,6 +9,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::value::RawValue;
 
 use crate::json::{Raw, object};
+use crate::mail::MessageNumber;
 use crate::refs::{COMMAND, Carried, MESSAGE_ID, NOTICE, READ, REMINDER, REVIEW, SEND, SENT, Sorted, head, refs};
 use crate::tokens::ClaudeUsage;
 use crate::turn::Turn;
@@ -214,9 +215,9 @@ pub struct SessionGrowth {
     /// Turns no later record changes.
     pub closed: Vec<Turn>,
     /// Messages its own `co msg send` reported sending.
-    pub sent: Vec<String>,
+    pub sent: Vec<MessageNumber>,
     /// Messages its `co msg read` marked read, and those carried to it whole, which count as read.
-    pub read: Vec<String>,
+    pub read: Vec<MessageNumber>,
 }
 
 impl SessionRead {
@@ -235,7 +236,7 @@ impl SessionRead {
         // A prompt starts its turn before the messages it carries are that turn's.
         let brought = record.brought(&content);
         for message in Carried::all(&brought) {
-            grown.read.push(message.id.to_owned());
+            grown.read.extend(message.id.parse::<MessageNumber>());
             if let Some(turn) = self.open.as_mut() {
                 turn.carried(message.text);
             }
@@ -290,16 +291,21 @@ impl SessionRead {
                     self.sending.insert(call.to_owned());
                 }
                 for listed in READ.captures_iter(&command) {
-                    grown
-                        .read
-                        .extend(MESSAGE_ID.find_iter(&listed[1]).map(|m| m.as_str().to_owned()));
+                    grown.read.extend(
+                        MESSAGE_ID
+                            .find_iter(&listed[1])
+                            .filter_map(|m| m.as_str().parse::<MessageNumber>().ok()),
+                    );
                 }
             } else if block.is("tool_result")
                 && let Some(call) = block.tool_use_id.as_deref()
                 && self.sending.remove(call)
             {
                 let text = Content::of(block.content).text();
-                grown.sent.extend(SENT.captures_iter(&text).map(|c| c[1].to_owned()));
+                grown.sent.extend(
+                    SENT.captures_iter(&text)
+                        .filter_map(|c| c[1].parse::<MessageNumber>().ok()),
+                );
             }
         }
     }

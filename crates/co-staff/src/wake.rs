@@ -4,18 +4,17 @@
 
 use std::collections::BTreeMap;
 use std::ffi::{OsStr, OsString};
-use std::fs::{self, DirBuilder, File, OpenOptions};
+use std::fs::{self, File, OpenOptions};
 use std::io::{self, Read, Seek};
-use std::os::unix::fs::DirBuilderExt;
 use std::os::unix::process::ExitStatusExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::time::Duration;
 
-use co_core::{Build, Exited, HOST_SESSION, Home, WakeServers};
+use co_core::{Build, Exited, HOST_SESSION, Home};
 use co_session::summon::Summon;
 use co_store::store::Store;
-use co_sys::NewSession;
+use co_sys::{NewSession, OwnFolder as _};
 use rustix::io::Errno;
 use rustix::process::{Pid as RawPid, Signal, kill_process_group};
 use serde::Deserialize;
@@ -23,6 +22,7 @@ use serde::de::IgnoredAny;
 use thiserror::Error;
 
 use crate::profile::Profile;
+use crate::servers::WakeServers;
 
 /// The context a woken claude compacts itself at, claude 2.1.341's least: a resumed history past it would be written to
 /// the cache again on every cold wake.
@@ -213,11 +213,7 @@ impl Resume {
         launched: &mut dyn FnMut(u32) -> io::Result<()>,
     ) -> Result<(i32, String), WakeError> {
         let cannot = |e: io::Error| WakeError::Failed(format!("cannot run claude: {e}"));
-        DirBuilder::new()
-            .recursive(true)
-            .mode(0o700)
-            .create(&self.folder)
-            .map_err(cannot)?;
+        self.folder.make_own().map_err(cannot)?;
         let out = File::create(self.folder.join(format!("{}.json", wake.member))).map_err(cannot)?;
         let mut err = OpenOptions::new()
             .read(true)

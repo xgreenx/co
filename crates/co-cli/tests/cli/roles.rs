@@ -276,7 +276,8 @@ impl World {
 
     /// The keep list: each pin with the tasks that keep it.
     fn kept(&self) -> Outcome<Vec<(String, Vec<String>)>> {
-        Ok(Checkout(self.root.clone()).kept()?.into_iter().collect())
+        let kept = Checkout(self.root.clone()).kept()?;
+        Ok(kept.into_iter().map(|(pin, tasks)| (pin.to_string(), tasks)).collect())
     }
 }
 

@@ -143,6 +143,7 @@ impl Said {
             store: Arc::clone(&store),
             routing: routing.clone(),
             deciding: Arc::new(Deciding::by(Arc::new(Unwritten))),
+            build: Build::compiled(),
         };
         let mail = WordMail {
             words: Arc::new(words),

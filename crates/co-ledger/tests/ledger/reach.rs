@@ -5,14 +5,14 @@ use std::error::Error;
 use std::fs;
 
 use co_core::company::OWNER;
-use co_core::{Approvals, Body, Build, Config, Plan, Projects, Refusal};
+use co_core::{Approvals, Body, Build, Config, Plan, Refusal};
 use co_fixtures::logs::Warnings;
 use co_fixtures::tasks::{AT, REPO, TaskFolder, session, step};
 use co_ledger::decisions::{
     CheckError, Decision, Draft, Ends, Held, Hold, Ledger, Level, Moment, Over, OwnRows, Reach, ReachError, Since,
     Sorting,
 };
-use co_ledger::{Day, Signature};
+use co_ledger::{Day, Projects, Signature};
 use co_store::store::CURRENT;
 use co_store::task::{Step, Task};
 
@@ -40,7 +40,7 @@ impl Office {
         let build = Build::compiled();
         let office = Office {
             approvals: Config::load(&build)?.approvals,
-            projects: build.projects()?,
+            projects: Projects::of(&build)?,
             log: String::new(),
             folder,
             task,
@@ -90,6 +90,7 @@ impl Office {
             supersedes: old.map(|old| old.id),
             reach,
             word: None,
+            keeps: None,
         };
         let checked = draft.checked(&self.approvals, self.folder.store())?;
         let (decision, line) = self.ledger()?.add(checked, AT.parse()?)?;

@@ -1,10 +1,10 @@
 //! origin's main in the main checkout: the pin of a card read now, or of a task opened now.
 
 use std::fmt::Display;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::time::Duration;
 
-use co_core::{Command, CommandRunner, Config, Env, GitDir, Refusal, System};
+use co_core::{Command, CommandRunner, Config, Env, GitDir, MainRow, Refusal, System};
 use co_github::github::checkout::ORIGIN_MAIN;
 use co_github::{Git, GitReads};
 
@@ -21,11 +21,9 @@ pub struct MainHead<'m> {
 impl<'m> MainHead<'m> {
     /// origin's main in `main`, read with the real tools `env` finds.
     pub fn of(env: &Env, main: &'m Path) -> MainHead<'m> {
-        let real = env.clone().real();
-        let tool = |name: &str| real.which_real(name, main).unwrap_or_else(|| PathBuf::from(name));
         MainHead {
-            git: Git::new(tool("git")),
-            env: real.for_repo(),
+            git: Git::new(env.real_tool("git", main)),
+            env: env.clone().real().for_repo(),
             main,
         }
     }
@@ -67,10 +65,19 @@ impl<'m> MainHead<'m> {
     /// `config` with the merge gate that the newest commit of origin/main holds. Who may merge is what reviewers let
     /// into main: an edit in the main checkout's folder gives no one a merge.
     pub fn gated(&self, config: &Config) -> Result<Config, Refusal> {
-        let head = self.newest()?;
-        let approvals = self.file(&head, "build/approvals.toml")?;
-        let routing = self.file(&head, "build/routing.toml")?;
+        self.gated_at(&self.newest()?, config)
+    }
+
+    /// [`MainHead::gated`] at `head`, a commit of origin/main.
+    pub(crate) fn gated_at(&self, head: &str, config: &Config) -> Result<Config, Refusal> {
+        let approvals = self.file(head, "build/approvals.toml")?;
+        let routing = self.file(head, "build/routing.toml")?;
         Ok(config.with_merge_gate(&approvals, &routing)?)
+    }
+
+    /// The main branches whose checks `head`, a commit of origin/main, has watched.
+    pub(crate) fn mains(&self, head: &str) -> Result<Vec<MainRow>, Refusal> {
+        Ok(MainRow::read(&self.file(head, "build/runs.toml")?)?)
     }
 
     /// The commit origin/main names after a fetch now.

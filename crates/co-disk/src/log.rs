@@ -5,7 +5,7 @@ use std::fs::{self, File};
 use std::io::{self, Write as _};
 use std::path::PathBuf;
 
-use co_core::At;
+use co_core::{At, IfThere as _};
 use serde::{Deserialize, Serialize};
 
 use crate::look::{KindName, Stay};
@@ -143,9 +143,8 @@ impl RunLog {
 
     /// All that is written. A line that does not read is of a step that never began, so nothing goes by it.
     fn records(&self) -> io::Result<Vec<Record>> {
-        let text = match fs::read_to_string(&self.path) {
-            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
-            text => text?,
+        let Some(text) = fs::read_to_string(&self.path).if_there()? else {
+            return Ok(Vec::new());
         };
         let lines = text.lines().filter(|line| !line.is_empty());
         let read = lines.filter_map(|line| {

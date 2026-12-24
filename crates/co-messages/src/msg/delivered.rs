@@ -3,18 +3,18 @@
 //! the API refused, is delivered again. Held in the daemon's memory and whole in its state file, so a restart keeps it.
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::fs::{self, DirBuilder};
+use std::fs;
 use std::io;
-use std::os::unix::fs::DirBuilderExt;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
-use co_core::{At, CompanySession, Replace};
+use co_core::{At, CompanySession, IfThere as _, Replace};
 use co_session::session::SessionId;
 use co_session::stood::{Fate, Since, Stood};
 use co_session::transcript::Transcript;
 use co_store::roster::Directory;
+use co_sys::OwnFolder as _;
 use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
@@ -244,8 +244,8 @@ impl Deliveries {
     /// session's whose conversation it does not name could never be seen to land, so they are left out and go once
     /// more. The transcripts are read under `projects`.
     pub fn open(file: PathBuf, projects: PathBuf) -> Deliveries {
-        let mut sessions: BTreeMap<CompanySession, Taken> = match fs::read(&file) {
-            Ok(text) => serde_json::from_slice(&text).unwrap_or_else(|error| {
+        let mut sessions: BTreeMap<CompanySession, Taken> = match fs::read(&file).if_there() {
+            Ok(Some(text)) => serde_json::from_slice(&text).unwrap_or_else(|error| {
                 tracing::warn!(
                     file = %file.display(),
                     %error,
@@ -253,7 +253,7 @@ impl Deliveries {
                 );
                 BTreeMap::new()
             }),
-            Err(error) if error.kind() == io::ErrorKind::NotFound => BTreeMap::new(),
+            Ok(None) => BTreeMap::new(),
             Err(error) => {
                 tracing::warn!(
                     file = %file.display(),
@@ -428,11 +428,7 @@ impl Deliveries {
     /// takes delivers a message once more.
     fn save(&self, sessions: &BTreeMap<CompanySession, Taken>) -> Result<(), DeliveredError> {
         let folder = self.file.parent().unwrap_or(Path::new("."));
-        DirBuilder::new()
-            .recursive(true)
-            .mode(0o700)
-            .create(folder)
-            .map_err(|error| DeliveredError::io(folder, error))?;
+        folder.make_own().map_err(|error| DeliveredError::io(folder, error))?;
         let text = serde_json::to_vec(sessions).map_err(|error| DeliveredError::Json {
             path: self.file.clone(),
             error,

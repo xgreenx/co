@@ -1,10 +1,9 @@
 //! What each member's `co agent` jobs spent, one line per job in a log of the member's own.
 
-use std::fs::{DirBuilder, OpenOptions};
-use std::io::{self, Write as _};
-use std::os::unix::fs::{DirBuilderExt as _, OpenOptionsExt as _};
+use std::io;
 use std::path::{Path, PathBuf};
 
+use co_sys::PlainFile as _;
 use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 
@@ -50,14 +49,6 @@ impl Jobs {
 
     /// Adds `job` to the log of `session`: its line in one write, so jobs that end at once each keep their own.
     pub fn add(&self, session: &str, job: &JobSpend) -> io::Result<()> {
-        let mut line = serde_json::to_vec(job)?;
-        line.push(b'\n');
-        DirBuilder::new().recursive(true).mode(0o700).create(&self.folder)?;
-        OpenOptions::new()
-            .create(true)
-            .append(true)
-            .mode(0o600)
-            .open(self.log(session))?
-            .write_all(&line)
+        self.log(session).append_line(serde_json::to_vec(job)?)
     }
 }

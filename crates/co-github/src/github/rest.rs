@@ -254,9 +254,16 @@ impl Run {
 /// A person's answer to the jobs of a run that waited for one.
 #[derive(Debug, Deserialize)]
 pub(crate) struct Approval {
-    state: ApprovalState,
+    pub(crate) environments: Vec<EnvironmentName>,
+    pub(crate) state: ApprovalState,
     /// None for an account since deleted.
-    user: Option<Author>,
+    pub(crate) user: Option<Author>,
+}
+
+/// An environment by its name.
+#[derive(Debug, Deserialize)]
+pub(crate) struct EnvironmentName {
+    pub(crate) name: String,
 }
 
 /// What the person said.
@@ -280,7 +287,7 @@ impl RunStand {
     /// The run that `ended` so, and `waits` for an approval or not, with the `answers` given.
     pub(crate) fn of(ended: Option<Conclusion>, waits: bool, answers: Vec<Approval>) -> RunStand {
         let (mut approved, mut rejected) = (Vec::new(), Vec::new());
-        for Approval { state, user } in answers {
+        for Approval { state, user, .. } in answers {
             let by = user.map(|user| user.login.to_string()).unwrap_or_default();
             match state {
                 ApprovalState::Approved => approved.push(by),

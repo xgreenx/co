@@ -14,11 +14,11 @@ use std::fmt;
 use clap::{ArgGroup, Args, Subcommand};
 use co_core::company::OWNER;
 use co_core::daemon::{Daemon, ask};
-use co_core::{DecisionId, NoteId, Plan, Refusal, TaskId, WordId};
+use co_core::{DecisionId, NoteId, OneLine as _, Plan, Refusal, TaskId, WordId};
 use co_github::Carry;
-use co_ledger::Signature;
 use co_ledger::decisions::{self, Decision, Draft, Ledger, Level, Said, Settles as _, Spoken};
 use co_ledger::notes::{self, Move, Moving, Notes, Source, State};
+use co_ledger::{Projects, Signature};
 use co_messages::envelope::{Kind, Outgoing, SendRoute};
 use co_messages::word::ShowRoute;
 use co_review::company::Company;
@@ -42,7 +42,7 @@ use crate::cmd::msg::{ANSWER, BodyFile};
 pub enum DecisionCommand {
     /// Manager: record the owner's decision word for word. It also goes to memory. Others use
     /// `co memory propose --kind decision`.
-    Add(DecisionAdd),
+    Add(Box<DecisionAdd>),
     /// Correct when the owner said a recorded decision; its own row stays as written.
     Fix(DecisionFix),
     /// Manager: say for whom recorded decisions hold and what ends them; the last word counts.
@@ -79,6 +79,10 @@ pub struct DecisionAdd {
     /// The decision it replaces, P-…, or none.
     #[arg(long, alias = "supersedes")]
     pub replaces: Option<Replaces>,
+    /// What stays the owner's to decide where it holds, such as `each deploy to mainnet`: `co ask --kept-by P-…` then
+    /// puts a question about it straight on the owner's list.
+    #[arg(long)]
+    pub keeps: Option<String>,
     /// The owner's words, verbatim.
     #[arg(long)]
     pub words: Option<String>,
@@ -202,7 +206,7 @@ impl DecisionAdd {
         let given = self.given(daemon)?;
         self.settles.as_str().decided()?;
         let reach = self.reach.reach(self.task.as_ref())?;
-        let projects = office.build.projects()?;
+        let projects = Projects::of(office.build)?;
         office.store.write(|write| {
             office.managers("the decision ledger belongs")?;
             if let Some(reach) = &reach {
@@ -217,6 +221,7 @@ impl DecisionAdd {
                 source: given.source.clone(),
                 supersedes: self.replaces.and_then(Replaces::decision),
                 reach,
+                keeps: self.keeps.clone(),
                 word: given.word.clone(),
             };
             let checked = draft.checked(&office.config.approvals, &*write)?;
@@ -257,17 +262,7 @@ impl DecisionAdd {
                 .map(|near| &near.note.note)
                 .filter(|note| !rechecked.contains(&note.id))
                 .take(RECORDS)
-                .map(|note| {
-                    (
-                        note.id,
-                        note.form
-                            .text
-                            .to_string()
-                            .split_whitespace()
-                            .collect::<Vec<_>>()
-                            .join(" "),
-                    )
-                })
+                .map(|note| (note.id, note.form.text.to_string().one_line()))
                 .collect();
             let replaced = decision.supersedes.and_then(|old| ledger.recorded(old));
             office.print_pages(write, [Some(&decision), replaced].into_iter().flatten())?;
