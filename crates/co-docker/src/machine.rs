@@ -24,6 +24,9 @@ const STOP: Duration = Duration::from_secs(420);
 /// How long a forced stop may take.
 const FORCE: Duration = Duration::from_secs(60);
 
+/// The files of lima's settings that it adds to every machine.
+const ADDED: [&str; 2] = ["override.yaml", "default.yaml"];
+
 /// The virtual machine Docker runs in.
 pub struct Machine<'a> {
     /// What runs `colima`.
@@ -60,6 +63,12 @@ pub enum MachineError {
     /// Its own file names commands that a start would run.
     #[error("{0} holds a `provision`, whose commands would run at the start: take it out")]
     Provision(PathBuf),
+    /// Its own file takes keys from elsewhere, so what a start would run is not known.
+    #[error("{0} takes keys from another place by `<<`: write them out")]
+    Merged(PathBuf),
+    /// Lima adds this file to every start.
+    #[error("{0} is there, and lima adds its commands and folders to every start: take it away")]
+    Added(PathBuf),
 }
 
 /// One machine, as `colima list --json` prints it, one a line.
@@ -94,7 +103,10 @@ impl Machine<'_> {
     /// Starts it with the cores, the memory and the folders of `rules`, whatever its own file says of them.
     pub fn start(&self, rules: &DockerRules) -> Result<(), MachineError> {
         self.runs_nothing()?;
-        let mut argv = ["start", "--profile", PROFILE].map(str::to_owned).to_vec();
+        // Without its own file it would take one that the account keeps as a template.
+        let mut argv = ["start", "--profile", PROFILE, "--template=false"]
+            .map(str::to_owned)
+            .to_vec();
         argv.extend(["--cpus".to_owned(), rules.cores.to_string()]);
         argv.extend(["--memory".to_owned(), rules.memory_gib.to_string()]);
         // Without a folder named here it sees the whole home, and may write to it.
@@ -132,8 +144,16 @@ impl Machine<'_> {
         self.folder().join("docker.sock")
     }
 
-    /// Refused while the machine's own file names commands for its start. No file is there before the first start.
+    /// Refused while a file could name commands for its start. Its own is not there before the first start.
     fn runs_nothing(&self) -> Result<(), MachineError> {
+        for name in ADDED {
+            let path = self.home.path().join(".colima/_lima/_config").join(name);
+            match fs::symlink_metadata(&path) {
+                Ok(_) => return Err(MachineError::Added(path)),
+                Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+                Err(error) => return Err(MachineError::Unread { path, error }),
+            }
+        }
         let path = self.folder().join("colima.yaml");
         let text = match fs::read_to_string(&path) {
             Ok(text) => text,
@@ -144,6 +164,9 @@ impl Machine<'_> {
             Ok(documents) => documents,
             Err(error) => return Err(MachineError::Shape { path, error }),
         };
+        if documents.iter().any(|document| !document["<<"].is_badvalue()) {
+            return Err(MachineError::Merged(path));
+        }
         let none = documents.iter().all(|document| match &document["provision"] {
             Yaml::BadValue | Yaml::Null => true,
             Yaml::Array(commands) => commands.is_empty(),

@@ -46,6 +46,8 @@ enum Fault {
     Silent,
     /// `colima list` fails.
     List,
+    /// `docker container inspect` fails: a container ended since it was listed.
+    Inspect,
 }
 
 type OnStop = Box<dyn FnOnce() + Send>;
@@ -123,6 +125,7 @@ impl CommandRunner for Mac {
                 }
             }
             _ if docker && argv.iter().any(|arg| arg == "inspect") => {
+                code = i32::from(self.fault(Fault::Inspect));
                 said = "[{\"Id\":\"c1\",\"Name\":\"/early\",\"State\":{\"StartedAt\":\"2100-01-01T09:00:00Z\"}},\
                          {\"Id\":\"c2\",\"Name\":\"/mine\",\"State\":{\"StartedAt\":\"2100-01-01T10:05:00Z\"}}]"
                     .to_owned();
@@ -319,6 +322,17 @@ fn a_machine_whose_holder_never_comes_back_goes_off() {
     );
 }
 
+/// Break: ask only the containers to end that `inspect` described, and a database is cut off as it writes.
+#[test]
+fn the_others_are_asked_to_end_though_one_container_is_gone() {
+    let bench = Bench::new();
+    bench.mac.break_at(&[Fault::Inspect]);
+    assert_eq!(bench.hold("dry-developer"), Ok(moment("10:30")));
+    assert_eq!(bench.mac.calls(), ["start"]);
+    bench.at("10:35");
+    assert_eq!(bench.mac.calls(), OFF);
+}
+
 /// Break: go by the first hold that ends.
 #[test]
 fn it_stays_on_for_the_last_of_two_holders() {
@@ -454,14 +468,15 @@ fn a_hold_starts_a_machine_that_is_off_whatever_the_last_look_said() {
 }
 
 /// Breaks: take Docker's silence for a machine that is off; or let a second `hold` that it does not answer end the
-/// first.
+/// first, or be told that it did.
 #[test]
 fn a_machine_whose_docker_is_silent_is_held_and_stopped_all_the_same() {
     let bench = Bench::new();
     bench.hold("dry-developer").expect("a hold");
     bench.mac.break_at(&[Fault::Silent]);
-    assert!(bench.hold("dry-developer").is_err());
-    assert!(bench.hold("dry-peer").is_err());
+    let refused = |name| bench.hold(name).expect_err("Docker is silent");
+    assert!(refused("dry-developer").contains("your hold stands until 10:30 UTC"));
+    assert!(refused("dry-peer").contains("your hold is gone"));
     assert_eq!(bench.asks().stands().holds.len(), 1);
     bench.at("10:35");
     assert_eq!(bench.power(), Power::Off);

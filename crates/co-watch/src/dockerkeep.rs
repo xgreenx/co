@@ -403,8 +403,20 @@ impl Keeper {
 
     fn docker_running(&self) -> Vec<Container> {
         let running = Docker::of_machine(&self.machine()).running();
-        running.unwrap_or_else(|error| {
-            tracing::warn!(%error, "docker: its containers are not known");
+        match running {
+            Ok(ids) => self.described(&ids),
+            Err(error) => {
+                tracing::warn!(%error, "docker: its containers are not known");
+                Vec::new()
+            }
+        }
+    }
+
+    /// The containers of `ids`; none where one of them ended meanwhile.
+    fn described(&self, ids: &[String]) -> Vec<Container> {
+        let described = Docker::of_machine(&self.machine()).described(ids);
+        described.unwrap_or_else(|error| {
+            tracing::warn!(%error, "docker: the names of its containers are not known");
             Vec::new()
         })
     }
@@ -481,15 +493,20 @@ impl Keeper {
             self.look();
         }
         match Docker::of_machine(&self.machine()).running() {
-            Ok(running) => Ok(Held {
+            Ok(ids) => {
+                let running = self.described(&ids);
+                Ok(Held {
+                    until,
+                    running: running.into_iter().map(|container| container.name).collect(),
+                    stopped: !ready,
+                })
+            }
+            Err(error) if had => Err(NotHeld::Silent {
                 until,
-                running: running.into_iter().map(|container| container.name).collect(),
-                stopped: !ready,
+                error: error.to_string(),
             }),
             Err(error) => {
-                if !had {
-                    self.kept.holds.done(&holder);
-                }
+                self.kept.holds.done(&holder);
                 Err(NotHeld::Start(error.to_string()))
             }
         }
@@ -500,7 +517,7 @@ impl Keeper {
         self.power = Power::Stopping;
         self.publish(None);
         let docker = Docker::of_machine(&self.machine());
-        match docker.running().and_then(|running| docker.stop(&running)) {
+        match docker.running().and_then(|ids| docker.stop(&ids)) {
             Ok(()) => {}
             Err(error) => tracing::warn!(%error, "docker: the containers were not asked to end"),
         }

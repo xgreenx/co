@@ -50,15 +50,13 @@ impl<'a> Docker<'a> {
 /// A container that runs.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Container {
-    /// Its id.
-    pub id: String,
     /// Its name.
     pub name: String,
     /// When it last started.
     pub started: Timestamp,
 }
 
-/// Why Docker gave no answer.
+/// Why Docker did not describe its containers.
 #[derive(Debug, thiserror::Error)]
 pub enum DockerError {
     /// The call failed.
@@ -73,7 +71,6 @@ pub enum DockerError {
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "PascalCase")]
 struct Inspected {
-    id: String,
     name: String,
     state: State,
 }
@@ -88,7 +85,6 @@ struct State {
 impl From<Inspected> for Container {
     fn from(inspected: Inspected) -> Container {
         Container {
-            id: inspected.id,
             name: inspected.name.trim_start_matches('/').to_owned(),
             started: inspected.state.started_at,
         }
@@ -96,11 +92,15 @@ impl From<Inspected> for Container {
 }
 
 impl Docker<'_> {
-    /// The containers that run.
-    pub fn running(&self) -> Result<Vec<Container>, DockerError> {
-        let printed = self.of_each(["ps", "--quiet", "--no-trunc"], Vec::new(), LOOK)?.stdout;
+    /// The ids of the containers that run. It fails where Docker does not answer.
+    pub fn running(&self) -> Result<Vec<String>, RunError> {
+        let printed = self.of_each(["ps", "--quiet", "--no-trunc"], &[], LOOK)?.stdout;
         let printed = String::from_utf8_lossy(&printed);
-        let ids: Vec<String> = printed.split_whitespace().map(str::to_owned).collect();
+        Ok(printed.split_whitespace().map(str::to_owned).collect())
+    }
+
+    /// The containers of `ids`. It fails as a whole where one of them is gone.
+    pub fn described(&self, ids: &[String]) -> Result<Vec<Container>, DockerError> {
         if ids.is_empty() {
             return Ok(Vec::new());
         }
@@ -109,13 +109,12 @@ impl Docker<'_> {
         Ok(inspected.into_iter().map(Container::from).collect())
     }
 
-    /// Asks `containers` to end, all in one call; one that has not after a minute is ended.
-    pub fn stop(&self, containers: &[Container]) -> Result<(), DockerError> {
-        if containers.is_empty() {
+    /// Asks the containers of `ids` to end, all in one call; one that has not after a minute is ended.
+    pub fn stop(&self, ids: &[String]) -> Result<(), RunError> {
+        if ids.is_empty() {
             return Ok(());
         }
-        let ids = containers.iter().map(|container| container.id.clone()).collect();
-        self.of_each(["stop", "--time", CLOSE], ids, STOP)?;
+        self.of_each(["stop", "-t", CLOSE], ids, STOP)?;
         Ok(())
     }
 
@@ -126,7 +125,7 @@ impl Docker<'_> {
         self.runner.run(&command).and_then(Done::checked)
     }
 
-    fn of_each<const N: usize>(&self, verb: [&str; N], ids: Vec<String>, within: Duration) -> Result<Done, RunError> {
-        self.call(verb.map(str::to_owned).into_iter().chain(ids), within)
+    fn of_each<const N: usize>(&self, verb: [&str; N], ids: &[String], within: Duration) -> Result<Done, RunError> {
+        self.call(verb.map(str::to_owned).into_iter().chain(ids.iter().cloned()), within)
     }
 }

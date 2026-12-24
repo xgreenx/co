@@ -128,6 +128,14 @@ pub enum NotHeld {
     /// The machine did not start, or Docker in it does not answer; the hold is gone.
     #[error("Docker does not answer, and your hold is gone: {0}")]
     Start(String),
+    /// Docker does not answer; the hold its holder had before stands.
+    #[error("Docker does not answer; your hold stands until {}: {error}", .until.strftime("%H:%M UTC"))]
+    Silent {
+        /// When the hold ends.
+        until: Timestamp,
+        /// What the call said.
+        error: String,
+    },
     /// The daemon could not read or write what it needs.
     #[error("{0}")]
     Daemon(String),
