@@ -100,7 +100,7 @@ pub use sha::{NotASha, Sha};
 pub use staff::{StaffList, StaffRoute, StaffRow};
 pub use subject::{PullRequestRef, PushRef, ReleaseRef, Repo, RepoError, RunRef, Subject, SubjectError};
 pub use template::{Template, TemplateError};
-pub use text::{EveryLine, Fold, LONGEST_TEXT, OneLine, STOPWORDS, TooLong};
+pub use text::{EveryLine, Fold, Headed, LONGEST_TEXT, OneLine, STOPWORDS, TooLong};
 pub use tool_use::ToolUseId;
 pub use verdict::VerdictText;
 pub use way::{EachWay, Way};
