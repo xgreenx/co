@@ -124,8 +124,8 @@ impl Page {
 
     /// The answer once a look that begins now is ready.
     fn looked(&self) -> DiskStands {
-        self.go.send(()).expect("a machine");
         assert!(self.ask(true).looking);
+        self.go.send(()).expect("a machine");
         self.settled()
     }
 
