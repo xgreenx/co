@@ -78,7 +78,18 @@ test('a role reads as the company calls it, and what is sent keeps its key', asy
 
   await company.open('/#roles/developer')
   await page.getByRole('button', { name: 'One more' }).click()
-  await expect(page.getByRole('dialog').getByText('The chef does it.')).toBeVisible()
+  const form = page.locator('dialog.say')
+  await expect(form).toContainText('The chef does it.')
+  await form.getByRole('button', { name: 'Close' }).click()
+
+  await company.open('/#task/T-0001')
+  await page.locator('#card').getByRole('button', { name: 'Open Status' }).click()
+  await page.locator('#card').getByRole('button', { name: 'Write to a member' }).click()
+  await expect(form).toContainText('The chef gets a copy.')
+  await form.getByRole('combobox').selectOption({ label: 'chef' })
+  await form.getByLabel('Your line').fill('Bring the menu')
+  await form.getByRole('button', { name: 'Send' }).click()
+  await expect.poll(() => company.sent.map((sent) => (sent.send === 'ask' ? sent.word : null))).toContainEqual({ says: 'line', to: 'manager', text: 'Bring the menu' })
 })
 
 // Break: read the plan when the card opens alone.
