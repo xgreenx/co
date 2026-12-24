@@ -44,6 +44,25 @@ pub struct Doers<'a, S, C> {
     pub clock: C,
 }
 
+/// The lock of an act's page, held until dropped.
+struct PageLock(File);
+
+impl AsFd for PageLock {
+    fn as_fd(&self) -> BorrowedFd<'_> {
+        self.0.as_fd()
+    }
+}
+
+impl Drop for PageLock {
+    /// Closing the file would not do: a child that another thread starts holds a copy of it until it runs its program,
+    /// and the next start would be refused for as long.
+    fn drop(&mut self) {
+        if let Err(error) = self.0.unlock() {
+            tracing::warn!(%error, "co_github::act::doers::PageLock::drop: the lock stays until its file closes");
+        }
+    }
+}
+
 /// One start of an act.
 #[derive(Clone, Copy)]
 struct Start<'s> {
@@ -68,7 +87,7 @@ impl Act {
 
 impl<S: AppSignIn, C: Clock> Doers<'_, S, C> {
     /// The lock of `act`'s page; none while another start holds it.
-    fn lock(&self, act: &Act) -> io::Result<Option<File>> {
+    fn lock(&self, act: &Act) -> io::Result<Option<PageLock>> {
         fs::create_dir_all(&self.locks)?;
         let name: String = act
             .page()
@@ -81,7 +100,7 @@ impl<S: AppSignIn, C: Clock> Doers<'_, S, C> {
             .write(true)
             .open(self.locks.join(name))?;
         match file.try_lock() {
-            Ok(()) => Ok(Some(file)),
+            Ok(()) => Ok(Some(PageLock(file))),
             Err(TryLockError::WouldBlock) => Ok(None),
             Err(TryLockError::Error(e)) => Err(e),
         }

@@ -5,11 +5,12 @@ use std::process::ExitCode;
 
 use clap::Args;
 use co_core::daemon::{Daemon, ask};
-use co_core::details::{Choice, Say};
-use co_core::{MemberName, QuestionId, Refusal};
+use co_core::details::{Choice, Draft, Say};
+use co_core::{DecisionId, MemberName, QuestionId, Refusal};
 use co_messages::question::{About, AnswerRoute, Answered, Answering, AskRoute, Asking, Placed, Reply, Whom};
 use co_messages::queue::{QueueCheck, Stop};
 
+use super::awaited::DetailsArgs;
 use super::msg::{ANSWER, Print as _};
 use crate::{Checked, Command, Context};
 
@@ -52,14 +53,24 @@ pub struct AnswerArgs {
     /// The question, `Q-0001`.
     pub id: QuestionId,
     /// The answer: one of its choices, or your own words.
-    #[arg(required_unless_present_any = ["up", "take_back"], conflicts_with_all = ["up", "take_back"])]
+    #[arg(required_unless_present_any = ["up", "take_back", "decision"], conflicts_with_all = ["up", "take_back", "decision"])]
     pub answer: Option<String>,
     /// Somebody its asker named who doesn't get the answer; once for each.
-    #[arg(long, conflicts_with_all = ["up", "take_back"])]
+    #[arg(long, conflicts_with_all = ["up", "take_back", "decision"])]
     pub strike: Vec<Whom>,
-    /// Pass it to the next in line, with what you advise.
+    /// Pass it to the next in line, with what you advise. A manager's goes on the owner's list, with `--step`, `--by`
+    /// and `--undo`; the rest comes from the question where you leave it out.
     #[arg(long, value_name = "ADVICE", conflicts_with = "take_back")]
     pub up: Option<String>,
+    /// The answer you recommend to the owner, where it is not the asker's.
+    #[arg(long, requires = "up")]
+    pub recommend: Option<Say>,
+    /// What the owner needs beside the question; a manager's alone.
+    #[command(flatten)]
+    pub details: DetailsArgs,
+    /// End it with a decision the owner took elsewhere since it was asked; a manager's alone.
+    #[arg(long, value_name = "P-…", conflicts_with_all = ["up", "take_back"])]
+    pub decision: Option<DecisionId>,
     /// Take back your own question; it is answered by nobody then.
     #[arg(long)]
     pub take_back: bool,
@@ -102,25 +113,35 @@ impl Command for AnswerArgs {
 
     fn run(self, ctx: &mut Context<'_>, _checked: Checked<Self>) -> Result<ExitCode, Refusal> {
         let id = self.id;
-        let answered = ask::<AnswerRoute>(ctx.company.daemon()?, &self.into(), ANSWER)?;
+        let answered = ask::<AnswerRoute>(ctx.company.daemon()?, &self.answering()?, ANSWER)?;
         ctx.out.print(format_args!("{}\n", Became(id, &answered)))?;
         Ok(ExitCode::SUCCESS)
     }
 }
 
-impl From<AnswerArgs> for Answering {
-    fn from(args: AnswerArgs) -> Answering {
-        Answering {
-            id: args.id,
-            act: match args.up {
-                Some(advice) => Reply::Up { advice },
-                None if args.take_back => Reply::TakeBack,
-                None => Reply::Answer {
-                    words: args.answer.unwrap_or_default(),
-                    strike: args.strike,
-                },
-            },
+impl AnswerArgs {
+    /// What it does with the question; refused where it gives the owner's details to anything but `--up`.
+    fn answering(self) -> Result<Answering, Refusal> {
+        let details = self.details.draft(None);
+        if self.up.is_none() && details != Draft::default() {
+            return Err(Refusal::new(
+                "what the owner needs beside a question goes with `--up \"<your advice>\"`",
+            ));
         }
+        let act = match (self.up, self.decision) {
+            (Some(advice), _) => Reply::Up {
+                advice,
+                details: Box::new(details),
+                recommend: self.recommend,
+            },
+            (None, Some(decision)) => Reply::Decision { decision },
+            (None, None) if self.take_back => Reply::TakeBack,
+            (None, None) => Reply::Answer {
+                words: self.answer.unwrap_or_default(),
+                strike: self.strike,
+            },
+        };
+        Ok(Answering { id: self.id, act })
     }
 }
 
@@ -129,8 +150,11 @@ struct At<'p>(&'p Placed);
 
 impl fmt::Display for At<'_> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let Placed { id, to, members } = self.0;
-        write!(f, "{id} is with {} ({to})", Names(members))
+        let Placed { id, to, members, item } = self.0;
+        match item {
+            Some(n) => write!(f, "{id} is item {n} of the owner's list"),
+            None => write!(f, "{id} is with {} ({to})", Names(members)),
+        }
     }
 }
 

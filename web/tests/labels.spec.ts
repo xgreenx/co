@@ -37,6 +37,10 @@ const faults = (page: Page) =>
     })
   })
 
+/** Every planet stands where it belongs. */
+const landed = (page: Page) =>
+  expect.poll(() => page.evaluate(() => document.querySelectorAll('.map-planet').length > 5 && [...document.querySelectorAll('.map-planet')].every((one) => !one.getAnimations().length))).toBe(true)
+
 // Breaks: leave out the walls round the sky, the discs, the red signs or what is covered; cut a name inside a word; or
 // draw no names below a zoom.
 for (const [size, width, height] of [['phone', 390, 844], ['laptop', 1280, 800]] as const)
@@ -46,6 +50,7 @@ for (const [size, width, height] of [['phone', 390, 844], ['laptop', 1280, 800]]
     await company.open()
     await expect.poll(() => names(page).count()).toBeGreaterThan(5)
     await expect.poll(() => names(page).first().evaluate((one) => one.getBoundingClientRect().height)).toBeGreaterThan(12)
+    await landed(page)
     expect(await faults(page)).toEqual([])
     // One that is cut ends after a whole word.
     const cut = (await names(page).allTextContents()).filter((one) => one.endsWith('…')).map((one) => one.slice(0, -1))
@@ -94,18 +99,21 @@ test('no arrow at the edge lies under the button of what waits', async ({ compan
   const needs = page.locator('#needs')
   await expect(needs).toBeVisible()
   // A zoom of the sky before the tasks are there is undone by their first view.
-  await expect.poll(() => names(page).count()).toBeGreaterThan(5)
+  await landed(page)
   for (let i = 0; i < 3; i++) await page.getByRole('button', { name: 'Larger' }).click()
-  await expect(page.locator('.map-right')).toBeVisible()
-  const { y } = (await page.locator('.map-right').boundingBox())!
-  await needs.evaluate((button, top) => { button.style.top = `${top}px`; button.style.transform = 'none' }, y + 10)
+  // Which side has one depends on where the tasks came to lie.
+  const arrow = page.locator('.map-edge:visible').first()
+  await expect(arrow).toBeVisible()
+  const side = (await arrow.getAttribute('class'))!.match(/map-(left|right|up|down)/)![0]
+  const { x, y } = (await arrow.boundingBox())!
+  await needs.evaluate((button, { x, y }) => Object.assign(button.style, { left: `${x + 10}px`, top: `${y + 10}px`, right: 'auto', bottom: 'auto', transform: 'none' }), { x, y })
   await page.getByRole('button', { name: 'Smaller' }).click()
   await page.getByRole('button', { name: 'Larger' }).click()
   // An arrow that is not there yet is not clear either.
-  const clear = () => page.evaluate(() => {
-    const [a, b] = ['.map-right', '#needs'].map((one) => document.querySelector(one)!.getBoundingClientRect()) as [DOMRect, DOMRect]
+  const clear = () => page.evaluate((side) => {
+    const [a, b] = [`.${side}`, '#needs'].map((one) => document.querySelector(one)!.getBoundingClientRect()) as [DOMRect, DOMRect]
     return a.width > 0 && (a.left >= b.right || b.left >= a.right || a.top >= b.bottom || b.top >= a.bottom)
-  })
+  }, side)
   await expect.poll(clear).toBe(true)
 })
 
@@ -134,4 +142,32 @@ test('a task that comes while another view is open has its name on the map', asy
   const name = page.locator('.map-label', { hasText: 'Came later' })
   await expect(name).toBeVisible()
   await expect.poll(() => name.evaluate((one) => one.clientWidth)).toBeGreaterThan(30)
+})
+
+// Break: name a planet while it is on its way.
+test('a planet that glides to another orbit has its name when it lands', async ({ company, page }) => {
+  await page.setViewportSize({ width: 1280, height: 800 })
+  many(company)
+  await company.open()
+  await landed(page)
+  await page.getByRole('button', { name: 'Whole map' }).click()
+  await expect(names(page).filter({ hasText: 'Trains' })).toBeVisible()
+  const watched = page.evaluate(async () => {
+    const [planet, name] = ['.map-planet', '.map-label'].map((all) => [...document.querySelectorAll(all)].find((one) => one.textContent!.includes('Trains'))!) as [Element, Element]
+    const seen = { glided: 0, named: 0 }
+    const until = performance.now() + 15_000
+    while (performance.now() < until && !(seen.glided && !planet.getAnimations().length)) {
+      await new Promise(requestAnimationFrame)
+      if (!planet.getAnimations().some((one) => Number(one.currentTime) > 100)) continue
+      seen.glided++
+      if (!name.classList.contains('map-unseen')) seen.named++
+    }
+    return seen
+  })
+  company.answers['page.tasks']!.tasks.find(({ title }) => title === 'Trains')!.orbit = 'later'
+  company.move('store')
+  const { glided, named } = await watched
+  expect(glided).toBeGreaterThan(5)
+  expect(named).toBe(0)
+  await expect(names(page).filter({ hasText: 'Trains' })).toBeVisible()
 })

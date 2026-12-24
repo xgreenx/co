@@ -22,10 +22,6 @@ export interface Task {
   orbit: Orbit | null
   /** Since when it is on that orbit. */
   placed: string | null
-  /** Since when nothing new starts in it; none while it goes on. */
-  paused: string | null
-  /** Whether only its critical requests need the owner. */
-  merges_without_owner: boolean
   rows: Row[]
   /** How many rows of its plan are done; none for a plan without rows. */
   filled: { done: number; all: number } | null
@@ -222,6 +218,8 @@ export type ListSent =
 /** What the owner says with a form. */
 export type Word =
   | { says: 'answer'; item: number; mark: string; text: string }
+  /** Asks who asked the item, which stays on the list. */
+  | { says: 'ask_back'; item: number; mark: string; text: string }
   | { says: 'task'; text: string }
   | { says: 'line'; to: string; text: string }
   /** Something about a task: its team lead gets it, and the manager a copy. */

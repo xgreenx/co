@@ -180,7 +180,9 @@ impl Mergeable<'_> {
         stopped(self.method)?;
         let mut seen = by.acting.start(&act, doer, &before);
         let untold = |seen: &Seen| matches!(seen, Seen::Unknown { until: Some(_), .. });
-        if untold(&seen) {
+        let mut first = None;
+        if let Seen::Unknown { why, until: Some(_) } = &seen {
+            first = Some(why.clone());
             by.again.until(|| {
                 seen = by.acting.seen(&act, &before, None);
                 !untold(&seen)
@@ -193,9 +195,14 @@ impl Mergeable<'_> {
                 unnamed: self.unnamed,
             }),
             Seen::NotDone { why } => Err(Refusal::new(format!("{pr} is not merged as asked: {why}."))),
-            Seen::Unknown { why, .. } | Seen::Runs { link: why, .. } => Err(Refusal::new(format!(
-                "{why}\nWhether it merged is not known: `co pr state {pr}` tells."
-            ))),
+            Seen::Unknown { why, .. } | Seen::Runs { link: why, .. } => {
+                // What the start itself met, which no later look tells.
+                let first = first.filter(|first| *first != why);
+                let first = first.map(|first| format!("{first}\n")).unwrap_or_default();
+                Err(Refusal::new(format!(
+                    "{first}{why}\nWhether it merged is not known: `co pr state {pr}` tells."
+                )))
+            }
         }
     }
 }

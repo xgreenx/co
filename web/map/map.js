@@ -84,6 +84,17 @@ export function map(place, open, beside = []) {
   /** @type {{ id: string, place: Place, asks: number }[]} */
   let planets = []
 
+  /** The tasks whose planet is on its way to another place. @type {Set<string>} */
+  const flying = new Set()
+  for (const type of /** @type {const} */ (['transitionrun', 'transitionend', 'transitioncancel']))
+    world.addEventListener(type, ({ target, propertyName }) => {
+      const id = target instanceof HTMLElement && propertyName === 'transform' && target.dataset.task
+      if (!id) return
+      if (type === 'transitionrun') flying.add(id)
+      else flying.delete(id)
+      drawn()
+    })
+
   function drawn() {
     const { at, half } = view
     const small = at.zoom < SMALL
@@ -103,7 +114,7 @@ export function map(place, open, beside = []) {
     ].map((one) => ({ ...view.onScreen(one), radius: one.radius * at.zoom }))
     const over = covered()
     // The name of an orbit goes where no task has its own.
-    orbits.draw(round, small ? [over, ...under.draw(planets, round, over)] : [over])
+    orbits.draw(round, small ? [over, ...under.draw(planets, round, over, flying)] : [over])
   }
 
   /** Puts a planet behind another; one that is there already keeps the focus, and its flight where the browser can. */
@@ -150,6 +161,7 @@ export function map(place, open, beside = []) {
     for (const [id, one] of drawnPlanets) {
       if (now.at.has(id)) continue
       one.button.remove()
+      flying.delete(id)
       drawnPlanets.delete(id)
     }
     // The keyboard goes from orbit to orbit, as the tasks come.

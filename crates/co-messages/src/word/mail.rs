@@ -12,6 +12,7 @@ use crate::messages::WatcherNotice;
 use crate::messages::mailroom::Mailroom;
 use crate::messages::record::{MessageId, Record, Sent, Wake};
 use crate::messages::room::{Part, Room};
+use crate::msg::question::Questioning;
 
 /// Carries out the owner's words and sends them to who reads them. A word that has its message is done, or was refused
 /// for good.
@@ -26,6 +27,8 @@ pub struct WordMail {
     pub limits: Arc<StaffLimits>,
     /// Who hears that a task is paused, and the tasks.
     pub pause: PauseNotices,
+    /// The questions of the tasks, which an answer to their item ends.
+    pub questions: Questioning,
     /// The routing, for a task's changes.
     pub routing: Routing,
     /// The time each message is logged at.
@@ -73,6 +76,7 @@ impl WordMail {
         if let Err(error) = self.finish(&said, done) {
             tracing::error!(word = %said.id, %error, "a word of the owner's is written down and waits");
         }
+        self.questions.decide(&self.words);
         answer
     }
 
@@ -100,7 +104,9 @@ impl WordMail {
             .room
             .read(|mailroom| said.into_iter().filter(|said| !mailroom.sent_word(said.id)).collect());
         let finished = unsent.iter().map(|said| self.finish(said, self.changes().apply(said)));
-        finished.fold(Ok(()), Result::and)
+        let finished = finished.fold(Ok(()), Result::and);
+        self.questions.decide(&self.words);
+        finished
     }
 
     /// Tells of `said` what became of it, `done`; not yet where a later try may still do it.
@@ -118,14 +124,19 @@ impl WordMail {
         }
     }
 
-    /// A line goes to its member and a sentence about a task to the task's team lead, each with a copy to the managers.
+    /// An answer to a question of a task ends it. A line goes to its member, a question back to who asked the item's, and
+    /// a sentence about a task to the task's team lead, each with a copy to the managers.
     /// One whose reader is off or left since goes to the managers alone, as every other word does.
     fn send(&self, said: &Said, text: &str) -> Result<(), Refusal> {
+        if self.questions.answered(said, |text| self.words.told(said, text))? {
+            return Ok(());
+        }
         let at: At = self.clock.now().into();
         let reach = self.staff.reach()?;
         let mut managers = reach.directory.resolve(MANAGER)?;
         let reader = match &said.word {
             Some(Word::About { task, .. }) => self.words.lead(task)?,
+            Some(Word::AskBack { item, .. }) => self.questions.asker(*item)?,
             _ => said.reader().map(MemberName::to_string),
         };
         let member = reader.as_deref().and_then(|name| {
