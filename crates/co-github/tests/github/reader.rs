@@ -70,7 +70,7 @@ fn activity([opener, commenter, reviewer]: [&str; 3]) -> String {
 fn head(association: &str) -> String {
     format!(
         r#"{{"pullRequest": {{"headRefOid": "cccccccccccccccccccccccccccccccccccccccc", "additions": 1, "deletions": 0,
-            "changedFiles": 1, "state": "OPEN", "isDraft": false, "author": {{"login": "bo", "__typename": "User"}},
+            "changedFiles": 1, "state": "OPEN", "isDraft": false, "isCrossRepository": false, "author": {{"login": "bo", "__typename": "User"}},
             "authorAssociation": "{association}", "baseRefName": "main", "timelineItems": {{"nodes": []}},
             "reviewRequests": {{"nodes": []}}, "requests": {{"nodes": []}}}}}}"#
     )

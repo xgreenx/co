@@ -13,6 +13,7 @@
 pub mod alertwatch;
 pub mod approved;
 pub mod checks;
+pub mod conflicts;
 mod day;
 pub mod deadline;
 pub mod deploys;
