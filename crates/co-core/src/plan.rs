@@ -12,7 +12,6 @@ use regex::{Captures, Regex};
 pub use label::{Label, unmarked};
 
 use crate::pattern;
-use crate::role::RoleNames;
 use crate::text::{Beginning as _, Cell as _, word};
 
 /// The `state` of a plan row whose work is over; any other value, an empty cell included, leaves it open.
@@ -561,18 +560,6 @@ impl Plan {
             }
         }
         lines.concat()
-    }
-
-    /// The text with each cell `free (<role>)` holding the role's key, whatever `names` calls it; every other character
-    /// stays as written.
-    pub fn keyed(&self, names: &RoleNames) -> String {
-        let named = |row: Row| {
-            let role = row.free_for()?;
-            let key = names.key(role).filter(|key| *key != role)?;
-            let cell = format!("free ({key})");
-            Some((row.line, cell))
-        };
-        self.with_owners(&self.rows().into_iter().filter_map(named).collect())
     }
 
     /// The text with `cells` as the last row of the first table under `heading`, whose columns are `header`; that
