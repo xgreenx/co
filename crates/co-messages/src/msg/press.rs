@@ -428,7 +428,10 @@ impl Pressing {
 
     /// The item with the number `n`.
     fn item(mailroom: &Mailroom, n: u32) -> Result<Item, NotListed> {
-        mailroom.awaited_item(n).map(Item::from).ok_or(NotListed(n))
+        mailroom
+            .awaited_item(n)
+            .map(|item| mailroom.item(item))
+            .ok_or(NotListed(n))
     }
 
     /// Reads what stands there before `act`, the step `step` of the press on `item`, and writes it down, while the item

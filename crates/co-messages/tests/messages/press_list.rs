@@ -12,7 +12,6 @@ use co_core::{Acts, Clock, Doer, Refusal};
 use co_fixtures::github::nothing_before;
 use co_fixtures::staff::held;
 use co_github::{Act, ActError, Acting, Before, MergeMethod, Seen};
-use co_messages::awaited::Item;
 use co_messages::button::fixed::Look;
 use co_messages::button::list::{ListPress, ListStand, NotNow, Pick, PressedList};
 use co_messages::button::{Grade, Mark, Meaning, Press, Shown, Stand};
@@ -347,7 +346,7 @@ impl Page {
 
     /// Where its button stands on the owner's list.
     pub(crate) fn stand(&self, item: u32) -> Stand {
-        let read = |mailroom: &Mailroom| mailroom.awaited_items().find(|listed| listed.n == item).map(Item::from);
+        let read = |mailroom: &Mailroom| mailroom.items().find(|listed| listed.n == item);
         let item = self.pressing.room.read(read).expect("it is on the list");
         let stand = self.pressing.stand(&item).expect("GitHub answers");
         stand.expect("it has a button")
