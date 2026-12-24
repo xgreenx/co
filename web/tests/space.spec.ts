@@ -4,7 +4,7 @@
 import type { Page } from '@playwright/test'
 import { bend } from '../space/look/creatures/herd.js'
 import { Vector3 } from '../three/three.js'
-import { drawNothing, expect as soon, test } from './open.js'
+import { drawNothing, expect as soon, tab, test } from './open.js'
 
 test.use({ viewport: { width: 900, height: 600 } })
 test.beforeEach(() => test.slow())
@@ -290,7 +290,7 @@ test('the keyboard reaches every task and opens it', async ({ company, page }) =
   await company.open()
   await enter(page)
   await title(page, 'T-0004').focus()
-  await page.keyboard.press('Tab')
+  await tab(page)
   await expect(title(page, 'T-0005')).toBeFocused()
   await page.keyboard.press('Enter')
   await expect(page.getByRole('dialog', { name: 'Choir plan' })).toBeVisible()
