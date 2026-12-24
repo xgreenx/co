@@ -784,7 +784,7 @@ pub enum Area {
     /// answer GitHub did not renew is.
     Prs(PrsArgs),
     /// What could go from this machine's disk because it can be built or fetched again: old build folders and caches.
-    /// It only looks.
+    /// It deletes nothing.
     Disk(DiskArgs),
     /// The machine's one queue of builds and tests.
     #[command(subcommand)]
