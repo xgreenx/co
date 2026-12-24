@@ -2,7 +2,7 @@
 
 use rustix::process::{Pid as RawPid, Signal, kill_process};
 use std::fs::{self, File};
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 use super::{Pid, ProcessStart};
 use std::io;
@@ -39,11 +39,6 @@ impl Own {
         Own(path.into())
     }
 
-    /// The record's path.
-    pub fn path(&self) -> &Path {
-        &self.0
-    }
-
     /// Records this process until the returned guard drops, refused while another recorded process runs. This
     /// process recorded already, as after an exec that kept its pid, holds it again.
     pub fn hold(&self) -> Result<Owned, HoldError> {
@@ -78,11 +73,6 @@ impl Own {
             kill_process(target, Signal::TERM)?;
         }
         Ok(pid)
-    }
-
-    /// Whether the recorded process runs.
-    pub fn runs(&self) -> bool {
-        self.running().is_some()
     }
 
     fn running(&self) -> Option<Pid> {

@@ -168,16 +168,6 @@ impl Outside {
         Ok(outside)
     }
 
-    /// The first of `globs` that names no file.
-    pub fn unmatched(globs: &[String]) -> Result<Option<&String>, KnowledgeError> {
-        for glob in globs {
-            if Glob::new(glob)?.files()?.is_empty() {
-                return Ok(Some(glob));
-            }
-        }
-        Ok(None)
-    }
-
     /// The ids of the owner's rules and of the company's decisions.
     pub fn citable(&self) -> BTreeSet<String> {
         let decisions = self.texts.iter().flat_map(|(_, text)| DECISION.captures_iter(text));

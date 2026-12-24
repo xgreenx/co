@@ -39,14 +39,14 @@ const PEER: &str = "local_peer";
 const CONVERSATION: &str = "0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3cc2";
 const NEWER: &str = "0d6b2f1e-9c4a-4e1b-8f3a-2b7c9d1e5a60";
 
-/// `woken.json` as the Python watcher left it: `local_peer` last ran in [`CONVERSATION`].
+/// A `ring.json` whose `local_peer` last ran in [`CONVERSATION`].
 const RESUMED: &str =
     r#"{"woken": {}, "resumed": {"local_peer": "0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3cc2"}, "wakes": {}}"#;
 
-/// `woken.json` that names no conversation of `local_peer`.
+/// A `ring.json` that names no conversation of `local_peer`.
 const NEVER_RESUMED: &str = r#"{"woken": {}, "resumed": {}, "wakes": {}}"#;
 
-/// `woken.json` for five members, `local_a` to `local_e`, each last ran in [`CONVERSATION`].
+/// A `ring.json` of five members, `local_a` to `local_e`, who each last ran in [`CONVERSATION`].
 const FIVE_RESUMED: &str = r#"{"woken": {}, "resumed": {"local_a": "0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3cc2",
 "local_b": "0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3cc2", "local_c": "0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3cc2",
 "local_d": "0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3cc2", "local_e": "0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3cc2"}, "wakes": {}}"#;
@@ -388,8 +388,7 @@ impl Daemon for Notices {
     }
 }
 
-/// A ringer over fakes, in a home of its own, with `woken.json` as the Python watcher left it, which a ringer that
-/// keeps no conversation yet starts from.
+/// A ringer over fakes, in a home of its own, whose `ring.json` names the conversation `local_peer` last ran in.
 struct Bench {
     home: tempfile::TempDir,
     mail: Mailroom,
@@ -414,7 +413,7 @@ impl Bench {
             notices: Arc::new(Notices::default()),
         };
         fs::create_dir_all(bench.home().watcher()).unwrap();
-        bench.python(RESUMED);
+        bench.starts_from(RESUMED);
         bench
     }
 
@@ -438,9 +437,9 @@ impl Bench {
         Home::at(self.home.path())
     }
 
-    /// `woken.json` as the Python watcher left it.
-    fn python(&self, woken: &str) {
-        fs::write(self.home().watcher().join("woken.json"), woken).unwrap();
+    /// `ring.json` as `text`.
+    fn starts_from(&self, text: &str) {
+        fs::write(RingState::file(&self.home()), text).unwrap();
     }
 
     /// `ring.json` as the ringer last saved it.
@@ -449,10 +448,14 @@ impl Bench {
         file.state().clone()
     }
 
-    /// `ring.json` as an earlier ringer left it.
+    /// `ring.json` as an earlier ringer left it, with the conversations it named before where `state` names none.
     fn left(&self, state: &RingState) {
+        let mut state = state.clone();
+        if state.resumed.is_empty() {
+            state.resumed = self.ring().resumed;
+        }
         let mut file: StateFile<RingState> = StateFile::open(RingState::file(&self.home())).unwrap();
-        file.save(state).unwrap();
+        file.save(&state).unwrap();
     }
 
     fn ringer(&self) -> Ringer {
@@ -640,7 +643,7 @@ fn a_wake_resumes_the_kept_conversation_not_a_dead_record_s() {
 #[test]
 fn a_member_with_no_known_conversation_is_not_woken_and_named_once() {
     let bench = Bench::peer();
-    bench.python(NEVER_RESUMED);
+    bench.starts_from(NEVER_RESUMED);
     let ringer = bench.ringer();
     bench.mail.owes("peer", &[("M-200001", false)]);
     let tick = ringer.tick(bench.mail.due().as_deref()).unwrap();
@@ -793,7 +796,7 @@ fn no_more_wakes_run_than_the_limit_and_the_longest_waiting_is_first() {
         ..Roster::default()
     };
     let bench = Bench::new(staff, Machine::default(), Doorbell::default());
-    bench.python(FIVE_RESUMED);
+    bench.starts_from(FIVE_RESUMED);
     let ringer = bench.ringer();
     for (n, name) in names.iter().enumerate() {
         bench.mail.owes(name, &[(&format!("M-20000{}", 5 - n), false)]);
@@ -1346,12 +1349,12 @@ fn an_earlier_wake_settled_by_a_tick_with_no_answer_is_saved_ended() {
     assert_eq!(bench.ring().wakes, BTreeMap::new());
 }
 
-/// A member whose conversation `woken.json` never named is stranded until a live session of it runs, and once
+/// A member whose conversation is not known is stranded until a live session of it runs, and once
 /// that session ends it is woken in the conversation the session ran.
 #[test]
-fn a_member_woken_json_never_named_is_woken_in_the_conversation_its_live_session_ran() {
+fn a_member_whose_conversation_is_not_known_is_woken_in_the_conversation_its_live_session_ran() {
     let bench = Bench::peer();
-    bench.python(NEVER_RESUMED);
+    bench.starts_from(NEVER_RESUMED);
     let ringer = bench.ringer();
     bench.mail.owes("peer", &[("M-200001", false)]);
     let stranded = [(member_name("peer"), "no conversation of it is known")];
@@ -1425,29 +1428,18 @@ fn a_message_no_longer_due_is_forgotten_as_woken() {
     assert_eq!(bench.ring().woken[&member(PEER)], [id("M-200002")]);
 }
 
-/// A ringer whose `ring.json` keeps conversations takes none from `woken.json`.
+/// `ring.json` alone names the conversation a member is woken in: another file beside it names none. Break: read the
+/// conversations of a `woken.json` where `ring.json` names none.
 #[test]
-fn kept_conversations_are_not_replaced_by_woken_json() {
+fn no_file_but_ring_json_names_a_member_s_conversation() {
     let bench = Bench::peer();
-    bench.left(&RingState {
-        resumed: BTreeMap::from([(member(PEER), conversation(NEWER))]),
-        ..RingState::default()
-    });
-    let ringer = bench.ringer();
-    bench.mail.owes("peer", &[("M-200001", false)]);
-    bench.tick(&ringer);
-    assert_eq!(bench.launched(), [(NEWER.into(), vec![id("M-200001")])]);
-}
-
-/// A `woken.json` that does not read leaves the ringer to learn each conversation from the live sessions.
-#[test]
-fn a_woken_json_that_does_not_read_starts_the_ringer_with_no_conversation() {
-    let bench = Bench::peer();
-    bench.python("{");
+    bench.starts_from(NEVER_RESUMED);
+    fs::write(bench.home().watcher().join("woken.json"), RESUMED).unwrap();
     let ringer = bench.ringer();
     bench.mail.owes("peer", &[("M-200001", false)]);
     let stranded = [(member_name("peer"), "no conversation of it is known")];
     assert_eq!(ringer.tick(bench.mail.due().as_deref()).unwrap().stranded, stranded);
+    assert_eq!(bench.launched(), []);
 }
 
 /// The loop waits for the first timed rule ahead: a running wake's time limit.

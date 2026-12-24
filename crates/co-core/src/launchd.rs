@@ -36,12 +36,6 @@ impl LaunchdJob<'_> {
         Ok(LaunchdJob::running(&String::from_utf8_lossy(&done.stdout)))
     }
 
-    /// Whether launchd holds the job: `launchctl print` answers for a loaded job, whether or not it runs a process
-    /// now, and fails for one never loaded or booted out.
-    pub fn loaded(&self, runner: &dyn CommandRunner) -> Result<bool, RunError> {
-        Ok(self.print(runner)?.succeeded())
-    }
-
     /// What `launchctl print` answers for the job.
     fn print(&self, runner: &dyn CommandRunner) -> Result<Done, RunError> {
         let target = format!("gui/{}/{}", Uid::current(), self.label);

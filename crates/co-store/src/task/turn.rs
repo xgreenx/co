@@ -450,25 +450,6 @@ impl Task {
         thread
     }
 
-    /// The other members' entries directly before the member's latest own ones, which may have landed while it wrote;
-    /// its consecutive entries count as one.
-    pub fn passed(&self, url: &str, member: &str) -> Vec<Entry<'_>> {
-        let mut before = self.thread(url);
-        before.truncate(before.len() - self.unread(url, member).len());
-        while before
-            .last()
-            .is_some_and(|entry| self.member_id(&entry.event.session) == member)
-        {
-            before.pop();
-        }
-        let own = before
-            .iter()
-            .rposition(|entry| self.member_id(&entry.event.session) == member)
-            .map_or(0, |at| at + 1);
-        before.drain(..own);
-        before
-    }
-
     /// The line an entry of a PR's thread starts with: when, who, at which commit, and a verdict's decision.
     pub fn heading(&self, entry: &Entry<'_>) -> String {
         let session = &entry.event.session;

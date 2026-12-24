@@ -17,5 +17,5 @@ pub mod rank;
 pub mod search;
 
 pub use config::MemoryToml;
-pub use rank::{Ranked, Scored, SearchError, Searcher};
+pub use rank::{Ranked, Scored, SearchError};
 pub use search::{Backend, Passage, Search, SearchFiles};

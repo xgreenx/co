@@ -2,7 +2,7 @@
 
 use std::fs;
 use std::io;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::str::FromStr;
 use std::sync::LazyLock;
 use std::time::Duration;
@@ -146,11 +146,6 @@ impl Checkout {
             path: path.into(),
             at: Some(at.into()),
         }
-    }
-
-    /// The folder.
-    pub fn path(&self) -> &Path {
-        &self.path
     }
 
     /// The commit a read names: the checkout's ref, else `HEAD`.
