@@ -13,7 +13,7 @@ import { crowd, RING } from './crowd.js'
 import { ground } from './ground.js'
 import { hands } from './hands.js'
 import { FULL, GONE } from './look.js'
-import { chipless } from './look/chip.js'
+import { chipless, rested } from './look/chip.js'
 import { plain } from './look/plain.js'
 import { names } from './names.js'
 import { signs } from './signs.js'
@@ -480,24 +480,34 @@ export function space(place, open, { bar, over, beside = [] }, lost, look = plai
     if (signal.aborted) return
     await renderer.compileAsync(scene, V.eye)
     if (signal.aborted) return
-    if (!ready) warm()
+    if (!ready) await warm()
+    if (signal.aborted) return
     ready = true
     ask()
   }
 
-  /** Draws all once in one dot, the hidden too: the first draw with a program holds a picture up. */
-  function warm() {
+  /** Draws each thing once in one dot, the hidden too, one a turn: the first draw with a program keeps the chip busy. */
+  async function warm() {
     /** @type {Object3D[]} */
-    const hidden = []
+    const parts = []
     scene.traverse((one) => {
-      if (!one.visible) hidden.push(one)
-      one.visible = true
+      if ('material' in one) parts.push(one)
     })
-    renderer.setScissor(0, 0, 1, 1)
-    renderer.setScissorTest(true)
-    renderer.render(scene, V.eye)
-    renderer.setScissorTest(false)
-    for (const one of hidden) one.visible = false
+    for (const part of parts) {
+      if (signal.aborted) return
+      /** @type {[Object3D, boolean][]} */
+      const before = []
+      scene.traverse((one) => {
+        before.push([one, one.visible])
+        one.visible = one === part || !('material' in one)
+      })
+      renderer.setScissor(0, 0, 1, 1)
+      renderer.setScissorTest(true)
+      renderer.render(scene, V.eye)
+      renderer.setScissorTest(false)
+      for (const [one, seen] of before) one.visible = seen
+      await rested(renderer)
+    }
   }
 
   function resize() {
