@@ -168,6 +168,8 @@ pub struct FakeGitHub {
     pub holds: BTreeSet<(String, String, String)>,
     /// The same for a history that does not hold it.
     pub lacks: BTreeSet<(String, String, String)>,
+    /// The workflow files that are not there.
+    pub gone_workflows: Mutex<BTreeSet<String>>,
     /// The batched reads that fail, as GitHub's answer to a query it refused.
     pub failing: BTreeSet<Batch>,
     /// The batched reads whose next one fails, each answering again from the one after.
@@ -954,6 +956,9 @@ impl GitHub for FakeGitHub {
 
     fn runs(&self, repo: &RepoName, workflow: &str, event: &str, branch: Option<&str>) -> Result<Vec<WorkflowRun>> {
         let asked = [repo.to_string().as_str(), workflow, event, branch.unwrap_or_default()].map(str::to_owned);
+        if self.gone_workflows.lock().whole().contains(workflow) {
+            return Err(Self::none(format!("no {workflow}")));
+        }
         let runs = self.workflow_runs.lock().whole();
         Ok(runs.get(&asked).cloned().unwrap_or_default())
     }
