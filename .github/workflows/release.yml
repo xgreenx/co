@@ -2,7 +2,8 @@ name: Release
 
 # Builds `co` for macOS on Apple's chips from every commit pushed to main, once `ci` passed it, and puts it into a
 # release: a numbered version where the push changes the number in crates/co-cli/Cargo.toml, else the latest state of
-# main, marked as a pre-release. Until a first version is out, every release stays a draft.
+# main, marked as a pre-release. Until a first version is out, a version
+# stays a draft and a push that changes no number builds nothing.
 on:
   # Nothing else starts it. A tag would run the workflow file of its own commit.
   push:
@@ -26,6 +27,7 @@ jobs:
     concurrency:
       group: release-ci-${{ needs.number.outputs.version == 'yes' && github.run_id || 'main' }}
       cancel-in-progress: ${{ needs.number.outputs.version != 'yes' }}
+    if: needs.number.outputs.build == 'yes'
     uses: ./.github/workflows/ci.yml
 
   number:
@@ -36,6 +38,8 @@ jobs:
       # `yes` for a numbered version, `no` for a state of main.
       version: ${{ steps.number.outputs.version }}
       tag: ${{ steps.number.outputs.tag }}
+      # `yes` where this push leaves a program.
+      build: ${{ steps.number.outputs.build }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -45,6 +49,7 @@ jobs:
         id: number
         env:
           BEFORE: ${{ github.event.before }}
+          GH_TOKEN: ${{ github.token }}
         run: |
           number() {
             git show "$1:crates/co-cli/Cargo.toml" | sed -nE '/^\[package\]/,/^\[/s/^version = "([^"]*)"$/\1/p'
@@ -55,7 +60,9 @@ jobs:
           [[ "$now" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
           # The first run of this workflow builds the number it finds.
           if [ "$now" = "$before" ] && git cat-file -e "$BEFORE:.github/workflows/release.yml"; then
-            { echo version=no; echo "tag=main-${GITHUB_SHA:0:8}"; } >> "$GITHUB_OUTPUT"
+            versions=$(gh release list --exclude-drafts --exclude-pre-releases --limit 1 --json tagName --jq length)
+            if [ "$versions" = 0 ]; then build=no; else build=yes; fi
+            { echo version=no; echo "build=$build"; echo "tag=main-${GITHUB_SHA:0:8}"; } >> "$GITHUB_OUTPUT"
             exit
           fi
           newest=$(grep -m1 '^## ' CHANGELOG.md)
@@ -63,7 +70,7 @@ jobs:
             echo "::error file=CHANGELOG.md::its newest part is '$newest', not '## $now'"
             exit 1
           fi
-          { echo version=yes; echo "tag=$now"; } >> "$GITHUB_OUTPUT"
+          { echo version=yes; echo build=yes; echo "tag=$now"; } >> "$GITHUB_OUTPUT"
 
   # GitHub gives a job up when no macOS machine takes it within 15 minutes: it ends `abandoned` or `cancelled` and hands
   # on no output. A state of main is tried once, and a newer push stops it. A version is tried twelve times, one after
