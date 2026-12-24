@@ -619,7 +619,7 @@ impl Mailroom {
         let closed = how == Settling::Closed;
         let lines: Vec<&MergeLine> = self.merge_lines(pr).collect();
         let mut records = Vec::new();
-        if self.index.waiting.contains_key(&Until::Settled(pr.clone())) || closed && !lines.is_empty() {
+        if self.index.waiting.contains_key(&Until::Settled(pr.clone())) {
             let pr = pr.clone();
             records.push(Record::Settled(Settled { pr, at, closed }));
         }
@@ -627,7 +627,7 @@ impl Mailroom {
             Settling::Merged(Some(merge)) if !lines.is_empty() => merge,
             Settling::Merged(_) => return records,
             Settling::Closed => {
-                records.extend(self.numbered(lines.into_iter().map(|line| line.closed(at))));
+                let _ = self.numbered(lines.into_iter().map(|line| line.closed(at)));
                 return records;
             }
         };

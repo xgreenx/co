@@ -241,8 +241,8 @@ impl Room {
         publish: impl FnOnce(&Mailroom, S) -> T,
     ) -> Result<T, Unappended<E>> {
         let told = |mailroom: &Mailroom| {
-            let (mut records, staged) = stage(mailroom)?;
-            records.extend(mailroom.returning(&records));
+            let (records, staged) = stage(mailroom)?;
+            let _ = mailroom.returning(&records);
             Ok((records, staged))
         };
         self.append_alone(told, publish)

@@ -278,7 +278,7 @@ impl Rung {
     /// ring before, so a member that is written to often is found deaf as soon as any other. After its senders were
     /// told, the messages that came since have a word of their own.
     fn more(self, ids: Vec<MessageId>, now: At, heard: bool) -> Rung {
-        if !self.ids.iter().all(|id| ids.contains(id)) {
+        if self.ids != ids {
             return Rung::first(ids, now, heard);
         }
         let (at, step, told) = match self.step {
@@ -709,7 +709,9 @@ impl Ringer {
     pub fn run(&self, wake: &Wake, saved: &dyn Fn()) -> Result<Ran, StateError> {
         if let Some(why) = self.left(wake) {
             let mut kept = self.kept();
-            kept.forget(wake);
+            if why != LIVE {
+                kept.forget(wake);
+            }
             kept.release(&wake.member);
             kept.save()?;
             return Ok(Ran::Left(why));
