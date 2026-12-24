@@ -363,14 +363,16 @@ async function long(company: Company, tab: Page) {
 /** Break: leave out what `keep` puts back; Safari does it by itself nowhere, and the page tells it to do nothing. */
 test('the reader keeps his place while the question above grows and sentences come', async ({ company, page: tab }) => {
   const { log, top, grows, says, place } = await long(company, tab)
+  const frame = () => tab.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))))
   await log.hover()
   for (const [to, words] of [['Sentence 50', 'Many lines. '.repeat(60)], ['Sentence 60', 'Short again?']] as const) {
     await log.getByText(to, { exact: true }).evaluate((one) => one.scrollIntoView({ block: 'end' }))
+    // The page hears of a scroll with its next frame.
+    await frame()
     const before = await top(to)
     grows(words)
     await expect(place.locator('.asked').first()).toContainText(words.trim())
-    await tab.waitForTimeout(100)
-    expect(Math.abs((await top(to)) - before), to).toBeLessThan(3)
+    await expect.poll(async () => Math.abs((await top(to)) - before), { message: to }).toBeLessThan(3)
   }
   await log.getByText('Sentence 45', { exact: true }).evaluate((one) => one.scrollIntoView({ block: 'center' }))
   const before = await top('Sentence 45')
@@ -382,6 +384,7 @@ test('the reader keeps his place while the question above grows and sentences co
   await sign.click()
   await expect(log.getByText('Sentence 62', { exact: true })).toBeInViewport()
   await expect(sign).toBeHidden()
+  await expect.poll(() => log.evaluate((one) => one.scrollHeight - one.clientHeight - one.scrollTop)).toBeLessThan(2)
   // At the end the next one is seen at once.
   says(63)
   await expect(log.getByText('Sentence 63', { exact: true })).toBeInViewport()
@@ -404,10 +407,9 @@ test('a sentence that comes takes no line out of the page', async ({ company, pa
 
 /** Break: leave out the listener for `click`. */
 test('what the reader unfolds in a question stays under his hand', async ({ company, page: tab }) => {
-  const { place, log } = await long(company, tab)
+  const { place } = await long(company, tab)
   const all = place.locator('.asked').first().locator('summary').first()
-  await all.evaluate((one) => one.scrollIntoView({ block: 'start' }))
-  await log.evaluate((one) => (one.scrollTop += 0))
+  await all.evaluate((one) => one.scrollIntoView({ block: 'center' }))
   const before = (await all.boundingBox())!.y
   await all.click()
   await tab.waitForTimeout(200)

@@ -162,9 +162,13 @@ export function talk(send) {
   let days = new Map()
   const less = el('p', 'none quiet', 'Some of what was said is not shown here.')
   const none = el('p', 'none quiet', 'Nothing said here yet.')
-  /** The lines he sees, those that begin in sight first, each with its way from the top of the log. @type {[string | HTMLElement, number][]} */
-  let sights = []
-  /** How far down the log stood then. */
+  /** Where each line stood when the log was measured: from its top to the line's, and to its end. @type {[string | HTMLElement, number, number][]} */
+  let tops = []
+  /** How high all of it was then. */
+  let tall = 0
+  /** What he pressed last, and where it stood. @type {[HTMLElement, number] | undefined} */
+  let hand
+  /** How far down the log stood when he last saw it. */
   let stood = 0
   /** Whether he is at the end. */
   let down = false
@@ -189,39 +193,44 @@ export function talk(send) {
     return log.scrollTop + ((one.getBoundingClientRect().top - box.top) * log.offsetHeight) / (box.height || 1)
   }
 
-  /** Notes what he sees. */
+  /** Notes how far he is, and what he has seen. */
   function look() {
     if (!log.clientHeight) return
     const [from, to] = [log.scrollTop, log.scrollTop + log.clientHeight]
+    if (from !== stood) hand = undefined
     stood = from
-    /** @type {typeof sights} */
-    const cut = []
-    sights = []
-    for (const [key, { line }] of lines) {
-      const at = top(line)
-      if (at >= to) break
-      if (at >= from) sights.push([key, at])
-      else if (at + line.offsetHeight > from) cut.push([key, at])
-    }
-    for (const [key] of [...sights, ...cut]) unseen.delete(key)
-    sights.push(...cut)
+    for (const [key, begins, ends] of tops) if (begins < to && ends > from) unseen.delete(key)
     down = log.scrollHeight - to < 40
     sign.hidden = !unseen.size
     sign.textContent = `${unseen.size} new below`
   }
 
+  /** Measures where each line stands. */
+  function measure() {
+    tall = log.scrollHeight
+    tops = [...lines].map(([key, { line }]) => {
+      const at = top(line)
+      return [key, at, at + line.offsetHeight]
+    })
+  }
+
   /** Puts back what he sees where something above it grew, shrank, came or went. */
   function keep() {
     if (!log.clientHeight) return
-    for (const [key, was] of sights) {
+    const { scrollTop, scrollHeight, clientHeight } = log
+    // A log that shrank under him was already cut to its new end.
+    const from = scrollTop < stood && scrollHeight < tall && scrollHeight - clientHeight - scrollTop < 1 ? stood : scrollTop
+    const seen = tops.filter(([, begins, ends]) => begins < from + clientHeight && ends > from)
+    // What he pressed, then a line that begins in sight, then one that is cut.
+    for (const [key, was] of [...(hand ? [hand] : []), ...seen.filter(([, begins]) => begins >= from), ...seen]) {
       const one = lines.get(key)?.line ?? (key instanceof HTMLElement && log.contains(key) ? key : undefined)
       if (!one) continue
       const moved = top(one) - was
-      // A log that shrank under him was already cut to its new end.
-      const cut = moved < 0 && log.scrollTop < stood && log.scrollHeight - log.clientHeight - log.scrollTop < 1
-      if (Math.abs(moved) >= 1) log.scrollTop = (cut ? stood : log.scrollTop) + moved
+      // Less is what rounding leaves, and a write would end a scroll that goes on.
+      if (Math.abs(moved) >= 2) log.scrollTop = from + moved
       break
     }
+    measure()
     look()
   }
 
@@ -232,12 +241,13 @@ export function talk(send) {
     if (first) log.scrollTo({ top: top(first) - 12, behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth' })
   }
 
-  log.addEventListener('scroll', keep, { passive: true })
+  log.addEventListener('scroll', () => (log.scrollHeight === tall ? look() : keep()), { passive: true })
   // Once he scrolls himself, the first answer moves nothing.
   for (const moves of ['wheel', 'touchmove']) log.addEventListener(moves, () => void (opens = false), { passive: true })
   // What he presses stays under his hand, also where it unfolds.
   log.addEventListener('click', ({ target }) => {
-    if (target instanceof HTMLElement) sights.unshift([target, top(target)])
+    look()
+    if (target instanceof HTMLElement) hand = [target, top(target)]
   }, { capture: true })
   const grows = new ResizeObserver(keep)
   grows.observe(log)
@@ -327,7 +337,7 @@ export function talk(send) {
   function forget() {
     lines = new Map()
     days = new Map()
-    sights = []
+    tops = []
     unseen.clear()
     sign.hidden = true
   }
