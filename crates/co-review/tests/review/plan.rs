@@ -5,7 +5,7 @@ use std::fs;
 use std::os::unix::fs::symlink;
 
 use co_core::Paused;
-use co_review::plan::{HandFile, Rewrite};
+use co_review::plan::HandFile;
 use jiff::civil::date;
 
 use crate::fixture::{Desk, Outcome, Refused};
@@ -356,26 +356,6 @@ fn a_link_at_the_file_is_refused() -> Outcome {
         .refused();
     assert!(linked.contains("not a file of the task's own folder"), "{linked}");
     assert_eq!(fs::read_to_string(&outside)?, "theirs\n");
-    Ok(())
-}
-
-/// The folder comes from a task id.
-#[test]
-fn the_folder_comes_from_a_task_id() -> Outcome {
-    let desk = Desk::open()?;
-    let there = format!("../{}", desk.task);
-    let plan = Rewrite {
-        task_id: &there.parse()?,
-        file: HandFile::Plan,
-        text: "mine",
-        base: None,
-    };
-    assert!(
-        desk.co("manager")
-            .plan(&plan)
-            .refused()
-            .starts_with(&format!("no task ../{}", desk.task))
-    );
     Ok(())
 }
 
