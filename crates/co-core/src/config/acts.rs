@@ -6,7 +6,7 @@ use std::collections::BTreeMap;
 use std::ffi::OsString;
 use std::path::{Component, Path, PathBuf};
 use std::str::FromStr;
-use std::{env, fmt, fs, io};
+use std::{fmt, fs, io};
 
 use crate::IfThere as _;
 use serde::Deserialize;
@@ -15,7 +15,7 @@ use toml::de::Error as TomlError;
 
 use super::Build;
 use super::merge::{Account, ByRepo, ByRepoError, UnknownWord};
-use crate::company::OWNER_WORD;
+use crate::company::{OWNER_WORD, running};
 use crate::subject::Repo;
 
 /// The tables, in the folder of the programs.
@@ -341,10 +341,7 @@ impl Acts {
 
     /// The folder beside the program that runs.
     fn folder() -> Result<PathBuf, ActsError> {
-        let program = env::current_exe()
-            .and_then(fs::canonicalize)
-            .map_err(ActsError::Program)?;
-        Ok(Acts::beside(&program))
+        Ok(Acts::beside(&running().map_err(ActsError::Program)?))
     }
 
     /// Whether the company has an App: its settings stand in `folder`, beside the tables, or in `build`. Where one of

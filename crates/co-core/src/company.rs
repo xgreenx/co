@@ -22,11 +22,14 @@ const BUILT_IN: &str = include_str!(env!("CO_SETTINGS"));
 const BUILT_IN_TABLES: &str = env!("CO_BUILD");
 /// The company this program serves.
 static HERE: LazyLock<Result<Here, SettingsError>> = LazyLock::new(|| {
-    let program = env::current_exe()
-        .and_then(fs::canonicalize)
-        .map_err(SettingsError::Program)?;
+    let program = running().map_err(SettingsError::Program)?;
     Here::of(&program)
 });
+
+/// The program that runs, by the path no link stands in.
+pub(crate) fn running() -> io::Result<PathBuf> {
+    env::current_exe().and_then(fs::canonicalize)
+}
 
 /// The company's own repository, as `owner/name`.
 pub static REPOSITORY: Setting = Setting(|settings| &settings.repository);
@@ -303,13 +306,18 @@ impl Deref for SettingList {
 #[serde(try_from = "String")]
 struct Text(String);
 
-impl TryFrom<String> for Text {
-    type Error = &'static str;
+/// A text that is no value of a setting.
+#[derive(Debug, Error)]
+#[error("a setting is empty or has space around it")]
+struct NoText;
 
-    fn try_from(text: String) -> Result<Text, &'static str> {
+impl TryFrom<String> for Text {
+    type Error = NoText;
+
+    fn try_from(text: String) -> Result<Text, NoText> {
         match text.trim() == text && !text.is_empty() {
             true => Ok(Text(text)),
-            false => Err("a setting is empty or has space around it"),
+            false => Err(NoText),
         }
     }
 }
@@ -319,15 +327,20 @@ impl TryFrom<String> for Text {
 #[serde(try_from = "Datetime")]
 struct Since(String);
 
-impl TryFrom<Datetime> for Since {
-    type Error = &'static str;
+/// A date or a time that is no moment of a setting.
+#[derive(Debug, Error)]
+#[error("a moment is a date, a time to the second and an offset, such as 2026-01-31T00:00:00Z")]
+struct NoMoment;
 
-    fn try_from(moment: Datetime) -> Result<Since, &'static str> {
+impl TryFrom<Datetime> for Since {
+    type Error = NoMoment;
+
+    fn try_from(moment: Datetime) -> Result<Since, NoMoment> {
         match (moment.date, moment.time, moment.offset) {
             (Some(_), Some(time), Some(_)) if time.nanosecond == 0 => {
                 Ok(Since(moment.to_string().replace('Z', "+00:00")))
             }
-            _ => Err("a moment is a date, a time to the second and an offset, such as 2026-01-31T00:00:00Z"),
+            _ => Err(NoMoment),
         }
     }
 }

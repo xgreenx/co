@@ -41,6 +41,11 @@ impl Refuses for IdError {}
 pub struct TaskId(String);
 
 impl TaskId {
+    /// Its number without the zeros before it, as people write it: `8` of `T-0008`.
+    pub fn number(&self) -> &str {
+        self.0.trim_start_matches(['T', '-', '0'])
+    }
+
     /// The ids `text` names, in its order.
     pub fn named_in(text: &str) -> impl Iterator<Item = TaskId> {
         TASK_IN.find_iter(text).map(|id| TaskId(id.as_str().to_owned()))
