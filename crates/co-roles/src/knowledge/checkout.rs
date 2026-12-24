@@ -222,10 +222,12 @@ impl Checkout {
         let Some(at) = &self.at else {
             return Checkout::text(&self.path.join(path));
         };
-        let done = self.run(&["show", &format!("{at}:./{path}")])?;
-        Ok(done
-            .succeeded()
-            .then(|| String::from_utf8_lossy(&done.stdout).into_owned()))
+        let shown = self.answer(&["show", &format!("{at}:./{path}")]);
+        // `git show` fails alike for a path the commit lacks and for one it cannot read; the listing tells which.
+        if shown.is_err() && self.answer(&["ls-tree", "--name-only", at, "--", path])?.is_empty() {
+            return Ok(None);
+        }
+        shown.map(Some)
     }
 
     /// The text of the file at `path` on disk; none when no file is there.
