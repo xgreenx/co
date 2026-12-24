@@ -3,9 +3,10 @@
 use std::error::Error;
 
 use co_core::{CompanySession, HookRoom};
+use co_fixtures::logs::Warnings;
 use co_fixtures::member_name;
 use co_messages::envelope::{Envelope, Kind, Message, MessageId, Received, Sender};
-use co_messages::messages::record::MeetingId;
+use co_messages::messages::record::{MeetingId, Sent};
 use co_messages::msg::shown::{Footer, Shown};
 
 #[test]
@@ -149,4 +150,47 @@ fn a_message_from_a_chat_says_that_it_approves_nothing() -> Result<(), Box<dyn E
 
 fn id(text: &str) -> MessageId {
     text.parse().unwrap_or_else(|e| panic!("{e}"))
+}
+
+/// Each recipient by no session is told of once for a message, however often it is read. Breaks: warn at each read; or
+/// remember the message alone, and its second such recipient is never named.
+#[test]
+fn a_recipient_by_no_session_is_told_once_for_each_message() {
+    let sent = |number: &str| Sent {
+        id: id(number),
+        at: "2026-12-17T16:00:00+00:00".parse().unwrap_or_else(|e| panic!("{e}")),
+        sender: "local_lead".into(),
+        name: "lead-2".into(),
+        to: vec!["dev-2".into(), "dev-3".into(), "local_dev".into()],
+        address: "dev-2".into(),
+        text: "Which base?".into(),
+        meeting: None,
+        notice: false,
+        no_deadline: false,
+        answer: false,
+        reply: None,
+        asks_back: false,
+        moved_from: None,
+        follows: None,
+        offer: false,
+        wake: None,
+    };
+    let (_, said) = Warnings::during(|| {
+        for number in ["M-0007", "M-0008", "M-0007"] {
+            let received = Received::of(&sent(number), str::to_owned).unwrap_or_else(|e| panic!("{e}"));
+            assert_eq!(received.labels, ["local_dev"]);
+        }
+    });
+    let told: Vec<&str> = said.lines().filter(|line| line.contains("by no session")).collect();
+    let expected = [
+        ("M-0007", "dev-2"),
+        ("M-0007", "dev-3"),
+        ("M-0008", "dev-2"),
+        ("M-0008", "dev-3"),
+    ];
+    assert_eq!(told.len(), expected.len(), "{said}");
+    let named = |(line, (id, member)): (&&str, &(&str, &str))| {
+        line.contains(id) && line.contains(&format!("member=\"{member}\""))
+    };
+    assert!(told.iter().zip(&expected).all(named), "{said}");
 }

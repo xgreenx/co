@@ -330,7 +330,8 @@ fn a_role_with_no_row_escalates_to_the_owner() {
 
 /// A pinned build keeps the text it read, whatever a merge writes or unlinks after, under a folder reached through a
 /// symlink too: the temporary folder's `/var` is `/private/var` on macOS; a file git is writing refuses the pin.
-/// Break: look a pinned file up by `fs::canonicalize`, and the unlinked one is not found.
+/// Break: look a pinned file up by `fs::canonicalize`, and the unlinked one is not found; or need `reviews.toml`, and a
+/// company without it starts no launcher.
 #[test]
 fn a_pinned_build_reads_its_own_text() {
     let dir = TempDir::new().expect("a folder");
@@ -361,6 +362,10 @@ fn a_pinned_build_reads_its_own_text() {
     fs::copy(checkout().join("docs/org.md"), link.join("docs/org.md")).expect("it is back");
     fs::write(link.join("build/app.toml"), "[half").expect("git writes one");
     assert!(build.pinned().is_err(), "a file does not parse");
+    fs::copy(checkout().join("build/app.toml"), link.join("build/app.toml")).expect("it is back");
+    fs::remove_file(link.join("build/reviews.toml")).expect("a company without one");
+    let pinned = build.pinned().expect("no other file is missing");
+    assert_eq!(pinned.seats().expect("no seats"), Vec::<String>::new());
 }
 
 /// A push to a branch no reviewed push lands on, or to a name git refuses, is refused; a PR's branch is not.

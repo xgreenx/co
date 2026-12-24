@@ -216,12 +216,20 @@ impl Build {
 
     /// This build with each launcher file and `docs/org.md` kept as it is now: a launcher reads the config its code
     /// was loaded with, whatever a merge writes, until it reloads. A file missing or not parsing refuses, so launchd
-    /// starts the launcher again rather than keep one git was writing.
+    /// starts the launcher again rather than keep one git was writing; `reviews.toml` alone may be missing, and is then
+    /// read as it is at each use.
     pub fn pinned(&self) -> Result<Build, ConfigError> {
         let mut pinned = BTreeMap::new();
         for name in LAUNCHER_FILES {
             let path = self.root.join(name);
-            let text = Build::on_disk(name, &path)?;
+            let text = match Build::on_disk(name, &path) {
+                Err(ConfigError::Read { source, .. })
+                    if name == REVIEWS && source.kind() == io::ErrorKind::NotFound =>
+                {
+                    continue;
+                }
+                text => text?,
+            };
             if name != ORG {
                 Build::parse::<toml::Table>(name, &text)?;
             }
@@ -255,15 +263,15 @@ impl Build {
         }
     }
 
-    /// The roles whose review is a `co pr review` run, as `reviews.toml` lists them, developer first.
+    /// The roles whose review is a `co pr review` run, as `reviews.toml` lists them, developer first; none without it.
     pub fn seats(&self) -> Result<Vec<String>, ConfigError> {
-        Ok(self.read::<Reviews>(REVIEWS)?.roles)
+        Ok(self.read_if_there::<Reviews>(REVIEWS)?.unwrap_or_default().roles)
     }
 
     /// The standing task that reviews the PRs requesting the owner's review, as `reviews.toml` names it; none when
-    /// empty.
+    /// empty or without the file.
     pub fn review_task(&self) -> Result<Option<String>, ConfigError> {
-        let task = self.read::<Reviews>(REVIEWS)?.task;
+        let task = self.read_if_there::<Reviews>(REVIEWS)?.unwrap_or_default().task;
         Ok((!task.is_empty()).then_some(task))
     }
 
@@ -495,7 +503,7 @@ impl Config {
 }
 
 /// `reviews.toml`: the roles that review and the standing review task.
-#[derive(Deserialize)]
+#[derive(Deserialize, Default)]
 #[serde(deny_unknown_fields)]
 struct Reviews {
     #[serde(default)]

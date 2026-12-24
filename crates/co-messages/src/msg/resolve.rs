@@ -48,7 +48,8 @@ impl Answer<ResolveRoute> for Sending {
 impl Sending {
     /// `answer` to the caller's ask `item`, sent to the ask's sender, whom its address must name, or to the standing
     /// member that has the name of a sender that left the staff. With none but the caller, it is logged to the sender,
-    /// so the ask closes. As a notice, it is an acknowledgement that rides with the sender's next wake. When `item` is
+    /// so the ask closes. As a notice, it is an acknowledgement that rides with the sender's next wake, and a merge line
+    /// stays open, which its pull request's merge answers. When `item` is
     /// no open ask of the caller's, the same message to its address, resolving nothing: it asks nothing back where the
     /// member it goes to sent the caller `item`, and is a new message where not. One that repeats the answer `item` got
     /// is that answer.

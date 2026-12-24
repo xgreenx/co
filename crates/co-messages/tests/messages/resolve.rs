@@ -1749,7 +1749,9 @@ fn an_answer_to_its_reader_s_own_message_wakes_the_reader_and_closes_once_read()
         notice: false,
         ask: false,
     };
-    let thanks = desk.resolved(LEAD, thanks).id;
+    let thanks = desk.resolved(LEAD, thanks);
+    assert_eq!(thanks.line, None, "it answers no merge line");
+    let thanks = thanks.id;
     let unread = Desk::ask::<OpenRoute, _>(desk.reading.clone(), ME, &()).expect("the queue");
     assert!(
         matches!(unread.as_slice(), [item @ Item::Unread { id, wake: Wake::Now, .. }] if *id == thanks && item.holds_a_turn()),

@@ -142,12 +142,15 @@ impl Sending {
             .as_ref()
             .filter(|resolves| resolves.own && matches!(ask.kind, Kind::Answer))
             .map(|resolves| resolves.id);
+        let notice = matches!(ask.kind, Kind::Notice);
         let sent = self.room.append(
             |mailroom| {
                 let holds = resolves
                     .as_ref()
                     .map(|resolves| resolves.holds(mailroom, asking.member.as_str()))
                     .transpose()?;
+                let line = resolves.as_ref().map(|resolves| resolves.id);
+                let line = line.filter(|&id| notice && answer && mailroom.ends_merge_line(id));
                 let linked = Sent {
                     id: mailroom.next_id(),
                     at,
@@ -169,6 +172,7 @@ impl Sending {
                 };
                 let earlier = mailroom.repeated(&linked);
                 let draft = match holds {
+                    Some(true) if line.is_some() => linked.unlinked(line),
                     Some(false) if earlier.is_none() => linked.unlinked(follows),
                     _ => linked,
                 };
@@ -249,6 +253,7 @@ impl Sending {
                 unopened,
                 passed_over,
                 question: None,
+                line: sent.follows.filter(|_| notice),
             },
         })
     }
