@@ -1,12 +1,11 @@
-// The emblem of each kind of member: one outline for all, and on it one bold sign in a colour of its own. Red is none of
-// them: it marks what waits on the owner. Each is drawn on a square of 32, its edges on whole pixels at 16.
+// The emblem of each kind of member: one bold dark sign on a plate in a colour of its own. Red is none of them: it
+// marks what waits on the owner. Each is drawn on a square of 32, its edges on whole pixels at 16.
 
 import { svg } from './svg.js'
 
-/** The outline of all. */
-export const CREST = 'M1 1H31V23L16 31L1 23Z'
-/** The ground, and the rim round it. */
-export const [GROUND, RIM] = ['#07120d', '#e8f3ec']
+/** The plate under each sign, and the ink of the sign. */
+export const PLATE = 'M10 1H22A9 9 0 0 1 31 10V22A9 9 0 0 1 22 31H10A9 9 0 0 1 1 22V10A9 9 0 0 1 10 1Z'
+export const INK = '#07120d'
 /** How wide a line of a sign is. */
 export const LINE = 4
 
@@ -25,12 +24,6 @@ export const SIGILS = {
   speech: { colour: '#f5a6dd', filled: 'M9 6H23Q27 6 27 10V17Q27 21 23 21H17L10 27V21H9Q5 21 5 17V10Q5 6 9 6Z' },
 }
 
-/** So few points across, the rim is thicker and the sign larger. */
-const SMALL = 24
-
-/** How an emblem of a size is laid out: the rim's width, and the sign's scale round its middle. @param {number} size */
-export const laid = (size) => ({ rim: size < SMALL ? 1.6 : 1.1, scale: size < SMALL ? 0.86 : 0.78, middle: /** @type {const} */ ([16, 14.2]) })
-
 /**
  * The emblem of a name, `size` points across; none for a name that is not here. The role's name beside it says who it is.
  * @param {string | undefined} name @param {number} size
@@ -38,11 +31,9 @@ export const laid = (size) => ({ rim: size < SMALL ? 1.6 : 1.1, scale: size < SM
 export function sigil(name, size) {
   if (name === undefined || !Object.hasOwn(SIGILS, name)) return null
   const { colour, filled, lines } = /** @type {typeof SIGILS[string]} */ (SIGILS[name])
-  const { rim, scale, middle: [x, y] } = laid(size)
   return svg('svg', { class: 'sigil', viewBox: '0 0 32 32', width: size, height: size, 'aria-hidden': 'true' },
-    svg('path', { d: CREST, fill: GROUND, stroke: RIM, 'stroke-opacity': 0.85, 'stroke-width': rim, 'stroke-linejoin': 'round' }),
-    svg('g', { transform: `translate(${x} ${y}) scale(${scale}) translate(-16 -16)` },
-      ...(filled ? [svg('path', { d: filled, fill: colour, 'fill-rule': 'evenodd' })] : []),
-      ...(lines ? [svg('path', { d: lines, fill: 'none', stroke: colour, 'stroke-width': LINE, 'stroke-linecap': 'round', 'stroke-linejoin': 'round' })] : []),
-    ))
+    svg('path', { d: PLATE, fill: colour }),
+    ...(filled ? [svg('path', { d: filled, fill: INK, 'fill-rule': 'evenodd' })] : []),
+    ...(lines ? [svg('path', { d: lines, fill: 'none', stroke: INK, 'stroke-width': LINE, 'stroke-linecap': 'round', 'stroke-linejoin': 'round' })] : []),
+  )
 }
