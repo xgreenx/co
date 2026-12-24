@@ -271,7 +271,7 @@ impl MergesArgs {
             (MergesSwitch::On, Some(id)) => Merges::Company(id),
             (MergesSwitch::Off, None) => Merges::AskOwner,
             (MergesSwitch::On, None) => return Err(Refusal::new("on needs --by <decision>")),
-            (MergesSwitch::Off, Some(_)) => Merges::AskOwner,
+            (MergesSwitch::Off, Some(_)) => return Err(Refusal::new("--by goes with on alone")),
         };
         let mut co = Review {
             config: company.config()?,

@@ -546,7 +546,7 @@ impl Ledger {
     ) -> Result<(), Refusal> {
         let decision = self.known(id)?;
         let level = decision.reach.as_ref().map(Reach::level);
-        if level.is_none() {
+        if !matches!(level, Some(Level::Task { task: named, rows }) if named == task && rows.is_empty()) {
             return Err(Refusal::new(format!("{id} is no decision for the whole of {task}")));
         }
         match self.hold(decision, moment) {

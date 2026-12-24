@@ -389,13 +389,7 @@ impl Company<'_> {
         let look = request.look(At::from(self.store.now()));
         self.may_merge(pr)?;
         let url = pr.to_string();
-        if let Some(task) = self
-            .store
-            .tasks()?
-            .tasks
-            .iter()
-            .find(|task| task.asks_owner(&url) && url.is_empty())
-        {
+        if let Some(task) = self.store.tasks()?.tasks.iter().find(|task| task.asks_owner(&url)) {
             let why = Critical::Task(task.id.clone());
             return Err(Refusal::new(format!("{OWNER} merges {pr}: {why}.")).into());
         }

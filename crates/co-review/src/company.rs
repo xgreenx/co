@@ -760,12 +760,15 @@ impl Company<'_> {
             };
             self.member(&task, roles)?;
             if !task.open() {
-                tracing::debug!("closed");
+                return Err(Refusal::new(format!("{task_id} is closed; it merges nothing more")).into());
             }
             if let Merges::Company(id) = to {
                 let ledger = write.read_log(LOG.folder)?.parse::<Ledger>()?;
                 let today = store.now().to_zoned(TimeZone::UTC).date();
                 ledger.whole_task(id, task_id, &Moment::at(&*write, today))?;
+            }
+            if task.merges_without_owner() == on {
+                return Ok(task);
             }
             let set = MergesWithoutOwner {
                 on,

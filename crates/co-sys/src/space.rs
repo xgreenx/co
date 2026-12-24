@@ -20,9 +20,9 @@ impl fmt::Display for Bytes {
             bytes @ ..1_000 => format!("{bytes} bytes"),
             bytes @ ..1_000_000 => format!("{} KB", bytes.div_ceil(1_000)),
             bytes @ ..1_000_000_000 => format!("{} MB", bytes.div_ceil(1_000_000)),
-            bytes => format!("{:.1} GB", bytes as f64 / f64::from(1 << 30)),
+            bytes => format!("{}.{} GB", bytes / 1_000_000_000, bytes / 100_000_000 % 10),
         };
-        f.write_str(&told)
+        f.pad(&told)
     }
 }
 
