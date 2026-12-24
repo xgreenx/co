@@ -202,8 +202,8 @@ impl StoreHearing {
     pub fn typed(&self, member: &str) -> Result<Vec<Prompted>, Refusal> {
         let company = self
             .company()
-            .ok_or_else(|| Refusal::new(Untold::Store(self.staff.root().to_owned()).to_string()))?;
-        let state = RingState::read(&self.ringer).map_err(|e| Refusal::new(e.to_string()))?;
+            .ok_or_else(|| Refusal::of(Untold::Store(self.staff.root().to_owned())))?;
+        let state = RingState::read(&self.ringer)?;
         let Some(claude) = state.current(&self.records.all(), &company.directory, member) else {
             return Ok(Vec::new());
         };
@@ -353,7 +353,7 @@ impl Present for StoreHearing {
     /// The members a live session record names: by its session id, as its host, or as the Claude conversation the
     /// ringer keeps as its last.
     fn live(&self, members: &BTreeSet<String>) -> Result<BTreeSet<String>, Refusal> {
-        let state = RingState::read(&self.ringer).map_err(|e| Refusal::new(e.to_string()))?;
+        let state = RingState::read(&self.ringer)?;
         let records = self.records.all();
         let live = members
             .iter()
@@ -369,7 +369,7 @@ impl Present for StoreHearing {
 
     /// The members the ringer's state names a running wake for.
     fn wakes(&self) -> Result<BTreeSet<String>, Refusal> {
-        let state = RingState::read(&self.ringer).map_err(|e| Refusal::new(e.to_string()))?;
+        let state = RingState::read(&self.ringer)?;
         Ok(state.wakes.into_keys().map(String::from).collect())
     }
 }

@@ -1,8 +1,8 @@
 //! `update`: builds the commit of co's own repository that the main checkout pins, or its committed `build/rust` where
 //! it pins none, into `bin/co-<tree>`, turns the symlink `bin/co-current` to it once it answers the `--help` of every
-//! command it lists, and restarts the launchd jobs that run it, as it does when the settings they read at their start
-//! changed and still read; `commands`, that list; and the ask by which the daemon tells the managers what stopped an
-//! update.
+//! command it lists, puts the company's acts beside it, and restarts the launchd jobs that run it, as it does when the
+//! settings they read at their start changed and still read; `commands`, that list; and the ask by which the daemon
+//! tells the managers what stopped an update.
 
 use std::convert::Infallible;
 use std::env;
@@ -22,7 +22,8 @@ use clap::{Args, CommandFactory};
 use co_core::company::{LAUNCHD_PREFIX, Settings, SettingsError};
 use co_core::daemon::{Route, Socket, StoreId, StoreKind, ask};
 use co_core::{
-    Command, CommandRunner, Done, Env, Hex as _, IfThere as _, ORIGIN_MAIN, Refusal, Replace, RunError, System,
+    Acts, Build, Command, CommandRunner, Done, Env, Hex as _, IfThere as _, ORIGIN_MAIN, Refusal, Replace, RunError,
+    System,
 };
 use co_github::{Ancestry, GitHub, Holds};
 use co_messages::queue::QueueCheck;
@@ -34,8 +35,10 @@ use sha2::{Digest, Sha256};
 use thiserror::Error;
 
 use crate::{Checked, Cli, Command as CliCommand, Context};
+use beside::{ACTS, APP, Folder, Listed, NoFile};
 use pin::{FOLDER, PIN, Pin, PinError};
 
+mod beside;
 mod pin;
 
 /// The symlink that names the binary serving now.
@@ -50,6 +53,8 @@ const SETTINGS: &str = "build/company.toml";
 const LOCK: &str = ".co-update.lock";
 /// The file of `bin` that names the settings the jobs were last restarted for.
 const SETTLED: &str = ".co-settings";
+/// The command by which a binary reads the acts in a folder.
+const CHECK: [&str; 2] = ["settings", "acts"];
 /// 43 GB: under it the current binary keeps serving.
 const MIN_FREE: u64 = 43 * Bytes::GB;
 /// How long a git read may take.
@@ -213,11 +218,11 @@ co_core::checked_text!(Tree, |id| (40..=64).contains(&id.len()) && id.is_hex(), 
     Refusal::new(format!("{id:?} names no build"))
 });
 
-/// A file of `bin` an update writes: a binary, its settings, or the staging copy a killed update leaves.
+/// What an update writes in `bin`: a binary, its settings, its acts, or the staging copy a killed update leaves.
 enum Built {
-    /// `co-<tree>`, and `co-<tree>.toml` beside it.
+    /// `co-<tree>`, and `co-<tree>.toml` and `co-<tree>.acts` beside it.
     Binary,
-    /// `.co-<tree>`.
+    /// `.co-<tree>`, and `.co-<tree>.acts`.
     Staged,
 }
 
@@ -232,9 +237,12 @@ impl Built {
         tree.parse::<Tree>().ok().map(|_| built)
     }
 
-    /// The binary the file `name` belongs to: itself, or the one whose settings it holds.
+    /// The binary that `name` belongs to: itself, or the one whose settings or acts it holds.
     fn binary(name: &str) -> &str {
-        name.strip_suffix(".toml").unwrap_or(name)
+        [".toml", ".acts"]
+            .iter()
+            .find_map(|suffix| name.strip_suffix(suffix))
+            .unwrap_or(name)
     }
 }
 
@@ -355,7 +363,7 @@ pub enum Step {
     Build,
     /// The built binary does not answer `commands`, or the `--help` of a command it lists.
     Serve,
-    /// A file the services read at their start does not read with the binary they would run.
+    /// A file the services read at their start, or the acts' folder, does not read with the binary they would run.
     Settings,
     /// A launchd job did not restart onto the new binary.
     Restart(Job),
@@ -471,6 +479,8 @@ struct Sources {
     pin: Option<Pin>,
     /// The git id of the [`SETTINGS`] that `tree` names.
     settings: String,
+    /// What stands beside its binary for the acts on GitHub.
+    acts: Listed,
 }
 
 /// An update of a main checkout's binary.
@@ -491,11 +501,11 @@ pub struct Update<'a> {
 
 impl Update<'_> {
     /// Waits for the update before it, then builds the main checkout's tree when no binary names it, turns
-    /// `bin/co-current` to that binary once it serves every command it lists and reads the settings, restarts each job
-    /// whose marker stands, every job when the link moved or the settings changed, and removes staging copies and, when
-    /// the link moved, binaries other than the current and the one before. What it did goes to `out`. What stopped it
-    /// goes to `err`, then to the managers, and is answered; a job that did not restart is told of too, while the
-    /// update stands.
+    /// `bin/co-current` to that binary once it serves every command it lists, reads the settings and has the acts beside
+    /// it, restarts each job whose marker stands, every job when the link moved or the settings changed, and removes
+    /// staging copies and, when the link moved, binaries other than the current and the one before. What it did goes to
+    /// `out`. What stopped it goes to `err`, then to the managers, and is answered; a job that did not restart is told of
+    /// too, while the update stands.
     pub fn run(&self, out: &mut dyn Write, err: &mut dyn Write) -> Result<(), Failed> {
         self.locked(out, err).map_err(|stop| {
             // The log line comes first, so the managers' message, which carries the log's last lines, holds it.
@@ -552,6 +562,7 @@ impl Update<'_> {
             self.serves(&binary, &tree, fresh, err)?;
         }
         let settings = self.settings(&binary, &tree)?;
+        self.place(&sources, &binary)?;
         let settled = bin.join(SETTLED);
         if moved {
             Update::swap(&bin, &tree)?;
@@ -663,7 +674,16 @@ impl Update<'_> {
                 "the main checkout's HEAD is not in origin/main",
             ));
         }
-        Ok(Sources { tree, pin, settings })
+        let acts = format!("{ACTS}/");
+        let acts = self.printed(&["ls-tree", "-z", "HEAD", "--", &acts, APP])?;
+        let acts = Listed::of(&acts)
+            .map_err(|e: NoFile| Stop::new(Some(&tree), Step::Settings, format!("{e}; {CURRENT} still serves")))?;
+        Ok(Sources {
+            tree,
+            pin,
+            settings,
+            acts,
+        })
     }
 
     /// Writes the settings of `sources` beside its `binary`, which reads them at each start; those that stand there
@@ -676,6 +696,51 @@ impl Update<'_> {
         }
         file.replace_with(&committed)
             .map_err(|e| Stop::new(Some(&sources.tree), Step::Other, format!("{}: {e}", file.display())))
+    }
+
+    /// Puts the acts of `sources` beside its `binary`, once `binary` read them from a staging folder; those that do not
+    /// read are refused, and what stood there stays.
+    fn place(&self, sources: &Sources, binary: &Path) -> Result<(), Stop> {
+        let tree = &sources.tree;
+        let folder = Acts::beside(binary);
+        let staged = Acts::beside(&binary.with_file_name(tree.staged()));
+        let unwritten = |e: io::Error| Stop::new(Some(tree), Step::Other, format!("{}: {e}", folder.display()));
+        let files = sources.acts.0.iter().map(|(name, held)| {
+            let content = self.printed(&["cat-file", "blob", &held.id])?;
+            Ok((name.clone(), (held.clone(), content)))
+        });
+        let files = Folder(files.collect::<Result<_, Stop>>()?);
+        if files.stands(&folder).map_err(unwritten)? {
+            return Ok(());
+        }
+        if !files.0.is_empty() {
+            files.stage(&staged).map_err(unwritten)?;
+            if let Err(fault) = self.reads(binary, &staged) {
+                fs::remove_dir_all(&staged).map_err(unwritten)?;
+                let why = format!("{ACTS} at HEAD {fault}; what stood beside the program stays");
+                return Err(Stop::new(Some(tree), Step::Settings, why));
+            }
+        }
+        files.put(&staged, &folder).map_err(unwritten)
+    }
+
+    /// Whether `binary` reads the acts in `staged`; this program reads them for one that has no command for it.
+    fn reads(&self, binary: &Path, staged: &Path) -> Result<(), String> {
+        let listed = self.asked(binary, vec!["commands".to_owned()])?;
+        if String::from_utf8_lossy(&listed.stdout)
+            .lines()
+            .any(|line| line == CHECK.join(" "))
+        {
+            let argv = CHECK
+                .map(str::to_owned)
+                .into_iter()
+                .chain([staged.display().to_string()]);
+            return self.asked(binary, argv.collect()).map(drop);
+        }
+        let build = Build::at(self.checkout.join("build"));
+        Acts::of(staged, &build)
+            .map(drop)
+            .map_err(|e| format!("does not read: {e}"))
     }
 
     /// Refused when the checkout's disk has under [`Update::min_free`] bytes free.
@@ -990,7 +1055,7 @@ impl Update<'_> {
     }
 
     /// Removes each staging copy and, when the link moved from `previous`, each binary other than `tree`'s and
-    /// `previous`, with its settings.
+    /// `previous`, with its settings and its acts.
     fn prune(bin: &Path, tree: &Tree, moved: Option<Option<&Path>>, err: &mut dyn Write) {
         let entries = match fs::read_dir(bin) {
             Ok(entries) => entries,
@@ -1013,7 +1078,14 @@ impl Update<'_> {
                 }
                 (Some(Built::Binary), None) | (None, _) => false,
             };
-            if stale && let Err(e) = fs::remove_file(entry.path()) {
+            if !stale {
+                continue;
+            }
+            let removed = match entry.file_type().is_ok_and(|kind| kind.is_dir()) {
+                true => fs::remove_dir_all(entry.path()),
+                false => fs::remove_file(entry.path()),
+            };
+            if let Err(e) = removed {
                 writeln!(err, "co update: {}: {e}", entry.path().display()).ok();
             }
         }

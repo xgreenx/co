@@ -4,7 +4,7 @@
 
 use co_core::company::{OWNER, OWNER_WORD};
 use co_core::{
-    At, Body, Event, MergesWithoutOwner, Moved, Paused, Refusal, Resumed, Routing, TaskId, Unplaced, WordId,
+    At, Body, Event, MergesWithoutOwner, Moved, Paused, Refusal, Refuses, Resumed, Routing, TaskId, Unplaced, WordId,
 };
 use co_github::NoCarry;
 use co_store::roster::{Change, FOLDER, Hold, Proof, Quieted, Roster, RosterError, Session};
@@ -111,11 +111,7 @@ impl NotChanged {
     }
 }
 
-impl From<NotChanged> for Refusal {
-    fn from(error: NotChanged) -> Refusal {
-        Refusal::new(error.to_string())
-    }
-}
+impl Refuses for NotChanged {}
 
 /// What a word can change in a task.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

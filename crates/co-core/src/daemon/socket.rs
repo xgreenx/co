@@ -11,7 +11,7 @@ use rustix::io::Errno;
 use serde_json::value::RawValue;
 
 use super::{Daemon, RESTART, Request, Restart, Stamped, StoreId, Unanswered};
-use crate::{Deadline as _, Home, IfThere as _, Refusal};
+use crate::{Deadline as _, Home, IfThere as _, Refuses};
 
 /// The longest path a socket address holds without its closing NUL: `sun_path` is 104 bytes on macOS and 108 on
 /// Linux.
@@ -66,11 +66,7 @@ pub enum NoSocket {
     },
 }
 
-impl From<NoSocket> for Refusal {
-    fn from(no: NoSocket) -> Refusal {
-        Refusal::new(no.to_string())
-    }
-}
+impl Refuses for NoSocket {}
 
 impl StoreKind<'_> {
     /// The home the store's daemon is under.

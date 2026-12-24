@@ -28,7 +28,7 @@ pub struct Changed<'f> {
 
 impl Changed<'_> {
     /// Its path, and its old path where it was renamed.
-    pub(super) fn paths(&self) -> impl Iterator<Item = &str> {
+    pub(crate) fn paths(&self) -> impl Iterator<Item = &str> {
         std::iter::once(self.path).chain(self.previous)
     }
 
@@ -278,7 +278,7 @@ const BY_HAND: &str = "admin_code";
 /// The paths of each repo the owner merges, or leaves to the company.
 #[derive(Clone, Debug, Default, Deserialize)]
 #[serde(default)]
-pub(super) struct Rulings {
+pub(crate) struct Rulings {
     never: BTreeMap<Repo, Paths>,
     routine: BTreeMap<Repo, Paths>,
     marked: Vec<MarkedRow>,
@@ -292,7 +292,7 @@ pub(super) struct Rulings {
 impl MergeTable {
     /// Gives each row of `asked` that names an importance the paths `routing` gives it, and `[gate.merge.self]` those of
     /// its own. An error where it gives a row none in one of its repos, or does not know an importance.
-    pub(in crate::config) fn route(&mut self, routing: &Routing) -> Result<(), ConfigError> {
+    pub(crate) fn route(&mut self, routing: &Routing) -> Result<(), ConfigError> {
         for row in &mut self.rulings.asked {
             let Named::Importance { importance, rules } = &mut row.named else {
                 continue;

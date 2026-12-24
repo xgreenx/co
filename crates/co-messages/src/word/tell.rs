@@ -85,7 +85,7 @@ impl PauseNotices {
                 wake: Wake::Now,
             };
             let posted = notice.post(&self.room, directory);
-            sent.push(posted.map_err(|e| Refusal::new(e.to_string()))?);
+            sent.push(posted?);
         }
         drop(turn);
         Ok(sent)
@@ -94,7 +94,7 @@ impl PauseNotices {
     /// The free rows of `task`, as its leads hear them; none where it has none.
     fn free(&self, task: &Task) -> Result<Option<String>, Refusal> {
         let path = format!("{}/{}", task.id, TaskFile::Plan);
-        let plan = self.store.read(&path).map_err(|e| Refusal::new(e.to_string()))?;
+        let plan = self.store.read(&path)?;
         let plan = Plan::from(String::from_utf8_lossy(&plan.unwrap_or_default()).as_ref());
         let rows = plan.rows();
         let free: Vec<&str> = rows

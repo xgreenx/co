@@ -10,7 +10,7 @@ use std::io::{self, Write as _};
 use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
 
-use co_core::{Build, Headed as _, Home, HookRoom, IfThere as _, MANAGER, Refusal};
+use co_core::{Build, Headed as _, Home, HookRoom, IfThere as _, MANAGER, Refuses};
 use co_sys::OwnFolder as _;
 use co_watch::power::PowerTold;
 use serde::Deserialize;
@@ -68,11 +68,7 @@ pub enum LinesError {
     },
 }
 
-impl From<LinesError> for Refusal {
-    fn from(error: LinesError) -> Refusal {
-        Refusal::new(error.to_string())
-    }
-}
+impl Refuses for LinesError {}
 
 impl LinesError {
     /// `error` at `path`.

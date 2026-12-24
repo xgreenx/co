@@ -26,7 +26,7 @@ pub struct OpenBlocker {
 impl Reader {
     /// What holds the other moves of `task`: its open blockers, then those of `questions` that block. One is missing where
     /// any text of it, or its member's name, names what the page never shows.
-    pub(super) fn blockers(&self, task: &Task, questions: &TaskQuestions, repos: &[Repo]) -> Vec<OpenBlocker> {
+    pub(crate) fn blockers(&self, task: &Task, questions: &TaskQuestions, repos: &[Repo]) -> Vec<OpenBlocker> {
         let open = questions.holding(task).into_iter().filter_map(|raised| {
             let Stands::Open { asker, what, beside } = &raised.stands else {
                 return None;

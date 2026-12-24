@@ -60,10 +60,10 @@ impl Deciding {
 }
 
 /// What a manager gives a question on its way to the owner.
-pub(super) struct ToOwner {
-    pub(super) advice: String,
-    pub(super) details: Draft,
-    pub(super) recommend: Option<Say>,
+pub(crate) struct ToOwner {
+    pub(crate) advice: String,
+    pub(crate) details: Draft,
+    pub(crate) recommend: Option<Say>,
 }
 
 impl Question {
@@ -171,7 +171,7 @@ impl Placed {
 
 impl Questioning {
     /// Puts `open` on the owner's list for a manager, in the write that takes it from the members.
-    pub(super) fn to_owner(
+    pub(crate) fn to_owner(
         &self,
         by: &answer::Asking,
         scene: &Scene,
@@ -188,7 +188,7 @@ impl Questioning {
 
     /// Asks a question that is the owner's to answer, by `his` where something else than its answers or its asker makes
     /// it so: it goes on the owner's list in the write that asks it, and the managers read so at their next turn.
-    pub(super) fn straight(
+    pub(crate) fn straight(
         &self,
         by: &answer::Asking,
         scene: &Scene,
@@ -262,7 +262,7 @@ impl Questioning {
 
     /// Refused unless each decision that one of `choices` replaces is in force and reaches no further than the answer
     /// to a question about `about`: one that did would end for others too.
-    pub(super) fn replaceable<'c>(
+    pub(crate) fn replaceable<'c>(
         &self,
         choices: impl IntoIterator<Item = &'c Choice>,
         about: &About,
@@ -271,7 +271,7 @@ impl Questioning {
         if replaced.peek().is_none() {
             return Ok(());
         }
-        let ledger = Ledger::of(&*self.store).map_err(|e| Refusal::new(e.to_string()))?;
+        let ledger = Ledger::of(&*self.store)?;
         let today = self.sending.clock.now().to_zoned(TimeZone::UTC).date();
         let moment = Moment::at(&*self.store, today);
         replaced.try_for_each(|id| {
@@ -355,7 +355,7 @@ impl Questioning {
     }
 
     /// Ends `open` with `decision`, which the owner took elsewhere since it was asked.
-    pub(super) fn decision(
+    pub(crate) fn decision(
         &self,
         by: &answer::Asking,
         scene: &Scene,
@@ -368,7 +368,7 @@ impl Questioning {
             id: question.id,
             why,
         };
-        let ledger = Ledger::of(&*self.store).map_err(|e| Refusal::new(e.to_string()))?;
+        let ledger = Ledger::of(&*self.store)?;
         let taken = ledger
             .recorded(decision)
             .ok_or_else(|| refused("nobody recorded it".to_owned()))?;
@@ -425,7 +425,7 @@ impl Questioning {
     }
 
     fn decide_one(&self, one: &Undecided, words: &Words) -> Result<(), Refusal> {
-        let said = words.get(one.word).map_err(|e| Refusal::new(e.to_string()))?;
+        let said = words.get(one.word)?;
         let decision = self.deciding.decides.decide(&OwnersAnswer {
             about: &one.about,
             settles: &one.settles,

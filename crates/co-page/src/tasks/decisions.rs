@@ -25,7 +25,7 @@ pub struct Decided {
 impl Reader {
     /// `standing`, the decisions of a task, the last said first. One with any text that names what the page never shows
     /// is missing.
-    pub(super) fn decided(&self, standing: &[&Decision], places: &Places) -> Vec<Decided> {
+    pub(crate) fn decided(&self, standing: &[&Decision], places: &Places) -> Vec<Decided> {
         let shown = standing
             .iter()
             .filter_map(|decision| Some((decision, self.repos_of(decision, places)?)));

@@ -66,9 +66,8 @@ pub struct Givens {
 
 impl Answer<GivenRoute> for Givens {
     fn answer(&self, _: &Asking, landed: Landed) -> Result<Given, Refusal> {
-        let refused = |error: &dyn fmt::Display| Refusal::new(error.to_string());
-        let told = self.records.told::<Conflicts<Gh>>().map_err(|error| refused(&error))?;
-        told.given(&self.mirrors, &landed).map_err(|error| refused(&error))
+        let told = self.records.told::<Conflicts<Gh>>()?;
+        told.given(&self.mirrors, &landed).map_err(Refusal::from)
     }
 }
 

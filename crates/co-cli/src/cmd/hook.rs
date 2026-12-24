@@ -199,7 +199,7 @@ impl StopHook {
             return;
         };
         let kept = Home::of_env()
-            .map_err(|e| Refusal::new(e.to_string()))
+            .map_err(|error| Refusal::new(format!("the home folder: {error}")))
             .and_then(|home| {
                 let table = Table::of(ctx.company.build())?;
                 let kept = Lines::of(&home).replied(&table, &conversation, &reply);

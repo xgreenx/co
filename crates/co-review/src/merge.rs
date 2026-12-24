@@ -443,9 +443,14 @@ impl Company<'_> {
 
     /// Refused when the store holds what stops `request` by now, though it held nothing when its PR was read.
     fn unstopped(&self, github: &impl GitHub, request: &MergeRequest) -> Result<(), CompanyError> {
+        self.may_merge(&request.pr)?;
+        self.unstopped_since(github, request)
+    }
+
+    /// The same of all but who merges it: the stop of all work, and whose merge it is.
+    pub(crate) fn unstopped_since(&self, github: &impl GitHub, request: &MergeRequest) -> Result<(), CompanyError> {
         let MergeRequest { pr, sha, .. } = request;
         let look = request.look(At::from(self.store.now()));
-        self.may_merge(pr)?;
         let url = pr.to_string();
         if let Some(task) = self.store.tasks()?.tasks.iter().find(|task| task.asks_owner(&url)) {
             let why = Critical::Task(task.id.clone());

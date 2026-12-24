@@ -16,7 +16,7 @@ use std::sync::{Arc, Mutex};
 use crate::messages::WatcherNotice;
 use crate::queue::SelfMergeSwitch;
 use co_core::details::Details;
-use co_core::{At, PullRequestRef, QuestionId, Repo, RunRef, Sha, TaskId, WATCHER, WordId};
+use co_core::{At, PullRequestRef, QuestionId, Refuses, Repo, RunRef, Sha, TaskId, WATCHER, WordId};
 use co_github::Act;
 use co_store::store::CURRENT;
 use co_sys::{FileLock, OwnFolder as _};
@@ -32,8 +32,10 @@ use super::questions::{Open, Questions};
 use super::recent::Recent;
 use super::record::{
     Awaited, AwaitedDone, AwaitedLater, AwaitedRunDone, Ending, Genesis, Imported, KindOf, Merge, MergeLine, Merged,
-    MessageId, Parked, PrHold, PrUnhold, Read, Record, RunEnded, RunEnding, RunNow, Sent, Settled, Switch, Until, Wake,
+    MessageId, Parked, PrHold, PrUnhold, Read, Record, RunEnded, RunEnding, RunNow, SelfMergeOff, Sent, Settled,
+    Switch, Until, Wake,
 };
+use super::self_merges::{SelfMerges, StartedMerge};
 use super::shown::DecisionsShown;
 use super::taken::{Marks, Taken};
 use super::traffic::Traffic;
@@ -188,6 +190,8 @@ pub enum MailroomError {
         kind: &'static str,
     },
 }
+
+impl Refuses for MailroomError {}
 
 impl Mailroom {
     /// Starts the log in `folder` from `history`: the history's file, then the daemon's own file with its genesis line
@@ -589,9 +593,27 @@ impl Mailroom {
     pub(crate) fn self_merge_to(&self, to: SelfMergeSwitch, switch: Switch) -> Vec<Record> {
         match (to, self.self_merge()) {
             (SelfMergeSwitch::On, None) => vec![Record::SelfMergeOn(switch)],
-            (SelfMergeSwitch::Off, Some(_)) => vec![Record::SelfMergeOff(switch)],
+            (SelfMergeSwitch::Off, Some(_)) => {
+                let Switch { by, at } = switch;
+                vec![Record::SelfMergeOff(SelfMergeOff { by, at, pr: None })]
+            }
             (SelfMergeSwitch::On, Some(_)) | (SelfMergeSwitch::Off, None) => Vec::new(),
         }
+    }
+
+    /// The merges the daemon started by itself whose end nobody knows yet.
+    pub fn open_self_merges(&self) -> impl Iterator<Item = &StartedMerge> {
+        self.index.self_merges.open()
+    }
+
+    /// Whether the daemon ever started the merge of `pr` at `head` by itself, however that ended.
+    pub fn was_self_merged(&self, pr: &PullRequestRef, head: &Sha) -> bool {
+        self.index.self_merges.was_started(pr, head)
+    }
+
+    /// Whether one of those in `repo` has not ended.
+    pub fn self_merges_in(&self, repo: &Repo) -> bool {
+        self.index.self_merges.runs_in(repo)
     }
 
     /// How far `member` was shown the owner's decisions the last time; none before the first.
@@ -1149,6 +1171,8 @@ pub struct SelfMergeSwitched {
     pub to: SelfMergeSwitch,
     /// By whom and when.
     pub switch: Switch,
+    /// The pull request whose merge ended otherwise than the watcher started it; none for anybody's word.
+    pub pr: Option<PullRequestRef>,
 }
 
 /// What the log folds to: the last messages sent, and the inbox of each member it names.
@@ -1181,6 +1205,8 @@ struct Index {
     gate: Option<AskGate>,
     /// The last switch of whether merge lines merge by themselves.
     self_merge: Option<SelfMergeSwitched>,
+    /// The merges the daemon started by itself.
+    self_merges: SelfMerges,
     /// The items on the owner's list, by their numbers.
     items: BTreeMap<u32, Awaited>,
     /// The items of a task that left it, by their numbers.
@@ -1314,8 +1340,21 @@ impl Index {
                 })
             }
             Record::Ungated(_) => self.gate = None,
-            Record::SelfMergeOn(switch) => self.self_merges(SelfMergeSwitch::On, switch),
-            Record::SelfMergeOff(switch) => self.self_merges(SelfMergeSwitch::Off, switch),
+            Record::SelfMergeOn(switch) => self.switches(SelfMergeSwitched {
+                to: SelfMergeSwitch::On,
+                switch: switch.clone(),
+                pr: None,
+            }),
+            Record::SelfMergeOff(SelfMergeOff { by, at, pr }) => self.switches(SelfMergeSwitched {
+                to: SelfMergeSwitch::Off,
+                switch: Switch {
+                    by: by.clone(),
+                    at: *at,
+                },
+                pr: pr.clone(),
+            }),
+            Record::SelfMergeStarted(start) => self.self_merges.started(start),
+            Record::SelfMergeEnded(ended) => self.self_merges.ended(ended),
             Record::PrHeld(hold) => {
                 self.list_changes += 1;
                 let holds = self.holds.entry(hold.pr.clone()).or_default();
@@ -1508,13 +1547,10 @@ impl Index {
         Some(item)
     }
 
-    /// Notes that `switch` turned merging by itself `to`.
-    fn self_merges(&mut self, to: SelfMergeSwitch, switch: &Switch) {
+    /// Notes that merging by itself was `switched`.
+    fn switches(&mut self, switched: SelfMergeSwitched) {
         self.list_changes += 1;
-        self.self_merge = Some(SelfMergeSwitched {
-            to,
-            switch: switch.clone(),
-        });
+        self.self_merge = Some(switched);
     }
 
     /// Notes the head that `button` merges or approves.
