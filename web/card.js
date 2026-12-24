@@ -171,7 +171,7 @@ function finished() {
   /** @type {AbortController | undefined} */
   let reads
   async function draw() {
-    if (!of || !all.place.open) return
+    if (!of || !all.place.open || stands === '') return
     const { task, done } = of
     const key = `${task} ${done}`
     if (stands === key) return
@@ -229,7 +229,7 @@ function ask(acts, says, title) {
       what.textContent = wait.what
       why.hidden = !details
       swap(why, el('p', '', ...linked(details?.why ?? '')))
-      const button = n === undefined ? undefined : acts.of(n, read, 'card')
+      const button = undefined
       read = true
       const advice = recommend === null || button ? [] : [el('p', '', `We advise: ${recommend}`)]
       swap(act, el('div', '', ...(button ?? [...advice, ...(link ? ending(link) : [])]), ...says.wait(wait)), title)
@@ -263,7 +263,6 @@ function urgent(one, acts, says) {
     at = wait.key
     if (before) {
       if (act.contains(document.activeElement)) one.opener.focus({ preventScroll: true })
-      act.inert = true
       setTimeout(() => { act.inert = false }, SETTLES)
       one.body.classList.remove('comes')
       void one.body.offsetWidth
@@ -303,7 +302,7 @@ function urgent(one, acts, says) {
         turn()
         // All of them were pressed before the card opened.
         if (!own.some(({ key }) => key === at)) at = own[0]?.key
-      } else if (!open(here) && own.some(open)) next ??= setTimeout(turn, STAYS)
+      } else if (!open(here) && own.some(open)) next = undefined
       draw()
     },
     clear() {

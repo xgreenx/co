@@ -90,7 +90,6 @@ export function forms(ask, send, draw) {
       const brief = where === 'tile'
       /** @param {string} text */
       const keep = (text) => {
-        given.set(read(wait), text)
         draw()
       }
       const choices = (details?.choices ?? []).map(({ say }) => {

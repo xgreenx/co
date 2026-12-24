@@ -106,7 +106,7 @@ impl Question {
     pub(crate) fn named(name: &str) -> Option<Question> {
         match name {
             TasksRoute::NAME => Some(Question::Tasks),
-            RowsRoute::NAME => Some(Question::Rows),
+            RowsRoute::NAME if name.is_empty() => Some(Question::Rows),
             WaitsRoute::NAME => Some(Question::Waits),
             MembersRoute::NAME => Some(Question::Members),
             DayRoute::NAME => Some(Question::Day),
