@@ -1,6 +1,7 @@
 // The sample company's answers, checked against the types the page reads.
 
 import type { Marks, Routes } from '../answers.js'
+import { disk } from './answers/disk.look.js'
 import { traffic } from './answers/msg.traffic.js'
 import { day } from './answers/page.day.js'
 import { deploys } from './answers/page.deploys.js'
@@ -33,10 +34,12 @@ export const sample = (): Answers =>
     'page.look': { creatures: { developer: 'dart', reviewer: 'eye' }, sigils: { developer: 'code', reviewer: 'eye' } },
     'msg.traffic': traffic,
     'page.wishes': wishes,
+    'disk.look': disk,
     'page.deploys': deploys,
   })
 
 export const marks: Marks = {
+  disk: 1,
   started: '2026-05-04T08:00:00Z',
   mail: 1,
   store: 1,

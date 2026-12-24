@@ -97,6 +97,21 @@ details.ask:is(:not([open]), .answered) { border-color: var(--line); background:
 #notes [open] > summary::before { content: "\25be" / ""; }
 #notes select { max-width: 100%; min-height: var(--touch); padding: 0 0.8rem; border: 0; border-radius: 2rem; background: var(--soft); color: var(--ink); font: inherit; }
 
+/* The disk: each kind with its box, its size and its lists */
+#disk { max-width: 44rem; margin: 0 auto; }
+#disk h2 { margin: 0; font-size: var(--t-ask); }
+#disk h3 { margin: 1.6rem 0 0.2rem; font-size: 1rem; }
+#disk p { margin: 0.2rem 0 0.6rem; }
+#disk ul { margin: 0; padding: 0; list-style: none; }
+#disk > ul > li { padding: 0.3rem 0; border-top: 1px solid var(--line); }
+#disk li { overflow-wrap: anywhere; }
+#disk label { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 0.7rem; min-height: var(--touch); cursor: pointer; }
+#disk summary { display: flex; align-items: center; gap: 0.4rem; color: var(--quiet); }
+#disk summary::before { content: "\25b8" / ""; }
+#disk [open] > summary::before { content: "\25be" / ""; }
+#disk details li { padding: 0.2rem 0 0.2rem 1rem; }
+#disk .buttons { margin-top: 1.4rem; }
+
 /* The roles beside the one that is read */
 #roles:not([hidden]) { display: grid; grid-template-columns: 13rem minmax(0, 46rem); justify-content: center; gap: 0 2.5rem; }
 #roles > .none { grid-column: 1 / -1; }

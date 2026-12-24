@@ -3,14 +3,14 @@
 import { el, moment, once, stands, takes } from './dom.js'
 import { next, parts, refusal, said, same } from './stands.js'
 
-/** @import { Item, Press, PressedList, Ready, Refused, Sent, Stand, Waits } from './answers.js' */
+/** @import { Item, ListSent, Press, PressedList, Ready, Refused, Sent, Stand, Waits } from './answers.js' */
 
 /** The most that one list takes. */
 const MOST = 32
 
 /**
  * @param {HTMLElement} place
- * @param {{ press: (sent: Exclude<Sent, { send: 'press' | 'ask' | 'word' }>, passkey: boolean) => Promise<PressedList | Refused>, expect: (sent: Sent) => void }} sends
+ * @param {{ press: (sent: ListSent, passkey: boolean) => Promise<PressedList | Refused>, expect: (sent: Sent) => void }} sends
  * presses, and gets ready for a press that takes the passkey over the internet
  * @param {() => Promise<void>} look reads the items anew
  * @param {() => void} redraw draws the items and this again
@@ -41,7 +41,7 @@ export function together(place, sends, look, redraw, sending, standOf) {
     return gone
   }
 
-  /** Sends one press and shows its answer until the items have one of their own. @param {Exclude<Sent, { send: 'press' | 'ask' | 'word' }>} sent @param {boolean} [passkey] */
+  /** Sends one press and shows its answer until the items have one of their own. @param {ListSent} sent @param {boolean} [passkey] */
   async function go(sent, passkey = false) {
     const held = sent.send === 'press_list' ? sent.items.map(({ item }) => item) : sent.send === 'go_on' ? [sent.press.item] : []
     if (busy || held.some((n) => sending.has(n))) return
