@@ -426,8 +426,7 @@ impl Pressing {
 
     /// The item with the number `n`.
     fn item(mailroom: &Mailroom, n: u32) -> Result<Item, NotListed> {
-        let mut items = mailroom.awaited_items();
-        items.find(|item| item.n == n).map(Item::from).ok_or(NotListed(n))
+        mailroom.awaited_item(n).map(Item::from).ok_or(NotListed(n))
     }
 
     /// Reads what stands there before `act`, the step `step` of the press on `item`, and writes it down, while the item
@@ -467,7 +466,7 @@ impl Pressing {
                 step,
                 before: before.clone(),
             };
-            let told = mailroom.awaited_items().find(|listed| listed.n == n && alone);
+            let told = mailroom.awaited_item(n).filter(|_| alone);
             let notice = told.map(|listed| {
                 let text = format!(
                     "The owner pressed the button of item {n} in {browser}: {}\n{}",
@@ -516,7 +515,7 @@ impl Pressing {
                 Some(match &seen {
                     Seen::Done { link, .. } if !press.goes_on() => {
                         // One that is off the list already was told of as it left.
-                        let item = mailroom.awaited_items().find(|item| item.n == n)?;
+                        let item = mailroom.awaited_item(n)?;
                         let link = link.as_ref().unwrap_or(&page);
                         Awaited::off(
                             &item.by,

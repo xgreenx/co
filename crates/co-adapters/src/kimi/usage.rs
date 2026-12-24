@@ -11,7 +11,7 @@ use co_core::{LimitWindow, PlanLimit};
 use jiff::Timestamp;
 use serde::Deserialize;
 
-use crate::usage::{Asked, ReadUsage, USAGE_WITHIN, UsageRead};
+use crate::usage::{Asked, NoUsage, ReadUsage, USAGE_WITHIN, UsageRead};
 use crate::{AdapterError, Vendor};
 
 /// The route of `kimi web` its `/usage` panel reads.
@@ -102,15 +102,15 @@ pub struct WebUsage {
 
 impl WebUsage {
     /// The plan's limits in `answer`, the usage route's body: 5 hours first, then 7 days, then the month's.
-    pub fn limits(answer: &str) -> Result<Vec<PlanLimit>, String> {
-        let envelope: Envelope = serde_json::from_str(answer).map_err(|error| error.to_string())?;
+    pub fn limits(answer: &str) -> Result<Vec<PlanLimit>, NoUsage> {
+        let envelope: Envelope = serde_json::from_str(answer)?;
         let Some(managed) = envelope.data else {
-            return Err(format!("kimi web answered no usage: {}", envelope.msg));
+            return Err(NoUsage::Refused(envelope.msg));
         };
         if managed.kind != "ok" {
-            return Err(format!("kimi answered no usage: {}", managed.message));
+            return Err(NoUsage::Refused(managed.message));
         }
-        let usages = managed.quota.ok_or("kimi's answer names no quota")?.usages;
+        let usages = managed.quota.ok_or(NoUsage::Unnamed("quota"))?.usages;
         Ok([
             (&usages.limit5h, "", LimitWindow::FiveHours),
             (&usages.limit7d, "", LimitWindow::Week),
@@ -123,60 +123,46 @@ impl WebUsage {
     }
 
     /// The body of `GET` [`ROUTE`] on the server at `port`, asked with `token`.
-    fn ask(port: u16, token: &str) -> Result<String, String> {
+    fn ask(port: u16, token: &str) -> Result<String, NoUsage> {
         let address = SocketAddr::from((Ipv4Addr::LOCALHOST, port));
-        let mut stream = TcpStream::connect_timeout(&address, USAGE_WITHIN).map_err(|error| error.to_string())?;
+        let mut stream = TcpStream::connect_timeout(&address, USAGE_WITHIN)?;
         stream
             .set_read_timeout(Some(USAGE_WITHIN))
-            .and_then(|()| stream.set_write_timeout(Some(USAGE_WITHIN)))
-            .map_err(|error| error.to_string())?;
+            .and_then(|()| stream.set_write_timeout(Some(USAGE_WITHIN)))?;
         // HTTP/1.0, so the server answers with one plain body and closes.
         let request =
             format!("GET {ROUTE} HTTP/1.0\r\nHost: 127.0.0.1:{port}\r\nAuthorization: Bearer {token}\r\n\r\n");
-        stream
-            .write_all(request.as_bytes())
-            .map_err(|error| error.to_string())?;
+        stream.write_all(request.as_bytes())?;
         let mut answer = Vec::new();
-        stream.read_to_end(&mut answer).map_err(|error| error.to_string())?;
+        stream.read_to_end(&mut answer)?;
         let mut headers = [httparse::EMPTY_HEADER; HEADERS];
         let mut response = httparse::Response::new(&mut headers);
-        let httparse::Status::Complete(head) = response.parse(&answer).map_err(|error| error.to_string())? else {
-            return Err("the server's answer ended inside its head".to_owned());
+        let httparse::Status::Complete(head) = response.parse(&answer)? else {
+            return Err(NoUsage::CutShort);
         };
         let body = String::from_utf8_lossy(&answer[head..]).trim().to_owned();
         match response.code {
             Some(200) => Ok(body),
-            code => Err(format!("the server answered {code:?}")),
+            code => Err(NoUsage::Code(code)),
         }
     }
 }
 
 impl ReadUsage for WebUsage {
     fn read(&self, home: &Path, env: &[(&'static str, String)]) -> Result<UsageRead, AdapterError> {
-        let failed = |why: String| AdapterError::Usage {
+        let failed = |why| AdapterError::Usage {
             vendor: Vendor::Kimi,
             why,
         };
         let port = TcpListener::bind((Ipv4Addr::LOCALHOST, 0))
             .and_then(|listener| listener.local_addr())
-            .map_err(|error| failed(format!("no loopback port is free: {error}")))?
+            .map_err(|error| failed(NoUsage::NoPort(error)))?
             .port();
-        let argv: [OsString; 5] = [
-            self.executable.clone().into(),
-            "web".into(),
-            "--json".into(),
-            "--port".into(),
-            port.to_string().into(),
-        ];
-        let server = Asked::start(Vendor::Kimi, &argv, home, env)?;
-        let ready: Ready = serde_json::from_str(&server.line()?)
-            .map_err(|error| failed(format!("kimi web's first line names no bearer token: {error}")))?;
-        let served = ready.port().ok_or_else(|| {
-            failed(format!(
-                "kimi web serves {:?}, not this machine's loopback",
-                ready.origin
-            ))
-        })?;
+        let argv: [OsString; 4] = ["web".into(), "--json".into(), "--port".into(), port.to_string().into()];
+        let server = Asked::start(Vendor::Kimi, (self.executable.as_ref(), &argv), home, env)?;
+        let ready: Ready = serde_json::from_str(&server.line()?).map_err(|error| failed(NoUsage::NoToken(error)))?;
+        let served = ready.port();
+        let served = served.ok_or_else(|| failed(NoUsage::Elsewhere(ready.origin.clone())))?;
         let answer = WebUsage::ask(served, &ready.token).map_err(failed)?;
         drop(server);
         let limits = WebUsage::limits(&answer).map_err(failed)?;

@@ -2,7 +2,6 @@
 //! whether it still holds another open task.
 
 use std::collections::BTreeSet;
-use std::fmt;
 use std::iter;
 use std::path::{Path, PathBuf};
 
@@ -64,16 +63,15 @@ impl Members<'_> {
         match self.store.load(id) {
             Ok(task) => Ok(Some(task)),
             Err(LoadError::NoTask { .. }) => Ok(None),
-            Err(e) => Err(PersonalityError::Pin(e.to_string())),
+            Err(e) => Err(e.into()),
         }
     }
 
     /// The names a keep line may hold and still be served: each open task's id and its members' names, and each
     /// standing member's name. A pin only others name is dropped.
     pub fn alive(&self) -> Result<BTreeSet<String>, PersonalityError> {
-        let unread = |e: &dyn fmt::Display| PersonalityError::Pin(e.to_string());
-        let listing = self.store.tasks().map_err(|e| unread(&e))?;
-        let roster = Roster::of(self.store).map_err(|e| unread(&e))?;
+        let listing = self.store.tasks()?;
+        let roster = Roster::of(self.store)?;
         let open = listing.tasks.iter().filter(|t| t.open());
         let tasks = open.flat_map(|t| iter::once(t.id.clone()).chain(t.names.values().cloned()));
         let staff = roster.members().iter().map(|m| m.name.clone());
@@ -89,12 +87,10 @@ impl Members<'_> {
         name: &str,
         reports: Option<&str>,
     ) -> Result<Option<String>, PersonalityError> {
-        let directory = Directory::load(self.store).map_err(|e| PersonalityError::Pin(e.to_string()))?;
+        let directory = Directory::load(self.store)?;
         let directory = directory.calling(self.called.clone());
         if let Some(reports) = reports {
-            let found = directory
-                .resolve(reports)
-                .map_err(|e| PersonalityError::Pin(e.to_string()))?;
+            let found = directory.resolve(reports)?;
             let [one] = found.as_slice() else {
                 return Err(PersonalityError::Pin(format!(
                     "--reports {reports} names {} members who work here; name one",
@@ -131,9 +127,8 @@ impl Members<'_> {
         name: Option<&str>,
         work: &Path,
     ) -> Result<Option<PathBuf>, WorkError> {
-        let unread = |e: &dyn fmt::Display| WorkError::Held(e.to_string());
-        let roster = Roster::of(self.store).map_err(|e| unread(&e))?;
-        let listing = self.store.tasks().map_err(|e| unread(&e))?;
+        let roster = Roster::of(self.store)?;
+        let listing = self.store.tasks()?;
         let who: BTreeSet<&str> = task.into_iter().chain(name).collect();
         for who in who {
             let session = roster.member(who).map(|m| m.session.as_str());
@@ -168,7 +163,7 @@ impl Members<'_> {
             None => None,
         };
         if let Some(task) = task {
-            Checkout(root.to_path_buf()).release(task).map_err(|e| unread(&e))?;
+            Checkout(root.to_path_buf()).release(task)?;
         }
         Ok(removed)
     }

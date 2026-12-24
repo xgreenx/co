@@ -1,6 +1,5 @@
-//! The search of passages in this process: bge-small-en-v1.5 vectors on the Apple GPU and BM25 over the store's passages,
-//! the two rankings fused by reciprocal rank. The math and the tie order are searchserve.py's `hybrid.a`, each half as
-//! deep as the fused list ("wide").
+//! The search of passages in this process: bge-small-en-v1.5 vectors on the Apple GPU and BM25 over the store's
+//! passages, the two rankings fused by reciprocal rank. Each half is as deep as the fused list.
 
 mod bm25;
 mod encoder;
@@ -21,7 +20,7 @@ use crate::rank::{Ranked, Scored, SearchError};
 const FUSION: f64 = 60.0;
 /// The least depth of each half, however short the answer.
 const LEAST: usize = 100;
-/// The model whose vectors the folder keeps: bge-small-en-v1.5 at the revision nbatch.py loads.
+/// The model whose vectors the folder keeps: bge-small-en-v1.5 at the revision in the name's end.
 const MODEL: &str = "bge-small-en-v1.5-5c38ec7c";
 /// The model's tokenizer in its folder.
 const TOKENIZER: &str = "tokenizer.json";

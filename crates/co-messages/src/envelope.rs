@@ -316,8 +316,8 @@ pub struct Due {
     /// The member's session, which its messages are kept under: the one a ring of them reaches, whichever session
     /// `name` names by then.
     pub session: CompanySession,
-    /// Its unread messages in the daemon's range that prompt, as the Python co's `Sent.prompts` decides: an ask, an
-    /// offer, an answer to its own ask, the watcher's notice.
+    /// Its unread messages in the daemon's range that prompt: an ask, an offer, an answer to its own ask, the watcher's
+    /// notice.
     pub ids: Vec<Prompting>,
 }
 
@@ -326,8 +326,7 @@ pub struct Due {
 pub struct Prompting {
     /// The message.
     pub id: MessageId,
-    /// Whether it also rings the member's launcher, as the Python co's `Sent.summons` decides; a Claude member is
-    /// woken for every prompting message.
+    /// Whether it also rings the member's launcher; a Claude member is woken for every prompting message.
     pub summons: bool,
 }
 
@@ -579,9 +578,9 @@ pub struct HandedOver {
 }
 
 /// `msg.handover`: tells a member that its wake has ended, which messages it was woken for and which it sent, in a
-/// notice from `co-watch` (Python's `hand_over`), which prompts the member as Python's ring of it did. Served to any
-/// peer, as `msg.due` is: the ringer runs as no member. The daemon checks the woken messages against its mailroom,
-/// reads what the member sent from it, and writes the text itself.
+/// notice from `co-watch`, which prompts the member. Served to any peer, as `msg.due` is: the ringer runs as no member.
+/// The daemon checks the woken messages against its mailroom, reads what the member sent from it, and writes the text
+/// itself.
 pub struct HandoverRoute;
 
 impl Route for HandoverRoute {
@@ -597,10 +596,10 @@ pub struct UnpublishedAsk {
     pub stall: Stall,
 }
 
-/// `msg.unpublished`: tells the managers that the task store is not published, in a notice from `co-watch` (Python's
-/// publisher's tells). Served to any peer, as `msg.due` is: the publisher runs as no member. The daemon reads what
-/// origin's branch lacks from the store itself, refuses a failing publish younger than co-store's `LATE`, tells each
-/// stall of one backlog once, and writes the text itself.
+/// `msg.unpublished`: tells the managers that the task store is not published, in a notice from `co-watch`. Served to
+/// any peer, as `msg.due` is: the publisher runs as no member. The daemon reads what origin's branch lacks from the
+/// store itself, refuses a failing publish younger than co-store's `LATE`, tells each stall of one backlog once, and
+/// writes the text itself.
 pub struct UnpublishedRoute;
 
 impl Route for UnpublishedRoute {
@@ -619,7 +618,7 @@ pub struct SizedAsk {
 }
 
 /// `msg.sized`: tells the managers that a member's wake read more context than a compacted wake does, in a notice from
-/// `co-watch` (Python's `sized`). Served to any peer, as `msg.due` is; the ringer asks once per crossing.
+/// `co-watch`. Served to any peer, as `msg.due` is; the ringer asks once per crossing.
 pub struct SizedRoute;
 
 impl Route for SizedRoute {
@@ -665,10 +664,9 @@ impl Route for UnheardRoute {
     type Answer = Vec<SentTo>;
 }
 
-/// `msg.held`: tells the members of the owner's hold, or of its lift, in a notice from `co-watch` (Python's `co staff
-/// hold` and `co staff lift`). The ask carries nothing: the daemon reads the roster for which word is due, posts each
-/// hold's and each lift's once, and answers what it posted, none when it was posted already or reaches no one. A
-/// manager alone asks.
+/// `msg.held`: tells the members of the owner's hold, or of its lift, in a notice from `co-watch`. The ask carries
+/// nothing: the daemon reads the roster for which word is due, posts each hold's and each lift's once, and answers what
+/// it posted, none when it was posted already or reaches no one. A manager alone asks.
 pub struct HeldRoute;
 
 impl Route for HeldRoute {

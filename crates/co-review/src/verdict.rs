@@ -241,6 +241,22 @@ impl Since<'_> {
     }
 }
 
+/// A company whose carry answers from what it read before, for as long as this stands.
+struct Held<'h, 'c>(&'h mut Company<'c>);
+
+impl<'h, 'c> Held<'h, 'c> {
+    fn by(company: &'h mut Company<'c>) -> Held<'h, 'c> {
+        company.carry.hold(true);
+        Held(company)
+    }
+}
+
+impl Drop for Held<'_, '_> {
+    fn drop(&mut self) {
+        self.0.carry.hold(false);
+    }
+}
+
 impl Company<'_> {
     /// Records a review of a PR, its author's self-review, a route agreement or a release or push verdict.
     ///
@@ -306,10 +322,8 @@ impl Company<'_> {
     /// `write`'s result, the carry answering it from what it read before ([`Carries::hold`]) and from GitHub again
     /// after it.
     fn carried<T>(&mut self, write: impl FnOnce(&mut Self) -> T) -> T {
-        self.carry.hold(true);
-        let written = write(self);
-        self.carry.hold(false);
-        written
+        let held = Held::by(self);
+        write(&mut *held.0)
     }
 
     /// Asks the carry, before the store lock, what a verdict on the PR at `url` at `sha` asks it under the lock: the
