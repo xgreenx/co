@@ -9,7 +9,8 @@ test.beforeEach(({ page }) => page.clock.install({ time: NOW }))
 /** Three on one task: one at work for 22 minutes, one that waits for it, one at rest. */
 function three(company: Company) {
   const { answers } = company
-  const [task] = answers['page.tasks']!.tasks
+  const [task, ...others] = answers['page.tasks']!.tasks
+  for (const other of others) other.rows = []
   answers['page.deploys']!.deploys = []
   answers['page.members']!.members = [
     { name: 'dev-1', role: 'developer', state: 'working', since: '2026-05-04T11:30:00Z' },
@@ -63,8 +64,10 @@ test('a row that is taken while the card is open counts from then', async ({ com
 // Break: keep the times of the task that was shown before.
 test('a piece has no time of another task whose piece has its name', async ({ company, page }) => {
   three(company)
-  const [, other] = company.answers['page.tasks']!.tasks
-  other!.rows = [{ id: 'Basket', label: 'Stops: a piece', owners: ['dev-1'], free_for: null, on_hold: null }]
+  const [task, other] = company.answers['page.tasks']!.tasks
+  task.rows = task.rows.filter(({ id }) => id !== 'Mail')
+  other!.rows = [{ id: 'Basket', label: 'Stops: a piece', owners: ['dev-2'], free_for: null, on_hold: null }]
+  company.answers['page.members']!.members[1]!.state = 'working'
   await company.open('/#task/T-0001')
   const open = page.locator('#card .team').getByRole('button', { name: 'Open Team' })
   await open.click({ position: { x: 20, y: 12 } })
@@ -75,6 +78,22 @@ test('a piece has no time of another task whose piece has its name', async ({ co
   await open.click({ position: { x: 20, y: 12 } })
   await expect(first).toContainText('Stops: a piece')
   await expect(first).not.toContainText('min')
+})
+
+// Breaks: name the piece all the same; or say days in hours.
+test('one with pieces of two tasks is at work on nobody knows which, and a long time is said in days', async ({ company, page }) => {
+  three(company)
+  const { answers } = company
+  const [, other] = answers['page.tasks']!.tasks
+  other!.rows = [{ id: 'Stops', label: null, owners: ['dev-1'], free_for: null, on_hold: null }]
+  answers['msg.traffic']!.asks = []
+  answers['page.members']!.members[1]!.state = 'working'
+  answers['page.rows']!.rows[2]!.taken = '2026-04-27T05:00:00Z'
+  await company.open('/#task/T-0001')
+  await page.locator('#card .team').getByRole('button', { name: 'Open Team' }).click({ position: { x: 20, y: 12 } })
+  const all = page.locator('#card .mates li')
+  await expect(all.nth(0)).toContainText(/Mail: a piece.*7 days$/)
+  await expect(all.nth(1)).toHaveText('developer, dev-1At workhas Basket: a piece')
 })
 
 test('a kind without an emblem has its name, and so have those that nobody knows', async ({ company, page }) => {

@@ -18,7 +18,9 @@ export function lasted(ms) {
   const minutes = Math.round(ms / MINUTE)
   if (ms < MINUTE) return `${Math.max(1, Math.round(ms / 1000))} s`
   if (minutes < 60) return `${minutes} min`
-  return `${Math.floor(minutes / 60)} h${minutes % 60 ? ` ${minutes % 60} min` : ''}`
+  const hours = Math.floor(minutes / 60)
+  if (hours >= 48) return `${Math.floor(hours / 24)} days`
+  return `${hours} h${minutes % 60 ? ` ${minutes % 60} min` : ''}`
 }
 
 /** What is said of one that ended, and its sign. @param {string} how */
