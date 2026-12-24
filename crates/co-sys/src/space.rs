@@ -35,7 +35,7 @@ pub trait FreeSpace {
 impl FreeSpace for Path {
     fn free_space(&self) -> io::Result<u64> {
         let disk = statvfs(self)?;
-        Ok(disk.f_bavail.saturating_mul(disk.f_frsize))
+        Ok(disk.f_blocks.saturating_mul(disk.f_frsize))
     }
 }
 

@@ -550,7 +550,7 @@ impl Task {
 
     /// Whether it links the PR `url` and asks the owner about each of its merges.
     pub fn asks_owner(&self, url: &str) -> bool {
-        !self.merges_without_owner() && self.prs.contains_key(url)
+        self.open() && !self.merges_without_owner() && self.prs.contains_key(url)
     }
 
     /// Why nothing new starts in it: the owner's pause that stands. What runs goes on to its end, its reviews and merges

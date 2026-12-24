@@ -755,7 +755,7 @@ impl Company<'_> {
         store.write(|write| {
             let task = write.load(task_id.as_str())?;
             let (roles, on): (&[&str], _) = match to {
-                Merges::AskOwner => (&[], false),
+                Merges::AskOwner => (&[MANAGER], false),
                 Merges::Company(_) => (&[MANAGER], true),
             };
             self.member(&task, roles)?;

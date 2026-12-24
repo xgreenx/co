@@ -43,7 +43,7 @@ pub enum Mark {
 impl Mark {
     /// The mark `free` bytes are under; none while there is room.
     fn of(free: u64) -> Option<Mark> {
-        [Mark::Lower, Mark::Low].into_iter().find(|mark| free < mark.bytes())
+        [Mark::Low, Mark::Lower].into_iter().find(|mark| free < mark.bytes())
     }
 
     /// The bytes under which it is reached.
