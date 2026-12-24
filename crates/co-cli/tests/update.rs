@@ -1452,6 +1452,7 @@ fn a_failed_git_read_is_a_refusal_naming_the_read() {
     let checkout = Checkout::open();
     checkout.git(&["rm", "-rq", "build/rust"]);
     checkout.git(&["commit", "-qm", "gone"]);
+    let head = checkout.git(&["rev-parse", "HEAD"]);
 
     let ran = checkout.update(&[]);
 
@@ -1463,8 +1464,9 @@ fn a_failed_git_read_is_a_refusal_naming_the_read() {
         })
     );
     assert!(
-        ran.err
-            .contains("co update: git rev-parse HEAD:build/rust HEAD:build/company.toml failed"),
+        ran.err.contains(&format!(
+            "co update: git rev-parse {head}:build/rust {head}:build/company.toml failed"
+        )),
         "{}",
         ran.err
     );

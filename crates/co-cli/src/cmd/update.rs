@@ -24,7 +24,7 @@ use co_core::company::{LAUNCHD_PREFIX, Settings, SettingsError};
 use co_core::daemon::{Route, Socket, StoreId, StoreKind, ask};
 use co_core::{
     Acts, Build, Command, CommandRunner, Done, Env, Hex as _, IfThere as _, ORIGIN_MAIN, Refusal, Replace, RunError,
-    System,
+    Sha, System,
 };
 use co_github::{Ancestry, GitHub, Holds};
 use co_messages::queue::QueueCheck;
@@ -477,8 +477,9 @@ impl Stop {
 }
 
 /// What a main checkout's HEAD says to build.
-#[derive(PartialEq, Eq)]
 struct Sources {
+    /// The commit HEAD named, which all of this is read from.
+    commit: Sha,
     /// The name of its binary.
     tree: Tree,
     /// The commit of co's own repository; none builds the checkout's [`WORKSPACE`].
@@ -565,9 +566,8 @@ impl Update<'_> {
                 }
             }
             let made = self.make(&sources, out, err)?;
-            let now = self.sources()?;
-            if now != sources {
-                sources = now;
+            sources = self.sources()?;
+            if sources.tree != tree {
                 tree = sources.tree.clone();
                 binary = bin.join(tree.binary());
                 fresh = !binary.exists();
@@ -584,7 +584,7 @@ impl Update<'_> {
         if moved {
             self.serves(&binary, &tree, fresh, err)?;
         }
-        let settings = self.settings(&binary, &tree)?;
+        let settings = self.settings(&binary, &sources)?;
         self.place(&sources, &binary)?;
         let settled = bin.join(SETTLED);
         if moved {
@@ -626,29 +626,41 @@ impl Update<'_> {
         ))
     }
 
-    /// The commit HEAD's [`PIN`] names; none without that file, or where it names a folder of the checkout.
-    fn pin(&self) -> Result<Option<Pin>, Stop> {
-        if self.printed(&["ls-tree", "HEAD", "--", PIN])?.is_empty() {
+    /// The commit HEAD names now.
+    fn head(&self) -> Result<Sha, Stop> {
+        let named = self.printed(&["rev-parse", "--verify", "HEAD^{commit}"])?;
+        String::from_utf8_lossy(&named)
+            .trim()
+            .parse::<Sha>()
+            .map_err(|e| Stop::new(None, Step::Other, format!("git names no commit as HEAD: {e}")))
+    }
+
+    /// The commit that the [`PIN`] of `commit` names; none without that file, or where it names a folder of the
+    /// checkout.
+    fn pin(&self, commit: &Sha) -> Result<Option<Pin>, Stop> {
+        if self.printed(&["ls-tree", commit.as_str(), "--", PIN])?.is_empty() {
             return Ok(None);
         }
-        let manifest = self.printed(&["show", &format!("HEAD:{PIN}")])?;
+        let manifest = self.printed(&["show", &format!("{commit}:{PIN}")])?;
         Pin::of(&String::from_utf8_lossy(&manifest))
             .map_err(|e: PinError| Stop::new(None, Step::Unproven, format!("{e}; {CURRENT} still serves")))
     }
 
     /// What the main checkout's HEAD builds: the commit it pins or its `build/rust`, with its [`SETTINGS`]; refused on
     /// another branch, at a commit origin's main does not hold, or with uncommitted changes to either. `git status`
-    /// takes no optional lock, so a member's git in the main checkout never meets this one's index lock.
+    /// takes no optional lock, so a member's git in the main checkout never meets this one's index lock. HEAD is asked
+    /// for its commit once, so a pull in between mixes no two commits.
     fn sources(&self) -> Result<Sources, Stop> {
-        let pin = self.pin()?;
-        let settings = format!("HEAD:{SETTINGS}");
+        let commit = self.head()?;
+        let pin = self.pin(&commit)?;
+        let settings = format!("{commit}:{SETTINGS}");
         let (folder, named) = match &pin {
             Some(pin) => {
                 let settings = self.printed(&["rev-parse", &settings])?;
                 (FOLDER, [pin.names().as_bytes(), &settings].concat())
             }
             None => {
-                let sources = format!("HEAD:{WORKSPACE}");
+                let sources = format!("{commit}:{WORKSPACE}");
                 (WORKSPACE, self.printed(&["rev-parse", &sources, &settings])?)
             }
         };
@@ -686,7 +698,7 @@ impl Update<'_> {
             ));
         }
         // Merged: what a member committed to main here alone is no reviewed code, nor are its settings.
-        let held = self.holds(ORIGIN_MAIN, "HEAD").map_err(|e| {
+        let held = self.holds(ORIGIN_MAIN, commit.as_str()).map_err(|e| {
             let reason = format!("git cannot tell whether HEAD is in origin/main: {e}");
             Stop::new(Some(&tree), Step::Other, reason)
         })?;
@@ -698,10 +710,11 @@ impl Update<'_> {
             ));
         }
         let acts = format!("{ACTS}/");
-        let acts = self.printed(&["ls-tree", "-z", "HEAD", "--", &acts, APP])?;
+        let acts = self.printed(&["ls-tree", "-z", commit.as_str(), "--", &acts, APP])?;
         let acts = Listed::of(&acts)
             .map_err(|e: NoFile| Stop::new(Some(&tree), Step::Settings, format!("{e}; {CURRENT} still serves")))?;
         Ok(Sources {
+            commit,
             tree,
             pin,
             settings,
@@ -936,9 +949,10 @@ impl Update<'_> {
         ))
     }
 
-    /// The digest of the settings the services read at their start, as HEAD holds them, once `binary` read each from
-    /// the checkout; refused when one does not read. None for a binary that has no `co settings`.
-    fn settings(&self, binary: &Path, tree: &Tree) -> Result<Option<String>, Stop> {
+    /// The digest of the settings the services read at their start, as the commit of `sources` holds them, once `binary`
+    /// read each from the checkout; refused when one does not read. None for a binary that has no `co settings`.
+    fn settings(&self, binary: &Path, sources: &Sources) -> Result<Option<String>, Stop> {
+        let Sources { commit, tree, .. } = sources;
         let stopped = |fault: String| {
             Stop::new(
                 Some(tree),
@@ -958,7 +972,7 @@ impl Update<'_> {
             .lines()
             .map(|file| format!("build/{file}"))
             .collect();
-        let named = ["ls-tree", "HEAD", "--"]
+        let named = ["ls-tree", commit.as_str(), "--"]
             .into_iter()
             .chain(files.iter().map(String::as_str));
         let held = self.printed(&named.collect::<Vec<_>>())?;
