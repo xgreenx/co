@@ -121,7 +121,7 @@ const MOST: usize = 256;
 /// And the most text they are together, in bytes. A list in a longer word is data, such as JSON.
 const LISTED: usize = 32 << 10;
 /// The longest path that is judged, in bytes: a Mac opens no longer one. Of a longer word this much counts.
-const LONGEST: usize = 1 << 30;
+const LONGEST: usize = 1024;
 /// A path in quotes, in code.
 static QUOTED: LazyLock<Regex> = pattern!(r#"["']([^"'\s]*/[^"'\s]*)["']"#);
 /// How a program asks for the home folder.

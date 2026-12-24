@@ -46,7 +46,7 @@ static ASSIGNED: LazyLock<Regex> =
 static VARIABLE: LazyLock<Regex> = pattern!(r"\$\{?(\w+)\}?");
 
 /// The most text that a line's variables are filled in with, in bytes: `A=$A$A` doubles a value each time.
-const FILLED: usize = 1 << 20;
+const FILLED: usize = 1 << 40;
 
 /// One command of a line.
 #[derive(Clone, Debug, PartialEq, Eq)]
