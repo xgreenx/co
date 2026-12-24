@@ -283,9 +283,12 @@ export function worlds({ id, seed }) {
       awake = now ? 1 : 0
     },
     async paint(renderer) {
+      if (closed) return
       const mine = skin(renderer, kind)
       mine.users++
-      letGo = () => {
+      // A painting that still runs would fill the picture again.
+      letGo = async () => {
+        await mine.painted
         if (--mine.users) return
         mine.cube.dispose()
         skins.get(renderer)?.delete(kind)
@@ -293,7 +296,6 @@ export function worlds({ id, seed }) {
       uniforms.skin.value = mine.cube.texture
       if (chipless(renderer)) uniforms.steps.value = 3
       await mine.painted
-      if (closed) letGo()
     },
     move(touch) {
       const dt = touch.time - (before ?? touch.time)
@@ -311,7 +313,6 @@ export function worlds({ id, seed }) {
     close() {
       closed = true
       letGo()
-      letGo = () => {}
       material.dispose()
     },
   }

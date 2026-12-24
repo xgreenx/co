@@ -58,3 +58,29 @@ test('a planet of each kind is seen, whether its task is begun or done', async (
     for (const share of [0, 1]) expect((await seen(page, one(kind), share)).lit, `${kind} at ${share}`).toBeGreaterThan(400)
   }
 })
+
+// Break: let a planet go of its ground at once, also while the ground is being painted.
+test('planets of a kind share one ground, and the last one takes it along', async ({ company, page }) => {
+  await company.open()
+  const left = await page.evaluate(async (id) => {
+    const files = ['/space/look/worlds.js', '/three/three.js']
+    const [{ worlds }, { WebGLRenderer }] = await Promise.all(files.map((file) => import(file)))
+    const renderer = new WebGLRenderer()
+    const kept = () => renderer.info.memory.textures as number
+    const [one, two, gone] = [1, 2, 3].map((seed) => worlds({ id, seed }))
+    await Promise.all([one.paint(renderer), two.paint(renderer)])
+    const both = kept()
+    one.close()
+    await new Promise((next) => setTimeout(next))
+    const second = kept()
+    two.close()
+    await new Promise((next) => setTimeout(next))
+    const none = kept()
+    const painting = gone.paint(renderer)
+    gone.close()
+    await painting
+    await new Promise((next) => setTimeout(next))
+    return { both, second, none, early: kept() }
+  }, one('ocean'))
+  expect(left).toEqual({ both: 1, second: 1, none: 0, early: 0 })
+})
