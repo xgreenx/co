@@ -7,26 +7,23 @@ use std::collections::hash_map::Entry;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::convert::Infallible;
 use std::fmt;
-use std::fs;
-use std::io;
-use std::path::{Path, PathBuf};
-use std::str::FromStr;
 use std::sync::Arc;
 use std::time::Duration;
 
 use co_core::company::{DAILY_ALERT, OWNER};
-use co_core::{Command, CommandRunner, MANAGER, Minute};
+use co_core::{Build, Command, CommandRunner, ConfigError, MANAGER, Minute};
 use jiff::civil::{Date, Time};
 use jiff::tz::TimeZone;
 use jiff::{SignedDuration, Timestamp, ToSpan};
 use percent_encoding::{AsciiSet, NON_ALPHANUMERIC, utf8_percent_encode};
 use serde::{Deserialize, Serialize};
-use toml::de::Error as TomlError;
 
 use crate::duty::{Duty, Tell};
 use crate::quote::Quote;
 use co_messages::messages::record::Wake;
 
+/// The table in the build folder.
+const FILE: &str = "alerts.toml";
 /// How often the alerts are read: nothing announces a firing alert to this Mac, so a timer reads it, seldom enough to
 /// cost each cluster's API server nothing.
 pub const ALERT_WATCH: Duration = Duration::from_secs(300);
@@ -71,21 +68,12 @@ impl ClusterError {
     }
 }
 
-/// Why `build/alerts.toml` did not read.
+/// Why `build/alerts.toml` gives no source.
 #[derive(Debug, thiserror::Error)]
 pub enum AlertsError {
-    /// The file did not open.
-    #[error("{path} did not read: {source}")]
-    Read {
-        /// The file's path.
-        path: PathBuf,
-        /// What reading it failed with.
-        #[source]
-        source: io::Error,
-    },
-    /// The file is not the TOML expected.
-    #[error("the alert source is not the TOML expected: {0}")]
-    Shape(#[from] TomlError),
+    /// The file did not read or parse.
+    #[error(transparent)]
+    Config(#[from] ConfigError),
     /// `daily` is no time of day.
     #[error("the alert source's daily '{text}' is no time of day: {source}")]
     Daily {
@@ -136,11 +124,10 @@ pub struct AlertSource {
     daily: Time,
 }
 
-impl FromStr for AlertSource {
-    type Err = AlertsError;
-
-    fn from_str(text: &str) -> Result<AlertSource, AlertsError> {
-        let file: AlertsFile = toml::from_str(text)?;
+impl AlertSource {
+    /// The source in `build`.
+    pub fn of(build: &Build) -> Result<AlertSource, AlertsError> {
+        let file: AlertsFile = build.read(FILE)?;
         let identifier = |name: &str| {
             name.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_')
                 && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
@@ -166,18 +153,6 @@ impl FromStr for AlertSource {
             to: file.to,
             daily,
         })
-    }
-}
-
-impl AlertSource {
-    /// The source in the file at `path`.
-    pub fn load(path: &Path) -> Result<AlertSource, AlertsError> {
-        fs::read_to_string(path)
-            .map_err(|source| AlertsError::Read {
-                path: path.to_owned(),
-                source,
-            })?
-            .parse()
     }
 
     /// The address told of alerts, as `co msg send` addresses it.

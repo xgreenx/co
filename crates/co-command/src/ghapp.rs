@@ -34,7 +34,6 @@ use regex::Regex;
 use serde::de::IgnoredAny;
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
-use toml::de::Error as TomlError;
 
 use crate::path::PosixPath;
 use crate::python::Pattern;
@@ -62,12 +61,9 @@ static REPO: LazyLock<Regex> = LazyLock::new(|| Pattern::new(r"[\w.-]+/[\w.-]+")
 /// Why no token: the App's config, a key it cannot use, a repository it does not reach, or GitHub's refusal.
 #[derive(Debug, Error)]
 pub enum AppError {
-    /// `app.toml` cannot be read.
+    /// `app.toml` does not read or parse.
     #[error(transparent)]
     Config(#[from] ConfigError),
-    /// `app.toml` does not parse.
-    #[error("app.toml does not parse: {0}")]
-    Toml(#[from] TomlError),
     /// `app.toml`'s key starts with a `~` that names no home.
     #[error("app.toml's key {key} names no home: {source}")]
     Home {
@@ -315,9 +311,9 @@ struct AppToml {
 }
 
 impl AppConfig {
-    /// The config `app.toml`'s text holds, its key's `~` expanded.
-    pub fn of(text: &str) -> Result<AppConfig, AppError> {
-        let raw: AppToml = toml::from_str(text)?;
+    /// The config in `build`'s `app.toml`, as pinned where it pinned it, its key's `~` expanded.
+    pub fn load(build: &Build) -> Result<AppConfig, AppError> {
+        let raw: AppToml = build.read("app.toml")?;
         let key = PosixPath(&raw.key).expanduser().map_err(|source| AppError::Home {
             key: raw.key.clone(),
             source,
@@ -337,11 +333,6 @@ impl AppConfig {
     /// a company with an App.
     pub fn named(build: &Build) -> bool {
         Acts::app_named(build).unwrap_or(true)
-    }
-
-    /// The config in `build`'s `app.toml`, as pinned where it pinned it.
-    pub fn load(build: &Build) -> Result<AppConfig, AppError> {
-        AppConfig::of(&build.text("app.toml")?)
     }
 }
 

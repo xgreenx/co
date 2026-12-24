@@ -14,7 +14,6 @@ use std::mem;
 use std::ops::Range;
 use std::path::{Component, Path, PathBuf};
 use std::process::ExitCode;
-use std::str::FromStr;
 use std::sync::LazyLock;
 use std::time::Duration;
 
@@ -26,7 +25,6 @@ use jiff::Timestamp;
 use regex::Regex;
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
-use toml::de::Error as TomlError;
 
 use crate::Context;
 use crate::cmd::hook::call::{ToolCall, ToolInput, ToolResponse};
@@ -110,12 +108,9 @@ impl TriggersHook {
 /// A trigger table that cannot be read or does not parse, a pattern that is no regular expression included.
 #[derive(Debug, Error)]
 pub enum TableError {
-    /// The build folder holds no readable `triggers.toml`.
+    /// The build folder holds no `triggers.toml` that is a list of rules.
     #[error(transparent)]
-    Read(#[from] ConfigError),
-    /// The table is no list of rules.
-    #[error("{TABLE}: {0}")]
-    Toml(#[from] TomlError),
+    Config(#[from] ConfigError),
     /// A rule says a file, and one of its triggers speaks at no call and no company message.
     #[error("{TABLE}: the rule {0} says a file, which only a call or a company message can bring")]
     Unheard(String),
@@ -141,7 +136,12 @@ pub struct Table {
 impl Table {
     /// The table of the build folder.
     pub fn of(build: &Build) -> Result<Table, TableError> {
-        build.text(TABLE)?.parse()
+        let table: Table = build.read(TABLE)?;
+        let unheard = |rule: &&Rule| rule.file().is_some() && !rule.when.iter().all(Trigger::brings_a_file);
+        match table.rule.iter().find(unheard) {
+            Some(rule) => Err(TableError::Unheard(rule.name.0.clone())),
+            None => Ok(table),
+        }
     }
 
     /// Each rule's first fire in `lines` of the transcript, in the order their facts reach the conversation. A line
@@ -271,19 +271,6 @@ impl Table {
             let say = rule.say.as_ref().filter(|say| say.live)?;
             Some((rule, say.line.as_str()))
         })
-    }
-}
-
-impl FromStr for Table {
-    type Err = TableError;
-
-    fn from_str(text: &str) -> Result<Table, TableError> {
-        let table: Table = toml::from_str(text)?;
-        let unheard = |rule: &&Rule| rule.file().is_some() && !rule.when.iter().all(Trigger::brings_a_file);
-        match table.rule.iter().find(unheard) {
-            Some(rule) => Err(TableError::Unheard(rule.name.0.clone())),
-            None => Ok(table),
-        }
     }
 }
 

@@ -20,6 +20,8 @@ use co_watch::power::{Charge, Power, PowerTold, Supply};
 use jiff::Timestamp;
 use tempfile::TempDir;
 
+use crate::triggers::read;
+
 /// The conversation the calls belong to.
 const CONVERSATION: &str = "5f1c-a7";
 
@@ -109,9 +111,10 @@ fn fired(call: &ToolCall) -> Vec<String> {
 
 /// A table of one rule fired by `when`, live or not.
 fn table(when: &str, live: bool) -> Table {
-    format!("[[rule]]\nname = \"rule\"\nwhen = [{when}]\nsay = {{ live = {live}, line = \"Mind it.\" }}\n")
-        .parse()
-        .expect("a table")
+    read(&format!(
+        "[[rule]]\nname = \"rule\"\nwhen = [{when}]\nsay = {{ live = {live}, line = \"Mind it.\" }}\n"
+    ))
+    .expect("a table")
 }
 
 /// Break: write no mark; the second call says the line again.
@@ -216,7 +219,7 @@ fn rules(rules: &[(&str, &str)]) -> Table {
     let rule = |(name, rest): &(&str, &str)| {
         format!("[[rule]]\nname = \"{name}\"\n{rest}\nsay = {{ live = true, line = \"{name}\" }}\n")
     };
-    rules.iter().map(rule).collect::<String>().parse().expect("a table")
+    read(&rules.iter().map(rule).collect::<String>()).expect("a table")
 }
 
 /// Break: say every line that fires; the first call brings both.
@@ -238,7 +241,7 @@ const RULE: &str = "[[rule]]\nname = \"rust\"\nwhen = [\"rust\"]\n\
 
 /// A home whose file `skills/rust/SKILL.md` holds `text`, and the table of [`RULE`].
 fn with_file(text: &str) -> Desk {
-    let desk = Desk::open(RULE.parse().expect("a table"));
+    let desk = Desk::open(read(RULE).expect("a table"));
     let folder = desk.home.path().join("skills/rust");
     fs::create_dir_all(&folder).expect("the file's folder");
     fs::write(folder.join("SKILL.md"), text).expect("the file");
@@ -279,7 +282,7 @@ fn a_file_no_hook_can_hold_is_named() {
 /// Break: leave the rule unmarked where its file is missing; each call says so.
 #[test]
 fn a_missing_file_is_told_once() {
-    let desk = Desk::open(RULE.parse().expect("a table"));
+    let desk = Desk::open(read(RULE).expect("a table"));
     let cargo = shell("cargo check", "");
     let said = desk.take(CONVERSATION, &cargo);
     assert!(
@@ -364,7 +367,7 @@ fn a_file_outside_the_home_folder_or_never_said_is_refused() {
         let text = format!(
             "[[rule]]\nname = \"a\"\nwhen = [{when}]\nsay = {{ live = true, line = \"b\", file = {file:?} }}\n"
         );
-        text.parse::<Table>().is_ok()
+        read(&text).is_ok()
     };
     assert!(reads("\"rust\"", "~/rust/SKILL.md"));
     assert!(reads("{ message = \"a\" }", "~/rust/SKILL.md"));
@@ -399,7 +402,7 @@ fn a_file_that_waits_lets_the_next_rule_speak() {
     let mut desk = with_file(&"x".repeat(HookRoom::KEPT / 2));
     let table =
         format!("{RULE}[[rule]]\nname = \"next\"\nwhen = [\"rust\"]\nsay = {{ live = true, line = \"next\" }}\n");
-    desk.table = table.parse().expect("a table");
+    desk.table = read(&table).expect("a table");
     let conversation: Conversation = CONVERSATION.parse().expect("a conversation");
     let cargo = shell("cargo check", "");
     assert_eq!(desk.take_in(&conversation, &cargo, HookRoom::hook().half()), ["next"]);
