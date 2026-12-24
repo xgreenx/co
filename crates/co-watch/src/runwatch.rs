@@ -30,7 +30,8 @@ use co_messages::messages::record::Wake;
 const FILE: &str = "runs.toml";
 /// How often the runs are read: a refused scheduled run reaches its address well within the hour.
 pub const RUN_WATCH: Duration = Duration::from_secs(900);
-/// The conclusions of a failed run.
+/// The conclusions of a run that failed by itself: one cancelled or held for an action turns a pull request red, as
+/// [`Conclusion::failed`] says, and tells nobody here.
 const FAILED: [Conclusion; 3] = [Conclusion::Failure, Conclusion::TimedOut, Conclusion::StartupFailure];
 /// The output lines quoted from the end of each failing step, and from all of a run's failing steps.
 const STEP_LINES: usize = 5;
@@ -399,12 +400,17 @@ pub struct Results {
 pub struct JobLog<'a>(pub &'a str);
 
 impl JobLog<'_> {
+    /// Its lines without GitHub's timestamps and colour codes.
+    fn lines(&self) -> impl Iterator<Item = String> {
+        let lines = self.0.every_line().into_iter();
+        lines.map(|raw| COLOUR.replace_all(&STAMP.replace(raw, ""), "").into_owned())
+    }
+
     /// What failed, by name: the tests and lints, or, where it names none, the crates that do not compile. A page's test
     /// is named by its browser and file. None longer than [`NAME`].
     pub fn failures(&self) -> BTreeSet<Failure> {
         let (mut failures, mut unbuilt) = (BTreeSet::new(), BTreeSet::new());
-        for raw in self.0.every_line() {
-            let line = COLOUR.replace_all(&STAMP.replace(raw, ""), "").into_owned();
+        for line in self.lines() {
             if let Some(end) = TestEnd::of(&line) {
                 if !end.passed {
                     failures.insert(Failure::Test(end.to_string()));
@@ -430,11 +436,8 @@ impl JobLog<'_> {
     /// How the tests that `named` picks ended; none where a crate, a suite or a name of it has no test here, since the
     /// job never ran what it means.
     pub fn results(&self, named: &NamedTests) -> Option<Results> {
-        let ends = self.0.every_line().into_iter().filter_map(|raw| {
-            let line = COLOUR.replace_all(&STAMP.replace(raw, ""), "").into_owned();
-            TestEnd::of(&line).filter(|end| end.is_of(named))
-        });
-        let ends: Vec<TestEnd> = ends.collect();
+        let ends = self.lines().filter_map(|line| TestEnd::of(&line));
+        let ends: Vec<TestEnd> = ends.filter(|end| end.is_of(named)).collect();
         let seen = named
             .packages
             .iter()
@@ -464,8 +467,7 @@ impl JobLog<'_> {
     pub fn failing_lines(&self) -> Vec<String> {
         let (mut lines, mut step) = (Vec::new(), Vec::<String>::new());
         let (mut header, mut failed) = (false, false);
-        for raw in self.0.every_line() {
-            let line = COLOUR.replace_all(&STAMP.replace(raw, ""), "").into_owned();
+        for line in self.lines() {
             if line.starts_with("##[group]Run ") {
                 (step, header, failed) = (Vec::new(), true, false);
             } else if line.starts_with("##[error]") {

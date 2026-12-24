@@ -26,7 +26,7 @@ pub mod event;
 pub mod headchecks;
 pub mod hook;
 pub mod kernel;
-mod listed;
+pub mod listed;
 pub mod moves;
 pub mod next;
 pub mod notesources;

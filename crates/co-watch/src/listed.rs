@@ -3,24 +3,24 @@
 use std::fmt;
 
 /// The first `MOST` of a list, and how many more it has.
-pub(crate) struct Listed<const MOST: usize> {
+pub struct FirstFew<const MOST: usize> {
     pub(crate) shown: Vec<String>,
     more: usize,
 }
 
-impl<const MOST: usize> Listed<MOST> {
+impl<const MOST: usize> FirstFew<MOST> {
     /// Of `all`, in their order.
-    pub(crate) fn of(all: impl IntoIterator<Item = String>) -> Listed<MOST> {
+    pub fn of(all: impl IntoIterator<Item = String>) -> FirstFew<MOST> {
         let mut rest = all.into_iter();
         let shown = rest.by_ref().take(MOST).collect();
-        Listed {
+        FirstFew {
             shown,
             more: rest.count(),
         }
     }
 }
 
-impl<const MOST: usize> fmt::Display for Listed<MOST> {
+impl<const MOST: usize> fmt::Display for FirstFew<MOST> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(&self.shown.join(", "))?;
         match self.more {
