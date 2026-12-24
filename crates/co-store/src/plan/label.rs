@@ -5,7 +5,7 @@ use std::sync::LazyLock;
 use regex::Regex;
 
 use super::PARENS;
-use crate::pattern;
+use co_core::pattern;
 
 /// What ends a sentence or a part of one.
 const STOPS: [char; 4] = ['.', ':', ';', ','];

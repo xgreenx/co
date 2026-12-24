@@ -6,12 +6,13 @@ use std::fmt;
 use std::sync::Arc;
 use std::time::Duration;
 
-use co_core::{MANAGER, Plan, Refusal, Row};
+use co_core::{MANAGER, Refusal};
 use co_messages::members::KeptStaff;
 use co_messages::messages::record::Wake;
 use co_store::roster::Roster;
 use co_store::store::{Store, StoreError};
 use co_store::task::{Task, TaskFile, Tasks as _};
+use co_store::{Plan, Row};
 use co_usage::stamp::UtcDay as _;
 use jiff::Timestamp;
 use jiff::civil::Date;

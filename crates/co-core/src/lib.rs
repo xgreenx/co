@@ -33,7 +33,6 @@ mod lenient;
 mod okapi;
 mod orbit;
 mod pattern;
-mod plan;
 mod pr_state;
 mod process;
 mod realpath;
@@ -78,7 +77,6 @@ pub use leaving::{Leaving, Proof, Stays};
 pub use lenient::{Lenient, Object};
 pub use okapi::Okapi;
 pub use orbit::Orbit;
-pub use plan::{Label, Plan, Row, TableLine, unmarked};
 pub use pr_state::{PrState, PrStateError};
 pub use process::{
     Attendance, Callers, Command, CommandRunner, Done, Env, Exited, FormerName, HOST_SESSION, HoldError,
@@ -99,7 +97,7 @@ pub use seen::{AsSeen, WrittenOut};
 pub use sha::{NotASha, ORIGIN_MAIN, Sha, ShortSha};
 pub use staff::{StaffList, StaffRoute, StaffRow};
 pub use subject::{PullRequestRef, PushRef, ReleaseRef, Repo, RepoError, RunRef, Subject, SubjectError};
-pub use text::{Beginning, Cell, EveryLine, Fold, Headed, Hex, LONGEST_TEXT, OneLine, STOPWORDS, TooLong};
+pub use text::{Beginning, Cell, EveryLine, Fold, Headed, Hex, LONGEST_TEXT, OneLine, STOPWORDS, TooLong, word};
 pub use there::IfThere;
 pub use tool_use::ToolUseId;
 pub use url_path::UrlPath;

@@ -5,7 +5,7 @@ use std::error::Error;
 use std::fs;
 
 use co_core::company::OWNER;
-use co_core::{Approvals, Body, Build, Config, Plan, Refusal};
+use co_core::{Approvals, Body, Build, Config, Refusal};
 use co_fixtures::logs::Warnings;
 use co_fixtures::tasks::{AT, REPO, TaskFolder, session, step};
 use co_ledger::decisions::{
@@ -13,6 +13,7 @@ use co_ledger::decisions::{
     Sorting,
 };
 use co_ledger::{Day, Projects, Signature};
+use co_store::Plan;
 use co_store::store::CURRENT;
 use co_store::task::{Step, Task};
 

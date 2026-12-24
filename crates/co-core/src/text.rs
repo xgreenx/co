@@ -120,7 +120,7 @@ impl Headed for str {
 }
 
 /// A letter, digit or `_`, as a regex's `\w` reads one.
-pub(crate) fn word(c: char) -> bool {
+pub fn word(c: char) -> bool {
     c.is_alphanumeric() || c == '_'
 }
 

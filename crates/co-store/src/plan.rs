@@ -6,13 +6,11 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fmt;
 use std::sync::LazyLock;
 
+use co_core::{Beginning as _, Cell as _, pattern, word};
 use jiff::civil::Date;
 use regex::{Captures, Regex};
 
 pub use label::{Label, unmarked};
-
-use crate::pattern;
-use crate::text::{Beginning as _, Cell as _, word};
 
 /// The `state` of a plan row whose work is over; any other value, an empty cell included, leaves it open.
 const CLOSED: [&str; 2] = [DONE, DROPPED];
