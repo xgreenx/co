@@ -220,6 +220,17 @@ impl Settings {
         file.into()
     }
 
+    /// Whether what is sent to the repository of co's own code is searched, or it is the company's own, whose texts name
+    /// the company freely.
+    fn searched(&self) -> bool {
+        let program = &self.program_repository;
+        program.eq_ignore_ascii_case(&self.repository)
+            || self
+                .public_repositories
+                .iter()
+                .any(|repo| repo.eq_ignore_ascii_case(program))
+    }
+
     /// The settings in `text`, which `file` holds.
     fn read(file: &Path, text: &str) -> Result<Settings, SettingsError> {
         let document: Document = toml::from_str(text).map_err(|source| SettingsError::Unparsed {
@@ -227,16 +238,10 @@ impl Settings {
             source: Box::new(source),
         })?;
         let settings = Settings::from(document);
-        let program = &settings.program_repository;
-        let mut known = settings
-            .public_repositories
-            .iter()
-            .copied()
-            .chain([&*settings.repository]);
-        if !known.any(|repo| repo.eq_ignore_ascii_case(program)) {
+        if !settings.searched() {
             return Err(SettingsError::Unsearched {
                 file: file.to_owned(),
-                program: program.clone(),
+                program: settings.program_repository,
             });
         }
         Ok(settings)
