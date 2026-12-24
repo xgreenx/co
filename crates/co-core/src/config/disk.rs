@@ -29,8 +29,9 @@ pub struct DiskRules {
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Cache {
-    /// What it holds, as the owner reads it.
-    pub name: String,
     /// Where it stands.
     pub path: PathBuf,
+    /// The files the program locks while it works in it.
+    #[serde(default)]
+    pub locks: Vec<PathBuf>,
 }

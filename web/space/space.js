@@ -41,8 +41,8 @@ const SUN = 90
 const PLANET = 10
 /** The flat map's distances, times this. */
 const WIDE = 1.7
-/** Seconds for a whole round, by orbit. */
-const LAPS = /** @type {const} */ ([720, 1080, 1500, 1900])
+/** Seconds for a whole round on the innermost orbit; an outer one takes longer, as round a real sun. */
+const LAP = 75
 /** From this radius on the screen a press opens the task; a smaller one is flown to. */
 const NEAR = 120
 /** From this one he travels with it. */
@@ -119,6 +119,9 @@ export function space(place, open, lost, look = plain) {
   let timer = 0
   let last = 0
   let clock = 0
+  /** By orbit: the seconds of a round, and how far it has turned. */
+  let laps = [LAP, LAP, LAP, LAP]
+  const turned = [0, 0, 0, 0]
   let calm = 1
   let touched = performance.now()
   let front = true
@@ -158,8 +161,8 @@ export function space(place, open, lost, look = plain) {
         else fly(thing)
       },
       fly,
-      toward({ x, z }) {
-        V.fly(null, { x, z, far: Math.max(V.at.far / 3, 260), still: still.matches })
+      toward({ x, y, z }) {
+        V.fly(null, { x, y, z, far: Math.max(V.at.far / 3, 260), still: still.matches })
       },
       home: whole,
       back() {
@@ -190,12 +193,10 @@ export function space(place, open, lost, look = plain) {
   function travel(dt) {
     const glide = still.matches ? 1 : 1 - Math.exp(-dt * 2.5)
     for (const one of order) {
-      const { x, z } = one.at
       one.angle += (one.goal.angle - one.angle) * glide
       one.distance += (one.goal.distance - one.distance) * glide
-      const angle = one.angle + (clock / LAPS[one.orbit]) * 2 * Math.PI
+      const angle = one.angle + turned[one.orbit]
       one.at.set(Math.cos(angle) * one.distance, 0, Math.sin(angle) * one.distance)
-      if (one === company) hand.shift(one.at.x - x, one.at.z - z)
     }
   }
   /** @type {Body | undefined} */
@@ -231,6 +232,7 @@ export function space(place, open, lost, look = plain) {
       const away = alone > AWAY_MS
       calm += ((away ? 0.25 : 1) - calm) * Math.min(1, dt * (away ? 0.3 : 4))
       clock += dt * calm
+      laps.forEach((lap, i) => (turned[i] += ((dt * calm) / lap) * 2 * Math.PI))
       heaven.time(clock)
     }
     travel(travels() ? dt : 0)
@@ -327,12 +329,12 @@ export function space(place, open, lost, look = plain) {
     const covered = [homeBox()]
     const written = setTitles(shown, covered)
 
-    const turn = { cos: Math.cos(V.at.turn), sin: Math.sin(V.at.turn), slant: Math.sin(V.at.slant) }
+    const turn = { cos: Math.cos(V.at.turn), sin: Math.sin(V.at.turn), slant: Math.sin(V.at.slant), flat: Math.cos(V.at.slant) }
     /** @param {Thing} thing */
     const way = ({ at }) => {
       const x = at.x - V.at.x
       const z = at.z - V.at.z
-      return { x: x * turn.cos - z * turn.sin, y: (x * turn.sin + z * turn.cos) * turn.slant }
+      return { x: x * turn.cos - z * turn.sin, y: (x * turn.sin + z * turn.cos) * turn.slant + V.at.y * turn.flat }
     }
     const out = order
       .filter((one) => !inside(one))
@@ -393,10 +395,10 @@ export function space(place, open, lost, look = plain) {
       const one = bodies.get(task.id) ?? body(task)
       bodies.set(task.id, one)
       const orbit = ORBITS.findIndex(([name]) => name === task.orbit)
-      const before = LAPS[one.orbit]
+      const before = turned[one.orbit]
       one.orbit = orbit < 0 ? ORBITS.length : orbit
       // On another orbit it starts from where it is now.
-      if (!fresh) one.angle += clock * 2 * Math.PI * (1 / before - 1 / LAPS[one.orbit])
+      if (!fresh) one.angle += before - turned[one.orbit]
       one.goal = { angle: one.angle + turnTo(one.angle, at.angle), distance: (now.rings.get(task.orbit) ?? 0) * WIDE }
       if (fresh) Object.assign(one, { angle: at.angle, distance: one.goal.distance, goal: { ...one.goal, angle: at.angle } })
       one.task = task
@@ -415,8 +417,10 @@ export function space(place, open, lost, look = plain) {
     spread = shown.length ? now : undefined
     const radii = [...ORBITS.map(([name]) => name), null].map((name) => (now.rings.get(name) ?? 0) * WIDE)
     floor.orbits(radii)
+    const inner = Math.min(...radii.filter((radius) => radius > 0))
+    laps = radii.map((radius) => (radius > 0 ? LAP * (radius / inner) ** 1.5 : LAP))
     outer = shown.some((task) => !task.orbit) ? radii[3] : radii[2]
-    V.limit.reach = outer * 1.15
+    V.limit.outer = outer || 1
     limits()
     if (shown.length && !begun && V.size.w > 1) begin()
     travel(0)
@@ -424,7 +428,7 @@ export function space(place, open, lost, look = plain) {
   }
 
   function limits() {
-    V.limit.far = V.whole(outer || 1) * 1.2
+    V.limit.far = Math.max(V.whole(outer || 1) * 1.2, outer * 4.5)
   }
   function begin() {
     begun = true

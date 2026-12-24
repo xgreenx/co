@@ -13,6 +13,7 @@
 pub mod alertwatch;
 pub mod approved;
 pub mod checks;
+pub mod conflicts;
 mod day;
 pub mod deadline;
 pub mod deploys;
@@ -21,6 +22,7 @@ pub mod drillwatch;
 pub mod duerows;
 pub mod duty;
 pub mod event;
+pub mod headchecks;
 pub mod hook;
 pub mod kernel;
 pub mod moves;

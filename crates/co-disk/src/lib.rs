@@ -5,9 +5,13 @@
 
 mod builds;
 mod clone;
+mod log;
 mod look;
+mod run;
 mod size;
 mod users;
 
+pub use log::{Gone, Kept, Ran, RunLog};
 pub use look::{Disk, Kind, KindName, Look, Stay, Thing};
+pub use run::Run;
 pub use users::{Open, Users, UsersError};

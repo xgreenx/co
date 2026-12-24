@@ -404,13 +404,15 @@ fn a_merge_line_names_the_main_its_head_merged_in_after_main_moved_past_it() {
             sha: head,
             tested_on: x,
             joint: false,
+            unnamed: Some(Vec::new()),
         }),
     };
     assert_eq!(outgoing, want);
 }
 
 /// Sends a merge line of [`REPO`]'s pull request 7 whose text is `text`, with `fill` giving GitHub what it shows of the
-/// link at the head; answers what the manager and the author read after `merges by`.
+/// link at the head; answers what the manager and the author read after `merges by`. The line keeps each run it
+/// says it does not name. Break: send it without them.
 fn line_told(name: &str, text: &str, fill: impl Fn(&mut FakeGitHub, &str, &str) + 'static) -> (String, String) {
     let (repo, head, _) = merged_main_then_main_moved();
     let sent = SentTo {
@@ -441,6 +443,13 @@ fn line_told(name: &str, text: &str, fill: impl Fn(&mut FakeGitHub, &str, &str) 
     };
     let ran = member.run(Msg::Send(send)).expect("the send answers");
     let (outgoing, _) = member.daemon.asked::<SendRoute>(0);
+    let line = outgoing.merge.expect("a merge line");
+    let says = |run: &String| outgoing.text.contains(&format!("names no run of `{run}`"));
+    assert_eq!(
+        line.unnamed.iter().flatten().count(),
+        outgoing.text.matches("names no run of").count()
+    );
+    assert!(line.unnamed.iter().flatten().all(says), "{:?}", line.unnamed);
     let after = |all: &str| {
         let (_, rest) = all.split_once("merges by squash\n").expect("the merge method");
         rest.to_owned()

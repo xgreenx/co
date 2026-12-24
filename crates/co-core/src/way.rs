@@ -1,4 +1,4 @@
-//! The way a word or a press of the owner's comes in.
+//! The way in to the owner's page: from the company's own network, or over the internet.
 
 use serde::{Deserialize, Deserializer, Serialize};
 
@@ -13,6 +13,33 @@ pub enum Way {
     /// Over the internet, where the sign-in alone says who speaks. A line that names no way counts as this one.
     #[default]
     Internet,
+}
+
+/// What each way in has of its own.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct EachWay<T> {
+    /// For what comes from the company's own network.
+    pub inside: T,
+    /// For what comes over the internet; none where nothing does.
+    pub internet: Option<T>,
+}
+
+impl<T> EachWay<T> {
+    /// What `way` has; none where nothing comes in by it.
+    pub fn at(&self, way: Way) -> Option<&T> {
+        match way {
+            Way::Inside => Some(&self.inside),
+            Way::Internet => self.internet.as_ref(),
+        }
+    }
+
+    /// What `make` makes of each.
+    pub fn try_map<U, E>(&self, make: impl Fn(&T) -> Result<U, E>) -> Result<EachWay<U>, E> {
+        Ok(EachWay {
+            inside: make(&self.inside)?,
+            internet: self.internet.as_ref().map(&make).transpose()?,
+        })
+    }
 }
 
 impl Way {

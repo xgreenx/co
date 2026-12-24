@@ -1,4 +1,4 @@
-//! The clone a build folder stands in: whose it is, and whether another place holds all of it.
+//! The clone a build folder stands in: whose it is, and whether git keeps something of that folder.
 
 use std::path::Path;
 use std::time::Duration;
@@ -25,16 +25,6 @@ impl Clone<'_> {
     pub(crate) fn tracks(&self, folder: &Path) -> Result<bool, RunError> {
         let folder = folder.to_string_lossy();
         Ok(!self.git(&["ls-files", "--", &folder])?.is_empty())
-    }
-
-    /// Whether a file has a change that no commit holds, or a commit of it stands on no remote.
-    pub(crate) fn unsaved(&self) -> Result<bool, RunError> {
-        let changed = self.git(&["--no-optional-locks", "status", "--porcelain"])?;
-        if !changed.is_empty() {
-            return Ok(true);
-        }
-        let unpushed = self.git(&["rev-list", "--max-count=1", "HEAD", "--branches", "--not", "--remotes"])?;
-        Ok(!unpushed.is_empty())
     }
 
     fn git(&self, args: &[&str]) -> Result<Vec<u8>, RunError> {

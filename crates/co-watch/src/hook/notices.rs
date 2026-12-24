@@ -5,7 +5,8 @@
 //! may have moved it: a title, a label or an asked review reads none, and a push only where a reviewer judged the PR.
 //! A merge's notice rides; it wakes only a member whose own open PR was stacked on the merged one, as a close unmerged
 //! wakes that member.
-//! Passed CI rides too. A push is told to each reviewer whose verdict it left behind, in a notice that rides
+//! Passed CI rides too, and is told to each reviewer whose verdict the head left behind: one with an open ask for the
+//! PR's review wakes. A push is told to each reviewer whose verdict it left behind, in a notice that rides
 //! ([`Pushed`]). The end of a release's runs wakes the release operator who approved its commit ([`Approved`]). Of a PR
 //! no open task links it reads only, where its state moved, whether it requests the owner's review ([`Requests`]). A PR
 //! an ask is parked until is read for its merge or close first, linked or not, and its settle logged returns those asks
@@ -19,6 +20,7 @@
 //! while telling drops the news it held, and the worker goes on to the next.
 
 use crate::event::{By, GitHubEvent, GitHubRoute, OutsidePost, PrChange};
+use crate::headchecks::HeadChecks;
 use crate::hook::delivery::Kind;
 use crate::hook::logged::Logged;
 use crate::hook::pushed::Pushed;
@@ -27,6 +29,7 @@ use crate::hook::released::{Approved, Ended};
 use crate::hook::reports::{Reports, Watch};
 use crate::hook::requests::{Requests, Reviews};
 use crate::hook::trunk::Trunk;
+use crate::prs::Hears;
 use crate::runwatch::MainRow;
 use co_core::company::OWNER_LOGIN;
 use co_core::daemon::Serves;
@@ -80,6 +83,9 @@ pub trait Notify: Send + Sync {
 pub trait Settles: Send + Sync {
     /// Whether an ask waits for `pr` to merge or close.
     fn waits_on(&self, pr: &PullRequestRef) -> bool;
+
+    /// Whether an open ask of `member`'s names `pr` alone, as one for its review does.
+    fn asked(&self, member: &str, pr: &PullRequestRef) -> bool;
 
     /// Each pull request an ask waits on to merge or close.
     fn waited(&self) -> Vec<PullRequestRef>;
@@ -190,6 +196,14 @@ impl Settles for RoomNotices {
         self.room.read(|mailroom| mailroom.waits_on(pr))
     }
 
+    fn asked(&self, member: &str, pr: &PullRequestRef) -> bool {
+        let now: At = self.clock.now().into();
+        self.room.read(|mailroom| {
+            let mut asks = mailroom.inbox(member).queue(now);
+            asks.any(|ask| mailroom.review_ask(ask).is_some_and(|ask| ask.pr == *pr))
+        })
+    }
+
     fn waited(&self) -> Vec<PullRequestRef> {
         self.room.read(Mailroom::waited)
     }
@@ -268,6 +282,8 @@ impl Notify for RoomNotices {
 /// The `watch.github` route's handler: it queues each event's news for the worker and answers at once.
 pub struct Notices {
     waiting: Arc<Waiting>,
+    /// The checks an event moves, before its news is queued.
+    checks: Arc<dyn Hears>,
 }
 
 /// What the route's worker reads and writes through.
@@ -276,8 +292,8 @@ pub struct GitHubPorts<G> {
     pub staff: Arc<KeptStaff>,
     /// The members these keep off get no notice.
     pub limits: StaffLimits,
-    /// GitHub, re-read for each event.
-    pub github: Arc<G>,
+    /// The checks of the PRs, and the GitHub all else is read from, again for each event.
+    pub checks: Arc<HeadChecks<G>>,
     /// Who merges each repo's PRs: the managers hear of the owner's merges where he alone merges.
     pub merges: MergeTable,
     /// What it writes to.
@@ -317,7 +333,7 @@ impl Notices {
         let GitHubPorts {
             staff,
             limits,
-            github,
+            checks,
             merges,
             ledgers: Ledgers {
                 notices,
@@ -328,6 +344,8 @@ impl Notices {
             reach,
             clock,
         } = ports;
+        let github = checks.github();
+        let heard: Arc<dyn Hears> = checks.clone();
         let waiting = Arc::new(Waiting::default());
         let queue = Arc::clone(&waiting);
         let reports = unlinked.reports.map(|reports| Watch::of(reports, Arc::clone(&github)));
@@ -345,6 +363,7 @@ impl Notices {
             staff,
             limits,
             github,
+            checks,
             merges,
             log: Logged::of(notices),
             reach,
@@ -379,7 +398,7 @@ impl Notices {
                     });
                 }
             })?;
-        Ok(Notices { waiting })
+        Ok(Notices { waiting, checks: heard })
     }
 
     /// Queues the news `event` may bring: of the PR it names, else, for a workflow's run alone, of its commit's runs;
@@ -430,6 +449,7 @@ impl Serves for Notices {
     type Error = Full;
 
     fn serve(&self, event: GitHubEvent) -> Result<(), Full> {
+        self.checks.hear(&event);
         self.take(&event)
     }
 }
@@ -556,6 +576,7 @@ struct Teller<G> {
     staff: Arc<KeptStaff>,
     limits: StaffLimits,
     github: Arc<G>,
+    checks: Arc<HeadChecks<G>>,
     merges: MergeTable,
     reach: Arc<dyn Reach>,
     known: Known,
@@ -788,7 +809,7 @@ impl<G: GitHub> Teller<G> {
         };
         let told = match news {
             News::Moved | News::Pushed | News::Aside => Ok(Vec::new()),
-            News::Review => self.reviewed(pr).map(Vec::from_iter),
+            News::Review => self.reviewed(pr),
             News::Comment => self.commented(pr),
             News::Ci => self.ci(pr).map(Vec::from_iter),
         };
@@ -799,11 +820,15 @@ impl<G: GitHub> Teller<G> {
                 return Err(Untold);
             }
         };
+        let passed = told.iter().find_map(Told::ready).map(str::to_owned);
         let mut untold = Ok(());
         for told in told {
             untold = self.say(&linked, &url, &told).and(untold);
         }
-        untold
+        match passed {
+            Some(head) => self.passed(pr, &url, &head).and(untold),
+            None => untold,
+        }
     }
 
     /// Tells that `pr`, which no open task links, asks the owner's review, where somebody is told of such requests.
@@ -1011,32 +1036,62 @@ impl<G: GitHub> Teller<G> {
     }
 
     /// Tells each reviewer of a PR open at `head`, whose verdicts in a task of `linking` were all at other heads and do
-    /// not count at this one, how to read what changed since. GitHub is read for what the head keeps of an earlier one
-    /// only while such a reviewer was not told of it.
+    /// not count at this one, how to read what changed since.
     fn pushed(&mut self, head: &str, linking: &[(Task, String)]) -> Result<(), Untold> {
         let gone = self.gone()?;
         for (task, url) in linking {
             let pushed = Pushed { task, url, head };
             let text = pushed.text(&self.co);
-            let mut reviewers = BTreeSet::new();
-            for member in pushed.reviewers(&gone) {
-                if !self.log.holds(member, &text)? {
-                    reviewers.insert(member);
-                }
-            }
-            if reviewers.is_empty() {
-                continue;
-            }
-            let mut carry = Carry::new(&*self.github, self.known.clone(), Carry::monotonic());
-            let behind = pushed.behind(reviewers, &mut carry).map_err(|e| {
-                tracing::warn!(error = %e, "co watch.github: whose verdicts count at the new head was not read");
-                Untold
-            })?;
-            for member in behind {
+            for member in self.behind(&pushed, &gone, &text)? {
                 self.log.once(member, &text, Wake::Ride)?;
             }
         }
         Ok(())
+    }
+
+    /// Tells each reviewer the open PR `pr`, linked at `url`, left behind that CI passed at `head`, in every open task
+    /// linking it. The notice rides, but wakes one who was asked for that PR's review: it can be given now.
+    fn passed(&mut self, pr: &PullRequestRef, url: &str, head: &str) -> Result<(), Untold> {
+        let gone = self.gone()?;
+        for (task, url) in &self.linking(url) {
+            let pushed = Pushed { task, url, head };
+            if pushed.over() {
+                continue;
+            }
+            let text = pushed.passed();
+            for member in self.behind(&pushed, &gone, &text)? {
+                let wake = match self.settles.asked(member, pr) {
+                    true => Wake::Now,
+                    false => Wake::Ride,
+                };
+                self.log.once(member, &text, wake)?;
+            }
+        }
+        Ok(())
+    }
+
+    /// The reviewers `pushed` left behind who were not told `text`, those `gone` aside. GitHub is read for what the
+    /// head keeps of an earlier one only while there may be one.
+    fn behind<'p>(
+        &mut self,
+        pushed: &Pushed<'p>,
+        gone: &BTreeSet<String>,
+        text: &str,
+    ) -> Result<BTreeSet<&'p str>, Untold> {
+        let mut reviewers = BTreeSet::new();
+        for member in pushed.reviewers(gone) {
+            if !self.log.holds(member, text)? {
+                reviewers.insert(member);
+            }
+        }
+        if reviewers.is_empty() {
+            return Ok(reviewers);
+        }
+        let mut carry = Carry::new(&*self.github, self.known.clone(), Carry::monotonic());
+        pushed.behind(reviewers, &mut carry).map_err(|e| {
+            tracing::warn!(error = %e, "co watch.github: whose verdicts count at the new head was not read");
+            Untold
+        })
     }
 
     /// Tells that `pr` merged or closed, as `settlement` reads it: each member whose open PRs waited on it, naming
@@ -1229,19 +1284,27 @@ impl<G: GitHub> Teller<G> {
         })
     }
 
-    /// The newest review one of the repo's own people submitted, the company's agents aside.
-    fn reviewed(&self, pr: &PullRequestRef) -> Result<Option<Told>, GitHubError> {
-        let reviews = self.github.reviews(pr)?;
-        Ok(reviews
-            .into_iter()
-            .filter(|review| review.by_member() && !review.from_agent())
-            .max_by_key(|review| review.id)
+    /// The newest review one of the repo's own people submitted, the company's agents aside, after each earlier one
+    /// that came since the company's last reply and push: one read finds all that were submitted at once.
+    fn reviewed(&self, pr: &PullRequestRef) -> Result<Vec<Told>, GitHubError> {
+        let mut reviews = self.github.reviews(pr)?;
+        reviews.retain(|review| review.by_member() && !review.from_agent());
+        reviews.sort_by_key(|review| review.id);
+        let newest = reviews.pop();
+        if !reviews.is_empty() {
+            let activity = self.github.activity(slice::from_ref(pr))?.into_values().next();
+            let answered = activity.map(|activity| activity.answered());
+            reviews.retain(|review| answered.is_some_and(|answered| review.at > answered));
+        }
+        let told = reviews.into_iter().chain(newest);
+        Ok(told
             .map(|review| Told::Reviewed {
                 id: review.id,
                 author: review.author,
                 state: review.state,
                 commit: review.commit,
-            }))
+            })
+            .collect())
     }
 
     /// Each comment on the PR's conversation still waiting on the company, oldest first: one of the repo's own people
@@ -1269,7 +1332,11 @@ impl<G: GitHub> Teller<G> {
     /// How CI ended on the head of a PR the company opened; none while it runs, or when every failing check is a run
     /// GitHub refused for the account's billing.
     fn ci(&self, pr: &PullRequestRef) -> Result<Option<Told>, GitHubError> {
-        let ci = self.github.checks(slice::from_ref(pr))?.into_values().next();
+        let ci = self
+            .checks
+            .read(slice::from_ref(pr), self.clock.now())?
+            .into_values()
+            .next();
         Ok(ci.filter(Ci::ours).and_then(|ci| {
             let outcome = ci.outcome().filter(|outcome| *outcome == Outcome::Passed || ci.red())?;
             Some(Told::Ci {
@@ -1277,6 +1344,7 @@ impl<G: GitHub> Teller<G> {
                 head: ci.head,
                 failing: ci.failing,
                 failed: ci.failed,
+                draft: ci.draft,
             })
         }))
     }
@@ -1444,10 +1512,25 @@ enum Told {
         outcome: Outcome,
         failing: Vec<String>,
         failed: Option<At>,
+        /// Whether the PR is a draft.
+        draft: bool,
     },
 }
 
 impl Told {
+    /// The head whose reviewers can give their verdict now: CI passed there, and the PR is no draft.
+    fn ready(&self) -> Option<&str> {
+        match self {
+            Told::Ci {
+                head,
+                outcome: Outcome::Passed,
+                draft: false,
+                ..
+            } => Some(head),
+            _ => None,
+        }
+    }
+
     /// When it reaches the member: passed CI, a merge none of its own PRs waited on, and what comes from outside the
     /// repository, ask nothing of it at once.
     fn wake(&self) -> Wake {
@@ -1552,6 +1635,7 @@ impl Told {
                 outcome: Outcome::Failed,
                 failing,
                 failed,
+                ..
             } => {
                 let failing = if failing.is_empty() {
                     "no check named".to_owned()
