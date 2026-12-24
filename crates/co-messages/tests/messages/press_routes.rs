@@ -65,7 +65,7 @@ struct Docker;
 
 impl OwnersMachine for Docker {
     fn stands(&self) -> Stands {
-        Stands::default()
+        unreachable!("no press asks how it stands")
     }
 
     fn wish(&self, wish: Wish) -> Result<(), Refusal> {
