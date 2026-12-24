@@ -145,13 +145,10 @@ impl Members<'_> {
             let named = |text: &str| {
                 text.contains(&format!("\"{who}\"")) || session.is_some_and(|s| text.contains(&format!("\"{s}\"")))
             };
-            if let Some(error) = listing
-                .broken
-                .iter()
-                .find(|(id, _)| self.store.text(id, TaskFile::Log).is_ok_and(|text| named(&text)))
-                .map(|(_, error)| error)
-            {
-                return Err(WorkError::Held(error.clone()));
+            for (id, error) in &listing.broken {
+                if named(&self.store.text(id, TaskFile::Log).map_err(|e| unread(&e))?) {
+                    return Err(WorkError::Held(error.clone()));
+                }
             }
             if !others.is_empty() {
                 return Err(WorkError::Held(format!(

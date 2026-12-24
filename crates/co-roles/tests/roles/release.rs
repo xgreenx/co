@@ -3,6 +3,7 @@
 
 use std::fs::{self, OpenOptions};
 use std::io::Write;
+use std::os::unix::fs::PermissionsExt;
 use std::path::PathBuf;
 
 use co_fixtures::github::Repo;
@@ -164,5 +165,23 @@ fn a_closed_task_holds_nobody() -> Outcome {
     let done = step(Step::Done, "stopped: for the test");
     held.staffed.folder.append(&task, &session(MANAGER), done, None)?;
     assert_eq!(held.release(None, Some("dev-9"))?, Some(held.work().join("dev-9")));
+    Ok(())
+}
+
+/// Break: take a log that cannot be read for one that does not name the member.
+#[test]
+fn a_task_whose_log_it_cannot_read_holds_everybody() -> Outcome {
+    let held = Held::open()?;
+    let task = held.task("local_9", "dev-9")?;
+    let log = held.staffed.folder.root().join(&task).join("events.jsonl");
+    fs::set_permissions(&log, fs::Permissions::from_mode(0o000))?;
+    let refused = held.refused(None, Some("dev-9"));
+    fs::set_permissions(&log, fs::Permissions::from_mode(0o600))?;
+    let refused = refused?;
+    assert!(
+        refused.contains(&task) && refused.contains("Permission denied"),
+        "{refused}"
+    );
+    assert!(held.work().join("dev-9").exists());
     Ok(())
 }
