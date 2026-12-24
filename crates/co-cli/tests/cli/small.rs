@@ -26,6 +26,7 @@ use co_review::verdict::Judgment;
 use co_store::raised::{TaskQuestions, TellsQuestions};
 use co_store::roster::{Change, FOLDER};
 use co_store::store::{Store, StoreError};
+use co_store::task::{NoCarry, Tasks as _, Who};
 use tempfile::TempDir;
 
 type Outcome<T = ()> = Result<T, Box<dyn Error>>;
@@ -262,7 +263,7 @@ fn github() -> Outcome<FakeGitHub> {
 }
 
 /// Breaks, each in turn, in `sample`: empty `always` in `routing.toml`, and no review is missing;
-/// take `agents/reviewer.md` away, and no prompt is written; take `sample = true` out of `company.toml`, and an untouched
+/// leave `unled` out of a verdict, and its turn waits for a team lead; take `agents/reviewer.md` away, and no prompt is written; take `sample = true` out of `company.toml`, and an untouched
 /// copy is served.
 #[test]
 fn a_copy_of_the_small_company_takes_a_request_to_its_merge() -> Outcome {
@@ -316,6 +317,9 @@ fn a_copy_of_the_small_company_takes_a_request_to_its_merge() -> Outcome {
     assert_eq!(missing()?, Some(vec![vec!["developer".to_owned()]]));
     office.approve(&github, "rev-1", task)??;
     assert_eq!(missing()?, Some(Vec::new()));
+    let judged = office.store.load(task)?;
+    let turn = judged.turns(&mut NoCarry).turn(FIRST)?.ok_or("no turn")?;
+    assert_eq!((turn.who, turn.notify), (Who::Merge, vec!["local_manager".to_owned()]));
 
     assert_eq!(office.merge(&github)?, Ok(MergeMethod::Squash));
     Ok(())

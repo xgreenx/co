@@ -540,6 +540,18 @@ fn a_tag_only_its_authors_position_could_review_is_refused_and_an_untag_takes_it
     Ok(())
 }
 
+/// The manager tags a PR where the company has no team lead. Break: ask `taggable` for the team lead in every company.
+#[test]
+fn the_manager_tags_a_pr_of_a_company_without_a_team_lead() -> Outcome {
+    let desk = Desk::open()?.without_a_lead();
+    let pr = Pr::of(URL)?;
+    let refusal = desk.co("developer").tag(&pr, "security").refused();
+    assert!(refusal.starts_with("this belongs to manager"), "{refusal}");
+    let task = desk.co("manager").tag(&pr, "security")?;
+    assert_eq!(task.tags.get(URL).cloned(), Some(vec!["security".to_owned()]));
+    Ok(())
+}
+
 /// A tag names an importance of routing.toml, a tag the PR carries writes nothing, and only the team lead of an open
 /// PR's task tags it. Break: append every tag, and the second security tag writes a second event.
 #[test]

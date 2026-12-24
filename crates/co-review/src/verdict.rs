@@ -69,6 +69,7 @@ pub struct Word {
 #[derive(Clone, Debug)]
 pub struct Said<'w> {
     word: &'w Word,
+    lead: &'w str,
     doubts: Vec<String>,
 }
 
@@ -79,6 +80,16 @@ impl Said<'_> {
     /// The message's id, as the review writes it.
     pub(crate) fn id(&self) -> &str {
         &self.word.id
+    }
+
+    /// What the role that wrote it is called.
+    pub(crate) fn title(&self) -> &str {
+        Said::titled(self.lead)
+    }
+
+    /// What `lead`, a team lead or the manager in its place, is called.
+    fn titled(lead: &str) -> &str {
+        if lead == TEAM_LEAD { "team lead" } else { lead }
     }
 }
 
@@ -100,8 +111,9 @@ impl fmt::Display for Said<'_> {
 }
 
 impl Word {
-    /// The word as it stands beside a finding on the PR at `url`, made at `found`.
-    pub fn said(&self, task: &Task, url: &str, found: At) -> Said<'_> {
+    /// The word of `lead`, the role that has the team lead's part, as it stands beside a finding on the PR at `url`, made
+    /// at `found`.
+    pub fn said<'w>(&'w self, task: &Task, lead: &'w str, url: &str, found: At) -> Said<'w> {
         let named = PullRequestRef::linked(&self.text).any(|pr| pr.to_string() == url)
             || TaskId::named_in(&self.text).any(|id| id.to_string() == task.id);
         let mut doubts = Vec::new();
@@ -111,17 +123,24 @@ impl Word {
         if !named {
             doubts.push(format!("it names neither {url} nor {}", task.id));
         }
-        Said { word: self, doubts }
+        Said {
+            word: self,
+            lead,
+            doubts,
+        }
     }
 
-    /// Why the word is no decision of `task`'s team lead on a finding of the PR at `url`, or none. A lead that wrote
-    /// the change decides none of its findings.
-    fn refusal(&self, task: &Task, url: &str) -> Option<Refusal> {
+    /// Why the word is no decision of `lead`, the role that has the team lead's part in `task`, on a finding of the PR at
+    /// `url`, or none. A lead that wrote the change decides none of its findings.
+    fn refusal(&self, task: &Task, lead: &str, url: &str) -> Option<Refusal> {
         let from = task.member_id(self.from.as_str());
-        if task.members.get(from).map(String::as_str) != Some(TEAM_LEAD) {
+        if task.members.get(from).map(String::as_str) != Some(lead) {
             return Some(Refusal::new(format!(
-                "{} is no word of the team lead of {}: only the lead leaves a finding open",
-                self.id, task.id
+                "{} is no word of the {} of {}: only the {} leaves a finding open",
+                self.id,
+                Said::titled(lead),
+                task.id,
+                if lead == TEAM_LEAD { "lead" } else { lead },
             )));
         }
         (task.self_reviewer(url) == Some(from)).then(|| {
@@ -453,6 +472,7 @@ impl Company<'_> {
                 return Err(why.into());
             }
             let found = task.verdict_times(&key, &member, &role).last().copied();
+            let lead = self.config.roles.holder(TEAM_LEAD);
             let mut said = Vec::new();
             for id in typed.decided() {
                 if role == SECURITY_AUDITOR {
@@ -464,10 +484,10 @@ impl Company<'_> {
                 let Some(word) = asked.words.iter().find(|word| word.id == id) else {
                     return Err(Refusal::new(format!("{id} was not read: name a message you sent or received")).into());
                 };
-                if let Some(why) = word.refusal(&task, &key) {
+                if let Some(why) = word.refusal(&task, lead, &key) {
                     return Err(why.into());
                 }
-                said.extend(found.map(|found| word.said(&task, &key, found)));
+                said.extend(found.map(|found| word.said(&task, lead, &key, found)));
             }
             if typed.read() == Scope::Since {
                 let Some(clone) = asked.clone else {
@@ -524,6 +544,7 @@ impl Company<'_> {
             since_base,
             since: None,
             since_bytes,
+            unled: !self.config.roles.has(TEAM_LEAD),
         };
         let text = text.unwrap_or_else(|| asked.note.to_owned());
         self.append(write, task_id, body.into(), Some(&text))

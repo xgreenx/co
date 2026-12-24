@@ -9,7 +9,8 @@ use std::path::{Path, PathBuf};
 
 use co_core::company::OWNER_WORD;
 use co_core::{
-    At, Blocker, Body, Build, Clock, Config, Decision, MergeTable, PullRequestRef, Refusal, ReposAdded, TaskId, Verdict,
+    At, Blocker, Body, Build, Clock, CompanyRoles, Config, Decision, MANAGER, MergeTable, PullRequestRef, Refusal,
+    ReposAdded, TaskId, Verdict,
 };
 use co_fixtures::store::Clones;
 use co_fixtures::tasks::{REPO, TaskFolder, URL, verdict_of};
@@ -259,6 +260,12 @@ impl Desk {
     pub(crate) fn on_own_checks(mut self, tasks: Vec<&str>) -> Outcome<Desk> {
         self.config.approvals.merge = merges(BTreeMap::from([(REPO, tasks)]), vec![Tested::build()])?;
         Ok(self)
+    }
+
+    /// The same desk in a company without a team lead.
+    pub(crate) fn without_a_lead(mut self) -> Desk {
+        self.config.roles = CompanyRoles::of([MANAGER, "developer", "security-auditor"].map(|role| (role, false)));
+        self
     }
 
     /// The same desk where no change asks for a test run.

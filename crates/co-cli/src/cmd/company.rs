@@ -1635,7 +1635,7 @@ impl Written<'_> {
         let entries = task.thread(url);
         let sha = Task::head(&entries);
         let mut turns = task.turns(carry);
-        let lead = turns.reviews(url, sha)?.get(TEAM_LEAD).map(|lead| lead.decision);
+        let lead = turns.reviews(url, sha)?.get(task.judge(url)).map(|lead| lead.decision);
         if lead == Some(Decision::Approve) {
             return Ok(None);
         }

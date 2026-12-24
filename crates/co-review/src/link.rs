@@ -307,7 +307,7 @@ impl Company<'_> {
             return Err(Refusal::new(format!("{url} is no open PR of an open task; link it first.")).into());
         };
         let task = write.load(&owner.id)?;
-        self.member(&task, &[TEAM_LEAD])?;
+        self.member(&task, &[self.config.roles.holder(TEAM_LEAD)])?;
         Ok((task, url))
     }
 

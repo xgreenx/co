@@ -255,5 +255,6 @@ pub fn verdict_of(role: &str, decision: Decision) -> Verdict {
         since_base: None,
         since: None,
         since_bytes: 0,
+        unled: false,
     }
 }
