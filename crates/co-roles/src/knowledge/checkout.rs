@@ -4,20 +4,16 @@ use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::str::FromStr;
-use std::sync::LazyLock;
 use std::time::Duration;
 
-use co_core::{Command, CommandRunner, Done, Env, Home, System, pattern};
+use co_core::{Command, CommandRunner, Done, Env, Home, Repo, System};
 use indexmap::IndexMap;
-use regex::Regex;
 use thiserror::Error;
 
 use super::citation::Quote;
 
 /// How long one git read may take before it counts as failed.
 const GIT_DEADLINE: Duration = Duration::from_secs(60);
-
-static REMOTE: LazyLock<Regex> = pattern!(r"github\.com[:/]([\w.-]+)/([\w.-]+?)(?:\.git)?/?$");
 
 /// Why a knowledge root or its history cannot be read.
 #[derive(Clone, Debug, PartialEq, Eq, Error)]
@@ -361,9 +357,8 @@ impl Checkout {
 
     /// `owner/repo` of the checkout's origin on GitHub, lowercased, if it has one.
     pub fn origin(&self) -> Option<String> {
-        let url = self.git(&["remote", "get-url", "origin"]).unwrap_or_default();
-        let found = REMOTE.captures(url.trim())?;
-        Some(format!("{}/{}", &found[1], &found[2]).to_lowercase())
+        let url = self.git(&["remote", "get-url", "origin"])?;
+        Repo::of_remote(&url).map(String::from)
     }
 
     /// The top folder of the work tree holding this folder; none outside one.

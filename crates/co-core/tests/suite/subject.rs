@@ -102,3 +102,33 @@ fn a_text_that_is_no_subject_is_refused_with_each_form() {
         .to_string();
     assert!(!refused.contains("<tag>"), "{refused}");
 }
+
+/// Break: read the pattern without its start, and another host's address names a repository on GitHub.
+#[test]
+fn only_an_address_on_github_names_a_remotes_repository() {
+    let company: Repo = "ada/company".parse().expect("a repo");
+    for url in [
+        "https://github.com/Ada/Company.git",
+        "https://someone@github.com/ada/company/",
+        "http://github.com/ada/company",
+        "git://github.com/ada/company.git",
+        "ssh://git@github.com/ada/company.git",
+        "ssh://git@github.com:22/ada/company",
+        "git@github.com:ada/company.git",
+        "github.com:ada/company\n",
+    ] {
+        assert_eq!(Repo::of_remote(url).as_ref(), Some(&company), "{url}");
+    }
+    for url in [
+        "https://notgithub.com/ada/company.git",
+        "https://git.example/github.com/ada/company.git",
+        "https://git.example?@github.com/ada/company.git",
+        "https://github.com.git.example/ada/company.git",
+        "git@git.example:github.com/ada/company.git",
+        "git@my-github.com:ada/company.git",
+        "/srv/github.com/ada/company",
+        "https://github.com/ada/..",
+    ] {
+        assert_eq!(Repo::of_remote(url), None, "{url}");
+    }
+}
