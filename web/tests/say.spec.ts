@@ -93,7 +93,7 @@ test('an answer goes to the task whose card is open, though another waits for th
   await expect(tile.getByRole('button', { name: /^As advised/ })).toBeVisible()
 })
 
-/** Break: leave the key off "Change it", and don't call `another`. */
+/** Break: don't call `another` in `web/card.js`, and leave the key off "Change it". */
 test('"Change it" opens the answer that it stands at', async ({ company, page }) => {
   writes(company, 'About it: Monday')
   twins(company)
@@ -105,6 +105,8 @@ test('"Change it" opens the answer that it stands at', async ({ company, page })
   await page.evaluate(() => { location.hash = 'task/T-0002' })
   await advised.click()
   await expect(change).toBeVisible()
+  await page.evaluate(() => { location.hash = 'task/T-0001' })
+  await expect(page.locator('#card h2')).toContainText('Garden shop')
   await change.click()
   await expect(tile.getByRole('button', { name: 'Keep it' })).toBeVisible()
 })
