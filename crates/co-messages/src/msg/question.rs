@@ -283,6 +283,16 @@ impl Scene {
         }
     }
 
+    /// Where the question `id` is, which `carrying` asks.
+    fn placed(&self, id: QuestionId, carrying: &Sent) -> Result<Placed, Refusal> {
+        Ok(Placed {
+            id,
+            to: carrying.address.clone(),
+            members: self.names(&carrying.to)?,
+            item: None,
+        })
+    }
+
     /// The names of `members`.
     fn names(&self, members: &[String]) -> Result<Vec<MemberName>, Refusal> {
         let sessions = Reach::sessions(members)?;
@@ -568,6 +578,20 @@ impl Questioning {
         }
     }
 
+    /// `carrying` under the next number of the log, to those of `members` that take it.
+    fn addressed(
+        &self,
+        scene: &Scene,
+        mailroom: &Mailroom,
+        carrying: Sent,
+        members: Vec<String>,
+    ) -> Result<Sent, Refusal> {
+        let reach = &scene.reach;
+        let Dispatched { to, .. } = reach.recipients(&carrying, members, mailroom, &self.sending.limits)?;
+        let id = mailroom.next_id();
+        Ok(Sent { id, to, ..carrying })
+    }
+
     /// Passes `open` to the next role up the chain, with the caller's `advice`.
     fn up(&self, by: &answer::Asking, scene: &Scene, open: &Open, advice: String) -> Result<Answered, Refusal> {
         self.sending.check(&advice)?;
@@ -592,30 +616,16 @@ impl Questioning {
             ..self.message(by.into(), &to, put.to_string(), at)
         };
         let placed = self.log(open, scene.directory(), |mailroom| {
-            let ask = mailroom.next_id();
-            let Dispatched { to: members, .. } =
-                scene
-                    .reach
-                    .recipients(&carrying, members, mailroom, &self.sending.limits)?;
+            let carrying = self.addressed(scene, mailroom, carrying, members)?;
             let passed = Passed {
                 id,
                 by: by.member.to_string(),
                 at,
                 to: to.clone(),
-                ask,
+                ask: carrying.id,
                 advice,
             };
-            let placed = Placed {
-                id,
-                to: to.clone(),
-                members: scene.names(&members)?,
-                item: None,
-            };
-            let carrying = Sent {
-                id: ask,
-                to: members,
-                ..carrying
-            };
+            let placed = scene.placed(id, &carrying)?;
             Ok((vec![Record::QuestionPassed(passed), Record::Sent(carrying)], placed))
         })?;
         Ok(Answered::Passed(placed))
@@ -952,28 +962,13 @@ impl Answer<AskRoute> for Questioning {
                 to: &to,
                 advice: &[],
             };
-            let carrying = Sent {
-                id: mailroom.next_id(),
-                ..self.message(by.into(), &to, put.to_string(), at)
-            };
-            let Dispatched { to: members, .. } =
-                scene
-                    .reach
-                    .recipients(&carrying, members, mailroom, &self.sending.limits)?;
-            let placed = Placed {
-                id: question.id,
-                to: to.clone(),
-                members: scene.names(&members)?,
-                item: None,
-            };
+            let carrying = self.message(by.into(), &to, put.to_string(), at);
+            let carrying = self.addressed(&scene, mailroom, carrying, members)?;
+            let placed = scene.placed(question.id, &carrying)?;
             let asked = Asked {
                 question,
                 to: to.clone(),
                 ask: carrying.id,
-            };
-            let carrying = Sent {
-                to: members,
-                ..carrying
             };
             Ok((vec![Record::QuestionAsked(asked), Record::Sent(carrying)], placed))
         })
