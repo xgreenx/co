@@ -8,6 +8,7 @@ mod carried;
 mod durable;
 mod fixture;
 mod jobs;
+mod kept;
 mod kimi;
 mod launcher;
 mod pieces;
