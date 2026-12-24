@@ -26,7 +26,6 @@ export function forms(ask, send, draw) {
     if (here === undefined) return answered?.words
     if (!answered || answered.at === here.before) return here.text
     // From here on the list says it, so one that is asked anew is open again.
-    given.delete(read(wait))
     return answered.words
   }
   /** The files of the forms, fetched with the first one that opens. @type {Promise<ReturnType<typeof fields>> | undefined} */
