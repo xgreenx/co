@@ -4,7 +4,7 @@
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 use co_core::{At, Conclusion, PrState, PullRequestRef, Sha};
-use indexmap::IndexSet;
+use indexmap::{IndexMap, IndexSet};
 use serde::de::{DeserializeOwned, IgnoredAny};
 use serde::{Deserialize, Deserializer};
 
@@ -381,6 +381,65 @@ fn uppercase<'de, D: Deserializer<'de>>(found: D) -> Result<Option<Conclusion>, 
     Ok(text.and_then(|text| text.to_lowercase().parse().ok()))
 }
 
+impl Rollup {
+    /// The newest run of each check, in the checks' first order. A run a later one took over stays in GitHub's list, and
+    /// its end says nothing of the head any more.
+    fn newest(&self) -> Vec<&Context> {
+        let mut newest: IndexMap<(&str, Option<&Suite>), &Context> = IndexMap::new();
+        for context in self.contexts.iter().flat_map(|contexts| &contexts.nodes) {
+            let held = newest.entry(context.check()).or_insert(context);
+            if context.age() >= held.age() {
+                *held = context;
+            }
+        }
+        newest.into_values().collect()
+    }
+
+    /// How the checks stand together, by the newest run of each. GitHub's own word counts the runs before it, so it
+    /// holds only while there are none.
+    fn state(&self) -> Option<RollupState> {
+        let newest = self.newest();
+        let listed = self.contexts.as_ref().map_or(0, |contexts| contexts.nodes.len());
+        if newest.len() == listed {
+            return self.state;
+        }
+        Some(if newest.iter().any(|context| context.failed()) {
+            RollupState::Failure
+        } else if newest.iter().all(|context| context.passed()) {
+            RollupState::Success
+        } else {
+            RollupState::Pending
+        })
+    }
+}
+
+/// What a check run belongs to. Two workflows, or two events, may each run a check of one name, and neither run stands
+/// for the other.
+#[derive(Debug, PartialEq, Eq, Hash, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Suite {
+    app: Option<SuiteApp>,
+    workflow_run: Option<SuiteRun>,
+}
+
+/// The app that runs the checks of a suite.
+#[derive(Debug, PartialEq, Eq, Hash, Deserialize)]
+struct SuiteApp {
+    slug: String,
+}
+
+/// The workflow a suite runs and the event that started it.
+#[derive(Debug, PartialEq, Eq, Hash, Deserialize)]
+struct SuiteRun {
+    event: String,
+    workflow: SuiteWorkflow,
+}
+
+#[derive(Debug, PartialEq, Eq, Hash, Deserialize)]
+struct SuiteWorkflow {
+    id: String,
+}
+
 /// One check of a rollup: a check run with its conclusion and its end, or a commit status with its state and when it was
 /// set.
 #[derive(Debug, Deserialize)]
@@ -393,6 +452,7 @@ enum Context {
         conclusion: Option<Conclusion>,
         started_at: Option<Stamp>,
         completed_at: Option<Stamp>,
+        check_suite: Option<Suite>,
     },
     StatusContext {
         context: String,
@@ -437,6 +497,28 @@ impl Context {
             Self::CheckRun { name, .. } => name,
             Self::StatusContext { context, .. } => context,
         }
+    }
+
+    /// Which check it is a run of.
+    fn check(&self) -> (&str, Option<&Suite>) {
+        match self {
+            Self::CheckRun { name, check_suite, .. } => (name, check_suite.as_ref()),
+            Self::StatusContext { context, .. } => (context, None),
+        }
+    }
+
+    /// Its place among the runs of its check, the newest last: one that waits to start is newer than each that started,
+    /// and of two from one second the one that has not passed counts.
+    fn age(&self) -> (bool, Option<At>, bool) {
+        let began = match self {
+            Self::CheckRun {
+                started_at,
+                completed_at,
+                ..
+            } => started_at.or(*completed_at),
+            Self::StatusContext { created_at, .. } => *created_at,
+        };
+        (began.is_none(), began.map(|stamp| stamp.0), !self.passed())
     }
 
     /// When it ended, passed or failed.
@@ -493,17 +575,15 @@ impl Context {
 }
 
 impl ChecksRaw {
-    /// The id of each failed check run of its head.
+    /// The id of each check run of its head that failed and that no later run took over.
     pub(crate) fn failed_runs(&self) -> impl Iterator<Item = &str> {
         let rollups = self
             .head
             .nodes
             .iter()
             .filter_map(|node| node.commit.status_check_rollup.as_ref());
-        let contexts = rollups
-            .filter_map(|rollup| rollup.contexts.as_ref())
-            .flat_map(|c| &c.nodes);
-        contexts.filter(|c| c.failed()).filter_map(Context::run)
+        let newest = rollups.flat_map(Rollup::newest);
+        newest.filter(|c| c.failed()).filter_map(Context::run)
     }
 }
 
@@ -525,47 +605,37 @@ impl Ci {
     /// billing; None for a PR with no commit.
     pub(crate) fn of(raw: ChecksRaw, refused: &HashSet<String>) -> Option<Self> {
         let commit = raw.head.nodes.into_iter().next()?.commit;
-        let (state, contexts) = match commit.status_check_rollup {
-            Some(rollup) => (rollup.state, rollup.contexts.map(|c| c.nodes).unwrap_or_default()),
-            None => (None, Vec::new()),
-        };
+        let rollup = commit.status_check_rollup.as_ref();
+        let state = rollup.and_then(Rollup::state);
+        let contexts = rollup.map(Rollup::newest).unwrap_or_default();
+        let runs = || contexts.iter().copied();
         let refused = |c: &Context| c.run().is_some_and(|run| refused.contains(run));
-        let failed_itself = |name: &str| {
-            contexts
-                .iter()
-                .any(|c| c.name() == name && c.failed() && !c.cancelled())
-        };
+        let failed_itself = |name: &str| runs().any(|c| c.name() == name && c.failed() && !c.cancelled());
         let failed = || {
-            let ran = contexts.iter().filter(|c| c.failed() && !refused(c));
+            let ran = runs().filter(|c| c.failed() && !refused(c));
             ran.filter_map(Context::ended)
         };
         Some(Self {
             head: commit.oid,
             draft: raw.is_draft,
             state,
-            failing: first_of_each(contexts.iter().filter(|c| c.failed()).map(Context::name)),
-            refused: first_of_each(contexts.iter().filter(|c| refused(c)).map(Context::name)),
+            failing: first_of_each(runs().filter(|c| c.failed()).map(Context::name)),
+            refused: first_of_each(runs().filter(|c| refused(c)).map(Context::name)),
             failed: failed().min(),
-            last_owed: contexts.iter().filter(|c| !refused(c)).filter_map(Context::owed).max(),
+            last_owed: runs().filter(|c| !refused(c)).filter_map(Context::owed).max(),
             cancelled: first_of_each(
-                contexts
-                    .iter()
+                runs()
                     .filter(|c| c.cancelled())
                     .map(Context::name)
                     .filter(|name| !failed_itself(name)),
             ),
-            running: first_of_each(
-                contexts
-                    .iter()
-                    .filter(|c| !c.failed() && !c.passed())
-                    .map(Context::name),
-            ),
+            running: first_of_each(runs().filter(|c| !c.failed() && !c.passed()).map(Context::name)),
             required: raw.base_ref.map(RuledRef::required).unwrap_or_default(),
             opener: raw.author.map_or_else(Login::ghost, |a| a.login),
             branch: raw.head_ref_name,
             base: raw.base_ref_name,
             cross: raw.is_cross_repository,
-            passed: first_of_each(contexts.iter().filter(|c| c.passed()).map(Context::name)),
+            passed: first_of_each(runs().filter(|c| c.passed()).map(Context::name)),
         })
     }
 }

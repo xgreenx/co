@@ -1,0 +1,366 @@
+{
+    "data": {
+        "p0": {
+            "pullRequest": {
+                "headRefName": "feature",
+                "baseRefName": "main",
+                "baseRef": {
+                    "rules": {
+                        "nodes": [
+                            {
+                                "parameters": {
+                                    "requiredStatusChecks": [
+                                        {
+                                            "context": "ci"
+                                        }
+                                    ]
+                                }
+                            }
+                        ]
+                    }
+                },
+                "isCrossRepository": false,
+                "author": {
+                    "login": "bo",
+                    "__typename": "User"
+                },
+                "isDraft": false,
+                "head": {
+                    "nodes": [
+                        {
+                            "commit": {
+                                "oid": "71c0ffee",
+                                "statusCheckRollup": {
+                                    "state": "FAILURE",
+                                    "contexts": {
+                                        "nodes": [
+                                            {
+                                                "__typename": "CheckRun",
+                                                "id": "run-1",
+                                                "name": "tests",
+                                                "conclusion": "CANCELLED",
+                                                "startedAt": "2026-12-24T05:45:46Z",
+                                                "completedAt": "2026-12-24T05:45:50Z",
+                                                "checkSuite": {
+                                                    "app": {
+                                                        "slug": "github-actions"
+                                                    },
+                                                    "workflowRun": {
+                                                        "event": "pull_request",
+                                                        "workflow": {
+                                                            "id": "checks"
+                                                        }
+                                                    }
+                                                }
+                                            },
+                                            {
+                                                "__typename": "CheckRun",
+                                                "id": "run-2",
+                                                "name": "tests",
+                                                "conclusion": "SUCCESS",
+                                                "startedAt": "2026-12-24T05:46:02Z",
+                                                "completedAt": "2026-12-24T05:50:13Z",
+                                                "checkSuite": {
+                                                    "app": {
+                                                        "slug": "github-actions"
+                                                    },
+                                                    "workflowRun": {
+                                                        "event": "pull_request",
+                                                        "workflow": {
+                                                            "id": "checks"
+                                                        }
+                                                    }
+                                                }
+                                            },
+                                            {
+                                                "__typename": "CheckRun",
+                                                "id": "run-3",
+                                                "name": "ci",
+                                                "conclusion": "SUCCESS",
+                                                "startedAt": "2026-12-24T05:50:17Z",
+                                                "completedAt": "2026-12-24T05:50:19Z",
+                                                "checkSuite": {
+                                                    "app": {
+                                                        "slug": "github-actions"
+                                                    },
+                                                    "workflowRun": {
+                                                        "event": "pull_request",
+                                                        "workflow": {
+                                                            "id": "checks"
+                                                        }
+                                                    }
+                                                }
+                                            },
+                                            {
+                                                "__typename": "CheckRun",
+                                                "id": "run-4",
+                                                "name": "ci",
+                                                "conclusion": "FAILURE",
+                                                "startedAt": "2026-12-24T05:45:54Z",
+                                                "completedAt": "2026-12-24T05:45:57Z",
+                                                "checkSuite": {
+                                                    "app": {
+                                                        "slug": "github-actions"
+                                                    },
+                                                    "workflowRun": {
+                                                        "event": "pull_request",
+                                                        "workflow": {
+                                                            "id": "checks"
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        ]
+                                    }
+                                }
+                            }
+                        }
+                    ]
+                }
+            }
+        },
+        "p1": {
+            "pullRequest": {
+                "headRefName": "feature",
+                "baseRefName": "main",
+                "baseRef": {
+                    "rules": {
+                        "nodes": [
+                            {
+                                "parameters": {
+                                    "requiredStatusChecks": [
+                                        {
+                                            "context": "ci"
+                                        }
+                                    ]
+                                }
+                            }
+                        ]
+                    }
+                },
+                "isCrossRepository": false,
+                "author": {
+                    "login": "bo",
+                    "__typename": "User"
+                },
+                "isDraft": false,
+                "head": {
+                    "nodes": [
+                        {
+                            "commit": {
+                                "oid": "72c0ffee",
+                                "statusCheckRollup": {
+                                    "state": "FAILURE",
+                                    "contexts": {
+                                        "nodes": [
+                                            {
+                                                "__typename": "CheckRun",
+                                                "id": "run-5",
+                                                "name": "ci",
+                                                "conclusion": "SUCCESS",
+                                                "startedAt": "2026-12-24T06:10:00Z",
+                                                "completedAt": "2026-12-24T06:14:00Z",
+                                                "checkSuite": {
+                                                    "app": {
+                                                        "slug": "github-actions"
+                                                    },
+                                                    "workflowRun": {
+                                                        "event": "pull_request",
+                                                        "workflow": {
+                                                            "id": "checks"
+                                                        }
+                                                    }
+                                                }
+                                            },
+                                            {
+                                                "__typename": "CheckRun",
+                                                "id": "run-6",
+                                                "name": "ci",
+                                                "conclusion": "CANCELLED",
+                                                "startedAt": "2026-12-24T06:20:00Z",
+                                                "completedAt": "2026-12-24T06:20:09Z",
+                                                "checkSuite": {
+                                                    "app": {
+                                                        "slug": "github-actions"
+                                                    },
+                                                    "workflowRun": {
+                                                        "event": "pull_request",
+                                                        "workflow": {
+                                                            "id": "checks"
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        ]
+                                    }
+                                }
+                            }
+                        }
+                    ]
+                }
+            }
+        },
+        "p2": {
+            "pullRequest": {
+                "headRefName": "feature",
+                "baseRefName": "main",
+                "baseRef": {
+                    "rules": {
+                        "nodes": [
+                            {
+                                "parameters": {
+                                    "requiredStatusChecks": [
+                                        {
+                                            "context": "ci"
+                                        }
+                                    ]
+                                }
+                            }
+                        ]
+                    }
+                },
+                "isCrossRepository": false,
+                "author": {
+                    "login": "bo",
+                    "__typename": "User"
+                },
+                "isDraft": false,
+                "head": {
+                    "nodes": [
+                        {
+                            "commit": {
+                                "oid": "73c0ffee",
+                                "statusCheckRollup": {
+                                    "state": "FAILURE",
+                                    "contexts": {
+                                        "nodes": [
+                                            {
+                                                "__typename": "CheckRun",
+                                                "id": "run-7",
+                                                "name": "ci",
+                                                "conclusion": "FAILURE",
+                                                "startedAt": "2026-12-24T07:01:00Z",
+                                                "completedAt": "2026-12-24T07:05:00Z",
+                                                "checkSuite": {
+                                                    "app": {
+                                                        "slug": "github-actions"
+                                                    },
+                                                    "workflowRun": {
+                                                        "event": "pull_request",
+                                                        "workflow": {
+                                                            "id": "checks"
+                                                        }
+                                                    }
+                                                }
+                                            },
+                                            {
+                                                "__typename": "CheckRun",
+                                                "id": "run-8",
+                                                "name": "ci",
+                                                "conclusion": null,
+                                                "startedAt": null,
+                                                "completedAt": null,
+                                                "checkSuite": {
+                                                    "app": {
+                                                        "slug": "github-actions"
+                                                    },
+                                                    "workflowRun": {
+                                                        "event": "pull_request",
+                                                        "workflow": {
+                                                            "id": "checks"
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        ]
+                                    }
+                                }
+                            }
+                        }
+                    ]
+                }
+            }
+        },
+        "p3": {
+            "pullRequest": {
+                "headRefName": "feature",
+                "baseRefName": "main",
+                "baseRef": {
+                    "rules": {
+                        "nodes": [
+                            {
+                                "parameters": {
+                                    "requiredStatusChecks": [
+                                        {
+                                            "context": "ci"
+                                        }
+                                    ]
+                                }
+                            }
+                        ]
+                    }
+                },
+                "isCrossRepository": false,
+                "author": {
+                    "login": "bo",
+                    "__typename": "User"
+                },
+                "isDraft": false,
+                "head": {
+                    "nodes": [
+                        {
+                            "commit": {
+                                "oid": "74c0ffee",
+                                "statusCheckRollup": {
+                                    "state": "FAILURE",
+                                    "contexts": {
+                                        "nodes": [
+                                            {
+                                                "__typename": "CheckRun",
+                                                "id": "run-9",
+                                                "name": "ci",
+                                                "conclusion": "FAILURE",
+                                                "startedAt": "2026-12-24T08:00:00Z",
+                                                "completedAt": "2026-12-24T08:03:00Z",
+                                                "checkSuite": {
+                                                    "app": {
+                                                        "slug": "github-actions"
+                                                    },
+                                                    "workflowRun": {
+                                                        "event": "pull_request",
+                                                        "workflow": {
+                                                            "id": "release"
+                                                        }
+                                                    }
+                                                }
+                                            },
+                                            {
+                                                "__typename": "CheckRun",
+                                                "id": "run-10",
+                                                "name": "ci",
+                                                "conclusion": "SUCCESS",
+                                                "startedAt": "2026-12-24T08:01:00Z",
+                                                "completedAt": "2026-12-24T08:04:00Z",
+                                                "checkSuite": {
+                                                    "app": {
+                                                        "slug": "github-actions"
+                                                    },
+                                                    "workflowRun": {
+                                                        "event": "pull_request",
+                                                        "workflow": {
+                                                            "id": "checks"
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        ]
+                                    }
+                                }
+                            }
+                        }
+                    ]
+                }
+            }
+        }
+    }
+}

@@ -10,7 +10,7 @@ use co_core::{At, PrState, PullRequestRef};
 use co_fixtures::github::{Answer, ScriptedGh, ci_at, opened};
 use co_github::{
     Asked, Association, Base, ByPr, Ci, GitHub, GitHubError, GitHubReview, Head, Login, MergeStatus, Merged, Note,
-    PostId, PullRequest, RequiredChecks, ReviewDecision, ReviewState, RollupState,
+    Outcome, PostId, PullRequest, RequiredChecks, ReviewDecision, ReviewState, RollupState,
 };
 
 use crate::{repo, sha};
@@ -898,6 +898,35 @@ fn a_heads_checks_tell_the_cancelled_the_running_and_the_required() {
     assert!(query.contains("requiredStatusChecks { context }"), "{query}");
 }
 
+/// A made-up answer for PRs 51 to 54, whose heads each ran `ci` twice.
+const RAN_AGAIN: &str = include_str!("../checks/ran-again.json");
+
+/// The newest run of a check speaks for it: a head passes once the run after a cancelled one passed, fails when its
+/// newest was cancelled, and waits while its newest waits. One workflow's run never stands for another's of the same
+/// name. Break: judge every run; take the last one listed; or tell checks apart by name alone.
+#[test]
+fn the_newest_run_of_a_check_speaks_for_it() {
+    let prs = [51, 52, 53, 54].map(|number| reference(&format!("https://github.com/acme/site/pull/{number}")));
+    let script = ScriptedGh::new(&[Answer::ok(RAN_AGAIN), annotated(&[])]);
+    let checks = script.gh().checks(&prs).expect("the checks");
+    let stands: Vec<_> = prs
+        .iter()
+        .map(|pr| (checks[pr].required_checks().to_string(), checks[pr].outcome()))
+        .collect();
+    let stood = |says: &str, outcome| (says.to_owned(), outcome);
+    assert_eq!(
+        stands,
+        [
+            stood("passed", Some(Outcome::Passed)),
+            stood("FAILED: ci", Some(Outcome::Failed)),
+            stood("still running: ci", None),
+            stood("FAILED: ci", Some(Outcome::Failed)),
+        ]
+    );
+    assert!(checks[&prs[0]].failing.is_empty(), "{:?}", checks[&prs[0]]);
+    assert!(asked(&script, 0).contains("workflowRun { event workflow { id } }"));
+}
+
 /// The required checks alone say how a head stands: the ones the rules require; without rules `ci`, or every check of
 /// a head that runs no `ci`. Break: read the rollup's own state, or count a required check the head does not run yet
 /// as passed.
@@ -947,8 +976,8 @@ fn the_required_checks_of_a_head_decide_how_it_stands() {
                 cancelled: names(&["ci"]),
                 ..head(&["ci"], &["ci"], &[], &["ci"])
             },
-            RequiredChecks::Passed,
-            "passed",
+            RequiredChecks::Failed(names(&["ci"])),
+            "FAILED: ci",
         ),
     ] {
         assert_eq!(ci.required_checks(), stands, "{ci:?}");
