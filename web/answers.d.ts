@@ -573,6 +573,8 @@ export interface Wish {
 export interface PageLook {
   /** The kind of creature the members of a role are, by role. */
   creatures: Record<string, string>
+  /** The emblem that stands for a role where its members are small, by role: a name in `sigils.js`. */
+  sigils: Record<string, string>
 }
 
 /** `page.talk`: what was said about a task, the newest first. */
