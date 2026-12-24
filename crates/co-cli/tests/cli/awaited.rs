@@ -172,7 +172,10 @@ fn an_added_item_is_printed_with_what_ends_it() {
             button: None,
         };
         let shown = link.map(|link| format!(" {link}")).unwrap_or_default();
-        let said = format!("on the owner's list: 4. Merge the menu. Recommended: yes.{shown} Since {SINCE}.\n{ends}\n");
+        let said = format!(
+            "on the owner's list: 4. Merge the menu. Recommended: yes.{shown} Since {SINCE}.\n{ends}\nhint: it names nobody \
+             who waits for the answer: `co wait edit 4 --holds <a member, or a row as T-0001/Menu>` sends it to them too\n"
+        );
         assert_eq!(daemon.printed(WaitCommand::Add(add)), Ok((ExitCode::SUCCESS, said)));
         assert_eq!(daemon.asked::<AddRoute>(0).0, asked);
     }

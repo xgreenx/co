@@ -12,7 +12,7 @@ use co_ledger::decisions::{self, Ends, Ledger, Level, Reach, RowName};
 use co_messages::awaited::{Add, AddRoute, DoneRoute, Edit, EditRoute, Item, Link};
 use co_messages::button::Act;
 use co_messages::messages::questions::{Asked, Question};
-use co_messages::messages::record::{Record, Sent, Wake};
+use co_messages::messages::record::{Awaited, Record, Sent, Wake};
 use co_messages::messages::room::Room;
 use co_messages::msg::question::{Decides, Deciding, OwnersAnswer, Questioning};
 use co_messages::question::{Answered, Asking, Reply};
@@ -1012,31 +1012,36 @@ fn an_answer_to_an_item_alone_goes_to_who_waits_for_it_too() {
         .expect("it closes");
     let own = office.kitchen.question();
     let went = |form: u8, holds: &[&str]| {
-        let add = Add {
+        let recommend = "no".parse().expect("an answer");
+        let details = Draft {
+            task: Some(Belongs::Task(task.clone())),
+            why: Some(own.why.clone()),
+            act: Some(vec!["Read the menu.".to_owned()]),
+            because: own.because.clone(),
+            choices: Some(own.choices.clone()),
+            takes: Some("a minute".to_owned()),
+            holds: Some(holds.iter().map(|hold| hold.parse().expect("a hold")).collect()),
+            ..beside()
+        };
+        // Logged as it is: an item names no stranger when it is added, and a member may leave later.
+        let item = Awaited {
+            n: form.into(),
+            by: MANAGER.to_owned(),
+            at: questioning.sending.clock.now().into(),
             what: own.what.clone(),
-            recommend: "no".parse().expect("an answer"),
-            link: Some(Link::PullRequest(URL.parse().expect("a PR"))),
-            details: Draft {
-                task: Some(Belongs::Task(task.clone())),
-                why: Some(own.why.clone()),
-                act: Some(vec!["Read the menu.".to_owned()]),
-                because: own.because.clone(),
-                choices: Some(own.choices.clone()),
-                takes: Some("a minute".to_owned()),
-                holds: Some(holds.iter().map(|hold| hold.parse().expect("a hold")).collect()),
-                ..beside()
-            },
+            details: Some(details.over(None, &recommend).expect("whole details")),
+            recommend,
+            link: Some(URL.parse().expect("a PR")),
+            run: None,
             button: None,
         };
-        let item = Desk::ask::<AddRoute, _>(questioning.clone(), MANAGER, &add).expect("an item");
-        assert_eq!(item.question, None);
+        let room = &office.kitchen.desk.room;
+        room.add(vec![Record::Awaited(item)]).expect("an item of the list");
+        let item = office.items().pop().expect("the item");
+        assert_eq!((item.n, item.question), (form.into(), None));
         let said = office.answers(form, &item, "yes");
-        let ids = office
-            .kitchen
-            .desk
-            .room
-            .read(|mailroom| mailroom.traffic().sent_since(&said.id.to_string(), said.at.into()));
-        let sent = ids.into_iter().map(|id| office.kitchen.desk.room.logged(id));
+        let ids = room.read(|mailroom| mailroom.traffic().sent_since(&said.id.to_string(), said.at));
+        let sent = ids.into_iter().map(|id| room.logged(id));
         let sent = sent.map(|sent| {
             assert!(sent.prompts(), "{sent:?}");
             let note = sent.text.strip_prefix(&said.sentence).expect("the owner's own words");
