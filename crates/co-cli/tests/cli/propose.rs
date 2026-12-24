@@ -170,7 +170,9 @@ impl Member {
         };
         let over = "P-0002".parse().expect("an id");
         let ended = ledger.end(over, "it was pushed", signature, &self.config.approvals);
-        (log + &ended.expect("an end")).parse().expect("a ledger")
+        (log + &ended.expect("an end").line().expect("a line"))
+            .parse()
+            .expect("a ledger")
     }
 
     fn notes(&self) -> Result<Notes, Box<dyn Error>> {
