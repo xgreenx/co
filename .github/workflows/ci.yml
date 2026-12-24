@@ -5,12 +5,15 @@ on:
   pull_request:
   push:
     branches: [main]
+  # `release.yml` builds nothing before this passed.
+  workflow_call:
   workflow_dispatch:
 
 concurrency:
   # A newer push of a pull request stops the run before it. On main one run goes on and the newest push waits; GitHub
-  # drops the runs between them. A run started by hand stands alone.
-  group: ci-${{ github.event.pull_request.number || (github.event_name == 'push' && github.ref) || github.run_id }}
+  # drops the runs between them. A run started by hand stands alone, and so does one that another workflow calls, whose name
+  # `github.workflow` is then.
+  group: ci-${{ github.event.pull_request.number || (github.event_name == 'push' && github.workflow == 'CI' && github.ref) || github.run_id }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:

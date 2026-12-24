@@ -1,7 +1,9 @@
 //! `co page`: the server of the owner's page, and what a manager does at its door: who is signed in, which proofs are on
 //! the owner's list, and closing the page.
 
+use std::env;
 use std::fmt;
+use std::fs;
 use std::io::Write;
 use std::process::ExitCode;
 use std::sync::{Arc, mpsc};
@@ -16,7 +18,7 @@ use co_messages::door::{
 };
 use co_messages::queue::QueueCheck;
 use co_shown::{Line, Site};
-use co_web::Server;
+use co_web::{Server, WebPage};
 
 use secret::PageSecretAt;
 
@@ -202,6 +204,8 @@ impl Company<'_> {
             .map_err(|e| refused(&e))?
             .ok_or_else(|| refused(&"page.toml has no [site], so nobody is the page's owner"))?;
         let (hosts, sockets) = (site.hosts(), self.page_sockets()?);
+        let program = env::current_exe().and_then(fs::canonicalize).map_err(|e| refused(&e))?;
+        let page = WebPage::of_program(&program).map_err(|e| refused(&e))?;
         let mut doors = Vec::new();
         for way in [Way::Inside, Way::Internet] {
             let Some((host, socket)) = hosts.at(way).zip(sockets.at(way)) else {
@@ -215,7 +219,7 @@ impl Company<'_> {
             doors.push((way, listening.bind_private()?));
             tracing::info!(%host, socket = %socket.display(), "co page: listening");
         }
-        let server = Arc::new(Server::new(site, self.socket()?.clone(), self.owners_files()?));
+        let server = Arc::new(Server::new(site, page, self.socket()?.clone(), self.owners_files()?));
         let (ends, ended) = mpsc::channel();
         for (way, listener) in doors {
             let (server, ends) = (Arc::clone(&server), ends.clone());

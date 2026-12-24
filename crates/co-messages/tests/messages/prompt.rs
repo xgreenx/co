@@ -1266,6 +1266,18 @@ fn a_name_the_model_answered_without_goes_again() {
     assert_eq!(desk.unread(), [id(1)], "only `co msg show` reads it");
 }
 
+/// The mod gives a name again that never landed, as it does a message. Break: hold every name for good, and one whose
+/// session ended with its hook waits until somebody prompts that conversation.
+#[test]
+fn a_name_that_never_landed_prompts_once_its_time_has_passed() {
+    let desk = Desk::new(&[sent(1, LEAD, QUIET * 2, &"x".repeat(12_000))]);
+    desk.transcribe(&[Line::user("go")]);
+    assert_eq!(desk.posted_now().shown.named.len(), 1);
+    assert_eq!(desk.prompt(), Delivery::Nothing, "the turn that took it still has it");
+    let past = now() + SignedDuration::try_from(DELIVERED).unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(desk.prompt_at(past).carried(), [id(1)]);
+}
+
 /// The heading takes its room before any message. Break: carry the message though the heading does not fit, and the
 /// hook's output passes the limit.
 #[test]

@@ -61,7 +61,7 @@ pub struct Prompting {
 impl Prompting {
     /// What to deliver to `asking`'s member of its unread messages `unread` at `now`, before any is shaped: the heard
     /// ones, none while a stop stands; nothing while none of them prompts but those a hook posted to `asking`'s session
-    /// within [`DELIVERED`], which are that turn's, and those named to it as too long to carry; a wait while the quiet
+    /// within [`DELIVERED`], which are that turn's, and those whose name it has as too long to carry; a wait while the quiet
     /// window the first other one that prompts opened, or a wake, runs.
     fn due(&self, asking: &Asking, unread: Vec<Sent>, now: Timestamp) -> Result<Vec<Sent>, Delivery> {
         let member = &asking.member;
@@ -73,7 +73,11 @@ impl Prompting {
         let held = self.deliveries.of(&asking.session);
         let taken = |sent: &Sent| {
             let turns = |at: &At| Timestamp::from(*at + DELIVERED) > now;
-            held.named.contains(&sent.id) || held.marks.get(&sent.id).is_some_and(turns)
+            match held.marks.get(&sent.id) {
+                Some(at) => turns(at),
+                // A name that landed has no mark any more, and only its reading ends it.
+                None => held.named.contains(&sent.id),
+            }
         };
         let window = Window {
             quiet: company.quiet(member),
