@@ -306,6 +306,8 @@ impl Pressing {
         }
         let ready = match look(button)? {
             Look::Ready(mut shown) => {
+                // A look adds words. What a press starts, and its mark, is the button's own act.
+                shown.act = button.clone();
                 shown.failed = press.as_ref().and_then(PressedAct::failed);
                 let mark = shown.mark()?;
                 Ok(Ready { shown, mark })
