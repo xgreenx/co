@@ -124,6 +124,7 @@ impl Answer<AddRoute> for Sending {
         let what = add.what.trim();
         self.sentence(what)?;
         self.recordable(&add.details)?;
+        add.details.decides_nothing(None)?;
         let held: Vec<u32> = add.details.held_items().collect();
         let details = add.details.over(None, &add.recommend)?;
         let link = add.link.or_else(|| Link::of(add.button.as_ref()?));
@@ -183,6 +184,7 @@ impl Answer<EditRoute> for Sending {
                 .cloned()
                 .ok_or(NotListed(edit.n))?;
             mailroom.listed(edit.details.held_items())?;
+            edit.details.decides_nothing(item.details.as_ref())?;
             if mailroom.press(edit.n).is_some_and(PressedAct::is_open) {
                 return Err(Refusal::new(format!(
                     "the owner pressed the button of item {}, and its act runs: write the item anew once that ended",
