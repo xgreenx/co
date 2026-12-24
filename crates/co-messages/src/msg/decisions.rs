@@ -212,8 +212,8 @@ impl StoreDecisions {
         Ok((own, plans))
     }
 
-    /// The rows of `task`'s plan, by its last read in `plans` while its file stands as it stood. The file is stamped before it is
-    /// read, so one written meanwhile is read again.
+    /// The rows of `task`'s plan, by its last read in `plans` while its file stands as it stood. The file is stamped
+    /// before it is read, so one written meanwhile is read again.
     fn plan(&self, plans: &mut HashMap<TaskId, KeptPlan>, task: &TaskId) -> Result<Arc<[Row]>, Refusal> {
         let file = self.store.root().join(task.as_str()).join(TaskFile::Plan.name());
         let stamp = Stamp::of(&file).map_err(|error| Refusal::new(error.to_string()))?;
@@ -261,18 +261,18 @@ impl StoreDecisions {
         look.ledger.unseen(&look.shown.rows, since, &moment)
     }
 
-    /// Logs `shown`, and with it a notice of `text`, unless another look recorded one since `last`.
+    /// Logs `shown`, and with it a notice of `text`, unless another look recorded one since `last`; whether it did.
     fn record(
         &self,
         shown: DecisionsShown,
         last: Option<&DecisionsShown>,
         text: Option<String>,
-    ) -> Result<(), Refusal> {
+    ) -> Result<bool, Refusal> {
         self.room
             .append(
                 |mailroom| {
                     if mailroom.decisions_shown(&shown.member) != last {
-                        return Ok::<_, Refusal>((Vec::new(), ()));
+                        return Ok::<_, Refusal>((Vec::new(), false));
                     }
                     let notice = text.map(|text| WatcherNotice {
                         address: shown.member.clone(),
@@ -286,9 +286,9 @@ impl StoreDecisions {
                         .into_iter()
                         .collect();
                     records.push(Record::DecisionsShown(shown));
-                    Ok((records, ()))
+                    Ok((records, true))
                 },
-                |_, ()| (),
+                |_, recorded| recorded,
             )
             .map_err(|unappended| unappended.or(|error| Refusal::new(error.to_string())))
     }
@@ -314,10 +314,10 @@ impl Decisions for StoreDecisions {
         };
         let text = list.within(HookRoom::hook().half());
         let rows_kept = look.last.as_ref().is_some_and(|last| last.rows == look.shown.rows);
-        if text.is_some() || !rows_kept {
-            self.record(look.shown, look.last.as_ref(), text)?;
-        }
-        if let Some(journal) = journal {
+        let news = text.is_some() || !rows_kept;
+        // Where another look came first, which may have read less, the next post looks again.
+        let told = !news || self.record(look.shown, look.last.as_ref(), text)?;
+        if let Some(journal) = journal.filter(|_| told) {
             let looked = Looked {
                 journal,
                 log: look.log.clone(),
