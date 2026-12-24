@@ -15,7 +15,7 @@ export const SIGILS = {
   flag: { colour: '#b99cff', filled: 'M6 5H10V27H6ZM12 6H27L22 12L27 18H12Z' },
   code: { colour: '#efe4cf', lines: 'M12 9L6 16L12 23M20 9L26 16L20 23' },
   eye: { colour: '#a9b4ba', filled: 'M3 16Q16 1 29 16Q16 31 3 16ZM16 10A6 6 0 1 0 16 22A6 6 0 1 0 16 10ZM16 13A3 3 0 1 1 16 19A3 3 0 1 1 16 13Z' },
-  shield: { colour: '#5f7dff', filled: 'M16 3L27 7V16Q27 25 16 29Q5 25 5 16V7ZM16 7V25Q23 22 23 16V10Z' },
+  shield: { colour: '#5f7dff', filled: 'M16 2L28 6V16Q28 26 16 30Q4 26 4 16V6ZM8 15L15 22L25 12L22 9L15 16L11 12Z' },
   compass: { colour: '#a9e3ff', filled: 'M16 4A4 4 0 1 0 16 12A4 4 0 1 0 16 4Z', lines: 'M16 9L8 26M16 9L24 26M11 19H21' },
   bolt: { colour: '#d6ec62', filled: 'M19 3L7 18H14L12 29L25 13H17Z' },
   launch: { colour: '#66d38a', filled: 'M16 4L26 14H20V21H12V14H6ZM6 24H26V28H6Z' },
