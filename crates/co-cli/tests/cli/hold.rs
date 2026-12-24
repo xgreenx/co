@@ -427,6 +427,7 @@ fn said(id: &str, at: &str, word: Word) -> Said {
         way: Way::Inside,
         sentence: "as the page showed it".to_owned(),
         word: Some(word),
+        files: Vec::new(),
     }
 }
 

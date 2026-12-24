@@ -25,6 +25,8 @@ test('the space shows every task and counts what waits', async ({ company, page 
   await company.open()
   await enter(page)
   await expect(page.locator('.space-sun')).toHaveText('5wait on you')
+  await expect(page.locator('#needs')).toHaveText('5')
+  await expect(page.locator('#count')).toBeHidden()
   for (const id of ['T-0001', 'T-0002', 'T-0003', 'T-0004', 'T-0005']) await expect(seen(page, id)).toBeVisible()
   await expect(title(page, 'T-0001')).toHaveText(/Garden shop72%/)
   await expect(page.locator('.space-arrow:visible')).toHaveCount(0)

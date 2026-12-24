@@ -174,9 +174,6 @@ details.ask:is(:not([open]), .answered) { border-color: var(--line); background:
 .say mark { padding: 0 0.2rem; border-radius: 0.3rem; background: var(--press); color: var(--on-press); font-size: 0.75em; }
 .again::backdrop { background: var(--shade); }
 
-/* On a phone the first question lies under the thumb, over the tasks. */
-.first { display: none; }
-
 dialog.card { width: min(46rem, 100% - 2rem); max-width: none; height: min(50rem, 100dvh - 2rem); max-height: none; overflow: hidden; padding: 0; border: 0; border-radius: var(--r-card); background: none; color: var(--ink); box-shadow: 0 1.8rem 5.6rem var(--shade); }
 .failed { display: grid; place-content: center; justify-items: center; gap: 1rem; height: 100%; padding: 1.5rem; background: var(--panel); }
 dialog.card::backdrop { background: color-mix(in srgb, var(--ground) 70%, transparent); }
@@ -186,16 +183,36 @@ dialog.card::backdrop { background: color-mix(in srgb, var(--ground) 70%, transp
 .playback .beat { display: grid; flex: 1; min-width: 0; padding: 0; border: 0; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; overflow-wrap: anywhere; }
 .playback strong { font-size: var(--t-ask); }
 .playback i { position: absolute; top: 0; left: 0; height: 3px; background: currentColor; transition: width 0.4s; }
-body:has(.playback) .first { display: none; }
 .map-telling :is([data-task], .map-sun):not([data-told]) { opacity: 0.4; }
 
 /* On a phone the card rises from the thumb's side. */
 @media (max-width: 37.5rem) {
-  .first { position: fixed; inset: auto 0.75rem max(0.75rem, env(safe-area-inset-bottom)); display: grid; color: inherit; text-decoration: none; }
-  .first strong { font-size: var(--t-ask); line-height: 1.25; }
-  main:has(+ .first:not([hidden])) { padding-bottom: 9rem; }
   .switch a { padding: 0 0.7rem; }
   #priorities { grid-template-columns: minmax(0, 1fr); }
   .follows { top: auto; bottom: max(0.75rem, env(safe-area-inset-bottom)); max-height: 45dvh; overflow: auto; }
   dialog.card { width: 100%; height: 100dvh; margin: 0; border-radius: 0; }
 }
+
+/* The button at the edge: how many tasks wait for the owner. */
+.needs-me { position: fixed; z-index: 5; top: 50%; right: 0; min-width: 3.25rem; height: 3.75rem; padding: 0 0.6rem 0 0.8rem; border: 0; border-radius: 1.5rem 0 0 1.5rem; background: var(--you); color: var(--on-you); font-size: 1.5rem; font-weight: 800; box-shadow: 0 0 1.6rem var(--you); transform: translateY(-50%); cursor: pointer; }
+.needs-me[hidden] { display: none; }
+/* On a phone it stands under the thumb. A list ends above it; the map and the space keep their size, and their own buttons make room. */
+@media (max-width: 37.5rem) {
+  .needs-me { top: auto; bottom: max(0.75rem, env(safe-area-inset-bottom)); transform: none; }
+  body:has(.needs-me:not([hidden])) main:not(:has(> :is(.map, .space):not([hidden]))) { padding-bottom: calc(5rem + env(safe-area-inset-bottom)); }
+  body:has(.needs-me:not([hidden])) .follows { bottom: calc(5rem + env(safe-area-inset-bottom)); }
+  body:has(.needs-me:not([hidden])) .map-corner { right: 4.25rem; }
+  body:has(.playback) .needs-me { display: none; }
+}
+/* The bar takes its room beside the card's, where the window has it. */
+@media (min-width: 37.5rem) { dialog.card:has(.walk:not([hidden])) { height: min(53.75rem, 100dvh - 2rem); } }
+dialog.card[open] { display: flex; flex-direction: column; }
+.stage { flex: 1; min-height: 0; border-radius: inherit; }
+.walk { display: flex; align-items: center; justify-content: space-between; gap: 1rem; padding: 0.5rem 0.75rem max(0.5rem, env(safe-area-inset-bottom)); background: #03140c; color: #f4fffa; }
+.walk[hidden] { display: none; }
+.walk p { margin: 0; font-weight: 600; }
+.walk .button { background: #ffffff1f; color: inherit; }
+.walk .button:disabled { opacity: 0.35; }
+.walk .button { width: 4.5rem; height: 2.75rem; font-size: 1.6rem; line-height: 1; }
+.nothing { position: fixed; z-index: 6; top: 50%; left: 50%; width: max-content; max-width: calc(100% - 2rem); margin: 0; padding: 0.9rem 1.4rem; border-radius: var(--r-card); background: #03140c; color: #f4fffa; font-size: 1.25rem; font-weight: 650; text-align: center; box-shadow: 0 0 1.6rem #4dffa066; transform: translate(-50%, -50%); }
+.nothing:empty { display: none; }

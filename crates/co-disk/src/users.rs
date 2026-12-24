@@ -1,16 +1,18 @@
 //! Who uses a folder now: a process with a file open in it, or a container that mounts it.
 
 use std::path::{Path, PathBuf};
-use std::process;
 use std::time::Duration;
+use std::{fs, process};
 
 use co_core::{Command, CommandRunner, Done, Env, RunError};
 use serde::Deserialize;
 
+use crate::look::PACKAGES;
+
 /// How long each program has to answer.
 const DEADLINE: Duration = Duration::from_secs(60);
 
-/// A file a process has open, runs from or works in.
+/// A file a process has open, runs from or works in, or the packages it reads through a link.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Open {
     /// The process.
@@ -28,6 +30,8 @@ pub struct Users {
     pub open: Vec<Open>,
     /// The folders that containers mount, those of stopped ones too.
     pub mounted: Vec<PathBuf>,
+    /// The ids of the images that containers were made from, those of stopped ones too.
+    pub images: Vec<String>,
 }
 
 /// Why nobody knows who uses what.
@@ -48,6 +52,9 @@ pub enum UsersError {
     /// Docker's answer does not read.
     #[error("Docker's list of mounts: {0}")]
     Mounts(#[from] serde_json::Error),
+    /// A container's line has no image.
+    #[error("Docker names no image of a container")]
+    NoImage,
 }
 
 /// A mount of a container, as `docker inspect` prints it.
@@ -55,6 +62,17 @@ pub enum UsersError {
 struct Mount {
     #[serde(rename = "Source", default)]
     source: PathBuf,
+}
+
+impl Open {
+    /// The packages that a process which works in this folder reads through a link in it or in a folder above it.
+    fn packages(&self) -> impl Iterator<Item = Open> {
+        let links = self.path.ancestors().map(|folder| folder.join(PACKAGES));
+        links
+            .filter(|packages| packages.is_symlink())
+            .filter_map(|link| fs::canonicalize(link).ok())
+            .map(|path| Open { path, ..self.clone() })
+    }
 }
 
 impl Users {
@@ -66,7 +84,7 @@ impl Users {
         };
         let docker = |argv: &[&str]| run(argv).and_then(Done::checked).map_err(UsersError::Docker);
         // It exits with 1 where one process of many could not be read.
-        let files = run(&["lsof", "-nP", "-w", "-Fpcn"]).map_err(UsersError::Files)?;
+        let files = run(&["lsof", "-nP", "-w", "-Fpcfn"]).map_err(UsersError::Files)?;
         if !matches!(files.code, Some(0 | 1)) {
             return Err(UsersError::CutOff);
         }
@@ -77,50 +95,64 @@ impl Users {
         let ids = docker(&["docker", "ps", "--all", "--quiet", "--no-trunc"])?;
         let ids = String::from_utf8_lossy(&ids.stdout).into_owned();
         let ids: Vec<&str> = ids.split_whitespace().collect();
-        let mounted = match ids.is_empty() {
-            true => Vec::new(),
-            false => {
-                let asked = [&["docker", "inspect", "--format", "{{json .Mounts}}"], ids.as_slice()].concat();
-                Users::mounts(&String::from_utf8_lossy(&docker(&asked)?.stdout))?
-            }
+        let mut users = Users {
+            open,
+            ..Users::default()
         };
-        Ok(Users { open, mounted })
+        if !ids.is_empty() {
+            let asked = [
+                &["docker", "inspect", "--format", "{{.Image}} {{json .Mounts}}"],
+                ids.as_slice(),
+            ]
+            .concat();
+            users.containers(&String::from_utf8_lossy(&docker(&asked)?.stdout))?;
+        }
+        Ok(users)
     }
 
-    /// The open files of `lsof -Fpcn`: a line per field, its first letter naming it.
+    /// The open files of `lsof -Fpcfn`: a line per field, its first letter naming it; and the packages that each process
+    /// finds from the folder it works in, which it opens only while it loads one.
     fn files(printed: &str) -> Vec<Open> {
-        let (mut pid, mut program) = (None, "");
+        let (mut pid, mut program, mut works) = (None, "", false);
         let mut open = Vec::new();
         for line in printed.lines() {
             if let Some(id) = line.strip_prefix('p') {
                 pid = id.parse().ok();
             } else if let Some(name) = line.strip_prefix('c') {
                 program = name;
+            } else if let Some(file) = line.strip_prefix('f') {
+                works = file == "cwd";
             } else if let (Some(path), Some(pid)) = (line.strip_prefix('n'), pid)
                 && path.starts_with('/')
             {
-                open.push(Open {
+                let file = Open {
                     pid,
                     program: program.to_owned(),
                     path: PathBuf::from(path),
-                });
+                };
+                if works {
+                    open.extend(file.packages());
+                }
+                open.push(file);
             }
         }
         open
     }
 
-    fn mounts(printed: &str) -> Result<Vec<PathBuf>, serde_json::Error> {
-        let mut mounted = Vec::new();
+    /// Adds what the containers use: a line for each, its image's id and then its mounts.
+    fn containers(&mut self, printed: &str) -> Result<(), UsersError> {
         for line in printed.lines().filter(|line| !line.is_empty()) {
-            let mounts: Vec<Mount> = serde_json::from_str(line)?;
-            mounted.extend(
+            let (image, mounts) = line.split_once(' ').ok_or(UsersError::NoImage)?;
+            self.images.push(image.to_owned());
+            let mounts: Vec<Mount> = serde_json::from_str(mounts)?;
+            self.mounted.extend(
                 mounts
                     .into_iter()
                     .map(|mount| mount.source)
                     .filter(|path| path.is_absolute()),
             );
         }
-        Ok(mounted)
+        Ok(())
     }
 
     /// The first process that uses something in `folder`, this one aside, which holds its locks.

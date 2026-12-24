@@ -16,7 +16,7 @@ use thiserror::Error;
 use crate::awaited::{Item, NotListed};
 use crate::button::fixed::Look;
 use crate::button::list::{NoList, NotNow};
-use crate::button::{Press, Ready, Shown, Stand};
+use crate::button::{LastFailure, Press, Ready, Shown, Stand};
 use crate::members::{Reach, Staff};
 use crate::messages::WatcherNotice;
 use crate::messages::mailroom::{Mailroom, MailroomError};
@@ -26,6 +26,7 @@ use crate::messages::room::Room;
 use crate::queue::HeldPr;
 use crate::send::Secrets;
 
+pub mod judged;
 mod list;
 pub mod routes;
 
@@ -233,11 +234,22 @@ impl Pressing {
             Some(Stand::Ready(_)) => Some(Stand::Held {
                 by: held,
                 why: Vec::new(),
+                failed: None,
             }),
-            Some(Stand::Stopped { why }) => Some(Stand::Held { by: held, why }),
-            Some(Stand::Failed { why, next: Some(_), .. }) => Some(Stand::Held {
+            Some(Stand::Stopped { why }) => Some(Stand::Held {
                 by: held,
-                why: vec![format!("Its last press failed: {why}")],
+                why,
+                failed: None,
+            }),
+            Some(Stand::Failed {
+                at,
+                why,
+                link,
+                next: Some(_),
+            }) => Some(Stand::Held {
+                by: held,
+                why: Vec::new(),
+                failed: Some(LastFailure { at, why, link }),
             }),
             stand => stand,
         })

@@ -16,6 +16,7 @@ use serde::{Deserialize, Deserializer, Serialize};
 use thiserror::Error;
 
 use crate::messages::lists::ListLine;
+use crate::messages::shown::DecisionsShown;
 use crate::messages::taken::Taken;
 
 /// The format version each line carries as `v`.
@@ -746,6 +747,9 @@ pub enum Record {
     /// A step of a pressed list.
     #[serde(rename = "pressed_list")]
     PressedList(ListLine),
+    /// How far a member was shown the owner's decisions.
+    #[serde(rename = "decisions_shown")]
+    DecisionsShown(DecisionsShown),
     /// A message a member has and says no more to.
     Taken(Taken),
     /// Where the daemon's log starts.
