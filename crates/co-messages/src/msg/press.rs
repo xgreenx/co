@@ -47,7 +47,7 @@ pub trait Looks: Send + Sync {
 #[derive(Debug, Error)]
 pub enum NotPressed {
     /// The item is off the list.
-    #[error(transparent)]
+    #[error("question {} is not on your list any more", .0.0)]
     NotListed(#[from] NotListed),
     /// The item has no button.
     #[error("item {0} has no button")]

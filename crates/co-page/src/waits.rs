@@ -88,6 +88,9 @@ pub struct WaitingItem {
     /// What the owner answered to it; none while it is open, as it is again once a manager writes it anew.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub answered: Option<WaitingAnswer>,
+    /// Whether it asks a question of a task, which the owner's first answer ends: nothing is left to change then.
+    #[serde(default, skip_serializing_if = "Not::not")]
+    pub question: bool,
 }
 
 /// What the owner answered to an item.
@@ -464,6 +467,7 @@ impl Reader {
                 at: answer.at,
                 words: self.words(&answer.text, &repos),
             }),
+            question: item.question.is_some(),
         })
     }
 
