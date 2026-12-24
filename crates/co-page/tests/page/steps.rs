@@ -102,8 +102,8 @@ fn each_step_stands_with_its_time() {
     assert_eq!(serde_json::from_str::<Walk>(&wire).expect("it reads"), walks[4]);
 }
 
-/// Breaks, each in turn: count a blocker for a member; count two that overlap twice; or leave a wait whole in each step it
-/// reaches into.
+/// Breaks, each in turn: count a blocker for a member; count two that overlap twice; or leave a wait whole in each step
+/// it reaches into.
 #[test]
 fn a_blocker_for_the_owner_is_a_wait_of_the_steps_it_stood_in() {
     let page = Page::open();
@@ -125,8 +125,8 @@ fn a_blocker_for_the_owner_is_a_wait_of_the_steps_it_stood_in() {
     );
 }
 
-/// Breaks, each in turn: name the steps that the short route skips; name some before the route is known; or name the end as
-/// a step.
+/// Breaks, each in turn: name the steps that the short route skips; name some before the route is known; or name the
+/// end as a step.
 #[test]
 fn the_steps_ahead_are_those_of_its_route() {
     let routed = |route| -> Body {
@@ -143,6 +143,7 @@ fn the_steps_ahead_are_those_of_its_route() {
     for (route, all) in [(RouteName::Direct, last.to_vec()), (RouteName::Discovery, long)] {
         let page = Page::open();
         let ahead = || page.walked(TASK).expect("the steps").ahead;
+        assert_eq!(ahead(), [Step::Triage]);
         page.log(TASK, 10, LEAD, step("triage", ""));
         assert_eq!(ahead(), [], "no route yet");
         page.log(TASK, 11, LEAD, routed(route));

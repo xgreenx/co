@@ -4,7 +4,7 @@ use std::sync::Arc;
 
 use co_core::company::OWNER_WORD;
 use co_core::daemon::{Route, Serves};
-use co_core::{At, Refusal, RouteName, Screens, TaskId};
+use co_core::{At, Refusal, Screens, TaskId};
 use co_messages::members::KeptStaff;
 use co_store::task::{Step, Stepped, Task};
 use serde::{Deserialize, Serialize};
@@ -32,9 +32,11 @@ pub struct Ask {
 /// The steps of a task.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Walked {
-    /// Those it went through, the first one first. One it went back to stands here again. The last one goes on unless the task is done.
+    /// Those it went through, the first one first. One it went back to stands here again. The last one goes on unless
+    /// the task is done.
     pub steps: Vec<Walk>,
-    /// The steps its route has after the one it stands at, in order; none until it has a route, and none once it is done.
+    /// The steps its route has after the one it stands at, in order; no further than the triage until it has a route,
+    /// and none once it is done.
     pub ahead: Vec<Step>,
 }
 
@@ -124,14 +126,8 @@ fn walks(task: &Task) -> Vec<Walk> {
 
 /// The steps that `task` has before it on its route.
 fn ahead(task: &Task) -> Vec<Step> {
-    let Some(route) = &task.route else {
-        return Vec::new();
-    };
-    let skipped = |step| {
-        route.name == RouteName::Direct && matches!(step, Step::Discovery | Step::Clarification | Step::Planning)
-    };
-    let after = Step::ALL.into_iter().filter(|step| *step > task.step());
-    after.filter(|step| *step != Step::Done && !skipped(*step)).collect()
+    let after = task.walk().iter().copied().filter(|step| *step > task.step());
+    after.filter(|step| *step != Step::Done).collect()
 }
 
 /// When a blocker of `task` for the owner was open, in order; those that overlap are one.
