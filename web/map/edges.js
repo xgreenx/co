@@ -7,6 +7,7 @@ import { svg } from '../svg.js'
 /** @import { camera } from './camera.js' */
 /** @import { Place } from './places.js' */
 
+const GAP = 6
 const SIDES = /** @type {const} */ ([
   ['left', 180],
   ['right', 0],
@@ -17,8 +18,9 @@ const SIDES = /** @type {const} */ ([
 /**
  * @param {HTMLElement} sky
  * @param {ReturnType<typeof camera>} view
+ * @param {HTMLElement[]} beside what stands over the page: no arrow lies under it
  */
-export function edges(sky, view) {
+export function edges(sky, view, beside) {
   const arrows = SIDES.map(([side, turn]) => {
     const waits = el('span', '')
     const more = el('span', 'quiet')
@@ -32,6 +34,22 @@ export function edges(sky, view) {
     button.addEventListener('click', () => arrow.goal && view.go(arrow.goal))
     return arrow
   })
+
+  /**
+   * The nearest height at which a button of this size lies under nothing.
+   * @param {number} x @param {number} y @param {number} width @param {number} height
+   */
+  function clear(x, y, width, height) {
+    const from = sky.parentElement?.getBoundingClientRect()
+    if (!from) return y
+    for (const one of beside) {
+      const box = one.getBoundingClientRect()
+      const [left, right, top, bottom] = [box.left - from.left - GAP, box.right - from.left + GAP, box.top - from.top - GAP, box.bottom - from.top + GAP]
+      if (!box.width || x > right || x + width < left || y > bottom || y + height < top) continue
+      y = y + height / 2 < (top + bottom) / 2 ? top - height : bottom
+    }
+    return y
+  }
 
   return {
     buttons: arrows.map(({ button }) => button),
@@ -73,7 +91,7 @@ export function edges(sky, view) {
         const beyond = side === 'right' ? frame.x + 2 * half.x : side === 'down' ? frame.y + 2 * half.y : 0
         const x = across ? along : beyond + (frame.x - width) / 2
         const y = across ? beyond + (frame.y - height) / 2 : along
-        button.style.transform = `translate(${Math.round(x)}px, ${Math.round(y)}px)`
+        button.style.transform = `translate(${Math.round(x)}px, ${Math.round(clear(x, y, width, height))}px)`
       }
     },
   }
