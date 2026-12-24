@@ -16,8 +16,8 @@ use crate::question::QUESTIONS;
 /// Where a page keeps its copy of the samples it was built with.
 const COPY: &str = "answers";
 
-/// Each table whose keys are data, such as a task's id or a role, by its route and its field: any key fits there, and all
-/// values are one place, as the items of a list are.
+/// Each table whose keys are data, such as a task's id or a role, by its route and its field: any key fits there, and
+/// all values are one place, as the items of a list are.
 const KEYED: &[(&str, &str)] = &[
     ("page.day", "titles"),
     ("page.look", "creatures"),
