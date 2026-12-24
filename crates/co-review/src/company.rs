@@ -6,9 +6,9 @@ use std::str::FromStr;
 
 use co_core::company::OWNER;
 use co_core::{
-    Assigned, At, Body, Build, CODE_OWNER, Config, ConfigError, DEVELOPER, DecisionId, Event, GateName, Joined,
-    KeptBack, LearnedOwed, MANAGER, MergesWithoutOwner, Moved, Orbit, Pinned, PullRequestRef, REVIEWER, Refusal,
-    Released, Repo, ReposAdded, ReposRemoved, SECURITY_AUDITOR, SessionRecords, Sha, TEAM_LEAD, Taken, TaskId,
+    Assigned, At, Body, Build, CODE_OWNER, CompanyRoles, Config, ConfigError, DEVELOPER, DecisionId, Event, GateName,
+    Joined, KeptBack, LearnedOwed, MANAGER, MergesWithoutOwner, Moved, Orbit, Pinned, PullRequestRef, REVIEWER,
+    Refusal, Released, Repo, ReposAdded, ReposRemoved, SECURITY_AUDITOR, SessionRecords, Sha, TEAM_LEAD, Taken, TaskId,
     Unassigned,
 };
 use co_github::{GitHubError, GitReads, PinState};
@@ -523,7 +523,7 @@ impl Company<'_> {
             )?;
             let [row] = rows_named(&Plan::from(after.as_str())).try_into().map_err(count)?;
             let taken = Taken {
-                role: Roster::position_of(&standing.role).to_owned(),
+                role: CompanyRoles::position_of(&standing.role).to_owned(),
                 member,
                 name,
                 row: row.id().to_owned(),

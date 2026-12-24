@@ -143,7 +143,7 @@ impl<'v> Cast<'v> {
     }
 
     /// The architect's groups that wait for their turn: where a PR needs the security auditor too, the architect reads
-    /// last, once the auditor's and the team lead's approves are in at the head.
+    /// last, once the auditor's and the team lead's approves are in at the head, in a company with a team lead.
     pub fn reads_last(&self, required: &[Group]) -> Vec<Group> {
         let has = |g: &Group, role: &str| g.iter().any(|r| r == role);
         let audited: Vec<Group> = required
@@ -152,7 +152,8 @@ impl<'v> Cast<'v> {
             .cloned()
             .collect();
         let team_lead = [vec![TEAM_LEAD.to_owned()]];
-        if audited.is_empty() || (self.unmet(&audited, &[]).is_empty() && self.unmet(&team_lead, &[]).is_empty()) {
+        let led = self.0.iter().any(|v| v.unled) || self.unmet(&team_lead, &[]).is_empty();
+        if audited.is_empty() || (self.unmet(&audited, &[]).is_empty() && led) {
             return Vec::new();
         }
         required
@@ -409,6 +410,23 @@ impl Task {
             .into_iter()
             .filter(|group| !(pr && *group == [MANAGER]))
             .collect()
+    }
+
+    /// The role that decides a round of the PR at `url`: the team lead, or the manager where the last verdict was given
+    /// in a company without one.
+    pub fn judge(&self, url: &str) -> &'static str {
+        let last = self.thread(url).iter().rev().find_map(Entry::verdict);
+        if last.is_some_and(|verdict| verdict.unled) {
+            MANAGER
+        } else {
+            TEAM_LEAD
+        }
+    }
+
+    /// Its managers.
+    fn managers(&self) -> Vec<&str> {
+        let managers = self.members.iter().filter(|(_, role)| *role == MANAGER);
+        managers.map(|(member, _)| member.as_str()).collect()
     }
 
     /// The line an entry of a PR's thread starts with: when, who, at which commit, and a verdict's decision.
@@ -790,7 +808,7 @@ impl<'t, C: Carries + ?Sized> Turns<'t, '_, C> {
         role: &str,
     ) -> Result<Option<&'t Verdict>, C::Error> {
         let task = self.task;
-        let Some(lead) = self.reviews(url, Some(sha))?.get(TEAM_LEAD).copied() else {
+        let Some(lead) = self.reviews(url, Some(sha))?.get(task.judge(url)).copied() else {
             return Ok(None);
         };
         if lead.decision != Decision::Approve || lead.read_since() || Some(member) == task.self_reviewer(url) {
@@ -820,6 +838,8 @@ impl<'t, C: Carries + ?Sized> Turns<'t, '_, C> {
     /// over. The team lead is the one the task lists, else the standing member whose team-lead verdict stands at the
     /// head. The manager is woken only where the PR has neither. A PR GitHub reported merged or closed is no one's
     /// turn, whoever merged it.
+    /// In a company without a team lead ([`Task::judge`]) the manager decides a round where it gave a verdict; where it
+    /// gave none, a standing `changes` is the author's once every position has a verdict, and else the manager merges.
     pub fn turn(&mut self, url: &str) -> Result<Option<Turn>, C::Error> {
         let task = self.task;
         if let Some(settled) = task.settled.get(url) {
@@ -845,8 +865,16 @@ impl<'t, C: Carries + ?Sized> Turns<'t, '_, C> {
         let required = task.required_at(url, &entries, sha);
         let missing = cast.unmet(&required, &[]);
         let silent = cast.silent(&required);
-        let lead = match ballots.get(TEAM_LEAD).copied() {
+        let judge = task.judge(url);
+        let lead = match ballots.get(judge).copied() {
             Some(lead) if silent.is_empty() => lead,
+            None if silent.is_empty() && judge == MANAGER => {
+                if !self.objectors(url, sha, None)?.is_empty() {
+                    return Ok(Some(Turn::new(Who::Author, at, sha, &[author]).missing(&missing)));
+                }
+                let who = if missing.is_empty() { Who::Merge } else { Who::Reviewers };
+                return Ok(Some(Turn::new(who, at, sha, &task.managers()).missing(&missing)));
+            }
             _ => {
                 let team_lead = [vec![TEAM_LEAD.to_owned()]];
                 let asked: &[Group] = if silent.is_empty() { &team_lead } else { &silent };
@@ -865,7 +893,8 @@ impl<'t, C: Carries + ?Sized> Turns<'t, '_, C> {
             return Ok(Some(Turn { decide, ..turn }));
         }
         let leads = self.led_by(url, sha)?;
-        if !required.is_empty() && missing.is_empty() {
+        // Without a team lead a PR may need no review but its author's.
+        if (!required.is_empty() || judge == MANAGER) && missing.is_empty() {
             return Ok(Some(Turn::new(Who::Merge, at, sha, &leads)));
         }
         Ok(Some(Turn::new(Who::Reviewers, at, sha, &leads).missing(&missing)))
@@ -897,9 +926,13 @@ impl<'t, C: Carries + ?Sized> Turns<'t, '_, C> {
         )))
     }
 
-    /// The team leads of a PR: those the task lists, else the standing members whose team-lead verdict counts at `sha`.
+    /// The team leads of a PR: those the task lists, else the standing members whose team-lead verdict counts at `sha`;
+    /// the task's managers in a company without a team lead.
     fn led_by(&mut self, url: &str, sha: Option<&str>) -> Result<Vec<&'t str>, C::Error> {
         let task = self.task;
+        if task.judge(url) == MANAGER {
+            return Ok(task.managers());
+        }
         let listed = task.reviewers(url, &[vec![TEAM_LEAD.to_owned()]]);
         if listed.is_empty() {
             self.judged_by(url, sha)
@@ -930,7 +963,7 @@ impl<'t, C: Carries + ?Sized> Turns<'t, '_, C> {
         let sha = Task::head(&entries);
         let ballots = self.reviews(url, sha)?;
         let required = task.required_at(url, &entries, sha);
-        let deciding = match ballots.get(TEAM_LEAD).copied() {
+        let deciding = match ballots.get(task.judge(url)).copied() {
             None => true,
             Some(lead) if lead.decision == Decision::Approve => {
                 let objectors = self.objectors(url, sha, None)?;
@@ -972,8 +1005,12 @@ impl<'t, C: Carries + ?Sized> Turns<'t, '_, C> {
         Ok(self.task.claims_cover(url) && !named)
     }
 
-    /// Who takes a complete PR on: the team lead that judged its latest commit.
+    /// Who takes a complete PR on: the team lead that judged its latest commit; the task's managers in a company without
+    /// a team lead.
     pub fn leads(&mut self, url: &str) -> Result<Vec<&'t str>, C::Error> {
+        if self.task.judge(url) == MANAGER {
+            return Ok(self.task.managers());
+        }
         let sha = self.turn(url)?.and_then(|turn| turn.sha);
         self.judged_by(url, sha.as_deref())
     }

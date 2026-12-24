@@ -459,12 +459,9 @@ impl Findings {
                 (false, Some(again), _) => format!("- {}: not fixed, finding {again} carries it on", p.finding),
                 (false, None, Some(id)) => {
                     let word = said.iter().find(|word| word.id() == id.0);
+                    let title = word.map_or(called(TEAM_LEAD), Said::title);
                     let word = word.map_or_else(|| id.to_string(), Said::to_string);
-                    format!(
-                        "- {}: not fixed, the {:#} leaves it open in {word}",
-                        p.finding,
-                        called(TEAM_LEAD)
-                    )
+                    format!("- {}: not fixed, the {title:#} leaves it open in {word}", p.finding)
                 }
                 (false, None, None) => format!("- {}: not fixed", p.finding),
             });

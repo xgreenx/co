@@ -108,9 +108,10 @@ pub enum CatalogAction {
         /// The reviewing session's name.
         #[arg(long)]
         name: String,
-        /// The role that reviews: reviewer (peer review), or a role whose position reviews in flow step 8.
-        #[arg(long, default_value = "reviewer")]
-        lens: String,
+        /// The role that reviews: reviewer (peer review; the developer where the company has none), or a role whose
+        /// position reviews in flow step 8.
+        #[arg(long)]
+        lens: Option<String>,
         /// The session the brief starts.
         #[command(flatten)]
         session: SessionArgs,
@@ -384,10 +385,12 @@ impl Run<'_, '_> {
                 lens,
                 session,
             } => {
+                let peer = self.catalog.peer();
                 let names = self.merged.company.build().role_names().map_err(Run::refuse)?;
+                let lens = lens.as_deref().unwrap_or(peer);
                 let role = self
                     .catalog
-                    .reviewer(names.key(&lens).unwrap_or(&lens))
+                    .reviewer(names.key(lens).unwrap_or(lens))
                     .map_err(Run::refuse)?;
                 let listing = self.company.store(self.checked)?.tasks().map_err(Run::refuse)?;
                 let states = |root: &Path, commit: &str| self.merged.pin_state(root, commit);
@@ -395,7 +398,7 @@ impl Run<'_, '_> {
                     .pins(&states)
                     .of(session.pin.as_str(), listing.task_of(&pr.to_string()))
                     .map_err(Run::refuse)?;
-                pin.require(&[&role.key, "reviewer"]).map_err(Run::refuse)?;
+                pin.require(&[&role.key, peer]).map_err(Run::refuse)?;
                 let manager = self.manager(session.manager)?;
                 let personality = pin.personality().map_err(Run::refuse)?;
                 let reviewer = Reviewer {

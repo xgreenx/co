@@ -386,7 +386,83 @@ fn a_push_is_judged_only_for_a_branch_git_accepts() {
 #[test]
 fn a_standing_member_holds_any_role_but_the_manager_s() {
     let roles = build().staff_roles().expect("roles.toml reads");
-    assert_eq!(roles, BTreeSet::from(["auditor", "developer"].map(String::from)));
+    assert_eq!(
+        roles,
+        BTreeSet::from(
+            [
+                "architect",
+                "auditor",
+                "code-owner",
+                "developer",
+                "release-operator",
+                "security-auditor",
+                "team-lead"
+            ]
+            .map(String::from)
+        )
+    );
+}
+
+/// A review or an agreement no role of the company gives is refused with the place that asks for it, and so is a company
+/// without a manager; a review one of several roles gives stands. Breaks, each in turn, in `Config::seated`: leave out
+/// `always`, the importances, the questions or the gates; take a role on a company brief for one that reviews; ask each
+/// role of a group; and in `Build::roles`, ask for no manager.
+#[test]
+fn what_no_role_of_the_company_can_give_is_refused_when_the_tables_load() {
+    let refused = |file: &str, from: &str, to: &str| {
+        let company = Rewritten::new();
+        // A table refuses a position approvals.toml does not list before the roles are asked.
+        company.rewrite(
+            "approvals.toml",
+            "roles = [",
+            "roles = [\"auditor\", \"baker\", \"cook\",",
+        );
+        company.rewrite(file, from, to);
+        Config::load(&company.build()).err().map(|why| why.to_string())
+    };
+    let always = "always = [[\"developer\"]]";
+    for (file, from, to, place) in [
+        (
+            "routing.toml",
+            always,
+            "always = [[\"cook\"]]",
+            "review.always of routing.toml asks for cook,",
+        ),
+        (
+            "routing.toml",
+            always,
+            "always = [[\"auditor\"]]",
+            "review.always of routing.toml asks for auditor,",
+        ),
+        (
+            "routing.toml",
+            "design = [[\"architect\"]]",
+            "design = [[\"cook\", \"baker\"]]",
+            "review.importance design of routing.toml, for docs/design.md, !odd/** in acme/app asks for cook or baker,",
+        ),
+        (
+            "routing.toml",
+            "agree = \"architect\"",
+            "agree = \"cook\"",
+            "triage question interface of routing.toml asks for cook,",
+        ),
+        (
+            "approvals.toml",
+            "\"acme/site\" = [[\"code-owner\"]]",
+            "\"acme/site\" = [[\"cook\"]]",
+            "gate.merge of approvals.toml, for acme/site asks for cook,",
+        ),
+    ] {
+        let why = refused(file, from, to).unwrap_or_else(|| panic!("{to} loads"));
+        assert!(why.starts_with(place), "{why}");
+        assert!(why.contains("which no role of roles.toml gives"), "{why}");
+    }
+    assert_eq!(
+        refused("routing.toml", always, "always = [[\"cook\", \"developer\"]]"),
+        None
+    );
+    let why = refused("roles.toml", "[role.manager]", "[role.boss]").expect("no manager");
+    assert!(why.starts_with("roles.toml has no role.manager"), "{why}");
 }
 
 /// A role goes by its key and by what the company calls it. Break: leave the key out of `key`, and a store's older words

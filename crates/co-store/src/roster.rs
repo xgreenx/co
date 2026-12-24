@@ -9,8 +9,8 @@ use std::time::SystemTime;
 
 use co_core::company::OWNER;
 use co_core::{
-    At, Build, ConfigError, DEVELOPER, MANAGER, Minute, REVIEWER, Refusal, Refuses, StaffLimits, StoreJson, TEAM_LEAD,
-    WordId, json_lines,
+    At, Build, CompanyRoles, ConfigError, MANAGER, Minute, Refusal, Refuses, StaffLimits, StoreJson, TEAM_LEAD, WordId,
+    json_lines,
 };
 use co_session::prompt::Prompted;
 use jiff::Timestamp;
@@ -431,11 +431,6 @@ impl Roster {
         }
     }
 
-    /// The review position a standing member's verdict counts for: the reviewer card reviews as the peer developer.
-    pub fn position_of(role: &str) -> &str {
-        if role == REVIEWER { DEVELOPER } else { role }
-    }
-
     /// The members on the staff, in the order hired.
     pub fn members(&self) -> &[Member] {
         &self.members
@@ -451,7 +446,7 @@ impl Roster {
                 .map(|member| Sitter {
                     session: member.session.clone(),
                     name: member.name.clone(),
-                    position: Roster::position_of(&member.role).to_owned(),
+                    position: CompanyRoles::position_of(&member.role).to_owned(),
                 })
                 .collect(),
             limits: limits.clone(),
@@ -585,7 +580,7 @@ impl Roster {
         let leads: BTreeSet<&str> = self
             .members
             .iter()
-            .filter(|m| Roster::position_of(&m.role) == TEAM_LEAD)
+            .filter(|m| CompanyRoles::position_of(&m.role) == TEAM_LEAD)
             .map(|m| m.session.as_str())
             .collect();
         let mut none = BTreeSet::new();

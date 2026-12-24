@@ -6,7 +6,7 @@ use std::fs;
 use std::time::SystemTime;
 
 use co_core::company::{OWNER, OWNER_LOGIN, OWNER_WORD};
-use co_core::{At, Build, Env, Home, PANEL, Refusal, WATCHER};
+use co_core::{At, Build, CompanyRoles, Env, Home, PANEL, Refusal, WATCHER};
 use co_fixtures::Suite;
 use co_fixtures::store::GitStore;
 use co_session::prompt::Prompted;
@@ -408,7 +408,7 @@ fn the_harness_of_each_member_answers_who_runs_in_claude_code() {
 
 #[test]
 fn a_reviewer_counts_for_the_developer_position() {
-    let positions = ["reviewer", "developer", "architect", "team-lead"].map(Roster::position_of);
+    let positions = ["reviewer", "developer", "architect", "team-lead"].map(CompanyRoles::position_of);
     assert_eq!(positions, ["developer", "developer", "architect", "team-lead"]);
 }
 

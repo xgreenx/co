@@ -2364,6 +2364,7 @@ impl Office {
             hearing: Arc::new(Unasked),
             clock: Arc::new(Stopped),
             limits: Arc::default(),
+            roles: Arc::new(Build::compiled().roles().expect("the roles")),
         };
         Managers::of(&sending, &self.home, &self.state)
     }
