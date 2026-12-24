@@ -716,7 +716,8 @@ for (const { kept, gold } of [
   })
 }
 
-// Break: have `passes()` in tint.js put new vectors in place of the old: the shaders keep the old ones.
+// Breaks: have `passes()` in tint.js make new uniforms in place of the old: the shaders keep the old ones. Leave out the
+// line on `:popover-open` in hands.js: in Safari the panel stays.
 test('a press in the look changes the sun at once, and the choice stays', async ({ company, page }, info) => {
   await company.open()
   await enter(page, true)
@@ -762,6 +763,22 @@ test('colours change by themselves only once asked, and never where less motion 
   expect(kept.asked).not.toContain('blue')
 })
 
+// Break: leave `pass?.to(1)` out of `close()` in chooser.js: the light stops half way.
+test('a space closed while its colours change keeps the ones chosen', async ({ company, page }) => {
+  await company.open()
+  const { closed, chosen } = await page.evaluate(async () => {
+    const files = ['chooser', 'tint', 'colours'].map((name) => import(`/space/look/${name}.js`))
+    const [{ chooser }, { tint }, { SUNS }] = await Promise.all(files)
+    const one = chooser(document.body.appendChild(document.createElement('div')), () => {})
+    document.querySelector<HTMLElement>('[aria-label=Sun] button:nth-of-type(2)')!.click()
+    one.step(0.4, false)
+    one.close()
+    const { sun } = JSON.parse(localStorage.getItem('space-colours')!)
+    return { closed: tint.light.value.toArray() as number[], chosen: SUNS[sun].light as number[] }
+  })
+  chosen.forEach((part, i) => expect(closed[i]).toBeCloseTo(part))
+})
+
 // Break: give the bar's buttons their wide ends again in space.css.
 test('the bar with the look in it stays one row', async ({ company, page }) => {
   await company.open()
@@ -772,7 +789,7 @@ test('the bar with the look in it stays one row', async ({ company, page }) => {
   expect(bar.height).toBeLessThan(button.height * 1.5)
 })
 
-// Break: leave out `bar.hidePopover()` in chooser.js: the menu stays over the space.
+// Break: leave out the listener for a click on `opener` in chooser.js: the menu stays over the space.
 test('in a narrow window the look leaves two thirds of the space to see', async ({ company, page }, info) => {
   await page.setViewportSize({ width: 390, height: 700 })
   await company.open()

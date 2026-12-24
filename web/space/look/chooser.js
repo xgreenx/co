@@ -87,7 +87,7 @@ export function chooser(bar, changed) {
   opener.addEventListener('click', (press) => {
     if (!bar.matches(':popover-open')) return
     press.preventDefault()
-    bar.hidePopover()
+    // Opened from no button, it closes the menu.
     panel.showPopover()
   })
   panel.addEventListener('toggle', () => {
@@ -113,6 +113,8 @@ export function chooser(bar, changed) {
       return !!pass && byHand
     },
     close() {
+      // The colours outlive the space: they arrive where they were going.
+      pass?.to(1)
       opener.remove()
       panel.remove()
     },
