@@ -963,11 +963,8 @@ impl<'r> Search<'r> {
             "find" => Search::found(ran),
             _ => Search::chosen(ran),
         };
-        // A path with a wildcard in its last part can end below a closed folder, and the disk is asked for whole names.
-        let named = |test: &str, pattern: &str| {
-            let last = pattern.rsplit('/').next().unwrap_or_default();
-            NAMES.contains(&test) || PATHS.contains(&test) && !last.contains(WILDCARDS)
-        };
+        // A path may name a file at any depth below a closed folder, and the disk is asked for one right in it.
+        let named = |test: &str, _: &str| NAMES.contains(&test);
         // One made of wildcards alone keeps to nothing.
         let named = Search::each_half(&args().collect::<Vec<_>>(), named)
             && names.iter().all(|name| !name.trim_matches(['*', '?', '.']).is_empty());
@@ -1100,14 +1097,6 @@ impl<'r> Search<'r> {
         held
     }
 
-    /// Whether `test` keeps a `find` to the last name of `pattern`: a path does where nothing before the end of that can
-    /// stand for a `/`.
-    fn keeps_to_name(test: &str, pattern: &str) -> bool {
-        let last = pattern.rsplit('/').next().unwrap_or_default();
-        let plain = !last.trim_start_matches('*').contains(['*', '?', '[']) && !last.ends_with('*');
-        NAMES.contains(&test) || PATHS.contains(&test) && plain
-    }
-
     /// The names that the tests of a `find` keep it to, and what they leave out.
     fn found(ran: &Ran) -> (Vec<String>, Vec<LeftOut>) {
         let (mut names, mut left) = (Vec::new(), Vec::new());
@@ -1150,7 +1139,11 @@ impl<'r> Search<'r> {
             }
         }
         names.append(&mut tested);
-        names.retain(|(test, pattern)| Search::keeps_to_name(test, pattern));
+        // A path keeps to its last name where nothing before the end of that can stand for a `/`.
+        names.retain(|(test, pattern)| {
+            let last = pattern.rsplit('/').next().unwrap_or_default();
+            NAMES.contains(test) || !last.trim_start_matches('*').contains(['*', '?', '[']) && !last.ends_with('*')
+        });
         (
             names.into_iter().flat_map(|(_, name)| Search::last(name)).collect(),
             left,
