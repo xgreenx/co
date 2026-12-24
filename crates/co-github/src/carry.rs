@@ -679,7 +679,8 @@ impl<'a> Carry<'a> {
     }
 
     fn lines(&mut self, repo: &Repo, base: &str, head: &str, whole: bool) -> Result<Lines> {
-        Lines::of(&self.compare(repo, base, head)?, whole)
+        let compare = self.compare(repo, base, head)?;
+        Lines::of(&compare, whole)
     }
 
     /// A compare between two commits never changes, so it is kept, and so is the answer that its list of files is cut
