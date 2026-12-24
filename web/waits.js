@@ -5,13 +5,13 @@ import { answer, listed, missing, whole } from './waiting.js'
 
 /** @import { Parts } from './answers.js' */
 /** @import { buttons } from './press.js' */
-/** @import { forms } from './say/say.js' */
+/** @import { ways } from './say/ways.js' */
 
 /**
  * @param {HTMLElement} view
  * @param {ReturnType<typeof buttons>} acts
  * @param {HTMLElement} above what stands over the list
- * @param {ReturnType<typeof forms>} says
+ * @param {ReturnType<typeof ways>} says
  */
 export function waits(view, acts, above, says) {
   const place = el('div', '')

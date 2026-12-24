@@ -37,6 +37,16 @@ test('a ready answer goes out with one click, and a typed one with one press of 
   expect(words(company)[1]?.word).toEqual({ ...word, text: 'yes, from July' })
 })
 
+/** Break: give the card and the list a set of forms each. */
+test('an answer given on the card stands in the list that is opened after it', async ({ company, page }) => {
+  writes(company, 'Item 1: yes')
+  await company.open('/#task/T-0001')
+  await page.locator('#card .tile.needs').getByRole('button', { name: /^yes/ }).click()
+  await expect.poll(() => words(company)).toHaveLength(1)
+  await page.evaluate(() => { location.hash = 'waits/1' })
+  await expect(page.locator('#waits details[open]')).toContainText('You answered: yes')
+})
+
 test('two quick clicks stop all work once', async ({ company, page }) => {
   writes(company, 'Stop all work.')
   await company.open()

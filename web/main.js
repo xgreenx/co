@@ -3,7 +3,6 @@
 import { called, clock, el, SETTLES, style } from './dom.js'
 import { map } from './map/map.js'
 import { opens, REST, stops, walk } from './needs.js'
-import { buttons } from './press.js'
 import { forms } from './say/say.js'
 import { askWord, expectPress, follow, freeDisk, lately, press, pressList, read, say } from './source.js'
 import { arrive, leave, readTo } from './visit.js'
@@ -64,14 +63,25 @@ const answered = (press) =>
   })
 /** The items with a press on its way, alone or in a list: none takes another. @type {Set<number>} */
 const sending = new Set()
-const acts = buttons(
-  { press: (sent, passkey) => answered(press(sent, passkey)), expect: (sent) => expectPress({ send: 'press', ...sent }) },
-  look,
-  draw,
-  sending,
-)
-const says = forms(askWord, (sent) => answered(say(sent)), draw)
+const says = forms(askWord, (sent) => answered(say(sent)))
 byId('say').append(...says.company)
+/** @typedef {{ acts: ReturnType<typeof import('./press.js').buttons>, says: ReturnType<typeof import('./say/ways.js').ways> }} Hand */
+/** The buttons and the forms at what waits, once a card or a list has loaded them. @type {Hand | undefined} */
+let hand
+
+/** Loads them: every card and list shares one, which knows what was pressed and answered here. @returns {Promise<Hand>} */
+async function tools() {
+  const [{ buttons }, { ways }] = await Promise.all([import('./press.js'), import('./say/ways.js')])
+  if (hand) return hand
+  const acts = buttons(
+    { press: (sent, passkey) => answered(press(sent, passkey)), expect: (sent) => expectPress({ send: 'press', ...sent }) },
+    look,
+    draw,
+    sending,
+  )
+  acts.update(parts.waits?.items ?? [])
+  return (hand = { acts, says: ways(says, draw) })
+}
 
 /** Has the disk measured anew; its mark tells when that is done. */
 function measure() {
@@ -122,7 +132,7 @@ const styled = async (script, href) => (await Promise.all([script, style(href)])
  */
 const LATER = {
   waits: async (place) => {
-    const [{ waits }, { together }] = await Promise.all([import('./waits.js'), import('./together.js')])
+    const [{ waits }, { together }, { acts, says }] = await Promise.all([import('./waits.js'), import('./together.js'), tools()])
     const several = el('div', 'several')
     const lists = together(
       several,
@@ -147,7 +157,10 @@ const LATER = {
   missed: async (place) =>
     (await styled(import('./missed.js'), 'missed.css')).missed(place, open, () => since, () => void readMissed(), () => void playBack()),
   notes: async (place) => (await import('./notes.js')).notes(place),
-  roles: async (place) => (await import('./roles.js')).roles(place, says),
+  roles: async (place) => {
+    const [{ roles }, { says }] = await Promise.all([import('./roles.js'), tools()])
+    return roles(place, says)
+  },
   wishes: async (place) => (await import('./wishes.js')).wishes(place),
   disk: async (place) => (await import('./disk.js')).disk(place, measure, free),
 }
@@ -207,7 +220,7 @@ function draw() {
   byId('more').ariaLabel = stopped ? 'More: all work stands still' : 'More'
   shape.update(parts)
   says.update(parts)
-  acts.update(waits?.items ?? [])
+  hand?.acts.update(waits?.items ?? [])
   for (const one of opened.values()) one?.update(parts, role)
   drawRole()
   drawView()
@@ -304,6 +317,8 @@ function drawView() {
 
 /** The card's script, loaded when a card is first opened. @type {typeof import('./card.js') | undefined} */
 let made
+/** Loads it with the buttons and the forms on a card. */
+const cards = async () => (await Promise.all([import('./card.js'), tools()]))[0]
 /** Where the card stands in its window. */
 const stage = el('div', 'stage')
 /** The cards of the tasks that wait, one after another, while the address was reached by their button. */
@@ -319,7 +334,7 @@ function showCard() {
 /** The address of the card that stands, once the page it names was opened. */
 let stood = ''
 const inRound = () => !!history.state?.round
-const waits = () => stops(parts, opens(acts, says))
+const waits = () => stops(parts, opens(hand?.acts, hand?.says))
 /** When the card where nothing waits any more makes room for the next. @type {ReturnType<typeof setTimeout> | undefined} */
 let passes
 /** How many cards came up so far. */
@@ -414,7 +429,7 @@ async function drawCard() {
   }
   // While the tasks are read the card's files load, and no card stands with what may no longer be shown.
   if (parts.tasks === undefined && /^#task\/T-/.test(location.hash)) {
-    void import('./card.js').catch(() => null)
+    void cards().catch(() => null)
     if (shown || rests || !dialog.open) {
       shown?.clear()
       rests?.clear()
@@ -429,7 +444,7 @@ async function drawCard() {
   /** Whether the address is that of the last stop. */
   const last = () => inRound() && location.hash === `#task/${REST}`
   if ((named() || last()) && !made) {
-    const loaded = await import('./card.js').catch(() => null)
+    const loaded = await cards().catch(() => null)
     if (!loaded && (named() || last())) {
       const again = el('button', 'button', 'Load the page again')
       again.addEventListener('click', () => location.reload())
@@ -452,12 +467,12 @@ async function drawCard() {
     rests?.clear()
     rests = undefined
   }
-  if (made && task) {
-    shown ??= made.card(stage, acts, says, close)
+  if (made && hand && task) {
+    shown ??= made.card(stage, hand.acts, hand.says, close)
     shown.show(task, parts)
     pass(task.id)
-  } else if (made && last()) {
-    rests ??= made.rest(stage, acts, says, close)
+  } else if (made && hand && last()) {
+    rests ??= made.rest(stage, hand.acts, hand.says, close)
     rests.show(parts)
     pass(REST)
   } else {

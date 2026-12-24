@@ -16,7 +16,7 @@ import { answer, listed, missing, whole } from './waiting.js'
 
 /** @import { Parts, Row, Step, Task } from './answers.js' */
 /** @import { buttons } from './press.js' */
-/** @import { forms } from './say/say.js' */
+/** @import { ways } from './say/ways.js' */
 /** @import { Wait } from './waiting.js' */
 
 export { beside } from './beside.js'
@@ -208,7 +208,7 @@ function finished() {
   }
 }
 
-/** One thing that waits on the owner. @param {ReturnType<typeof buttons>} acts @param {ReturnType<typeof forms>} says @param {HTMLElement} title gets the focus of a button that is gone */
+/** One thing that waits on the owner. @param {ReturnType<typeof buttons>} acts @param {ReturnType<typeof ways>} says @param {HTMLElement} title gets the focus of a button that is gone */
 function ask(acts, says, title) {
   const what = el('h4', 'what')
   const why = el('p', '')
@@ -234,7 +234,7 @@ function ask(acts, says, title) {
   }
 }
 
-/** The tile that waits on the owner: one question at a time, answered where it stands. @param {ReturnType<typeof tile>} one @param {ReturnType<typeof buttons>} acts @param {ReturnType<typeof forms>} says */
+/** The tile that waits on the owner: one question at a time, answered where it stands. @param {ReturnType<typeof tile>} one @param {ReturnType<typeof buttons>} acts @param {ReturnType<typeof ways>} says */
 function urgent(one, acts, says) {
   one.place.append(edge())
   const what = el('p', 'say')
@@ -317,7 +317,7 @@ function urgent(one, acts, says) {
   }
 }
 
-/** The questions under each other, each in full. @param {ReturnType<typeof buttons>} acts @param {ReturnType<typeof forms>} says @param {HTMLElement} title gets the focus of a button that is gone */
+/** The questions under each other, each in full. @param {ReturnType<typeof buttons>} acts @param {ReturnType<typeof ways>} says @param {HTMLElement} title gets the focus of a button that is gone */
 function questions(acts, says, title) {
   const place = el('div', 'asks')
   const each = asks(acts, says, title)
@@ -338,7 +338,7 @@ function questions(acts, says, title) {
   }
 }
 
-/** What waits on the owner, each with a place of its own that stays while it is drawn anew. @param {ReturnType<typeof buttons>} acts @param {ReturnType<typeof forms>} says @param {HTMLElement} title gets the focus of a button that is gone */
+/** What waits on the owner, each with a place of its own that stays while it is drawn anew. @param {ReturnType<typeof buttons>} acts @param {ReturnType<typeof ways>} says @param {HTMLElement} title gets the focus of a button that is gone */
 function asks(acts, says, title) {
   /** Each that waits, by its key. @type {Map<string, ReturnType<typeof ask>>} */
   let all = new Map()
@@ -363,7 +363,7 @@ function asks(acts, says, title) {
  * The card of what waits without a task: its questions under each other.
  * @param {HTMLElement} place
  * @param {ReturnType<typeof buttons>} acts
- * @param {ReturnType<typeof forms>} says
+ * @param {ReturnType<typeof ways>} says
  * @param {() => void} close
  */
 export function rest(place, acts, says, close) {
@@ -392,7 +392,7 @@ let spoken
 /**
  * @param {HTMLElement} place
  * @param {ReturnType<typeof buttons>} acts
- * @param {ReturnType<typeof forms>} says
+ * @param {ReturnType<typeof ways>} says
  * @param {() => void} close
  */
 export function card(place, acts, says, close) {
