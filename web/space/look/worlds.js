@@ -110,6 +110,8 @@ const AROUND = `
   float loose = 1. - firm, wide = min(reach, 1.14);
   if (loose > .01 && off < wide) {
     float deep = sqrt(wide * wide - off * off), sum = 0., solid = cover > .5 ? hit : 1e9, jump = dice(ivec3(gl_FragCoord.xy, 7)) - .5;
+    // Within a loop with a way out the chip doesn't know which size of the picture to read.
+    float level = log2(max(1., px * float(textureSize(mist, 0).x) * .5));
     vec3 light = vec3(0.), from = 1.6 * normalize(torn - vec3(.5, .2, .4));
     for (int i = 0; i < steps; i++) {
       float t = near + deep * ((float(i) + jump * .35) * 2. / float(steps) - .89);
@@ -118,8 +120,8 @@ const AROUND = `
       float r = length(p) / wide;
       vec3 q = spun(p, spin * .4 + twist * r);
       // Seen from two points outside the ball, a side of the mist for each planet: from its middle it would run out in rays.
-      vec3 bend = textureCube(mist, q + from.yzx).rgb;
-      float full = textureCube(mist, q * mix(vec3(.8, 1.5, .8), vec3(1.2, .8, 1.2), torn.x) + from + (bend - .5) * (1. + 1.4 * torn.z)).a;
+      vec3 bend = textureLod(mist, q + from.yzx, level).rgb;
+      float full = textureLod(mist, q * mix(vec3(.8, 1.5, .8), vec3(1.2, .8, 1.2), torn.x) + from + (bend - .5) * (1. + 1.4 * torn.z), level).a;
       float a = smoothstep(.36, .74, full + .22 - r * r * (.30 + .5 * bend.g)) * smoothstep(1., .72, r) * min(1., loose * 1.6);
       // Where it looks less often, each look counts for more.
       a = 1. - pow(1. - .52 * a, 9. / float(steps));
