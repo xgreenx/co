@@ -105,6 +105,11 @@ impl Home {
         self.page_socket(id).with_file_name("page-internet.sock")
     }
 
+    /// The socket for the company's application in Slack, beside the daemon's.
+    pub fn slack_socket(&self, id: &StoreId) -> PathBuf {
+        self.daemon_socket(id).with_file_name("slack.sock")
+    }
+
     /// The co daemon's own folder for the store `id`: its message log and what it keeps between runs.
     pub fn state_dir(&self, id: &StoreId) -> PathBuf {
         self.0.join(".local").join("state").join("co").join(id.as_str())
