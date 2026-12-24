@@ -32,8 +32,10 @@ test('a press on a crystal opens what we know, and the look has a switch for the
   company.answers['page.decisions'] = { decisions: [], next: null, unread: 0 }
   await company.open()
   await page.evaluate(drawNothing)
-  if (await page.locator('#more').isVisible()) await page.locator('#more').click()
+  await company.unfold()
   await page.getByRole('button', { name: 'In 3D' }).click()
+  // A phone's menu still lies over the sky.
+  if (await page.locator('#under').isVisible()) await page.keyboard.press('Escape')
   await expect.poll(() => crystal(page)).not.toBeNull()
   await page.getByRole('button', { name: 'Look' }).click()
   const pressed = page.getByRole('button', { name: 'What members learned as crystals' })

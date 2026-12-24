@@ -2,6 +2,7 @@
 
 import type { Page } from '@playwright/test'
 import type { OwnerSaid } from '../answers.js'
+import { DUST } from '../space/look/stones.js'
 import { type Company, drawNothing, expect as soon, test } from './open.js'
 
 test.use({ viewport: { width: 900, height: 600 } })
@@ -153,6 +154,22 @@ test('from afar the newest are seen, and the others come up slowly as the eye co
   expect(soon).toHaveLength(40)
   expect(bright(soon)).toBe(13)
   expect(bright(await stars.frame(14, 100))).toBe(40)
+})
+
+// Break: leave `count < room` out of `frame`.
+test('close to a task of a thousand decisions all that floats keeps to 3,000 points, while one falls in too', async ({ company, page }) => {
+  const thousand = Array.from({ length: 1000 }, (_, i) => one(3000 - i, 'T-0001'))
+  company.answers['page.decisions'] = { decisions: thousand, next: null, unread: 0 }
+  await company.open()
+  const stars = await alone(page)
+  await stars.there(3)
+  await stars.frame(11, 100)
+  const near = await stars.frame(13, 100)
+  expect(DUST + near.length).toBe(3000)
+  company.answers['page.decisions'] = { decisions: [one(3001, 'T-0001'), ...thousand], next: null, unread: 0 }
+  await stars.ask()
+  await expect.poll(async () => Math.max(...(await stars.frame(13.1, 100)))).toBe(1)
+  expect(DUST + (await stars.frame(13.2, 100)).length).toBe(3000)
 })
 
 // Break: leave the boxes out of `clear`.
