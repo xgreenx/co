@@ -126,7 +126,8 @@ pub struct Holds {
     pub known: Option<Pass>,
 }
 
-/// What a browser is given as it signs in. Each sign-in draws them anew and ends the ones before.
+/// What a browser is given as it signs in. Each sign-in draws them anew. One with proofs of the list also ends what the
+/// browser held as a known one; one that brought new proofs leaves that standing until it runs out.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Let {

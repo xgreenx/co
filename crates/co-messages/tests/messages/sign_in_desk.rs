@@ -6,9 +6,9 @@ use co_core::daemon::{Caller, Handler, Reply, Route};
 use co_core::{Clock as _, EachWay, Line, Refusal, SignIn, SiteName, Way};
 use co_messages::answer::{Asking, Identify};
 use co_messages::door::{
-    BringRoute, Brings, BroughtBy, Company, DoorNews, EnrollRoute, EntryCode, Errand, Holds, Joined, Joins, JoinsRoute,
-    Knock, Look, LookRoute, Made, Pass, Passkeys, ProveRoute, ProvenWith, Proves, SignInDesk, SignIns, SignOut,
-    SignOutRoute, SignedInRoute, SignsOut, StartRoute, Stood, TakeNewRoute, Through,
+    BringRoute, Brings, BroughtBy, CloseRoute, Company, DoorNews, EnrollRoute, EntryCode, Errand, Holds, Joined, Joins,
+    JoinsRoute, Knock, Look, LookRoute, Made, Pass, Passkeys, ProveRoute, ProvenWith, Proves, ReopenRoute, SignInDesk,
+    SignIns, SignOut, SignOutRoute, SignedInRoute, SignsOut, StartRoute, Stood, TakeNewRoute, TakeOffRoute, Through,
 };
 use co_messages::messages::mailroom::{History, Mailroom};
 use co_messages::messages::room::Room;
@@ -252,4 +252,28 @@ fn a_browser_that_is_signed_in_closes_the_page_and_the_managers_hear_the_code() 
     let code = list.closed.expect("it is closed").code.to_string();
     assert!(desk.told().last().is_some_and(|text| text.contains(&code)));
     assert!(desk.asks::<SignedInRoute>(2, &()).is_err(), "a developer reads no list");
+}
+
+/// Breaks: take a proof off for whoever asks; close the page for them; open it again for them, once the owner typed its
+/// code into their conversation.
+#[test]
+fn a_member_who_is_no_manager_changes_nothing_of_who_signs_in() {
+    let desk = Desk::open();
+    desk.asks::<TakeNewRoute>(1, &()).expect("open");
+    let joined = desk.brings(None, BroughtBy::Account(back(Errand::Join)));
+    desk.types(&joined.code);
+    let enrolled = desk.asks::<EnrollRoute>(1, &joined.code).expect("on the list");
+    let proof = enrolled.added[0].0.n;
+
+    assert!(desk.asks::<TakeOffRoute>(2, &proof).is_err());
+    assert!(desk.asks::<CloseRoute>(2, &()).is_err());
+    let list = desk.asks::<SignedInRoute>(1, &()).expect("the list");
+    assert_eq!(list.proofs.iter().map(|kept| kept.n).collect::<Vec<_>>(), [proof]);
+    assert!(list.closed.is_none());
+
+    let code = desk.asks::<CloseRoute>(1, &()).expect("closed").code;
+    desk.office.said(DEV, &code.to_string(), true, desk.clock.now());
+    assert!(desk.asks::<ReopenRoute>(2, &()).is_err());
+    let list = desk.asks::<SignedInRoute>(1, &()).expect("the list");
+    assert!(list.closed.is_some());
 }
