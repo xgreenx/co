@@ -2,7 +2,7 @@
 # "program:<file>", a program in this folder, with " as <login>" behind it where GitHub shows another login for it.
 # One for every repository, or a table by repository with a "*". A kind that is left out stays as it is shown here for "*".
 
-# What a member starts: `co pr merge`, `gh`, `git push`. Only a merge can be a program's.
+# What a member starts: `co pr merge` and `gh`. Only a merge can be a program's. Nothing reads `push` yet.
 [act]
 merge = "owner"
 approve = "app"

@@ -681,11 +681,11 @@ impl VerdictArgs {
             clone: self.clone.as_deref(),
         })?;
         let recorded = task
-            .verdicts
-            .last()
+            .verdicts()
+            .next_back()
             .ok_or_else(|| Refusal::new(format!("{} holds no verdict", task.id)))?;
-        out.print(Recorded(&recorded.body))?;
-        let times = task.verdict_times(&subject, task.member_id(&recorded.session), &recorded.body.role);
+        out.print(Recorded(recorded.body))?;
+        let times = task.verdict_times(&subject, task.member_id(recorded.session), &recorded.body.role);
         if let [.., found, _] = times.as_slice() {
             for word in &words {
                 out.print(format_args!("left open by {}\n", word.said(&task, &subject, *found)))?;
@@ -711,7 +711,7 @@ impl VerdictArgs {
         if let Some(pr) = pr.as_ref().filter(|_| at_head) {
             let asked = Asked { task: &task, pr };
             Post::landed(
-                post.answer(&asked, task.member_id(&recorded.session), &recorded.body),
+                post.answer(&asked, task.member_id(recorded.session), recorded.body),
                 format!("the answer to the ask for a review of {pr}"),
             );
         }
@@ -1654,10 +1654,10 @@ impl Written<'_> {
     /// Says that the PR's developer did not hear of the `changes` just recorded, and how the writer tells it; nothing
     /// after another verdict, or the developer's own.
     fn untold(&self, out: &mut dyn Write) -> Result<(), Refusal> {
-        let Some(verdict) = self.task.verdicts.last() else {
+        let Some(verdict) = self.task.verdicts().next_back() else {
             return Ok(());
         };
-        let writer = self.task.member_id(&verdict.session);
+        let writer = self.task.member_id(verdict.session);
         let developer = self.task.developer(self.url, &self.roster.fired);
         if let Some(to) = developer.filter(|to| *to != writer && verdict.body.decision == Decision::Changes) {
             let label = self.label(to);

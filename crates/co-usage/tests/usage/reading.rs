@@ -1,10 +1,13 @@
 //! A transcript read on from where the last read ended, and a turn's and an agent's span.
 
 use std::fs;
+use std::sync::Arc;
 
 use co_store::board::Listed;
 use co_usage::Ask;
-use co_usage::log::{Cursor, Kind, Log as Read, PIECE};
+use co_usage::log::{Cursor, Entry, Kind, Log as Read, PIECE};
+use co_usage::refs::Words;
+use co_usage::turn::Turn;
 use jiff::Timestamp;
 
 use crate::fixture::{Company, Counts, Line, Log, Reading, listed, seat};
@@ -37,6 +40,20 @@ fn a_transcript_is_read_on_from_the_last_whole_line() {
         log.cursor.offset(),
         fs::metadata(&transcript.0).map_or(0, |meta| meta.len())
     );
+}
+
+#[test]
+fn logs_whose_turns_name_one_task_hold_its_text_once() {
+    let turn = || Entry::Turn(Turn::new(None, vec!["T-0001".to_owned()], false));
+    let mut words = Words::default();
+    let logs = [(); 2].map(|()| {
+        let mut log = Read::new(Kind::Session);
+        log.add(&[turn()], &mut words);
+        log
+    });
+    let [first, second] = logs.map(|log| Arc::clone(&log.turns[0].named[0]));
+    assert_eq!(*first, *"T-0001");
+    assert!(Arc::ptr_eq(&first, &second));
 }
 
 /// The developer `local_d`, whose Claude id is `d`, on two tasks.

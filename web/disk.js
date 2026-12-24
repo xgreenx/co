@@ -1,8 +1,9 @@
 // The disk: what can be deleted because it can be made again, one press that deletes it, and what became of it.
 
+import { docker } from './docker.js'
 import { el, moment, once, style } from './dom.js'
 
-/** @import { DiskKind, DiskLook, DiskRun, Freeing, Parts, Refused } from './answers.js' */
+/** @import { DiskKind, DiskLook, DiskRun, DockerAsked, DockerWish, Freeing, Parts, Refused } from './answers.js' */
 
 // The style comes with the script.
 await style('disk.css')
@@ -52,8 +53,9 @@ function ran({ began, ended, free_before, free_after, went, stays, docker }, kin
  * @param {HTMLElement} place
  * @param {() => void} look measures the disk anew
  * @param {(marks: string[]) => Promise<Freeing | Refused>} press
+ * @param {(wish: DockerWish['wish']) => Promise<DockerAsked | Refused>} wish
  */
-export function disk(place, look, press) {
+export function disk(place, look, press, wish) {
   /** The answer that is drawn. @type {DiskLook | null | undefined} */
   let now
   /** What the owner ticked or unticked; every other kind stands as the answer has it. @type {Map<string, boolean>} */
@@ -114,6 +116,8 @@ export function disk(place, look, press) {
     return made
   }
 
+  const machine = docker(wish, button, () => draw())
+
   function drawn() {
     if (now === undefined) return [el('p', 'none quiet', 'Reading the disk…')]
     const again = button('look-again', 'Look again', look, busy || runs() || !!now?.looking)
@@ -141,7 +145,7 @@ export function disk(place, look, press) {
   function draw() {
     const open = new Set([...place.querySelectorAll('details[open]')].map(({ id }) => id))
     const focus = place.contains(document.activeElement) ? document.activeElement?.id : undefined
-    place.replaceChildren(...drawn())
+    place.replaceChildren(...drawn(), ...(now?.docker ? machine(now.docker) : []))
     for (const one of place.querySelectorAll('details')) one.open = open.has(one.id)
     if (focus) document.getElementById(focus)?.focus({ preventScroll: true })
   }

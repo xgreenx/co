@@ -34,6 +34,7 @@ pub mod cmd {
     mod reading;
     pub mod roles;
     pub mod run;
+    pub mod self_merge;
     pub mod settings;
     pub mod shims;
     pub mod slack;
@@ -69,9 +70,9 @@ use cmd::{
     agent::AgentArgs, awaited::WaitCommand, company::CompanyArgs, daemon::DaemonArgs, disk::DiskArgs,
     docker::DockerArgs, hook::HookArgs, knowledge::KnowledgeArgs, ledger::LedgerArgs, limits::LimitsArgs,
     memory::MemoryArgs, msg::MsgArgs, page::PageArgs, prs::PrsArgs, question::AnswerArgs, question::AskArgs,
-    roles::RolesArgs, run::RunCommand, settings::SettingsArgs, shims::ShimsArgs, slack::SlackCommand, staff::StaffArgs,
-    task::TaskArgs, timeout::TimeoutArgs, update::CommandsArgs, update::UpdateArgs, usage::UsageArgs, watch::WatchArgs,
-    word::WordCommand,
+    roles::RolesArgs, run::RunCommand, self_merge::SelfMergeCommand, settings::SettingsArgs, shims::ShimsArgs,
+    slack::SlackCommand, staff::StaffArgs, task::TaskArgs, timeout::TimeoutArgs, update::CommandsArgs,
+    update::UpdateArgs, usage::UsageArgs, watch::WatchArgs, word::WordCommand,
 };
 use co_core::company::{Settings, SettingsError};
 use co_core::daemon::{self, Daemon, NoSocket, Socket, StoreId, StoreKind};
@@ -795,6 +796,9 @@ pub enum Area {
     /// Where each pull request whose link is on standard input stands: its state, its head's checks, and how old an
     /// answer GitHub did not renew is.
     Prs(PrsArgs),
+    /// Which merge lines merge by themselves.
+    #[command(subcommand)]
+    SelfMerge(SelfMergeCommand),
     /// What could go from this machine's disk because it can be built or fetched again: old build folders and caches.
     /// It deletes nothing.
     Disk(DiskArgs),
@@ -838,6 +842,7 @@ impl Command for Area {
             Area::Knowledge(args) => args.queue(),
             Area::Usage(args) => args.queue(),
             Area::Prs(args) => args.queue(),
+            Area::SelfMerge(args) => args.queue(),
             Area::Disk(args) => args.queue(),
             Area::Docker(args) => args.queue(),
             Area::Run(args) => args.queue(),
@@ -879,6 +884,7 @@ impl Command for Area {
             Area::Knowledge(args) => checked.hand(ctx, args),
             Area::Usage(args) => checked.hand(ctx, args),
             Area::Prs(args) => checked.hand(ctx, args),
+            Area::SelfMerge(args) => checked.hand(ctx, args),
             Area::Disk(args) => checked.hand(ctx, args),
             Area::Docker(args) => checked.hand(ctx, args),
             Area::Run(args) => checked.hand(ctx, args),
