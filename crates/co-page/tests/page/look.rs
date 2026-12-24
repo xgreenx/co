@@ -18,12 +18,12 @@ fn look(page: &str) -> Result<PageLook, Refusal> {
 
 /// Break: leave out a table, or name an orbit otherwise than the tasks do.
 #[test]
-fn a_company_names_its_creatures_and_orbits() {
-    let page = "unnamed = []\n[creatures]\ndeveloper = \"dart\"\n[orbits]\nnow = \"This week\"\n";
+fn a_company_names_its_creatures_emblems_and_orbits() {
+    let page = "unnamed = []\n[creatures]\ndeveloper = \"dart\"\n[sigils]\nreviewer = \"eye\"\n[orbits]\nnow = \"This week\"\n";
     let answer = serde_json::to_string(&look(page).expect("an answer")).expect("it writes");
     assert_eq!(
         answer,
-        r#"{"creatures":{"developer":"dart"},"orbits":{"now":"This week"}}"#
+        r#"{"creatures":{"developer":"dart"},"sigils":{"reviewer":"eye"},"orbits":{"now":"This week"}}"#
     );
 }
 
@@ -33,11 +33,14 @@ fn a_company_that_names_none_has_a_look() {
     assert_eq!(look("unnamed = []\n").expect("an answer"), PageLook::default());
 }
 
-/// Break: take a creature for any role, or an orbit of any name.
+/// Break: take a creature or an emblem for any role, or an orbit of any name.
 #[test]
 fn a_misspelt_role_or_orbit_is_refused() {
-    let role = look("unnamed = []\n[creatures]\ndevelloper = \"dart\"\n").expect_err("no such role");
-    assert!(role.to_string().contains("develloper"), "{role}");
+    for (table, word) in [("creatures", "dart"), ("sigils", "code")] {
+        let page = format!("unnamed = []\n[{table}]\ndevelloper = \"{word}\"\n");
+        let role = look(&page).expect_err("no such role").to_string();
+        assert!(role.contains("develloper") && role.contains(table), "{role}");
+    }
     let orbit = look("unnamed = []\n[orbits]\nsoon = \"Soon\"\n").expect_err("no such orbit");
     assert!(orbit.to_string().contains("soon"), "{orbit}");
 }
