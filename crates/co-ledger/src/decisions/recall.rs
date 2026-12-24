@@ -279,6 +279,12 @@ impl Named {
 }
 
 impl Ledger {
+    /// A line for each decision that `id` replaced.
+    fn superseded(&self, id: DecisionId) -> impl Iterator<Item = String> {
+        let older = self.replaced(id).iter();
+        older.map(|older| format!("supersedes {}", older.line()))
+    }
+
     /// Decision `id` as its bare id prints it for `asker`: its line and how it stands; all of the owner's words when they
     /// run past their first line; the decisions it superseded; then those that superseded it, nearest first, down to the
     /// current one. None when the ledger records no decision `id`.
@@ -290,11 +296,7 @@ impl Ledger {
         if said.count() > 1 {
             lines.push(format!("words: \"{}\"", decision.words.one_line()));
         }
-        lines.extend(
-            self.replaced(id)
-                .iter()
-                .map(|older| format!("supersedes {}", older.line())),
-        );
+        lines.extend(self.superseded(id));
         lines.extend(
             self.replacing(id)
                 .iter()
@@ -363,11 +365,7 @@ impl<'r> Found<'r> {
             Record::Decision(decision, standing) => (
                 decision.line(),
                 standing.told(),
-                ledger
-                    .replaced(decision.id)
-                    .iter()
-                    .map(|older| format!("supersedes {}", older.line()))
-                    .collect(),
+                ledger.superseded(decision.id).collect(),
                 standing.state == State::Holds,
             ),
             Record::Unit(unit, _) => (unit.head(), String::new(), vec![unit.numbered()], false),

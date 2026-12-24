@@ -12,7 +12,7 @@ use regex::{Captures, Regex};
 pub use label::{Label, unmarked};
 
 use crate::pattern;
-use crate::text::{Beginning as _, OneLine as _, word};
+use crate::text::{Beginning as _, Cell as _, word};
 
 /// The `state` of a plan row whose work is over; any other value, an empty cell included, leaves it open.
 const CLOSED: [&str; 2] = [DONE, DROPPED];
@@ -566,7 +566,7 @@ impl Plan {
     /// table and its heading are added at the end where the plan has none. Every other line stays as written.
     pub fn with_row(&self, heading: &str, header: &[&str], cells: &[&str]) -> String {
         let row = |cells: &[&str]| {
-            let cells: Vec<String> = cells.iter().map(|cell| cell.one_line().replace('|', "\\|")).collect();
+            let cells: Vec<String> = cells.iter().map(|cell| cell.cell()).collect();
             format!("| {} |\n", cells.join(" | "))
         };
         let same = |table: &&Table| table.under.as_deref() == Some(heading) && table.header == header;
