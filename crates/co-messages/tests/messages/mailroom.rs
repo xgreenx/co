@@ -510,8 +510,8 @@ fn a_members_messages_are_every_one_to_or_from_it_read_or_not_from_the_history_o
     assert_eq!(ids(&room.written().messages("local_other").expect("a read")), [id(5)]);
 }
 
-/// Whether the owner's hold was told, and to whom, is read from the watcher's lines alone. Breaks: `Written::told` counting
-/// another sender's line, or one from before the moment.
+/// Whether the owner's hold was told, and to whom, is read from the watcher's lines alone. Breaks: count another
+/// sender's line, or one from before the moment; or read the whole log, which takes longer with each message.
 #[test]
 fn the_watcher_s_texts_since_a_moment_name_who_heard_each() {
     let log = Log::started();
@@ -535,7 +535,17 @@ fn the_watcher_s_texts_since_a_moment_name_who_heard_each() {
         word(9, 63, LEAD, &["local_e"], &HELD),
     ])
     .expect("an append");
-    let told = room.written().told(at() + Duration::from_secs(60)).expect("a read");
+    let mut kept = log.lines();
+    let other = kept
+        .iter_mut()
+        .find(|line| line.contains("local_e"))
+        .expect("another sender's line");
+    *other = other.replacen("local_e", "local_f", 1);
+    log.write(&kept);
+    let told = room
+        .watcher_lines(at() + Duration::from_secs(60))
+        .heard()
+        .expect("a read of the watcher's lines alone");
     let heard = |to: &[&str]| to.iter().map(|to| (*to).to_owned()).collect::<HashSet<String>>();
     assert_eq!(
         told,

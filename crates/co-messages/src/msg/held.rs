@@ -82,12 +82,11 @@ impl HoldNotices {
         let held = roster.hold.is_some();
         let text: &str = if held { &HELD } else { &LIFTED };
         let unread = |e: &dyn fmt::Display| Refusal::new(format!("the daemon cannot read its log: {e}"));
-        // The whole log is read outside the mailroom's lock: the read takes seconds, which every send would wait out.
         let turn = self.turn.lock().whole();
         let told = self
             .room
-            .read(|mailroom| mailroom.written())
-            .told(since)
+            .read(|mailroom| mailroom.watcher_lines(since))
+            .heard()
             .map_err(|e| unread(&e))?;
         if told.contains_key(text) {
             return Ok(None);
