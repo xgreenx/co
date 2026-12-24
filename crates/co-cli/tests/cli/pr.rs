@@ -299,7 +299,7 @@ fn a_first_link_that_routes_a_task_says_so_and_tells_its_team_lead_once() {
          interface, core, security, performance)."
     );
     assert!(ran.out.starts_with(&format!("{told}\n")), "{}", ran.out);
-    assert_eq!(case.inbox("team-lead"), std::slice::from_ref(&told));
+    assert_eq!(case.inbox("team-lead"), slice::from_ref(&told));
     assert_eq!((case.inbox("developer"), case.inbox("manager")), (vec![], vec![]));
     let ran = case.co("developer", &["pr", "link", &task, LATER], &checkout.path());
     assert_eq!((ran.code, ran.err.as_str()), (Some(0), ""), "{}", ran.out);

@@ -8,7 +8,7 @@ use co_fixtures::github::FakeGitHub;
 use co_fixtures::pr;
 use co_fixtures::tasks::{HEAD, URL, commit_id, pull, subject, verdict_of};
 use co_ledger::Signature;
-use co_ledger::decisions::{Ends, Ledger, Level, Reach};
+use co_ledger::decisions::{Ends, Ledger, Level};
 use co_review::merge::MergeRequest;
 
 use crate::fixture::{Desk, LATER, Outcome, SECOND_REPO, Told};
@@ -154,10 +154,9 @@ fn only_a_decision_that_holds_for_the_request_says_yes() -> Outcome {
 
     for (level, ends) in [
         (whole(&desk.task)?, Ends::Used),
-        (Level::Repository(pr.repo.clone()), Ends::Replaced),
+        (Level::Repository(pr.repo), Ends::Replaced),
         (Level::Company, Ends::Replaced),
     ] {
-        Reach::of(level.clone(), ends.clone())?;
         let id = desk.decision(TODAY, level, ends)?;
         assert_eq!(tried(id)?, Ok(Some(id)));
     }
