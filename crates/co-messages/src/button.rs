@@ -14,7 +14,7 @@ use sha2::{Digest, Sha256};
 
 use crate::button::list::ListPress;
 use crate::files::Picked;
-use crate::queue::HeldPr;
+use crate::queue::{HeldPr, SelfMergeSwitch};
 use crate::word::{Form, Word};
 
 pub mod fixed;
@@ -323,6 +323,11 @@ pub enum Sent {
         /// Which of the two.
         wish: Wish,
     },
+    /// Let complete merge lines merge by themselves, or none.
+    SelfMerge {
+        /// Which of the two.
+        switch: SelfMergeSwitch,
+    },
     /// Start no more of a list. What runs now runs to its end.
     End {
         /// The list's number.
@@ -337,11 +342,18 @@ impl Sent {
         match self {
             Sent::Press(press) | Sent::GoOn { press, .. } => Ok(Some(press.mark.clone())),
             Sent::PressList(press) => Mark::of(press).map(Some),
+            // What merges from there on, nobody presses any more; ending it takes a click alone.
+            Sent::SelfMerge {
+                switch: SelfMergeSwitch::On,
+            } => Mark::of(self).map(Some),
             Sent::Ask { .. }
             | Sent::Word(_)
             | Sent::Skip { .. }
             | Sent::FreeDisk { .. }
             | Sent::Docker { .. }
+            | Sent::SelfMerge {
+                switch: SelfMergeSwitch::Off,
+            }
             | Sent::End { .. } => Ok(None),
         }
     }
@@ -352,9 +364,12 @@ impl Sent {
             Sent::Press(press) | Sent::GoOn { press, .. } => vec![press.item],
             Sent::PressList(press) => press.items.iter().map(|pick| pick.item).collect(),
             Sent::Skip { item, .. } => vec![*item],
-            Sent::Ask { .. } | Sent::Word(_) | Sent::FreeDisk { .. } | Sent::Docker { .. } | Sent::End { .. } => {
-                Vec::new()
-            }
+            Sent::Ask { .. }
+            | Sent::Word(_)
+            | Sent::FreeDisk { .. }
+            | Sent::Docker { .. }
+            | Sent::SelfMerge { .. }
+            | Sent::End { .. } => Vec::new(),
         }
     }
 }

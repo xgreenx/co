@@ -127,6 +127,14 @@ impl AfterMerge {
 }
 
 impl MergeTable {
+    /// The repositories whose complete merge lines may merge by themselves.
+    pub fn by_itself(&self) -> &[Repo] {
+        self.by_itself
+            .as_ref()
+            .map(|table| table.repos.as_slice())
+            .unwrap_or_default()
+    }
+
     /// Whether a change of `files` may merge by itself while `job` is red on the default branch of `repo`: the job runs
     /// after a merge alone, and tests none of them.
     pub fn spares(&self, repo: &Repo, job: &str, files: &[Changed<'_>]) -> bool {

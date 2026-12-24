@@ -10,6 +10,7 @@ mod history;
 mod list;
 mod look;
 mod members;
+mod merges;
 mod notes;
 mod parts;
 mod roles;

@@ -14,6 +14,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
 use crate::messages::WatcherNotice;
+use crate::queue::SelfMergeSwitch;
 use co_core::details::Details;
 use co_core::{At, PullRequestRef, QuestionId, Repo, RunRef, TaskId, WATCHER, WordId};
 use co_github::Act;
@@ -547,6 +548,13 @@ impl Mailroom {
         holds.into_iter().flat_map(|(_, holds)| holds.clone()).collect()
     }
 
+    /// Every hold that stands, the oldest first.
+    pub fn holds_by_age(&self) -> Vec<&PrHold> {
+        let mut holds: Vec<_> = self.index.holds.values().flatten().collect();
+        holds.sort_by_key(|hold| (hold.at, hold.pr.number));
+        holds
+    }
+
     /// Whether a hold stands on any pull request.
     pub fn holds_any(&self) -> bool {
         self.index.holds.values().any(|holds| !holds.is_empty())
@@ -555,7 +563,24 @@ impl Mailroom {
     /// The switch that lets merge lines merge by themselves, while it stands. Off without one, and from a line of a
     /// kind this co does not know on, which may be a stop.
     pub fn self_merge(&self) -> Option<&Switch> {
+        self.last_self_merge()
+            .filter(|last| last.to == SelfMergeSwitch::On)
+            .map(|last| &last.switch)
+    }
+
+    /// The last switch of that, whichever way it went; none before the first, and from a line of a kind this co does not
+    /// know on.
+    pub fn last_self_merge(&self) -> Option<&SelfMergeSwitched> {
         self.index.self_merge.as_ref()
+    }
+
+    /// The records by which `switch` turns merging by itself `to`: none where it stands so already.
+    pub(crate) fn self_merge_to(&self, to: SelfMergeSwitch, switch: Switch) -> Vec<Record> {
+        match (to, self.self_merge()) {
+            (SelfMergeSwitch::On, None) => vec![Record::SelfMergeOn(switch)],
+            (SelfMergeSwitch::Off, Some(_)) => vec![Record::SelfMergeOff(switch)],
+            (SelfMergeSwitch::On, Some(_)) | (SelfMergeSwitch::Off, None) => Vec::new(),
+        }
     }
 
     /// How far `member` was shown the owner's decisions the last time; none before the first.
@@ -1106,6 +1131,15 @@ struct AskGate {
     asks: HashSet<MessageId>,
 }
 
+/// A switch of whether complete merge lines merge by themselves.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SelfMergeSwitched {
+    /// Which way.
+    pub to: SelfMergeSwitch,
+    /// By whom and when.
+    pub switch: Switch,
+}
+
 /// What the log folds to: the last messages sent, and the inbox of each member it names.
 #[derive(Debug, Default)]
 struct Index {
@@ -1130,8 +1164,8 @@ struct Index {
     holds: HashMap<PullRequestRef, Vec<PrHold>>,
     /// The ask gate, while it stands.
     gate: Option<AskGate>,
-    /// The switch that lets merge lines merge by themselves, while it stands.
-    self_merge: Option<Switch>,
+    /// The last switch of whether merge lines merge by themselves.
+    self_merge: Option<SelfMergeSwitched>,
     /// The items on the owner's list, by their numbers.
     items: BTreeMap<u32, Awaited>,
     /// The items of a task that left it, by their numbers.
@@ -1258,8 +1292,8 @@ impl Index {
                 })
             }
             Record::Ungated(_) => self.gate = None,
-            Record::SelfMergeOn(switch) => self.self_merge = Some(switch.clone()),
-            Record::SelfMergeOff(_) => self.self_merge = None,
+            Record::SelfMergeOn(switch) => self.self_merges(SelfMergeSwitch::On, switch),
+            Record::SelfMergeOff(switch) => self.self_merges(SelfMergeSwitch::Off, switch),
             Record::PrHeld(hold) => {
                 self.list_changes += 1;
                 let holds = self.holds.entry(hold.pr.clone()).or_default();
@@ -1448,6 +1482,15 @@ impl Index {
             self.ended.insert(n, EndedItem { item, at, by });
         }
         Some(item)
+    }
+
+    /// Notes that `switch` turned merging by itself `to`.
+    fn self_merges(&mut self, to: SelfMergeSwitch, switch: &Switch) {
+        self.list_changes += 1;
+        self.self_merge = Some(SelfMergeSwitched {
+            to,
+            switch: switch.clone(),
+        });
     }
 
     /// Notes the task that `details` puts the item `n` in.
