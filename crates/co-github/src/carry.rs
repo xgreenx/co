@@ -48,6 +48,8 @@ impl<T> Entered<T> for Mutex<T> {
 
 /// What a `Carry` reads the time from, monotonic.
 pub type Clock<'a> = Box<dyn Fn() -> Duration + 'a>;
+/// The same, for a carry several threads read.
+pub type SharedClock = Box<dyn Fn() -> Duration + Send + Sync>;
 
 /// Each commit's parents, one file each under a folder every `co` process shares. A cache: a fact it cannot read or
 /// write is asked of GitHub instead, and a wrong entry carries nothing by itself, since every comparison is still read
@@ -269,18 +271,21 @@ impl Default for Read {
 pub struct KeptCarry {
     github: Arc<dyn GitHub + Send + Sync>,
     known: Known,
-    start: Instant,
+    clock: SharedClock,
     read: Arc<Read>,
+    /// When the last read ahead began. Its lock is held through that read.
+    ahead: Mutex<Option<Duration>>,
 }
 
 impl KeptCarry {
-    /// Nothing read yet of `github`, with parents kept in `known`.
-    pub fn new(github: Arc<dyn GitHub + Send + Sync>, known: Known) -> KeptCarry {
+    /// Nothing read yet of `github`, with parents kept in `known`, timed by `clock`.
+    pub fn new(github: Arc<dyn GitHub + Send + Sync>, known: Known, clock: SharedClock) -> KeptCarry {
         KeptCarry {
             github,
             known,
-            start: Instant::now(),
+            clock,
             read: Arc::default(),
+            ahead: Mutex::default(),
         }
     }
 
@@ -288,12 +293,24 @@ impl KeptCarry {
     pub fn lend<T>(&self, ask: impl FnOnce(&mut Carry<'_>) -> T) -> T {
         ask(&mut Carry {
             github: &*self.github,
-            clock: Box::new(|| self.start.elapsed()),
+            clock: Box::new(|| (self.clock)()),
             known: self.known.clone(),
             expected: Vec::new(),
             read: self.read.clone(),
             held: false,
         })
+    }
+
+    /// Runs `read`, which reads what a pass goes on to ask, once in [`FRESH`]: whoever comes while it runs waits for it.
+    /// The time counts from its start, as each answer ages from its own read, so whoever skips it finds them fresh.
+    pub fn ahead(&self, read: impl FnOnce()) {
+        let mut began = self.ahead.enter();
+        let now = (self.clock)();
+        if began.is_none_or(|at| now.saturating_sub(at) >= FRESH) {
+            *began = Some(now);
+            read();
+        }
+        drop(began);
     }
 }
 
@@ -335,7 +352,7 @@ impl<'a> Carry<'a> {
     }
 
     /// A monotonic clock from now.
-    pub fn monotonic() -> Clock<'static> {
+    pub fn monotonic() -> SharedClock {
         let start = Instant::now();
         Box::new(move || start.elapsed())
     }
@@ -458,21 +475,21 @@ impl<'a> Carry<'a> {
     ) -> Result<bool, CarryError> {
         let given = verdict.sha.as_deref().unwrap_or_default();
         self.alone(url, |carry| {
-        carry.unfailed(url, given)?;
-        match held(carry) {
-            Ok(held) => Ok(held),
-            Err(error) if error.answered() => {
-                tracing::warn!(
-                    pr = url,
-                    given,
-                    %error,
-                    "co_github::Carry::shown: GitHub does not show that the base holds the one a verdict was given on, \
-                     so the verdict does not count"
-                );
-                Ok(false)
+            carry.unfailed(url, given)?;
+            match held(carry) {
+                Ok(held) => Ok(held),
+                Err(error) if error.answered() => {
+                    tracing::warn!(
+                        pr = url,
+                        given,
+                        %error,
+                        "co_github::Carry::shown: GitHub does not show that the base holds the one a verdict was \
+                         given on, so the verdict does not count"
+                    );
+                    Ok(false)
+                }
+                Err(error) => Err(carry.fail(url, given, error)),
             }
-            Err(error) => Err(carry.fail(url, given, error)),
-        }
         })
     }
 

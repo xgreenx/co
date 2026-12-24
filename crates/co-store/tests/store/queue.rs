@@ -359,6 +359,7 @@ fn a_queue_reads_several_prs_at_once() {
         carry: Arc::new(KeptCarry::new(
             github.clone(),
             Known::new(case.suite.root().join("known")),
+            Carry::monotonic(),
         )),
         limits: StaffLimits::default(),
     };

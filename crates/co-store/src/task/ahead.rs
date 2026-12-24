@@ -3,41 +3,42 @@
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::thread;
 
-use co_github::KeptCarry;
+use co_github::{Carry, KeptCarry};
 
 use super::Task;
 
-/// How many PRs one pass reads at once.
+/// How many PRs one read ahead looks at together.
 const AT_ONCE: usize = 8;
 
 /// Reads what a pass over tasks goes on to ask, several PRs at once.
 pub trait Ahead {
-    /// Reads which earlier verdicts count on each open PR of the open `tasks`. A read that fails is met again, and
-    /// told, by the pass itself.
+    /// Reads which earlier verdicts count on each open PR of the open `tasks`, unless a read ahead began within
+    /// [`co_github::carry::FRESH`]. A read that fails is met again, and told, by the pass itself.
     fn read_ahead(&self, tasks: &[Task]);
 }
 
 impl Ahead for KeptCarry {
     fn read_ahead(&self, tasks: &[Task]) {
-        let open = tasks.iter().filter(|task| task.open());
-        let prs: Vec<(&Task, &str)> = open
-            .flat_map(|task| task.unsettled().map(move |url| (task, url)))
-            .collect();
-        let urls: Vec<&str> = prs.iter().map(|(_, url)| *url).collect();
-        let next = AtomicUsize::new(0);
-        thread::scope(|scope| {
-            for _ in 0..AT_ONCE.min(prs.len()) {
-                scope.spawn(|| {
-                    self.lend(|carry| {
-                        carry.expect(&urls);
-                        while let Some((task, url)) = prs.get(next.fetch_add(1, Ordering::Relaxed)) {
-                            if let Err(error) = task.turns(carry).turn(url) {
-                                tracing::debug!(%error, url, "co_store::task::ahead: a PR was not read ahead");
-                            }
-                        }
-                    });
-                });
-            }
+        self.ahead(|| {
+            let open = tasks.iter().filter(|task| task.open());
+            let prs: Vec<(&Task, &str)> = open
+                .flat_map(|task| task.unsettled().map(move |url| (task, url)))
+                .collect();
+            let urls: Vec<&str> = prs.iter().map(|(_, url)| *url).collect();
+            let next = AtomicUsize::new(0);
+            let look = |carry: &mut Carry<'_>| {
+                carry.expect(&urls);
+                while let Some((task, url)) = prs.get(next.fetch_add(1, Ordering::Relaxed)) {
+                    if let Err(error) = task.turns(carry).turn(url) {
+                        tracing::debug!(%error, url, "co_store::task::ahead: a PR was not read ahead");
+                    }
+                }
+            };
+            thread::scope(|scope| {
+                for _ in 0..AT_ONCE.min(prs.len()) {
+                    scope.spawn(|| self.lend(look));
+                }
+            });
         });
     }
 }

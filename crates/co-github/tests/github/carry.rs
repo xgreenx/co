@@ -5,7 +5,7 @@ use std::cell::Cell;
 use std::collections::BTreeSet;
 use std::fs;
 use std::path::Path;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::Duration;
 
@@ -1066,7 +1066,7 @@ mod compares {
         });
         let github = Arc::new(github);
         let cache = TempDir::new().expect("a folder");
-        let carry = KeptCarry::new(github.clone(), Known::new(cache.path()));
+        let carry = KeptCarry::new(github.clone(), Known::new(cache.path()), Carry::monotonic());
         let given = verdict(&"e".repeat(40), Some(&"a".repeat(40)));
         for look in ["first", "second"] {
             let kept = carry.lend(|carry| carry.kept(URL, &"d".repeat(40), &given));
@@ -1085,7 +1085,7 @@ mod compares {
         github.together = vec![Together::new(vec![Read::Compare], 2)];
         let github = Arc::new(github);
         let cache = TempDir::new().expect("a folder");
-        let carry = KeptCarry::new(github.clone(), Known::new(cache.path()));
+        let carry = KeptCarry::new(github.clone(), Known::new(cache.path()), Carry::monotonic());
         let look = |(url, given): (&str, &str)| {
             let given = verdict(&given.repeat(40), Some(&"a".repeat(40)));
             carry.lend(|carry| carry.kept(url, &"d".repeat(40), &given))
@@ -1100,6 +1100,31 @@ mod compares {
             assert!(look(one).expect("GitHub answers"));
         }
         assert_eq!(github.reads(), reads);
+    }
+
+    /// A read ahead that took most of the minute runs again a minute after it began, and not before. Break: run each
+    /// one, or count the minute from its end.
+    #[test]
+    fn a_read_ahead_runs_once_a_minute_from_its_start() {
+        let clock = Arc::new(Mutex::new(Duration::ZERO));
+        let set = |at| *clock.lock().expect("no panic") = at;
+        let time = clock.clone();
+        let cache = TempDir::new().expect("a folder");
+        let carry = KeptCarry::new(
+            Arc::new(github()),
+            Known::new(cache.path()),
+            Box::new(move || *time.lock().expect("no panic")),
+        );
+        let second = Duration::from_secs(1);
+        let runs = Cell::new(0);
+        for (at, ran) in [(Duration::ZERO, 1), (FRESH - second, 1), (FRESH, 2)] {
+            set(at);
+            carry.ahead(|| {
+                runs.set(runs.get() + 1);
+                set(at + FRESH - second);
+            });
+            assert_eq!(runs.get(), ran, "at {at:?}");
+        }
     }
 
     /// A working set larger than `KEPT_COMPARES` keeps keys read again and evicts the oldest unread key. Break: FIFO
