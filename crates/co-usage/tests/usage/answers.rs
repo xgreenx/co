@@ -261,7 +261,8 @@ fn a_projects_folder_gone_drops_every_transcripts_spend() {
     assert_eq!(after.unlisted, 0);
 }
 
-/// Break: take a message log or session records that do not list for none, and the answer counts as whole.
+/// Breaks: take a message log or session records that do not list for none; or let the listing of the logs set the count
+/// anew after the message log was read, and an answer before the first pass ends counts as whole.
 #[test]
 fn a_message_log_or_session_records_that_do_not_list_count_as_not_read() {
     let places = |company: &Company| [company.places().messages, company.places().sessions.0];
@@ -272,6 +273,7 @@ fn a_message_log_or_session_records_that_do_not_list_count_as_not_read() {
             fs::remove_dir_all(folder).unwrap_or_else(|e| panic!("{e}"));
         }
         fs::write(folder, "").unwrap_or_else(|e| panic!("{e}"));
-        assert_eq!(company.answer(&co()).unlisted, 1, "{}", folder.display());
+        let first = company.tally().answer(&co(), Timestamp::UNIX_EPOCH).unlisted;
+        assert_eq!((first, company.answer(&co()).unlisted), (1, 1), "{}", folder.display());
     }
 }
