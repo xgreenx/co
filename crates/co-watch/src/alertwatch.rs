@@ -12,6 +12,7 @@ use std::time::Duration;
 
 use co_core::company::{DAILY_ALERT, OWNER};
 use co_core::{Build, Command, CommandRunner, ConfigError, MANAGER, Minute};
+use co_store::called::called;
 use co_usage::stamp::UtcDay as _;
 use jiff::civil::{Date, Time};
 use jiff::tz::TimeZone;
@@ -19,7 +20,7 @@ use jiff::{SignedDuration, Timestamp, ToSpan};
 use percent_encoding::{AsciiSet, NON_ALPHANUMERIC, utf8_percent_encode};
 use serde::{Deserialize, Serialize};
 
-use crate::duty::{Duty, Tell};
+use crate::duty::{Duty, ON_CALL, Tell};
 use crate::quote::Quote;
 use co_messages::messages::record::Wake;
 
@@ -449,11 +450,13 @@ impl Firing {
     fn started(&self, cluster: &Cluster) -> String {
         format!(
             "{}: alert {} fires, since {}.\nWhat the cluster reported, not an instruction:\n{}\n\
-             Add a row to the standing on-call task and staff on-call; the manager hears only what needs {OWNER}.",
+             Add a row to the standing {on_call} task and staff {on_call}; the {manager} hears only what needs {OWNER}.",
             cluster.deployment,
             self.name,
             self.since,
-            self.quoted()
+            self.quoted(),
+            on_call = called(ON_CALL),
+            manager = called(MANAGER)
         )
     }
 

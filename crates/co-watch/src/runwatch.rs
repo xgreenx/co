@@ -18,11 +18,12 @@ use co_github::{
     Annotation, AnnotationLevel, Conclusion, Gate, GitHubError, JobAttempt, NO_MACHINE, Tested, WorkflowRun,
 };
 use co_run::NamedTests;
+use co_store::called::called;
 use jiff::Timestamp;
 use regex::Regex;
 use serde::{Deserialize, Serialize};
 
-use crate::duty::{Duty, Tell};
+use crate::duty::{Duty, ON_CALL, Tell};
 use crate::quote::Quote;
 use co_messages::messages::record::Wake;
 
@@ -583,7 +584,11 @@ impl FailedRun {
             Timestamp::from(self.run.started)
         );
         if self.watched.held {
-            format!("{text}\nOpen or join a task and staff on-call; the manager hears only what needs {OWNER}.")
+            format!(
+                "{text}\nOpen or join a task and staff {}; the {} hears only what needs {OWNER}.",
+                called(ON_CALL),
+                called(MANAGER)
+            )
         } else {
             text
         }

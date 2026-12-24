@@ -12,6 +12,7 @@ use co_core::{
 use co_fixtures::Suite;
 use co_fixtures::github::{ALL_METHODS, Batch, FakeGitHub};
 use co_github::{Carries, Carry, Known, MergeMethods, MergeStatus, ReviewDecision};
+use co_store::called::called;
 use co_store::raised::{Raised, RaisedId, Stands, TaskQuestions};
 use co_store::task::{MergeState, Merger, Merges, Moves, NoCarry, Owners, Staffing, Step, Task};
 use co_store::{Plan, Row};
@@ -483,8 +484,9 @@ fn a_member_whose_position_is_not_required_objects_with_no_position_missing() {
 /// The line that asks the team lead to decide a round on the architect's changes.
 fn decide() -> String {
     format!(
-        "{URL}: decide the round on the architect changes: keep it with `changes`, or approve again to hand it back to \
-         its objector"
+        "{URL}: decide the round on the {} changes: keep it with `changes`, or approve again to hand it back to its \
+         objector",
+        called("architect")
     )
 }
 

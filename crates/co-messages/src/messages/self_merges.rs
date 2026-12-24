@@ -4,6 +4,7 @@ use std::fmt;
 
 use co_core::{PullRequestRef, Repo, Sha};
 use co_github::{Act, Seen};
+use co_store::called::called;
 use jiff::Timestamp;
 use jiff::civil::Date;
 use jiff::tz::TimeZone;
@@ -68,7 +69,8 @@ impl fmt::Display for StartedMerge {
             Some(Seen::Unknown { why, .. }) => write!(f, "nobody can tell ({})", why.trim_end())?,
             Some(Seen::Done { .. } | Seen::Runs { .. }) | None => f.write_str("started, its end is not known yet")?,
         }
-        write!(f, "; approved by {}", start.approved.join(", "))
+        let approved: Vec<String> = start.approved.iter().map(|name| called(name).to_string()).collect();
+        write!(f, "; approved by {}", approved.join(", "))
     }
 }
 

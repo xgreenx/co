@@ -9,6 +9,7 @@ use std::{iter, slice};
 
 use co_core::{Acts, At, Clock, Doer, Refusal};
 use co_github::{Act, ActError, Acting, Before, Seen};
+use co_store::called::called;
 use co_store::roster::RosterError;
 use co_store::store::Store;
 use thiserror::Error;
@@ -261,7 +262,7 @@ impl Pressing {
         Ok(Some(match conflict {
             Some(by) if held.is_empty() => Stand::Conflict { by, why, failed },
             Some(by) => {
-                let conflict = iter::once(format!("Conflict, {by} is fixing it."));
+                let conflict = iter::once(format!("Conflict, {} is fixing it.", called(&by)));
                 let why = conflict.chain(why).collect();
                 Stand::Held { by: held, why, failed }
             }

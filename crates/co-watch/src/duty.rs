@@ -34,6 +34,8 @@ use crate::watcher::Input;
 pub const RECHECK: Duration = Duration::from_secs(30);
 /// The longest a duty waits after a failed turn, so one whose next pass is a day away tries again the same day.
 pub const RETRY: Duration = Duration::from_secs(300);
+/// The role that looks into an alert, a failed run or a visitor's report.
+pub(crate) const ON_CALL: &str = "on-call";
 /// What tells a duty's thread to stop.
 const STOP: Input = Input::Stopped("duties");
 /// The folder of the duties' records in the daemon's state.

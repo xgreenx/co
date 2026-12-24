@@ -32,6 +32,7 @@ mod quiet;
 mod quote;
 mod refusals;
 mod reminders;
+mod renamed;
 mod request;
 mod ring;
 mod ringer;

@@ -13,6 +13,7 @@ use co_messages::files::{Files, Picked};
 use co_messages::messages::record::Sent;
 use co_messages::queue::{Resolve, Resolved};
 use co_messages::word::{Came, Company, Form, PauseNotices, Word, WordMail, Words};
+use co_store::called::called;
 use co_store::task::{Task, Tasks as _};
 use tempfile::TempDir;
 
@@ -371,7 +372,10 @@ fn nobody_writes_to_the_owner_but_as_an_answer() {
     };
     assert_eq!(
         Desk::ask::<SendRoute, _>(post.desk.sending.clone(), ME, &unasked).map(|sent| sent.id),
-        Err("the owner reads only an answer to his word: name that message with --re, or ask the manager.".to_owned())
+        Err(format!(
+            "the owner reads only an answer to his word: name that message with --re, or ask the {}.",
+            called("manager")
+        ))
     );
     let from_boss = post.desk.send(BOSS, "me", "is the oven off?");
     let no_word = |id| format!("{id} is no word of the owner's to you, and he reads nothing else");

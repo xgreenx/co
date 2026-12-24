@@ -21,6 +21,7 @@ use co_messages::messages::mailroom::{History, Mailroom, MailroomError};
 use co_messages::messages::record::{Record, Sent, Wake};
 use co_messages::messages::room::Room;
 use co_messages::msg::notices::{NoticeError, WakeNotices, WatcherSends};
+use co_store::called::called;
 use co_store::publish::Stall;
 use co_store::roster::Directory;
 use co_store::store::{Store, Writers};
@@ -512,8 +513,9 @@ fn unheard_tells_each_sender_of_its_unread_messages() {
         .collect();
     let text = |ids: &str| {
         format!(
-            "me has not read {ids}: its session was rung twice and sits idle. Do not wait on it: ask its team lead or \
-             another member."
+            "me has not read {ids}: its session was rung twice and sits idle. Do not wait on it: ask its {:#} or \
+             another member.",
+            called("team-lead")
         )
     };
     assert_eq!(

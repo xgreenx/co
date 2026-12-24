@@ -5,6 +5,7 @@ use std::fmt;
 
 use co_core::company::OWNER_WORD;
 use co_core::{EveryLine, HookRoom};
+use co_store::called::called;
 use serde::{Deserialize, Serialize};
 
 use crate::envelope::{Envelope, Kind, Message, Received, Sender};
@@ -41,11 +42,19 @@ impl fmt::Display for Header<'_> {
         match &envelope.sender {
             Sender::Owner(word) => write!(f, "the owner, {word},")?,
             Sender::Chat(task) => write!(f, "somebody in a chat, {task},")?,
-            Sender::Member(_) | Sender::Watcher | Sender::Panel => write!(f, "{}", envelope.name)?,
+            Sender::Member(_) | Sender::Watcher | Sender::Panel => write!(f, "{}", called(envelope.name.as_str()))?,
         }
-        write!(f, " to {}", envelope.address)?;
+        write!(f, " to {}", called(&envelope.address))?;
         if !labels.is_empty() {
-            write!(f, " ({})", labels.join(", "))?;
+            write!(
+                f,
+                " ({})",
+                labels
+                    .iter()
+                    .map(|label| called(label).to_string())
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            )?;
         }
         write!(f, " at {at}{kind}")?;
         match moved_from {

@@ -19,6 +19,7 @@ use co_messages::messages::record::Sent;
 use co_messages::messages::room::Room;
 use co_messages::messages::{HELD, LIFTED, WATCHER};
 use co_messages::msg::held::{HoldNotices, Present};
+use co_store::called::called;
 use co_store::roster::Directory;
 use co_store::store::Store;
 use jiff::Timestamp;
@@ -332,7 +333,10 @@ fn a_developer_s_ask_is_refused() {
     );
     assert_eq!(
         refused,
-        Err(format!("the word of {OWNER}'s hold belongs to the manager"))
+        Err(format!(
+            "the word of {OWNER}'s hold belongs to the {}",
+            called("manager")
+        ))
     );
     assert_eq!(desk.notices(), []);
 }

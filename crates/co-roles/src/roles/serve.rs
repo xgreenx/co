@@ -9,7 +9,8 @@ use std::collections::BTreeSet;
 use std::fmt;
 use std::path::Path;
 
-use co_core::{Build, OneLine as _, Sha, ShortSha as _};
+use co_core::{Build, MANAGER, OneLine as _, Sha, ShortSha as _};
+use co_store::called::called;
 
 use super::catalog::Catalog;
 use super::compose::Compose;
@@ -244,7 +245,7 @@ impl Roles<'_> {
             });
         let (catalog, personality) = match loaded {
             Ok(loaded) => loaded,
-            Err(e) => return format!("co roles hook: {e}. Stop and tell the manager.\n"),
+            Err(e) => return format!("co roles hook: {e}. Stop and tell the {}.\n", called(MANAGER)),
         };
         let roles = Roles {
             root,
@@ -262,8 +263,9 @@ impl Roles<'_> {
         let mut out: String = served.changed.iter().map(|l| format!("{l}\n")).collect();
         if !served.problems.is_empty() {
             out += &format!(
-                "co roles check: {}. Stop and tell the manager.\n",
-                served.problems.join("; ")
+                "co roles check: {}. Stop and tell the {}.\n",
+                served.problems.join("; "),
+                called(MANAGER)
             );
         }
         out

@@ -8,6 +8,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 use co_core::company::OWNER;
 use co_core::{At, Clock, MANAGER, Refusal};
+use co_store::called::called;
 use co_store::roster::Roster;
 use co_store::store::Store;
 use jiff::Timestamp;
@@ -56,7 +57,8 @@ impl Answer<HeldRoute> for HoldNotices {
             .is_some_and(|managers| managers.contains(me))
         {
             return Err(Refusal::new(format!(
-                "the word of {OWNER}'s hold belongs to the manager"
+                "the word of {OWNER}'s hold belongs to the {}",
+                called(MANAGER)
             )));
         }
         self.tell(Some(me))

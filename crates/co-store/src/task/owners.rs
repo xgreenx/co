@@ -4,11 +4,12 @@ use std::collections::BTreeSet;
 
 use crate::Row;
 use co_core::company::{OWNER, OWNER_WORD};
-use co_core::{MANAGER, PrState, PullRequestRef, TEAM_LEAD};
+use co_core::{MANAGER, PrState, PullRequestRef, REVIEWER, TEAM_LEAD};
 use co_github::{MergeStatus, ReviewDecision};
 use indexmap::{IndexMap, IndexSet};
 
 use super::{Carries, MergeState, Step, Turn, Turns, Who};
+use crate::called::called;
 use crate::raised::TaskQuestions;
 
 /// Whose move an open task waits on: each member that owns it, with why. With none, `held` says why the task rests: its
@@ -299,10 +300,11 @@ impl<'t, C: Carries + ?Sized> Turns<'t, '_, C> {
                 let (standing, deciding): (Vec<&str>, Vec<&str>) = notify
                     .iter()
                     .partition(|m| objecting.iter().any(|(member, _)| member == *m));
+                let decided: Vec<String> = turn.decide.iter().map(|role| called(role).to_string()).collect();
                 let why = format!(
                     "decide the round on the {} changes: keep it with `changes`, or approve again to hand it \
                      back to its objector",
-                    turn.decide.join(", ")
+                    decided.join(", ")
                 );
                 found.push(Found::new(&deciding, why, Some(pr)));
                 if !standing.is_empty() {
@@ -311,10 +313,9 @@ impl<'t, C: Carries + ?Sized> Turns<'t, '_, C> {
             }
             _ if matches!(notify.as_slice(), [only] if task.prs.get(pr).is_some_and(|author| author == only)) => {
                 let positions = Turn::positions(&turn.missing);
-                let asked = if positions.is_empty() {
-                    "its reviewers"
-                } else {
-                    &positions
+                let asked = match positions.is_empty() {
+                    true => format!("its {}s", called(REVIEWER)),
+                    false => positions,
                 };
                 let why = format!("ask {asked} for a verdict");
                 found.push(Found::new(&notify, why, Some(pr)));

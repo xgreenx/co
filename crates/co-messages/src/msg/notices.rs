@@ -9,7 +9,8 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use co_core::daemon::{Caller, Handler, Reply, Route};
-use co_core::{At, Clock, CompanyRoles, CompanySession, MANAGER, Refusal, Refuses, StaffLimits, WATCHER};
+use co_core::{At, Clock, CompanyRoles, CompanySession, MANAGER, Refusal, Refuses, StaffLimits, TEAM_LEAD, WATCHER};
+use co_store::called::called;
 use co_store::publish::{LATE, Stall};
 use co_store::store::{Store, StoreError, Unpublished};
 use jiff::Timestamp;
@@ -95,7 +96,7 @@ pub enum NoticeError {
         waiting: Unpublished,
     },
     /// This stall of this backlog was told already.
-    #[error("{waiting}: the managers were told of this already")]
+    #[error("{waiting}: the {}s were told of this already", called(MANAGER))]
     Told {
         /// What origin's branch lacks.
         waiting: Unpublished,
@@ -466,10 +467,11 @@ impl fmt::Display for Unheard<'_> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(
             f,
-            "{} has not read {}: its session was rung twice and sits idle. Do not wait on it: ask its team lead or \
+            "{} has not read {}: its session was rung twice and sits idle. Do not wait on it: ask its {:#} or \
              another member.",
-            self.name,
-            Ids(self.ids)
+            called(self.name),
+            Ids(self.ids),
+            called(TEAM_LEAD)
         )
     }
 }

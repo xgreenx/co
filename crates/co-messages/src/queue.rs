@@ -7,6 +7,7 @@ use std::path::PathBuf;
 
 use co_core::daemon::Route;
 use co_core::{At, MemberName, PullRequestRef, Refusal, TaskId};
+use co_store::called::called;
 use jiff::civil::Date;
 use jiff::tz::TimeZone;
 use jiff::{Timestamp, ToSpan as _};
@@ -274,7 +275,7 @@ pub enum SelfMerge {
 impl fmt::Display for SelfMerge {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            SelfMerge::On { by, at } => write!(f, "on since {at}, by {by}"),
+            SelfMerge::On { by, at } => write!(f, "on since {at}, by {}", called(by)),
             SelfMerge::Off => f.write_str("off"),
         }
     }
@@ -350,7 +351,7 @@ impl HeldPr {
 impl fmt::Display for HeldPr {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let HeldPr { pr, by, at, reason } = self;
-        write!(f, "{by} holds {pr} since {at}: {reason}")
+        write!(f, "{} holds {pr} since {at}: {reason}", called(by))
     }
 }
 
