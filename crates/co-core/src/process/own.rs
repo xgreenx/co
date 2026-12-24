@@ -2,12 +2,11 @@
 
 use rustix::process::{Pid as RawPid, Signal, kill_process};
 use std::fs::{self, File};
+use std::io;
 use std::path::PathBuf;
 
 use super::{Pid, ProcessStart};
-use std::io;
-
-use crate::IfThere as _;
+use crate::{IfThere as _, Replace as _};
 
 /// The record of a process a session started, at `path`: every session runs as one system user, so a name or
 /// pattern matches every session's processes. A pid the kernel gave to a later process has another start time and
@@ -42,28 +41,30 @@ impl Own {
     }
 
     /// Records this process until the returned guard drops, refused while another recorded process runs. This
-    /// process recorded already, as after an exec that kept its pid, holds it again.
+    /// process recorded already, as after an exec that kept its pid, holds it again. A record that does not read is an
+    /// error: the process it named may still run.
     pub fn hold(&self) -> Result<Owned, HoldError> {
         let me = Pid::own()
             .read()
             .map(|proc| proc.start())
             .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "this process reads as not running"))?;
         let lock = self.lock()?;
-        if let Some(running) = self.running()
+        if let Some(running) = self.running()?
             && running != me.pid
         {
             return Err(HoldError::Held(running));
         }
-        fs::write(&self.0, serde_json::to_vec(&me).map_err(io::Error::from)?)?;
+        self.0
+            .replace_with(&serde_json::to_vec(&me).map_err(io::Error::from)?)?;
         drop(lock);
         Ok(Owned { own: self.clone(), me })
     }
 
     /// Sends SIGTERM to the recorded process while it is still the one recorded: its pid, or none when none runs.
-    /// The record goes either way.
+    /// The record goes either way, but for one that does not read: it stays, and the error names it.
     pub fn stop(&self) -> io::Result<Option<Pid>> {
         let lock = self.lock()?;
-        let pid = self.running();
+        let pid = self.running()?;
         fs::remove_file(&self.0).if_there()?;
         drop(lock);
         if let Some(pid) = pid {
@@ -74,8 +75,9 @@ impl Own {
         Ok(pid)
     }
 
-    fn running(&self) -> Option<Pid> {
-        self.recorded().filter(ProcessStart::runs).map(|recorded| recorded.pid)
+    fn running(&self) -> io::Result<Option<Pid>> {
+        let recorded = self.recorded()?.filter(ProcessStart::runs);
+        Ok(recorded.map(|recorded| recorded.pid))
     }
 
     /// The lock every change of the record takes, a file beside it: a hold and a stop each read the record and then
@@ -93,8 +95,21 @@ impl Own {
         Ok(file)
     }
 
-    fn recorded(&self) -> Option<ProcessStart> {
-        serde_json::from_slice(&fs::read(&self.0).ok()?).ok()
+    /// The process recorded; none where there is no record.
+    fn recorded(&self) -> io::Result<Option<ProcessStart>> {
+        let unread = |e: io::Error| {
+            let path = self.0.display();
+            io::Error::new(
+                e.kind(),
+                format!(
+                    "the record {path} does not read ({e}): end the process it named, if it runs, and remove the file"
+                ),
+            )
+        };
+        let Some(record) = fs::read(&self.0).if_there().map_err(unread)? else {
+            return Ok(None);
+        };
+        serde_json::from_slice(&record).map(Some).map_err(|e| unread(e.into()))
     }
 }
 
@@ -107,9 +122,12 @@ impl Drop for Owned {
                 return;
             }
         };
-        if self.own.recorded().as_ref() == Some(&self.me)
-            && let Err(e) = fs::remove_file(&self.own.0).if_there()
-        {
+        let removed = match self.own.recorded() {
+            Ok(recorded) if recorded.as_ref() == Some(&self.me) => fs::remove_file(&self.own.0).if_there().map(drop),
+            Ok(_) => Ok(()),
+            Err(e) => Err(e),
+        };
+        if let Err(e) = removed {
             tracing::warn!(path = %self.own.0.display(), error = %e, "the process record stays");
         }
         drop(lock);
