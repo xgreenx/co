@@ -15,6 +15,7 @@
 )]
 
 pub mod document;
+pub mod headless;
 pub mod job;
 mod json;
 mod kept;
@@ -24,6 +25,7 @@ mod live;
 pub mod log;
 mod mail;
 pub mod refs;
+pub mod shell;
 mod spend;
 pub mod stamp;
 pub mod tally;
@@ -33,6 +35,8 @@ pub mod turn;
 mod wire;
 
 pub use document::{Ask, Document, UsageRoute};
+pub use headless::{Headless, HeadlessEnd};
 pub use job::{JobSpend, Jobs};
+pub use kept::READS;
 pub use tally::{Places, Tally};
 pub use tokens::Tokens;

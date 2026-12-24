@@ -3,10 +3,10 @@
 //! publishes the commits.
 
 mod files;
-mod fold;
 mod git;
 mod journal;
 mod live;
+mod logs;
 mod query;
 mod settle;
 mod snapshot;
@@ -16,7 +16,6 @@ mod write;
 use std::cell::Cell;
 use std::collections::hash_map::Entry;
 use std::collections::{BTreeMap, HashMap};
-use std::ffi::OsStr;
 use std::fmt;
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Write as _};
@@ -27,14 +26,16 @@ use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::thread::{self, ThreadId};
 use std::time::{Duration, Instant};
 
-use co_core::{Approvals, Clock, CommandRunner, Done, Env, Fold as _, Refusal, RunError, System, SystemClock};
+use co_core::{
+    Approvals, Clock, CommandRunner, Done, Env, Fold as _, GitDir, IfThere as _, Refusal, RunError, System, SystemClock,
+};
+use co_sys::FileLock;
 use jiff::Timestamp;
 use thiserror::Error;
 
 use crate::publish::Spawn;
 use crate::task::{Task, TaskFile};
 
-pub use fold::Fold;
 pub use journal::{JOURNAL, JOURNAL_LIMIT, JournalPlace, Journaled};
 pub use live::LiveStore;
 pub use snapshot::Snapshot;
@@ -43,8 +44,8 @@ pub use write::Write;
 
 use files::Blob;
 pub(crate) use files::OnDisk;
-use fold::Number;
 use git::Git;
+use logs::Number;
 
 /// The folder of the message log, outside every task.
 pub const MESSAGES: &str = "messages";
@@ -538,11 +539,7 @@ impl Store {
                 older.push(name);
             }
         }
-        older.sort_by(|a, b| {
-            Number::of(OsStr::new(a))
-                .cmp(&Number::of(OsStr::new(b)))
-                .then_with(|| a.cmp(b))
-        });
+        older.sort_by(|a, b| Number::oldest_first(a.as_ref(), b.as_ref()));
         let objects: Vec<String> = older
             .into_iter()
             .chain(current)
@@ -613,7 +610,7 @@ impl Store {
     }
 
     /// Holds the store lock over one write: what `decide` adds through its [`Write`], and whatever it decides from,
-    /// lands in one commit, or nothing does, and the tasks whose logs it landed go to the journal. An error from
+    /// lands in one commit, or nothing does, and the folders it changed go to the journal. An error from
     /// `decide` writes nothing.
     pub fn write<T, E: From<StoreError>>(&self, decide: impl FnOnce(&mut Write<'_>) -> Result<T, E>) -> Result<T, E> {
         let writing = Writing::enter(self)?;
@@ -626,11 +623,9 @@ impl Store {
         let mut write = Write::new(self);
         let decided = decide(&mut write)?;
         let current = write.message_log()?;
-        let tasks = write.task_logs();
+        let folders = write.folders();
         write.land()?;
-        if let Err(error) = self.journal_tasks(&tasks) {
-            tracing::warn!(%error, "the journal misses a write's tasks: a reader that keeps them reads them at its next whole read");
-        }
+        self.journal_folders(&folders);
         self.rotate(current.as_deref().unwrap_or_default());
         writing.release();
         drop(writing);
@@ -715,10 +710,11 @@ impl Store {
                 }
                 tracing::warn!(%path, "co-store: dropped a change no co write committed");
                 match after {
-                    None => match fs::remove_file(self.writable(path)?) {
-                        Err(e) if e.kind() != io::ErrorKind::NotFound => return Err(self.io(path, e)),
-                        _ => {}
-                    },
+                    None => {
+                        fs::remove_file(self.writable(path)?)
+                            .if_there()
+                            .map_err(|e| self.io(path, e))?;
+                    }
                     Some(after) => self.replace(path, after)?,
                 }
             }
@@ -1031,27 +1027,15 @@ impl Store {
     }
 
     /// The main checkout's git folder, shared by its work trees.
-    fn common_dir(&self) -> Result<PathBuf, StoreError> {
-        let common = self
-            .git_in(&self.checkout())
-            .run(&["rev-parse", "--path-format=absolute", "--git-common-dir"], None)?;
-        Ok(PathBuf::from(common.trim()))
+    pub(crate) fn common_dir(&self) -> Result<PathBuf, StoreError> {
+        Ok(GitDir::shared(&self.checkout(), &*self.process)?)
     }
 
     /// The lock a writer holds while it makes the store's work tree: a `flock` in the main checkout's git folder, since
     /// the store lock lives in the work tree it makes.
-    fn start_lock(&self) -> Result<File, StoreError> {
+    fn start_lock(&self) -> Result<FileLock, StoreError> {
         let path = self.common_dir()?.join("co-store-start.lock");
-        let lock = OpenOptions::new()
-            .append(true)
-            .create(true)
-            .open(&path)
-            .map_err(|source| StoreError::Io {
-                path: path.clone(),
-                source,
-            })?;
-        lock.lock().map_err(|source| StoreError::Io { path, source })?;
-        Ok(lock)
+        FileLock::open(&path).map_err(|source| StoreError::Io { path, source })
     }
 
     /// Keeps the store's folder out of the main checkout's own changes, on a line of its own.
@@ -1062,11 +1046,7 @@ impl Store {
             path: exclude.clone(),
             source: e,
         };
-        let text = match fs::read(&exclude) {
-            Ok(text) => text,
-            Err(e) if e.kind() == io::ErrorKind::NotFound => Vec::new(),
-            Err(e) => return Err(io(e)),
-        };
+        let text = fs::read(&exclude).if_there().map_err(io)?.unwrap_or_default();
         let listed = text
             .split(|byte| *byte == b'\n')
             .any(|line| line.strip_suffix(b"\r").unwrap_or(line) == entry.as_bytes());
@@ -1090,7 +1070,8 @@ impl Store {
     }
 
     /// The store lock: one writer at a time across the store, which also orders its git commits. It is a `flock`, so a
-    /// git that inherited it keeps it after its writer is killed.
+    /// git that inherited it keeps it after its writer is killed. Its file is closed and never unlocked: an unlock would
+    /// free the store under a git the writer gave up on.
     fn lock(&self) -> Result<File, StoreError> {
         let path = self.root.join(".lock");
         let lock = OpenOptions::new()

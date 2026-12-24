@@ -12,10 +12,10 @@ use co_core::Home;
 use indexmap::IndexMap;
 
 pub use bm25::{Bm25, Terms};
-pub use encoder::{Backend, BackendError, Encoder};
+pub use encoder::{Backend, Encoder};
 
 use self::vectors::Vectors;
-use crate::rank::{Ranked, Scored, SearchError, Searcher};
+use crate::rank::{Ranked, Scored, SearchError};
 
 /// The fusion's constant: a passage at rank r of a ranking adds 1 / (60 + r).
 const FUSION: f64 = 60.0;
@@ -45,8 +45,7 @@ pub struct SearchFiles {
 }
 
 impl SearchFiles {
-    /// The model under `home`'s `.cache/co/memory/models/`, where SETUP.md's step puts
-    /// it, and the vectors in the store's
+    /// The model under `home`'s `.cache/co/memory/models/`, and the vectors in the store's
     /// folder.
     pub fn of(home: &Home, store: &Path) -> SearchFiles {
         SearchFiles {
@@ -122,8 +121,10 @@ impl Search {
     }
 }
 
-impl Searcher for Search {
-    fn search(&self, texts: &[String], depth: usize) -> Result<Vec<Ranked>, SearchError> {
+impl Search {
+    /// Each text's best `depth` passages by dense nearness and BM25 together, in the texts' order, run as one batch. Each
+    /// half ranks 3 × `depth` passages (100 at least) before the fusion.
+    pub fn search(&self, texts: &[String], depth: usize) -> Result<Vec<Ranked>, SearchError> {
         let queries = texts.iter().map(String::as_str).collect::<Vec<_>>();
         let found = self.encoder.encode(&queries)?;
         let half = LEAST.max(3 * depth);

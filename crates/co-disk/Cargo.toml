@@ -1,0 +1,31 @@
+[package]
+name = "co-disk"
+description = "What can go from a machine's disk because it can be built or fetched again: build folders and download caches, with what stays and why."
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[package.metadata.co]
+layer = 2
+
+[lib]
+test = false
+
+[dependencies]
+co-core.workspace = true
+co-docker.workspace = true
+# co-sys: a disk's free space, and a build's lock.
+co-sys.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+tracing.workspace = true
+
+[dev-dependencies]
+rustix.workspace = true
+tempfile.workspace = true
+
+[lints]
+workspace = true

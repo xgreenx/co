@@ -4,6 +4,7 @@ description = "GitHub reads and writes through `gh`, each with a deadline, and t
 version = "0.1.0"
 edition.workspace = true
 rust-version.workspace = true
+license.workspace = true
 publish.workspace = true
 
 [package.metadata.co]
@@ -14,19 +15,27 @@ test = false
 
 [dependencies]
 co-core.workspace = true
+co-sys.workspace = true
+# hex: the ids in a tree object.
+hex.workspace = true
 indexmap.workspace = true
 jiff.workspace = true
 lru.workspace = true
 percent-encoding.workspace = true
 regex.workspace = true
+# rustix: the account a program of the company's has to belong to.
+rustix.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true
 tracing.workspace = true
+# tempfile: the folder a run's artifact is unpacked into.
+tempfile.workspace = true
+# yaml-rust2: the inputs a workflow's file names.
+yaml-rust2.workspace = true
 
 [dev-dependencies]
 co-fixtures = { workspace = true, features = ["test-helpers"] }
-tempfile.workspace = true
 
 [lints]
 workspace = true

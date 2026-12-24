@@ -5,6 +5,7 @@
 use co_cli::cmd::env_file::EnvFile;
 use co_command::git::GitSettings;
 use co_command::shim::{MOST_NESTED, NESTED};
+use co_core::Home;
 use co_core::company::CHECKOUT;
 use co_fixtures::Program;
 use rustix::process::{Pid, Signal, kill_process};
@@ -55,7 +56,7 @@ fn another_host_gets_nothing_and_a_missing_path_is_refused() -> Result<(), Box<d
     let said = String::from_utf8(out.stderr)?;
     assert_eq!(out.status.code(), Some(1));
     assert!(
-        said.starts_with("gh-app: ") && said.contains("set credential.useHttpPath"),
+        said.starts_with("gh-app: ") && said.contains("git config credential.https://github.com.useHttpPath true"),
         "{said}"
     );
     Ok(())
@@ -254,6 +255,23 @@ fn a_gh_wrapper_that_calls_gh_back_stops_at_the_shim_s_bound() -> Result<(), Box
     let calls = fs::read_to_string(gh.calls())?;
     assert_eq!(calls.lines().count(), usize::try_from(MOST_NESTED)?, "{calls}");
     assert!(calls.lines().all(|call| call == "pr view 9"), "{calls}");
+    Ok(())
+}
+
+/// gh runs with the home the user database records, whatever the caller's `HOME` says. Break: hand the caller's on.
+#[test]
+fn gh_runs_with_the_user_s_own_home() -> Result<(), Box<dyn Error>> {
+    let folder = tempfile::tempdir()?;
+    folder.path().join("gh").script("#!/bin/sh\necho \"$HOME\"\n")?;
+    let done = Command::new(env!("CARGO_BIN_EXE_co"))
+        .args(["gh-app", "gh", "pr", "view", "9", "-R", "someone/x"])
+        .env("PATH", format!("{}:/usr/bin:/bin", folder.path().display()))
+        .env("HOME", folder.path())
+        .env_remove(NESTED)
+        .output()?;
+    let stderr = String::from_utf8(done.stderr)?;
+    let own = format!("{}\n", Home::of_user()?.path().display());
+    assert_eq!(String::from_utf8(done.stdout)?, own, "{stderr}");
     Ok(())
 }
 

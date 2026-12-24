@@ -4,28 +4,41 @@ description = "Member messages: the daemon's log, each member's inbox and queue 
 version = "0.1.0"
 edition.workspace = true
 rust-version.workspace = true
+license.workspace = true
 publish.workspace = true
 
 [package.metadata.co]
 layer = 4
 
 [dependencies]
+base64.workspace = true
 co-core.workspace = true
+# co-docker: what the owner wants of the machine Docker runs in.
+co-docker.workspace = true
+co-github.workspace = true
+# co-ledger: the owner's decisions, which each member is shown, and whether a line settles something.
+co-ledger.workspace = true
 # co-session: whether a delivered message reached its conversation's transcript.
 co-session.workspace = true
-# co-sys: a caller's pid version now, which the walk checks against its audit token's.
+co-shown.workspace = true
+# co-sys: a caller's pid version now, which the walk checks against its audit token's;
+# the space the disk has left for the owner's files.
 co-sys.workspace = true
 co-store.workspace = true
 hex.workspace = true
+# hmac: the seal on a challenge that a passkey signs.
+hmac.workspace = true
 jiff.workspace = true
 # nix: the caller of a daemon connection: its pid and version from `LOCAL_PEERTOKEN` on macOS, its pid from
 # `SO_PEERCRED` on Linux.
 nix.workspace = true
+# p256: the signature of a passkey.
+p256.workspace = true
+# percent-encoding: what goes to a provider in an address or a form.
+percent-encoding.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 sha2.workspace = true
-# tempfile: the delivered record saves whole, through a new file renamed over it.
-tempfile.workspace = true
 thiserror.workspace = true
 tracing.workspace = true
 
@@ -40,6 +53,7 @@ co-messages = { workspace = true, features = ["test-helpers"] }
 hex.workspace = true
 jiff.workspace = true
 rand.workspace = true
+tempfile.workspace = true
 tracing-subscriber.workspace = true
 
 [lints]

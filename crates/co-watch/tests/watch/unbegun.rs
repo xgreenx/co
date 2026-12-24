@@ -1,0 +1,435 @@
+//! Asks nobody began within ten minutes: which one moves and to whom, which one stays, and who is told.
+
+use std::collections::BTreeSet;
+use std::sync::{Arc, Mutex};
+
+use co_core::{
+    Body, CompanySession, Decision, Group, PrSettled, PrState, Presence, Refusal, StaffRow, TEAM_LEAD, Verdict,
+};
+use co_fixtures::tasks::{URL, session, verdict_of};
+use co_messages::members::{KeptStaff, Reach, Staff};
+use co_messages::messages::mailroom::Mailroom;
+use co_messages::messages::record::{Record, Sent, Wake};
+use co_messages::msg::begun::Begun;
+use co_messages::msg::notices::WatcherSends;
+use co_watch::duty::Passed;
+use co_watch::unbegun::{Attendance, Clocks, Unbegun};
+
+use crate::duties::Desk;
+
+/// The staffed task (co-fixtures' `TaskFolder::staffed`), whose events are of the 17th at 10:00.
+const TASK: &str = "T-0001";
+const AUTHOR: &str = "local_developer";
+const FIRST: &str = "local_peer";
+const SECOND: &str = "local_second";
+const LEAD: &str = "local_team-lead";
+const ARCHITECT: &str = "local_architect";
+const OTHER_ARCHITECT: &str = "local_architect-2";
+
+/// What the members do, as a test sets it.
+#[derive(Clone, Default)]
+struct Rows(Arc<Mutex<Vec<StaffRow>>>);
+
+impl Attendance for Rows {
+    fn rows(&self) -> Result<Vec<StaffRow>, Refusal> {
+        Ok(self.0.lock().unwrap().clone())
+    }
+}
+
+/// The staff that sends the watcher's messages, which reads the whole store at each ask: a pass that looks for a free
+/// reader asks it nothing. Break: ask it in `move_on`, and each test that finds an idle reader stops.
+struct Unasked;
+
+impl Staff for Unasked {
+    fn reach(&self) -> Result<Reach, Refusal> {
+        Err(Refusal::new("the pass read the whole store"))
+    }
+}
+
+/// An ask as it stands in a queue: who holds it, who gets its answer, and whom it left.
+type Holding = (String, String, Option<String>);
+
+/// A desk with the staffed task, whose PR 9 [`AUTHOR`] wrote, and the duty over its room.
+struct Asks {
+    desk: Desk,
+    rows: Rows,
+    duty: Unbegun<Rows>,
+}
+
+impl Asks {
+    /// A desk whose duty looked once, while no ask stood open.
+    fn new() -> Asks {
+        let mut asks = Asks::unlooked();
+        assert_eq!(asks.told("2026-12-18T09:59:00Z"), Vec::<String>::new());
+        asks
+    }
+
+    /// Every member idle, but for the author at work; [`SECOND`] is the one developer beside [`FIRST`].
+    fn unlooked() -> Asks {
+        let desk = Desk::planned(&[]);
+        let rows = Rows::default();
+        let sends = &desk.duties.sends;
+        let duty = Unbegun {
+            sends: WatcherSends {
+                room: Arc::clone(&sends.room),
+                staff: Arc::new(Unasked),
+                clock: Arc::clone(&sends.clock),
+                limits: Arc::clone(&sends.limits),
+            },
+            begun: Arc::new(Begun::default()),
+            staff: Arc::new(KeptStaff::of(Arc::clone(&desk.store))),
+            attendance: rows.clone(),
+            clocks: Clocks::default(),
+        };
+        let asks = Asks { desk, rows, duty };
+        asks.member(AUTHOR, "developer", Presence::Working);
+        for (member, role) in [(FIRST, "developer"), (SECOND, "developer"), (ARCHITECT, "architect")] {
+            asks.desk.hire(member, &name(member), role);
+            asks.member(member, role, Presence::Idle);
+        }
+        asks.member(LEAD, "team-lead", Presence::Idle);
+        asks
+    }
+
+    fn member(&self, session: &str, role: &str, state: Presence) {
+        let mut rows = self.rows.0.lock().unwrap();
+        rows.retain(|row| row.session != session);
+        rows.push(StaffRow {
+            session: session.into(),
+            name: name(session),
+            role: role.into(),
+            hired: "2026-12-01".into(),
+            state,
+            since: None,
+            unread: 0,
+            woke: None,
+            limits: Vec::new(),
+        });
+    }
+
+    /// `sender` asks `to` with the words `text`.
+    fn ask(&self, sender: &str, to: &[&str], text: &str) {
+        let room = &self.desk.duties.sends.room;
+        let ask = Sent {
+            id: room.read(Mailroom::next_id),
+            at: self.desk.duties.clock.now().into(),
+            sender: sender.into(),
+            name: name(sender),
+            to: to.iter().map(|&member| member.to_owned()).collect(),
+            address: to.iter().map(|member| name(member)).collect::<Vec<_>>().join(","),
+            text: text.into(),
+            meeting: None,
+            notice: false,
+            no_deadline: false,
+            answer: false,
+            reply: None,
+            moved_from: None,
+            asks_back: false,
+            follows: None,
+            offer: false,
+            wake: None,
+        };
+        room.add(vec![Record::Sent(ask)]).unwrap();
+    }
+
+    /// `by`'s verdict on PR 9, which requires the groups `required`.
+    fn verdict(&self, by: &str, role: &str, required: &[&str]) {
+        let required: Vec<Group> = required.iter().map(|role| vec![(*role).to_owned()]).collect();
+        let verdict = Verdict {
+            required,
+            ..verdict_of(role, Decision::Approve)
+        };
+        self.desk
+            .tasks
+            .append(TASK, &session(by), Body::from(verdict), None)
+            .unwrap();
+    }
+
+    /// `member` makes a call that names pull request `number`.
+    fn calls(&self, member: &str, number: u64) {
+        let caller: CompanySession = member.parse().unwrap();
+        self.desk.duties.sends.room.read(|mailroom| {
+            self.duty
+                .begun
+                .mark(mailroom.inbox(member), &caller, &BTreeSet::from([number]));
+        });
+    }
+
+    /// One turn at `now`: whom it told, how it reaches each, and the words.
+    fn turn(&mut self, now: &str) -> Vec<(String, Option<Wake>, String)> {
+        self.desk.at(now);
+        let passed = Arc::clone(&self.desk.duties).turn(&mut self.duty);
+        let Passed::Told(ids) = passed else {
+            panic!("the turn did not run: {passed:?}")
+        };
+        ids.into_iter()
+            .map(|id| self.desk.logged(id))
+            .map(|sent| (sent.to.join(" "), sent.wake, sent.text))
+            .collect()
+    }
+
+    /// Whom a turn told.
+    fn told(&mut self, now: &str) -> Vec<String> {
+        self.turn(now).into_iter().map(|(to, _, _)| to).collect()
+    }
+
+    /// Every ask in a queue, by member.
+    fn queues(&self) -> Vec<Holding> {
+        let now = self.desk.duties.clock.now().into();
+        self.desk.duties.sends.room.read(|mailroom| {
+            let queues = mailroom.queues(now).into_iter();
+            queues
+                .flat_map(|(member, asks)| {
+                    asks.into_iter()
+                        .map(move |ask| (member.to_owned(), ask.sender.clone(), ask.moved_from.clone()))
+                })
+                .collect()
+        })
+    }
+}
+
+fn name(session: &str) -> String {
+    session.replace("local_", "dry-")
+}
+
+/// An ask in `member`'s queue whose answer goes to `asker`, and whom it left.
+fn holding(member: &str, asker: &str, left: Option<&str>) -> Holding {
+    (member.into(), asker.into(), left.map(str::to_owned))
+}
+
+fn review() -> String {
+    format!("Please review {URL}.")
+}
+
+/// Break: count from the first look less than ten minutes, or send the ask with the watcher as its sender.
+#[test]
+fn a_first_read_nobody_began_moves_to_a_free_member_of_the_role() {
+    let mut asks = Asks::new();
+    asks.ask(AUTHOR, &[FIRST], &review());
+    assert_eq!(asks.told("2026-12-18T10:00:00Z"), Vec::<String>::new());
+    assert_eq!(asks.told("2026-12-18T10:09:59Z"), Vec::<String>::new());
+    assert_eq!(asks.queues(), vec![holding(FIRST, AUTHOR, None)]);
+    let before = asks.desk.messages();
+    asks.told("2026-12-18T10:10:00Z");
+    assert_eq!(asks.queues(), vec![holding(SECOND, AUTHOR, Some(FIRST))]);
+    assert_eq!(
+        asks.desk.messages() - before,
+        3,
+        "the ask, and a word to each of the two"
+    );
+}
+
+/// Break: let a moved ask move again, and it goes back to the first member.
+#[test]
+fn what_moved_once_stays_and_is_told_once() {
+    let mut asks = Asks::new();
+    asks.ask(AUTHOR, &[FIRST], &review());
+    asks.told("2026-12-18T10:00:00Z");
+    asks.told("2026-12-18T10:10:00Z");
+    asks.told("2026-12-18T10:11:00Z");
+    assert_eq!(asks.told("2026-12-18T10:21:00Z"), [SECOND, AUTHOR]);
+    assert_eq!(asks.told("2026-12-18T11:21:00Z"), Vec::<String>::new());
+    assert_eq!(asks.queues(), vec![holding(SECOND, AUTHOR, Some(FIRST))]);
+}
+
+/// Break: forget the calls, or read any number as the ask's.
+#[test]
+fn a_call_that_names_the_request_keeps_the_ask() {
+    let mut asks = Asks::new();
+    asks.ask(AUTHOR, &[FIRST], &review());
+    asks.told("2026-12-18T10:00:00Z");
+    asks.calls(FIRST, 9);
+    assert_eq!(asks.told("2026-12-18T10:30:00Z"), Vec::<String>::new());
+    assert_eq!(asks.queues(), vec![holding(FIRST, AUTHOR, None)]);
+
+    let mut asks = Asks::new();
+    asks.ask(AUTHOR, &[FIRST], &review());
+    asks.told("2026-12-18T10:00:00Z");
+    asks.calls(FIRST, 90);
+    asks.told("2026-12-18T10:30:00Z");
+    assert_eq!(asks.queues(), vec![holding(SECOND, AUTHOR, Some(FIRST))]);
+}
+
+/// Break: move a second read, and a member without the first findings reads it.
+#[test]
+fn a_read_after_the_readers_own_verdict_stays_and_both_are_told_once() {
+    let mut asks = Asks::new();
+    asks.verdict(FIRST, "developer", &["developer"]);
+    asks.ask(AUTHOR, &[FIRST], &review());
+    asks.told("2026-12-18T10:00:00Z");
+    let told = asks.turn("2026-12-18T10:10:00Z");
+    let id = asks.desk.duties.sends.room.read(|mailroom| {
+        let now = asks.desk.duties.clock.now().into();
+        mailroom.inbox(FIRST).queue(now).next().expect("the ask").id
+    });
+    let words = [
+        (FIRST, Wake::Now, format!("{id} waits unbegun for ten minutes: {URL}.")),
+        (
+            AUTHOR,
+            Wake::Ride,
+            format!("dry-peer has not begun {URL} after ten minutes and is waiting."),
+        ),
+    ];
+    assert_eq!(told, words.map(|(to, wake, text)| (to.to_owned(), Some(wake), text)));
+    assert_eq!(asks.told("2026-12-18T10:30:00Z"), Vec::<String>::new());
+    assert_eq!(asks.queues(), vec![holding(FIRST, AUTHOR, None)]);
+}
+
+/// Break: leave out who is at work, who judged it, or that a member's queue makes it busy.
+#[test]
+fn nobody_at_work_or_with_a_verdict_or_an_ask_gets_it() {
+    let still = |prepare: &dyn Fn(&Asks)| {
+        let mut asks = Asks::new();
+        prepare(&asks);
+        asks.ask(AUTHOR, &[FIRST], &review());
+        asks.told("2026-12-18T10:00:00Z");
+        asks.told("2026-12-18T10:10:00Z");
+        asks.queues().contains(&holding(FIRST, AUTHOR, None))
+    };
+    assert!(still(&|asks| asks.member(SECOND, "developer", Presence::Working)));
+    assert!(still(&|asks| asks.member(SECOND, "developer", Presence::Off)));
+    assert!(still(&|asks| asks.verdict(SECOND, "developer", &["developer"])));
+    assert!(still(&|asks| asks.ask(LEAD, &[SECOND], "When does the drill run?")));
+    assert!(!still(&|asks| asks.member(SECOND, "developer", Presence::Down)));
+}
+
+/// Break: pick the member outside the write, and one free member gets both.
+#[test]
+fn one_free_member_gets_one_of_two() {
+    let mut asks = Asks::new();
+    asks.desk.hire("local_third", "dry-third", "developer");
+    asks.member("local_third", "developer", Presence::Working);
+    asks.ask(AUTHOR, &[FIRST], &review());
+    asks.ask(AUTHOR, &["local_third"], &review());
+    asks.member(FIRST, "developer", Presence::Working);
+    asks.told("2026-12-18T10:00:00Z");
+    asks.told("2026-12-18T10:10:00Z");
+    let moved = asks
+        .queues()
+        .into_iter()
+        .filter(|(member, _, _)| member == SECOND)
+        .count();
+    assert_eq!((moved, asks.queues().len()), (1, 2));
+}
+
+/// Break: drop the decision, or the several members, from what keeps an ask.
+#[test]
+fn an_ask_on_a_decision_or_to_several_stays() {
+    let mut asks = Asks::new();
+    asks.ask(AUTHOR, &[FIRST], &format!("Please review {URL}, yours by P-{:04}.", 42));
+    asks.told("2026-12-18T10:00:00Z");
+    assert_eq!(asks.told("2026-12-18T10:10:00Z"), [FIRST, AUTHOR]);
+    assert_eq!(asks.queues(), vec![holding(FIRST, AUTHOR, None)]);
+
+    let mut asks = Asks::new();
+    asks.ask(AUTHOR, &[FIRST, ARCHITECT], &review());
+    asks.told("2026-12-18T10:00:00Z");
+    asks.told("2026-12-18T10:10:00Z");
+    assert_eq!(
+        asks.queues(),
+        vec![holding(ARCHITECT, AUTHOR, None), holding(FIRST, AUTHOR, None)]
+    );
+}
+
+/// Break: begin the time of what stands open at the first look, and ten minutes later the review moves and the
+/// question is told.
+#[test]
+fn what_stood_open_at_the_start_neither_moves_nor_is_told() {
+    let mut asks = Asks::unlooked();
+    asks.desk.at("2026-12-18T09:55:00Z");
+    asks.ask(AUTHOR, &[FIRST], &review());
+    asks.ask(AUTHOR, &[ARCHITECT], "Which port does the drill use?");
+    asks.told("2026-12-18T10:00:00Z");
+    assert_eq!(asks.told("2026-12-18T10:10:00Z"), Vec::<String>::new());
+    assert!(asks.queues().contains(&holding(FIRST, AUTHOR, None)));
+    asks.ask(AUTHOR, &[ARCHITECT], "And which host?");
+    asks.told("2026-12-18T10:11:00Z");
+    assert_eq!(asks.told("2026-12-18T10:21:00Z"), [AUTHOR], "what came since");
+}
+
+/// Breaks: leave out the ask's age, or the state of its pull request; either is told, and moves to the free member.
+#[test]
+fn an_ask_older_than_a_day_or_of_a_merged_request_neither_moves_nor_is_told() {
+    let mut asks = Asks::new();
+    asks.desk.at("2026-12-11T10:00:00Z");
+    asks.ask(AUTHOR, &[FIRST], &review());
+    asks.told("2026-12-18T10:00:00Z");
+    assert_eq!(asks.told("2026-12-18T10:10:00Z"), Vec::<String>::new());
+    assert_eq!(asks.queues(), vec![holding(FIRST, AUTHOR, None)]);
+
+    for state in [PrState::Merged, PrState::Closed] {
+        let mut asks = Asks::new();
+        let settled = PrSettled { url: URL.into(), state };
+        asks.desk
+            .tasks
+            .append(TASK, &session(AUTHOR), Body::from(settled), None)
+            .unwrap();
+        asks.ask(AUTHOR, &[FIRST], &review());
+        asks.told("2026-12-18T10:00:00Z");
+        assert_eq!(asks.told("2026-12-18T10:10:00Z"), Vec::<String>::new(), "{state:?}");
+        assert_eq!(asks.queues(), vec![holding(FIRST, AUTHOR, None)], "{state:?}");
+    }
+}
+
+/// Breaks: tell each of more than ten; or leave their time running, and the next pass moves them.
+#[test]
+fn more_than_ten_at_once_are_one_word_to_a_team_lead_and_stay() {
+    let at_once = |count: usize| {
+        let mut asks = Asks::new();
+        asks.desk.hire(LEAD, &name(LEAD), TEAM_LEAD);
+        for n in 0..count {
+            asks.ask(AUTHOR, &[FIRST], &format!("Question {n}?"));
+        }
+        asks.told("2026-12-18T10:00:00Z");
+        let told = asks.told("2026-12-18T10:10:00Z");
+        assert_eq!(asks.told("2026-12-18T10:30:00Z"), Vec::<String>::new());
+        told
+    };
+    assert_eq!(at_once(10), [AUTHOR; 10]);
+    assert_eq!(at_once(11), [LEAD]);
+
+    let mut asks = Asks::new();
+    asks.desk.hire(LEAD, &name(LEAD), TEAM_LEAD);
+    for _ in 0..11 {
+        asks.ask(AUTHOR, &[FIRST], &review());
+    }
+    asks.told("2026-12-18T10:00:00Z");
+    assert_eq!(asks.told("2026-12-18T10:10:00Z"), [LEAD]);
+    asks.told("2026-12-18T10:10:05Z");
+    assert_eq!(asks.queues(), vec![holding(FIRST, AUTHOR, None); 11]);
+}
+
+/// Break: tell the member asked too, or move the question.
+#[test]
+fn a_question_is_told_to_its_asker_alone() {
+    let mut asks = Asks::new();
+    asks.ask(AUTHOR, &[FIRST], "Which port does the drill use?");
+    asks.told("2026-12-18T10:00:00Z");
+    let told = asks.turn("2026-12-18T10:10:00Z");
+    let [(to, wake, text)] = told.as_slice() else {
+        panic!("one word: {told:?}")
+    };
+    assert_eq!((to.as_str(), *wake), (AUTHOR, Some(Wake::Ride)));
+    assert!(text.ends_with(" after ten minutes and is waiting."), "{text}");
+    assert_eq!(asks.queues(), vec![holding(FIRST, AUTHOR, None)]);
+}
+
+/// Break: count from the ask, and it moves while the architect has to wait.
+#[test]
+fn the_time_of_who_reads_last_begins_with_the_last_verdict_before_it() {
+    const REQUIRED: [&str; 3] = ["team-lead", "security-auditor", "architect"];
+    let mut asks = Asks::new();
+    asks.desk.hire(OTHER_ARCHITECT, "dry-architect-2", "architect");
+    asks.member(OTHER_ARCHITECT, "architect", Presence::Idle);
+    asks.verdict(AUTHOR, "developer", &REQUIRED);
+    asks.ask(AUTHOR, &[ARCHITECT], &review());
+    asks.told("2026-12-17T09:50:00Z");
+    assert_eq!(asks.told("2026-12-17T10:01:00Z"), Vec::<String>::new());
+    assert_eq!(asks.queues(), vec![holding(ARCHITECT, AUTHOR, None)]);
+    asks.verdict("local_security-auditor", "security-auditor", &REQUIRED);
+    asks.verdict(LEAD, "team-lead", &REQUIRED);
+    asks.told("2026-12-17T10:09:59Z");
+    assert_eq!(asks.queues(), vec![holding(ARCHITECT, AUTHOR, None)]);
+    asks.told("2026-12-17T10:10:00Z");
+    assert_eq!(asks.queues(), vec![holding(OTHER_ARCHITECT, AUTHOR, Some(ARCHITECT))]);
+}

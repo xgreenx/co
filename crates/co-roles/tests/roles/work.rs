@@ -30,7 +30,8 @@ trait Tree {
 
 impl Tree for Path {
     fn git(&self, args: &[&str]) -> Outcome<String> {
-        Ok(co_fixtures::github::Repo::git(self, args)?.trim().to_owned())
+        use co_fixtures::github::Repo;
+        Ok(Repo::git(self, args)?.trim().to_owned())
     }
 
     fn commit(&self, text: &str) -> Outcome<String> {
@@ -631,13 +632,14 @@ fn a_folder_that_cannot_be_read_is_refused() -> Outcome {
 
 #[test]
 fn another_machines_url_is_a_remote_and_a_file_url_inside_the_folder_is_not() -> Outcome {
+    for url in ["https://example.invalid/repo.git", "git@example.invalid:repo.git"] {
+        let b = Bench::new()?;
+        b.cloned("clone")?.git(&["remote", "set-url", "origin", url])?;
+        b.removed()?;
+    }
     let b = Bench::new()?;
     let bare = b.clone("bare.git", &["--bare"], None)?;
     let clone = b.cloned("clone")?;
-    for url in ["https://example.invalid/repo.git", "git@example.invalid:repo.git"] {
-        clone.git(&["remote", "set-url", "origin", url])?;
-        assert_eq!(Folder::new("dev", &b.work())?.unsaved()?, Vec::<String>::new(), "{url}");
-    }
     clone.git(&["remote", "set-url", "origin", &format!("file://{}", bare.display())])?;
     b.refused(&["  clone: 1 unpushed"])?;
     Ok(())
@@ -720,5 +722,19 @@ fn no_parent_folder_names_another_repository() -> Outcome {
     fs::create_dir(clone.join(".git"))?;
     Bench::empty(&b.work());
     b.refused(&["repo: git rev-parse: "])?;
+    Ok(())
+}
+
+/// The branch's file in the repository outside is damaged, and its last commit holds no file, so `git status` is clean.
+/// Break: take a HEAD that git cannot read for a branch without a commit.
+#[test]
+fn a_worktree_whose_head_git_cannot_read_is_refused() -> Outcome {
+    let b = Bench::new()?;
+    let tree = b.mine().join("wt");
+    b.repo().git(&["worktree", "add", "-q", "-b", "mine", &tree.arg()])?;
+    tree.git(&["rm", "-q", "-r", "."])?;
+    tree.git(&["commit", "-q", "-m", "no file left"])?;
+    fs::write(b.repo().join(".git/refs/heads/mine"), "damaged\n")?;
+    b.refused(&["wt: git branch: fatal: "])?;
     Ok(())
 }

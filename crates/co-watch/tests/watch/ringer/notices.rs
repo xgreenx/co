@@ -4,7 +4,7 @@ use std::collections::{BTreeMap, VecDeque};
 use std::sync::atomic::Ordering;
 
 use co_core::At;
-use co_messages::envelope::{HandoverAsk, MessageId, SizedAsk, WOKEN_LIMIT};
+use co_messages::envelope::{COMPACT_WINDOW, HandoverAsk, MessageId, SizedAsk, WOKEN_LIMIT};
 use co_watch::ring::{Ran, RingState, Ringer, WakeEnd};
 
 use super::{Bench, CONVERSATION, PEER, conversation, id, launched_earlier, member};
@@ -143,7 +143,7 @@ fn an_earlier_ringer_s_wake_that_ended_beside_a_live_session_is_handed_over_befo
 #[test]
 fn the_managers_hear_once_when_a_wake_s_context_passes_the_notice_and_again_only_after_it_fell() {
     let bench = Bench::peer();
-    let sizes = [90_000, 120_000, 120_001, 250_000, 80_000, 130_000].map(Some);
+    let sizes = [90_000, COMPACT_WINDOW, COMPACT_WINDOW + 1, 450_000, 80_000, 400_000].map(Some);
     *bench.launch.sizes.lock().unwrap() = sizes.into_iter().chain([None]).collect();
     let ringer = bench.ringer();
     let told: Vec<usize> = (1..=7)
@@ -155,13 +155,13 @@ fn the_managers_hear_once_when_a_wake_s_context_passes_the_notice_and_again_only
     assert_eq!(
         told,
         [0, 0, 1, 1, 1, 2, 2],
-        "past 120,000 once, not again while it stays past, again after a wake back under"
+        "past the window once, not again while it stays past, again after a wake back under"
     );
     assert_eq!(
         *bench.notices.sized.lock().unwrap(),
-        [Bench::sized(120_001), Bench::sized(130_000)]
+        [Bench::sized(COMPACT_WINDOW + 1), Bench::sized(400_000)]
     );
-    assert_eq!(bench.ring().large, BTreeMap::from([(member(PEER), 130_000)]));
+    assert_eq!(bench.ring().large, BTreeMap::from([(member(PEER), 400_000)]));
 }
 
 /// Python sizes a wake that printed the conversation it continued: one that printed none, or was cut, reads no
@@ -171,7 +171,7 @@ fn a_wake_that_printed_no_conversation_or_was_cut_is_not_sized() {
     let bench = Bench::peer();
     let cut = WakeEnd::Cut("claude was stopped".into());
     *bench.launch.ends.lock().unwrap() = VecDeque::from([Ok(None), Err(cut.clone())]);
-    *bench.launch.sizes.lock().unwrap() = VecDeque::from([Some(200_000), Some(200_000)]);
+    *bench.launch.sizes.lock().unwrap() = VecDeque::from([Some(400_000), Some(400_000)]);
     let ringer = bench.ringer();
     assert_eq!(bench.wake_for(&ringer, 1), Ran::Woke);
     assert_eq!(bench.wake_for(&ringer, 2), Ran::Ended(cut));
@@ -183,7 +183,7 @@ fn a_wake_that_printed_no_conversation_or_was_cut_is_not_sized() {
 #[test]
 fn a_size_the_daemon_refused_is_asked_again_at_the_next_wake_past_it() {
     let bench = Bench::peer();
-    *bench.launch.sizes.lock().unwrap() = VecDeque::from([Some(200_000), Some(200_000)]);
+    *bench.launch.sizes.lock().unwrap() = VecDeque::from([Some(400_000), Some(400_000)]);
     bench.notices.refuses.store(true, Ordering::SeqCst);
     let ringer = bench.ringer();
     assert_eq!(bench.wake_for(&ringer, 1), Ran::Woke);
@@ -192,9 +192,9 @@ fn a_size_the_daemon_refused_is_asked_again_at_the_next_wake_past_it() {
     assert_eq!(bench.wake_for(&ringer, 2), Ran::Woke);
     assert_eq!(
         *bench.notices.sized.lock().unwrap(),
-        [Bench::sized(200_000), Bench::sized(200_000)]
+        [Bench::sized(400_000), Bench::sized(400_000)]
     );
-    assert_eq!(bench.ring().large, BTreeMap::from([(member(PEER), 200_000)]));
+    assert_eq!(bench.ring().large, BTreeMap::from([(member(PEER), 400_000)]));
 }
 
 /// An earlier ringer's wake whose transcript names the conversation it continued is sized as this ringer's own are.
@@ -203,7 +203,7 @@ fn an_earlier_ringer_s_wake_that_answered_is_sized() {
     let bench = Bench::peer();
     bench.left(&launched_earlier());
     *bench.launch.continued.lock().unwrap() = Some(conversation(CONVERSATION));
-    *bench.launch.sizes.lock().unwrap() = VecDeque::from([Some(200_000)]);
+    *bench.launch.sizes.lock().unwrap() = VecDeque::from([Some(400_000)]);
     bench.ringer().tick(None).unwrap();
-    assert_eq!(*bench.notices.sized.lock().unwrap(), [Bench::sized(200_000)]);
+    assert_eq!(*bench.notices.sized.lock().unwrap(), [Bench::sized(400_000)]);
 }

@@ -7,6 +7,7 @@ mod inbox;
 mod list;
 pub mod ring;
 mod send;
+mod taken;
 mod wait;
 
 pub use asks::{GateArg, GateSwitch, Hand, Park};
@@ -14,15 +15,17 @@ pub use inbox::{Inbox, MarkRead, Prompt, Show, Unread};
 pub use list::{List, Since};
 pub(crate) use send::Sent;
 pub use send::{BodyFile, Send};
+pub use taken::Take;
 pub(crate) use wait::ANSWER_MARGIN;
 pub use wait::{Timeout, Wait};
 
 use crate::Company;
 use clap::Subcommand;
 use co_core::daemon::{Daemon, Socket, StoreId, StoreKind};
-use co_core::{Build, CompanySession, Env, Home, MergeTable, Refusal, System};
+use co_core::{Build, CompanySession, Env, Group, Home, MergeTable, PullRequestRef, QuestionId, Refusal};
 use co_github::GitHub;
 use co_messages::queue::QueueCheck;
+use co_review::company::Company as Reviews;
 use co_staff::wake::CLAUDE_CHILD;
 use co_store::roster::Session;
 use co_store::store::Store;
@@ -35,6 +38,15 @@ use std::time::Duration;
 
 use crate::{CO_STORE, COMPANY_TASKS, Checked, Command, Context};
 use filtered::Filtered as _;
+
+/// What a member reads whose message or mark ended a question's ask, but not the question.
+struct StaysOpen(QuestionId);
+
+impl fmt::Display for StaysOpen {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{0} stays open: `co answer {0}` ends it", self.0)
+    }
+}
 
 /// `msg`: the company's messages.
 #[derive(Debug, Subcommand)]
@@ -70,20 +82,35 @@ impl Command for MsgArgs {
                 let company = &ctx.company;
                 let github = || company.github().map(|gh| Box::new(gh) as Box<dyn GitHub>);
                 let merges = || company.config().map(|config| config.approvals.merge.clone());
-                let filtered = company.env().0.contains_key(OsStr::new(CLAUDE_CHILD)) && io::stdout().filtered();
+                let places = |pr: &PullRequestRef, head: &str| {
+                    let github = company.github()?;
+                    let mut co = Reviews {
+                        carry: Box::new(company.carry(&github)?),
+                        ..company.acting(company.reader()?)?
+                    };
+                    Ok(co.empty_places(&github, pr, head)?)
+                };
                 let daemon = desk.daemon()?;
                 msg.run(&mut Mail {
                     daemon: &daemon,
                     github: &github,
                     merges: &merges,
+                    places: &places,
                     home: &desk.home,
                     session: &desk.session,
-                    filtered,
+                    filtered: company.filtered(),
                     out: &mut *ctx.out,
                 })
             }
             MsgArgs::Msg(MsgCommand::Ring(ring)) => ring.run(ctx.company.build()),
         }
+    }
+}
+
+impl Company<'_> {
+    /// Whether a filter may drop some of what the command prints before the session that ran it sees it.
+    pub(crate) fn filtered(&self) -> bool {
+        self.env().0.contains_key(OsStr::new(CLAUDE_CHILD)) && io::stdout().filtered()
     }
 }
 
@@ -136,10 +163,7 @@ impl Desk {
         }
         Desk::renamed(env)?;
         Company::serves_one()?;
-        let main = build
-            .main_checkout(&System::default())
-            .map_err(|e| Refusal::new(format!("no main checkout: {e}")))?;
-        Ok(Store::company_folder(&main))
+        Ok(Store::company_folder(&Company::main_checkout_of(build)?))
     }
 
     /// The folder `CO_STORE` names; none where it is unset or empty.
@@ -196,7 +220,9 @@ pub enum Msg {
     Hand(Hand),
     /// Park one of your asks until an answer, a pull request's merge or close, or a moment returns it to your queue.
     Park(Park),
-    /// A manager's switch of the ask gate: while on, each new ask holds its member's forward steps until resolved.
+    /// Say only that you have a message: it ends the ask, and its sender finds it in `co next`, with no message.
+    Taken(Take),
+    /// A manager's switch of the ask gate: while on, each new ask keeps its member's turn from ending until resolved.
     Gate(GateSwitch),
 }
 
@@ -206,6 +232,10 @@ pub type Opener<'a> = dyn Fn() -> Result<Box<dyn GitHub>, Refusal> + 'a;
 /// Reads how each repository merges from approvals.toml, only where a subcommand needs it.
 pub type Merges<'a> = dyn Fn() -> Result<MergeTable, Refusal> + 'a;
 
+/// Reads the review groups a pull request still needs at a commit, its author's own approve left out; none while no
+/// approve counts there.
+pub type EmptyPlaces<'a> = dyn Fn(&PullRequestRef, &str) -> Result<Option<Vec<Group>>, Refusal> + 'a;
+
 /// What a msg command asks and where it prints.
 pub struct Mail<'a> {
     /// The co daemon.
@@ -214,6 +244,8 @@ pub struct Mail<'a> {
     pub github: &'a Opener<'a>,
     /// Reads the merge method a merge line quotes and the test runs it should name.
     pub merges: &'a Merges<'a>,
+    /// Reads the reviews a merge line's pull request lacks.
+    pub places: &'a EmptyPlaces<'a>,
     /// The member's home: its co command and its wait's record.
     pub home: &'a Home,
     /// The caller's session.
@@ -238,6 +270,7 @@ impl Msg {
             Msg::Wait(wait) => wait.queue(),
             Msg::Hand(hand) => hand.queue(),
             Msg::Park(park) => park.queue(),
+            Msg::Taken(take) => take.queue(),
             Msg::Gate(gate) => gate.queue(),
         }
     }
@@ -255,6 +288,7 @@ impl Msg {
             Msg::Wait(wait) => wait.run(mail),
             Msg::Hand(hand) => hand.run(mail),
             Msg::Park(park) => park.run(mail),
+            Msg::Taken(take) => take.run(mail),
             Msg::Gate(gate) => gate.run(mail),
         }
     }

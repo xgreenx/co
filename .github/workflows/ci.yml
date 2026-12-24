@@ -3,15 +3,15 @@ name: CI
 on:
   # `macos.yml` tests main on macOS.
   pull_request:
-    branches: [main]
   push:
     branches: [main]
   workflow_dispatch:
 
 concurrency:
-  # A newer push of a pull request stops the run before it; each run on main ends.
-  group: ci-${{ github.event.pull_request.number || github.run_id }}
-  cancel-in-progress: true
+  # A newer push of a pull request stops the run before it. On main one run goes on and the newest push waits; GitHub
+  # drops the runs between them. A run started by hand stands alone.
+  group: ci-${{ github.event.pull_request.number || (github.event_name == 'push' && github.ref) || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
   contents: read
@@ -45,18 +45,24 @@ jobs:
             run: |
               cargo fmt --check
               cargo clippy --locked --all-targets -- -D warnings
+              # Fails for a crate of the macOS program with a licence not accepted yet or without its text.
+              python3 -I licences/licences.py aarch64-apple-darwin > /dev/null
           - name: Tests on Linux
             id: tests
             os: ubuntu-24.04-arm
             nextest: aarch64-unknown-linux-gnu
             sha256: 991bd6d0abb41769429936b95e3ae3f925e61a6098cc205d73aca3b1bffabe80
             run: |
-              cargo nextest run --locked --no-fail-fast
+              cargo nextest run --locked --no-fail-fast -E "$TESTS"
               cargo test --locked --doc
+              # Built with the tests. Fails where a sample the page's tests read is not what its route answers.
+              target/debug/examples/samples --check
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          # A pull request's merge and its two parents.
+          fetch-depth: 2
 
       - name: Install the toolchain
         # rust-toolchain.toml names the version, with clippy and rustfmt.
@@ -76,6 +82,32 @@ jobs:
           tar -xzf "$file" -C "$RUNNER_TEMP/bin" cargo-nextest
           echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
 
+      - name: Choose the tests
+        # A pull request tests the crates it touches and all that depend on them, on every other change the whole. The
+        # test of the layers reads every crate's manifest, and `co-web` builds `web/` in. No test reads `README.md` or
+        # `CHANGELOG.md`. A `Cargo.lock` where only names in lists of dependencies change follows the manifest of the crate
+        # they belong to; any other line, a name with its version among them, may change every crate.
+        if: matrix.nextest
+        run: |
+          tests='all()'
+          if [ "$GITHUB_EVENT_NAME" = pull_request ] && git rev-parse --verify --quiet 'HEAD^2' &&
+            files=$(git diff --name-only --no-renames 'HEAD^1' HEAD) && [ -n "$files" ] &&
+            lock=$(git diff --unified=0 'HEAD^1' HEAD -- Cargo.lock | sed '1,/^+++ /d'); then
+            aside='README\.md|CHANGELOG\.md'
+            if ! grep -qvE '^(@@ .*|[+-](dependencies = \[|\]| "[^" ]+",))?$' <<< "$lock"; then
+              aside+='|Cargo\.lock'
+            fi
+            files=$(grep -vxE "$aside" <<< "$files" || true)
+            if ! grep -qvE '^((crates/[a-z-]+|web)/.*)?$' <<< "$files"; then
+              tests='package(co-cli) & test(/^layers::/)'
+              while read -r crate; do
+                tests+=" | rdeps($crate)"
+              done < <(sed -nE 's|^crates/([^/]+)/.*|\1|p; s|^web/.*|co-web|p' <<< "$files" | sort -u)
+            fi
+          fi
+          echo "$tests"
+          echo "TESTS=$tests" >> "$GITHUB_ENV"
+
       - name: Restore the dependencies' build
         # Main alone saves it, without the workspace's own output: each run builds the workspace from its own files.
         id: cache
@@ -85,7 +117,7 @@ jobs:
             ~/.cargo/registry/index
             ~/.cargo/registry/cache
             target
-          key: ${{ matrix.name }}-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml', '.github/workflows/ci.yml') }}
+          key: ${{ matrix.name }}-${{ hashFiles('Cargo.lock', 'Cargo.toml', 'rust-toolchain.toml', '.github/workflows/ci.yml') }}
 
       - name: ${{ matrix.name }}
         run: |
@@ -114,17 +146,156 @@ jobs:
           JOB: ${{ matrix.id }}
         run: echo "$JOB=yes" >> "$GITHUB_OUTPUT"
 
+  web:
+    name: The owner's page
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: web
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install the tools
+        run: npm ci --ignore-scripts
+
+      - name: Check the types and the size
+        run: npm run check
+
+      - name: Pack three.js from its locked package again, and compare
+        run: |
+          npm run three
+          git diff --exit-code three/three.js
+
+      - name: Look for a project of the browsers' tests that no job runs
+        run: |
+          projects=$(npx playwright test --list | sed -nE 's/^ +\[([^]]+)\].*/\1/p' | sort -u | xargs)
+          echo "$projects"
+          [ "$projects" = "android laptop safari" ]
+
+  # Whether the browsers passed these very files on main before. `page` is the hash of `web`, whose lock file names the
+  # browsers, and of this workflow. No entry in the cache, or a look that failed, names no commit: the browsers run.
+  passed:
+    name: What the browsers passed before
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 5
+    outputs:
+      page: ${{ steps.page.outputs.page }}
+      commit: ${{ steps.commit.outputs.commit }}
+      run: ${{ steps.commit.outputs.run }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Name the page's files
+        id: page
+        run: |
+          trees=$(git rev-parse HEAD:web HEAD:.github/workflows/ci.yml)
+          echo "page=$(sha256sum <<< "$trees" | cut -c1-64)" >> "$GITHUB_OUTPUT"
+
+      - name: Look for them
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: browsers-passed
+          key: browsers-passed-${{ steps.page.outputs.page }}
+
+      - name: Say which commit had them
+        # A run started by hand tests them again.
+        id: commit
+        if: github.event_name == 'push'
+        run: |
+          if [ -f browsers-passed ] && read -r commit run < browsers-passed &&
+            [[ "$commit" =~ ^[0-9a-f]{40}$ && "$run" =~ ^[0-9]+$ ]]; then
+            echo "The browsers passed these files at $commit: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$run"
+            echo "commit=$commit" >> "$GITHUB_OUTPUT"
+            echo "run=$run" >> "$GITHUB_OUTPUT"
+          fi
+
+  # They take longer than all the rest, so they run on main and in a run started by hand, and for files they have not
+  # passed yet.
+  browsers:
+    name: ${{ matrix.name }}
+    needs: passed
+    if: ${{ !cancelled() && github.event_name != 'pull_request' && needs.passed.outputs.commit == '' }}
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        # WebKit is the slowest, so two jobs share its tests.
+        include:
+          - name: The page in Chromium
+            id: chromium
+            browser: --only-shell chromium
+            tests: --project=laptop --project=android
+          - name: The page in WebKit, 1 of 2
+            id: webkit-1
+            browser: webkit
+            tests: --project=safari --shard=1/2
+          - name: The page in WebKit, 2 of 2
+            id: webkit-2
+            browser: webkit
+            tests: --project=safari --shard=2/2
+    defaults:
+      run:
+        working-directory: web
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install the tools
+        run: npm ci --ignore-scripts
+
+      - name: Install the browser
+        run: npx playwright install --with-deps ${{ matrix.browser }}
+
+      - name: Test
+        run: npm test -- ${{ matrix.tests }}
+
+      - name: Keep the pictures
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: page-${{ matrix.id }}
+          path: web/test-results
+          if-no-files-found: ignore
+          retention-days: 7
+
   # The one check that `main` requires. It runs whatever became of the others: GitHub counts a skipped check as passed.
   ci:
     name: ci
     if: always()
-    needs: [check]
+    needs: [check, web, passed, browsers]
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 5
     steps:
+      - name: Write down which files the browsers passed
+        if: github.ref == 'refs/heads/main' && needs.browsers.result == 'success' && needs.passed.outputs.page != ''
+        run: echo "$GITHUB_SHA $GITHUB_RUN_ID" > browsers-passed
+
+      - name: Keep it for the commits after this one
+        if: github.ref == 'refs/heads/main' && needs.browsers.result == 'success' && needs.passed.outputs.page != ''
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: browsers-passed
+          key: browsers-passed-${{ needs.passed.outputs.page }}
+
       - name: Lints and tests passed every step
+        if: always()
         env:
           LINUX: ${{ needs.check.result }} ${{ needs.check.outputs.lints }} ${{ needs.check.outputs.tests }}
+          WEB: ${{ needs.web.result }}
+          # A pull request skips them, and so does a page they passed before.
+          BROWSERS: ${{ needs.browsers.result }}
+          PASSED: ${{ needs.passed.outputs.commit }}
+          RUN: ${{ needs.passed.outputs.run }}
+          WANTED: ${{ (github.event_name == 'pull_request' || needs.passed.outputs.commit != '') && 'skipped' || 'success' }}
         run: |
-          echo "Linux: $LINUX"
-          [ "$LINUX" = "success yes yes" ]
+          echo "Linux: $LINUX, page: $WEB, browsers: $BROWSERS"
+          [ -z "$PASSED" ] || echo "The browsers passed this page at $PASSED: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$RUN"
+          [ "$LINUX" = "success yes yes" ] && [ "$WEB" = success ] && [ "$BROWSERS" = "$WANTED" ]

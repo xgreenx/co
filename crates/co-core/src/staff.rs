@@ -3,7 +3,7 @@
 use serde::{Deserialize, Serialize};
 
 use crate::daemon::Route;
-use crate::{Presence, StoreJson};
+use crate::{At, Presence, RoleNames, StoreJson};
 
 /// `staff.list`: the staff list, which the board and each session's title read, so it names no caller.
 pub struct StaffRoute;
@@ -38,6 +38,9 @@ pub struct StaffRow {
     pub hired: String,
     /// What it does now.
     pub state: Presence,
+    /// Since when it works or idles; none in any other state, and where its session's record does not say.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub since: Option<At>,
     /// The messages waiting for it.
     pub unread: usize,
     /// When its last wake ended.
@@ -52,8 +55,9 @@ impl StaffList {
     pub const VERSION: u32 = 1;
 
     /// The list as `co staff list` prints it: a member a line, with its name, role, state and unread count, when
-    /// its last wake ended while the watcher's wakes run it, and what it never takes.
-    pub fn table(&self) -> String {
+    /// its last wake ended while the watcher's wakes run it, what it never takes, and the role that `names` calls as
+    /// it is named, so that no message reaches either by that name.
+    pub fn table(&self, names: &RoleNames) -> String {
         self.staff
             .iter()
             .map(|m| {
@@ -62,8 +66,12 @@ impl StaffList {
                     _ => String::new(),
                 };
                 let limits: String = m.limits.iter().map(|limit| format!(", {limit}")).collect();
+                let role = names.key(&m.name).filter(|key| *key != m.name).map(|key| {
+                    format!(", role.{key} is called the same, so its name reaches nobody: call the role otherwise")
+                });
+                let clash = role.unwrap_or_default();
                 format!(
-                    "{:<20} {:<22} {:<8} {} unread{woke}{limits}\n",
+                    "{:<20} {:<22} {:<8} {} unread{woke}{limits}{clash}\n",
                     m.name, m.role, m.state, m.unread
                 )
             })

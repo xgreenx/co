@@ -1,36 +1,61 @@
 //! co-fixtures' staffed task, or a task on a `tasks` branch, the build's config, and the company each member acts
 //! through; and git in a folder of the test's.
 
+use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::error::Error;
 use std::fs;
+use std::os::unix::fs::symlink;
 use std::path::{Path, PathBuf};
 
 use co_core::company::OWNER_WORD;
-use co_core::{At, Body, Build, Config, MergeTable, Refusal, ReposAdded};
+use co_core::{
+    At, Blocker, Body, Build, Clock, Config, Decision, MergeTable, PullRequestRef, Refusal, ReposAdded, TaskId, Verdict,
+};
 use co_fixtures::store::Clones;
-use co_fixtures::tasks::{REPO, TaskFolder};
+use co_fixtures::tasks::{REPO, TaskFolder, URL, verdict_of};
 use co_github::Carry;
-use co_review::block::Block;
+use co_messages::queue::HeldPr;
 use co_review::company::{Company, CompanyError};
+use co_review::holds::Holds;
 use co_review::plan::{HandFile, Rewrite};
+use co_store::raised::{Raised, RaisedId, Stands, TaskQuestions, TellsQuestions};
 use co_store::roster::{Change, FOLDER, Session};
 use co_store::store::{Store, StoreError, Writer, Writers};
 use co_store::task::{LoadError, NoCarry, Tasks};
+use jiff::Timestamp;
+use serde::Serialize;
 
 /// The repo a two-repo task adds to the company's: the owner merges there and moves its bases.
 pub(crate) const SECOND_REPO: &str = "acme/infra";
 
-/// A question with no options, for whom the asking role escalates to.
-pub(crate) const STUCK: Block<'static> = Block {
-    what: "stuck",
-    options: &[],
-    recommend: "wait",
-    topic: None,
-};
+/// The developer's blocker `B1`, which `to` answers.
+pub(crate) fn stuck(to: &str) -> Blocker {
+    Blocker {
+        id: "B1".to_owned(),
+        role: "developer".to_owned(),
+        what: "stuck".to_owned(),
+        to: to.to_owned(),
+        options: Vec::new(),
+        recommend: "wait".to_owned(),
+        details: None,
+    }
+}
 
 /// A test's result: any error fails it with its message.
 pub(crate) type Outcome<T = ()> = Result<T, Box<dyn Error>>;
+
+/// An hour after a desk opens.
+pub(crate) const LATER: &str = "2026-12-17T11:00:00+00:00";
+
+/// A clock stopped at [`LATER`].
+struct Later;
+
+impl Clock for Later {
+    fn now(&self) -> Timestamp {
+        LATER.parse().expect("a moment")
+    }
+}
 
 /// Where a desk's tasks live, removed with it.
 enum Place {
@@ -40,14 +65,97 @@ enum Place {
     Branch { store: Store, clones: Clones },
 }
 
+/// The holds a test sets, each told for its own pull request; none, and nobody tells them.
+pub(crate) struct Told(pub(crate) RefCell<Option<Vec<HeldPr>>>);
+
+impl Told {
+    /// The hold of dev-1 on PR 9.
+    pub(crate) fn hold() -> Outcome<HeldPr> {
+        Told::hold_on(URL)
+    }
+
+    /// The hold of dev-1 on `pr`.
+    pub(crate) fn hold_on(pr: &str) -> Outcome<HeldPr> {
+        Ok(HeldPr {
+            pr: pr.parse()?,
+            by: "dev-1".to_owned(),
+            at: "2026-12-23T10:00:00+00:00".parse()?,
+            reason: "it drops the old column".to_owned(),
+        })
+    }
+}
+
+impl Holds for &Told {
+    fn on(&self, pr: &PullRequestRef) -> Result<Vec<HeldPr>, Refusal> {
+        let told = self.0.borrow().clone();
+        let told = told.ok_or_else(|| Refusal::new(format!("nobody tells whether {pr} is held")))?;
+        Ok(told.into_iter().filter(|hold| hold.pr == *pr).collect())
+    }
+
+    fn may_be(&self) -> bool {
+        self.0.borrow().as_ref().is_none_or(|told| !told.is_empty())
+    }
+}
+
+/// The questions a test sets; none, and nobody tells them.
+pub(crate) struct AskedOf(pub(crate) RefCell<Option<Vec<Raised>>>);
+
+/// The question `id` to the manager, which blocks nothing and `stands` so.
+pub(crate) fn question(id: &str, stands: Stands) -> Outcome<Raised> {
+    Ok(Raised {
+        id: RaisedId::Question(id.parse()?),
+        to: "manager".to_owned(),
+        since: LATER.parse()?,
+        blocks: false,
+        stands,
+    })
+}
+
+/// How a question stands that nobody ended.
+pub(crate) fn unanswered() -> Stands {
+    Stands::Open {
+        asker: "local_asker".to_owned(),
+        what: "Which colour?".to_owned(),
+        beside: Vec::new(),
+    }
+}
+
+impl TellsQuestions for AskedOf {
+    fn of(&self, tasks: &[TaskId]) -> Result<TaskQuestions, Refusal> {
+        let told = self.0.borrow().clone();
+        let told = told.ok_or_else(|| Refusal::new("nobody tells the open questions"))?;
+        let each = |task: &TaskId| {
+            told.iter()
+                .map(|raised| (task.clone(), raised.clone()))
+                .collect::<Vec<_>>()
+        };
+        Ok(tasks.iter().flat_map(each).collect())
+    }
+}
+
 /// A task, the config the company reads, and the build new tasks take their templates from.
 pub(crate) struct Desk {
     place: Place,
     build: Build,
     config: Config,
+    /// The holds on the pull requests.
+    pub(crate) holds: Told,
+    /// The open questions of every task.
+    pub(crate) questions: AskedOf,
+    /// Its store once [`Desk::later`].
+    later: Option<Store>,
     /// The task's id.
     pub(crate) task: String,
 }
+
+/// A fake GitHub token, built here so no credential-shaped literal sits in the source.
+pub(crate) fn token() -> String {
+    format!("ghp_{}", "a".repeat(36))
+}
+
+/// The refusal of a text that holds [`token`], which shows only its start.
+pub(crate) const HOLDS_TOKEN: &str =
+    "the text holds a credential (ghp_aa…); task files are pushed to the tasks branch, so remove it.";
 
 impl Desk {
     /// co-fixtures' staffed task, in a plain folder.
@@ -75,21 +183,40 @@ impl Desk {
     fn at(place: Place, task: String) -> Outcome<Desk> {
         let build = Build::compiled();
         let mut config = Config::load(&build)?;
-        config.approvals.merge = merges()?;
+        config.approvals.merge = merges(BTreeMap::new(), vec![Tested::build()])?;
         Ok(Desk {
             place,
             build,
             config,
+            holds: Told(RefCell::new(Some(Vec::new()))),
+            questions: AskedOf(RefCell::new(Some(Vec::new()))),
+            later: None,
             task,
         })
     }
 
+    /// The same desk an hour later, at [`LATER`]: what it writes and reads from now on.
+    pub(crate) fn later(mut self) -> Desk {
+        if let Place::Folder(folder) = &self.place {
+            self.later = Some(Store::folder(folder.root()).with_clock(Later));
+        }
+        self
+    }
+
     /// The task store.
     pub(crate) fn store(&self) -> &Store {
+        if let Some(later) = &self.later {
+            return later;
+        }
         match &self.place {
             Place::Folder(folder) => folder.store(),
             Place::Branch { store, .. } => store,
         }
+    }
+
+    /// The config the company reads.
+    pub(crate) fn config(&self) -> &Config {
+        &self.config
     }
 
     /// A new task `title` on the company's repo, which the manager opens; its id.
@@ -121,6 +248,57 @@ impl Desk {
         Ok(())
     }
 
+    /// Its peer's and its team lead's approve of the PR `url` at [`HEAD`], all it needs.
+    pub(crate) fn approved(self, url: &str) -> Outcome<Desk> {
+        for (key, role) in [("peer", "developer"), ("team-lead", "team-lead")] {
+            self.write_as(key, approve(url, role, &["developer", "team-lead"]))?;
+        }
+        Ok(self)
+    }
+
+    /// The same desk where the authors of `tasks` stand for the reviews every PR of the company's repo needs.
+    pub(crate) fn on_own_checks(mut self, tasks: Vec<&str>) -> Outcome<Desk> {
+        self.config.approvals.merge = merges(BTreeMap::from([(REPO, tasks)]), vec![Tested::build()])?;
+        Ok(self)
+    }
+
+    /// The same desk where no change asks for a test run.
+    pub(crate) fn asking_no_run(mut self) -> Outcome<Desk> {
+        self.config.approvals.merge = merges(BTreeMap::new(), Vec::new())?;
+        Ok(self)
+    }
+
+    /// The same desk where a change of a workflow needs an approve of one of `roles` too.
+    pub(crate) fn with_workflows_of(mut self, roles: &[&str]) -> Desk {
+        let security = self.config.routing.importance.entry("security".to_owned()).or_default();
+        security.push(roles.iter().map(|role| (*role).to_owned()).collect());
+        self
+    }
+
+    /// The company calls `role` as `called` says, in a settings folder `at` that has every other file of the build.
+    pub(crate) fn calling(mut self, at: &Path, role: &str, called: &str) -> Outcome<Desk> {
+        for file in fs::read_dir(self.build.path())? {
+            let file = file?;
+            symlink(file.path(), at.join(file.file_name()))?;
+        }
+        let row = format!("[role.{role}]\n");
+        let roles = self.build.text("roles.toml")?;
+        let roles = roles.replacen(&row, &format!("{row}called = {called:?}\n"), 1);
+        fs::remove_file(at.join("roles.toml"))?;
+        fs::write(at.join("roles.toml"), roles)?;
+        self.build = Build::at(at);
+        Ok(self)
+    }
+
+    /// The merge gate with `table` added to its approvals.toml.
+    pub(crate) fn with_merge_table(mut self, table: &str) -> Outcome<Desk> {
+        let approvals = format!("{}\n{table}", self.build.text("approvals.toml")?);
+        self.config = self
+            .config
+            .with_merge_gate(&approvals, &self.build.text("routing.toml")?)?;
+        Ok(self)
+    }
+
     /// The staffed task on a second repo, [`SECOND_REPO`].
     pub(crate) fn with_second_repo(self) -> Outcome<Desk> {
         self.write_as(
@@ -146,7 +324,12 @@ impl Desk {
             role: role.to_owned(),
             harness: harness.to_owned(),
         };
-        let line = hired.line()?;
+        self.staff(hired)
+    }
+
+    /// `change` on the staff log.
+    pub(crate) fn staff(&self, change: Change) -> Outcome {
+        let line = change.line()?;
         self.store().log(FOLDER, "staff", |_| Ok::<_, StoreError>(vec![line]))?;
         Ok(())
     }
@@ -159,6 +342,8 @@ impl Desk {
             store: self.store(),
             session: member(key),
             carry: Box::new(None::<Carry<'_>>),
+            holds: Box::new(&self.holds),
+            questions: Box::new(&self.questions),
         }
     }
 
@@ -204,15 +389,79 @@ impl Desk {
     }
 }
 
+/// The test run [`Desk`]'s merge table asks for a change of `build/`.
+pub(crate) const RUN: &str = "cargo test -p company";
+
+/// A row of `[[gate.merge.asked]]`.
+#[derive(Serialize)]
+struct Asked {
+    repos: Vec<&'static str>,
+    globs: Vec<&'static str>,
+    role: &'static str,
+    check: &'static str,
+}
+
+/// A row of `[[gate.merge.tested]]`.
+#[derive(Serialize)]
+struct Tested {
+    repo: &'static str,
+    globs: Vec<&'static str>,
+    run: &'static str,
+}
+
+impl Tested {
+    /// A change of `build/` in [`REPO`] asks for [`RUN`].
+    fn build() -> Tested {
+        Tested {
+            repo: REPO,
+            globs: vec!["build/**"],
+            run: RUN,
+        }
+    }
+}
+
+/// `[gate.merge]`, as approvals.toml writes it.
+#[derive(Serialize)]
+struct Table<'t> {
+    opener: BTreeMap<&'static str, &'static str>,
+    merger: BTreeMap<&'static str, &'static str>,
+    method: BTreeMap<&'static str, &'static str>,
+    retargeter: BTreeMap<&'static str, &'static str>,
+    routine: BTreeMap<&'static str, Vec<&'static str>>,
+    asked: Vec<Asked>,
+    tested: Vec<Tested>,
+    own_checks: BTreeMap<&'t str, Vec<&'t str>>,
+}
+
 /// The merge table the cases read: the company merges and moves bases, except in [`SECOND_REPO`], where the owner does.
-fn merges() -> Outcome<MergeTable> {
-    let table = BTreeMap::from([
-        ("opener", BTreeMap::from([("*", "app")])),
-        ("merger", BTreeMap::from([("*", "company"), (SECOND_REPO, OWNER_WORD)])),
-        ("method", BTreeMap::from([("*", "rebase"), (REPO, "squash")])),
-        ("retargeter", BTreeMap::from([("*", "app"), (SECOND_REPO, OWNER_WORD)])),
-    ]);
+/// There the company merges `docs/`, and `live/` once a team lead's approve says `on-testnet`. The authors of the tasks
+/// `own_checks` names in a repo stand for the reviews every PR needs. `tested` are the runs that changes ask for.
+fn merges(own_checks: BTreeMap<&str, Vec<&str>>, tested: Vec<Tested>) -> Outcome<MergeTable> {
+    let table = Table {
+        opener: BTreeMap::from([("*", "app")]),
+        merger: BTreeMap::from([("*", "company"), (SECOND_REPO, OWNER_WORD)]),
+        method: BTreeMap::from([("*", "rebase"), (REPO, "squash")]),
+        retargeter: BTreeMap::from([("*", "app"), (SECOND_REPO, OWNER_WORD)]),
+        routine: BTreeMap::from([(SECOND_REPO, vec!["docs/**"])]),
+        asked: vec![Asked {
+            repos: vec![SECOND_REPO],
+            globs: vec!["live/**"],
+            role: "team-lead",
+            check: "on-testnet",
+        }],
+        tested,
+        own_checks,
+    };
     Ok(serde_json::from_str(&serde_json::to_string(&table)?)?)
+}
+
+/// An approve in `role` of the PR `url` at [`HEAD`], which needs one of each of `needs`.
+pub(crate) fn approve(url: &str, role: &str, needs: &[&str]) -> Verdict {
+    Verdict {
+        subject: url.to_owned(),
+        required: needs.iter().map(|role| vec![(*role).to_owned()]).collect(),
+        ..verdict_of(role, Decision::Approve)
+    }
 }
 
 /// The member `local_<key>`, running the conversation `claude-<key>`.
@@ -249,7 +498,8 @@ pub(crate) trait Tree {
 
 impl Tree for Path {
     fn git(&self, args: &[&str]) -> Outcome<String> {
-        Ok(co_fixtures::github::Repo::git(self, args)?.trim().to_owned())
+        use co_fixtures::github::Repo;
+        Ok(Repo::git(self, args)?.trim().to_owned())
     }
 
     fn put(&self, name: &str, text: &str) -> Outcome {

@@ -7,3 +7,5 @@ mod notes;
 mod quotation;
 mod reach;
 mod reminders;
+mod sayings;
+mod settings;

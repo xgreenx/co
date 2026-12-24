@@ -3,9 +3,10 @@
 
 use std::sync::Arc;
 
+use co_core::company::OWNER_WORD;
 use co_core::{
     Approvals, At, Clock, CompanySession, MANAGER, PERFORMANCE_ENGINEER, PassedOver, PullRequestRef, REVIEWER, Refusal,
-    RunRef, StaffLimits, Work,
+    RunRef, StaffLimits, WordId, Work,
 };
 
 use crate::answer::{Answer, Asking};
@@ -113,13 +114,21 @@ impl Sending {
         if ask.merge.is_some() && !matches!(ask.kind, Kind::Ask) {
             return Err(Refusal::new("a merge line is an ask: send it without --notice."));
         }
+        if ask.address == OWNER_WORD && resolves.is_none() {
+            return Err(Refusal::new(
+                "the owner reads only an answer to his word: name that message with --re, or ask the manager.",
+            ));
+        }
         let at: At = self.clock.now().into();
         let reach = self.staff.reach()?;
         let answers = resolves.as_ref().and_then(|resolves| resolves.answers.clone());
         let answer = answers.is_some();
-        let to = match answers {
-            Some(session) => vec![session],
-            None => reach.directory.resolve(&ask.address)?,
+        let (address, to) = match answers {
+            Some(session) => (ask.address, vec![session]),
+            None => {
+                let to = reach.directory.resolve(&ask.address)?;
+                (reach.directory.address(&ask.address).to_owned(), to)
+            }
         };
         let wake = match ask.kind {
             Kind::Prompt => Some(Wake::Now),
@@ -133,19 +142,22 @@ impl Sending {
             .as_ref()
             .filter(|resolves| resolves.own && matches!(ask.kind, Kind::Answer))
             .map(|resolves| resolves.id);
+        let notice = matches!(ask.kind, Kind::Notice);
         let sent = self.room.append(
             |mailroom| {
                 let holds = resolves
                     .as_ref()
                     .map(|resolves| resolves.holds(mailroom, asking.member.as_str()))
                     .transpose()?;
+                let line = resolves.as_ref().map(|resolves| resolves.id);
+                let line = line.filter(|&id| notice && answer && mailroom.ends_merge_line(id));
                 let linked = Sent {
                     id: mailroom.next_id(),
                     at,
                     sender: asking.member.to_string(),
                     name: asking.name.to_string(),
                     to: Vec::new(),
-                    address: ask.address,
+                    address,
                     text: ask.text,
                     meeting: None,
                     notice: matches!(ask.kind, Kind::Notice | Kind::Prompt),
@@ -153,12 +165,14 @@ impl Sending {
                     answer,
                     reply: resolves.map(|resolves| resolves.id),
                     asks_back,
+                    moved_from: None,
                     follows: None,
                     offer: matches!(ask.kind, Kind::Offer),
                     wake,
                 };
                 let earlier = mailroom.repeated(&linked);
                 let draft = match holds {
+                    Some(true) if line.is_some() => linked.unlinked(line),
                     Some(false) if earlier.is_none() => linked.unlinked(follows),
                     _ => linked,
                 };
@@ -176,6 +190,8 @@ impl Sending {
                                 sha: merge.sha,
                                 tested_on: Some(merge.tested_on),
                                 joint: merge.joint,
+                                unnamed: merge.unnamed,
+                                by_itself: merge.by_itself,
                             })
                         });
                         let records = [Record::Sent(sent.clone())].into_iter().chain(line).collect();
@@ -236,6 +252,8 @@ impl Sending {
                 to,
                 unopened,
                 passed_over,
+                question: None,
+                line: sent.follows.filter(|_| notice),
             },
         })
     }
@@ -275,9 +293,11 @@ pub(crate) struct Dispatched {
 
 impl Reach {
     /// Each recipient's session id, or a refusal naming the first that has none, such as a task row's member written
-    /// by name before members had ids: the daemon's inboxes are keyed by session, so it could never be read.
-    fn sessions(to: &[String]) -> Result<Vec<CompanySession>, Refusal> {
+    /// by name before members had ids: the daemon's inboxes are keyed by session, so it could never be read. The owner,
+    /// whom an answer goes to by the word it answers, has none.
+    pub(crate) fn sessions(to: &[String]) -> Result<Vec<CompanySession>, Refusal> {
         to.iter()
+            .filter(|member| member.parse::<WordId>().is_err())
             .map(|member| {
                 member
                     .parse()

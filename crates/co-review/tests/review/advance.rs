@@ -14,7 +14,7 @@ use co_review::step::Seen;
 use co_review::verdict::Judgment;
 use co_store::task::{Step, Task, Tasks};
 
-use crate::fixture::{Desk, Outcome};
+use crate::fixture::{Desk, Outcome, question, unanswered};
 
 /// The second PR the cases link.
 const OTHER: &str = pr!(10);
@@ -149,6 +149,7 @@ fn a_linked_pr_waits_at_triage_for_the_routes_agreement_and_leaves_discovery_the
         text: None,
         live: None,
         typed: None,
+        words: &[],
         clone: None,
     })?;
     assert_eq!(agreed.step(), Step::Execution);
@@ -432,6 +433,7 @@ fn a_merged_task_waits_at_learning_for_an_open_blocker() -> Outcome {
         to: "manager".to_owned(),
         options: Vec::new(),
         recommend: String::new(),
+        details: None,
     };
     desk.write_as("developer", blocker)?;
     let task = desk
@@ -489,5 +491,25 @@ fn a_settled_pr_open_again_counts_again() -> Outcome {
             "{state}"
         );
     }
+    Ok(())
+}
+
+/// Break: close the task at learning by its events alone, and the question's answer finds it closed.
+#[test]
+fn a_task_at_learning_stays_there_until_its_question_ended() -> Outcome {
+    let desk = Desk::open()?;
+    desk.write_as("architect", verdict_of("architect", Decision::Changes))?;
+    desk.nothing_from(&["manager", "developer", "peer", "security-auditor"])?;
+    for step in [Step::Knowledge, Step::Learning] {
+        desk.co("manager").step(&desk.task, step, "")?;
+    }
+    for told in [Some(vec![question("Q-0007", unanswered())?]), None] {
+        desk.questions.0.replace(told);
+        let task = desk.co("manager").advance(&desk.task, &Seen::default())?;
+        assert_eq!(task.step(), Step::Learning);
+    }
+    desk.questions.0.replace(Some(Vec::new()));
+    let task = desk.co("manager").advance(&desk.task, &Seen::default())?;
+    assert_eq!(task.step(), Step::Done);
     Ok(())
 }

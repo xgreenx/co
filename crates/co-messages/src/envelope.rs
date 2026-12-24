@@ -1,25 +1,32 @@
 //! What travels between co and its daemon about messages: a message and its envelope, and the routes that send and read
 //! them. The log's own lines are [`Record`](crate::messages::record::Record)'s.
 
+use std::collections::BTreeSet;
 use std::fmt;
 use std::ops::Not;
 use std::path::PathBuf;
 use std::str::FromStr;
+use std::sync::{Mutex, PoisonError};
 use std::time::Duration;
 
 use co_core::daemon::Route;
-use co_core::{At, CompanySession, HookRoom, MemberName, PANEL, PassedOver, PullRequestRef, WATCHER};
+use co_core::{
+    At, ChatTaskId, CompanySession, HookRoom, MemberName, PANEL, PassedOver, PullRequestRef, QuestionId, RunRef,
+    WATCHER, WordId,
+};
 use co_session::session::SessionId;
 use co_store::publish::Stall;
 use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
-pub use crate::messages::record::MessageId;
+pub use crate::messages::record::{ByItself, MessageId};
 use crate::messages::record::{MeetingId, Sent};
+use crate::msg::decisions::LogEnd;
 use crate::msg::shown::Shown;
 
-/// Who sends a message. On the wire it is the log's text: the member's session, `co-watch` or [`PANEL`].
+/// Who sends a message. On the wire it is the log's text: the member's session, `co-watch`, [`PANEL`] or the number of
+/// the owner's word or of a chat's task.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(try_from = "String", into = "String")]
 pub enum Sender {
@@ -29,9 +36,14 @@ pub enum Sender {
     Watcher,
     /// The owner's members panel, through a member's launcher.
     Panel,
+    /// The owner, with this word from the page.
+    Owner(WordId),
+    /// Somebody in a chat, with this task.
+    Chat(ChatTaskId),
 }
 
-/// A text that is no sender: neither a member's session, the watcher's name nor the panel's.
+/// A text that is no sender: neither a member's session, the watcher's name, the panel's nor the number of a word or a
+/// chat's task.
 #[derive(Debug, Error)]
 #[error("{0:?} is no sender: a member's session such as local_0123, {WATCHER} or {PANEL}")]
 pub struct SenderError(String);
@@ -42,36 +54,28 @@ impl FromStr for Sender {
     fn from_str(text: &str) -> Result<Self, Self::Err> {
         match text {
             WATCHER => Ok(Sender::Watcher),
-            PANEL => Ok(Sender::Panel),
-            session => session
+            panel if panel == PANEL => Ok(Sender::Panel),
+            text => text
                 .parse()
-                .map(Sender::Member)
+                .map(Sender::Owner)
+                .or_else(|_| text.parse().map(Sender::Chat))
+                .or_else(|_| text.parse().map(Sender::Member))
                 .map_err(|_| SenderError(text.to_owned())),
         }
     }
 }
 
-impl TryFrom<String> for Sender {
-    type Error = SenderError;
-
-    fn try_from(text: String) -> Result<Self, Self::Error> {
-        text.parse()
-    }
-}
+co_core::as_text!(Sender);
 
 impl fmt::Display for Sender {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Sender::Member(session) => session.fmt(f),
             Sender::Watcher => f.write_str(WATCHER),
-            Sender::Panel => f.write_str(PANEL),
+            Sender::Panel => f.write_str(&PANEL),
+            Sender::Owner(word) => word.fmt(f),
+            Sender::Chat(task) => task.fmt(f),
         }
-    }
-}
-
-impl From<Sender> for String {
-    fn from(sender: Sender) -> String {
-        sender.to_string()
     }
 }
 
@@ -80,7 +84,8 @@ impl From<Sender> for String {
 pub struct Envelope {
     /// Its id.
     pub id: MessageId,
-    /// Who sent it: a member's session, which the daemon read from the socket's peer, or the watcher or the panel.
+    /// Who sent it: a member's session, which the daemon read from the socket's peer, or the watcher, the panel or the
+    /// owner.
     pub sender: Sender,
     /// The sender's name on the staff.
     pub name: MemberName,
@@ -139,25 +144,36 @@ pub struct Received {
     pub message: Message,
     /// Each of its recipients as the staff names it now, in `to`'s order: a member's name, else its session.
     pub labels: Vec<String>,
+    /// The member an ask moved from unbegun, as the staff names it now.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub moved_from: Option<String>,
 }
 
+/// Each message and its recipient by no session that the log was told of: each read of one meets it again.
+static NAMED: Mutex<BTreeSet<(MessageId, String)>> = Mutex::new(BTreeSet::new());
+
 impl Received {
-    /// `sent` as a session receives it, each recipient labelled by `label`. A recipient the log names by no session, an
-    /// old task row keyed by a name, is left out of `to` and the labels, with a warning naming it.
+    /// `sent` as a session receives it, each recipient labelled by `label`; the owner, whom an answer goes to, is none.
+    /// A recipient the log names by no session, an old task row keyed by a name, is left out of `to` and the labels,
+    /// with a warning naming it, told once in a process.
     pub fn of(sent: &Sent, label: impl Fn(&str) -> String) -> Result<Received, SenderError> {
         let sender: Sender = sent.sender.parse()?;
         let (to, labels) = sent
             .to
             .iter()
+            .filter(|member| member.parse::<WordId>().is_err())
             .filter_map(|member| match member.parse::<CompanySession>() {
                 Ok(session) => Some((session, label(member))),
                 Err(e) => {
-                    tracing::warn!(
-                        id = %sent.id,
-                        member,
-                        error = %e,
-                        "co daemon: a message names a recipient by no session"
-                    );
+                    let mut named = NAMED.lock().unwrap_or_else(PoisonError::into_inner);
+                    if named.insert((sent.id, member.clone())) {
+                        tracing::warn!(
+                            id = %sent.id,
+                            member,
+                            error = %e,
+                            "co daemon: a message names a recipient by no session"
+                        );
+                    }
                     None
                 }
             })
@@ -172,6 +188,7 @@ impl Received {
             Kind::Ask
         };
         Ok(Received {
+            moved_from: sent.moved_from.as_deref().map(&label),
             at: sent.at,
             message: Message {
                 envelope: Envelope {
@@ -227,6 +244,13 @@ pub struct MergeAsk {
     /// `--joint`: a joint request, which merges by a merge commit whatever the repository's method.
     #[serde(default, skip_serializing_if = "Not::not")]
     pub joint: bool,
+    /// The test runs `build/approvals.toml` asks for the files it changes that its author's words leave out; none where
+    /// the table asks none of the repository, or GitHub did not list the files.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub unnamed: Option<Vec<String>>,
+    /// `--by-itself`, with each `--after`: nothing else has to happen before the merge.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub by_itself: Option<ByItself>,
 }
 
 /// One recipient of a sent message.
@@ -265,6 +289,12 @@ pub struct SentTo {
     /// The members of the role it was sent to whose limits kept it from them.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub passed_over: Vec<PassedOver>,
+    /// The open question whose ask it answers. A message ends no question, so it stays open.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub question: Option<QuestionId>,
+    /// The merge line it answers as a notice, which stays open until its pull request merges.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub line: Option<MessageId>,
 }
 
 /// What `co msg wait` answers once messages are due: ids, senders and a count, never a body.
@@ -276,15 +306,6 @@ pub struct Arrived {
     pub senders: Vec<MemberName>,
     /// The caller's unread count after them.
     pub unread: u32,
-}
-
-/// One member's unread count.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Unread {
-    /// The member.
-    pub name: MemberName,
-    /// Its unread messages.
-    pub count: u32,
 }
 
 /// One member's messages a ring is due for, by id alone.
@@ -338,16 +359,6 @@ pub struct InboxAsk {
     pub all: bool,
     /// Only messages numbered above this one, so a caller that saw up to it reads only what came after.
     pub after: Option<MessageId>,
-}
-
-/// `msg.whoami`: the member the daemon takes the caller for, and the session it asks in.
-pub struct WhoamiRoute;
-
-impl Route for WhoamiRoute {
-    const NAME: &'static str = "msg.whoami";
-    type Ask = ();
-    type Answer = Asking;
-    const WRITES: bool = false;
 }
 
 /// The member a request comes from, and the session it asks in.
@@ -454,10 +465,16 @@ pub struct PostAsk {
     pub conversation: Option<SessionId>,
     /// The room left for them in the hook's text.
     pub room: HookRoom,
+    /// The numbers of the pull requests the tool call names, each of which begins the member's asks about it.
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub requests: BTreeSet<u64>,
+    /// The workflow runs the tool call started.
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub runs: BTreeSet<RunRef>,
 }
 
-/// What `msg.post` answers: the messages it posted, and how far into its log the daemon read them, so a caller that
-/// finds the log no longer knows nothing came since.
+/// What `msg.post` answers: the messages it posted, and how far into its log and the decisions log the daemon read,
+/// so a caller that finds neither longer knows nothing came since.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Posted {
     /// The messages posted; none when nothing is new.
@@ -469,16 +486,9 @@ pub struct Posted {
     pub log: PathBuf,
     /// How much of it the answer read.
     pub end: u64,
-}
-
-/// `msg.unread`: the named members' unread counts.
-pub struct UnreadRoute;
-
-impl Route for UnreadRoute {
-    const NAME: &'static str = "msg.unread";
-    type Ask = Vec<MemberName>;
-    type Answer = Vec<Unread>;
-    const WRITES: bool = false;
+    /// The decisions log and how much of it the answer read; none while there is none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub decisions: Option<LogEnd>,
 }
 
 /// How many records the daemon's mailroom has appended: it rises on every append, a read mark and a delivery too, so
@@ -541,9 +551,10 @@ impl Route for EndedRoute {
 /// The most messages one `msg.handover` names as its wake's, so one call stays bounded.
 pub const WOKEN_LIMIT: usize = 200;
 
-/// The context in tokens past which a wake's last call was not compacted, and the manager hears of it (Python's
-/// `CONTEXT_NOTICE`).
-pub const CONTEXT_NOTICE: u64 = 120_000;
+/// The window in tokens a woken claude compacts within: a last call past it was not compacted, and the managers hear of
+/// it. A conversation often starts again with more than 100,000 tokens after a compaction, and claude ends a session
+/// that fills up again three times in quick succession.
+pub const COMPACT_WINDOW: u64 = 350_000;
 
 /// A `msg.handover` ask: `member`'s wake for `woken`, started at `since`, has ended while a session of the member ran
 /// beside it.
@@ -598,7 +609,7 @@ impl Route for UnpublishedRoute {
     type Answer = SentTo;
 }
 
-/// A `msg.sized` ask: `member`'s wake read `tokens` of context in its last call, more than [`CONTEXT_NOTICE`].
+/// A `msg.sized` ask: `member`'s wake read `tokens` of context in its last call, more than [`COMPACT_WINDOW`].
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SizedAsk {
     /// The member whose wake read it.

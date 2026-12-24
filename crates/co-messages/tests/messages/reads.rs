@@ -1,4 +1,4 @@
-//! `msg.inbox`, `msg.show`, `msg.read`, `msg.unread` and `queue.open` through their served routes: what a member reads
+//! `msg.inbox`, `msg.show`, `msg.read` and `queue.open` through their served routes: what a member reads
 //! of its mail, what it may not read, what of it and of the lessons it owes holds its forward steps, and that the staff
 //! is read with the mailroom's lock let go.
 
@@ -13,9 +13,7 @@ use co_core::daemon::{Caller, Handler, Reply, Route};
 use co_core::{At, Clock, Refusal, TaskId};
 use co_fixtures::member_name;
 use co_messages::answer::{Answer, Asking, Identify, Served};
-use co_messages::envelope::{
-    InboxAsk, InboxRoute, Kind, MessageId, ReadRoute, Received, Sender, ShowRoute, Unread, UnreadRoute,
-};
+use co_messages::envelope::{InboxAsk, InboxRoute, Kind, MessageId, ReadRoute, Received, Sender, ShowRoute};
 use co_messages::members::{Reach, Staff};
 use co_messages::messages::mailroom::{History, Mailroom};
 use co_messages::messages::record::{Record, Sent, Wake};
@@ -56,6 +54,7 @@ fn directory() -> Directory {
             .map(str::to_owned)
             .into_iter()
             .collect::<BTreeSet<_>>(),
+        ..Directory::default()
     }
 }
 
@@ -140,6 +139,7 @@ fn sent(n: u32, sender: &str, to: &[&str], text: &str) -> Sent {
         answer: false,
         reply: None,
         asks_back: false,
+        moved_from: None,
         follows: None,
         offer: false,
         wake: None,
@@ -283,26 +283,6 @@ fn show_finds_the_caller_s_message_and_refuses_another_s_as_a_missing_one() {
     );
 }
 
-#[test]
-fn unread_counts_each_name_s_members_and_refuses_a_name_that_names_none() {
-    let desk = Desk::new(&[
-        sent(1, LEAD, &[ME], "one"),
-        sent(2, LEAD, &[ME], "two"),
-        sent(3, LEAD, &[OTHER], "three"),
-    ]);
-    let names = |names: &[&str]| names.iter().map(|name| member_name(name)).collect::<Vec<_>>();
-    let counts = desk
-        .ask::<UnreadRoute>(&names(&["me", "developer", "lead-1"]))
-        .unwrap_or_else(|e| panic!("{e}"));
-    let count = |name: &str, count: u32| Unread {
-        name: member_name(name),
-        count,
-    };
-    assert_eq!(counts, [count("me", 2), count("developer", 3), count("lead-1", 0)]);
-    let refused = desk.ask::<UnreadRoute>(&names(&["nobody"])).map(|_| ());
-    assert!(refused.is_err_and(|reason| reason.contains("nobody")));
-}
-
 /// The caller's open items are its unread messages, oldest first, a member's, the watcher's and the owner's
 /// panel's alike, each sender named as the inbox names it; a message it read, or one to another member, is none, and
 /// a read clears the rest. A sender whose logged name is no name goes by its session.
@@ -316,7 +296,7 @@ fn the_caller_s_open_items_are_its_unread_messages_from_any_sender() {
             ..sent(1, LEAD, &[ME], "an ask")
         },
         sent(2, WATCHER, &[ME], "a notice"),
-        sent(3, PANEL, &[ME], &format!("from {OWNER}'s panel")),
+        sent(3, &PANEL, &[ME], &format!("from {OWNER}'s panel")),
         sent(4, LEAD, &[OTHER], "not mine"),
         sent(5, LEAD, &[ME], "read already"),
         Sent {
@@ -344,7 +324,7 @@ fn the_caller_s_open_items_are_its_unread_messages_from_any_sender() {
         [
             unread(1, "lead-1", Wake::Now, false),
             unread(2, WATCHER, Wake::Now, false),
-            unread(3, PANEL, Wake::Now, false),
+            unread(3, &PANEL, Wake::Now, false),
             unread(6, LEAD, Wake::Ride, true),
             unread(7, LEAD, Wake::Now, false),
         ]
@@ -370,7 +350,7 @@ fn an_unread_notice_or_offer_holds_neither_a_step_nor_a_turn() {
     };
     let desk = Desk::new(&[
         sent(1, LEAD, &[ME], "an ask"),
-        sent(2, PANEL, &[ME], "the owner's words"),
+        sent(2, &PANEL, &[ME], "the owner's words"),
         Sent {
             answer: true,
             ..sent(3, LEAD, &[ME], "an answer")

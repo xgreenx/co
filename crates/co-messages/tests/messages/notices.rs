@@ -12,7 +12,7 @@ use co_core::{At, Clock, CompanySession, Limit, Never, Refusal, StaffLimits};
 use co_fixtures::member_name;
 use co_fixtures::store::{command, repository};
 use co_messages::envelope::{
-    CONTEXT_NOTICE, HandedOver, HandoverAsk, HandoverRoute, LimitedAsk, LimitedRoute, MessageId, Recipient, SentTo,
+    COMPACT_WINDOW, HandedOver, HandoverAsk, HandoverRoute, LimitedAsk, LimitedRoute, MessageId, Recipient, SentTo,
     SizedAsk, SizedRoute, UnheardAsk, UnheardRoute, UnpublishedAsk, UnpublishedRoute, WOKEN_LIMIT,
 };
 use co_messages::members::{Reach, Staff};
@@ -36,7 +36,6 @@ const CALLER: Caller = Caller {
     pid: 4242,
     pid_version: 7,
 };
-const COMPACT: u32 = 100_000;
 /// How long a test waits for what it expects before it fails.
 const BOUND: Duration = Duration::from_secs(10);
 
@@ -84,6 +83,7 @@ fn directory() -> Directory {
         aliases: Default::default(),
         former: Default::default(),
         staff: [ME, LEAD, BOSS].map(str::to_owned).into_iter().collect::<BTreeSet<_>>(),
+        ..Directory::default()
     }
 }
 
@@ -119,6 +119,7 @@ fn sent(n: u32, sender: &str, to: &str, at: At) -> Sent {
         answer: false,
         reply: None,
         asks_back: false,
+        moved_from: None,
         follows: None,
         offer: false,
         wake: None,
@@ -202,7 +203,6 @@ impl Desk {
                 directory: Arc::new(directory()),
             })),
             clock: Arc::new(Stopped),
-            compact: COMPACT,
             store: Arc::new(Store::folder(folder.path().join("tasks"))),
             publish_log: folder.path().join("publish.log"),
             told: Arc::default(),
@@ -422,11 +422,10 @@ fn a_taken_over_wake_is_handed_over_as_python_s_watcher_does() {
     assert_eq!(notice.to, [ME]);
 }
 
-/// The managers are told of a wake past the context notice, in Python's `sized` words with its digit groups, from
-/// `co-watch`; a count at the notice itself, or a stranger, is refused. Break: `tokens < CONTEXT_NOTICE` (the count at
-/// the notice posted).
+/// The managers are told of a wake past the window, in digit groups, from `co-watch`; a count at the window itself, or
+/// a stranger, is refused. Break: `tokens < COMPACT_WINDOW` (the count at the window posted).
 #[test]
-fn sized_tells_the_managers_of_a_wake_past_the_context_notice() {
+fn sized_tells_the_managers_of_a_wake_past_the_window() {
     let desk = Desk::new();
     let told: SentTo = desk
         .wire::<SizedRoute>(&SizedAsk {
@@ -438,9 +437,9 @@ fn sized_tells_the_managers_of_a_wake_past_the_context_notice() {
     let notice = desk.logged(told.id);
     assert_eq!(
         notice.text,
-        "me (local_me)'s wake read 1,234,567 tokens of context in its last call, past 120,000: claude did not compact \
-         it at CLAUDE_CODE_AUTO_COMPACT_WINDOW=100000, so each cold wake writes that history to the cache again. A \
-         claude release may have dropped the variable."
+        "me (local_me)'s wake read 1,234,567 tokens of context in its last call, past \
+         CLAUDE_CODE_AUTO_COMPACT_WINDOW=350000, so claude did not compact it, and each cold wake writes that history \
+         to the cache again. A claude release may have dropped the variable."
     );
     assert_eq!(
         (notice.sender.as_str(), notice.address.as_str(), notice.notice),
@@ -449,9 +448,9 @@ fn sized_tells_the_managers_of_a_wake_past_the_context_notice() {
     assert!(matches!(
         desk.notices.sized(SizedAsk {
             member: session(ME),
-            tokens: CONTEXT_NOTICE,
+            tokens: COMPACT_WINDOW,
         }),
-        Err(NoticeError::Small { tokens: CONTEXT_NOTICE })
+        Err(NoticeError::Small { tokens: COMPACT_WINDOW })
     ));
     assert!(matches!(
         desk.notices.sized(SizedAsk {
@@ -537,7 +536,7 @@ fn a_refused_notice_reaches_the_peer_with_its_reason() {
     });
     assert_eq!(
         refused,
-        Err("5 tokens is no large context: the notice is for more than 120000".to_owned())
+        Err("5 tokens is no large context: the notice is for more than 350000".to_owned())
     );
     let answer: Result<HandedOver, String> = desk.wire::<HandoverRoute>(&ask(ME, &[3], since()));
     assert_eq!(answer, Err("M-0003 is no message to local_me".to_owned()));

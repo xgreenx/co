@@ -13,17 +13,25 @@ mod page;
 mod reach;
 mod recall;
 mod said;
+mod saying;
+mod settles;
 mod source;
+mod spoken;
+mod unseen;
 
 pub use asker::Asker;
 pub use page::{Held, Holding, PAGE, WORDS_DECIDE};
 pub use reach::{Ends, EndsError, Hold, Level, LevelError, Moment, Over, Reach, ReachError, RowName, RowNameError};
 pub use recall::{Hits, Numbered, Recall, Tier, Unit};
 pub use said::{Said, SaidError};
+pub use saying::Saying;
+pub use settles::Settles;
 pub use source::{Source, SourceError};
+pub use spoken::Spoken;
+pub use unseen::{OwnRows, Since};
 
 use co_core::company::OWNER;
-use co_core::{Approvals, At, DecisionId, Refusal};
+use co_core::{Approvals, At, ClosedTasks, DecisionId, OneLine as _, Refusal, TaskId, WordId};
 use co_store::store::StoreError;
 use co_store::task::{Task, Tasks};
 use jiff::Timestamp;
@@ -68,6 +76,12 @@ pub struct Decision {
     /// For whom it holds and what ends it; none until somebody sorts it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reach: Option<Reach>,
+    /// What stays the owner's to decide where it holds, in one line: a question about it goes straight to the owner.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub keeps: Option<String>,
+    /// The word from the owner's page that holds the words; none for words the owner said elsewhere.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub word: Option<Spoken>,
     /// The line it was recorded with, where a later row gave it a new `settles`: often the question as it was asked,
     /// which a search finds it by. No row holds it.
     #[serde(skip)]
@@ -91,6 +105,10 @@ pub struct Draft {
     pub supersedes: Option<DecisionId>,
     /// For whom it holds and what ends it, as [`Reach::check`] let it through.
     pub reach: Option<Reach>,
+    /// What stays the owner's to decide where it holds.
+    pub keeps: Option<String>,
+    /// The word from the owner's page that holds the words, looked up in this Mac's own log.
+    pub word: Option<Spoken>,
 }
 
 /// What a later row says of a recorded decision: for whom it holds and what ends it, and what it settles.
@@ -117,6 +135,9 @@ pub struct Ledger {
     successors: BTreeMap<DecisionId, DecisionId>,
     ended: BTreeMap<DecisionId, String>,
     added: u32,
+    /// The last line that recorded or sorted each decision, from 1.
+    told: BTreeMap<DecisionId, u64>,
+    lines: u64,
 }
 
 /// A line of the decisions log.
@@ -182,6 +203,11 @@ impl Decision {
         }
     }
 
+    /// The task of `closed` whose members alone read it; none for one that anybody may read.
+    pub fn kept_by<'c>(&self, closed: &'c ClosedTasks) -> Option<&'c TaskId> {
+        closed.named(self.reaches_only()?)
+    }
+
     /// The ledger line `co recall` prints.
     pub fn line(&self) -> String {
         format!(
@@ -207,10 +233,20 @@ impl Draft {
         if words.is_empty() || settles.is_empty() {
             return Err(Refusal::new(format!("a decision needs {OWNER}'s words and the line it settles")).into());
         }
+        let keeps = self.keeps.as_deref().map(|keeps| keeps.one_line());
+        if keeps.as_deref() == Some("") {
+            return Err(Refusal::new(format!("say what the decision keeps for {OWNER}, or leave it out")).into());
+        }
         let ends = self.reach.as_ref().map(|reach| reach.ends().to_string());
         clean(
             approvals,
-            &format!("{words}\n{settles}\n{}\n{}", self.source, ends.unwrap_or_default()),
+            &format!(
+                "{words}\n{settles}\n{}\n{}\n{}\n{}",
+                keeps.as_deref().unwrap_or_default(),
+                self.source,
+                ends.unwrap_or_default(),
+                self.word.as_ref().map_or("", |word| &word.sentence)
+            ),
         )?;
         if let Some(task) = &self.task
             && !(Task::is_id(task) && tasks.folders()?.contains(task))
@@ -218,7 +254,12 @@ impl Draft {
             return Err(Refusal::new(format!("{task} is no task")).into());
         }
         self.source.check(tasks, &words)?;
-        Ok(Checked(Draft { words, settles, ..self }))
+        Ok(Checked(Draft {
+            words,
+            settles,
+            keeps,
+            ..self
+        }))
     }
 }
 
@@ -229,9 +270,13 @@ impl FromStr for Ledger {
     fn from_str(log: &str) -> Result<Self, Self::Err> {
         let mut every: BTreeMap<DecisionId, Decision> = BTreeMap::new();
         let mut ended: BTreeMap<DecisionId, String> = BTreeMap::new();
+        let mut told: BTreeMap<DecisionId, u64> = BTreeMap::new();
+        let mut lines = 0;
         for Line { row, .. } in LOG.rows(log)? {
+            lines += 1;
             match row {
                 Row::Added(decision) => {
+                    told.insert(decision.id, lines);
                     every.insert(decision.id, decision);
                 }
                 Row::Corrected { id, said, .. } => {
@@ -240,6 +285,7 @@ impl FromStr for Ledger {
                     }
                 }
                 Row::Sorted { id, reach, settles, .. } => {
+                    told.insert(id, lines);
                     if let Some(decision) = every.get_mut(&id) {
                         decision.reach = Some(reach);
                         if let Some(settles) = settles {
@@ -278,6 +324,8 @@ impl FromStr for Ledger {
             successors,
             ended,
             added,
+            told,
+            lines,
         })
     }
 }
@@ -304,6 +352,11 @@ impl Ledger {
         self.current.values()
     }
 
+    /// Whether `id` is recorded and nothing replaced it.
+    pub fn stands(&self, id: DecisionId) -> bool {
+        self.current.contains_key(&id)
+    }
+
     /// The decisions `id` replaced, the one it superseded first, then the one that one superseded, and so on.
     pub fn replaced(&self, id: DecisionId) -> &[Decision] {
         self.replaced.get(&id).map_or(&[], Vec::as_slice)
@@ -319,6 +372,20 @@ impl Ledger {
                 Some(chain[..at].iter().rev().chain([head]).collect())
             })
             .unwrap_or_default()
+    }
+
+    /// Every decision ever recorded, the last recorded first, each with the one that replaced it.
+    pub fn history(&self) -> Vec<(&Decision, Option<&Decision>)> {
+        let mut history: Vec<_> = self
+            .current()
+            .flat_map(|head| {
+                let older = self.replaced(head.id);
+                let by = [head].into_iter().chain(older).map(Some);
+                [head].into_iter().chain(older).zip([None].into_iter().chain(by))
+            })
+            .collect();
+        history.sort_by_key(|(decision, _)| Reverse(decision.id));
+        history
     }
 
     /// Each recorded quote, folded, to the current decision that holds it or replaced the one that did.
@@ -362,6 +429,11 @@ impl Ledger {
                 "{older} is superseded or unknown; current: {current}"
             )));
         }
+        if let Some(word) = &draft.word {
+            let older = draft.supersedes.into_iter();
+            let anew = older.flat_map(|id| self.replaced(id).iter().map(|older| older.id).chain([id]));
+            word.unused(self.every().into_values(), &anew.collect())?;
+        }
         let decision = Decision {
             id: DecisionId::after(self.added),
             at: now,
@@ -372,6 +444,8 @@ impl Ledger {
             source: draft.source,
             supersedes: draft.supersedes,
             reach: draft.reach,
+            keeps: draft.keeps,
+            word: draft.word,
             asked: None,
         };
         let line = LOG.line(&Line {
@@ -482,6 +556,30 @@ impl Ledger {
             return Hold::Unsorted;
         };
         moment.over(reach).map_or(Hold::Holds, Hold::Over)
+    }
+
+    /// Refused unless the decision `id` holds at `moment` for the whole of `task` and for nothing else.
+    pub fn whole_task(
+        &self,
+        id: DecisionId,
+        task: &TaskId,
+        moment: &Moment<'_, impl Tasks + ?Sized>,
+    ) -> Result<&Decision, Refusal> {
+        let decision = self.known(id)?;
+        let level = decision.reach.as_ref().map(Reach::level);
+        if !matches!(level, Some(Level::Task { task: named, rows }) if named == task && rows.is_empty()) {
+            return Err(Refusal::new(format!("{id} is no decision for the whole of {task}")));
+        }
+        match self.hold(decision, moment) {
+            Hold::Over(over) => Err(Refusal::new(format!("{id} is over: {over}"))),
+            Hold::Holds | Hold::Unsorted => Ok(decision),
+        }
+    }
+
+    /// The newest decision that stands on the word `id` of the owner's page.
+    pub fn on_word(&self, id: WordId) -> Option<DecisionId> {
+        let stands = |decision: &&Decision| decision.word.as_ref().is_some_and(|word| word.id == id);
+        self.every().into_values().rfind(stands).map(|decision| decision.id)
     }
 
     /// Every decision ever added, by id.

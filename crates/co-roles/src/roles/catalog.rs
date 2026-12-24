@@ -3,7 +3,7 @@
 use std::path::Path;
 use std::sync::LazyLock;
 
-use co_core::{Build, ConfigError, Refusal, pattern};
+use co_core::{Build, ConfigError, Effort, Refusal, Sha, ShortSha as _, pattern};
 use indexmap::IndexMap;
 use regex::Regex;
 use serde::Deserialize;
@@ -16,7 +16,6 @@ const ORG: &str = "../docs/org.md";
 /// The role catalog, in the build folder.
 const ROLES: &str = "roles.toml";
 
-static SHA: LazyLock<Regex> = pattern!(r"^[0-9a-f]{40}$");
 /// `| **Team lead** (one per feature) | `feature-lead` | manager | 3 discovery, … | merges for its feature; … |`
 static ROW: LazyLock<Regex> = pattern!(
     r"^\|\s*\*\*(?P<name>[^*]+)\*\*[^|]*\|(?P<cards>[^|]*)\|(?P<reports>[^|]*)\|(?P<steps>[^|]*)\|(?P<approves>[^|]*)\|\s*$"
@@ -57,7 +56,7 @@ pub struct Pin {
     /// The personality repository, `owner/repo`.
     pub repo: String,
     /// The full commit.
-    pub commit: String,
+    pub commit: Sha,
     /// The paths exported, each a file, a folder or a glob.
     pub paths: Vec<String>,
     /// The sections every session reads at start.
@@ -67,7 +66,7 @@ pub struct Pin {
 impl Pin {
     /// The commit's first seven characters.
     pub fn short(&self) -> &str {
-        self.commit.get(..7).unwrap_or(&self.commit)
+        self.commit.as_str().short_sha()
     }
 }
 
@@ -184,8 +183,9 @@ struct RawCommon {
     read: Vec<Vec<String>>,
 }
 
-/// One role as written.
+/// One role as written. A key it does not name is refused: a misspelt setting would leave the role at its default.
 #[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 struct RawRole {
     title: Option<String>,
     card: Option<String>,
@@ -199,6 +199,17 @@ struct RawRole {
     layer: String,
     #[serde(default)]
     text: String,
+    // Read here for their types alone; `co_core::Build` gives them to those who use them.
+    #[serde(rename = "called")]
+    _called: Option<String>,
+    #[serde(rename = "every")]
+    _every: Option<String>,
+    #[serde(rename = "effort")]
+    _effort: Option<Effort>,
+    #[serde(rename = "user_servers")]
+    _user_servers: Option<bool>,
+    #[serde(rename = "records")]
+    _records: Option<bool>,
 }
 
 impl RawRole {
@@ -261,18 +272,16 @@ pub struct Catalog {
 impl Catalog {
     /// The catalog of `build`, or why its `roles.toml` and `docs/org.md` disagree.
     pub fn load(build: &Build) -> Result<Catalog, CatalogError> {
-        let text = build.text(ROLES)?;
-        let raw: RawCatalog = toml::from_str(&text).map_err(|e| ConfigError::Toml {
+        Catalog::of(&build.text(ROLES)?, &build.text(ORG)?)
+    }
+
+    /// The catalog of `roles`, a `roles.toml`, and `org`, a `docs/org.md`, or why they disagree.
+    pub(crate) fn of(roles: &str, org: &str) -> Result<Catalog, CatalogError> {
+        let raw: RawCatalog = toml::from_str(roles).map_err(|e| ConfigError::Toml {
             name: ROLES.to_owned(),
             source: Box::new(e),
         })?;
-        let positions = Position::table(&build.text(ORG)?);
-        if !SHA.is_match(&raw.personality.commit) {
-            return Err(CatalogError::Invalid(format!(
-                "personality.commit must be a full 40-character sha, not {:?}",
-                raw.personality.commit
-            )));
-        }
+        let positions = Position::table(org);
         Ok(Catalog {
             pin: raw.personality,
             common_read: Read::rows(raw.common.read)?,

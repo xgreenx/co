@@ -3,25 +3,20 @@
 
 use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet};
-use std::fmt::{self, Display, Formatter};
 use std::fs;
 use std::io;
 use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use co_core::{MANAGER, TEAM_LEAD};
-use co_messages::messages::record::Wake;
-use co_sys::OwnSpace as _;
+use co_sys::{Bytes, FreeSpace as _, OwnSpace as _};
 use jiff::{SignedDuration, Timestamp};
 use serde::{Deserialize, Serialize};
 
 use crate::duty::{Duty, Tell};
 
-/// One GiB, the unit `df -g` counts in.
-const GIB: u64 = 1 << 30;
 /// How much is free once what was told is forgotten, so a disk that hovers at a mark is told once.
-const ROOMY: u64 = 55 * GIB;
+const ROOMY: u64 = 59 * Bytes::GB;
 /// How long after a pass the next one looks.
 const EVERY: Duration = Duration::from_secs(300);
 /// How far back a folder's writes count.
@@ -35,9 +30,9 @@ const BLOCK: u64 = 512;
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum Mark {
-    /// Under 50 GiB.
+    /// Under 54 GB.
     Low,
-    /// Under 45 GiB.
+    /// Under 48 GB.
     Lower,
 }
 
@@ -50,8 +45,8 @@ impl Mark {
     /// The bytes under which it is reached.
     pub fn bytes(self) -> u64 {
         match self {
-            Mark::Low => 50 * GIB,
-            Mark::Lower => 45 * GIB,
+            Mark::Low => 54 * Bytes::GB,
+            Mark::Lower => 48 * Bytes::GB,
         }
     }
 }
@@ -67,8 +62,7 @@ pub struct DiskOf(pub PathBuf);
 
 impl Disk for DiskOf {
     fn free(&self) -> io::Result<u64> {
-        let disk = rustix::fs::statvfs(&self.0)?;
-        Ok(disk.f_bavail.saturating_mul(disk.f_frsize))
+        self.0.free_space()
     }
 }
 
@@ -109,8 +103,8 @@ impl<D: Disk> Duty for DiskSpace<D> {
         told.mark = Some(mark);
         let mut text = format!(
             "**The disk has {} free, under {}.** Nothing is deleted.",
-            Size(free),
-            Size(mark.bytes())
+            Bytes(free),
+            Bytes(mark.bytes())
         );
         let written = Written::since(&self.work, now - LATELY)?;
         if !written.0.is_empty() {
@@ -119,20 +113,9 @@ impl<D: Disk> Duty for DiskSpace<D> {
                 &format!(" The folders of `{work}` that took the most in the last day, without what clones share:\n");
         }
         for (folder, bytes) in written.largest(NAMED) {
-            text += &format!("\n- `{}`: {}", folder.display(), Size(bytes));
+            text += &format!("\n- `{}`: {}", folder.display(), Bytes(bytes));
         }
-        Ok([MANAGER, TEAM_LEAD]
-            .map(|address| Tell::notice(address, &text, Wake::Now))
-            .into())
-    }
-}
-
-/// A size in GiB, which `df -g` and the members call GB.
-struct Size(u64);
-
-impl Display for Size {
-    fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
-        write!(f, "{:.1} GB", self.0 as f64 / GIB as f64)
+        Ok(Tell::leads(&text).into())
     }
 }
 

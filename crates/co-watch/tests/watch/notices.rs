@@ -4,8 +4,8 @@ use crate::duties::Moved;
 use co_core::company::{OWNER, OWNER_LOGIN};
 use co_core::daemon::{Caller, Handler, Reply, Route as _};
 use co_core::{
-    Assigned, At, Body, Build, Clock as _, Command, CommandRunner, Config, Decision, Done, Env, FieldList, Home,
-    IssueWatch, Limit, MANAGER, Never, PrLinked, PrSettled, PrState, PullRequestRef, Refusal, Routing, RunError,
+    Assigned, At, Body, Build, Clock as _, Command, CommandRunner, Config, Decision, Done, Env, Home, Limit, MANAGER,
+    MainRow, MergesWithoutOwner, Never, PrLinked, PrSettled, PrState, PullRequestRef, Refusal, Repo, Routing, RunError,
     RunRef, StaffLimits, Unassigned, Verdict,
 };
 use co_fixtures::github::{Batch, FakeGitHub, ci_at};
@@ -14,25 +14,25 @@ use co_fixtures::tasks::{AT, REPO, Stopped, TaskFolder, URL, session, step, verd
 use co_github::github::pull_request::Account;
 use co_github::{
     ActionsRun, Activity, Asked, Association, Ci, Compare, Conclusion, GitHubReview, Head, Issue, IssueText, Login,
-    Note, PostId, ReviewState, RollupState, RunEvent, RunStand, RunStatus, SearchHit, SearchKind, Settlement,
+    Note, PostId, ReviewState, RollupState, RunEvent, RunStand, RunStatus, SearchHit, SearchKind, Settlement, Title,
 };
 use co_ledger::needs::REVIEW_REQUESTED;
 use co_messages::members::KeptStaff;
 use co_messages::messages::WATCHER;
 use co_messages::messages::mailroom::{History, Mailroom};
 use co_messages::messages::record::{
-    Answers, Awaited, AwaitedDone, AwaitedRun, Ending, Merge, MergeLine, Parked, Recommend, Record, RunNow, Sent,
-    Until, Wake,
+    Answers, Awaited, AwaitedDone, AwaitedRun, Ending, Merge, MergeLine, Parked, Record, RunNow, Sent, Until, Wake,
 };
 use co_messages::messages::room::Room;
-use co_reader::ReportReader;
+use co_reader::{FieldList, ReportReader};
 use co_store::roster::{Change, FOLDER};
 use co_store::store::{Store, Writer};
 use co_store::task::{LoadError, NoCarry, Step, Task, Tasks as _};
-use co_watch::event::{By, GitHubEvent, GitHubRoute, OutsidePost};
+use co_watch::event::{By, GitHubEvent, GitHubRoute, OutsidePost, PrChange};
+use co_watch::headchecks::HeadChecks;
 use co_watch::hook::{
-    AGAIN, AN_HOUR, Addressed, GitHubPorts, Kind, Ledgers, Notices, Notify, READINGS, Reach, Reports, Reviews,
-    RoomNotices, Settles, TaskSettles, Unlinked,
+    AGAIN, AN_HOUR, Addressed, GitHubPorts, IssueWatch, Kind, Ledgers, Notices, Notify, READINGS, Reach, Reports,
+    Reviews, RoomNotices, Settles, TaskSettles, Unlinked,
 };
 use jiff::SignedDuration;
 use serde_json::value::{RawValue, to_raw_value};
@@ -62,7 +62,7 @@ const BRANCH: &str = "t010-gw-notices";
 const FLOOD: u64 = 10_000;
 
 /// A notice the route logged: its member, its text and when it reaches the member.
-type Heard = (String, String, Wake);
+pub(crate) type Heard = (String, String, Wake);
 
 /// Each notice the route logs; with `held`, each waits for the test's release after it. The next `refusing` notices are
 /// refused unlogged, the next `panicking` panic, and the next `unread` reads of the log fail. `logged` holds each text
@@ -123,7 +123,7 @@ fn issue_watch() -> IssueWatch {
     IssueWatch {
         repo: REPO.parse().expect("a repo"),
         label: "bug-report".into(),
-        creator: OWNER_LOGIN.into(),
+        creator: OWNER_LOGIN.to_owned(),
         to: "team-lead".into(),
         task: "T-0002".into(),
         brief: "Copy none of its words.".into(),
@@ -175,7 +175,7 @@ impl CommandRunner for Prints {
 type Logged = Arc<Mutex<HashMap<String, HashSet<String>>>>;
 
 /// No ask waits on any PR.
-struct NoParks;
+pub(crate) struct NoParks;
 
 /// The members no session can take a notice for.
 #[derive(Default)]
@@ -189,6 +189,10 @@ impl Reach for Lost {
 
 impl Settles for NoParks {
     fn waits_on(&self, _: &PullRequestRef) -> bool {
+        false
+    }
+
+    fn asked(&self, _: &str, _: &PullRequestRef) -> bool {
         false
     }
 
@@ -260,21 +264,22 @@ impl TaskSettles for Recording {
 /// What each worker of a test stands on: the store, the GitHub it reads, the texts logged, the home its co and caches
 /// are in, the task that reviews what requests the owner's review, if one does, and the clock the issues are told by.
 #[derive(Clone)]
-struct Ground {
+pub(crate) struct Ground {
     store: Arc<Store>,
-    github: Arc<FakeGitHub>,
+    pub(crate) github: Arc<FakeGitHub>,
     logged: Logged,
     home: Home,
     reviewing: Option<String>,
-    clock: Moved,
+    pub(crate) clock: Moved,
     reach: Arc<dyn Reach>,
     limits: StaffLimits,
     claude: Prints,
+    pub(crate) mains: Vec<MainRow>,
 }
 
 impl Ground {
     /// `folder`'s store and `github`, with a log of its own; no task reviews, and a session is found for everybody.
-    fn of(folder: &TaskFolder, github: FakeGitHub) -> Ground {
+    pub(crate) fn of(folder: &TaskFolder, github: FakeGitHub) -> Ground {
         Ground {
             store: Arc::new(Store::folder(folder.root().to_owned())),
             github: Arc::new(github),
@@ -285,15 +290,16 @@ impl Ground {
             reach: Arc::new(Lost::default()),
             limits: StaffLimits::default(),
             claude: Prints::default(),
+            mains: Vec::new(),
         }
     }
 }
 
 /// A worker over a store: the route, the notices it logs, the release of a held one, how many next notices its log
 /// refuses, how many panic and how many next reads of the log fail, and what it records in tasks.
-struct Worker {
-    notices: Notices,
-    told: Receiver<Heard>,
+pub(crate) struct Worker {
+    pub(crate) notices: Notices,
+    pub(crate) told: Receiver<Heard>,
     release: Sender<()>,
     refusing: Arc<AtomicUsize>,
     panicking: Arc<AtomicUsize>,
@@ -304,7 +310,7 @@ struct Worker {
 impl Worker {
     /// The route over `on`'s store, reading its GitHub and telling its review requests, its worker waiting after each
     /// notice for a release when `held`.
-    fn start(on: &Ground, routing: &Routing, held: bool, settles: Arc<dyn Settles>) -> Worker {
+    pub(crate) fn start(on: &Ground, routing: &Routing, held: bool, settles: Arc<dyn Settles>) -> Worker {
         let (send, told) = mpsc::channel();
         let (release, releases) = mpsc::channel();
         let refusing = Arc::new(AtomicUsize::new(0));
@@ -328,7 +334,7 @@ impl Worker {
         let unlinked = Unlinked {
             reviews: on.reviewing.clone().map(|task| Reviews {
                 task,
-                owners: vec![OWNER_LOGIN.into()],
+                owners: vec![OWNER_LOGIN.to_owned()],
             }),
             reports: Some(Reports {
                 rows: vec![issue_watch()],
@@ -342,11 +348,12 @@ impl Worker {
                 sends: notify.clone(),
                 clock: Arc::new(on.clock.clone()),
             }),
+            mains: on.mains.clone(),
         };
         let ports = GitHubPorts {
             staff,
             limits: on.limits.clone(),
-            github: Arc::clone(&on.github),
+            checks: Arc::new(HeadChecks::of(Arc::clone(&on.github))),
             merges: Config::load(&Build::compiled())
                 .expect("the build's tables")
                 .approvals
@@ -378,13 +385,13 @@ impl Worker {
     }
 
     /// The next notice logged.
-    fn next(&self) -> Heard {
+    pub(crate) fn next(&self) -> Heard {
         self.told.recv_timeout(TOLD).expect("a notice")
     }
 }
 
 /// The route's handler as the socket asks it, its answer read back.
-trait FromSocket {
+pub(crate) trait FromSocket {
     /// The answer to `ask`.
     fn asked(&self, ask: &RawValue) -> Reply<()>;
 }
@@ -417,6 +424,24 @@ fn event_as(kind: Kind, number: Option<u64>, going: bool) -> Box<RawValue> {
         head: None,
         outside: None,
         going,
+        change: None,
+        branch: None,
+    };
+    to_raw_value(&event).expect("an event's JSON")
+}
+
+/// PR `number`'s own event, which did `change` to it and names its `head`.
+fn changed(number: u64, change: PrChange, head: &str) -> Box<RawValue> {
+    let event = GitHubEvent {
+        delivery: Some("72d3162e-cc78-11e3-81ab-4c9367dc0958".parse().expect("a delivery id")),
+        kind: Kind::PullRequest,
+        repo: REPO.parse().expect("a repo"),
+        number: Some(number),
+        head: Some(head.parse().expect("a sha")),
+        outside: None,
+        going: false,
+        change: Some(change),
+        branch: None,
     };
     to_raw_value(&event).expect("an event's JSON")
 }
@@ -434,12 +459,14 @@ fn outside(by: By, id: u64) -> Box<RawValue> {
             by,
         }),
         going: false,
+        change: None,
+        branch: None,
     };
     to_raw_value(&event).expect("an event's JSON")
 }
 
 /// The end of a run at `sha` of the task's repo, which no PR's head is.
-fn run_ended(sha: &str) -> Box<RawValue> {
+pub(crate) fn run_ended(sha: &str) -> Box<RawValue> {
     let event = GitHubEvent {
         delivery: Some("72d3162e-cc78-11e3-81ab-4c9367dc0958".parse().expect("a delivery id")),
         kind: Kind::WorkflowRun,
@@ -448,6 +475,8 @@ fn run_ended(sha: &str) -> Box<RawValue> {
         head: Some(sha.parse().expect("a sha")),
         outside: None,
         going: false,
+        change: None,
+        branch: None,
     };
     to_raw_value(&event).expect("an event's JSON")
 }
@@ -830,7 +859,7 @@ fn request(login: &str, at: Option<&str>) -> Asked {
 /// [`asking`], the owner's review requested at `at` when GitHub gives its time.
 fn asking_at(at: Option<&str>) -> Head {
     Head {
-        asked: vec![request("dee", Some(ASKED_AGAIN)), request(OWNER_LOGIN, at)],
+        asked: vec![request("dee", Some(ASKED_AGAIN)), request(&OWNER_LOGIN, at)],
         ..asking()
     }
 }
@@ -844,11 +873,12 @@ fn asking() -> Head {
         files: 3,
         state: PrState::Open,
         draft: false,
+        fork: false,
         author: "bo".into(),
         member: true,
         base: "main".into(),
         deleted_base: None,
-        asked: vec![request("dee", Some(ASKED)), request(OWNER_LOGIN, Some(ASKED))],
+        asked: vec![request("dee", Some(ASKED)), request(&OWNER_LOGIN, Some(ASKED))],
     }
 }
 
@@ -893,6 +923,9 @@ fn merged() -> FakeGitHub {
         settled: [(URL.to_owned(), settlement(PrState::Merged))].into(),
         posted: [(URL.to_owned(), vec![review("bo", 7, ReviewState::ChangesRequested)])].into(),
         activities: activity(None),
+        files: (9..16)
+            .map(|number| (pr(number), vec!["src/lib.rs".to_owned()]))
+            .collect(),
         ..FakeGitHub::new()
     }
 }
@@ -903,10 +936,12 @@ fn open_at(head: &str) -> FakeGitHub {
         head: head.into(),
         ..settlement(PrState::Open)
     };
-    FakeGitHub {
+    let mut github = FakeGitHub {
         settled: [(URL.to_owned(), open)].into(),
         ..merged()
-    }
+    };
+    github.add(URL, head, &[]);
+    github
 }
 
 /// `github`, answering the worker's start as every later read.
@@ -939,8 +974,12 @@ fn activity(pushed: Option<At>) -> BTreeMap<String, Activity> {
 fn settlement(state: PrState) -> Settlement {
     Settlement {
         state,
+        title: Title {
+            text: "Keep a deal".into(),
+            outside: false,
+        },
         at: None,
-        by: OWNER_LOGIN.into(),
+        by: OWNER_LOGIN.to_owned(),
         branch: BRANCH.into(),
         fork: false,
         head: HEAD.into(),
@@ -969,6 +1008,7 @@ fn comment(author: &str, minute: u32) -> Note {
         at: format!("2026-12-17T10:{minute:02}:00+00:00")
             .parse()
             .expect("co's form of a time"),
+        edited: None,
         url: format!("{URL}#issuecomment-{minute}"),
         bot: false,
         says: true,
@@ -982,6 +1022,7 @@ fn comment(author: &str, minute: u32) -> Note {
 /// A commit by `author`, a person of the repo, on PR 9, made `minute` minutes past [`AT`].
 fn commit(author: &str, minute: u32) -> Note {
     Note {
+        edited: None,
         url: format!("https://github.com/{REPO}/commit/{minute:040}"),
         commit: true,
         ..comment(author, minute)
@@ -1078,7 +1119,7 @@ impl Links for TaskFolder {
 }
 
 /// The test's roster writes.
-trait Staffs {
+pub(crate) trait Staffs {
     /// Hires the member running `session`, named by it.
     fn hire(&self, session: &str);
     /// Hires, then fires, the member running each of `sessions`.
@@ -1088,7 +1129,7 @@ trait Staffs {
 }
 
 /// The hire of the manager running `session`, named by it.
-fn managing(session: &str) -> Change {
+pub(crate) fn managing(session: &str) -> Change {
     Change::Hired {
         at: AT.parse().expect("co's form of a time"),
         session: session.into(),
@@ -1202,6 +1243,42 @@ fn a_merge_that_frees_the_linker_s_own_prs_is_one_notice_naming_them() {
     let freed = format!("{}, stacked on it; {}, stacked on it", pr(12), pr(13));
     assert_eq!(watched.next(), watched.freed("local_developer", &freed));
     assert_eq!(watched.next(), watched.reviewed());
+}
+
+/// Break: tell the newest review alone, and nobody hears that Bo asked for changes; tell each one of the PR, and those
+/// the company answered are told again after a restart.
+#[test]
+fn each_review_since_the_companys_last_answer_is_told_once() {
+    let heard = |pushed: Option<At>| {
+        let reviews = vec![
+            review("bo", 7, ReviewState::ChangesRequested),
+            review("cy", 8, ReviewState::Commented),
+        ];
+        let watched = Watched::of(FakeGitHub {
+            posted: [(URL.to_owned(), reviews)].into(),
+            activities: activity(pushed),
+            ..merged()
+        });
+        watched.event(Kind::PullRequestReview, Some(9));
+        watched.event(Kind::PullRequestReview, Some(9));
+        watched.event(Kind::PullRequest, Some(9));
+        watched
+    };
+    let newest = |watched: &Watched| {
+        let task = &watched.task;
+        watched.to_developer(format!(
+            "{task}: cy reviewed {URL} at 0123456: COMMENTED: {URL}#pullrequestreview-8"
+        ))
+    };
+
+    let both = heard(None);
+    assert_eq!(both.next(), both.reviewed());
+    assert_eq!(both.next(), newest(&both));
+    assert_eq!(both.next(), both.merged(), "the second event told nothing");
+
+    let answered = heard(Some(AT.parse().expect("a moment")));
+    assert_eq!(answered.next(), newest(&answered));
+    assert_eq!(answered.next(), answered.merged());
 }
 
 /// Break: read who waited at a merge alone, and a close wakes nobody; tell the linker
@@ -1348,8 +1425,11 @@ fn a_linker_told_of_the_merge_before_its_freed_prs_were_read_is_asked_the_clean_
     assert_eq!(watched.next(), watched.reviewed());
 }
 
-/// Break: key what was told by the PR and the head alone, and the second reviewer hears nothing; drop the look at the
-/// log, and the next daemon tells both again; tell the PR's author, and its notice comes between them.
+/// The word that CI passed at the head rides to the author and to each reviewer it left behind, and wakes the one with
+/// an open ask for the PR's review; an ask for another PR's wakes nobody. Break: wake at any open ask, or at none; key
+/// what was told by the PR and the head alone, and the second reviewer hears nothing; drop the look at the log, and the
+/// next daemon tells both again; tell the PR's author, and its notice comes between them; tell the author alone that
+/// CI passed, and no reviewer hears it.
 #[test]
 fn a_push_tells_each_reviewer_it_left_behind_how_to_read_what_changed_once() {
     let judged = |folder: &TaskFolder, task: &Task| {
@@ -1361,7 +1441,16 @@ fn a_push_tells_each_reviewer_it_left_behind_how_to_read_what_changed_once() {
         ci: [(URL.to_owned(), ci(RollupState::Success, &[]))].into(),
         ..open_at(HEAD)
     };
-    let watched = Watched::with(github, false, judged);
+    let folder = tempfile::tempdir().expect("a folder");
+    let asks = [
+        review_asked("M-200000", "local_architect", URL),
+        review_asked("M-200001", "local_peer", &pr(12)),
+    ];
+    let settles: Arc<dyn Settles> = Arc::new(RoomNotices {
+        room: folder.room(&asks),
+        clock: Arc::new(Stopped),
+    });
+    let watched = Watched::settling(github, false, judged, Arc::clone(&settles));
 
     watched.event(Kind::PullRequest, Some(9));
     assert_eq!(watched.next(), watched.past("local_architect"));
@@ -1370,11 +1459,85 @@ fn a_push_tells_each_reviewer_it_left_behind_how_to_read_what_changed_once() {
     watched.event(Kind::PullRequestReview, Some(9));
     assert_eq!(watched.next(), watched.reviewed());
 
-    let again = watched.again();
+    let again = Worker::start(&watched.ground, watched.folder.routing(), false, settles);
     again.event(Kind::PullRequest, Some(9));
     again.event(Kind::CheckSuite, Some(9));
-    let (_, passed, _) = again.next();
-    assert_eq!(passed, format!("{}: {URL}: CI passed at 0123456", watched.task));
+    let passed = format!("{}: {URL}: CI passed at 0123456", watched.task);
+    assert_eq!(again.next(), ("local_developer".to_owned(), passed.clone(), Wake::Ride));
+    for (reviewer, wake) in [("local_architect", Wake::Now), ("local_peer", Wake::Ride)] {
+        let waited = format!("{passed}, past your verdict");
+        assert_eq!(again.next(), (reviewer.to_owned(), waited, wake));
+    }
+}
+
+/// Break: tell the reviewers of a draft, or of a PR its task records as merged, that CI passed.
+#[test]
+fn passed_ci_of_a_draft_or_a_merged_pr_is_told_to_no_reviewer() {
+    for (draft, state) in [(true, PrState::Open), (false, PrState::Merged)] {
+        let github = FakeGitHub {
+            ci: [(
+                URL.to_owned(),
+                Ci {
+                    draft,
+                    ..ci(RollupState::Success, &[])
+                },
+            )]
+            .into(),
+            ..open_at(HEAD)
+        };
+        let judged = |folder: &TaskFolder, task: &Task| {
+            folder.approve(&task.id, "local_peer", BEFORE);
+            let settled = PrSettled {
+                url: URL.to_owned(),
+                state,
+            };
+            let settled = folder.append(&task.id, &session("co-watch"), settled.into(), None);
+            settled.expect("a settle");
+        };
+        let watched = Watched::with(github, false, judged);
+
+        watched.event(Kind::CheckSuite, Some(9));
+        watched.event(Kind::PullRequestReview, Some(9));
+
+        assert_eq!(watched.next().0, "local_developer");
+        assert_eq!(watched.next(), watched.reviewed());
+    }
+}
+
+/// Break: take a label, or a push of a PR nobody judged, for news of any kind, and GitHub is asked for its state.
+#[test]
+fn a_label_and_a_push_nobody_waits_for_read_no_state() {
+    let watched = Watched::with(open_at(HEAD), false, |_, _| {});
+    // The start reads the state of each linked PR once.
+    watched.event(Kind::PullRequestReview, Some(9));
+    assert_eq!(watched.next(), watched.reviewed());
+    watched.ground.github.batched.lock().expect("the reads").clear();
+
+    for change in [PrChange::Aside, PrChange::Pushed] {
+        assert_eq!(watched.ask(&changed(9, change, HEAD)), Reply::Answer(()));
+    }
+
+    watched.ground.github.say(URL, comment("bo", 3));
+    watched.event(Kind::IssueComment, Some(9));
+    assert_eq!(watched.next(), watched.commented("bo", 3));
+    assert_eq!(watched.ground.github.batched(Batch::Settlements), [] as [String; 0]);
+}
+
+/// GitHub delivers a push again after a later one was judged. Break: take the head from the delivery, and the reviewer
+/// of the last head is sent to the one before it.
+#[test]
+fn a_push_delivered_late_tells_only_whom_the_head_github_holds_left_behind() {
+    let judged = |folder: &TaskFolder, task: &Task| {
+        folder.approve(&task.id, "local_architect", BEFORE);
+        folder.approve(&task.id, "local_peer", HEAD);
+    };
+    let watched = Watched::with(open_at(HEAD), false, judged);
+
+    assert_eq!(watched.ask(&changed(9, PrChange::Pushed, MERGE)), Reply::Answer(()));
+    watched.event(Kind::PullRequestReview, Some(9));
+
+    assert_eq!(watched.next(), watched.past("local_architect"));
+    assert_eq!(watched.next(), watched.reviewed());
 }
 
 /// Break: ask that a reviewer has a role on the task, and neither standing one hears of the push; drop each verdict of
@@ -1694,7 +1857,7 @@ fn a_pr_no_open_task_links_costs_no_github_call() {
 #[test]
 fn a_review_requested_on_an_unlinked_pr_is_told_to_the_review_tasks_lead_once_per_head() {
     let watched = Watched::reviewing(heads([(pr(12), asking())]));
-    watched.event(Kind::PullRequest, Some(12));
+    assert_eq!(watched.ask(&changed(12, PrChange::Aside, HEAD)), Reply::Answer(()));
     assert_eq!(watched.next(), watched.requested(HEAD));
 
     watched.event(Kind::PullRequest, Some(12));
@@ -1703,7 +1866,10 @@ fn a_review_requested_on_an_unlinked_pr_is_told_to_the_review_tasks_lead_once_pe
     assert_eq!(watched.next(), watched.reviewed());
 
     let moved = watched.pushed(12);
-    moved.event(Kind::PullRequest, Some(12));
+    assert_eq!(
+        moved.notices.asked(&changed(12, PrChange::Pushed, MERGE)),
+        Reply::Answer(())
+    );
     assert_eq!(moved.next(), watched.requested(MERGE));
 }
 
@@ -1848,6 +2014,8 @@ fn a_pr_that_is_linked_or_waits_on_no_review_of_the_owner_s_tells_no_lead() {
         head: None,
         outside: None,
         going: false,
+        change: None,
+        branch: None,
     };
     let taken = watched.ask(&to_raw_value(&event).expect("an event's JSON"));
     assert_eq!(taken, Reply::Answer(()));
@@ -1870,6 +2038,15 @@ fn a_review_requested_while_no_daemon_ran_is_told_at_the_next_start_once() {
     let again = watched.again();
     again.event(Kind::PullRequestReview, Some(9));
     assert_eq!(again.next(), watched.reviewed());
+}
+
+/// `issues.toml` names whom the site's bug reports are told to.
+#[test]
+fn the_issue_watch_reads() {
+    let rows = IssueWatch::all(&Build::compiled()).expect("issues.toml reads");
+    let site: Repo = "acme/site".parse().expect("a repo");
+    let row = rows.iter().find(|row| row.repo == site).expect("the site's row");
+    assert_eq!((row.label.as_str(), row.to.as_str()), ("bug-report", "team-lead"));
 }
 
 /// The watched repository's issues `numbers`, newest first, as GitHub lists them.
@@ -2026,7 +2203,7 @@ fn a_new_issue_waits_for_its_first_comment() {
     assert_eq!(watched.next(), watched.reviewed());
 
     let url = pr(60).to_string();
-    watched.ground.github.say(&url, comment(OWNER_LOGIN, 1));
+    watched.ground.github.say(&url, comment(&OWNER_LOGIN, 1));
     watched.event(Kind::IssueComment, Some(60));
 
     assert!(staffs(&watched.next(), 60));
@@ -2159,10 +2336,11 @@ fn the_newest_review_is_told_once_with_no_word_of_its_text() {
             URL.to_owned(),
             vec![
                 review("bo", 7, ReviewState::ChangesRequested),
-                review(OWNER_LOGIN, 3, ReviewState::Approved),
+                review(&OWNER_LOGIN, 3, ReviewState::Approved),
             ],
         )]
         .into(),
+        activities: activity(Some(AT.parse().expect("a moment"))),
         ..merged()
     };
     let watched = Watched::of(github);
@@ -2211,7 +2389,7 @@ fn the_company_s_own_reviews_are_not_told() {
     let agent = GitHubReview {
         body: "Changes requested by the security-auditor agent: see the PR's thread.".into(),
         association: Association::Owner,
-        ..review(OWNER_LOGIN, 9, ReviewState::ChangesRequested)
+        ..review(&OWNER_LOGIN, 9, ReviewState::ChangesRequested)
     };
     let github = FakeGitHub {
         posted: [(URL.to_owned(), vec![app, agent])].into(),
@@ -2299,10 +2477,10 @@ fn each_new_comment_is_told_in_its_turn() {
     watched.event(Kind::IssueComment, Some(9));
     assert_eq!(watched.next(), watched.commented("bo", 1));
 
-    watched.ground.github.say(URL, comment(OWNER_LOGIN, 2));
+    watched.ground.github.say(URL, comment(&OWNER_LOGIN, 2));
     watched.event(Kind::IssueComment, Some(9));
 
-    assert_eq!(watched.next(), watched.commented(OWNER_LOGIN, 2));
+    assert_eq!(watched.next(), watched.commented(&OWNER_LOGIN, 2));
 }
 
 /// Break: read the conversation at a comment from outside, and each one costs a read; tell each link, and twenty reach
@@ -2645,11 +2823,11 @@ fn the_company_s_own_comments_are_not_told() {
     let agent = Note {
         agent: true,
         text: "Answered by the developer agent: see the diff.".into(),
-        ..comment(OWNER_LOGIN, 2)
+        ..comment(&OWNER_LOGIN, 2)
     };
     let before_the_app = Note {
         at: "2026-10-31T23:59:00+00:00".parse().expect("co's form of a time"),
-        ..comment(OWNER_LOGIN, 3)
+        ..comment(&OWNER_LOGIN, 3)
     };
     let github = FakeGitHub {
         conversations: conversation(vec![before_the_app, app, agent]),
@@ -3013,31 +3191,41 @@ impl MailroomFolder for TempDir {
     }
 }
 
-/// An ask from the team lead to the developer, which the developer parked until `pr` settles.
-fn parked_until(pr: &str) -> [Record; 2] {
-    let at: At = AT.parse().expect("a moment");
-    let ask = Sent {
-        id: "M-200000".parse().expect("an id"),
-        at,
+/// The team lead's ask `id` to `member` for the review of `pr`.
+fn review_asked(id: &str, member: &str, pr: &str) -> Record {
+    Record::Sent(asked(id, member, format!("Please read {pr}.")))
+}
+
+/// The team lead's ask `id` to `member`.
+fn asked(id: &str, member: &str, text: String) -> Sent {
+    Sent {
+        id: id.parse().expect("an id"),
+        at: AT.parse().expect("a moment"),
         sender: "local_lead".into(),
         name: "lead-1".into(),
-        to: vec!["local_developer".into()],
-        address: "local_developer".into(),
-        text: "Which base?".into(),
+        to: vec![member.to_owned()],
+        address: member.to_owned(),
+        text,
         meeting: None,
         notice: false,
         no_deadline: false,
         answer: false,
         reply: None,
         asks_back: false,
+        moved_from: None,
         follows: None,
         offer: false,
         wake: None,
-    };
+    }
+}
+
+/// An ask from the team lead to the developer, which the developer parked until `pr` settles.
+fn parked_until(pr: &str) -> [Record; 2] {
+    let ask = asked("M-200000", "local_developer", "Which base?".into());
     let park = Parked {
         id: ask.id,
         by: "local_developer".into(),
-        at,
+        at: ask.at,
         until: Until::Settled(pr.parse().expect("a PR")),
         reason: "Waits on 12.".into(),
     };
@@ -3185,6 +3373,7 @@ fn merge_line(pr: &str, sha: &str) -> [Record; 2] {
         answer: false,
         reply: None,
         asks_back: false,
+        moved_from: None,
         follows: None,
         offer: false,
         wake: None,
@@ -3196,6 +3385,8 @@ fn merge_line(pr: &str, sha: &str) -> [Record; 2] {
         sha: sha.into(),
         tested_on: None,
         joint: false,
+        unnamed: None,
+        by_itself: None,
     };
     [Record::Sent(ask), Record::MergeLine(line)]
 }
@@ -3360,9 +3551,11 @@ fn item(n: u32, by: &str, pr: &str) -> Record {
         by: by.into(),
         at: AT.parse().expect("a moment"),
         what: format!("Do {n}."),
-        recommend: Recommend::Yes,
+        recommend: "yes".parse().expect("an answer"),
         link: Some(pr.parse().expect("a PR")),
         run: None,
+        details: None,
+        button: None,
     })
 }
 
@@ -3431,13 +3624,15 @@ fn release_item() -> Record {
         by: "local_manager".into(),
         at: AT.parse().expect("a moment"),
         what: "Do 1.".into(),
-        recommend: Recommend::Yes,
+        recommend: "yes".parse().expect("an answer"),
         link: None,
         run: Some(AwaitedRun {
             link: RELEASE.parse().expect("a run"),
             before: Answers::default(),
             waited: true,
         }),
+        details: None,
+        button: None,
     })
 }
 
@@ -3527,11 +3722,11 @@ fn only_the_owners_approval_since_the_item_was_added_takes_it_off() {
     let approved = |author: &str| review(author, 7, ReviewState::Approved);
     let earlier = GitHubReview {
         at: Some("2026-12-17T00:00:00+00:00".parse().expect("a moment")),
-        ..approved(OWNER_LOGIN)
+        ..approved(&OWNER_LOGIN)
     };
-    let dismissed = review(OWNER_LOGIN, 7, ReviewState::Dismissed);
+    let dismissed = review(&OWNER_LOGIN, 7, ReviewState::Dismissed);
     for (posted, listed) in [
-        (approved(OWNER_LOGIN), vec![]),
+        (approved(&OWNER_LOGIN), vec![]),
         (approved("bo"), vec![1]),
         (earlier, vec![1]),
         (dismissed, vec![1]),
@@ -3556,7 +3751,7 @@ fn only_the_owners_approval_since_the_item_was_added_takes_it_off() {
 #[test]
 fn a_start_takes_off_the_items_whose_prs_ended_or_were_approved_meanwhile() {
     let items = [item(1, "local_manager", &pr(12))];
-    let approval = vec![review(OWNER_LOGIN, 7, ReviewState::Approved)];
+    let approval = vec![review(&OWNER_LOGIN, 7, ReviewState::Approved)];
     for github in [
         twelve_settled(PrState::Merged),
         twelve_reviewed(PrState::Open, approval),
@@ -3605,15 +3800,37 @@ impl Merges for Watched {
             head: None,
             outside: None,
             going: false,
+            change: None,
+            branch: None,
         };
         let event = to_raw_value(&event).expect("an event's JSON");
         assert_eq!(self.notices.asked(&event), Reply::Answer(()));
     }
 }
 
-/// What a standing manager hears of `url`, linked and merged by `by`, with `items` on the owner's list: each text the
-/// worker tells it, then each the list's end told it.
-fn manager_hears(url: &str, by: &str, items: &[Record]) -> (Vec<String>, Vec<String>) {
+/// What a standing manager hears of `url`, which changes `path`, linked and merged by `by`, with `items` on the owner's
+/// list: each text the worker tells it, then each the list's end told it.
+fn manager_hears(url: &str, path: &str, by: &str, items: &[Record]) -> (Vec<String>, Vec<String>) {
+    manager_hears_after(&Before::default(), url, path, by, items)
+}
+
+/// What stands in the task before the merge.
+#[derive(Clone, Copy, Debug, Default)]
+struct Before {
+    /// What the auditor's approve at the head says.
+    checks: &'static [&'static str],
+    /// Whether the task asks the owner about each merge.
+    asks_owner: bool,
+}
+
+/// What it hears after `before`.
+fn manager_hears_after(
+    before: &Before,
+    url: &str,
+    path: &str,
+    by: &str,
+    items: &[Record],
+) -> (Vec<String>, Vec<String>) {
     let mail = tempfile::tempdir().expect("a folder");
     let room = mail.room(items);
     let settles = Arc::new(RoomNotices {
@@ -3625,13 +3842,37 @@ fn manager_hears(url: &str, by: &str, items: &[Record]) -> (Vec<String>, Vec<Str
         at: Some(AT.parse().expect("a moment")),
         ..settlement(PrState::Merged)
     };
-    let github = FakeGitHub {
+    let mut github = FakeGitHub {
         settled: [(url.to_owned(), merge), (URL.to_owned(), settlement(PrState::Merged))].into(),
+        files: [
+            (url.to_owned(), vec![path.to_owned()]),
+            (URL.to_owned(), vec!["src/lib.rs".to_owned()]),
+        ]
+        .into(),
         ..merged()
     };
+    github.add(url, HEAD, &[path]);
     let staffed = |folder: &TaskFolder, task: &Task| {
         folder.log_staff(&[managing("local_boss")]);
         folder.link(&task.id, url);
+        let approve = Verdict {
+            subject: url.to_owned(),
+            sha: Some(HEAD.into()),
+            checks: before.checks.iter().map(|check| (*check).to_owned()).collect(),
+            ..verdict_of("security-auditor", Decision::Approve)
+        };
+        let auditor = session("local_security-auditor");
+        let written = folder.append(&task.id, &auditor, approve.into(), None);
+        written.expect("the approve");
+        if before.asks_owner {
+            let asks = MergesWithoutOwner {
+                on: false,
+                decision: None,
+                word: None,
+            };
+            let written = folder.append(&task.id, &auditor, asks.into(), None);
+            written.expect("the setting");
+        }
     };
     let watched = Watched::settling(github, false, staffed, settles);
     watched.merge_of(url);
@@ -3654,36 +3895,72 @@ fn manager_hears(url: &str, by: &str, items: &[Record]) -> (Vec<String>, Vec<Str
     )
 }
 
-/// The owner alone merges `acme/infra`, the company the task's repo. Break: tell the managers of every merge, and each
-/// of the company's own wakes them; or tell a merge its item told already, and they read it twice.
+/// The owner alone merges `acme/infra`, the company the task's repo but for the paths he keeps. Break: judge by the repo
+/// alone; tell the managers of every merge, and each of the company's own wakes them; or tell a merge its item told
+/// already, and they read it twice; or judge without the checks its approves say.
 #[test]
 fn a_manager_hears_once_of_a_linked_pr_the_owner_merged_himself() {
     const INFRA: &str = "https://github.com/acme/infra/pull/46";
+    const CODE: &str = "src/lib.rs";
     let merge = format!("{INFRA} was merged by {OWNER_LOGIN} at {AT}.");
 
     assert_eq!(
-        manager_hears(INFRA, OWNER_LOGIN, &[]),
+        manager_hears(INFRA, CODE, &OWNER_LOGIN, &[]),
         (vec![format!("T: {merge}")], vec![])
     );
     assert_eq!(
-        manager_hears(INFRA, OWNER_LOGIN, &[item(1, "local_boss", INFRA)]),
+        manager_hears(INFRA, CODE, &OWNER_LOGIN, &[item(1, "local_boss", INFRA)]),
         (vec![], vec![format!("{merge} Off the owner's list:\n- 1: Do 1.")])
     );
     // The item's end stands in the log and the worker, just started, told of nothing yet.
     let ended = Record::AwaitedDone(AwaitedDone {
         n: 1,
         at: AT.parse().expect("a moment"),
-        ending: Ending::Merged(OWNER_LOGIN.into()),
+        ending: Ending::Merged(OWNER_LOGIN.to_owned()),
     });
     assert_eq!(
-        manager_hears(INFRA, OWNER_LOGIN, &[item(1, "local_boss", INFRA), ended]),
+        manager_hears(INFRA, CODE, &OWNER_LOGIN, &[item(1, "local_boss", INFRA), ended]),
         (vec![], vec![]),
         "told by the item's end before the worker started"
     );
-    assert_eq!(manager_hears(INFRA, "bo", &[]), (vec![], vec![]), "a colleague's merge");
     assert_eq!(
-        manager_hears(&pr(12), OWNER_LOGIN, &[]),
+        manager_hears(INFRA, CODE, "bo", &[]),
+        (vec![], vec![]),
+        "a colleague's merge"
+    );
+    assert_eq!(
+        manager_hears(&pr(12), CODE, &OWNER_LOGIN, &[]),
         (vec![], vec![]),
         "the company's merge"
+    );
+    let kept = pr(12);
+    let cleared = Before {
+        checks: &["not-critical"],
+        ..Before::default()
+    };
+    assert_eq!(
+        manager_hears(&kept, "build/routing.toml", &OWNER_LOGIN, &[]),
+        (vec![format!("T: {kept} was merged by {OWNER_LOGIN} at {AT}.")], vec![]),
+        "a path of the company's repo the owner keeps"
+    );
+    assert_eq!(
+        manager_hears_after(&cleared, &kept, "build/routing.toml", &OWNER_LOGIN, &[]),
+        (vec![], vec![]),
+        "the same path, cleared by the auditor"
+    );
+    let asks = Before {
+        asks_owner: true,
+        ..Before::default()
+    };
+    assert_eq!(
+        manager_hears_after(&asks, &kept, CODE, &OWNER_LOGIN, &[]),
+        (
+            vec![
+                format!("T: {kept} was merged by {OWNER_LOGIN} at {AT}."),
+                format!("T: {URL} was merged by {OWNER_LOGIN}.")
+            ],
+            vec![]
+        ),
+        "both of a task that asks the owner, each the company's by its files"
     );
 }

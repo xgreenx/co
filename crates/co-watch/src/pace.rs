@@ -8,7 +8,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use co_core::{MANAGER, Refusal};
+use co_core::{Build, ConfigError, MANAGER, Refusal};
 use co_messages::messages::record::Wake;
 use co_usage::Document;
 use jiff::civil::Date;
@@ -19,6 +19,8 @@ use serde::{Deserialize, Serialize};
 
 use crate::duty::{Duty, Tell};
 
+/// The table in the build folder.
+const FILE: &str = "budget.toml";
 /// The span an account's budget is for, which ends at its reset.
 const WEEK: SignedDuration = SignedDuration::from_hours(7 * 24);
 /// How far before today the day lies from which the tasks' use counts: seven days with today.
@@ -38,14 +40,6 @@ pub enum PaceError {
         path: PathBuf,
         /// Why.
         source: io::Error,
-    },
-    /// `budget.toml` holds something else.
-    #[error("{path}: {source}")]
-    Settings {
-        /// The file.
-        path: PathBuf,
-        /// Why.
-        source: toml::de::Error,
     },
     /// The file lists no accounts.
     #[error("{path}: {source}")]
@@ -85,12 +79,9 @@ pub struct Budget {
 }
 
 impl Budget {
-    /// The settings in the file at `path`.
-    pub fn load(path: &Path) -> Result<Budget, PaceError> {
-        toml::from_str(&PaceError::text(path)?).map_err(|source| PaceError::Settings {
-            path: path.to_owned(),
-            source,
-        })
+    /// The settings in `build`.
+    pub fn of(build: &Build) -> Result<Budget, ConfigError> {
+        build.read(FILE)
     }
 }
 

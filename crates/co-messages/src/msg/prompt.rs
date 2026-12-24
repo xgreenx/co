@@ -7,7 +7,7 @@ use std::fmt;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use co_core::{At, Clock, HookRoom, Refusal};
+use co_core::{At, Clock, CompanySession, HookRoom, MemberName, Refusal, RunRef};
 use co_store::roster::Directory;
 use jiff::Timestamp;
 
@@ -16,6 +16,8 @@ use crate::envelope::{Delivery, MessageId, PostAsk, PostRoute, Posted, PromptRou
 use crate::members::Staff;
 use crate::messages::record::Sent;
 use crate::messages::room::Room;
+use crate::msg::begun::Begun;
+use crate::msg::decisions::{Decisions, LogEnd};
 use crate::msg::delivered::{Delivered, Deliveries, Seen};
 use crate::msg::reads::Reading;
 use crate::msg::shown::Shown;
@@ -29,6 +31,12 @@ pub const WAKE_HOLD: Duration = Duration::from_secs(30);
 /// once this passes with it still unread.
 pub const DELIVERED: Duration = Duration::from_secs(30 * 60);
 
+/// Hears of the workflow runs a member's command started.
+pub trait Starts: Send + Sync {
+    /// `member` started `runs`.
+    fn started(&self, member: &MemberName, runs: &BTreeSet<RunRef>);
+}
+
 /// `msg.prompt`'s and `msg.post`'s answers, over the daemon's mailroom.
 #[derive(Clone)]
 pub struct Prompting {
@@ -40,6 +48,12 @@ pub struct Prompting {
     pub hearing: Arc<dyn Hearing>,
     /// What each calling session was delivered.
     pub deliveries: Arc<Deliveries>,
+    /// Which asks their members have begun.
+    pub begun: Arc<Begun>,
+    /// The owner's decisions for each member's open rows.
+    pub decisions: Arc<dyn Decisions>,
+    /// What hears of the runs their commands start.
+    pub starts: Arc<dyn Starts>,
     /// The daemon's clock.
     pub clock: Arc<dyn Clock + Send + Sync>,
 }
@@ -124,7 +138,7 @@ impl Answer<PromptRoute> for Prompting {
 }
 
 impl Prompting {
-    /// [`PostRoute`]'s answer, each part timed into `parts`. The mailroom's lock is held only to read the unread
+    /// [`PostRoute`]'s answer, each part timed into `parts`, once the asks the call begins are marked. The mailroom's lock is held only to read the unread
     /// messages and the log's end: whether each is heard, which can read the task store, is asked after it is let go.
     fn post(&self, asking: &Asking, ask: &PostAsk, parts: &mut PostParts) -> Result<Posted, Refusal> {
         let member = &asking.member;
@@ -132,17 +146,14 @@ impl Prompting {
         self.deliveries
             .settle(asking, Seen::In(ask.conversation.as_ref()), &self.room, now.into());
         parts.settled = parts.lap();
-        // One view of the company, read before the mailroom's lock is taken, judges the whole post.
-        let company = self.hearing.look();
-        parts.look = parts.lap();
-        let woken = company.in_wake(member);
-        parts.wake = parts.lap();
-        let kept_back = woken || company.stopped(member);
-        parts.stop = parts.lap();
+        // Under a stop their notice stays unread, as any other message.
+        let decisions = self.decided(member);
+        parts.decided = parts.lap();
         let held = self.deliveries.of(&asking.session);
         parts.delivered = parts.lap();
         let (locked, unread, mut posted) = self.room.read(|mailroom| {
             let locked = Instant::now();
+            self.begun.mark(mailroom.inbox(member.as_str()), member, &ask.requests);
             let unread: Vec<Sent> = mailroom
                 .inbox(member.as_str())
                 .unread()
@@ -154,11 +165,23 @@ impl Prompting {
                 pending: !held.marks.is_empty(),
                 log: mailroom.file().to_owned(),
                 end: mailroom.end(),
+                decisions,
             };
             (locked, unread, posted)
         });
         parts.locking = parts.until(locked);
         parts.read = parts.lap();
+        // Most calls find nothing unread, and a stop is judged from the conversations of every member.
+        if unread.is_empty() {
+            return Ok(posted);
+        }
+        // One view of the company, read after the mailroom's lock is let go, judges the whole post.
+        let company = self.hearing.look();
+        parts.look = parts.lap();
+        let woken = company.in_wake(member);
+        parts.wake = parts.lap();
+        let kept_back = woken || company.stopped(member);
+        parts.stop = parts.lap();
         let (fresh, waiting): (Vec<Sent>, Vec<Sent>) =
             unread.into_iter().partition(|sent| !kept_back && company.heard(sent));
         // The end of a stop, a wake or a hold is no record of the log, so only the next ask finds these.
@@ -186,6 +209,18 @@ impl Prompting {
         parts.recorded = parts.lap();
         Ok(posted)
     }
+
+    /// Sends `member` the owner's decisions that are new for its open rows, so that this post finds them unread; the
+    /// decisions log as far as it was read. Decisions that do not read are warned of and hold back no message.
+    fn decided(&self, member: &CompanySession) -> Option<LogEnd> {
+        self.decisions
+            .tell(member)
+            .inspect_err(|error| {
+                tracing::warn!(%member, %error, "co daemon: the decisions of a member were not read");
+            })
+            .ok()
+            .flatten()
+    }
 }
 
 impl Answer<PostRoute> for Prompting {
@@ -194,6 +229,9 @@ impl Answer<PostRoute> for Prompting {
     /// daemon's log.
     fn answer(&self, asking: &Asking, ask: PostAsk) -> Result<Posted, Refusal> {
         let mut parts = PostParts::start();
+        if !ask.runs.is_empty() {
+            self.starts.started(&asking.name, &ask.runs);
+        }
         let posted = self.post(asking, &ask, &mut parts);
         parts.log(asking, &posted);
         posted
@@ -212,7 +250,7 @@ struct PostParts {
     mark: Instant,
     /// The read of the transcript for what was posted before.
     settled: Duration,
-    /// The company's members and roster, read once for the post.
+    /// The company's members and roster, read once for the post; nothing of it is asked where nothing is unread.
     look: Duration,
     /// Whether a watcher's wake of the member runs.
     wake: Duration,
@@ -230,6 +268,8 @@ struct PostParts {
     shaped: Duration,
     /// The record of what was posted.
     recorded: Duration,
+    /// The decisions for the member's open rows.
+    decided: Duration,
 }
 
 impl PostParts {
@@ -249,6 +289,7 @@ impl PostParts {
             heard: Duration::ZERO,
             shaped: Duration::ZERO,
             recorded: Duration::ZERO,
+            decided: Duration::ZERO,
         }
     }
 
@@ -297,7 +338,7 @@ impl fmt::Display for PostParts {
         write!(
             f,
             "settled {:?}, look {:?}, wake {:?}, stop {:?}, delivered {:?}, locking {:?}, read {:?}, heard {:?}, \
-             shaped {:?}, recorded {:?}",
+             shaped {:?}, recorded {:?}, decided {:?}",
             self.settled,
             self.look,
             self.wake,
@@ -307,7 +348,8 @@ impl fmt::Display for PostParts {
             self.read,
             self.heard,
             self.shaped,
-            self.recorded
+            self.recorded,
+            self.decided
         )
     }
 }

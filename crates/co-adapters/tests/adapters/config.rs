@@ -18,7 +18,7 @@ postgres = true
 work = "acme/work/amber-1"
 
 [launcher]
-skills = ["no-water", "rust-code-quality"]
+skills = ["plain-words", "rust-rules"]
 
 [launcher.adapter.kimi]
 executable = ".local/bin/kimi"
@@ -46,7 +46,7 @@ fn a_member_reads_its_row_and_its_cli_under_the_home() {
             .expect("amber-1 has a row")
             .postgres
     );
-    assert_eq!(config.skills(), ["no-water", "rust-code-quality"]);
+    assert_eq!(config.skills(), ["plain-words", "rust-rules"]);
 
     let install = config
         .install(

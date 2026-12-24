@@ -4,15 +4,13 @@ use std::collections::{BTreeSet, HashMap};
 use std::fmt;
 use std::iter;
 use std::ptr;
-use std::str::FromStr;
 
 use co_core::{
     ARCHITECT, At, Body, DEVELOPER, Decision, Event, Group, Groups as _, MANAGER, Message, PrState, PrStateError,
-    PullRequestRef, Refusal, SECURITY_AUDITOR, Scope, Subject, TEAM_LEAD, Tags, Verdict,
+    PullRequestRef, Refusal, SECURITY_AUDITOR, Scope, ShortSha as _, Subject, TEAM_LEAD, Tags, Verdict,
 };
 use indexmap::{IndexMap, IndexSet};
 use serde::{Deserialize, Serialize};
-use thiserror::Error;
 
 use super::{Carries, NoCarry, Task};
 use crate::roster::Seating;
@@ -51,6 +49,19 @@ impl<'t> Entry<'t> {
             said,
             own: false,
         })
+    }
+
+    /// The subject whose thread `event` stands in, a PR's link among its messages and verdicts.
+    pub(super) fn threaded(event: &'t Event) -> Option<&'t str> {
+        match &event.body {
+            Body::PrLinked(linked) => Some(&linked.url),
+            _ => Entry::of(event).map(|entry| entry.subject()),
+        }
+    }
+
+    /// Whether it is the entry that recorded `verdict`, and not one that says the same.
+    fn records(&self, verdict: &Verdict) -> bool {
+        self.verdict().is_some_and(|own| ptr::eq(own, verdict))
     }
 
     /// The PR or other subject it is on.
@@ -256,7 +267,7 @@ impl Turn {
 
 /// How a required review group stands at a PR's head.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(try_from = "String", into = "String")]
+#[serde(rename_all = "lowercase")]
 pub enum Seated {
     /// A member's latest verdict there approves, and none asks for changes.
     Approved,
@@ -266,45 +277,7 @@ pub enum Seated {
     Waiting,
 }
 
-impl fmt::Display for Seated {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(match self {
-            Seated::Approved => "approved",
-            Seated::Changes => "changes",
-            Seated::Waiting => "waiting",
-        })
-    }
-}
-
-/// A text that names no standing of a review group.
-#[derive(Debug, Error, PartialEq, Eq)]
-#[error("no seat state {0:?}")]
-pub struct SeatedError(String);
-
-impl FromStr for Seated {
-    type Err = SeatedError;
-
-    fn from_str(text: &str) -> Result<Seated, SeatedError> {
-        [Seated::Approved, Seated::Changes, Seated::Waiting]
-            .into_iter()
-            .find(|seated| seated.to_string() == text)
-            .ok_or_else(|| SeatedError(text.to_owned()))
-    }
-}
-
-impl TryFrom<String> for Seated {
-    type Error = SeatedError;
-
-    fn try_from(text: String) -> Result<Seated, SeatedError> {
-        text.parse()
-    }
-}
-
-impl From<Seated> for String {
-    fn from(seated: Seated) -> String {
-        seated.to_string()
-    }
-}
+co_core::named!(Seated);
 
 /// A review group a PR requires at its latest head, approved there, sent back or waiting, and who holds it: the
 /// members whose verdict there counts for it, else the members it falls to.
@@ -337,17 +310,15 @@ impl Task {
     pub fn thread(&self, url: &str) -> Vec<Entry<'_>> {
         let mut author = None;
         let mut thread = Vec::new();
-        for event in &self.events {
+        let on_it = self.threads.get(url).into_iter().flatten();
+        for event in on_it.filter_map(|&index| self.events.get(index)) {
             let member = self.member_id(&event.session);
-            match &event.body {
-                Body::PrLinked(linked) if linked.url == url => author = Some(member),
-                _ => {
-                    let entry = Entry::of(event).filter(|entry| entry.subject() == url);
-                    thread.extend(entry.map(|entry| Entry {
-                        own: author == Some(member),
-                        ..entry
-                    }));
-                }
+            match Entry::of(event) {
+                Some(entry) => thread.push(Entry {
+                    own: author == Some(member),
+                    ..entry
+                }),
+                None => author = Some(member),
             }
         }
         thread
@@ -406,6 +377,12 @@ impl Task {
         named.last().copied().flatten()
     }
 
+    /// The review groups of the tags standing on a PR.
+    pub(super) fn tagged_groups(&self, url: &str) -> Vec<&Group> {
+        let tagged = self.tagged.get(url).into_iter();
+        tagged.flat_map(|by| by.values().flatten()).collect()
+    }
+
     /// The review groups a PR requires at a commit: those the latest entry there that names any recorded, and the
     /// groups of the tags standing now; none while no entry there recorded any. A PR's merge takes no manager verdict
     /// so a manager group an entry recorded under the earlier rules is not required.
@@ -417,7 +394,7 @@ impl Task {
         else {
             return Vec::new();
         };
-        let tagged = self.tagged.get(url).into_iter().flat_map(|by| by.values().flatten());
+        let tagged = self.tagged_groups(url);
         let groups: Vec<Group> = recorded.required().iter().chain(tagged).cloned().collect();
         let pr = url.parse::<PullRequestRef>().is_ok();
         groups
@@ -425,36 +402,6 @@ impl Task {
             .into_iter()
             .filter(|group| !(pr && *group == [MANAGER]))
             .collect()
-    }
-
-    /// A PR's thread after the member's own latest entry; all of it while the member has none.
-    pub fn unread(&self, url: &str, member: &str) -> Vec<Entry<'_>> {
-        let mut thread = self.thread(url);
-        let own = thread
-            .iter()
-            .rposition(|entry| self.member_id(&entry.event.session) == member)
-            .map_or(0, |at| at + 1);
-        thread.drain(..own);
-        thread
-    }
-
-    /// The other members' entries directly before the member's latest own ones, which may have landed while it wrote;
-    /// its consecutive entries count as one.
-    pub fn passed(&self, url: &str, member: &str) -> Vec<Entry<'_>> {
-        let mut before = self.thread(url);
-        before.truncate(before.len() - self.unread(url, member).len());
-        while before
-            .last()
-            .is_some_and(|entry| self.member_id(&entry.event.session) == member)
-        {
-            before.pop();
-        }
-        let own = before
-            .iter()
-            .rposition(|entry| self.member_id(&entry.event.session) == member)
-            .map_or(0, |at| at + 1);
-        before.drain(..own);
-        before
     }
 
     /// The line an entry of a PR's thread starts with: when, who, at which commit, and a verdict's decision.
@@ -467,7 +414,7 @@ impl Task {
                 .map_or(session.as_str(), String::as_str),
             name => name,
         };
-        let sha: String = entry.sha().unwrap_or_default().chars().take(12).collect();
+        let sha = entry.sha().unwrap_or_default().short_sha();
         let verdict = entry
             .verdict()
             .map(|v| format!(" · {}", v.decision))
@@ -535,12 +482,20 @@ impl Task {
 
     /// `member`'s own verdicts in `role` on a PR, oldest first.
     pub fn verdicts_of(&self, url: &str, member: &str, role: &str) -> Vec<&Verdict> {
-        self.thread(url)
-            .into_iter()
-            .filter(|entry| self.member_id(&entry.event.session) == member)
-            .filter_map(|entry| entry.verdict())
-            .filter(|v| v.role == role)
-            .collect()
+        self.given(url, member, role).map(|(_, verdict)| verdict).collect()
+    }
+
+    /// When `member` gave each verdict in `role` on a PR, in the order they were recorded.
+    pub fn verdict_times(&self, url: &str, member: &str, role: &str) -> Vec<At> {
+        self.given(url, member, role).map(|(at, _)| at).collect()
+    }
+
+    /// Each verdict `member` gave in `role` on a PR, with when, oldest first.
+    fn given(&self, url: &str, member: &str, role: &str) -> impl Iterator<Item = (At, &Verdict)> {
+        let own = self.thread(url).into_iter();
+        own.filter(move |entry| self.member_id(&entry.event.session) == member)
+            .filter_map(|entry| Some((entry.event.at, entry.verdict()?)))
+            .filter(move |(_, verdict)| verdict.role == role)
     }
 
     /// The typed findings of `member`'s own last verdict in `role` on a PR when it was a `changes`, which its next
@@ -642,10 +597,12 @@ impl<'t, C: Carries + ?Sized> Turns<'t, '_, C> {
     /// for two subagents' positions both count; the last one given comes last. `until`: only the thread's entries
     /// before that index, the ballots as they stood then.
     ///
-    /// A verdict counts at its commit, and on a PR at each later commit that carries it. A `changes` on a PR
+    /// A verdict counts at its commit, and on a PR at each later commit that carries it; an approve there only where the
+    /// PR's base branch now holds the base it was given on ([`Carries::on_base`]). A `changes` on a PR
     /// counts too at each commit the thread held when it was given, so one at an older commit takes back its member's
     /// approve. A since-read counts only while its `since_base` is the head of the member's typed verdict
-    /// in that position just before it. One given as the PR's author by a member another has replaced counts nowhere:
+    /// in that position just before it, and as an approve only where each step from the whole read on stayed on the base
+    /// ([`Carries::reads_on`]). One given as the PR's author by a member another has replaced counts nowhere:
     /// it was no review then, and is no self-review now.
     pub fn ballots(&mut self, subject: &str, sha: Option<&str>, until: Option<usize>) -> Result<Ballots<'t>, C::Error> {
         let task = self.task;
@@ -664,24 +621,45 @@ impl<'t, C: Carries + ?Sized> Turns<'t, '_, C> {
         let mut latest = IndexMap::new();
         let mut held = BTreeSet::new();
         let mut last: HashMap<(&str, &str), &Verdict> = HashMap::new();
+        let mut steps: HashMap<(&str, &str), Vec<(&Verdict, &Verdict)>> = HashMap::new();
         for entry in thread {
             held.insert(entry.sha());
             let Some(verdict) = entry.verdict() else {
                 continue;
             };
             let key = (task.member_id(&entry.event.session), verdict.role.as_str());
-            let follows = |before: &&Verdict| verdict.since_base.is_some() && before.sha == verdict.since_base;
-            if verdict.read == Some(Scope::Since) && !last.get(&key).is_some_and(follows) {
-                continue;
-            }
-            if verdict.read.is_some() {
-                last.insert(key, verdict);
+            let steps = steps.entry(key).or_default();
+            match verdict.read {
+                Some(Scope::Since) => {
+                    let follows = |before: &&Verdict| verdict.since_base.is_some() && before.sha == verdict.since_base;
+                    let Some(before) = last.get(&key).copied().filter(follows) else {
+                        continue;
+                    };
+                    steps.push((before, verdict));
+                    last.insert(key, verdict);
+                }
+                Some(Scope::Whole) => {
+                    steps.clear();
+                    last.insert(key, verdict);
+                }
+                None => {}
             }
             if task.replaced(entry) {
                 continue;
             }
             let late = verdict.decision == Decision::Changes && linked && !held.is_disjoint(&at);
-            if at.contains(&verdict.sha.as_deref()) || late || kept.contains(&verdict) {
+            let asks = linked && verdict.decision == Decision::Approve;
+            let stands = at.contains(&verdict.sha.as_deref()) && (!asks || self.carry.on_base(subject, verdict)?);
+            if !(stands || late || kept.contains(&verdict)) {
+                continue;
+            }
+            let mut whole = true;
+            if asks && verdict.read == Some(Scope::Since) {
+                for (before, after) in &*steps {
+                    whole = whole && self.carry.reads_on(subject, before, after)?;
+                }
+            }
+            if whole {
                 latest.shift_remove(&key);
                 latest.insert(key, verdict);
             }
@@ -760,10 +738,7 @@ impl<'t, C: Carries + ?Sized> Turns<'t, '_, C> {
         }
         let task = self.task;
         let thread = task.thread(url);
-        let Some(at) = thread
-            .iter()
-            .rposition(|entry| entry.verdict().is_some_and(|v| ptr::eq(v, lead)))
-        else {
+        let Some(at) = thread.iter().rposition(|entry| entry.records(lead)) else {
             // A review from another thread decided none of these.
             return Ok(objectors.clone());
         };
@@ -814,7 +789,7 @@ impl<'t, C: Carries + ?Sized> Turns<'t, '_, C> {
         if lead.decision != Decision::Approve || lead.read_since() || Some(member) == task.self_reviewer(url) {
             return Ok(None);
         }
-        let Some(at) = task.thread(url).iter().rposition(|entry| entry.verdict() == Some(lead)) else {
+        let Some(at) = task.thread(url).iter().rposition(|entry| entry.records(lead)) else {
             return Ok(None);
         };
         let changes =
@@ -1051,21 +1026,5 @@ impl<'t, C: Carries + ?Sized> Turns<'t, '_, C> {
             });
         }
         Ok(seats)
-    }
-
-    /// Whether `co wait` wakes a member on a PR: its turn names the member, and either the member has written nothing
-    /// there or, after its own latest entry, a member the turn does not name wrote. Members one turn names together
-    /// never wake each other, so two objectors or two waiting reviewers cannot loop.
-    pub fn wakes(&mut self, url: &str, member: &str) -> Result<bool, C::Error> {
-        let task = self.task;
-        let Some(turn) = self.turn(url)? else {
-            return Ok(false);
-        };
-        if !turn.notify.iter().any(|m| m == member) {
-            return Ok(false);
-        }
-        let after = task.unread(url, member);
-        let named = |entry: &Entry<'_>| turn.notify.iter().any(|m| m == task.member_id(&entry.event.session));
-        Ok(after.len() == task.thread(url).len() || after.iter().any(|entry| !named(entry)))
     }
 }

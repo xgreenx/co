@@ -1,11 +1,11 @@
 //! GitHub's REST answers, each read into the fields co takes from it. A field GitHub leaves null or out where it has
 //! nothing to say is an `Option`; an answer without any other field is refused.
 
-use co_core::{Repo, Sha};
+use co_core::{Conclusion, Repo, Sha};
 use serde::Deserialize;
 use serde::de::IgnoredAny;
 
-use crate::github::actions::{ActionsRun, Conclusion, Issue, JobAttempt, RunEvent, RunStand, RunStatus, WorkflowRun};
+use crate::github::actions::{ActionsRun, Issue, JobAttempt, RunEvent, RunStand, RunStatus, WorkflowRun};
 use crate::github::graphql::{Author, Post};
 use crate::github::pull_request::{Compare, FileDiff, GitHubReview, Note, WrittenBy};
 use crate::github::stamp::Stamp;
@@ -80,6 +80,30 @@ pub(crate) struct Pull {
     pub(crate) written: Written,
 }
 
+/// How a PR stands: what a merge or an approval is judged by.
+#[derive(Debug, Deserialize)]
+pub(crate) struct Pulled {
+    /// `open` or `closed`.
+    pub(crate) state: String,
+    pub(crate) merged: bool,
+    /// None while it isn't merged, and for a deleted account.
+    pub(crate) merged_by: Option<Author>,
+    /// What GitHub says of its merge; `unknown` while it works that out.
+    pub(crate) mergeable_state: String,
+    pub(crate) draft: bool,
+    /// Its id for GraphQL.
+    pub(crate) node_id: String,
+    pub(crate) head: CommitName,
+    pub(crate) base: BaseName,
+}
+
+/// The branch a PR goes into.
+#[derive(Debug, Deserialize)]
+pub(crate) struct BaseName {
+    #[serde(rename = "ref")]
+    pub(crate) name: String,
+}
+
 /// What an account wrote on a PR: its description, a review or a comment.
 #[derive(Debug, Deserialize)]
 pub(crate) struct Written {
@@ -143,6 +167,7 @@ impl From<Comment> for Note {
             association: writer.association(),
             author: writer.user,
             at: comment.created_at,
+            edited: None,
             url: comment.html_url,
             body,
         })
@@ -194,19 +219,20 @@ struct RepoName {
 /// A workflow run, at its latest attempt.
 #[derive(Debug, Deserialize)]
 pub(crate) struct Run {
-    id: u64,
-    html_url: String,
+    pub(crate) id: u64,
+    pub(crate) html_url: String,
     path: String,
     /// None once the fork it came from is gone.
     head_repository: Option<RepoName>,
     /// None for a run of no branch.
-    head_branch: Option<String>,
-    head_sha: Sha,
+    pub(crate) head_branch: Option<String>,
+    pub(crate) head_sha: Sha,
     event: RunEvent,
     status: RunStatus,
     conclusion: Option<Conclusion>,
-    run_attempt: u64,
+    pub(crate) run_attempt: u64,
     run_started_at: Stamp,
+    updated_at: Stamp,
 }
 
 impl Run {
@@ -215,8 +241,10 @@ impl Run {
         WorkflowRun {
             id: self.id,
             workflow: workflow.to_owned(),
+            head: self.head_sha,
             url: self.html_url,
             started: self.run_started_at.0,
+            changed: self.updated_at.0,
             conclusion: self.conclusion,
             attempt: self.run_attempt,
         }
@@ -226,15 +254,22 @@ impl Run {
 /// A person's answer to the jobs of a run that waited for one.
 #[derive(Debug, Deserialize)]
 pub(crate) struct Approval {
-    state: ApprovalState,
+    pub(crate) environments: Vec<EnvironmentName>,
+    pub(crate) state: ApprovalState,
     /// None for an account since deleted.
-    user: Option<Author>,
+    pub(crate) user: Option<Author>,
+}
+
+/// An environment by its name.
+#[derive(Debug, Deserialize)]
+pub(crate) struct EnvironmentName {
+    pub(crate) name: String,
 }
 
 /// What the person said.
 #[derive(Debug, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "lowercase")]
-enum ApprovalState {
+pub(crate) enum ApprovalState {
     Approved,
     Rejected,
     #[serde(other)]
@@ -252,7 +287,7 @@ impl RunStand {
     /// The run that `ended` so, and `waits` for an approval or not, with the `answers` given.
     pub(crate) fn of(ended: Option<Conclusion>, waits: bool, answers: Vec<Approval>) -> RunStand {
         let (mut approved, mut rejected) = (Vec::new(), Vec::new());
-        for Approval { state, user } in answers {
+        for Approval { state, user, .. } in answers {
             let by = user.map(|user| user.login.to_string()).unwrap_or_default();
             match state {
                 ApprovalState::Approved => approved.push(by),
@@ -299,7 +334,10 @@ pub(crate) struct Jobs {
 pub(crate) struct RunJob {
     pub(crate) id: u64,
     name: String,
+    status: RunStatus,
     conclusion: Option<Conclusion>,
+    started_at: Option<Stamp>,
+    completed_at: Option<Stamp>,
     run_attempt: u64,
     /// None or 0 until a machine takes it.
     runner_id: Option<u64>,
@@ -308,10 +346,14 @@ pub(crate) struct RunJob {
 impl From<RunJob> for JobAttempt {
     fn from(job: RunJob) -> Self {
         Self {
+            id: job.id,
             name: job.name,
             attempt: job.run_attempt,
             machine: job.runner_id.is_some_and(|runner| runner != 0),
+            status: job.status,
             conclusion: job.conclusion,
+            started: job.started_at.map(|at| at.0),
+            ended: job.completed_at.map(|at| at.0),
         }
     }
 }

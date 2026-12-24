@@ -4,6 +4,7 @@ description = "The watcher: the sources it hears from, the moves and notices it 
 version = "0.1.0"
 edition.workspace = true
 rust-version.workspace = true
+license.workspace = true
 publish.workspace = true
 
 [package.metadata.co]
@@ -14,21 +15,24 @@ test = false
 
 [dependencies]
 co-core.workspace = true
+co-docker.workspace = true
 co-github.workspace = true
 co-ledger.workspace = true
 co-messages.workspace = true
 # co-reader: a visitor's report, summed up by a session with no tool.
 co-reader.workspace = true
+co-run.workspace = true
 co-session.workspace = true
+co-shown.workspace = true
 co-store.workspace = true
-# co-sys: the space a file has for itself; the notification macOS posts at a change of the power.
+# co-sys: the space a file has for itself and a disk has free; the notification macOS posts at a change of the power.
 co-sys.workspace = true
 co-usage.workspace = true
 # hex: the webhook secret and `X-Hub-Signature-256`, both hex.
 hex.workspace = true
 # hmac and sha2: the webhook's HMAC-SHA256 over a delivery's body, checked in constant time.
 hmac.workspace = true
-# httparse: the head of a webhook delivery's HTTP/1.1 request.
+# httparse: the head of an HTTP/1.1 request.
 httparse.workspace = true
 jiff = { workspace = true, features = ["serde"] }
 # libc: the pid_t type, the ESRCH constant, and the open flags O_NOFOLLOW, O_NONBLOCK and O_EVTONLY; the workspace
@@ -40,24 +44,25 @@ lru.workspace = true
 percent-encoding.workspace = true
 # regex: a failed job's log lines, stripped of their timestamps and colour codes, and digit runs masked in its alert.
 regex.workspace = true
-# rustix: a disk's free space; inotify and pidfds on Linux.
+# rustix: inotify, pidfds and a timerfd on Linux.
 rustix.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 sha2.workspace = true
 thiserror.workspace = true
-# toml: `build/alerts.toml`, the alert watch's clusters, alert names and addresses.
-toml.workspace = true
 tracing.workspace = true
 
 [target.'cfg(target_os = "macos")'.dependencies]
 # kqueue: the watcher sleeps until a file it reads changes or a member's process exits (EVFILT_VNODE, EVFILT_PROC).
 kqueue.workspace = true
+# nix: a timer by the wall clock (EVFILT_TIMER with NOTE_ABSOLUTE), which kqueue's crate gives no time.
+nix.workspace = true
 
 [dev-dependencies]
 co-fixtures = { workspace = true, features = ["test-helpers"] }
 co-messages = { workspace = true, features = ["test-helpers"] }
 tempfile.workspace = true
+toml.workspace = true
 
 [lints]
 workspace = true

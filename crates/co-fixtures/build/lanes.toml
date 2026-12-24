@@ -1,0 +1,13 @@
+# What `co run` may start.
+programs = ["cargo test", "cargo check"]
+# How many long runs go side by side. More than one only with a script that gives each `CO_RUN_PLACE`, 1 for the first,
+# a folder and a build output of its own.
+main = 1
+
+[front.pin]
+
+[front.measurement]
+alone = true
+
+[repo."ada/engine"]
+ci = { check = "ci", covers = ["cargo test"] }

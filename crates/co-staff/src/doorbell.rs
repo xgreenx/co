@@ -1,16 +1,17 @@
 //! The doorbell: one line on the socket a member's session listens on, which a mod that delivers reads as a
 //! ring and answers by delivering the member's unread messages between turns.
 
-use std::fs::{self, DirBuilder, Permissions};
+use std::fs::{self, Permissions};
 use std::io::{self, ErrorKind, Write};
 use std::os::fd::AsRawFd;
-use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
+use std::os::unix::fs::PermissionsExt;
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::PathBuf;
 use std::time::Duration;
 
-use co_core::{CompanySession, Home, StoreJson};
+use co_core::{CompanySession, Home, IfThere as _, StoreJson};
 use co_messages::messages::Ring;
+use co_sys::OwnFolder as _;
 #[cfg(target_vendor = "apple")]
 use nix::fcntl::{FcntlArg, FdFlag, fcntl};
 use nix::sys::socket::{AddressFamily, SockFlag, SockType, UnixAddr, connect, setsockopt, socket, sockopt};
@@ -108,13 +109,10 @@ impl Doorbell {
     /// Listens for `session`'s rings on `<session>.sock`, in a folder and on a socket only this user reaches; a socket
     /// an ended listener left is replaced.
     pub fn listen(&self, session: &CompanySession) -> io::Result<UnixListener> {
-        DirBuilder::new().recursive(true).mode(0o700).create(&self.sockets)?;
+        self.sockets.make_own()?;
         fs::set_permissions(&self.sockets, Permissions::from_mode(0o700))?;
         let path = self.path(session);
-        match fs::remove_file(&path) {
-            Err(error) if error.kind() != ErrorKind::NotFound => return Err(error),
-            Ok(()) | Err(_) => {}
-        }
+        fs::remove_file(&path).if_there()?;
         let listener = UnixListener::bind(&path)?;
         fs::set_permissions(&path, Permissions::from_mode(0o600))?;
         Ok(listener)

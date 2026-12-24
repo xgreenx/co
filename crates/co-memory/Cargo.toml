@@ -4,6 +4,7 @@ description = "The company's memory: how texts are searched, and the settings of
 version = "0.1.0"
 edition.workspace = true
 rust-version.workspace = true
+license.workspace = true
 publish.workspace = true
 
 [package.metadata.co]
@@ -27,8 +28,6 @@ sha2.workspace = true
 thiserror.workspace = true
 # tokenizers: bge-small's word pieces from its own tokenizer.json.
 tokenizers.workspace = true
-# toml: build/memory.toml.
-toml.workspace = true
 
 [target.'cfg(target_os = "macos")'.dependencies]
 candle-core = { workspace = true, features = ["metal"] }

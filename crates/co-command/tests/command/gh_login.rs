@@ -1,17 +1,21 @@
-//! The login the gh shim runs a call on: the owner's for a read, a merge or a shell alias, and the App's
-//! token for the repository of every other call, with a fake gh and the App as a double.
+//! The login the gh shim runs a call on: the App's token for the repository of a write, its reading token for a read it
+//! sees whole, and the owner's login for every other read, a merge or a shell alias, with a fake gh and the App as a
+//! double.
 
 use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::ffi::{OsStr, OsString};
-use std::path::PathBuf;
+use std::fs;
+use std::io;
+use std::path::{Path, PathBuf};
+use std::process::Command;
 
 use tempfile::TempDir;
 
-use co_command::ghapp::{AppError, Mint};
+use co_command::ghapp::{Age, AppError, Mint};
 use co_command::shim::{MOST_NESTED, NESTED, Shim, ShimError};
-use co_core::Env;
 use co_core::company::OWNER;
+use co_core::{Acts, ActsError, Env};
 use co_fixtures::Program;
 
 const URL: &str = "https://github.com/ada/company/pull/9";
@@ -27,6 +31,13 @@ impl Mint for App {
         self.asked.borrow_mut().push(repo.to_owned());
         Ok(format!("app-token-for-{repo}"))
     }
+
+    fn reading(&self, account: &str, age: Age) -> Result<String, AppError> {
+        Ok(match age {
+            Age::Kept => format!("reads-{account}"),
+            Age::New => format!("reads-{account}-for-an-hour"),
+        })
+    }
 }
 
 /// The App with no installation on any account.
@@ -39,9 +50,13 @@ impl Mint for NoInstallation {
             installed: Vec::new(),
         })
     }
+
+    fn reading(&self, account: &str, _: Age) -> Result<String, AppError> {
+        self.token(account)
+    }
 }
 
-/// A folder with a fake gh: the aliases `pc: pr comment`, `v: pr view` and the shell alias `sh`, and `gh repo view`
+/// A folder with a fake gh: the aliases `pc: pr comment`, `v: pr view`, `p: pr`, `w: pr --web` and the shell alias `sh`, and `gh repo view`
 /// answering the folder's repository, or failing where it has none.
 struct GhFolder {
     dir: TempDir,
@@ -57,15 +72,32 @@ impl GhFolder {
             None => "echo 'no git remotes found' >&2; exit 1".to_owned(),
         };
         let script = format!(
-            "#!/bin/sh\ncase \"$1 $2\" in\n'alias list') printf '%s\\n' 'pc: pr comment' 'v: pr view' \
+            "#!/bin/sh\ncase \"$1 $2\" in\n'alias list') printf '%s\\n' 'pc: pr comment' 'v: pr view' 'p: pr' 'w: pr --web' \
              \"sh: '!gh pr merge 9'\" ;;\n'repo view') {view} ;;\nesac\n"
         );
         gh.script(&script).expect("the fake gh");
         GhFolder { dir, gh }
     }
 
+    /// Runs git in the folder.
+    fn git(&self, args: &[&str]) {
+        let ran = Command::new("git").args(args).current_dir(self.dir.path()).status();
+        assert!(ran.expect("git runs").success(), "git {args:?}");
+    }
+
     /// The environment the real gh gets for `gh args`, the member's own GH_TOKEN and GH_REPO in `given`.
     fn env(&self, args: &[&str], given: &[(&str, &str)], app: &impl Mint) -> Result<Env, ShimError> {
+        self.env_by(&Acts::read(Path::new("no folder"), true), args, given, app)
+    }
+
+    /// [`GhFolder::env`] where `acts` name who does each act.
+    fn env_by(
+        &self,
+        acts: &Result<Acts, ActsError>,
+        args: &[&str],
+        given: &[(&str, &str)],
+        app: &impl Mint,
+    ) -> Result<Env, ShimError> {
         let cwd = self.dir.path().display().to_string();
         let real = self.gh.display().to_string();
         let env = Env(given
@@ -73,13 +105,18 @@ impl GhFolder {
             .map(|(name, value)| (OsString::from(name), OsString::from(value)))
             .collect::<BTreeMap<_, _>>());
         let args: Vec<String> = args.iter().map(|a| (*a).to_owned()).collect();
-        Shim {
+        let shim = Shim {
             real: &real,
             env: &env,
             cwd: &cwd,
             public: None,
-        }
-        .gh_env(&args, app)
+            acts,
+        };
+        let gh = shim.gh(&args, None, &mut io::empty(), app)?;
+        let given = gh
+            .get_envs()
+            .filter_map(|(name, value)| Some((name.to_owned(), value?.to_owned())));
+        Ok(Env(given.collect()))
     }
 }
 
@@ -105,12 +142,21 @@ fn token(env: &Env) -> Option<&OsStr> {
 fn reads_merges_and_shell_aliases_run_on_the_owners_login() {
     let folder = GhFolder::new(Some("Owner/Folder"));
     let app = App::default();
-    let calls: [&[&str]; 7] = [
+    let calls: [&[&str]; 9] = [
         &["pr", "view", "9"],
         &["v", "9"],
         &["api", "repos/o/r/pulls/9"],
         &["pr", "merge", URL, "--rebase"],
         &["-R", "o/r", "pr", "merge", "9"],
+        &["pr", "merge", "9", "-R", "github.com/o/r"],
+        &[
+            "api",
+            "-X",
+            "PUT",
+            "repos/o/r/pulls/9/merge",
+            "-f",
+            "merge_method=rebase",
+        ],
         &["sh"],
         &["--version"],
     ];
@@ -127,6 +173,87 @@ fn reads_merges_and_shell_aliases_run_on_the_owners_login() {
         [] as [String; 0],
         "no App token was minted"
     );
+}
+
+/// Break: leave a command or a route out of what the App reads.
+#[test]
+fn a_read_the_app_sees_whole_runs_with_its_reading_token() {
+    let folder = GhFolder::new(None);
+    let app = App::default();
+    let calls: [&[&str]; 12] = [
+        &["run", "list", "-R", "Ada/Company"],
+        &["run", "view", "7", "--log", "-R", "ada/company"],
+        &["workflow", "list", "-R", "ada/company"],
+        &["pr", "diff", URL],
+        &["api", "repos/ada/company/commits/main"],
+        &["api", "/repos/ada/company/commits?per_page=5", "--jq", ".[].sha"],
+        &["api", "repos/ada/company/compare/main...b"],
+        &["api", "repos/ada/company/contents/README.md?ref=main"],
+        &["api", "repos/ada/company/git/ref/heads/main"],
+        &["api", "--paginate", "repos/ada/company/pulls/9/files"],
+        &["api", "repos/ada/company/actions/runs/7/jobs"],
+        &["api", "repos/ada/company/actions/jobs/7/logs"],
+    ];
+    for args in calls {
+        let env = folder.env(args, &[("GH_TOKEN", "mine")], &app).expect("an environment");
+        assert_eq!(token(&env), Some(OsStr::new("reads-ada")), "{args:?}");
+        let env = folder.env(args, &[], &NoInstallation).expect("an environment");
+        assert_eq!(token(&env), None, "{args:?} where the App is not installed");
+    }
+    assert_eq!(app.asked.borrow().as_slice(), [] as [String; 0], "no token that writes");
+}
+
+/// The App would answer each of these with less than the owner's login, and say nothing of it. Break: let the App read
+/// any route of a repository.
+#[test]
+fn a_read_the_app_sees_a_part_of_runs_on_the_owners_login() {
+    let folder = GhFolder::new(None);
+    let calls: [&[&str]; 13] = [
+        &["pr", "view", URL, "--json", "statusCheckRollup"],
+        &["pr", "checks", URL],
+        &["pr", "list", "-R", "ada/company"],
+        &["issue", "view", "9", "-R", "ada/company"],
+        &["release", "list", "-R", "ada/company"],
+        &["secret", "list", "-R", "ada/company"],
+        &["search", "prs", "--owner", "ada"],
+        &["api", "repos/ada/company"],
+        &["api", "repos/ada/company/pulls/9"],
+        &["api", "repos/ada/company/issues/9/comments"],
+        &["api", "repos/ada/company/commits/main/status"],
+        &["api", "repos/ada/company/commits/main/check-runs"],
+        &["api", "repos/ada/company/actions/secrets"],
+    ];
+    for args in calls {
+        let env = folder.env(args, &[], &App::default()).expect("an environment");
+        assert_eq!(token(&env), None, "{args:?}");
+    }
+}
+
+/// gh fills only what a call leaves open with `GH_REPO`. Break: take the account from `GH_REPO` first, and a private
+/// repository is not found with another account's token.
+#[test]
+fn a_read_that_names_its_repository_takes_no_other_account() {
+    let folder = GhFolder::new(None);
+    let calls: [(&[&str], &str); 3] = [
+        (&["api", "repos/ada/company/commits/main"], "reads-ada"),
+        (&["pr", "diff", URL], "reads-ada"),
+        (&["run", "list"], "reads-bea"),
+    ];
+    for (args, reads) in calls {
+        let given = [("GH_REPO", "bea/site")];
+        let env = folder.env(args, &given, &App::default()).expect("an environment");
+        assert_eq!(token(&env), Some(OsStr::new(reads)), "{args:?}");
+    }
+}
+
+/// A watch asks with one token until its run ends. Break: give it the kept one, and a run that takes longer than what is
+/// left of that ends the watch as a failed run does.
+#[test]
+fn a_watch_starts_with_a_new_token() {
+    let folder = GhFolder::new(None);
+    let args = ["run", "watch", "7", "--exit-status", "-R", "ada/company"];
+    let env = folder.env(&args, &[], &App::default()).expect("an environment");
+    assert_eq!(token(&env), Some(OsStr::new("reads-ada-for-an-hour")));
 }
 
 #[test]
@@ -173,6 +300,68 @@ fn every_other_call_runs_with_the_apps_token_for_the_repository_it_names_else_th
     assert_eq!(app.asked.borrow().as_slice(), asked);
 }
 
+/// Keys of git's config, each with its value.
+type Config = &'static [(&'static str, &'static str)];
+
+/// Break: ask gh for the folder's repository at a read, a call on the very login the App spares; or take a write's from
+/// the remotes, which keep the old name of a renamed repository.
+#[test]
+fn a_folders_remotes_name_the_account_of_a_read_and_gh_the_repository_of_a_write() {
+    let comment = ["pr", "comment", "9", "-b", "x"];
+    let cases: [(Config, Option<&str>); 9] = [
+        (
+            &[("remote.origin.url", "https://github.com/Ada/Company.git")],
+            Some("reads-ada"),
+        ),
+        (
+            &[("remote.origin.url", "git@github.com:ada/company.git")],
+            Some("reads-ada"),
+        ),
+        (
+            &[("remote.origin.url", "ssh://git@github.com/ada/company")],
+            Some("reads-ada"),
+        ),
+        (
+            &[
+                ("remote.origin.url", "https://github.com/ada/company"),
+                ("remote.origin.gh-resolved", "base"),
+                ("remote.second.url", "https://github.com/ada/company.git"),
+            ],
+            Some("reads-ada"),
+        ),
+        (
+            &[
+                ("remote.origin.url", "https://github.com/ada/company"),
+                ("remote.upstream.url", "https://github.com/grace/company"),
+            ],
+            None,
+        ),
+        (
+            &[
+                ("remote.origin.url", "https://github.com/ada/company"),
+                ("remote.origin.gh-resolved", "grace/company"),
+            ],
+            None,
+        ),
+        (
+            &[("remote.origin.url", "https://github.com.example.org/ada/company")],
+            None,
+        ),
+        (&[("remote.origin.url", "/srv/github.com/ada/company")], None),
+        (&[], None),
+    ];
+    for (config, expected) in cases {
+        let folder = GhFolder::new(Some("Owner/Asked"));
+        folder.git(&["init", "-q"]);
+        for (key, value) in config {
+            folder.git(&["config", key, value]);
+        }
+        let env = |args| folder.env(args, &[], &App::default()).expect("an environment");
+        assert_eq!(token(&env(&["run", "list"])), expected.map(OsStr::new), "{config:?}");
+        assert_eq!(token(&env(&comment)), Some(OsStr::new("app-token-for-owner/asked")));
+    }
+}
+
 #[test]
 fn a_write_in_a_folder_gh_names_no_repository_for_gets_no_token() {
     let folder = GhFolder::new(None);
@@ -197,7 +386,7 @@ fn a_repository_the_app_cannot_write_fails_the_call() {
 fn gh_auth_runs_only_as_status_without_a_token_flag() {
     let folder = GhFolder::new(Some("Owner/Folder"));
     let app = App::default();
-    let forms: [&[&str]; 13] = [
+    let forms: [&[&str]; 14] = [
         &["auth", "token"],
         &["auth", "token", "-h", "github.com"],
         &["auth", "status", "-t"],
@@ -205,6 +394,7 @@ fn gh_auth_runs_only_as_status_without_a_token_flag() {
         &["auth", "status", "--show-token=true"],
         &["auth", "status", "-at"],
         &["auth", "status", "-h", "github.com", "-t"],
+        &["auth", "status", "-h", "-R", "-t"],
         &["auth", "login", "--with-token"],
         &["auth", "refresh", "-s", "repo"],
         &["auth", "setup-git"],
@@ -226,10 +416,11 @@ fn gh_auth_runs_only_as_status_without_a_token_flag() {
         why(&["auth", "status", "-at"]),
         Err(format!("gh auth status with a token flag {reason}"))
     );
-    let statuses: [&[&str]; 4] = [
+    let statuses: [&[&str]; 5] = [
         &["auth", "status"],
         &["auth", "status", "-a"],
         &["auth", "status", "-h", "github.com"],
+        &["auth", "status", "-hgithub.com"],
         &["auth", "status", "--hostname", "github.com"],
     ];
     for args in statuses {
@@ -249,12 +440,9 @@ fn gh_auth_runs_only_as_status_without_a_token_flag() {
 fn gh_config_runs_only_list_and_get_of_the_keys_gh_documents() {
     let folder = GhFolder::new(Some("Owner/Folder"));
     let app = App::default();
-    let forms: [&[&str]; 19] = [
+    let forms: [&[&str]; 16] = [
         &["config", "get", "oauth_token"],
-        &["config", "--host", "github.com", "get", "oauth_token"],
-        &["config", "-h", "github.com", "get", "oauth_token"],
-        &["config", "-h", "github.com", "get", "user"],
-        &["config", "--host", "github.com", "set", "oauth_token", "x"],
+        &["config", "get", "-R", "oauth_token", "git_protocol"],
         &["config", "get", "--", "oauth_token"],
         &["config", "get"],
         &["config", "get", "-h", "github.com", "oauth_token"],
@@ -299,12 +487,6 @@ fn gh_config_runs_only_list_and_get_of_the_keys_gh_documents() {
             .expect("a documented key's read runs");
         assert_eq!(token(&env), None, "{args:?} runs on the owner's login");
     }
-    assert!(
-        folder
-            .env(&["config", "--host", "github.com", "get", "git_protocol"], &[], &app)
-            .is_ok(),
-        "a documented key runs with the host before the verb"
-    );
 }
 
 /// A gh wrapper the shim takes for the real gh, which calls gh back, runs the shim inside itself without end. Each gh
@@ -335,4 +517,254 @@ fn the_shim_counts_its_nesting_and_stops_at_its_bound() {
         .env(&["pr", "view"], &[(NESTED, at.as_str())], &app)
         .expect_err("refused");
     assert!(refused.to_string().contains("calls gh back"), "{refused}");
+}
+
+/// gh's flags stand after the verb, in a call and in what an alias expands to; `-R`, `--repo` and `--help` may stand
+/// before it. Break: let `GhCall::word` skip any flag.
+#[test]
+fn a_flag_before_the_verb_is_refused() {
+    let folder = GhFolder::new(Some("Owner/Folder"));
+    let app = App::default();
+    let calls: [(&[&str], &str); 18] = [
+        (&["auth", "--hostname", "github.com", "status"], "--hostname"),
+        (&["auth", "-u", "me", "status"], "-u"),
+        (&["--user", "me", "auth", "status"], "--user"),
+        (&["config", "--host", "github.com", "get", "git_protocol"], "--host"),
+        (&["config", "-h", "github.com", "list"], "-h"),
+        (
+            &["pr", "--body", "view", "comment", "5", "--body", "x", "-R", "o/r"],
+            "--body",
+        ),
+        (
+            &["issue", "--title", "list", "create", "--title", "x", "-R", "o/r"],
+            "--title",
+        ),
+        (&["pr", "--body=x", "comment", "5"], "--body"),
+        (&["pr", "--title", "view", "create", "--body", "x"], "--title"),
+        (&["pr", "--body", "merge", "comment", "5"], "--body"),
+        (&["-X", "pr", "api", "repos/o/r"], "-X"),
+        (&["pr", "--version", "view", "comment", "5"], "--version"),
+        (&["-R", "o/r", "pr", "-b", "view", "comment", "5"], "-b"),
+        (&["--", "pr", "comment", "5"], "--"),
+        (&["", "pr", "comment", "5"], ""),
+        (&["pr", "", "comment", "5"], ""),
+        (&["p", "--body", "view", "comment", "5"], "--body"),
+        (&["w", "view", "comment", "5"], "--web"),
+    ];
+    for (args, early) in calls {
+        let refused = folder.env(args, &[], &app);
+        assert!(
+            matches!(&refused, Err(ShimError::EarlyFlag(flag)) if flag == early),
+            "{args:?}: {refused:?}"
+        );
+    }
+    let why = folder
+        .env(&["pr", "--body", "view", "comment", "5"], &[], &app)
+        .expect_err("refused");
+    assert!(why.to_string().starts_with("put the flags after the verb"), "{why}");
+    assert_eq!(
+        app.asked.borrow().as_slice(),
+        [] as [String; 0],
+        "no App token was minted"
+    );
+    let runs: [&[&str]; 10] = [
+        &["-R", "o/r", "pr", "list"],
+        &["-Ro/r", "pr", "list"],
+        &["pr", "-R", "o/r", "list"],
+        &["pr", "--repo=o/r", "merge", "5"],
+        &["pr", "--repo", "o/r", "comment", "5", "--body", "x"],
+        &["p", "-R", "o/r", "list"],
+        &["--version"],
+        &["pr", "--help"],
+        &["api", "-X", "GET", "repos/o/r"],
+        &["api", "--method", "GET", "repos/o/r"],
+    ];
+    for args in runs {
+        assert!(folder.env(args, &[], &app).is_ok(), "{args:?} runs");
+    }
+}
+
+/// acts.toml as `text` writes it, for a company that has an App or none.
+fn acts(text: &str, app: bool) -> Result<Acts, ActsError> {
+    let folder = tempfile::tempdir().expect("a folder");
+    fs::write(folder.path().join("acts.toml"), text).expect("written");
+    Acts::read(folder.path(), app)
+}
+
+/// Break: leave a kind out of `DOES`, or give one the login of another.
+#[test]
+fn a_write_runs_on_the_login_the_company_names_for_its_act() {
+    let folder = GhFolder::new(Some("Owner/Folder"));
+    let engine = "[act]\nmerge = { '*' = 'owner', 'acme/engine' = 'app' }\napply = { '*' = 'app', 'acme/engine' = 'owner' }\n\
+                  release = { '*' = 'app', 'acme/engine' = 'owner' }\ncomment = { '*' = 'app', 'acme/engine' = 'owner' }\n";
+    let acts = acts(engine, true);
+    let engine_app = Some("app-token-for-acme/engine");
+    let calls: [(&[&str], Option<&str>); 16] = [
+        (&["pr", "merge", "9", "-R", "acme/engine"], engine_app),
+        (
+            &["pr", "merge", "9", "-R", "https://github.com/Acme/Engine"],
+            engine_app,
+        ),
+        (&["api", "-X", "PUT", "repos/acme/engine/pulls/9/merge"], engine_app),
+        (
+            &[
+                "api",
+                "--method=put",
+                "https://api.github.com/repos/Acme/Engine/pulls/9/merge",
+            ],
+            engine_app,
+        ),
+        (&["workflow", "run", "x.yml", "-R", "acme/engine"], None),
+        (&["run", "rerun", "7", "-R", "acme/engine"], None),
+        (&["release", "create", "v1", "-R", "acme/engine"], None),
+        (&["release", "edit", "v1", "-R", "acme/engine"], None),
+        (
+            &["pr", "comment", "https://github.com/acme/engine/pull/9", "-b", "x"],
+            None,
+        ),
+        (&["issue", "comment", "9", "-R", "acme/engine", "-b", "x"], None),
+        (&["pc", "9", "-R", "acme/engine", "-b", "x"], None),
+        (&["pr", "review", "9", "-R", "acme/engine", "--approve"], engine_app),
+        (&["pr", "create", "-R", "acme/engine", "-t", "x", "-b", "x"], engine_app),
+        (&["run", "cancel", "7", "-R", "acme/engine"], engine_app),
+        (
+            &["pr", "comment", "9", "-R", "acme/site", "-b", "x"],
+            Some("app-token-for-acme/site"),
+        ),
+        (&["pr", "merge", "9", "-R", "acme/site"], None),
+    ];
+    for (args, expected) in calls {
+        let env = folder
+            .env_by(&acts, args, &[], &App::default())
+            .expect("an environment");
+        assert_eq!(token(&env), expected.map(OsStr::new), "{args:?}");
+    }
+}
+
+/// Only the whole route with its method merges. Break: look for `/merge` in the route, or leave its method unread.
+#[test]
+fn a_gh_api_call_that_merges_nothing_keeps_the_apps_token() {
+    let folder = GhFolder::new(Some("Owner/Folder"));
+    let calls: [&[&str]; 6] = [
+        &["api", "-X", "POST", "repos/o/r/pulls/9/merge"],
+        &["api", "-X", "PUT", "repos/o/r/pulls/9/merge/x"],
+        &["api", "-X", "PUT", "repos/o/r/pulls/9/update-branch"],
+        &["api", "-X", "PUT", "repos/o/r/contents/pulls/9/merge"],
+        &["api", "repos/o/r/merges", "-f", "base=main", "-f", "head=b"],
+        &[
+            "api",
+            "-X",
+            "PUT",
+            "repos/o/r/topics",
+            "-f",
+            "x=repos/o/r/pulls/9/merge",
+        ],
+    ];
+    for args in calls {
+        let env = folder.env(args, &[], &App::default()).expect("an environment");
+        assert_eq!(token(&env), Some(OsStr::new("app-token-for-o/r")), "{args:?}");
+    }
+}
+
+/// The owner's login reaches every repository. Break: ask the table for one of those a call may name alone.
+#[test]
+fn a_call_that_may_name_another_repository_runs_as_the_app() {
+    let folder = GhFolder::new(Some("acme/site"));
+    let acts = acts(
+        "[act]\ncomment = { '*' = 'app', 'acme/engine' = 'owner' }\nmerge = { '*' = 'app', 'acme/engine' = 'owner' }\n",
+        true,
+    );
+    let site = "https://github.com/acme/site/pull/9";
+    let engine = Some("acme/engine");
+    let calls: [(&[&str], Option<&str>); 11] = [
+        (&["pr", "merge", "https://github.com:443/acme/site/pull/9"], engine),
+        (
+            &["pr", "comment", "HTTPS://x@github.com/acme/site/pull/9", "-b", "x"],
+            engine,
+        ),
+        (
+            &[
+                "pr",
+                "merge",
+                "https://github.com/acme/s%69te/pull/9",
+                "-R",
+                "acme/engine",
+            ],
+            None,
+        ),
+        (&["pr", "comment", site, "-R", "acme/engine", "-b", "x"], None),
+        (&["pr", "comment", site, "-b", "x"], engine),
+        (
+            &["pr", "comment", "http://www.github.com/acme/site/pull/9", "-b", "x"],
+            engine,
+        ),
+        (&["pr", "comment", "9", "--body", "-Racme/engine"], None),
+        (
+            &["pr", "comment", "9", "-R", "acme/engine", "-wR", "acme/site", "-b", "x"],
+            None,
+        ),
+        (&["pr", "merge", "9", "--body", "-Racme/engine"], None),
+        (&["api", "-X", "PUT", "repos/acme/site/pulls/9/merge"], engine),
+        (&["pr", "comment", "9", "-b", "x"], None),
+    ];
+    for (args, gh_repo) in calls {
+        let given: Vec<_> = gh_repo.map(|repo| ("GH_REPO", repo)).into_iter().collect();
+        let env = folder
+            .env_by(&acts, args, &given, &App::default())
+            .expect("an environment");
+        assert!(token(&env).is_some(), "{args:?} runs on the owner's login");
+    }
+}
+
+/// Break: run a merge a program does on an account.
+#[test]
+fn a_merge_a_program_does_is_refused() {
+    let folder = GhFolder::new(Some("acme/infra"));
+    let acts = acts(
+        "[act]\nmerge = { '*' = 'owner', 'acme/infra' = 'program:land' }\n",
+        true,
+    );
+    let calls: [&[&str]; 3] = [
+        &["pr", "merge", "9"],
+        &["pr", "merge", "https://github.com/acme/infra/pull/9", "-R", "acme/site"],
+        &["api", "-X", "PUT", "repos/acme/infra/pulls/9/merge"],
+    ];
+    for args in calls {
+        let refused = folder.env_by(&acts, args, &[], &App::default());
+        let why = refused.expect_err("refused").to_string();
+        assert_eq!(
+            why, "in acme/infra a program of the company's merges: `co pr merge` starts it",
+            "{args:?}"
+        );
+    }
+}
+
+/// Break: let a write fall back to an account where the table can't be read, or let it stop a read.
+#[test]
+fn a_table_that_does_not_read_stops_each_write_and_no_read() {
+    let folder = GhFolder::new(Some("Owner/Folder"));
+    let acts = acts("[act]\nmerge = 'nobody'\n", true);
+    let env = |args: &[&str]| folder.env_by(&acts, args, &[], &App::default());
+    for args in [&["pr", "merge", "9"][..], &["pr", "create", "-t", "x", "-b", "x"]] {
+        assert!(matches!(env(args), Err(ShimError::Acts(_))), "{args:?}");
+    }
+    assert!(env(&["pr", "view", "9"]).is_ok());
+}
+
+/// Break: ask for the App's token where the company has none.
+#[test]
+fn without_an_app_every_write_runs_on_the_login_gh_holds() {
+    let folder = GhFolder::new(Some("Owner/Folder"));
+    let (none, app) = (acts("", false), App::default());
+    let calls: [&[&str]; 4] = [
+        &["pr", "create", "-t", "x", "-b", "x"],
+        &["pr", "comment", "9", "-b", "x"],
+        &["pr", "merge", "9"],
+        &["pr", "review", "9", "--approve"],
+    ];
+    for args in calls {
+        let env = folder.env_by(&none, args, &[], &app).expect("an environment");
+        assert_eq!(token(&env), None, "{args:?}");
+    }
+    assert_eq!(app.asked.borrow().as_slice(), [] as [String; 0]);
 }

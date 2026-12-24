@@ -5,8 +5,9 @@ use std::fs;
 use std::os::unix::fs::symlink;
 use std::path::PathBuf;
 
-use co_core::Home;
+use co_core::{Build, Home, RoleSettings};
 use co_staff::profile::{Profile, UNUSED_TOOLS};
+use co_staff::servers::WakeServers;
 
 /// A home with a member's clone in the work folder.
 fn home() -> (tempfile::TempDir, Home) {
@@ -14,6 +15,12 @@ fn home() -> (tempfile::TempDir, Home) {
     let home = Home::at(dir.path());
     fs::create_dir_all(home.work().join("dev-2").join("clone")).expect("the member's folder");
     (dir, home)
+}
+
+/// The profile of a member whose role is `role` of the sample.
+fn sample(role: &str) -> Profile {
+    let roles = Build::compiled().role_settings().expect("roles.toml reads");
+    Profile::new("x-1", *roles.get(role).expect("a role of the sample"))
 }
 
 /// The directories the flags add.
@@ -27,7 +34,7 @@ fn added(flags: &[OsString]) -> Vec<PathBuf> {
 #[test]
 fn a_developers_wake_names_only_its_own_folder_and_loads_no_server_or_unused_tool() {
     let (_dir, home) = home();
-    let flags = Profile::new("dev-2", "developer").argv(&home);
+    let flags = Profile::new("dev-2", RoleSettings::default()).argv(&home, &WakeServers::default());
     assert_eq!(added(&flags), [home.work().join("dev-2")]);
     assert!(flags.contains(&OsString::from("--strict-mcp-config")));
     assert_eq!(
@@ -44,11 +51,29 @@ fn on_call_and_the_process_contractor_keep_their_servers() {
     let (_dir, home) = home();
     for role in ["on-call", "process-contractor"] {
         assert!(
-            !Profile::new("x-1", role)
-                .argv(&home)
+            !sample(role)
+                .argv(&home, &WakeServers::default())
                 .contains(&OsString::from("--strict-mcp-config")),
             "{role}"
         );
+    }
+}
+
+/// Break: hand the servers to the roles without `--strict-mcp-config` alone, or to those with it alone.
+#[test]
+fn every_role_is_handed_the_servers_of_wake_toml() {
+    let (_dir, home) = home();
+    let servers = WakeServers::of(&Build::compiled()).expect("wake.toml reads");
+    let handed = |role: &str, servers: &WakeServers| {
+        let flags = sample(role).argv(&home, servers);
+        let handed = flags
+            .iter()
+            .filter_map(|flag| flag.to_str()?.strip_prefix("--mcp-config="));
+        handed.map(str::to_owned).collect::<Vec<_>>()
+    };
+    for role in ["developer", "on-call", "process-contractor"] {
+        assert_eq!(handed(role, &servers), [servers.to_string()], "{role}");
+        assert!(handed(role, &WakeServers::default()).is_empty(), "{role}");
     }
 }
 
@@ -56,7 +81,7 @@ fn on_call_and_the_process_contractor_keep_their_servers() {
 fn a_wake_runs_at_its_roles_effort() {
     let (_dir, home) = home();
     let effort = |role: &str| {
-        let flags = Profile::new("x-1", role).argv(&home);
+        let flags = sample(role).argv(&home, &WakeServers::default());
         let at = flags.iter().position(|flag| flag == "--effort")?;
         flags.get(at + 1)?.to_str().map(str::to_owned)
     };
@@ -80,7 +105,7 @@ fn a_name_that_climbs_or_a_linked_folder_adds_no_directory() {
     let (_dir, home) = home();
     symlink(home.work(), home.work().join("linked")).expect("a link");
     fs::create_dir(home.watcher()).expect("the watcher's folder");
-    fs::create_dir(home.review_pass()).expect("the passes' folder");
+    fs::create_dir(home.work().join("review-pass")).expect("the passes' folder");
     let added: Vec<(&str, Vec<PathBuf>)> = [
         "..",
         "dev-2/../..",
@@ -93,8 +118,32 @@ fn a_name_that_climbs_or_a_linked_folder_adds_no_directory() {
         "-dev",
     ]
     .into_iter()
-    .map(|name| (name, added(&Profile::new(name, "developer").argv(&home))))
+    .map(|name| {
+        (
+            name,
+            added(&Profile::new(name, RoleSettings::default()).argv(&home, &WakeServers::default())),
+        )
+    })
     .filter(|(_, added)| !added.is_empty())
     .collect();
     assert_eq!(added, []);
+}
+
+/// Claude reads the servers as its `--mcp-config` writes them. A company without the table hands a wake none, and a
+/// header, which a token could stand in, has no place in it. Break: name the helper `headers_helper` in the JSON too.
+#[test]
+fn the_wake_servers_read_as_claude_takes_them() {
+    let folder = tempfile::tempdir().expect("a folder");
+    let build = Build::at(folder.path());
+    assert!(WakeServers::of(&build).expect("no wake.toml").is_empty());
+
+    let servers = WakeServers::of(&Build::compiled()).expect("wake.toml reads");
+    assert_eq!(
+        servers.to_string(),
+        r#"{"mcpServers":{"maps":{"type":"http","url":"http://127.0.0.1:7000/mcp","headersHelper":"${HOME}/acme/maps-headers.sh"}}}"#
+    );
+
+    let header = "[server.maps]\nurl = \"http://127.0.0.1:7000/mcp\"\nheaders = { Authorization = \"Bearer t\" }\n";
+    fs::write(folder.path().join("wake.toml"), header).expect("a file");
+    WakeServers::of(&build).expect_err("a header in the file");
 }

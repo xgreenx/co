@@ -6,8 +6,9 @@ use std::fmt;
 
 use co_core::company::PROGRAM_REPOSITORY;
 use co_core::{Repo, Sha};
-use co_github::{ActionsRun, Conclusion, GitHub, GitHubError, JobAttempt, RunEvent};
+use co_github::{ActionsRun, Gate, GitHub, GitHubError, NO_MACHINE, RunEvent, Tested};
 use serde::Deserialize;
+use toml::de::Error as TomlError;
 
 /// The folder whose crate names the commit, with the toolchain that builds it.
 pub(super) const FOLDER: &str = "build/co";
@@ -18,14 +19,12 @@ const MAIN: &str = "main";
 /// The checks a commit passes before it is built.
 const LINUX: Checks = Checks {
     path: ".github/workflows/ci.yml",
-    gate: "ci",
-    skipped: None,
+    gate: Gate("ci"),
 };
 /// The checks on macOS: a commit is built whatever they say, and the update says what that is.
 const MACOS: Checks = Checks {
     path: ".github/workflows/macos.yml",
-    gate: "macos",
-    skipped: Some("no machine"),
+    gate: Gate("macos"),
 };
 
 /// Why a commit is not built.
@@ -33,7 +32,7 @@ const MACOS: Checks = Checks {
 pub enum PinError {
     /// The manifest is no manifest, or has no `co-cli`.
     #[error("{PIN} names no co-cli: {0}")]
-    Manifest(#[from] toml::de::Error),
+    Manifest(#[from] TomlError),
     /// The line names neither a commit of a GitHub repository nor a folder.
     #[error(
         "{PIN}: co-cli has a git address `https://github.com/<owner>/<repo>` and a rev of 40 characters, or a path"
@@ -66,9 +65,7 @@ struct Checks {
     /// Its file.
     path: &'static str,
     /// Its job that passes when the tests did.
-    gate: &'static str,
-    /// Why the gate is skipped, where that has one reason: the run's own conclusion does not tell it.
-    skipped: Option<&'static str>,
+    gate: Gate<'static>,
 }
 
 /// A commit of the repository that holds co's code.
@@ -169,17 +166,13 @@ impl Pin {
         let mut newest = None;
         for run in checks.among(runs, self) {
             let attempts = github.job_attempts(&self.repo, run.id)?;
-            if let Some(job) = checks.red(&attempts) {
-                return Ok(Outcome::Red(job.to_owned()));
-            }
-            if checks.gate_ended(run, &attempts, &Conclusion::Success) {
-                return Ok(Outcome::Passed);
-            }
-            let skipped = run.completed() && checks.gate_ended(run, &attempts, &Conclusion::Skipped);
-            newest.get_or_insert_with(|| match checks.skipped {
-                Some(why) if skipped => why.to_owned(),
-                _ => run.state(),
-            });
+            let stands = match checks.gate.tested(run.attempt, &attempts) {
+                Tested::Red(job) => return Ok(Outcome::Red(job)),
+                Tested::Passed => return Ok(Outcome::Passed),
+                Tested::NoMachine if run.completed() => NO_MACHINE.to_owned(),
+                Tested::NoMachine | Tested::Open => run.state(),
+            };
+            newest.get_or_insert(stands);
         }
         Ok(Outcome::Open(newest.unwrap_or_else(|| "none".to_owned())))
     }
@@ -195,27 +188,6 @@ impl Checks {
             .collect();
         found.sort_by_key(|run| Reverse(run.id));
         found
-    }
-
-    /// Whether the gate ended as `how` in the newest attempt of `run`. The run's own conclusion does not tell: GitHub
-    /// ends it as cancelled where one job got no machine, though another try at that job passed.
-    fn gate_ended(&self, run: &ActionsRun, attempts: &[JobAttempt], how: &Conclusion) -> bool {
-        attempts
-            .iter()
-            .any(|job| job.name == self.gate && job.attempt == run.attempt && job.conclusion.as_ref() == Some(how))
-    }
-
-    /// A job that failed: one whose last ended attempt on a machine neither passed nor was skipped. A later attempt
-    /// that got no machine says nothing about the files.
-    fn red<'a>(&self, attempts: &'a [JobAttempt]) -> Option<&'a str> {
-        let ended = || {
-            let ran = attempts.iter().filter(|job| job.machine && job.name != self.gate);
-            ran.filter_map(|job| Some((job, job.conclusion.as_ref()?)))
-        };
-        ended()
-            .filter(|(_, how)| !matches!(how, Conclusion::Success | Conclusion::Skipped))
-            .find(|(job, _)| !ended().any(|(later, _)| later.name == job.name && later.attempt > job.attempt))
-            .map(|(job, _)| job.name.as_str())
     }
 }
 

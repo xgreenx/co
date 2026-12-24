@@ -5,12 +5,13 @@ use std::ffi::OsString;
 use std::fs::{self, File};
 use std::io::{self, Read, Seek};
 use std::os::fd::AsRawFd;
+use std::path::Path;
 use std::process::Command;
 use std::thread;
 
-use co_command::ghapp::{AppError, Mint};
+use co_command::ghapp::{Age, AppError, Mint};
 use co_command::shim::{Advice, GhCall, Place, Prose, Shim, Source, Written};
-use co_core::Env;
+use co_core::{Acts, Env};
 use co_fixtures::Program;
 use tempfile::TempDir;
 
@@ -20,6 +21,10 @@ struct App;
 impl Mint for App {
     fn token(&self, repo: &str) -> Result<String, AppError> {
         Ok(format!("app-token-for-{repo}"))
+    }
+
+    fn reading(&self, account: &str, _: Age) -> Result<String, AppError> {
+        Ok(format!("reads-{account}"))
     }
 }
 
@@ -62,6 +67,7 @@ esac
             env: &env,
             cwd: &cwd,
             public: None,
+            acts: &Acts::read(Path::new("no folder"), true),
         })
     }
 
@@ -155,7 +161,11 @@ fn a_call_s_text_is_read_from_the_flags_its_command_takes() {
         (&["pr"][..], None),
     ] {
         let expected = expected.map(|(place, source)| Written { place, source });
-        assert_eq!(GhCall(&args.owned()).written(), expected, "{args:?}");
+        assert_eq!(
+            GhCall::of(&args.owned()).expect("a call").written(),
+            expected,
+            "{args:?}"
+        );
     }
 }
 

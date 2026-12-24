@@ -12,6 +12,8 @@ use co_core::daemon::{Caller, Handler, Reply, Request, Stamped};
 #[cfg(target_os = "macos")]
 use co_messages::server::Peer;
 use co_messages::server::{Limits, Server, ServerError};
+#[cfg(target_os = "macos")]
+use nix::sys::socket::audit_token_t;
 use serde::{Deserialize, Serialize};
 use serde_json::value::{RawValue, to_raw_value};
 
@@ -335,7 +337,7 @@ fn a_route_two_handlers_name_has_no_owner_and_refuses_the_server() {
 #[cfg(target_os = "macos")]
 #[test]
 fn a_pid_version_past_two_to_the_31_names_its_process_as_libbsm_does() {
-    let mut token = nix::sys::socket::audit_token_t::default();
+    let mut token = audit_token_t::default();
     token.val[5] = 4242;
     token.val[7] = 0x8000_0001;
     assert_eq!(

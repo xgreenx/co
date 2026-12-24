@@ -3,6 +3,9 @@
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
 
+use co_core::ShortSha as _;
+use co_github::GitObjects;
+
 use super::{BRANCH, CURRENT, HEADS, Store, StoreError};
 use crate::task::{Task, TaskFile, Tasks};
 
@@ -93,33 +96,44 @@ impl Commit {
         let out = store
             .git_in(&main)
             .bytes(&[OWN, "cat-file", "--batch"], input.into_bytes())?;
-        let mut rest = out.as_slice();
+        let mut answers = GitObjects::of(&out);
         let mut read = self.read.borrow_mut();
-        for (path, _) in wanted {
-            let no_blob = |said: &[u8]| StoreError::NoBlob {
+        for (path, blob) in wanted {
+            let no_blob = |said: String| StoreError::NoBlob {
                 place: place.to_owned(),
                 path: path.to_owned(),
-                said: String::from_utf8_lossy(said).into_owned(),
+                said,
             };
-            let end = rest.iter().position(|byte| *byte == b'\n').unwrap_or(rest.len());
-            let (header, after) = (&rest[..end], rest.get(end + 1..).unwrap_or_default());
-            let size = match String::from_utf8_lossy(header)
-                .split(' ')
-                .collect::<Vec<_>>()
-                .as_slice()
-            {
-                [_, "blob", size] => size.parse::<usize>().map_err(|_| no_blob(header))?,
-                _ => return Err(no_blob(header)),
+            let object = answers.read().map_err(|e| no_blob(e.to_string()))?;
+            match object {
+                Some(object) if object.kind == "blob" => read.insert(path.to_owned(), object.data),
+                Some(object) => return Err(no_blob(format!("{blob} is a {}", object.kind))),
+                None => return Err(no_blob(format!("{blob} missing"))),
             };
-            let data = after.get(..size).ok_or_else(|| no_blob(header))?;
-            read.insert(path.to_owned(), data.to_vec());
-            rest = after.get(size + 1..).unwrap_or_default();
         }
         Ok(())
     }
 }
 
 impl Snapshot<'_> {
+    /// Reads `file` of each task of `task_ids` in one git, so [`Tasks::text`] of any of them starts none.
+    pub fn read_ahead<'t>(
+        &self,
+        task_ids: impl IntoIterator<Item = &'t str>,
+        file: TaskFile,
+    ) -> Result<(), StoreError> {
+        let Record::Commit(commit) = &self.record else {
+            return Ok(());
+        };
+        let paths: Vec<String> = task_ids.into_iter().map(|id| format!("{id}/{file}")).collect();
+        let unread: Vec<&str> = {
+            let read = commit.read.borrow();
+            let paths = paths.iter().map(String::as_str);
+            paths.filter(|path| !read.contains_key(*path)).collect()
+        };
+        commit.fetch(self.store, &self.place(), &unread)
+    }
+
     /// The task's `plan.md` as `co plan` last wrote it: at the branch's last commit whose subject names
     /// `<task>: plan.md`, so a hand edit committed since, which any member can make, decides nothing that rests on the
     /// plan. Empty when `co plan` wrote none; a plain folder has only the file.
@@ -158,7 +172,7 @@ impl Tasks for Snapshot<'_> {
         match &self.record {
             Record::Folder => self.store.place(),
             Record::Empty => format!("{BRANCH}, which has no commit"),
-            Record::Commit(commit) => format!("{BRANCH} at {}", &commit.sha[..12.min(commit.sha.len())]),
+            Record::Commit(commit) => format!("{BRANCH} at {}", commit.sha.short_sha()),
         }
     }
 

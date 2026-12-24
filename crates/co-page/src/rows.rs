@@ -1,0 +1,202 @@
+//! `page.rows`: every row of one task's plan, how far it is and what it comes after.
+
+use std::slice;
+use std::sync::Arc;
+
+use co_core::daemon::{Route, Serves};
+use co_core::{At, MemberName, Refusal, Repo, Row, TaskId};
+use co_messages::members::KeptStaff;
+use co_shown::{Line, Passage, Screens};
+use co_store::store::Store;
+use serde::{Deserialize, Serialize};
+
+use crate::plans::{Places, Planned, Plans, RowState, TaskRow, ids, named, tasks};
+use crate::reader::Reader;
+
+/// `page.rows`: the plan of a task, open or closed.
+pub struct RowsRoute;
+
+impl Route for RowsRoute {
+    const NAME: &'static str = "page.rows";
+    type Ask = Ask;
+    type Answer = Rows;
+    const WRITES: bool = false;
+}
+
+/// Whose plan is asked for.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Ask {
+    /// The task.
+    pub task: TaskId,
+}
+
+/// The rows of a plan, in its order. One that names what the page never shows is missing.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Rows {
+    /// They.
+    pub rows: Vec<PlanRow>,
+}
+
+/// A row of a plan. A text the page may not show is none.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PlanRow {
+    /// The first word of its label, with `~2` behind it for the second row of that word.
+    pub id: Option<Line>,
+    /// Its name, as its label gives it.
+    pub label: Option<Line>,
+    /// All of its label.
+    pub text: Option<Passage>,
+    /// The standing members that own it.
+    pub owners: Vec<MemberName>,
+    /// Since when the member that took it holds it; none where the plan names its owner itself.
+    pub taken: Option<At>,
+    /// How far it is.
+    pub state: RowState,
+    /// The ids of the rows of this plan that come first.
+    pub after: Vec<Line>,
+    /// The rows of other tasks that come first.
+    pub elsewhere: Vec<TaskRow>,
+    /// What it comes after in the plan's own words, one text a clause, those that name no row among them.
+    pub words: Vec<Line>,
+}
+
+/// The `page.rows` route's handler.
+pub struct TaskPlan {
+    /// The store, for the plans.
+    pub store: Arc<Store>,
+    /// The tasks and the members.
+    pub staff: Arc<KeptStaff>,
+    /// Where each ask gets the judge of what it answers.
+    pub screens: Arc<dyn Screens>,
+}
+
+impl Serves for TaskPlan {
+    type Route = RowsRoute;
+    type Error = Refusal;
+
+    /// The rows of the task's plan. A task the page never shows is refused in the words of one that does not exist.
+    fn serve(&self, Ask { task }: Ask) -> Result<Rows, Refusal> {
+        let reader = Reader::of(&self.staff, &*self.screens)?;
+        let (title, places) = self.staff.read(|index, _| {
+            let known = index.task(&task);
+            (known.map(|known| known.title.clone()), Places::of(index))
+        })?;
+        reader.may_show(RowsRoute::NAME, &task, title.as_deref(), &places.repos(task.as_str()))?;
+        let own = Plans::of(&self.store, [task.clone()].into_iter());
+        let plan = own
+            .get(&task)
+            .ok_or_else(|| Refusal::new(format!("page.rows: the plan of {task} cannot be read")))?;
+        let clauses = plan.rows.iter().flat_map(|row| &row.after);
+        let plans = Plans::of(&self.store, clauses.flat_map(|clause| tasks(&clause.text)));
+        let taken = self.staff.read(|index, _| {
+            let known = index.task(&task);
+            let since = |row| known.and_then(|known| known.take_of(row)).map(|take| take.at);
+            plan.rows.iter().map(since).collect()
+        })?;
+        let sources = Sources {
+            task: &task,
+            plan,
+            taken,
+            plans: &plans,
+            places: &places,
+        };
+        Ok(Rows {
+            rows: reader.plan_rows(&sources),
+        })
+    }
+}
+
+/// What the rows of a plan are read from.
+struct Sources<'s> {
+    task: &'s TaskId,
+    plan: &'s Planned,
+    /// Since when the taker of each of its rows holds it, in their order.
+    taken: Vec<Option<At>>,
+    /// The plans of the tasks its clauses name.
+    plans: &'s Plans,
+    places: &'s Places,
+}
+
+/// A row the page may show.
+struct Shown<'s> {
+    row: &'s Row,
+    /// The id the page gives it.
+    id: String,
+    taken: Option<At>,
+    /// The repositories a bare `#7` in it may mean.
+    repos: Vec<Repo>,
+}
+
+impl Reader {
+    fn plan_rows(&self, sources: &Sources<'_>) -> Vec<PlanRow> {
+        let shown = |((row, id), taken): ((_, String), &_)| {
+            let repos = sources.repos(row);
+            let names = self.screen.names([sources.task.as_str(), &row.line], &repos);
+            (!names).then_some(Shown {
+                row,
+                id,
+                taken: *taken,
+                repos,
+            })
+        };
+        let rows = &sources.plan.rows;
+        let taken = &sources.taken;
+        let shown: Vec<Shown<'_>> = rows.iter().zip(ids(rows)).zip(taken).filter_map(shown).collect();
+        let row = |Shown { row, id, taken, repos }: &Shown<'_>| {
+            let first = shown
+                .iter()
+                .filter(|other| !row.first_of(slice::from_ref(other.row)).is_empty());
+            let label = self.label(row, repos);
+            PlanRow {
+                id: self.line(id, repos),
+                label: label.as_ref().and_then(|label| self.line(&label.name, repos)),
+                text: label.and_then(|label| Passage::of(&label.text, &[], &self.screen, repos).ok()),
+                owners: self.owners(row),
+                taken: *taken,
+                state: self.row_state(row, &sources.plan.open),
+                after: first.filter_map(|first| self.line(&first.id, &first.repos)).collect(),
+                elsewhere: self.elsewhere(row, sources),
+                words: row
+                    .after
+                    .iter()
+                    .filter_map(|clause| self.line(&clause.text, repos))
+                    .collect(),
+            }
+        };
+        shown.iter().map(row).collect()
+    }
+
+    /// The rows of other tasks that `row` comes after, less those the page never shows.
+    fn elsewhere(&self, row: &Row, sources: &Sources<'_>) -> Vec<TaskRow> {
+        let rows = |task: &TaskId| sources.plans.get(task).map_or(&[][..], |plan| plan.rows.as_slice());
+        let clauses = row.after.iter().flat_map(|clause| named(&clause.text, rows));
+        let mut found: Vec<TaskRow> = Vec::new();
+        for name in clauses.filter(|name| name.found && name.task != *sources.task) {
+            let Some(plan) = sources.plans.get(&name.task) else {
+                continue;
+            };
+            let repos = sources.places.repos(name.task.as_str());
+            let written = plan.row(&name.id);
+            let shown = written.filter(|row| !self.screen.names([name.task.as_str(), &row.line], &repos));
+            let first = shown.and_then(|written| {
+                Some(TaskRow {
+                    row: self.line(&name.id, &repos)?,
+                    state: self.row_state(written, &plan.open),
+                    task: name.task,
+                })
+            });
+            found.extend(first.filter(|first| !found.contains(first)));
+        }
+        found
+    }
+}
+
+impl Sources<'_> {
+    /// The repositories a bare `#7` in `row` may mean: those of its task and of each task its clauses name.
+    fn repos(&self, row: &Row) -> Vec<Repo> {
+        let named = row.after.iter().flat_map(|clause| tasks(&clause.text));
+        let theirs = named.flat_map(|task| self.places.repos(task.as_str()));
+        theirs.chain(self.places.repos(self.task.as_str())).collect()
+    }
+}

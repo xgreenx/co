@@ -11,59 +11,65 @@ use toml::de::Error as TomlError;
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
 
-use crate::company::OWNER_WORD;
+use crate::company::{self, OWNER_WORD};
 use crate::git_dir::GitDir;
-use crate::process::{Command, CommandRunner, Env, RunError};
+use crate::home::Home;
+use crate::process::{Command, CommandRunner, Done, Env, RunError};
 use crate::realpath::Realpath;
 use crate::refusal::Refusal;
-use crate::role::MANAGER;
+use crate::role::{MANAGER, RoleNames};
+use crate::sha::ORIGIN_MAIN;
 use crate::subject::Repo;
 
+mod acts;
 mod approvals;
-mod guides;
 mod limits;
 mod merge;
 mod notes;
-mod projects;
+mod roles;
 mod routing;
+mod runs;
+mod slack;
 
+pub use acts::{Acts, ActsError, Doer, Kind, NoDoer, NoProgramFile, ProgramFile};
 use approvals::ApprovalsFile;
 pub use approvals::{Approvals, Gate, GateName};
-pub use guides::Guide;
-use guides::RecallFile;
 pub use limits::{Limit, Never, PassedOver, StaffLimits, Work};
-pub use merge::{Account, AskedMethod, MergeTable, MergedBy};
+use merge::MergeFile;
+pub use merge::{
+    Account, AskedMethod, ByHand, ByRepoError, Changed, Critical, HeldBy, MergeTable, Ruling, UnknownWord,
+};
 pub use notes::ClosedTasks;
 use notes::NotesFile;
-pub use projects::{ProjectName, ProjectNameError, Projects};
+use roles::Roles;
+pub use roles::{Effort, RoleSettings};
 use routing::RoutingFile;
 pub use routing::{PathRule, Question, Route, Routing};
+pub use runs::MainRow;
+pub use slack::{
+    SlackAnswers, SlackChannel, SlackConversation, SlackGrant, SlackIdError, SlackLevel, SlackLimits, SlackPerson,
+    SlackPlace, SlackRevision, SlackRight, SlackSettings, SlackSource, SlackStanding, SlackTime, SlackWorkspace,
+};
 
 /// One group of roles: an approval from any of them satisfies it.
 pub type Group = Vec<String>;
 
 /// The files a harness launcher reads, from the build folder; the watcher's own are left live.
-const LAUNCHER_FILES: [&str; 7] = [
-    "app.toml",
-    "approvals.toml",
-    "harness.toml",
-    REVIEWS,
-    "roles.toml",
-    "routing.toml",
-    ORG,
-];
+const LAUNCHER_FILES: [&str; 7] = ["app.toml", APPROVALS, "harness.toml", REVIEWS, ROLES, ROUTING, ORG];
+/// The role catalog: each role's prompt and settings.
+const ROLES: &str = "roles.toml";
 /// The review seats and the standing review task.
 const REVIEWS: &str = "reviews.toml";
 /// The task whose plan takes the notes a program could replace, and the tasks whose texts stay with their members.
 const NOTES: &str = "notes.toml";
-/// The repositories that make each project.
-const PROJECTS: &str = "projects.toml";
 /// What the members never take.
 const LIMITS: &str = "limits.toml";
-/// The company's own texts that `co recall` searches.
-const RECALL: &str = "recall.toml";
-/// The issues somebody is told of.
-const ISSUES: &str = "issues.toml";
+/// The roles and gates.
+const APPROVALS: &str = "approvals.toml";
+/// The table of who reviews which path.
+const ROUTING: &str = "routing.toml";
+/// The workflow runs and the main branches that are watched.
+const RUNS: &str = "runs.toml";
 /// The positions roles.toml's roles take, read with it, so the two never pair across a merge.
 const ORG: &str = "../docs/org.md";
 /// How long git has to name the main checkout.
@@ -120,14 +126,6 @@ pub enum ConfigError {
         /// Why.
         source: globset::Error,
     },
-    /// A list of roles a file holds twice.
-    #[error("{file} holds both `roles` and `{former}`, its former key: keep `roles`")]
-    Twice {
-        /// The file.
-        file: &'static str,
-        /// The former key.
-        former: &'static str,
-    },
     /// A name that would leave the folder it stands in.
     #[error("{place} {named:?} is no folder name")]
     NoFolder {
@@ -172,7 +170,7 @@ impl Build {
 
     /// The build folder this crate was compiled for: the main checkout's in the binary `co update` installs.
     pub fn compiled() -> Build {
-        Build::at(env!("CO_BUILD"))
+        Build::at(company::tables())
     }
 
     /// The folder itself.
@@ -190,7 +188,19 @@ impl Build {
         self.checkout().join("docs").join("decisions.md")
     }
 
-    fn read(name: &str, path: &Path) -> Result<String, ConfigError> {
+    /// `path` as settings write it, with a `~/` at its start read as the user's home.
+    pub fn expanded(path: String) -> Result<PathBuf, ConfigError> {
+        let Some(rest) = path.strip_prefix("~/") else {
+            return Ok(PathBuf::from(path));
+        };
+        let home = Home::of_user().map_err(|source| ConfigError::Read {
+            name: "the user database".to_owned(),
+            source,
+        })?;
+        Ok(home.path().join(rest))
+    }
+
+    fn on_disk(name: &str, path: &Path) -> Result<String, ConfigError> {
         fs::read_to_string(path).map_err(|source| ConfigError::Read {
             name: name.to_owned(),
             source,
@@ -206,12 +216,20 @@ impl Build {
 
     /// This build with each launcher file and `docs/org.md` kept as it is now: a launcher reads the config its code
     /// was loaded with, whatever a merge writes, until it reloads. A file missing or not parsing refuses, so launchd
-    /// starts the launcher again rather than keep one git was writing.
+    /// starts the launcher again rather than keep one git was writing; `reviews.toml` alone may be missing, and is then
+    /// read as it is at each use.
     pub fn pinned(&self) -> Result<Build, ConfigError> {
         let mut pinned = BTreeMap::new();
         for name in LAUNCHER_FILES {
             let path = self.root.join(name);
-            let text = Build::read(name, &path)?;
+            let text = match Build::on_disk(name, &path) {
+                Err(ConfigError::Read { source, .. })
+                    if name == REVIEWS && source.kind() == io::ErrorKind::NotFound =>
+                {
+                    continue;
+                }
+                text => text?,
+            };
             if name != ORG {
                 Build::parse::<toml::Table>(name, &text)?;
             }
@@ -229,110 +247,113 @@ impl Build {
         if let Some(text) = self.pinned.get(&path.realpath()) {
             return Ok(text.clone());
         }
-        Build::read(name, &path)
+        Build::on_disk(name, &path)
     }
 
-    fn toml<T: DeserializeOwned>(&self, name: &str) -> Result<T, ConfigError> {
+    /// The build file `name` as a `T`, as pinned where this build pinned it.
+    pub fn read<T: DeserializeOwned>(&self, name: &str) -> Result<T, ConfigError> {
         Build::parse(name, &self.text(name)?)
     }
 
-    /// The roles whose review is a `co pr review` run, as `reviews.toml` lists them, developer first.
+    /// The build file `name` as [`Build::read`] reads it; none where there is no such file.
+    pub fn read_if_there<T: DeserializeOwned>(&self, name: &str) -> Result<Option<T>, ConfigError> {
+        match self.read(name) {
+            Err(ConfigError::Read { source, .. }) if source.kind() == io::ErrorKind::NotFound => Ok(None),
+            read => read.map(Some),
+        }
+    }
+
+    /// The roles whose review is a `co pr review` run, as `reviews.toml` lists them, developer first; none without it.
     pub fn seats(&self) -> Result<Vec<String>, ConfigError> {
-        let reviews: Reviews = self.toml(REVIEWS)?;
-        let former = FormerKey {
-            file: REVIEWS,
-            key: "seats",
-        };
-        Ok(former.or(reviews.roles, reviews.seats)?.unwrap_or_default())
+        Ok(self.read_if_there::<Reviews>(REVIEWS)?.unwrap_or_default().roles)
     }
 
     /// The standing task that reviews the PRs requesting the owner's review, as `reviews.toml` names it; none when
-    /// empty.
+    /// empty or without the file.
     pub fn review_task(&self) -> Result<Option<String>, ConfigError> {
-        let task = self.toml::<Reviews>(REVIEWS)?.task;
+        let task = self.read_if_there::<Reviews>(REVIEWS)?.unwrap_or_default().task;
         Ok((!task.is_empty()).then_some(task))
-    }
-
-    /// The issues somebody is told of, as `issues.toml` lists them.
-    pub fn issue_watch(&self) -> Result<Vec<IssueWatch>, ConfigError> {
-        Ok(self.toml::<Issues>(ISSUES)?.watch)
     }
 
     /// The task whose plan takes a row for each note a program could take the place of, as `notes.toml` names it; none
     /// when empty.
     pub fn notes_task(&self) -> Result<Option<String>, ConfigError> {
-        let task = self.toml::<NotesFile>(NOTES)?.task;
+        let task = self.read::<NotesFile>(NOTES)?.task;
         Ok((!task.is_empty()).then_some(task))
     }
 
     /// The tasks whose texts no other member and no note's reader is shown, as `notes.toml` lists them.
     pub fn closed_tasks(&self) -> Result<ClosedTasks, ConfigError> {
-        let closed = self.toml::<NotesFile>(NOTES)?.closed;
+        let closed = self.read::<NotesFile>(NOTES)?.closed;
         ClosedTasks::of(closed).map_err(|source| ConfigError::Pattern {
             place: format!("{NOTES}: closed"),
             source,
         })
     }
 
-    /// The company's own texts that `co recall` searches, as `recall.toml` lists them; none without the file.
-    pub fn guides(&self) -> Result<Vec<Guide>, ConfigError> {
-        let listed: RecallFile = match self.toml(RECALL) {
-            Err(ConfigError::Read { source, .. }) if source.kind() == io::ErrorKind::NotFound => RecallFile::default(),
-            read => read?,
-        };
-        Ok(listed.read(&self.checkout()))
-    }
-
-    /// The projects and their repositories, as `projects.toml` lists them.
-    pub fn projects(&self) -> Result<Projects, ConfigError> {
-        Projects::of(PROJECTS, self.toml(PROJECTS)?)
+    /// The build file `name` as origin's main last held it.
+    pub fn read_on_main<T: DeserializeOwned>(&self, name: &str, runner: &dyn CommandRunner) -> Result<T, Refusal> {
+        let argv = ["git", "show", &format!("{ORIGIN_MAIN}:./{name}")].map(String::from);
+        let command = Command::new(argv, GIT_DEADLINE)
+            .cwd(&self.root)
+            .env(Env::current().real().for_repo());
+        let shown = runner
+            .run(&command)
+            .and_then(Done::checked)
+            .map_err(|error| Refusal::new(format!("{name} on origin's main is not read: {error}")))?;
+        Ok(Build::parse(name, &String::from_utf8_lossy(&shown.stdout))?)
     }
 
     /// What the members never take, as `limits.toml` lists it.
     pub fn limits(&self) -> Result<StaffLimits, ConfigError> {
-        self.toml(LIMITS)
+        self.read(LIMITS)
     }
 
     /// The roles a standing member can hold: every role prompt in `roles.toml` but the manager's.
     pub fn staff_roles(&self) -> Result<BTreeSet<String>, ConfigError> {
-        let mut roles: BTreeSet<String> = self.toml::<Roles>("roles.toml")?.role.into_keys().collect();
+        let mut roles: BTreeSet<String> = self.read::<Roles>(ROLES)?.role.into_keys().collect();
         roles.remove(MANAGER);
         Ok(roles)
+    }
+
+    /// What the company calls its roles.
+    pub fn role_names(&self) -> Result<RoleNames, ConfigError> {
+        Ok(self.read::<Roles>(ROLES)?.names)
     }
 
     /// When each role's weekly run falls due, by role, as `roles.toml` writes it (`tuesday 06:45`, UTC); a role that
     /// names no `every` has none.
     pub fn schedules(&self) -> Result<BTreeMap<String, String>, ConfigError> {
         Ok(self
-            .toml::<Roles>("roles.toml")?
+            .read::<Roles>(ROLES)?
             .role
             .into_iter()
             .filter_map(|(role, prompt)| prompt.every.map(|every| (role, every)))
             .collect())
     }
 
+    /// The settings of each role, the manager's too, by role.
+    pub fn role_settings(&self) -> Result<BTreeMap<String, RoleSettings>, ConfigError> {
+        let roles = self.read::<Roles>(ROLES)?.role;
+        Ok(roles
+            .into_iter()
+            .map(|(role, prompt)| (role, prompt.settings))
+            .collect())
+    }
+
     /// Whether the role's prompt is a company brief, not the owner's card: its member is no copy of the owner and
     /// records nothing on a PR. A role `roles.toml` lacks has none.
     pub fn briefed(&self, role: &str) -> Result<bool, ConfigError> {
-        let roles = self.toml::<Roles>("roles.toml")?.role;
+        let roles = self.read::<Roles>(ROLES)?.role;
         Ok(roles
             .get(role)
             .and_then(|prompt| prompt.brief.as_deref())
             .is_some_and(|brief| !brief.is_empty()))
     }
 
-    /// The company's main checkout, shared by every worktree of it: read from the checkout's git files, and asked of
-    /// git only in a layout they do not answer.
+    /// The company's main checkout, shared by every worktree of it: the folder that holds their git folder.
     pub fn main_checkout(&self, runner: &impl CommandRunner) -> Result<PathBuf, RunError> {
-        if let Some(git) = GitDir::of(&self.root) {
-            return Ok(git.main_checkout());
-        }
-        let argv = ["git", "rev-parse", "--path-format=absolute", "--git-common-dir"].map(String::from);
-        let command = Command::new(argv, GIT_DEADLINE)
-            .cwd(&self.root)
-            .env(Env::current().real().for_repo());
-        let done = runner.run(&command)?.checked()?;
-        let common = PathBuf::from(String::from_utf8_lossy(&done.stdout).trim());
+        let common = GitDir::shared(&self.root, runner)?;
         Ok(common.parent().map_or(common.clone(), Path::to_path_buf))
     }
 }
@@ -378,9 +399,25 @@ pub struct Config {
 impl Config {
     /// Loads and checks both tables from `build`.
     pub fn load(build: &Build) -> Result<Config, ConfigError> {
-        let routing = Routing::try_from(build.toml::<RoutingFile>("routing.toml")?)?;
-        let approvals = Approvals::try_from(build.toml::<ApprovalsFile>("approvals.toml")?)?;
+        let routing = Routing::try_from(build.read::<RoutingFile>(ROUTING)?)?;
+        let mut approvals = Approvals::try_from(build.read::<ApprovalsFile>(APPROVALS)?)?;
+        approvals.merge.route(&routing)?;
         let config = Config { routing, approvals };
+        config.check()?;
+        Ok(config)
+    }
+
+    /// These tables with the merge gate of `approvals`, the text of an approvals.toml at another commit, and with
+    /// `routing`, the text of that commit's routing.toml: the paths of an importance, and which reviews a path asks for
+    /// beyond those every PR needs. The reviews a PR needs are those its verdicts recorded.
+    pub fn with_merge_gate(&self, approvals: &str, routing: &str) -> Result<Config, ConfigError> {
+        let file = Build::parse::<MergeFile>(APPROVALS, approvals)?;
+        let (gate, mut merge) = file.gate.merge.split();
+        let mut config = self.clone();
+        config.routing = Routing::try_from(Build::parse::<RoutingFile>(ROUTING, routing)?)?;
+        merge.route(&config.routing)?;
+        config.approvals.gates.insert(GateName::Merge, gate);
+        config.approvals.merge = merge;
         config.check()?;
         Ok(config)
     }
@@ -396,6 +433,22 @@ impl Config {
             groups.extend_from_slice(gate.requires_for(repo.as_str()));
         }
         groups.narrowest()
+    }
+
+    /// The review groups every PR in `repo` needs whatever it changes, without those whose approve also meets a group a
+    /// path of `files` or one of `tags` asks for: what a PR requires names the narrower of the two alone.
+    pub fn whatever_it_changes(&self, repo: &Repo, files: &[String], tags: &[&Group]) -> Vec<&Group> {
+        let gate = self.approvals.gate(GateName::Merge);
+        let gate = gate.map_or(&[][..], |gate| gate.requires_for(repo.as_str()));
+        let paths = self.routing.path_groups(repo.as_str(), files);
+        let asked: Vec<&Group> = paths.chain(tags.iter().copied()).collect();
+        let every = self.routing.always.iter().chain(gate);
+        every
+            .filter(|group| {
+                let meets = |by: &&Group| group.iter().all(|role| by.contains(role));
+                !asked.iter().any(meets)
+            })
+            .collect()
     }
 
     fn check(&self) -> Result<(), ConfigError> {
@@ -440,86 +493,12 @@ impl Config {
     }
 }
 
-/// The key a file held its list of roles under before `roles`.
-pub(crate) struct FormerKey {
-    /// The file.
-    pub(crate) file: &'static str,
-    /// The key.
-    pub(crate) key: &'static str,
-}
-
-impl FormerKey {
-    /// The list `roles` holds, else the one under this key; refused when the file holds both.
-    pub(crate) fn or<T>(&self, roles: Option<T>, former: Option<T>) -> Result<Option<T>, ConfigError> {
-        match (roles, former) {
-            (Some(_), Some(_)) => Err(ConfigError::Twice {
-                file: self.file,
-                former: self.key,
-            }),
-            (roles, former) => Ok(roles.or(former)),
-        }
-    }
-}
-
 /// `reviews.toml`: the roles that review and the standing review task.
-#[derive(Deserialize)]
+#[derive(Deserialize, Default)]
+#[serde(deny_unknown_fields)]
 struct Reviews {
-    roles: Option<Vec<String>>,
-    /// The former key of `roles`.
-    seats: Option<Vec<String>>,
+    #[serde(default)]
+    roles: Vec<String>,
     #[serde(default)]
     task: String,
-}
-
-/// A row of `issues.toml`: whom to tell of a repository's open issues with one label that one account opened.
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct IssueWatch {
-    /// The repository.
-    pub repo: Repo,
-    /// The issues' label.
-    pub label: String,
-    /// The account that opened them: a label alone, which anyone with triage rights sets, tells nobody.
-    pub creator: String,
-    /// The address told, as `co msg send` takes it.
-    pub to: String,
-    /// The standing task an issue becomes a row of.
-    pub task: String,
-    /// How the issue is handled, the end of the message that tells it.
-    pub brief: String,
-    /// The fields an issue is summed up in, beside what was expected and what happened.
-    #[serde(default, rename = "field")]
-    pub fields: Vec<FieldList>,
-}
-
-/// A field of a report's summary and the values it may have.
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct FieldList {
-    /// Its name.
-    pub name: String,
-    /// Its values; "not said" is one more.
-    pub values: Vec<String>,
-}
-
-/// `issues.toml`: its rows.
-#[derive(Deserialize)]
-struct Issues {
-    #[serde(default)]
-    watch: Vec<IssueWatch>,
-}
-
-/// `roles.toml`'s role prompts, by role.
-#[derive(Deserialize)]
-struct Roles {
-    role: BTreeMap<String, RolePrompt>,
-}
-
-/// A role prompt: the owner's card, or a company brief, and when the role's weekly run falls due if it has one.
-#[derive(Deserialize)]
-struct RolePrompt {
-    #[serde(default)]
-    brief: Option<String>,
-    #[serde(default)]
-    every: Option<String>,
 }

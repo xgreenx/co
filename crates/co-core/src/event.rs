@@ -13,9 +13,14 @@ use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
 use crate::at::{At, AtError};
 use crate::company::read_role_or_owner;
+use crate::conclusion::Conclusion;
 use crate::config::Group;
+use crate::details::Details;
+use crate::named;
+use crate::orbit::Orbit;
 use crate::pr_state::PrState;
-use crate::row_id::{DecisionId, NoteId};
+use crate::row_id::{DecisionId, NoteId, WordId};
+use crate::subject::RunRef;
 
 /// The lines of a JSON lines text. A value may hold a Unicode line break (U+2028) raw, so only `\n` splits.
 pub fn json_lines(text: &str) -> Vec<&str> {
@@ -77,29 +82,13 @@ pub enum Decision {
     Changes,
 }
 
-impl Decision {
-    fn word(self) -> &'static str {
-        match self {
-            Decision::Approve => "approve",
-            Decision::Changes => "changes",
-        }
-    }
-}
-
-impl fmt::Display for Decision {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(self.word())
-    }
-}
+crate::named!(Decision);
 
 impl FromStr for Decision {
     type Err = EventError;
 
     fn from_str(text: &str) -> Result<Self, Self::Err> {
-        [Decision::Approve, Decision::Changes]
-            .into_iter()
-            .find(|d| d.word() == text)
-            .ok_or_else(|| EventError::Decision { found: text.to_owned() })
+        named(text).ok_or_else(|| EventError::Decision { found: text.to_owned() })
     }
 }
 
@@ -113,14 +102,7 @@ pub enum Trigger {
     Crafted,
 }
 
-impl fmt::Display for Trigger {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(match self {
-            Trigger::Realistic => "realistic",
-            Trigger::Crafted => "crafted",
-        })
-    }
-}
+crate::named!(Trigger);
 
 /// What a finding's fix costs: small, or costly (a lot of rework, a breaking change, code left inconsistent).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -132,14 +114,7 @@ pub enum Fix {
     Costly,
 }
 
-impl fmt::Display for Fix {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(match self {
-            Fix::Small => "small",
-            Fix::Costly => "costly",
-        })
-    }
-}
+crate::named!(Fix);
 
 /// How much of a PR a typed review read: the whole change, or the change since its reviewer's own last verdict.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -239,6 +214,62 @@ pub struct LastRows {
     pub rows: BTreeSet<String>,
 }
 
+/// The task was placed on an orbit, last of those there.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Moved {
+    /// The orbit it stands on since.
+    pub to: Orbit,
+    /// The owner's word that says so; none from a command.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub word: Option<WordId>,
+}
+
+/// The owner took back the task's first move: it stands on no orbit.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Unplaced {
+    /// The owner's word that says so.
+    pub word: WordId,
+}
+
+/// The owner paused the task: nothing new starts in it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Paused {
+    /// The owner's word that says so.
+    pub word: WordId,
+}
+
+/// The owner let the paused task go on.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Resumed {
+    /// The owner's word that says so.
+    pub word: WordId,
+}
+
+/// Whether a pull request of the task merges without the owner was set.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MergesWithoutOwner {
+    /// Whether it does.
+    pub on: bool,
+    /// The owner's decision that it was set on, if one was named.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub decision: Option<DecisionId>,
+    /// The owner's word that says so; none from a command.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub word: Option<WordId>,
+}
+
+/// The task may be told of in a chat with people outside this tool.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Released {}
+
+/// The task is told of in no chat.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct KeptBack {
+    /// The security auditor who says so, by name; none where the task's manager or its team lead does.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub auditor: Option<String>,
+}
+
 /// A Claude session joined the task.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Joined {
@@ -256,14 +287,7 @@ pub enum RouteName {
     Discovery,
 }
 
-impl fmt::Display for RouteName {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(match self {
-            RouteName::Direct => "direct",
-            RouteName::Discovery => "discovery",
-        })
-    }
-}
+crate::named!(RouteName);
 
 /// The task's route, from the triage answers.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -530,6 +554,29 @@ pub struct Blocker {
     /// The option it recommends.
     #[serde(default)]
     pub recommend: String,
+    /// What the owner needs to decide on it; none on one to a role.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub details: Option<Details>,
+}
+
+impl Blocker {
+    /// Each text it holds, those of its details too.
+    pub fn texts(&self) -> impl Iterator<Item = &str> {
+        // Every field is named: a new one does not build before its texts are here.
+        let Blocker {
+            id,
+            role,
+            what,
+            to,
+            options,
+            recommend,
+            details,
+        } = self;
+        let written = [id, role, what, to, recommend].into_iter().chain(options);
+        written
+            .map(String::as_str)
+            .chain(details.iter().flat_map(Details::texts))
+    }
 }
 
 /// The company's commit a task's prompts come from, for its whole life.
@@ -632,6 +679,23 @@ pub struct DispatchStarted {
     /// The deletes that probe printed.
     #[serde(default)]
     pub deletes: Vec<String>,
+}
+
+/// A run of a workflow that deploys something ended.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Deployed {
+    /// The run.
+    pub run: RunRef,
+    /// The attempt that ended, counted from 1.
+    pub attempt: u64,
+    /// What it deploys, in the owner's words.
+    pub name: String,
+    /// How it ended.
+    pub how: Conclusion,
+    /// When the attempt started.
+    pub started: At,
+    /// When it ended.
+    pub ended: At,
 }
 
 /// A merge the shim ran from the owner's account, recorded before gh runs.
@@ -795,9 +859,17 @@ bodies! {
     Ran => "ran",
     WindowGranted => "window-granted",
     DispatchStarted => "dispatch-started",
+    Deployed => "deployed",
     ActGranted => "act-granted",
     Taken => "taken",
     LastRows => "last-rows",
+    Moved => "moved",
+    Paused => "paused",
+    Resumed => "resumed",
+    Unplaced => "unplaced",
+    MergesWithoutOwner => "merges-without-owner",
+    Released => "released",
+    KeptBack => "kept-back",
 }
 
 /// One line of a task's log: when, by which session, and what.

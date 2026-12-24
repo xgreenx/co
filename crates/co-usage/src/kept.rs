@@ -6,22 +6,24 @@
 //! answer that had read every log, until it has read them all again.
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::fs::{self, DirBuilder, File, OpenOptions};
+use std::fs::{self, File, OpenOptions};
 use std::io::{self, BufWriter, ErrorKind, Read as _, Seek as _, SeekFrom, Write as _};
-use std::os::unix::fs::{DirBuilderExt as _, OpenOptionsExt as _};
+use std::os::unix::fs::OpenOptionsExt as _;
 use std::path::{Path, PathBuf};
 
-use co_core::Replace as _;
+use co_core::{IfThere as _, Replace as _};
+use co_sys::OwnFolder as _;
 use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest as _, Sha256};
 
 use crate::document::{Document, VERSION};
 use crate::log::{Cursor, Entry, Log};
+use crate::refs::Words;
 
-/// A digest of this crate's sources: kept reads are read back only by a build that reads logs as the one that kept
-/// them.
-const CODE: &str = env!("CO_USAGE_CODE");
+/// The name of what a log is read to: kept reads are read back only by a build that has the same. A change of a
+/// [`Cursor`], of an [`Entry`] or of what they count of a line takes a new name, and every log is read again.
+pub const READS: &str = "e6c5e2f83beb1c11be5245707f17415f42f7776dc7cc8a3b1e0c9b1cdaa4d883";
 const CURSOR: &str = "cursor";
 const ENTRIES: &str = "entries";
 const SEEN: &str = "seen.json";
@@ -84,8 +86,8 @@ impl Kept {
     }
 
     /// Every log kept by a build that reads logs as this one does; dropped when another build kept them, whose files
-    /// go.
-    pub fn load(&self) -> Loaded {
+    /// go. The refs their turns name are held in `words`.
+    pub fn load(&self, words: &mut Words) -> Loaded {
         let mut found = BTreeMap::new();
         match self.code() {
             Ok(true) => {}
@@ -95,9 +97,9 @@ impl Kept {
                 return Loaded::Dropped;
             }
         }
-        let entries = match fs::read_dir(self.logs()) {
-            Ok(entries) => entries,
-            Err(error) if error.kind() == ErrorKind::NotFound => return Loaded::Reads(found),
+        let entries = match fs::read_dir(self.logs()).if_there() {
+            Ok(Some(entries)) => entries,
+            Ok(None) => return Loaded::Reads(found),
             Err(error) => {
                 tracing::warn!(path = %self.logs().display(), %error, "co usage: every log is read from its start");
                 return Loaded::Dropped;
@@ -108,7 +110,7 @@ impl Kept {
             if file.extension().is_none_or(|extension| extension != CURSOR) {
                 continue;
             }
-            match Kept::kept(&file) {
+            match Kept::kept(&file, words) {
                 Ok((path, kept)) => {
                     found.insert(path, kept);
                 }
@@ -123,23 +125,20 @@ impl Kept {
     /// Checks the folder's `code`, whether this build kept its reads: another build's reads go and this build's code is
     /// written.
     fn code(&self) -> io::Result<bool> {
-        DirBuilder::new().recursive(true).mode(0o700).create(self.logs())?;
+        self.logs().make_own()?;
         let file = self.folder.join("code");
-        match fs::read_to_string(&file) {
-            Ok(code) if code == CODE => return Ok(true),
-            Ok(_) => {}
-            Err(error) if error.kind() == ErrorKind::NotFound => {}
-            Err(error) => return Err(error),
+        if fs::read_to_string(&file).if_there()?.is_some_and(|code| code == READS) {
+            return Ok(true);
         }
         for entry in fs::read_dir(self.logs())?.flatten() {
             fs::remove_file(entry.path())?;
         }
-        file.replace_with(CODE.as_bytes())?;
+        file.replace_with(READS.as_bytes())?;
         Ok(false)
     }
 
     /// A cursor file's log, with the entries its entries file holds.
-    fn kept(file: &Path) -> io::Result<(PathBuf, KeptLog)> {
+    fn kept(file: &Path, words: &mut Words) -> io::Result<(PathBuf, KeptLog)> {
         let cursor: CursorFile = serde_json::from_slice(&fs::read(file)?)?;
         let mut log = Log::new(cursor.cursor.kind());
         log.cursor = cursor.cursor;
@@ -157,7 +156,8 @@ impl Kept {
             .filter(|line| !line.is_empty())
             .map(serde_json::from_slice::<Entry>)
             .collect::<Result<Vec<_>, _>>()?;
-        log.add(&entries);
+        log.add(&entries, words);
+        log.trim();
         Ok((
             cursor.path,
             KeptLog {
@@ -204,9 +204,7 @@ impl Kept {
     pub fn forget(&self, path: &Path) {
         let name = self.name(path);
         for file in [name.with_extension(CURSOR), name.with_extension(ENTRIES)] {
-            if let Err(error) = fs::remove_file(&file)
-                && error.kind() != ErrorKind::NotFound
-            {
+            if let Err(error) = fs::remove_file(&file).if_there() {
                 tracing::warn!(path = %file.display(), %error, "co usage: a gone log's file stays");
             }
         }
@@ -215,15 +213,14 @@ impl Kept {
     /// Each app id's Claude ids as process records showed them, kept for good; none when nothing was kept.
     pub fn seen(&self) -> BTreeMap<String, BTreeSet<String>> {
         let file = self.folder.join(SEEN);
-        match fs::read(&file) {
-            Ok(text) => serde_json::from_slice(&text).unwrap_or_else(|error| {
+        match fs::read(&file).if_there() {
+            Ok(Some(text)) => serde_json::from_slice(&text).unwrap_or_else(|error| {
                 tracing::warn!(path = %file.display(), %error, "co usage: no session seen before");
                 BTreeMap::new()
             }),
+            Ok(None) => BTreeMap::new(),
             Err(error) => {
-                if error.kind() != ErrorKind::NotFound {
-                    tracing::warn!(path = %file.display(), %error, "co usage: no session seen before");
-                }
+                tracing::warn!(path = %file.display(), %error, "co usage: no session seen before");
                 BTreeMap::new()
             }
         }
@@ -231,7 +228,7 @@ impl Kept {
 
     /// Keeps each app id's Claude ids.
     pub fn keep_seen(&self, seen: &BTreeMap<String, BTreeSet<String>>) -> io::Result<()> {
-        DirBuilder::new().recursive(true).mode(0o700).create(&self.folder)?;
+        self.folder.make_own()?;
         self.folder.join(SEEN).replace_with(&serde_json::to_vec(seen)?)
     }
 
@@ -239,12 +236,11 @@ impl Kept {
     /// where another build's reads do not load. None when none was kept, or it is of another version.
     pub fn answered(&self) -> Option<Document> {
         let file = self.folder.join(ANSWERED);
-        let text = match fs::read(&file) {
-            Ok(text) => text,
+        let text = match fs::read(&file).if_there() {
+            Ok(Some(text)) => text,
+            Ok(None) => return None,
             Err(error) => {
-                if error.kind() != ErrorKind::NotFound {
-                    tracing::warn!(path = %file.display(), %error, "co usage: no full answer kept");
-                }
+                tracing::warn!(path = %file.display(), %error, "co usage: no full answer kept");
                 return None;
             }
         };
@@ -263,7 +259,7 @@ impl Kept {
 
     /// Keeps `document`, an answer at `at` that had read every log.
     pub fn keep_answered(&self, document: &Document, at: Timestamp) -> io::Result<()> {
-        DirBuilder::new().recursive(true).mode(0o700).create(&self.folder)?;
+        self.folder.make_own()?;
         self.folder
             .join(ANSWERED)
             .replace_with(&serde_json::to_vec(&AnsweredFile { at, document })?)

@@ -11,7 +11,8 @@
 //!  "read": "whole",
 //!  "findings": [{"where": "src/lib.rs:120", "text": "…", "trigger": "realistic", "fix": "small", "rule": "AB-01"}],
 //!  "components": [{"name": "co verdict's callers", "held": true, "why": "…"}],
-//!  "prior": [{"finding": 1, "fixed": true}, {"finding": 2, "fixed": false, "again": 1}]}
+//!  "prior": [{"finding": 1, "fixed": true}, {"finding": 2, "fixed": false, "again": 1},
+//!            {"finding": 3, "fixed": false, "decided": "M-0007"}]}
 //! ```
 
 use std::collections::BTreeMap;
@@ -20,10 +21,13 @@ use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 
-use co_core::{Decision, Fix, Refusal, Scope, Tags, Trigger, VerdictText};
+use co_core::{Decision, Fix, Refusal, Scope, Tags, Trigger};
 use serde::de::{DeserializeOwned, IntoDeserializer};
 use serde::{Deserialize, Deserializer};
 use thiserror::Error;
+
+use crate::fence::VerdictText;
+use crate::verdict::Said;
 
 /// What separates the paths a `where` names, besides white space: `a.py:12, b.py:30 (its caller)`.
 const SEPARATORS: &str = ",;()`'\"";
@@ -163,6 +167,11 @@ impl<'de, T: DeserializeOwned> Deserialize<'de> for Word<T> {
 struct Place<'a>(&'a str);
 
 impl Place<'_> {
+    /// Whether `c` stands between two paths.
+    fn separates(c: char) -> bool {
+        c.is_whitespace() || SEPARATORS.contains(c)
+    }
+
     /// Where it first names `path` whole: at the start or after a separator, and before a `:`, a separator, the
     /// sentence's dots or the end, trying every place `path` starts, overlapping ones too. A path with parentheses,
     /// spaces or commas is matched as it stands; an empty path names nothing.
@@ -170,12 +179,11 @@ impl Place<'_> {
         if path.is_empty() {
             return None;
         }
-        let separates = |c: char| c.is_whitespace() || SEPARATORS.contains(c);
         let starts = self.0.char_indices().map(|(at, _)| at);
         starts.filter(|&at| self.0[at..].starts_with(path)).find(|&at| {
             let rest = self.0[at + path.len()..].trim_start_matches('.');
-            self.0[..at].chars().next_back().is_none_or(separates)
-                && rest.chars().next().is_none_or(|c| c == ':' || separates(c))
+            self.0[..at].chars().next_back().is_none_or(Self::separates)
+                && rest.chars().next().is_none_or(|c| c == ':' || Self::separates(c))
         })
     }
 
@@ -187,8 +195,7 @@ impl Place<'_> {
 
     /// Its first word before a `:line`.
     fn word(&self) -> Option<&str> {
-        let separates = |c: char| c.is_whitespace() || SEPARATORS.contains(c);
-        let word = self.0.split(separates).find(|word| !word.is_empty())?;
+        let word = self.0.split(Self::separates).find(|word| !word.is_empty())?;
         Some(
             word.split_once(':')
                 .map_or(word, |(path, _)| path)
@@ -238,14 +245,17 @@ pub struct Component {
 }
 
 /// The judgement of finding `finding` of the reviewer's own last `changes` on the PR, as the thread numbers it; an
-/// unfixed one names the finding of this review that carries it on, `again`.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
+/// unfixed one names the finding of this review that carries it on, `again`, or the message in which the team lead
+/// leaves it open, `decided`.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Prior {
     finding: usize,
     fixed: bool,
     #[serde(default)]
     again: Option<usize>,
+    #[serde(default)]
+    decided: Option<Line>,
 }
 
 /// A review as typed fields.
@@ -302,6 +312,14 @@ impl Findings {
         self.findings.iter().map(Finding::tags).collect()
     }
 
+    /// The messages `prior` names as the team lead's word on a finding it leaves open.
+    pub fn decided(&self) -> impl Iterator<Item = &str> {
+        self.prior
+            .iter()
+            .filter_map(|p| p.decided.as_ref())
+            .map(|id| id.0.as_str())
+    }
+
     /// Why these findings cannot be recorded on a diff changing `files`, after the reviewer's own last verdict held
     /// the findings `before` (none unless it was a `changes`), or none.
     pub fn refusal(&self, files: &[String], before: &[Tags]) -> Option<Refusal> {
@@ -310,7 +328,7 @@ impl Findings {
                 "components is empty: list each component the diff can affect",
             ));
         }
-        if let Some(fence) = VerdictText::new(&self.text(None)).unpaired() {
+        if let Some(fence) = VerdictText::new(&self.text(None, &[])).unpaired() {
             return Some(Refusal::new(format!(
                 "the thread text opens a fence it never closes: {:?}: close it in the finding or component that \
                  opens it",
@@ -370,13 +388,19 @@ impl Findings {
                     p.finding
                 )));
             }
-            if p.fixed {
+            if p.decided.is_some() && (p.fixed || p.again.is_some()) {
+                return Some(Refusal::new(format!(
+                    "prior finding {} is decided: it is not fixed, and names no finding again",
+                    p.finding
+                )));
+            }
+            if p.fixed || p.decided.is_some() {
                 continue;
             }
             let Some(again) = p.again.filter(|again| (1..=self.findings.len()).contains(again)) else {
                 return Some(Refusal::new(format!(
                     "prior finding {} is not fixed: name the finding of this review that carries it on, again: 1 to \
-                     {}",
+                     {}, or the message in which the team lead leaves it open, decided",
                     p.finding,
                     self.findings.len()
                 )));
@@ -404,8 +428,9 @@ impl Findings {
     }
 
     /// The verdict's thread message: each finding numbered with its tags, the components, then the prior judgements;
-    /// for a read of the change since `since`, a line naming it first.
-    pub fn text(&self, since: Option<&str>) -> String {
+    /// for a read of the change since `since`, a line naming it first. `said` holds the team lead's words that `prior`
+    /// names.
+    pub fn text(&self, since: Option<&str>, said: &[Said<'_>]) -> String {
         let mut parts = Vec::new();
         if let Some(since) = since {
             parts.push(format!(
@@ -428,10 +453,15 @@ impl Findings {
         });
         parts.push(format!("Components:\n{}", components.collect::<Vec<_>>().join("\n")));
         if !self.prior.is_empty() {
-            let judged = self.prior.iter().map(|p| match (p.fixed, p.again) {
-                (true, _) => format!("- {}: fixed", p.finding),
-                (false, Some(again)) => format!("- {}: not fixed, finding {again} carries it on", p.finding),
-                (false, None) => format!("- {}: not fixed", p.finding),
+            let judged = self.prior.iter().map(|p| match (p.fixed, p.again, &p.decided) {
+                (true, ..) => format!("- {}: fixed", p.finding),
+                (false, Some(again), _) => format!("- {}: not fixed, finding {again} carries it on", p.finding),
+                (false, None, Some(id)) => {
+                    let word = said.iter().find(|word| word.id() == id.0);
+                    let word = word.map_or_else(|| id.to_string(), Said::to_string);
+                    format!("- {}: not fixed, the team lead leaves it open in {word}", p.finding)
+                }
+                (false, None, None) => format!("- {}: not fixed", p.finding),
             });
             parts.push(format!("Prior findings:\n{}", judged.collect::<Vec<_>>().join("\n")));
         }

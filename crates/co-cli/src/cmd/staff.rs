@@ -3,24 +3,27 @@
 mod manager;
 
 use super::ledger::LedgerError;
-use clap::{Args, Subcommand};
+use clap::{Args, Subcommand, ValueEnum};
 use co_adapters::Vendor;
 use co_adapters::config::HarnessToml;
 use co_core::company::OWNER;
 use co_core::daemon::{self, Daemon, Unanswered};
 use co_core::{
-    Build, Clock, CompanySession, Home, HookRoom, LauncherRecord, MANAGER, MemberName, PlanLimit, Refusal,
-    SessionRecords, StaffRoute, Unwound,
+    At, Build, Clock, CompanySession, Home, HookRoom, LauncherRecord, MANAGER, MemberName, PlanLimit, Refusal,
+    SessionRecords, StaffRoute, TaskId, Unwound, WordId,
 };
 use co_messages::envelope::{Delivery, HeldRoute, Kind, Outgoing, PromptRoute, SendRoute, StandsRoute, Told};
+use co_messages::msg::decisions::{DecisionsAsk, DecisionsRoute};
 use co_messages::queue::{Item, QueueCheck, Stop};
+use co_messages::word::{NoQuote, Said, ShowRoute};
 use co_session::prompt::Prompted;
 use co_staff::card::Card;
 use co_staff::doorbell::Doorbell;
 use co_staff::harness::launcher::{Exit, Launch, Mail, Timing, Unread};
 use co_staff::wake::{BESIDE, WAKE};
 use co_staff::wakes::Wakes;
-use co_store::roster::{Change, Directory, FOLDER, Hire, Roster, Session};
+use co_store::raised::{TaskQuestions, TellsQuestions as _};
+use co_store::roster::{Change, Directory, FOLDER, Hire, Proof, Quieted, Roster, Session};
 use co_store::store::Store;
 use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
@@ -36,6 +39,7 @@ use std::sync::Arc;
 use crate::cmd::daemon::hearing::StoreHearing;
 use crate::cmd::env_file::EnvFile;
 use crate::cmd::hook::lines::Lines;
+use crate::cmd::hook::post::GAP;
 use crate::cmd::msg::{ANSWER, BodyFile, Print, Sent};
 use crate::cmd::staff::manager::ManagerCard;
 use crate::main_head::MainHead;
@@ -119,6 +123,8 @@ pub enum StaffCommand {
     Hold(HoldArgs),
     /// end the hold, or a person's stops of members, on the owner's words (manager)
     Lift(LiftArgs),
+    /// make this machine's builds slow, or fast again whoever slowed them (manager)
+    Quiet(QuietArgs),
 }
 
 /// `co staff list`.
@@ -135,7 +141,9 @@ impl CliCommand for StaffArgs {
             // Every member reads its card at session start, whatever waits in its queue.
             StaffArgs::Staff(StaffCommand::Card(_)) => QueueCheck::Read,
             StaffArgs::Staff(StaffCommand::List(_)) => QueueCheck::Read,
-            StaffArgs::Staff(StaffCommand::Hire(_) | StaffCommand::Fire(_)) => QueueCheck::Forward,
+            StaffArgs::Staff(StaffCommand::Hire(_) | StaffCommand::Fire(_) | StaffCommand::Quiet(_)) => {
+                QueueCheck::Forward
+            }
             // The owner's hold and its lift run whatever waits in the manager's queue.
             StaffArgs::Staff(StaffCommand::Hold(_) | StaffCommand::Lift(_)) => QueueCheck::Stop(Stop::Hold),
             // The launcher summons its member to whatever waits in the member's queue.
@@ -155,7 +163,8 @@ impl CliCommand for StaffArgs {
                         .map_err(|e| Refusal::new(format!("co staff list: {e}")))?
                         + "\n"
                 } else {
-                    staff.table()
+                    let names = ctx.company.build().role_names();
+                    staff.table(&names.map_err(|e| Refusal::new(format!("co staff list: {e}")))?)
                 };
                 ctx.out
                     .write_all(printed.as_bytes())
@@ -202,25 +211,24 @@ impl CliCommand for StaffArgs {
             }
             StaffArgs::Staff(StaffCommand::Hire(hire)) => hire.run(ctx, &checked),
             StaffArgs::Staff(StaffCommand::Fire(fire)) => fire.run(ctx, &checked),
+            StaffArgs::Staff(StaffCommand::Quiet(quiet)) => quiet.run(ctx, &checked),
             StaffArgs::Staff(StaffCommand::Hold(hold)) => {
-                let words = Words::of(ctx, &checked, &hold.body_file, "a hold belongs")?;
-                let held = words.change(HOLD, |roster, typed, now| roster.hold(&words.words, typed, now));
+                let words = Words::of(ctx, &checked, &hold.words, "a hold belongs", Said::quote)?;
+                let held = words.change(HOLD, Roster::hold);
                 let held = held.map(|hold| hold.to_string());
                 let told = words.tell(ctx);
                 Words::print(ctx, held, told)
             }
             StaffArgs::Staff(StaffCommand::Lift(lift)) if lift.members.is_empty() => {
-                let words = Words::of(ctx, &checked, &lift.body_file, "a lift belongs")?;
-                let lifted = words.change(LIFT, |roster, typed, now| roster.lift(&words.words, typed, now));
+                let words = Words::of(ctx, &checked, &lift.words, "a lift belongs", Said::lifts)?;
+                let lifted = words.change(LIFT, Roster::lift);
                 let told = words.tell(ctx);
                 Words::print(ctx, lifted.map(|_| "lifted".to_owned()), told)
             }
             StaffArgs::Staff(StaffCommand::Lift(lift)) => {
-                let words = Words::of(ctx, &checked, &lift.body_file, "a lift belongs")?;
+                let words = Words::of(ctx, &checked, &lift.words, "a lift belongs", Said::lifts)?;
                 let stops = words.stops(&lift.members)?;
-                words.change(LIFT, |roster, typed, now| {
-                    roster.lift_stops(&words.words, typed, &stops, now)
-                })?;
+                words.change(LIFT, |roster, proof, now| roster.lift_stops(proof, &stops, now))?;
                 let line = format!(
                     "lifted the stop of {}: message their sessions in the app, for nothing else starts a turn there\n",
                     lift.members.join(", ")
@@ -253,8 +261,51 @@ const FIRE: &str = "fire";
 /// The staff log's kind of a hold's line, and of a lift's.
 const HOLD: &str = "hold";
 const LIFT: &str = "lift";
+/// The staff log's kind of a line on how the builds go.
+const QUIET: &str = "quiet";
 /// The list of its open work a member keeps in its folder of [`Home::work`].
 const OPEN_WORK: &str = "open.md";
+
+/// `co staff quiet`: how this machine's builds go.
+#[derive(Debug, Args)]
+pub struct QuietArgs {
+    /// on: one build at a time, slowly; off: full speed
+    #[arg(value_enum)]
+    pub to: Pace,
+}
+
+/// How this machine's builds go.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, ValueEnum)]
+pub enum Pace {
+    /// One at a time, slowly.
+    On,
+    /// At full speed.
+    Off,
+}
+
+impl QuietArgs {
+    /// Writes it to the staff log, which the watcher keeps the builds' file by.
+    fn run(self, ctx: &mut Context<'_>, checked: &Checked<StaffArgs>) -> Result<ExitCode, Refusal> {
+        let company = &ctx.company;
+        let store = company.store(checked)?;
+        company.managing(store, "how the builds go belongs")?;
+        let quieted = Quieted {
+            at: company.now().into(),
+            on: self.to == Pace::On,
+            by: MANAGER.to_owned(),
+            word: None,
+        };
+        let line = Change::Quiet(quieted).line().map_err(|e| Refusal::new(e.to_string()))?;
+        store
+            .log(FOLDER, QUIET, |_| Ok::<_, LedgerError>(vec![line]))
+            .map_err(Refusal::from)?;
+        ctx.out.print(match self.to {
+            Pace::On => "this machine builds one thing at a time, slowly\n",
+            Pace::Off => "this machine builds at full speed\n",
+        })?;
+        Ok(ExitCode::SUCCESS)
+    }
+}
 
 /// `co staff hire`: puts a session on the staff.
 #[derive(Debug, Args)]
@@ -332,9 +383,9 @@ impl FireArgs {
 /// `co staff hold`: stops all work on the owner's words.
 #[derive(Debug, Args)]
 pub struct HoldArgs {
-    /// the whole of the owner's message; - reads standard input
-    #[arg(long)]
-    pub body_file: BodyFile,
+    /// where the owner said it
+    #[command(flatten)]
+    pub words: SpokenArgs,
 }
 
 /// `co staff lift`: ends the hold, or a person's stops of members, on the owner's words.
@@ -342,22 +393,60 @@ pub struct HoldArgs {
 pub struct LiftArgs {
     /// the stopped members; none lifts the hold
     pub members: Vec<String>,
-    /// the whole of the owner's message; - reads standard input
-    #[arg(long)]
-    pub body_file: BodyFile,
+    /// where the owner said it
+    #[command(flatten)]
+    pub words: SpokenArgs,
 }
 
-/// The owner's words as the manager gives them, with what they are checked against: the prompts a person typed into the
-/// manager's own session.
+/// The owner's words for a hold or a lift: a message typed to the manager, or a word from the page.
+#[derive(Debug, Args)]
+#[group(required = true, multiple = false)]
+pub struct SpokenArgs {
+    /// the whole of the owner's message; - reads standard input
+    #[arg(long)]
+    pub body_file: Option<BodyFile>,
+    /// the owner's word from the page, W-…, as this Mac's own log holds it
+    #[arg(long)]
+    pub word: Option<WordId>,
+}
+
+/// The owner's words, with what shows them.
+enum Spoken {
+    /// Words the manager gives, and the prompts typed into the manager's current conversation, oldest first.
+    Prompt { words: String, typed: Vec<Prompted> },
+    /// A word from the page: its number, when it was said, and what the owner typed.
+    Word { id: WordId, at: At, typed: String },
+}
+
+impl Spoken {
+    fn proof(&self) -> Proof<'_> {
+        match self {
+            Spoken::Prompt { words, typed } => Proof::Prompt { words, typed },
+            Spoken::Word { id, at, typed } => Proof::Word {
+                id: *id,
+                at: *at,
+                typed,
+            },
+        }
+    }
+
+    /// The words, as they go on record.
+    fn words(&self) -> &str {
+        match self {
+            Spoken::Prompt { words, .. } => words,
+            Spoken::Word { typed, .. } => typed,
+        }
+    }
+}
+
+/// The owner's words for a hold or a lift, and what they change.
 struct Words<'w> {
-    /// The words, as given.
-    words: String,
+    /// The words.
+    spoken: Spoken,
     /// The company's store, whose staff log takes the change.
     store: &'w Store,
     /// The members.
     directory: Directory,
-    /// The prompts typed into the manager's current conversation, oldest first.
-    typed: Vec<Prompted>,
     /// What stamps the change.
     clock: Arc<dyn Clock + Send + Sync>,
     /// The hearing over the store, the session records and the transcripts, which tells a member's stop.
@@ -365,41 +454,55 @@ struct Words<'w> {
 }
 
 impl<'w> Words<'w> {
-    /// The words `body` holds, refused when they hold a credential, since the staff log is pushed, or when the caller
-    /// manages nothing: `what` belongs to the manager. They change the store `checked` opened.
+    /// The words `args` name, read by `quote` where they are a word from the page; refused when they hold a credential,
+    /// since the staff log is pushed, or when the caller manages nothing: `what` belongs to the manager. They change the
+    /// store `checked` opened.
     fn of(
         ctx: &'w Context<'_>,
         checked: &Checked<StaffArgs>,
-        body: &BodyFile,
+        args: &SpokenArgs,
         what: &str,
+        quote: impl FnOnce(&Said) -> Result<&str, NoQuote>,
     ) -> Result<Words<'w>, Refusal> {
         let company = &ctx.company;
-        let words = body.read()?;
-        if let Some(found) = company.config()?.approvals.secret(&words) {
+        let store = company.store(checked)?;
+        let (directory, me) = company.managing(store, what)?;
+        let hearing = company.hearing(store)?;
+        let spoken = match (&args.word, &args.body_file) {
+            (Some(id), _) => {
+                let said = daemon::ask::<ShowRoute>(company.daemon()?, id, ANSWER)?;
+                Spoken::Word {
+                    id: said.id,
+                    at: said.at,
+                    typed: quote(&said)?.to_owned(),
+                }
+            }
+            (None, Some(body)) => Spoken::Prompt {
+                words: body.read()?,
+                typed: hearing.typed(&me)?,
+            },
+            (None, None) => return Err(Refusal::new("give --body-file or --word")),
+        };
+        if let Some(found) = company.config()?.approvals.secret(spoken.words()) {
             return Err(Refusal::new(format!(
                 "the words hold a credential ({found}); the staff log is pushed to the tasks branch."
             )));
         }
-        let store = company.store(checked)?;
-        let (directory, me) = company.managing(store, what)?;
-        let hearing = company.hearing(store)?;
-        let typed = hearing.typed(&me)?;
         Ok(Words {
-            words,
+            spoken,
             store,
             directory,
-            typed,
             clock: company.clock(),
             hearing,
         })
     }
 
-    /// Writes the change `make` reads off the staff log's roster, the typed prompts and now, under the store's lock,
+    /// Writes the change `make` reads off the staff log's roster, the proof of the words and now, under the store's lock,
     /// as a line of `kind`; answers what `make` made.
     fn change<T: Clone>(
         &self,
         kind: &str,
-        make: impl FnOnce(&Roster, &[Prompted], Timestamp) -> Result<T, Refusal>,
+        make: impl FnOnce(&Roster, &Proof<'_>, Timestamp) -> Result<T, Refusal>,
     ) -> Result<T, Refusal>
     where
         Change: From<T>,
@@ -408,7 +511,7 @@ impl<'w> Words<'w> {
         self.store
             .log(FOLDER, kind, |log| {
                 let roster: Roster = log.parse()?;
-                let change = make(&roster, &self.typed, self.clock.now())?;
+                let change = make(&roster, &self.spoken.proof(), self.clock.now())?;
                 let line = Change::from(change.clone()).line()?;
                 made = Some(change);
                 Ok::<_, LedgerError>(vec![line])
@@ -533,7 +636,7 @@ impl RunArgs {
         let pin = MainHead::of(company.env(), &main).pin()?;
         let co = home.co().display().to_string();
         let text = Card::of(member, &build).map_err(|e| refused(&e))?.text(&pin, &co, true);
-        let skills = home.path().join(".claude").join("skills");
+        let skills = home.claude_skills();
         let mail = DaemonMail(company.daemon()?);
         let doorbell = Doorbell::of(home);
         let unwound = Unwound::hold().map_err(|e| refused(&e))?;
@@ -684,6 +787,12 @@ pub trait Stands {
     /// The session's open items: the messages it has not read, the asks it owes an
     /// answer and its owed answers on what it learned.
     fn items(&self) -> Result<Vec<Item>, Refusal>;
+
+    /// The questions asked in `tasks`.
+    fn questions(&self, tasks: &[TaskId]) -> Result<TaskQuestions, Refusal>;
+
+    /// The owner's decisions that hold for the member's open rows, as `room` takes them; none when none holds.
+    fn decided(&self, room: HookRoom) -> Result<Option<String>, Refusal>;
 }
 
 impl Stands for Company<'_> {
@@ -695,6 +804,18 @@ impl Stands for Company<'_> {
 
     fn items(&self) -> Result<Vec<Item>, Refusal> {
         self.queue()
+    }
+
+    fn questions(&self, tasks: &[TaskId]) -> Result<TaskQuestions, Refusal> {
+        self.of(tasks)
+    }
+
+    fn decided(&self, room: HookRoom) -> Result<Option<String>, Refusal> {
+        Ok(daemon::ask::<DecisionsRoute>(
+            self.daemon()?,
+            &DecisionsAsk::InForce(room),
+            ANSWER,
+        )?)
     }
 }
 
@@ -741,6 +862,16 @@ impl CardArgs {
                         open.display()
                     ));
                 }
+                let mut room = self.room();
+                room.take(&format!("{text}{GAP}"));
+                match desk.stands.decided(room) {
+                    Ok(None) => {}
+                    Ok(Some(decided)) => text.push_str(&format!("{GAP}{decided}\n")),
+                    Err(why) => text.push_str(&format!(
+                        "{GAP}{OWNER}'s decisions for your rows were not read: {why}. `co decision list <task> --row \
+                         <row>` prints them.\n"
+                    )),
+                }
             }
             None => {
                 if !self.hook && !manages {
@@ -752,12 +883,9 @@ impl CardArgs {
                     text.push_str(BESIDE);
                 }
                 if manages {
-                    let mut room = match self.hook {
-                        true => HookRoom::hook(),
-                        false => HookRoom::endless(),
-                    };
+                    let mut room = self.room();
                     room.take(&text);
-                    text.push_str(&ManagerCard::of(desk.store, desk.stands.items(), co)?.text(room));
+                    text.push_str(&ManagerCard::of(desk.store, desk.stands, co)?.text(room));
                 }
             }
         }
@@ -769,6 +897,16 @@ impl CardArgs {
                 false => member.map(|member| member.role.clone()),
             },
         })
+    }
+}
+
+impl CardArgs {
+    /// The room of the text: a hook's, or a terminal's.
+    fn room(&self) -> HookRoom {
+        match self.hook {
+            true => HookRoom::hook(),
+            false => HookRoom::endless(),
+        }
     }
 }
 

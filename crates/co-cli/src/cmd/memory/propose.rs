@@ -10,12 +10,11 @@ mod witness;
 
 use std::error::Error;
 use std::fmt;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::{env, fs, io, iter};
 
 use co_core::company::OWNER;
-use co_core::{Approvals, At, NoteId, Refusal};
-use co_github::Gh;
+use co_core::{Approvals, At, NoteId, Refusal, RoleNames};
 use co_ledger::decisions::{Decision, Hold, Ledger, Moment, Unit};
 use co_ledger::notes::{self, Event, Form, Needed, Notes, Source, State, Without};
 use co_memory::search::Bm25;
@@ -65,6 +64,8 @@ pub struct Checks<'c> {
     pub sources: Sources<'c>,
     /// The company's roles.
     pub roles: Vec<String>,
+    /// What the company calls them.
+    pub called: RoleNames,
     /// What members read without any note.
     pub told: ToldLines,
 }
@@ -154,7 +155,7 @@ impl fmt::Display for Nearest {
 impl fmt::Display for Questions<'_> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         writeln!(f, "{}{}", self.nearest, self.already)?;
-        f.write_str(&QUESTIONS.replace("{OWNER}", OWNER).replace("{text}", self.note))
+        f.write_str(&QUESTIONS.replace("{OWNER}", &OWNER).replace("{text}", self.note))
     }
 }
 
@@ -283,10 +284,7 @@ impl Proposal<'_> {
         let transcript = Transcript::of_session(&transcripts.projects, &id)
             .map_err(|e| refused("your transcript", &e))?
             .ok_or_else(|| Refusal::new("your session has no transcript yet"))?;
-        let main = company.main_checkout()?;
-        let real = company.env().clone().real();
-        let tool = |name: &str| real.which_real(name, &main).unwrap_or_else(|| PathBuf::from(name));
-        let github = Gh::new(tool("gh"));
+        let github = company.github()?;
         let docs = company.build().decisions_md();
         let rulings = fs::read_to_string(&docs).map_err(|e| refused("docs/decisions.md", &e))?;
         let roles: Vec<String> = Catalog::load(company.build())
@@ -307,6 +305,7 @@ impl Proposal<'_> {
             },
             told: ToldLines::of(company.build(), &roles),
             roles,
+            called: company.build().role_names().map_err(|e| refused("the roles", &e))?,
         };
         let folder_now = env::current_dir().map_err(|e| refused("your folder", &e))?;
         let workplace = Workplace::of(transcript.path(), iter::empty(), &folder_now, company.home()?)
@@ -338,11 +337,14 @@ impl Proposal<'_> {
         if answers.only_the_note() {
             answers.text().map_err(|wrong| Refusal::from(Back::from(wrong)))?;
             let notes = Notes::of(desk.store)?;
+            // A note is for every member, so the decisions beside it are those that anybody may read.
+            let decisions = checks.sources.decisions.clone();
+            let decisions = decisions.shown(|task| desk.screen.closed.named(task).is_none());
             let moment = Moment::at(desk.store, Timestamp::from(desk.now).to_zoned(TimeZone::UTC).date());
             desk.log(Outcome::Asked);
             return Ok(Questions {
                 note: answers.note(),
-                nearest: &Nearest::of(answers.note(), &notes, &checks.sources.decisions, &moment),
+                nearest: &Nearest::of(answers.note(), &notes, &decisions, &moment),
                 already: &checks.told.nearest(answers.note(), &[]),
             }
             .to_string());
@@ -515,6 +517,8 @@ impl Checks<'_> {
 
     /// `roles`, when the company has each.
     fn known(&self, roles: Vec<String>) -> Result<Vec<String>, Wrong> {
+        let keyed = |role: String| self.called.key(&role).map(str::to_owned).unwrap_or(role);
+        let roles: Vec<String> = roles.into_iter().map(keyed).collect();
         match roles.iter().find(|role| !self.roles.contains(role)) {
             Some(role) => {
                 let ours = self.roles.join(", ");

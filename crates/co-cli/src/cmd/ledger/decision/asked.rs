@@ -5,6 +5,7 @@
 use std::fmt;
 
 use co_core::Refusal;
+use co_ledger::Projects;
 use co_ledger::decisions::{Ledger, Moment};
 use co_store::task::Tasks as _;
 use shlex::try_quote;
@@ -47,9 +48,11 @@ impl DecisionAdd {
         let moment = Moment::at(office.store, office.today());
         let holding = match (&self.reach.whom, &self.task) {
             (Some(Whom::Wider(level)), _) => Some(ledger.holding_for(level, &moment)),
-            (Some(Whom::Task(task)), _) | (_, Some(task)) => {
-                Some(ledger.holding(&office.store.load(task.as_str())?, &office.build.projects()?, &moment))
-            }
+            (Some(Whom::Task(task)), _) | (_, Some(task)) => Some(ledger.holding(
+                &office.store.load(task.as_str())?,
+                &Projects::of(office.build)?,
+                &moment,
+            )),
             (_, None) => None,
         };
         let text = format!("{} {words}", self.settles);
@@ -66,11 +69,13 @@ impl DecisionAdd {
         let reach = &self.reach;
         let of_task = !matches!(reach.whom, Some(Whom::Wider(_)));
         let flags = [
-            ("said", Some(self.said.to_string())),
-            ("source", Some(self.source.to_string())),
+            ("said", self.said.map(|said| said.to_string())),
+            ("source", self.source.as_ref().map(ToString::to_string)),
             ("settles", Some(self.settles.clone())),
             ("task", self.task.as_ref().map(ToString::to_string)),
-            ("words", Some(words.to_owned())),
+            ("keeps", self.keeps.clone()),
+            ("words", self.word.is_none().then(|| words.to_owned())),
+            ("word", self.word.map(|word| word.to_string())),
             ("for", Some(answer(reach.whom.as_ref().map(ToString::to_string)))),
             (
                 "rows",

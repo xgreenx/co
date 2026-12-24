@@ -1,12 +1,12 @@
 //! A ledger log outside every task, `<folder>/events.jsonl` on the tasks branch: its lines, as co writes and reads
 //! them.
 
-use co_core::{Refusal, StoreJson, json_lines};
+use co_core::{Object, Refusal, StoreJson, json_lines};
 use co_store::store::{CURRENT, StoreError};
 use co_store::task::Tasks;
 use serde::de::{DeserializeOwned, Error as _};
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
-use serde_json::Value;
+use serde_json::value::RawValue;
 use thiserror::Error;
 
 /// A ledger log: decisions, notes or reminders.
@@ -61,8 +61,7 @@ impl From<LogError> for Refusal {
 impl Log {
     /// The log's text in `tasks`; empty when there is none yet.
     pub fn text(self, tasks: &(impl Tasks + ?Sized)) -> Result<String, StoreError> {
-        let data = tasks.read(&format!("{}/{CURRENT}", self.folder))?.unwrap_or_default();
-        Ok(String::from_utf8_lossy(&data).into_owned())
+        tasks.text_at(&format!("{}/{CURRENT}", self.folder))
     }
 
     /// Each row of the log's text, its blank lines left out. A row of another version is refused by its id before
@@ -87,21 +86,16 @@ impl Log {
             line,
             source,
         };
-        let value: Value = serde_json::from_str(text).map_err(unread)?;
-        let Value::Object(fields) = &value else {
-            return Err(unread(serde_json::Error::custom("no JSON object")));
-        };
-        match fields.get("v") {
-            Some(v) if *v == Version::ONE => serde_json::from_value(value).map_err(unread),
-            found => Err(LogError::Version {
-                folder: self.folder,
-                id: match fields.get("id") {
-                    Some(Value::String(id)) => id.clone(),
-                    id => id.map_or("without an id".to_owned(), Value::to_string),
-                },
-                found: found.map_or("none".to_owned(), Value::to_string),
-            }),
+        let Object(Spelled { v, id }) = serde_json::from_str(text).map_err(unread)?;
+        if v.is_some_and(|v| serde_json::from_str::<Version>(v.get()).is_ok()) {
+            return serde_json::from_str(text).map_err(unread);
         }
+        let spelled = |id: &RawValue| serde_json::from_str(id.get()).unwrap_or_else(|_| id.get().to_owned());
+        Err(LogError::Version {
+            folder: self.folder,
+            id: id.map_or("without an id".to_owned(), spelled),
+            found: v.map_or("none", RawValue::get).to_owned(),
+        })
     }
 
     /// The line that records `row`, as the Python co wrote it: `json.dumps(row, ensure_ascii=False)`.
@@ -109,6 +103,15 @@ impl Log {
     pub(crate) fn line<T: Serialize>(self, row: &T) -> String {
         StoreJson { ascii: false }.write(row).expect("a ledger row serializes")
     }
+}
+
+/// What each version's rows hold, as the line spells it.
+#[derive(Deserialize)]
+struct Spelled<'a> {
+    #[serde(borrow)]
+    v: Option<&'a RawValue>,
+    #[serde(borrow)]
+    id: Option<&'a RawValue>,
 }
 
 /// The version of a ledger log's line format: this co reads and writes 1 alone.

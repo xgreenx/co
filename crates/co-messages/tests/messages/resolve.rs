@@ -1,41 +1,52 @@
-//! `queue.resolve` and `queue.gate` through their served routes: while a manager's gate stands, each ask
-//! logged after it holds its member's forward steps until the member answers it, hands it on or parks it; a park
-//! returns the ask at its moment, its awaited answer or its pull request's settle; no member resolves another's ask.
+//! `queue.resolve`, `queue.gate`, `pr.hold` and `pr.unhold` through their served routes: while a manager's gate stands,
+//! each ask logged after it waits in its member's queue until the member answers it, hands it on or parks it; a park
+//! returns the ask at its moment, its awaited answer or its pull request's settle; no member resolves another's ask; a
+//! pull request stays held until its holder or a manager lets it go.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
-use std::thread;
 use std::time::Duration;
+use std::{fs, thread};
 
 use co_core::daemon::{Caller, Handler, Reply, Route};
-use co_core::{At, Clock, Limit, Never, PullRequestRef, Refusal, RunRef, StaffLimits, TaskId};
+use co_core::details::{Details, Draft};
+use co_core::{At, Clock, LONGEST_TEXT, Limit, Never, PullRequestRef, Refusal, RunRef, StaffLimits, TaskId};
 use co_fixtures::member_name;
+use co_github::MergeMethod;
 use co_messages::answer::{Answer, Asking, Identify, Served};
-use co_messages::awaited::{Add, AddRoute, DoneRoute, Follow, FollowRoute, Followed, Link, ListRoute, Recommend};
+use co_messages::awaited::{
+    Add, AddRoute, BlockerRef, DoneRoute, Edit, EditRoute, Follow, FollowRoute, Followed, Link, ListRoute,
+    OwnersBlocker,
+};
+use co_messages::button::Act;
 use co_messages::envelope::{Kind, MergeAsk, MessageId, Outgoing, ReadRoute, SendRoute, SentTo};
 use co_messages::members::{Reach, Staff};
 use co_messages::messages::mailroom::{History, Mailroom};
-use co_messages::messages::record::{Ending, RunNow, Sent, Until, Wake};
+use co_messages::messages::record::{Awaited, Ending, Record, RunNow, Sent, Until, Wake};
 use co_messages::messages::room::Room;
+use co_messages::msg::awaited::{Blockers, Following};
 use co_messages::msg::delivered::Deliveries;
 use co_messages::msg::reads::Reading;
 use co_messages::msg::wait::{Heard, Hearing};
 use co_messages::queue::{
-    Gate, GateRoute, Gating, Item, Listed, OpenRoute, Owing, Resolve, ResolveRoute, Resolved, ReviewAsk,
+    Gate, GateRoute, Gating, HeldPr, HoldPr, HoldRoute, HoldsRoute, Item, Listed, OpenRoute, Owing, Resolve,
+    ResolveRoute, Resolved, ReviewAsk, SelfMerge, SelfMergeRoute, SelfMergeSwitch, SelfMergeSwitchRoute, UnholdRoute,
 };
 use co_messages::send::{Secrets, Sending, Settlements};
 use co_store::roster::Directory;
+use co_store::store::CURRENT;
 use jiff::{SignedDuration, Timestamp};
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 use serde_json::value::to_raw_value;
 use tempfile::TempDir;
 
-const ME: &str = "local_me";
-const LEAD: &str = "local_lead";
-const OTHER: &str = "local_other";
-const BOSS: &str = "local_boss";
+pub(crate) const ME: &str = "local_me";
+pub(crate) const LEAD: &str = "local_lead";
+pub(crate) const OTHER: &str = "local_other";
+pub(crate) const BOSS: &str = "local_boss";
 /// The session that was `other` before `local_other`, off the staff.
 const BEFORE: &str = "local_before";
 /// The session that was `gone` on the staff, a name no member has now.
@@ -76,6 +87,7 @@ fn directory() -> Directory {
             .map(str::to_owned)
             .into_iter()
             .collect::<BTreeSet<_>>(),
+        ..Directory::default()
     }
 }
 
@@ -127,6 +139,15 @@ impl Secrets for Clean {
     }
 }
 
+/// Each text that says `hunter2` holds a credential.
+struct Password;
+
+impl Secrets for Password {
+    fn secret(&self, text: &str) -> Option<String> {
+        text.contains("hunter2").then(|| "a password".to_owned())
+    }
+}
+
 /// GitHub as a park reads it: PR 13 merged, PR 14 unread, PR 15 open at its first read and merged at every later one,
 /// every other open.
 #[derive(Default)]
@@ -161,19 +182,36 @@ impl Clock for Hands {
     }
 }
 
-fn start() -> Timestamp {
+pub(crate) fn start() -> Timestamp {
     "2026-12-18T12:00:00Z".parse().expect("a moment")
 }
 
 /// A mailroom past its genesis line, and the routes that send, read and resolve in it.
-struct Desk {
-    _folder: TempDir,
-    room: Arc<Room>,
+pub(crate) struct Desk {
+    folder: TempDir,
+    pub(crate) room: Arc<Room>,
     clock: Arc<Hands>,
-    sending: Sending,
-    reading: Reading,
+    pub(crate) sending: Sending,
+    pub(crate) reading: Reading,
     /// GitHub's runs, as the settlements read them.
     runs: Arc<Mutex<BTreeMap<u64, RunNow>>>,
+}
+
+/// Details that leave nothing out.
+fn whole() -> Draft {
+    let choices = ["yes: it goes live", "no: it waits"].map(|choice| choice.parse().expect("a choice"));
+    Draft {
+        task: Some("T-0001".parse().expect("a task")),
+        step: Some("Drawn.".to_owned()),
+        why: Some("The printer waits.".to_owned()),
+        act: Some(vec!["Open it.".to_owned(), "Press it.".to_owned()]),
+        because: Some("It is cheaper.".to_owned()),
+        choices: Some(choices.into()),
+        takes: Some("one press".to_owned()),
+        by: Some("no hurry".to_owned()),
+        undo: Some("Until it prints.".to_owned()),
+        holds: None,
+    }
 }
 
 /// The owner's list, asked of a desk.
@@ -188,11 +226,33 @@ trait OwnersList {
     fn follow(&self, who: &'static str, known: Option<u64>, poll: Duration) -> Followed;
 }
 
+/// The blockers to the owner a test raised.
+struct Raised(Vec<OwnersBlocker>);
+
+impl Blockers for Raised {
+    fn to_owner(&self, _: &Asking) -> Result<Vec<OwnersBlocker>, Refusal> {
+        Ok(self.0.clone())
+    }
+}
+
+impl Desk {
+    /// What `who` is answered by the poll `follow` while `raised` are open.
+    fn poll(&self, who: &'static str, follow: &Follow, raised: Vec<OwnersBlocker>) -> Followed {
+        let following = Following {
+            sending: self.sending.clone(),
+            blockers: Arc::new(Raised(raised)),
+        };
+        Desk::ask::<FollowRoute, _>(following, who, follow).expect("a poll")
+    }
+}
+
 impl OwnersList for Desk {
     fn add(&self, who: &'static str, what: &str, link: Option<&str>) -> Result<u32, String> {
         let add = Add {
             what: what.to_owned(),
-            recommend: Recommend::Yes,
+            recommend: "yes".parse().expect("an answer"),
+            details: whole(),
+            button: None,
             link: link.map(|link| {
                 link.parse()
                     .map_or_else(|_| Link::Run(link.parse().expect("a run")), Link::PullRequest)
@@ -207,7 +267,12 @@ impl OwnersList for Desk {
     }
 
     fn follow(&self, who: &'static str, known: Option<u64>, poll: Duration) -> Followed {
-        Desk::ask::<FollowRoute, _>(self.sending.clone(), who, &Follow { known, poll }).expect("a poll")
+        let follow = Follow {
+            known,
+            blockers: None,
+            poll,
+        };
+        self.poll(who, &follow, Vec::new())
     }
 }
 
@@ -244,13 +309,278 @@ fn only_a_manager_adds_an_item_or_takes_one_off() {
     assert_eq!(desk.listed(BOSS), [1]);
 }
 
-/// PR 13 merged, PR 14 does not read. Break: log the item before the read, and one that nothing ends stands there.
+/// Break: take a new item without its details, as a `co` older than them sends it, and the owner has to ask back.
 #[test]
-fn an_item_nothing_would_end_or_of_more_than_one_line_is_not_added() {
+fn a_new_item_without_what_the_owner_needs_is_refused_naming_all_of_it() {
+    let desk = Desk::new();
+    let add = |details| {
+        let add = Add {
+            what: "Merge the menu.".to_owned(),
+            recommend: "yes".parse().expect("an answer"),
+            link: None,
+            details,
+            button: None,
+        };
+        Desk::ask::<AddRoute, _>(desk.sending.clone(), BOSS, &add).map(|item| item.n)
+    };
+    let refused = add(Draft::default()).expect_err("no details");
+    let all = "--task, --step, --why, --act, --because, --choice, --takes, --by, --undo";
+    assert!(refused.contains(all), "{refused}");
+    for (details, said) in [
+        (
+            Draft {
+                why: Some("One.\nTwo.".to_owned()),
+                ..whole()
+            },
+            "one line",
+        ),
+        (
+            Draft {
+                holds: Some(vec!["nobody".parse().expect("a name")]),
+                ..whole()
+            },
+            "nobody",
+        ),
+        (
+            Draft {
+                holds: Some(vec!["7".parse().expect("a number")]),
+                ..whole()
+            },
+            "no item 7",
+        ),
+    ] {
+        let refused = add(details).expect_err("a refusal");
+        assert!(refused.contains(said), "{refused}");
+    }
+    assert_eq!(desk.listed(BOSS), Vec::<u32>::new());
+}
+
+/// A daemon that knows only `yes` and `no` doesn't start on an `awaited` line with another answer, and passes over a
+/// kind it doesn't know. Break: log every item as `awaited`.
+#[test]
+fn an_item_that_recommends_another_answer_is_logged_as_a_kind_of_its_own() {
+    let desk = Desk::new();
+    for (choices, recommend, kind) in [
+        (["yes: it goes live", "no: it waits"], "no", "awaited"),
+        (["the first: red", "the second: blue"], "the second", "awaited_choice"),
+    ] {
+        let add = Add {
+            what: "Pick a menu.".to_owned(),
+            recommend: recommend.parse().expect("an answer"),
+            link: None,
+            details: Draft {
+                choices: Some(choices.map(|choice| choice.parse().expect("a choice")).into()),
+                ..whole()
+            },
+            button: None,
+        };
+        Desk::ask::<AddRoute, _>(desk.sending.clone(), BOSS, &add).expect("an item");
+        let log = fs::read_to_string(desk.folder.path().join("messages").join(CURRENT)).expect("the log");
+        let last = log.lines().last().expect("a line");
+        assert!(last.contains(&format!("\"kind\": \"{kind}\"")), "{last}");
+    }
+    assert_eq!(desk.listed(BOSS), [1, 2]);
+}
+
+/// Break: log the edit as a new item, and its number, its adder or its moment changes; or fold no edit, and the next
+/// start loses it.
+#[test]
+fn a_manager_writes_an_item_anew_and_it_keeps_its_number_and_its_moment() {
+    let desk = Desk::new();
+    let old = Record::Awaited(Awaited {
+        n: 1,
+        by: BOSS.to_owned(),
+        at: desk.at(),
+        what: "Merge the menu.".to_owned(),
+        recommend: "yes".parse().expect("an answer"),
+        link: None,
+        run: None,
+        details: None,
+        button: None,
+    });
+    let logged = desk.room.append(|_| Ok::<_, Refusal>((vec![old], ())), |_, ()| ());
+    logged.expect("an old item");
+    let added = desk.at();
+    desk.wind(SignedDuration::from_mins(5));
+
+    let edit = |who, n, details| {
+        let edit = Edit {
+            n,
+            what: None,
+            recommend: None,
+            details,
+            button: None,
+            no_button: false,
+        };
+        Desk::ask::<EditRoute, _>(desk.sending.clone(), who, &edit)
+    };
+    let part = || Draft {
+        why: Some("The printer waits.".to_owned()),
+        ..Draft::default()
+    };
+    let refused = edit(BOSS, 1, part()).expect_err("an old item holds no other detail");
+    assert!(refused.contains("--task, --step, --act"), "{refused}");
+    assert!(edit(ME, 1, whole()).expect_err("no manager").contains("a manager's"));
+    assert!(edit(BOSS, 2, whole()).expect_err("no item").contains("no item 2"));
+    let itself = Draft {
+        holds: Some(vec!["1".parse().expect("a number")]),
+        ..whole()
+    };
+    assert!(edit(BOSS, 1, itself).expect_err("itself").contains("wait on itself"));
+
+    let held = Draft {
+        holds: Some(vec!["other".parse().expect("a member")]),
+        ..whole()
+    };
+    edit(BOSS, 1, held).expect("whole details");
+    let later = Draft {
+        why: Some("The printer left.".to_owned()),
+        ..Draft::default()
+    };
+    let item = edit(BOSS, 1, later).expect("one detail of whole ones");
+    assert_eq!((item.n, item.what.as_str(), item.since), (1, "Merge the menu.", added));
+    let Some(Details { why, step, holds, .. }) = &item.details else {
+        panic!("no details: {item:?}");
+    };
+    assert_eq!(
+        (why.as_str(), step.as_str(), holds.len()),
+        ("The printer left.", "Drawn.", 1)
+    );
+    let listed = Desk::ask::<ListRoute, _>(desk.sending.clone(), ME, &()).expect("the list");
+    assert_eq!(listed, [item]);
+}
+
+/// The merge of PR `number` where it ends at `head`.
+fn merge(number: u64, head: char) -> Act {
+    Act::Merge {
+        pr: format!("https://github.com/ada/company/pull/{number}")
+            .parse()
+            .expect("a PR"),
+        head: head.to_string().repeat(40).parse().expect("a sha"),
+        base: "main".to_owned(),
+        how: MergeMethod::Squash,
+        approves: true,
+    }
+}
+
+/// Break: log the button beside the item and never fold it, and the next start loses it; or have an edit that names none
+/// take it off.
+#[test]
+fn an_item_keeps_its_button_over_an_edit_and_a_restart_until_a_manager_names_another() {
+    let desk = Desk::new();
+    let add = Add {
+        what: "Merge the menu.".to_owned(),
+        recommend: "yes".parse().expect("an answer"),
+        link: None,
+        details: whole(),
+        button: Some(merge(12, 'a')),
+    };
+    let added = Desk::ask::<AddRoute, _>(desk.sending.clone(), BOSS, &add).expect("an item");
+    assert_eq!(added.button, Some(merge(12, 'a')));
+    assert_eq!(added.link, Some(Link::PullRequest(PR.parse().expect("a PR"))));
+
+    let edit = |what: Option<&str>, button, no_button| {
+        let edit = Edit {
+            n: 1,
+            what: what.map(str::to_owned),
+            recommend: None,
+            details: Draft::default(),
+            button,
+            no_button,
+        };
+        Desk::ask::<EditRoute, _>(desk.sending.clone(), BOSS, &edit).expect("an edit")
+    };
+    assert_eq!(
+        edit(Some("Merge the new menu."), None, false).button,
+        Some(merge(12, 'a'))
+    );
+    let moved = edit(None, Some(merge(12, 'b')), false);
+    assert_eq!(moved.button, Some(merge(12, 'b')));
+
+    let opened = Mailroom::open(&desk.folder.path().join("messages")).expect("the log");
+    let kept: Vec<_> = opened.awaited_items().map(|item| item.button.clone()).collect();
+    assert_eq!(kept, [moved.button]);
+
+    assert_eq!(edit(None, None, true).button, None);
+}
+
+/// Break: leave out the check, and an item that ends with one pull request merges another.
+#[test]
+fn a_button_about_something_else_than_its_item_is_refused() {
+    let desk = Desk::new();
+    let add = |link: Option<&str>, button| {
+        let add = Add {
+            what: "Merge the menu.".to_owned(),
+            recommend: "yes".parse().expect("an answer"),
+            link: link.map(|link| Link::PullRequest(link.parse().expect("a PR"))),
+            details: whole(),
+            button,
+        };
+        Desk::ask::<AddRoute, _>(desk.sending.clone(), BOSS, &add).map(|item| item.n)
+    };
+    let other = "the button is about https://github.com/ada/company/pull/16, and the item ends with";
+    let refused = add(Some(PR), Some(merge(16, 'a'))).expect_err("another PR");
+    assert_eq!(refused, format!("{other} {PR}"));
+
+    assert_eq!(add(Some(PR), None), Ok(1));
+    assert_eq!(add(None, None), Ok(2));
+    for (n, ends) in [(1, PR), (2, "nothing")] {
+        let edit = Edit {
+            n,
+            what: None,
+            recommend: None,
+            details: Draft::default(),
+            button: Some(merge(16, 'a')),
+            no_button: false,
+        };
+        let refused = Desk::ask::<EditRoute, _>(desk.sending.clone(), BOSS, &edit).expect_err("another PR");
+        assert_eq!(refused, format!("{other} {ends}"));
+    }
+}
+
+/// Break: check the item's texts alone, and a workflow's input takes a key into the log.
+#[test]
+fn a_button_that_holds_a_credential_is_refused() {
+    let desk = Desk::new();
+    let sending = Sending {
+        secrets: Arc::new(Password),
+        ..desk.sending.clone()
+    };
+    let add = Add {
+        what: "Start the release.".to_owned(),
+        recommend: "yes".parse().expect("an answer"),
+        link: None,
+        details: whole(),
+        button: Some(Act::StartWorkflow {
+            repo: "ada/company".parse().expect("a repository"),
+            workflow: "release.yml".parse().expect("a workflow's file"),
+            branch: "main".to_owned(),
+            head: "a".repeat(40).parse().expect("a sha"),
+            inputs: [("key".to_owned(), "hunter2".to_owned())].into(),
+        }),
+    };
+    let refused = Desk::ask::<AddRoute, _>(sending, BOSS, &add).expect_err("a credential");
+    assert!(refused.contains("a password"), "{refused}");
+    assert_eq!(desk.listed(BOSS), Vec::<u32>::new());
+}
+
+/// A later `co` may write an act this one has no name for. Break: read it as an error, and the daemon doesn't start.
+#[test]
+fn an_item_whose_button_is_of_an_unknown_kind_reads_without_one() {
+    let line = r#"{"n":1,"by":"local_boss","at":"2026-12-18T12:00:00+00:00","what":"Merge the menu.","recommend":"yes","button":{"does":"water_the_plants","pots":3}}"#;
+    let item: Awaited = serde_json::from_str(line).expect("an item");
+    assert_eq!((item.n, item.button), (1, None));
+}
+
+/// PR 13 merged, PR 14 does not read. Break: log the item before the read, and one that nothing ends stands there; or
+/// leave the item's own sentence unmeasured.
+#[test]
+fn an_item_nothing_would_end_or_of_no_one_short_line_is_not_added() {
     let desk = Desk::new();
     let pr = |number: u32| format!("https://github.com/ada/company/pull/{number}");
     let over = ended(RunNow::default(), "success");
     desk.runs.lock().expect("the runs").insert(5, over);
+    let long = "a".repeat(LONGEST_TEXT + 1);
     for (what, on, said) in [
         ("Merge it.", Some(pr(13)), "was merged by ada already"),
         ("Merge it.", Some(pr(14)), "did not read on GitHub"),
@@ -258,6 +588,7 @@ fn an_item_nothing_would_end_or_of_more_than_one_line_is_not_added() {
         ("Start it.", Some(RUN.replace("/5", "/6")), "did not read on GitHub"),
         ("Merge it.\nThen rest.", None, "one line"),
         ("Merge it.\u{2028}Then rest.", None, "one line"),
+        (long.as_str(), None, "say it shorter"),
         ("  ", None, "empty"),
     ] {
         let refused = desk.add(BOSS, what, on.as_deref()).expect_err("a refusal");
@@ -455,7 +786,7 @@ fn an_item_added_before_its_run_waits_ends_with_the_approval() {
 #[test]
 fn a_follower_gets_the_list_at_once_and_again_only_when_it_changed() {
     let desk = Desk::new();
-    let Followed::List { changes, items } = desk.follow(BOSS, None, Duration::ZERO) else {
+    let Followed::List { changes, items, .. } = desk.follow(BOSS, None, Duration::ZERO) else {
         panic!("the first poll answers the list, empty or not");
     };
     assert_eq!(items, []);
@@ -468,11 +799,51 @@ fn a_follower_gets_the_list_at_once_and_again_only_when_it_changed() {
         (added, poll.join().expect("the poll"))
     });
     assert_eq!(parked, Ok(1));
-    let Followed::List { changes: later, items } = found else {
+    let Followed::List {
+        changes: later, items, ..
+    } = found
+    else {
         panic!("the add answers the poll: {found:?}");
     };
     assert_ne!(later, changes);
     assert_eq!(items.iter().map(|item| item.n).collect::<Vec<_>>(), [1]);
+}
+
+/// Break: compare the items alone, and a blocker to the owner shows only at the next item; or count a caller that holds
+/// no blockers as one that holds another set, and its polls never wait.
+#[test]
+fn a_blocker_raised_or_resolved_is_a_change_for_a_caller_that_reads_blockers() {
+    let desk = Desk::new();
+    let blocker = OwnersBlocker {
+        blocker: BlockerRef {
+            task: "T-0001".parse().expect("a task"),
+            id: "B1".to_owned(),
+        },
+        what: Some("Which menu?".to_owned()),
+        recommend: "the first".to_owned(),
+        since: desk.at(),
+        details: None,
+    };
+    let raised = || vec![blocker.clone()];
+    let Followed::List { changes, .. } = desk.follow(BOSS, None, Duration::ZERO) else {
+        panic!("the first poll answers the list");
+    };
+    let holding = |blockers| Follow {
+        known: Some(changes),
+        blockers,
+        poll: Duration::ZERO,
+    };
+    let found = desk.poll(BOSS, &holding(Some(Vec::new())), raised());
+    let list = |blockers| Followed::List {
+        changes,
+        items: Vec::new(),
+        blockers,
+    };
+    assert_eq!(found, list(raised()));
+    let held = holding(Some(vec![blocker.blocker.clone()]));
+    assert_eq!(desk.poll(BOSS, &held, raised()), Followed::Unchanged);
+    assert_eq!(desk.poll(BOSS, &held, Vec::new()), list(Vec::new()));
+    assert_eq!(desk.poll(BOSS, &holding(None), raised()), Followed::Unchanged);
 }
 
 /// Break: answer the list to whoever asks, and the mark stands in every session.
@@ -484,12 +855,12 @@ fn a_member_that_is_no_manager_follows_nothing() {
 }
 
 impl Desk {
-    fn new() -> Desk {
+    pub(crate) fn new() -> Desk {
         Desk::limited(StaffLimits::default())
     }
 
     /// The desk whose members never take what `limits` lists.
-    fn limited(limits: StaffLimits) -> Desk {
+    pub(crate) fn limited(limits: StaffLimits) -> Desk {
         let folder = tempfile::tempdir().expect("a folder");
         let history = History {
             tasks: "9a8b7c".into(),
@@ -504,7 +875,7 @@ impl Desk {
         let deliveries = Deliveries::open(folder.path().join(Deliveries::FILE), folder.path().join("projects"));
         let runs: Arc<Mutex<BTreeMap<u64, RunNow>>> = Arc::default();
         Desk {
-            _folder: folder,
+            folder,
             sending: Sending {
                 room: Arc::clone(&room),
                 staff: Arc::clone(&staff),
@@ -531,7 +902,11 @@ impl Desk {
     }
 
     /// `who`'s ask on route `R`, answered by `answer` as the wire carries it.
-    fn ask<R: Route, A: Answer<R> + 'static>(answer: A, who: &'static str, ask: &R::Ask) -> Result<R::Answer, String>
+    pub(crate) fn ask<R: Route, A: Answer<R> + 'static>(
+        answer: A,
+        who: &'static str,
+        ask: &R::Ask,
+    ) -> Result<R::Answer, String>
     where
         R::Ask: Serialize,
         R::Answer: DeserializeOwned,
@@ -545,7 +920,7 @@ impl Desk {
     }
 
     /// `from`'s ask to `to`, its id.
-    fn send(&self, from: &'static str, to: &str, text: &str) -> MessageId {
+    pub(crate) fn send(&self, from: &'static str, to: &str, text: &str) -> MessageId {
         let outgoing = Outgoing {
             address: to.to_owned(),
             text: text.to_owned(),
@@ -573,29 +948,58 @@ impl Desk {
     }
 
     /// The message `id` as the log holds it.
-    fn logged(&self, id: MessageId) -> Sent {
+    pub(crate) fn logged(&self, id: MessageId) -> Sent {
         let line = self.room.read(|mailroom| mailroom.line(id)).expect("it is logged");
         line.message().expect("the log reads")
     }
 
-    fn resolve(&self, who: &'static str, resolve: Resolve) -> Result<Resolved, String> {
+    pub(crate) fn resolve(&self, who: &'static str, resolve: Resolve) -> Result<Resolved, String> {
         Desk::ask::<ResolveRoute, _>(self.sending.clone(), who, &resolve)
     }
 
     /// The message `who`'s `resolve` sent, which resolved the ask it names.
-    fn resolved(&self, who: &'static str, resolve: Resolve) -> SentTo {
+    pub(crate) fn resolved(&self, who: &'static str, resolve: Resolve) -> SentTo {
         match self.resolve(who, resolve) {
             Ok(Resolved::Sent(sent)) => sent,
             other => panic!("no message sent: {other:?}"),
         }
     }
 
-    fn gate(&self, who: &'static str, gate: Gate) -> Result<Gating, String> {
+    pub(crate) fn gate(&self, who: &'static str, gate: Gate) -> Result<Gating, String> {
         Desk::ask::<GateRoute, _>(self.sending.clone(), who, &gate)
     }
 
+    fn self_merge(&self, who: &'static str, switch: SelfMergeSwitch) -> Result<SelfMerge, String> {
+        Desk::ask::<SelfMergeSwitchRoute, _>(self.sending.clone(), who, &switch)
+    }
+
+    fn hold(&self, who: &'static str, reason: &str) -> Result<(), String> {
+        let hold = HoldPr {
+            pr: PR.parse().expect("a pull request"),
+            reason: reason.to_owned(),
+        };
+        Desk::ask::<HoldRoute, _>(self.sending.clone(), who, &hold)
+    }
+
+    /// Who `who`'s word lets the pull request go for, or why it does not.
+    fn unhold(&self, who: &'static str) -> Result<Vec<String>, String> {
+        let pr = PR.parse().expect("a pull request");
+        let ended = Desk::ask::<UnholdRoute, _>(self.sending.clone(), who, &pr)?;
+        Ok(ended.into_iter().map(|hold| hold.by).collect())
+    }
+
+    /// The holds on the pull request, each by its member and its reason.
+    fn holds(&self) -> Vec<(String, String)> {
+        let prs = vec![PR.parse().expect("a pull request")];
+        let holds = Desk::ask::<HoldsRoute, _>(self.sending.clone(), ME, &prs).expect("the holds");
+        holds
+            .into_iter()
+            .map(|HeldPr { by, reason, .. }| (by, reason))
+            .collect()
+    }
+
     /// `who`'s open items once it read every message to it.
-    fn open(&self, who: &'static str) -> Vec<Item> {
+    pub(crate) fn open(&self, who: &'static str) -> Vec<Item> {
         let unread: Vec<MessageId> = self
             .room
             .read(|mailroom| mailroom.inbox(who).unread().map(|sent| sent.id).collect());
@@ -605,11 +1009,16 @@ impl Desk {
         Desk::ask::<OpenRoute, _>(self.reading.clone(), who, &()).expect("the queue")
     }
 
-    fn at(&self) -> At {
+    /// The log's folder.
+    pub(crate) fn messages(&self) -> PathBuf {
+        self.folder.path().join("messages")
+    }
+
+    pub(crate) fn at(&self) -> At {
         self.clock.now().into()
     }
 
-    fn wind(&self, by: SignedDuration) {
+    pub(crate) fn wind(&self, by: SignedDuration) {
         let mut now = self.clock.0.lock().expect("the clock");
         *now = now.checked_add(by).expect("a later moment");
     }
@@ -625,9 +1034,10 @@ fn lead_s(id: MessageId, at: At) -> Item {
     }
 }
 
-/// Break: filter `queue.open`'s asks on nothing, and the three asks older than the gate hold every forward step.
+/// Break: filter `queue.open`'s asks on nothing, and the three asks older than the gate keep each turn from ending.
+/// Break: hold a step on an ask, and what its member read refuses its next command.
 #[test]
-fn asks_older_than_the_gate_hold_no_step_and_their_member_is_told_them_once_by_id_and_sender() {
+fn asks_older_than_the_gate_hold_nothing_and_their_member_is_told_them_once_by_id_and_sender() {
     let desk = Desk::new();
     let older: Vec<MessageId> = ["the first secret plan", "the second", "the third"]
         .iter()
@@ -664,7 +1074,9 @@ fn asks_older_than_the_gate_hold_no_step_and_their_member_is_told_them_once_by_i
     );
 
     let new = desk.send(LEAD, "me", "a new one");
-    assert_eq!(desk.open(ME), [lead_s(new, desk.at())]);
+    let open = desk.open(ME);
+    assert_eq!(open, [lead_s(new, desk.at())]);
+    assert!(open.iter().all(|ask| ask.holds_a_turn() && !ask.holds_a_step()));
 }
 
 /// An ask that links one pull request names it with its sender, for a review of it to answer; the merge of that pull
@@ -691,6 +1103,8 @@ fn an_open_ask_names_the_review_that_answers_it() {
             sha: "1".repeat(40),
             tested_on: "2".repeat(40),
             joint: false,
+            unnamed: None,
+            by_itself: None,
         }),
     };
     Desk::ask::<SendRoute, _>(desk.sending.clone(), LEAD, &line).expect("a merge line");
@@ -1176,6 +1590,39 @@ fn no_member_resolves_another_member_s_ask() {
     assert_eq!(desk.open(ME), [lead_s(ask, desk.at())]);
 }
 
+/// Break: ask for a manager at the stop, and the member who sees a wrong merge can't end them; ask for none at the
+/// start, and anybody lets them go.
+#[test]
+fn a_manager_alone_lets_lines_merge_by_themselves_and_any_member_ends_it() {
+    let desk = Desk::new();
+    let stands = || Desk::ask::<SelfMergeRoute, _>(desk.sending.clone(), ME, &());
+    let refused = Err("a manager alone lets merge lines merge by themselves".to_owned());
+    assert_eq!(desk.self_merge(ME, SelfMergeSwitch::On), refused);
+    assert_eq!(stands(), Ok(SelfMerge::Off));
+
+    let on = desk.self_merge(BOSS, SelfMergeSwitch::On);
+    assert!(
+        matches!(&on, Ok(SelfMerge::On { at, .. }) if *at == desk.at()),
+        "{on:?}"
+    );
+    let records = || desk.room.read(Mailroom::seq);
+    let logged = records();
+    desk.wind(SignedDuration::from_mins(5));
+    assert_eq!(
+        desk.self_merge(BOSS, SelfMergeSwitch::On),
+        on,
+        "it stands since the first"
+    );
+    assert_eq!(records(), logged);
+    assert_eq!(stands(), on);
+
+    assert_eq!(desk.self_merge(ME, SelfMergeSwitch::Off), Ok(SelfMerge::Off));
+    assert_eq!(stands(), Ok(SelfMerge::Off));
+    let logged = records();
+    assert_eq!(desk.self_merge(ME, SelfMergeSwitch::Off), Ok(SelfMerge::Off));
+    assert_eq!(records(), logged);
+}
+
 /// Break: take the manager from the ask, or switch to the same state, and a developer turns the gate off or a manager's
 /// second switch logs a line that changes nothing.
 #[test]
@@ -1302,7 +1749,9 @@ fn an_answer_to_its_reader_s_own_message_wakes_the_reader_and_closes_once_read()
         notice: false,
         ask: false,
     };
-    let thanks = desk.resolved(LEAD, thanks).id;
+    let thanks = desk.resolved(LEAD, thanks);
+    assert_eq!(thanks.line, None, "it answers no merge line");
+    let thanks = thanks.id;
     let unread = Desk::ask::<OpenRoute, _>(desk.reading.clone(), ME, &()).expect("the queue");
     assert!(
         matches!(unread.as_slice(), [item @ Item::Unread { id, wake: Wake::Now, .. }] if *id == thanks && item.holds_a_turn()),
@@ -1376,4 +1825,69 @@ fn to_lead(item: MessageId, both: bool) -> Resolve {
         notice: both,
         ask: both,
     }
+}
+
+/// `by`'s hold for `reason`, as `pr.holds` names it.
+fn held(by: &str, reason: &str) -> (String, String) {
+    (by.to_owned(), reason.to_owned())
+}
+
+/// Break: let any member end every hold, and a colleague lifts the stop of a finding they never saw; keep the last hold
+/// alone, and the second member's word drops the first one's.
+#[test]
+fn a_pull_request_is_held_until_each_who_holds_it_or_the_manager_lets_it_go() {
+    let desk = Desk::new();
+    desk.hold(ME, "it loses a verdict").expect("a hold");
+    desk.hold(OTHER, "it reads the wrong file").expect("a second member's");
+    desk.hold(ME, "it loses two verdicts").expect("the first one's again");
+    let both = [
+        held("other", "it reads the wrong file"),
+        held("me", "it loses two verdicts"),
+    ];
+    assert_eq!(desk.holds(), both);
+
+    let refused = desk.unhold(LEAD).expect_err("the lead holds nothing");
+    assert!(
+        refused.contains("other holds") && refused.contains("it loses two verdicts"),
+        "{refused}"
+    );
+    assert_eq!(desk.holds(), both);
+
+    assert_eq!(desk.unhold(ME), Ok(vec!["me".to_owned()]));
+    assert_eq!(desk.holds(), [held("other", "it reads the wrong file")]);
+    assert_eq!(desk.unhold(BOSS), Ok(vec!["other".to_owned()]));
+    assert_eq!(desk.holds(), []);
+    let refused = desk.unhold(BOSS).expect_err("nothing is held");
+    assert!(refused.contains("nobody holds"), "{refused}");
+}
+
+/// Break: fold no hold as the log is opened, and a daemon's restart lets every pull request go.
+#[test]
+fn a_hold_outlasts_a_restart() {
+    let desk = Desk::new();
+    desk.hold(ME, "it loses a verdict").expect("a hold");
+    let pr: PullRequestRef = PR.parse().expect("a pull request");
+    let again = Mailroom::open(&desk.folder.path().join("messages")).expect("a reopen");
+    let reasons: Vec<&str> = again.pr_holds(&pr).iter().map(|hold| hold.reason.as_str()).collect();
+    assert_eq!(reasons, ["it loses a verdict"]);
+}
+
+/// Break: take a hold without its reason, and whoever is refused the merge learns nothing; drop one of the other checks,
+/// and its text goes into the log for good.
+#[test]
+fn a_hold_says_why_in_one_short_line_without_a_credential() {
+    let mut desk = Desk::new();
+    desk.sending.secrets = Arc::new(Password);
+    let long = "a".repeat(LONGEST_TEXT + 1);
+    for (reason, why) in [
+        (" ", "says why"),
+        ("it loses rows\nsee the log", "one line"),
+        (long.as_str(), "characters"),
+        ("the login hunter2 is in it", "a credential (a password)"),
+    ] {
+        let refused = desk.hold(ME, reason).expect_err("a reason the log must not keep");
+        assert!(refused.contains(why), "{refused}");
+    }
+    assert_eq!(desk.holds(), []);
+    desk.hold(ME, &long[1..]).expect("the longest reason");
 }

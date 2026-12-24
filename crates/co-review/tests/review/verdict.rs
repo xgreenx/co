@@ -12,8 +12,8 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use co_core::{
-    Assigned, Body, Build, Config, Decision, Event, Fix, GateName, Group, Joined, PrState, PullRequestRef, Scope, Tags,
-    Trigger, Verdict,
+    Assigned, Body, Build, Config, Decision, Event, Fix, GateName, Group, Joined, PrLinked, PrState, PullRequestRef,
+    Scope, Tags, Trigger, Verdict,
 };
 use co_fixtures::github::{FakeGitHub, opened};
 use co_fixtures::store::{command, repository};
@@ -25,14 +25,15 @@ use co_review::change::Checkout;
 use co_review::company::{Company, CompanyError};
 use co_review::diff::DiffAsk;
 use co_review::findings::Findings;
+use co_review::holds::Untold;
 use co_review::live::{AtHead, Live, Read};
-use co_review::verdict::Judgment;
+use co_review::verdict::{Judgment, Word};
 use co_store::roster::{CLAUDE, Change, FOLDER, Session};
 use co_store::store::StoreError;
 use co_store::task::{Carries, NoCarry, Task, Tasks};
 
 use crate::findings::{Doc, FIXED, Found, Judged, KEPT};
-use crate::fixture::{Outcome, Refused, Tree, member};
+use crate::fixture::{HOLDS_TOKEN, Outcome, Refused, Tree, member, token};
 
 mod lock;
 
@@ -125,6 +126,8 @@ impl Bench {
             store: self.folder.store(),
             session,
             carry: Box::new(None::<Carry<'_>>),
+            holds: Box::new(Untold),
+            questions: Box::new(Untold),
         }
     }
 
@@ -152,6 +155,7 @@ impl Bench {
             text: None,
             live: None,
             typed: None,
+            words: &[],
             clone: None,
         }
     }
@@ -313,6 +317,34 @@ fn a_seat_records_typed_fields_with_no_run_file() -> Outcome {
     .to_json()?;
     let back = Event::from_json(&line)?.ok_or("a verdict line")?;
     assert_eq!(back.body, verdict.into());
+    Ok(())
+}
+
+/// A verdict whose note, message or finding holds a credential records nothing. Breaks, each red on its own: drop the
+/// check of the note, of the message, or of the text the findings render to.
+#[test]
+fn a_verdict_that_holds_a_credential_is_refused_wherever_it_stands() -> Outcome {
+    let bench = Bench::seated(&["developer"])?;
+    let told = format!("read with {}", token());
+    let noted = Judgment {
+        note: &told,
+        ..bench.approve()
+    };
+    assert_eq!(bench.verdict("peer", noted).refused(), HOLDS_TOKEN, "in the note");
+    let messaged = Judgment {
+        text: Some(&told),
+        ..bench.approve()
+    };
+    assert_eq!(bench.verdict("peer", messaged).refused(), HOLDS_TOKEN, "in the message");
+    let found = Found { text: &told, ..KEPT };
+    let typed = bench.typed(&Doc::of("changes", &[found]))?;
+    let reviewed = Judgment {
+        typed: Some(&typed),
+        ..bench.ask()
+    };
+    assert_eq!(bench.verdict("peer", reviewed).refused(), HOLDS_TOKEN, "in a finding");
+    assert!(bench.load()?.on_pr().is_empty());
+    assert_eq!(bench.thread(), "");
     Ok(())
 }
 
@@ -491,8 +523,8 @@ fn a_typed_verdict_at_another_head_than_the_live_one_is_refused() -> Outcome {
             format!(
                 "{URL} is at {HEAD}, so {noun} at {OLD} is not recorded: read {}..{} first, then {decision} with \
                  --sha {HEAD}",
-                &OLD[..12],
-                &HEAD[..12]
+                &OLD[..7],
+                &HEAD[..7]
             )
         );
     }
@@ -545,6 +577,7 @@ fn after_its_own_changes_a_seat_judges_each_finding_and_names_the_one_carrying_a
         finding: 2,
         fixed: false,
         again: Some(1),
+        decided: None,
     };
     let carried = bench.typed(&Doc::of("changes", &[moved]).after(&[FIXED, open]))?;
     bench.verdict(
@@ -567,6 +600,105 @@ fn after_its_own_changes_a_seat_judges_each_finding_and_names_the_one_carrying_a
             ..bench.ask()
         },
     )?;
+    Ok(())
+}
+
+/// A finding the team lead leaves open is approved over as decided, never as fixed, and the thread shows the lead's
+/// message, with a warning for one that is older than the finding or speaks of something else. Breaks: take a word from
+/// any member; take the PR's author for its lead; let the security auditor's finding be left open; name the message by
+/// its id alone.
+#[test]
+fn a_finding_the_lead_leaves_open_is_approved_over_in_the_lead_s_own_word() -> Outcome {
+    let bench = Bench::shipped()?;
+    let changes = bench.typed(&Doc::of("changes", &[KEPT]))?;
+    let left = bench.typed(&Doc::of("approve", &[]).after(&[Judged {
+        fixed: false,
+        decided: Some("M-0007"),
+        ..FIXED
+    }]))?;
+    let word = |key: &str| -> Outcome<[Word; 1]> {
+        Ok([Word {
+            id: "M-0007".to_owned(),
+            from: format!("local_{key}").parse()?,
+            at: "2999-01-01T00:00:00+00:00".parse()?,
+            text: format!("\n**Finding 1 stays open.**\nIt is on {URL}."),
+        }])
+    };
+    let lead = word("team-lead")?;
+    let approve = |key, words: &[Word]| {
+        bench.verdict(
+            key,
+            Judgment {
+                typed: Some(&left),
+                words,
+                ..bench.ask()
+            },
+        )
+    };
+    for key in ["peer", "security-auditor"] {
+        bench.verdict(
+            key,
+            Judgment {
+                typed: Some(&changes),
+                ..bench.ask()
+            },
+        )?;
+    }
+    assert_eq!(
+        approve("peer", &[]).refused(),
+        "M-0007 was not read: name a message you sent or received"
+    );
+    assert_eq!(
+        approve("peer", &word("architect")?).refused(),
+        format!(
+            "M-0007 is no word of the team lead of {}: only the lead leaves a finding open",
+            bench.task
+        )
+    );
+    assert_eq!(
+        approve("security-auditor", &lead).refused(),
+        "M-0007 leaves a finding of the security-auditor open: it is fixed, or carried on"
+    );
+    approve("peer", &lead)?;
+    assert!(bench.thread().trim_end().ends_with(
+        "Prior findings:\n- 1: not fixed, the team lead leaves it open in M-0007, sent \
+                 2999-01-01T00:00:00+00:00: \"**Finding 1 stays open.**\""
+    ));
+    let again = || {
+        bench.verdict(
+            "peer",
+            Judgment {
+                typed: Some(&changes),
+                ..bench.ask()
+            },
+        )
+    };
+    again()?;
+    let [mut wrong] = word("team-lead")?;
+    wrong.at = "2020-01-01T00:00:00+00:00".parse()?;
+    wrong.text = "x".repeat(201);
+    approve("peer", &[wrong])?;
+    let thread = bench.thread();
+    let shown = format!("M-0007, sent 2020-01-01T00:00:00+00:00: \"{}\"…\n", "x".repeat(200));
+    let (_, warned) = thread.split_once(&shown).ok_or("the wrong word is not shown")?;
+    assert!(
+        warned.starts_with("  Warning: it is older than the finding, made at "),
+        "{warned}"
+    );
+    let astray = format!("\n  Warning: it names neither {URL} nor {}", bench.task);
+    assert!(warned.trim_end().ends_with(&astray), "{warned}");
+    again()?;
+    let linked = PrLinked {
+        url: URL.to_owned(),
+        author: String::new(),
+    };
+    bench
+        .folder
+        .append(&bench.task, &member("team-lead"), linked.into(), None)?;
+    assert_eq!(
+        approve("peer", &lead).refused(),
+        format!("M-0007 is from the author of {URL}, who decides no finding on it")
+    );
     Ok(())
 }
 
@@ -958,8 +1090,8 @@ fn an_approve_names_the_live_head() -> Outcome {
             format!(
                 "{URL} is at {HEAD}, so an approve at {OLD} is not recorded: read {}..{} first, then approve with \
                  --sha {HEAD}",
-                &OLD[..12],
-                &HEAD[..12]
+                &OLD[..7],
+                &HEAD[..7]
             ),
             "{key}"
         );
@@ -1107,7 +1239,7 @@ fn a_release_and_a_route_verdict_record_without_github() -> Outcome {
         on_behalf: Some("release-operator"),
         ..bench.ask()
     })?;
-    let shas: Vec<Option<String>> = task.verdicts.iter().map(|v| v.body.sha.clone()).collect();
+    let shas: Vec<Option<String>> = task.verdicts().map(|v| v.body.sha.clone()).collect();
     assert_eq!(shas[shas.len() - 2..], [None, Some(OLD.to_owned())]);
     Ok(())
 }
@@ -1137,7 +1269,7 @@ fn one_write_carries_the_verdict_and_its_message_under_the_subagent_s_name() -> 
     let thread = bench.thread();
     assert!(thread.contains(&format!(
         "· team-lead (arch-58) at {} · changes\n\n## Finding\nThe lock leaks.\n",
-        &HEAD[..12]
+        &HEAD[..7]
     )));
     assert!(
         !thread.contains("lock order"),
@@ -1403,6 +1535,38 @@ fn a_since_read_needs_the_clone_and_records_its_base_and_size() -> Outcome {
     let back = Event::from_json(&line(last)?)?.ok_or("a verdict line")?;
     assert_eq!(back.body, last.clone().into());
     assert!(line(whole)?.contains(r#","read":"whole"}"#), "{}", line(whole)?);
+    Ok(())
+}
+
+/// Both name the change without what the merge brought. Break: record or print the step from the last head.
+#[test]
+fn a_since_read_over_a_merge_of_the_base_records_and_prints_one_change() -> Outcome {
+    let mut clone = Clone::open(100)?;
+    let path = clone.path.clone();
+    clone.typed("peer", clone.heads.last().ok_or("a head")?, Typed::whole())?;
+    path.git(&["checkout", "-q", "-b", "trunk", &clone.base])?;
+    path.put("d.txt", &"on the base\n".repeat(2000))?;
+    let tip = path.commit("the base moves on")?;
+    path.git(&["checkout", "-q", "main"])?;
+    path.git(&["merge", "-q", "--no-edit", "trunk"])?;
+    path.put("c.txt", "the PR's own\n")?;
+    let head = path.commit("one more file")?;
+    let start = path.git(&["rev-parse", "HEAD~"])?.trim().to_owned();
+    clone.base = tip.clone();
+    clone.heads.push(head.clone());
+    let own = clone.tree_diff(&start, &head)?;
+    let printed = clone.diff("peer", true, None)?;
+    assert!(
+        printed.contains(&format!("\nmerged since: {tip} of main; ")),
+        "{printed}"
+    );
+    assert!(
+        printed.ends_with(&format!("files:\nc.txt\n\n{}", String::from_utf8(own.clone())?)),
+        "{printed}"
+    );
+    let task = clone.typed("peer", &head, Typed::since_approve())?;
+    let bytes = task.on_pr().last().ok_or("a verdict")?.since_bytes;
+    assert_eq!(bytes, own.len() as u64);
     Ok(())
 }
 

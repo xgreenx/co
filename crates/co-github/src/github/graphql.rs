@@ -2,17 +2,19 @@
 //! into.
 
 use std::collections::{BTreeMap, HashMap, HashSet};
+use std::hash::Hash;
 
-use co_core::{At, PrState};
-use indexmap::IndexSet;
-use serde::Deserialize;
-use serde::de::DeserializeOwned;
+use co_core::{At, Conclusion, PrState, PullRequestRef, Sha};
+use indexmap::{IndexMap, IndexSet};
+use serde::de::{DeserializeOwned, IgnoredAny};
+use serde::{Deserialize, Deserializer};
 
-use crate::github::actions::{Annotation, Conclusion};
+use crate::github::actions::Annotation;
 use crate::github::login::{FirstLine, Login};
 use crate::github::pull_request::{
-    Activity, Asked, Association, Base, Ci, Head, LinkState, MergeMethods, Note, Settlement,
+    Activity, Asked, Association, Base, Ci, Head, LinkState, MergeMethods, Merged, Note, Settlement, Title,
 };
+use crate::github::reader::Reader;
 use crate::github::stamp::Stamp;
 use crate::github::state::{MergeStatus, ReviewDecision, RollupState};
 
@@ -24,6 +26,14 @@ pub(crate) trait Fragment: DeserializeOwned {
     const TEXT: &'static str;
     /// PRs per query.
     const BATCH: usize;
+    /// Who may read all of it.
+    const READER: Reader = Reader::App;
+
+    /// Whether the App sees here what the login `gh` holds would. GitHub names a member of an organization who shows
+    /// the membership to nobody a contributor or a stranger to it, and says nothing of it.
+    fn whole(&self) -> bool {
+        true
+    }
 }
 
 /// PRs per query that reads up to 200 comments and reviews each.
@@ -99,6 +109,11 @@ impl Author {
     pub(crate) fn bot(&self) -> bool {
         self.bot
     }
+
+    /// Whether the App sees how `author` stands to a repository: a tie it names holds, and no bot has one.
+    fn tied(author: Option<&Author>, association: Association) -> bool {
+        association.inside() || author.is_none_or(Author::bot)
+    }
 }
 
 /// An account by login alone: a commit's user, whose login marks an app, or who merged.
@@ -134,17 +149,25 @@ struct CommitRaw {
 }
 
 #[derive(Debug, Deserialize)]
-struct GitActor {
+pub(crate) struct GitActor {
     user: Option<Named>,
+}
+
+impl GitActor {
+    /// The account GitHub ties it to.
+    pub(crate) fn account(self) -> Option<Login> {
+        self.user.map(|user| user.login).filter(|login| !login.is_empty())
+    }
 }
 
 /// A comment on a PR's conversation.
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct CommentRaw {
+pub(crate) struct CommentRaw {
     author: Option<Author>,
     author_association: Association,
     created_at: Stamp,
+    last_edited_at: Option<Stamp>,
     url: String,
     body: String,
 }
@@ -155,6 +178,7 @@ struct ReviewRaw {
     author: Option<Author>,
     author_association: Association,
     submitted_at: Option<Stamp>,
+    last_edited_at: Option<Stamp>,
     url: String,
     body: String,
     comments: Count,
@@ -164,6 +188,23 @@ impl Fragment for ActivityRaw {
     const NAME: &'static str = "Activity";
     const TEXT: &'static str = include_str!("../../graphql/activity.graphql");
     const BATCH: usize = PR_BATCH;
+
+    fn whole(&self) -> bool {
+        let comments = self
+            .comments
+            .nodes
+            .iter()
+            .map(|c| (c.author.as_ref(), c.author_association));
+        let reviews = self
+            .reviews
+            .nodes
+            .iter()
+            .map(|r| (r.author.as_ref(), r.author_association));
+        let mut posts = comments
+            .chain(reviews)
+            .chain([(self.author.as_ref(), self.author_association)]);
+        posts.all(|(author, association)| Author::tied(author, association))
+    }
 }
 
 /// A comment or a review as a note reads it.
@@ -171,6 +212,7 @@ pub(crate) struct Post {
     pub(crate) author: Option<Author>,
     pub(crate) association: Association,
     pub(crate) at: Stamp,
+    pub(crate) edited: Option<Stamp>,
     pub(crate) url: String,
     pub(crate) says: bool,
     pub(crate) body: String,
@@ -185,6 +227,7 @@ impl From<Post> for Note {
             bot: author.bot(),
             author: author.login,
             at: post.at.0,
+            edited: post.edited.map(|stamp| stamp.0),
             url: post.url,
             says: post.says,
             agent,
@@ -203,6 +246,7 @@ impl From<CommentRaw> for Note {
             author: comment.author,
             association: comment.author_association,
             at: comment.created_at,
+            edited: comment.last_edited_at,
             url: comment.url,
             body: comment.body,
         })
@@ -227,6 +271,7 @@ impl From<ActivityRaw> for Activity {
                 Some(login) if !login.is_empty() && !login.is_owner() && !login.is_app() => foreign.push(Note {
                     author: login,
                     at: c.committed_date.0,
+                    edited: None,
                     url: c.url,
                     bot: false,
                     says: true,
@@ -245,6 +290,7 @@ impl From<ActivityRaw> for Activity {
                 author: r.author,
                 association: r.author_association,
                 at: r.submitted_at?,
+                edited: r.last_edited_at,
                 url: r.url,
                 body: r.body,
             }))
@@ -304,11 +350,7 @@ impl RuledRef {
         let rules = self.rules.map(|rules| rules.nodes).unwrap_or_default();
         let checks = rules.into_iter().filter_map(|rule| rule.parameters);
         let names = checks.flat_map(|asked| asked.required_status_checks);
-        names
-            .map(|check| check.context)
-            .collect::<IndexSet<_>>()
-            .into_iter()
-            .collect()
+        first_of_each(names.map(|check| check.context))
     }
 }
 
@@ -330,6 +372,98 @@ struct Rollup {
     contexts: Option<Nodes<Context>>,
 }
 
+/// A check's conclusion in GraphQL's spelling, uppercase; none for a check that runs.
+fn uppercase<'de, D: Deserializer<'de>>(found: D) -> Result<Option<Conclusion>, D::Error> {
+    let text = Option::<String>::deserialize(found)?;
+    Ok(text.and_then(|text| text.to_lowercase().parse().ok()))
+}
+
+impl Rollup {
+    /// The newest run of each check, in the checks' first order. A run a later one took over stays in GitHub's list, and
+    /// its end says nothing of the head any more. Once a workflow runs anew, each check of its run before is taken over,
+    /// also one the new run has not come to: GitHub lists a job that waits for others only when it may start.
+    fn newest(&self) -> Vec<&Context> {
+        let listed = || self.contexts.iter().flat_map(|contexts| &contexts.nodes);
+        let runs = Self::newest_by(listed(), |context| context.suite().map(Suite::source));
+        let current = listed().filter(|context| {
+            let suite = context.suite();
+            suite.is_none_or(|suite| runs.get(&Some(suite.source())).and_then(|run| run.suite()) == Some(suite))
+        });
+        let checks = Self::newest_by(current, |context| {
+            (context.name(), context.suite().map(|suite| &suite.id))
+        });
+        checks.into_values().collect()
+    }
+
+    /// The newest of the `contexts` that share a key.
+    fn newest_by<'a, K: Eq + Hash>(
+        contexts: impl Iterator<Item = &'a Context>,
+        key: impl Fn(&'a Context) -> K,
+    ) -> IndexMap<K, &'a Context> {
+        let mut newest = IndexMap::new();
+        for context in contexts {
+            let held = newest.entry(key(context)).or_insert(context);
+            if context.age() >= held.age() {
+                *held = context;
+            }
+        }
+        newest
+    }
+
+    /// How the checks stand together, by the newest run of each. GitHub's own word counts the runs before it, so it
+    /// holds only while there are none.
+    fn state(&self) -> Option<RollupState> {
+        let newest = self.newest();
+        let listed = self.contexts.as_ref().map_or(0, |contexts| contexts.nodes.len());
+        if newest.len() == listed {
+            return self.state;
+        }
+        Some(if newest.iter().any(|context| context.failed()) {
+            RollupState::Failure
+        } else if newest.iter().all(|context| context.passed()) {
+            RollupState::Success
+        } else {
+            RollupState::Pending
+        })
+    }
+}
+
+/// The check runs that one event started together.
+#[derive(Debug, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Suite {
+    id: String,
+    created_at: Option<Stamp>,
+    app: Option<SuiteApp>,
+    workflow_run: Option<SuiteRun>,
+}
+
+impl Suite {
+    /// What starts such a suite. Two workflows, or two events, may each run a check of one name, and neither run stands
+    /// for the other.
+    fn source(&self) -> (Option<&SuiteApp>, Option<&SuiteRun>) {
+        (self.app.as_ref(), self.workflow_run.as_ref())
+    }
+}
+
+/// The app that runs the checks of a suite.
+#[derive(Debug, PartialEq, Eq, Hash, Deserialize)]
+struct SuiteApp {
+    slug: String,
+}
+
+/// The workflow a suite runs and the event that started it.
+#[derive(Debug, PartialEq, Eq, Hash, Deserialize)]
+struct SuiteRun {
+    event: String,
+    workflow: SuiteWorkflow,
+}
+
+#[derive(Debug, PartialEq, Eq, Hash, Deserialize)]
+struct SuiteWorkflow {
+    id: String,
+}
+
 /// One check of a rollup: a check run with its conclusion and its end, or a commit status with its state and when it was
 /// set.
 #[derive(Debug, Deserialize)]
@@ -338,9 +472,11 @@ enum Context {
     CheckRun {
         id: String,
         name: String,
-        #[serde(default, deserialize_with = "Conclusion::uppercase")]
+        #[serde(default, deserialize_with = "uppercase")]
         conclusion: Option<Conclusion>,
+        started_at: Option<Stamp>,
         completed_at: Option<Stamp>,
+        check_suite: Option<Box<Suite>>,
     },
     StatusContext {
         context: String,
@@ -387,6 +523,31 @@ impl Context {
         }
     }
 
+    /// The suite of a check run; none of a commit status.
+    fn suite(&self) -> Option<&Suite> {
+        match self {
+            Self::CheckRun { check_suite, .. } => check_suite.as_deref(),
+            Self::StatusContext { .. } => None,
+        }
+    }
+
+    /// Its place among the runs it is told apart from, the newest last: by when its suite was made, since a late job of an
+    /// older suite may start after the first ones of a newer. In one suite a run that waits to start is newer than each
+    /// that started, and of two from one second the one that has not passed counts.
+    fn age(&self) -> (Option<At>, bool, Option<At>, bool) {
+        let made = self.suite().and_then(|suite| suite.created_at);
+        let began = match self {
+            Self::CheckRun {
+                started_at,
+                completed_at,
+                ..
+            } => started_at.or(*completed_at),
+            Self::StatusContext { created_at, .. } => *created_at,
+        };
+        let [made, began] = [made, began].map(|stamp| stamp.map(|stamp| stamp.0));
+        (made, began.is_none(), began, !self.passed())
+    }
+
     /// When it ended, passed or failed.
     fn ended(&self) -> Option<At> {
         let ended = match self {
@@ -394,6 +555,16 @@ impl Context {
             Self::StatusContext { created_at, .. } => created_at,
         };
         ended.map(|stamp| stamp.0)
+    }
+
+    /// Since when it is owed: a check that failed since it ended, one that runs since it started; none for one that
+    /// passed.
+    fn owed(&self) -> Option<At> {
+        match self {
+            _ if self.passed() => None,
+            Self::CheckRun { started_at, .. } if !self.failed() => started_at.map(|stamp| stamp.0),
+            _ => self.ended(),
+        }
     }
 
     fn failed(&self) -> bool {
@@ -431,17 +602,15 @@ impl Context {
 }
 
 impl ChecksRaw {
-    /// The id of each failed check run of its head.
+    /// The id of each check run of its head that failed and that no later run took over.
     pub(crate) fn failed_runs(&self) -> impl Iterator<Item = &str> {
         let rollups = self
             .head
             .nodes
             .iter()
             .filter_map(|node| node.commit.status_check_rollup.as_ref());
-        let contexts = rollups
-            .filter_map(|rollup| rollup.contexts.as_ref())
-            .flat_map(|c| &c.nodes);
-        contexts.filter(|c| c.failed()).filter_map(Context::run)
+        let newest = rollups.flat_map(Rollup::newest);
+        newest.filter(|c| c.failed()).filter_map(Context::run)
     }
 }
 
@@ -449,11 +618,13 @@ impl Fragment for ChecksRaw {
     const NAME: &'static str = "Checks";
     const TEXT: &'static str = include_str!("../../graphql/checks.graphql");
     const BATCH: usize = PR_BATCH;
+    // The App's token may not read a commit's statuses, which stand among its checks.
+    const READER: Reader = Reader::Holder;
 }
 
 /// Names in their first order, each once.
-fn first_of_each<'a>(names: impl Iterator<Item = &'a str>) -> Vec<String> {
-    names.collect::<IndexSet<_>>().into_iter().map(str::to_owned).collect()
+fn first_of_each<N: Eq + Hash + Into<String>>(names: impl Iterator<Item = N>) -> Vec<String> {
+    names.collect::<IndexSet<_>>().into_iter().map(Into::into).collect()
 }
 
 impl Ci {
@@ -461,46 +632,37 @@ impl Ci {
     /// billing; None for a PR with no commit.
     pub(crate) fn of(raw: ChecksRaw, refused: &HashSet<String>) -> Option<Self> {
         let commit = raw.head.nodes.into_iter().next()?.commit;
-        let (state, contexts) = match commit.status_check_rollup {
-            Some(rollup) => (rollup.state, rollup.contexts.map(|c| c.nodes).unwrap_or_default()),
-            None => (None, Vec::new()),
-        };
+        let rollup = commit.status_check_rollup.as_ref();
+        let state = rollup.and_then(Rollup::state);
+        let contexts = rollup.map(Rollup::newest).unwrap_or_default();
+        let runs = || contexts.iter().copied();
         let refused = |c: &Context| c.run().is_some_and(|run| refused.contains(run));
-        let failed_itself = |name: &str| {
-            contexts
-                .iter()
-                .any(|c| c.name() == name && c.failed() && !c.cancelled())
+        let failed_itself = |name: &str| runs().any(|c| c.name() == name && c.failed() && !c.cancelled());
+        let failed = || {
+            let ran = runs().filter(|c| c.failed() && !refused(c));
+            ran.filter_map(Context::ended)
         };
         Some(Self {
             head: commit.oid,
             draft: raw.is_draft,
             state,
-            failing: first_of_each(contexts.iter().filter(|c| c.failed()).map(Context::name)),
-            refused: first_of_each(contexts.iter().filter(|c| refused(c)).map(Context::name)),
-            failed: contexts
-                .iter()
-                .filter(|c| c.failed() && !refused(c))
-                .filter_map(Context::ended)
-                .min(),
+            failing: first_of_each(runs().filter(|c| c.failed()).map(Context::name)),
+            refused: first_of_each(runs().filter(|c| refused(c)).map(Context::name)),
+            failed: failed().min(),
+            last_owed: runs().filter(|c| !refused(c)).filter_map(Context::owed).max(),
             cancelled: first_of_each(
-                contexts
-                    .iter()
+                runs()
                     .filter(|c| c.cancelled())
                     .map(Context::name)
                     .filter(|name| !failed_itself(name)),
             ),
-            running: first_of_each(
-                contexts
-                    .iter()
-                    .filter(|c| !c.failed() && !c.passed())
-                    .map(Context::name),
-            ),
+            running: first_of_each(runs().filter(|c| !c.failed() && !c.passed()).map(Context::name)),
             required: raw.base_ref.map(RuledRef::required).unwrap_or_default(),
             opener: raw.author.map_or_else(Login::ghost, |a| a.login),
             branch: raw.head_ref_name,
             base: raw.base_ref_name,
             cross: raw.is_cross_repository,
-            passed: first_of_each(contexts.iter().filter(|c| c.passed()).map(Context::name)),
+            passed: first_of_each(runs().filter(|c| c.passed()).map(Context::name)),
         })
     }
 }
@@ -514,6 +676,8 @@ pub(crate) struct MergeStateRaw {
     pub(crate) can_be_rebased: bool,
     pub(crate) state: PrState,
     pub(crate) base_ref_name: String,
+    /// None while nobody set it to merge by itself.
+    pub(crate) auto_merge_request: Option<IgnoredAny>,
     pub(crate) base_repository: BaseRepository,
 }
 
@@ -562,6 +726,74 @@ impl Fragment for BaseRaw {
     const BATCH: usize = STATE_BATCH;
 }
 
+/// The PRs each of a PR's commits belongs to.
+#[derive(Debug, Deserialize)]
+pub(crate) struct MergedBelowRaw {
+    commits: Nodes<HeldCommit>,
+}
+
+#[derive(Debug, Deserialize)]
+struct HeldCommit {
+    commit: Holders,
+}
+
+#[derive(Debug, Deserialize)]
+struct Holders {
+    #[serde(rename = "associatedPullRequests")]
+    prs: Nodes<Holder>,
+}
+
+/// One PR a commit belongs to.
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Holder {
+    number: u64,
+    head_ref_oid: Sha,
+    base_ref_name: String,
+    /// None where that repository is gone.
+    base_repository: Option<HolderRepo>,
+    /// None for a PR not merged.
+    merge_commit: Option<Landed>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct HolderRepo {
+    name_with_owner: String,
+}
+
+#[derive(Debug, Deserialize)]
+struct Landed {
+    oid: Sha,
+}
+
+impl Fragment for MergedBelowRaw {
+    const NAME: &'static str = "MergedBelow";
+    const TEXT: &'static str = include_str!("../../graphql/merged-below.graphql");
+    const BATCH: usize = 1;
+}
+
+impl MergedBelowRaw {
+    /// The merged PRs among them, each once, but for `pr` itself and those of another repository.
+    pub(crate) fn others(self, pr: &PullRequestRef) -> Vec<Merged> {
+        let holders = self.commits.nodes.into_iter().flat_map(|held| held.commit.prs.nodes);
+        let ours = holders.filter(|holder| {
+            let of = holder.base_repository.as_ref();
+            of.is_some_and(|of| of.name_with_owner.eq_ignore_ascii_case(pr.repo.as_str()))
+        });
+        let merged = ours.filter(|holder| holder.number != pr.number).filter_map(|holder| {
+            let merged = Merged {
+                number: holder.number,
+                head: holder.head_ref_oid,
+                base: holder.base_ref_name,
+                landed: holder.merge_commit?.oid,
+            };
+            Some((merged.number, merged))
+        });
+        merged.collect::<BTreeMap<_, _>>().into_values().collect()
+    }
+}
+
 impl From<BaseRaw> for Base {
     fn from(BaseRaw { branch, tip }: BaseRaw) -> Self {
         Self { branch, tip }
@@ -578,6 +810,7 @@ pub(crate) struct HeadRaw {
     changed_files: u64,
     state: PrState,
     is_draft: bool,
+    is_cross_repository: bool,
     author: Option<Author>,
     author_association: Association,
     base_ref_name: String,
@@ -626,6 +859,10 @@ impl Fragment for HeadRaw {
     const NAME: &'static str = "Head";
     const TEXT: &'static str = include_str!("../../graphql/head.graphql");
     const BATCH: usize = PR_BATCH;
+
+    fn whole(&self) -> bool {
+        Author::tied(self.author.as_ref(), self.author_association)
+    }
 }
 
 impl From<HeadRaw> for Head {
@@ -642,6 +879,7 @@ impl From<HeadRaw> for Head {
             files: raw.changed_files,
             state: raw.state,
             draft: raw.is_draft,
+            fork: raw.is_cross_repository,
             author: raw.author.map_or_else(Login::ghost, |author| author.login),
             member: raw.author_association.inside(),
             base: raw.base_ref_name,
@@ -698,6 +936,9 @@ impl From<StateRaw> for LinkState {
 #[serde(rename_all = "camelCase")]
 pub(crate) struct SettledRaw {
     state: PrState,
+    title: String,
+    author: Option<Author>,
+    author_association: Association,
     merged_at: Option<Stamp>,
     merged_by: Option<Named>,
     closed_at: Option<Stamp>,
@@ -711,13 +952,22 @@ impl Fragment for SettledRaw {
     const NAME: &'static str = "Settled";
     const TEXT: &'static str = include_str!("../../graphql/settled.graphql");
     const BATCH: usize = STATE_BATCH;
+
+    fn whole(&self) -> bool {
+        Author::tied(self.author.as_ref(), self.author_association)
+    }
 }
 
 impl From<SettledRaw> for Settlement {
     fn from(raw: SettledRaw) -> Self {
         let merged = raw.state == PrState::Merged;
+        let opener = raw.author.unwrap_or_else(Author::ghost).login;
         Self {
             state: raw.state,
+            title: Title {
+                text: raw.title,
+                outside: !raw.author_association.inside() && !opener.opened_by_us(),
+            },
             at: if merged { raw.merged_at } else { raw.closed_at }.map(|s| s.0),
             by: raw
                 .merged_by
@@ -738,10 +988,45 @@ pub(crate) struct Oid {
     oid: String,
 }
 
-/// A GraphQL answer's data; null where gh failed whole.
+/// A GraphQL answer's data, null where gh failed whole, and why any part of it is null.
 #[derive(Debug, Deserialize)]
 pub(crate) struct Answer<T> {
     pub(crate) data: Option<T>,
+    #[serde(default = "Vec::new")]
+    pub(crate) errors: Vec<Failure>,
+}
+
+/// Why a field of a GraphQL answer is null.
+#[derive(Debug, Deserialize)]
+pub(crate) struct Failure {
+    #[serde(default)]
+    pub(crate) message: String,
+    /// The field, from the query's root down.
+    #[serde(default)]
+    path: Vec<Step>,
+}
+
+/// One step of a field's path: a name, or a place in a list.
+#[derive(Debug, Deserialize)]
+#[serde(untagged)]
+enum Step {
+    Field(String),
+    Place(IgnoredAny),
+}
+
+impl Failure {
+    /// Whether it is of a field inside the PR `alias` names, which GitHub did resolve. Whom a review is asked of does
+    /// not count: a team the login may not see is no user either way.
+    pub(crate) fn refuses_a_part_of(&self, alias: &str) -> bool {
+        let named = |name: &str| {
+            self.path
+                .iter()
+                .any(|step| matches!(step, Step::Field(field) if field == name))
+        };
+        self.path.len() > 2
+            && matches!(self.path.first(), Some(Step::Field(first)) if first == alias)
+            && !named("requestedReviewer")
+    }
 }
 
 /// One aliased `repository` of a batch: its PR, null where GitHub cannot resolve it.
@@ -754,13 +1039,40 @@ pub(crate) struct RepoNode<T> {
 /// A batch's answer: each alias's repository, null where GitHub cannot resolve it.
 pub(crate) type Batch<T> = BTreeMap<String, Option<RepoNode<T>>>;
 
+/// The newest commits of a branch at one of them.
+pub(crate) const MERGED: &str = include_str!("../../graphql/merged.graphql");
+
+/// A commit's history, null for a commit GitHub cannot resolve.
+#[derive(Debug, Deserialize)]
+pub(crate) struct HistoryAt {
+    pub(crate) object: Option<History>,
+}
+
+#[derive(Debug, Deserialize)]
+pub(crate) struct History {
+    pub(crate) history: Nodes<Brought>,
+}
+
+/// A commit and the pull request that brought it.
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct Brought {
+    pub(crate) oid: Sha,
+    pub(crate) associated_pull_requests: Nodes<Numbered>,
+}
+
+#[derive(Debug, Deserialize)]
+pub(crate) struct Numbered {
+    pub(crate) number: u64,
+}
+
 /// A file at a commit, and the commit.
 pub(crate) const FILE: &str = include_str!("../../graphql/file.graphql");
 
-/// The file query's answer: the repository, null where GitHub cannot resolve it.
+/// What a query reads of one repository, null where GitHub cannot resolve that.
 #[derive(Debug, Deserialize)]
-pub(crate) struct FileAnswer {
-    pub(crate) repository: Option<FileAt>,
+pub(crate) struct InRepository<T> {
+    pub(crate) repository: Option<T>,
 }
 
 /// A commit, null for a ref GitHub cannot resolve, and what stands at a path of it, null where nothing does. Its

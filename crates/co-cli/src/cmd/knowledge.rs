@@ -6,7 +6,7 @@ use std::process::ExitCode;
 
 use clap::{Args, Subcommand};
 use co_core::company::OWNER;
-use co_core::{PrState, PullRequestRef, Refusal};
+use co_core::{ORIGIN_MAIN, PrState, PullRequestRef, Refusal};
 use co_github::GitHub;
 use co_messages::queue::QueueCheck;
 use co_roles::knowledge::{
@@ -75,7 +75,7 @@ enum Action {
         repo: Option<String>,
         /// Read the playbook as committed at this ref of the knowledge repository: the full name, for git takes a tag
         /// named `origin/main` first, merged or not.
-        #[arg(long = "ref", default_value = "refs/remotes/origin/main")]
+        #[arg(long = "ref", default_value = ORIGIN_MAIN)]
         at: String,
         /// Read the playbook as it is on disk.
         #[arg(long)]
@@ -117,7 +117,7 @@ impl Action {
                 })
             }
             Action::Pairs { base } => {
-                let knowledge = Knowledge::load(root)?;
+                let knowledge = Knowledge::load(root, &company.build().role_settings()?)?;
                 let new = base
                     .map(|base| knowledge.added(&base))
                     .transpose()
@@ -139,14 +139,14 @@ impl Action {
                 require_checkouts,
                 online,
             } => {
-                let knowledge = Knowledge::load(root)?;
+                let knowledge = Knowledge::load(root, &company.build().role_settings()?)?;
                 let config = company.config()?;
                 let prs = online
                     .then(|| company.github().map(|gh| knowledge.merged(&gh)))
                     .transpose()?;
                 let checkouts: Checkouts = repos.into_iter().map(|named| (named.repo, named.checkout)).collect();
                 let outside = Outside::load(&rules, &texts)?;
-                let sentences = outside.sentences(&checkouts);
+                let sentences = outside.sentences(&checkouts)?;
                 let gate = Gate {
                     checkouts: &checkouts,
                     outside: &sentences,

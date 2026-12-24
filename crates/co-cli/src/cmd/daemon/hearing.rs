@@ -12,6 +12,7 @@ use std::time::{Duration, Instant, SystemTime};
 
 use co_core::company::OWNER;
 use co_core::{Clock, CompanySession, Home, MANAGER, Refusal, SessionRecords, Sessions};
+use co_messages::door::Chats;
 use co_messages::members::{KeptStaff, Members};
 use co_messages::messages::record::Sent;
 use co_messages::messages::{HELD, WATCHER};
@@ -126,12 +127,10 @@ pub struct StoreHearing {
 impl StoreHearing {
     /// The hearing of the company whose members `staff` keeps, for the user whose home is `home`.
     pub fn of(home: &Home, staff: Arc<KeptStaff>, clock: Arc<dyn Clock + Send + Sync>) -> StoreHearing {
-        let records = home.claude_sessions();
-        let projects = records.with_file_name("projects");
         StoreHearing {
             staff,
-            records: SessionRecords(records),
-            projects,
+            records: SessionRecords(home.claude_sessions()),
+            projects: home.claude_projects(),
             ringer: RingState::file(home),
             co: home.co().to_string_lossy().into_owned(),
             clock,
@@ -311,13 +310,13 @@ impl Look<'_> {
 }
 
 impl Heard for Look<'_> {
-    /// Every message, or while the owner's hold stands the managers' and the watcher's word of the hold alone; none
-    /// while the store does not read.
+    /// Every message, or while the owner's hold stands the owner's, the managers' and the watcher's word of the hold
+    /// alone; none while the store does not read.
     fn heard(&self, sent: &Sent) -> bool {
         let Some(company) = &self.company else {
             return false;
         };
-        if company.roster.hold.is_none() {
+        if company.roster.hold.is_none() || sent.word().is_some() {
             return true;
         }
         let managers = company.directory.roles.get(MANAGER);
@@ -379,5 +378,11 @@ impl Stops for StoreHearing {
     /// [`StoreHearing::stop_line`]: `msg.stands` reads a person's stop as a wait hears it.
     fn line(&self, member: &CompanySession) -> Option<String> {
         self.stop_line(member)
+    }
+}
+
+impl Chats for StoreHearing {
+    fn typed(&self, member: &str) -> Result<Vec<Prompted>, Refusal> {
+        StoreHearing::typed(self, member)
     }
 }

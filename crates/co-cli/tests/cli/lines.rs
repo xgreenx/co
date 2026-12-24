@@ -11,7 +11,6 @@ use std::process::{Command, Stdio};
 use co_cli::cmd::hook::call::{ToolCall, ToolInput, ToolResponse};
 use co_cli::cmd::hook::lines::Lines;
 use co_cli::cmd::hook::post::Conversation;
-use co_cli::cmd::hook::shell::{Ran, Then};
 use co_cli::cmd::hook::triggers::Table;
 use co_core::daemon::StoreId;
 use co_core::{Build, Home, HookRoom, MANAGER};
@@ -19,6 +18,8 @@ use co_watch::duty::{Duty, News, Records};
 use co_watch::power::{Charge, Power, PowerTold, Supply};
 use jiff::Timestamp;
 use tempfile::TempDir;
+
+use crate::triggers::read;
 
 /// The conversation the calls belong to.
 const CONVERSATION: &str = "5f1c-a7";
@@ -109,9 +110,10 @@ fn fired(call: &ToolCall) -> Vec<String> {
 
 /// A table of one rule fired by `when`, live or not.
 fn table(when: &str, live: bool) -> Table {
-    format!("[[rule]]\nname = \"rule\"\nwhen = [{when}]\nsay = {{ live = {live}, line = \"Mind it.\" }}\n")
-        .parse()
-        .expect("a table")
+    read(&format!(
+        "[[rule]]\nname = \"rule\"\nwhen = [{when}]\nsay = {{ live = {live}, line = \"Mind it.\" }}\n"
+    ))
+    .expect("a table")
 }
 
 /// Break: write no mark; the second call says the line again.
@@ -216,7 +218,7 @@ fn rules(rules: &[(&str, &str)]) -> Table {
     let rule = |(name, rest): &(&str, &str)| {
         format!("[[rule]]\nname = \"{name}\"\n{rest}\nsay = {{ live = true, line = \"{name}\" }}\n")
     };
-    rules.iter().map(rule).collect::<String>().parse().expect("a table")
+    read(&rules.iter().map(rule).collect::<String>()).expect("a table")
 }
 
 /// Break: say every line that fires; the first call brings both.
@@ -238,7 +240,7 @@ const RULE: &str = "[[rule]]\nname = \"rust\"\nwhen = [\"rust\"]\n\
 
 /// A home whose file `skills/rust/SKILL.md` holds `text`, and the table of [`RULE`].
 fn with_file(text: &str) -> Desk {
-    let desk = Desk::open(RULE.parse().expect("a table"));
+    let desk = Desk::open(read(RULE).expect("a table"));
     let folder = desk.home.path().join("skills/rust");
     fs::create_dir_all(&folder).expect("the file's folder");
     fs::write(folder.join("SKILL.md"), text).expect("the file");
@@ -279,7 +281,7 @@ fn a_file_no_hook_can_hold_is_named() {
 /// Break: leave the rule unmarked where its file is missing; each call says so.
 #[test]
 fn a_missing_file_is_told_once() {
-    let desk = Desk::open(RULE.parse().expect("a table"));
+    let desk = Desk::open(read(RULE).expect("a table"));
     let cargo = shell("cargo check", "");
     let said = desk.take(CONVERSATION, &cargo);
     assert!(
@@ -364,7 +366,7 @@ fn a_file_outside_the_home_folder_or_never_said_is_refused() {
         let text = format!(
             "[[rule]]\nname = \"a\"\nwhen = [{when}]\nsay = {{ live = true, line = \"b\", file = {file:?} }}\n"
         );
-        text.parse::<Table>().is_ok()
+        read(&text).is_ok()
     };
     assert!(reads("\"rust\"", "~/rust/SKILL.md"));
     assert!(reads("{ message = \"a\" }", "~/rust/SKILL.md"));
@@ -399,7 +401,7 @@ fn a_file_that_waits_lets_the_next_rule_speak() {
     let mut desk = with_file(&"x".repeat(HookRoom::KEPT / 2));
     let table =
         format!("{RULE}[[rule]]\nname = \"next\"\nwhen = [\"rust\"]\nsay = {{ live = true, line = \"next\" }}\n");
-    desk.table = table.parse().expect("a table");
+    desk.table = read(&table).expect("a table");
     let conversation: Conversation = CONVERSATION.parse().expect("a conversation");
     let cargo = shell("cargo check", "");
     assert_eq!(desk.take_in(&conversation, &cargo, HookRoom::hook().half()), ["next"]);
@@ -1052,41 +1054,4 @@ fn a_mods_call_takes_no_line() -> Result<(), Box<dyn Error>> {
     let told = desk.hook("post", &call("Read", "toolu_01F3hFGEPy7XnqpbQGMJbksc"))?;
     assert!(told.contains("It named: PR 70."), "{told}");
     Ok(())
-}
-
-/// Break: keep a variable set before a program as the program; `cargo` is not seen.
-#[test]
-fn a_line_reads_as_the_commands_it_runs() {
-    let ran = |line: &str| -> Vec<String> {
-        Ran::all(line)
-            .into_iter()
-            .map(|ran| [vec![ran.program], ran.args].concat().join(" "))
-            .collect()
-    };
-    assert_eq!(
-        ran("A=1 B='x y' cargo test 'a; b' | tail -5"),
-        ["cargo test a; b", "tail -5"]
-    );
-    assert_eq!(ran("if true; then /usr/bin/df -g /; fi"), ["true", "df -g /", "fi"]);
-    assert_eq!(
-        ran("cat <<-EOF > x\n\tdon't\n\tEOF\nls && (pwd)"),
-        ["cat <<-EOF > x", "ls", "pwd"]
-    );
-    assert_eq!(
-        ran("nice -n 15 cargo test 2>&1 \\\n  --quiet; env -i A=1 ls -a"),
-        ["cargo test --quiet", "ls -a"]
-    );
-}
-
-/// Break: read the operators with their parentheses; the first pipe's end reads as another end.
-#[test]
-fn a_command_knows_what_the_line_does_after_it() {
-    let then: Vec<Then> = Ran::all("(a | b) && c ||\n d |& e; f &")
-        .into_iter()
-        .map(|ran| ran.then)
-        .collect();
-    assert_eq!(
-        then,
-        [Then::Pipe, Then::And, Then::Other, Then::Pipe, Then::Other, Then::Other]
-    );
 }

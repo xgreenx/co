@@ -19,6 +19,7 @@ mod unwound;
 use std::collections::{BTreeMap, BTreeSet};
 use std::env;
 use std::ffi::{OsStr, OsString};
+use std::fmt;
 use std::fs;
 use std::io::{self, Read};
 use std::os::unix::fs::PermissionsExt;
@@ -34,7 +35,7 @@ use crate::pattern;
 pub use launcher::{LauncherRecord, LauncherRoots, LimitWindow, PlanLimit};
 pub use own::{HoldError, Own, Owned};
 pub use run::{Command, CommandRunner, Done, Exited, RunError, System};
-pub use sessions::{Presence, Sessions, Wakes};
+pub use sessions::{Attendance, Presence, Sessions, Wakes};
 pub use start::ProcessStart;
 pub use unwound::{Unwound, Waiting};
 
@@ -177,6 +178,10 @@ pub struct SessionRecord {
     pub updated_at: Option<i64>,
     /// `busy` while its claude runs a turn.
     pub status: Option<String>,
+    /// When `status` last changed, in milliseconds since 1970. None where claude writes it in a shape co does not
+    /// read, so a change of it hides no session.
+    #[serde(default, deserialize_with = "Lenient::option")]
+    pub status_updated_at: Option<i64>,
     /// The names a person gave its session and changed later; a `/clear` alone adds none. None where claude writes them
     /// in a shape co does not read, so a change of theirs hides no session.
     #[serde(
@@ -302,8 +307,15 @@ impl Callers {
 const GH_TOKENS: [&str; 2] = ["GH_TOKEN", "GITHUB_TOKEN"];
 
 /// An environment for a child process, its names and values as the OS holds them.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Default, PartialEq, Eq)]
 pub struct Env(pub BTreeMap<OsString, OsString>);
+
+impl fmt::Debug for Env {
+    /// The names alone: a value can be a credential.
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_set().entries(self.0.keys()).finish()
+    }
+}
 
 impl Env {
     /// This environment for a claude that attaches no files.
@@ -358,10 +370,31 @@ impl Env {
         self
     }
 
+    /// The environment for a git that reads the settings of the repository it runs in alone, none of the user's or the
+    /// system's, and that asks nobody for a password.
+    pub fn own_git(mut self) -> Env {
+        let kept = |name: &OsStr| !name.to_str().is_some_and(|name| name.starts_with("GIT_")) && name != "SSH_ASKPASS";
+        self.0.retain(|name, _| kept(name));
+        let set = [
+            ("GIT_CONFIG_GLOBAL", "/dev/null"),
+            ("GIT_CONFIG_NOSYSTEM", "1"),
+            ("GIT_TERMINAL_PROMPT", "0"),
+        ];
+        self.0.extend(set.map(|(name, value)| (name.into(), value.into())));
+        self
+    }
+
     /// The environment for a gh that acts as its own stored login: without the tokens gh takes over it.
     pub fn without_tokens(mut self) -> Env {
         self.0.retain(|name, _| !GH_TOKENS.iter().any(|token| name == token));
         self
+    }
+
+    /// The environment for a gh that acts with `token` in place of its own stored login.
+    pub fn with_token(self, token: &str) -> Env {
+        let mut env = self.without_tokens();
+        env.0.insert(OsString::from("GH_TOKEN"), OsString::from(token));
+        env
     }
 
     /// The first `tool` on this PATH that is not a company shim, a relative entry read from `cwd`.
@@ -376,6 +409,13 @@ impl Env {
                 fs::metadata(candidate).is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
                     && !candidate.is_shim()
             })
+    }
+
+    /// The program `tool` that [`Env::which_real`] finds from `cwd` on the PATH of [`Env::real`]; its bare name where
+    /// that has none.
+    pub fn real_tool(&self, tool: &str, cwd: &Path) -> PathBuf {
+        let real = self.clone().real();
+        real.which_real(tool, cwd).unwrap_or_else(|| PathBuf::from(tool))
     }
 }
 

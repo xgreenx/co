@@ -4,7 +4,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::sync::LazyLock;
 
-use co_core::{AskedMethod, At, PrState, PullRequestRef, company};
+use co_core::{AskedMethod, At, Changed, PrState, PullRequestRef, Sha, company};
 use indexmap::IndexSet;
 use serde::{Deserialize, Serialize};
 
@@ -180,6 +180,8 @@ pub struct MergeState {
     pub into_default: bool,
     /// The merge methods its repo allows.
     pub methods: MergeMethods,
+    /// Whether somebody set GitHub to merge it by itself, once nothing its base's rules ask is missing.
+    pub by_itself: bool,
 }
 
 /// The merge methods a repo's settings allow.
@@ -217,7 +219,8 @@ impl MergeMethods {
 }
 
 /// How a PR's commits land on its base.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum MergeMethod {
     /// Each commit replayed on the base.
     Rebase,
@@ -246,16 +249,47 @@ pub struct FileDiff {
     pub status: String,
     /// The old path of a rename.
     pub previous_filename: Option<String>,
-    /// Its patch; None where GitHub gives none: binary, too large.
+    /// The blob the compare's head holds at its path; for a removed file, the one it held.
+    #[serde(rename = "sha")]
+    pub blob: Option<String>,
+    /// Its patch; None where GitHub gives none: binary, too large, a mode change or a rename with no edit.
     pub patch: Option<String>,
     /// How many lines it adds and removes.
     pub changes: u64,
 }
 
 impl FileDiff {
+    /// The blob of a file renamed with no line changed, for which GitHub gives no patch. A binary file edited as it was
+    /// renamed reads the same, so what tells two moves apart is the blob.
+    pub fn moved(&self) -> Option<&str> {
+        (self.status == "renamed" && self.changes == 0 && self.patch.is_none())
+            .then_some(self.blob.as_deref())
+            .flatten()
+    }
+
     /// Its path, and its old path where it was renamed.
     pub fn paths(&self) -> impl Iterator<Item = &str> {
         std::iter::once(self.filename.as_str()).chain(self.previous_filename.as_deref())
+    }
+
+    /// Each line it adds or removes, without its sign; none where its patch does not hold all it changes.
+    fn lines(&self) -> Option<Vec<&str>> {
+        let patch = self.patch.as_deref()?;
+        let lines: Vec<&str> = patch
+            .split('\n')
+            .filter_map(|line| line.strip_prefix(['+', '-']))
+            .collect();
+        (lines.len() as u64 == self.changes).then_some(lines)
+    }
+}
+
+impl<'f> From<&'f FileDiff> for Changed<'f> {
+    fn from(file: &'f FileDiff) -> Changed<'f> {
+        Changed {
+            path: &file.filename,
+            previous: file.previous_filename.as_deref(),
+            lines: file.lines(),
+        }
     }
 }
 
@@ -325,14 +359,14 @@ impl GitHubReview {
 
     /// GitHub's changes-requested state, or a first line that starts "Changes requested", whoever wrote it, until
     /// the review is dismissed.
-    pub fn vetoes(&self) -> bool {
+    pub(crate) fn vetoes(&self) -> bool {
         self.state != ReviewState::Dismissed
             && (self.state == ReviewState::ChangesRequested || FirstLine::of(&self.body).requests_changes())
     }
 
     /// Whether it states or withdraws its author's opinion: an approval, a veto or a dismissal. A thread reply is an
     /// empty COMMENTED review and changes nothing.
-    pub fn opinionated(&self) -> bool {
+    pub(crate) fn opinionated(&self) -> bool {
         matches!(self.state, ReviewState::Approved | ReviewState::Dismissed) || self.vetoes()
     }
 
@@ -360,6 +394,8 @@ pub struct Note {
     pub author: Login,
     /// When.
     pub at: At,
+    /// When its text was last edited, where GitHub tells an edit.
+    pub edited: Option<At>,
     /// Its page.
     pub url: String,
     /// Whether a bot wrote it.
@@ -377,6 +413,11 @@ pub struct Note {
 }
 
 impl Note {
+    /// Since when it says what it says: its last edit, or when it was written.
+    pub fn since(&self) -> At {
+        self.edited.map_or(self.at, |edited| edited.max(self.at))
+    }
+
     /// The App's, an agent's signed under the owner's login, or the owner's from before the App, when agents posted
     /// under it.
     pub fn ours(&self) -> bool {
@@ -406,16 +447,15 @@ impl Activity {
         self.opener.opened_by_us()
     }
 
+    /// When we last pushed or replied; none where we did neither.
+    pub fn answered(&self) -> Option<At> {
+        let replies = self.notes.iter().filter(|n| n.ours()).map(|n| Some(n.at));
+        replies.chain([self.pushed]).max().flatten()
+    }
+
     /// Each note that asks something and is newer than our last push or reply, oldest first.
     pub fn waiting(&self) -> Vec<&Note> {
-        let last = self
-            .notes
-            .iter()
-            .filter(|n| n.ours())
-            .map(|n| Some(n.at))
-            .chain([self.pushed])
-            .max()
-            .flatten();
+        let last = self.answered();
         self.notes
             .iter()
             .filter(|n| last.is_none_or(|last| n.at > last) && n.asks())
@@ -459,6 +499,9 @@ pub struct Ci {
     /// When the first of the failing checks that ran ended: later once a rerun of them fails, the same while more fail
     /// beside it. None when none failed or GitHub gives no time.
     pub failed: Option<At>,
+    /// When the newest of the checks that failed or still run came to be so: a failed one that ran ended, one that runs
+    /// started. None when there is none or GitHub gives no time.
+    pub last_owed: Option<At>,
     /// The name of each check that was cancelled and never failed otherwise: some of `failing`.
     pub cancelled: Vec<String>,
     /// The name of each check that has not ended.
@@ -522,10 +565,7 @@ impl Ci {
         } else {
             self.required.iter().collect()
         };
-        let failed = |name: &String| {
-            let ran_again = self.cancelled.contains(name) && self.passed.contains(name);
-            self.failing.contains(name) && !ran_again
-        };
+        let failed = |name: &String| self.failing.contains(name);
         let open = |name: &String| self.running.contains(name) || !self.passed.contains(name);
         let named = |stands: &dyn Fn(&String) -> bool| -> Vec<String> {
             must.iter()
@@ -577,6 +617,8 @@ pub struct Head {
     pub state: PrState,
     /// Whether GitHub marks it a draft.
     pub draft: bool,
+    /// Whether its branch is of another repository, whose people push to it.
+    pub fork: bool,
     /// Who opened it.
     pub author: Login,
     /// Whether the opener is one of the repo's own people.
@@ -627,11 +669,35 @@ pub struct Base {
     pub tip: String,
 }
 
+/// A PR that was merged.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Merged {
+    /// Its number.
+    pub number: u64,
+    /// The head it was merged at.
+    pub head: Sha,
+    /// The branch it was merged into.
+    pub base: String,
+    /// The commit it was merged as.
+    pub landed: Sha,
+}
+
+/// A PR's title, its opener's words.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Title {
+    /// The words.
+    pub text: String,
+    /// Whether a stranger wrote them: none of the repo's own people, nor the App or the owner.
+    pub outside: bool,
+}
+
 /// How a PR settled on GitHub.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Settlement {
     /// Merged or closed.
     pub state: PrState,
+    /// Its title.
+    pub title: Title,
     /// When; None where GitHub gives no time.
     pub at: Option<At>,
     /// The login that merged it; empty for a close.
@@ -657,13 +723,6 @@ pub struct LinkState {
     pub author: Login,
     /// Whether GitHub marks the opener a bot.
     pub bot: bool,
-}
-
-impl LinkState {
-    /// Whether someone outside the company opened it: a person other than the owner.
-    pub fn outside(&self) -> bool {
-        self.author.opened_outside(self.bot)
-    }
 }
 
 /// An open PR or issue as `gh search` gives it.

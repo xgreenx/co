@@ -1,45 +1,11 @@
-//! What wakes the watcher: a file, a folder, a process, GitHub, a deadline or a message, each from its own source.
+//! News of GitHub, as the webhook's listener or a co command hands it to the daemon.
 
 use crate::hook::{Delivery, Kind};
 use co_core::daemon::Route;
-use co_core::{MemberName, PullRequestRef, Refusal, Repo, Sha};
+use co_core::{PullRequestRef, Repo, Sha};
 use co_github::{PostId, WrittenBy};
-use co_messages::envelope::MessageId;
 use serde::{Deserialize, Serialize};
 use std::ops::Not;
-use std::path::PathBuf;
-use std::sync::mpsc::Sender;
-
-/// One thing the watcher reacts to.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum WatchEvent {
-    /// A followed file grew; read it from its kept place.
-    Grew {
-        /// The file.
-        path: PathBuf,
-    },
-    /// A followed file was deleted, renamed or revoked; reopen it by path.
-    Replaced {
-        /// The file.
-        path: PathBuf,
-    },
-    /// A followed folder's entries changed; read its listing.
-    Listed {
-        /// The folder.
-        dir: PathBuf,
-    },
-    /// A followed process exited.
-    Exited {
-        /// Its pid.
-        pid: i32,
-    },
-    /// GitHub announced a change.
-    GitHub(GitHubEvent),
-    /// A deadline came.
-    Due(Deadline),
-    /// The daemon logged a message.
-    Message(MessageId),
-}
 
 /// News of GitHub: what the webhook listener keeps from a signed delivery, or what a co command that changed a pull
 /// request tells: its kind, the repository, number and commit it names, and of a comment or a review from outside the
@@ -63,6 +29,24 @@ pub struct GitHubEvent {
     /// of it. No checks are read for one.
     #[serde(default, skip_serializing_if = "Not::not")]
     pub going: bool,
+    /// What a pull request's own event did to it; none from a co command, whose event has all of it read.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub change: Option<PrChange>,
+    /// The branch a push moved; none for a tag.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub branch: Option<String>,
+}
+
+/// What an event of a pull request did to it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum PrChange {
+    /// It merged, closed or opened again.
+    State,
+    /// Its branch was pushed to.
+    Pushed,
+    /// Anything else, such as a title, a label or a review asked for: it stays open at the same head.
+    Aside,
 }
 
 /// A comment or a review by somebody GitHub does not count among the repository's own people.
@@ -109,27 +93,10 @@ impl GitHubEvent {
             head: Some(head.clone()),
             outside: None,
             going: false,
+            change: None,
+            branch: None,
         }
     }
-}
-
-/// A deadline the watcher keeps: what nothing announces.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum Deadline {
-    /// A member's riding notices reach the ride cap.
-    Ride(MemberName),
-    /// A backed-off read is due again.
-    Backoff(String),
-    /// The disk check is due.
-    Disk,
-    /// The tasks branch has gone unpublished past its limit.
-    Unpublished,
-}
-
-/// One source of watch events: it arms its watches, then sends each event to the watcher's channel until it fails.
-pub trait Source: Send {
-    /// Runs until the channel closes or the source fails.
-    fn run(self: Box<Self>, events: Sender<WatchEvent>) -> Result<(), Refusal>;
 }
 
 /// `watch.github`: the webhook listener hands the daemon one checked delivery, or `co pr merge` the merge it made.

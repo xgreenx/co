@@ -4,10 +4,13 @@ description = "The company's layer 0: the stored formats, the build files, the s
 version = "0.1.0"
 edition.workspace = true
 rust-version.workspace = true
+license.workspace = true
 publish.workspace = true
 
 [package.metadata.co]
 layer = 0
+# The most lines its source may have: a change here builds every crate again.
+lines = 12100
 
 [dependencies]
 # caseless: `default_case_fold_str`, Unicode's full case folding, for branch names and recalled words.
@@ -22,6 +25,7 @@ indexmap.workspace = true
 jiff = { workspace = true, features = ["serde"] }
 # nix: the user database's home (`getpwuid`).
 nix.workspace = true
+percent-encoding.workspace = true
 regex.workspace = true
 # rustix: flock, kill, waitid without reaping, clock ticks.
 rustix.workspace = true
@@ -34,17 +38,14 @@ tempfile.workspace = true
 thiserror.workspace = true
 toml.workspace = true
 tracing.workspace = true
+# unicode-normalization: a wide or ornate letter as the plain one, before a leaving text is judged.
+unicode-normalization.workspace = true
 
 [target.'cfg(target_os = "macos")'.dependencies]
 # kqueue: a call sleeps until a restarting daemon binds its socket again (EVFILT_VNODE); Linux uses rustix's inotify.
 kqueue.workspace = true
 # sysinfo: other processes of this user (`proc_pidinfo`); Linux reads `/proc`.
 sysinfo.workspace = true
-
-[build-dependencies]
-# The settings file becomes constants.
-serde.workspace = true
-toml.workspace = true
 
 [dev-dependencies]
 co-fixtures = { workspace = true, features = ["test-helpers"] }

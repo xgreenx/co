@@ -1,7 +1,6 @@
 //! What the session records say of the members: which Claude conversations are a member's, which one a wake
 //! continues, and whether a member's session works, idles or runs only in the watcher's wakes.
 
-use std::fmt;
 use std::fs;
 use std::iter;
 use std::path::PathBuf;
@@ -10,7 +9,7 @@ use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 
 use super::{Pid, SessionRecord, SessionRecords, lstart};
-use crate::{At, Home};
+use crate::{At, Home, LastChange as _};
 
 /// The session records read at one moment, live or not.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -31,6 +30,15 @@ pub enum Presence {
     Down,
     /// Its limits let nothing start it.
     Off,
+}
+
+/// What a member does, and since when.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Attendance {
+    /// What it does.
+    pub state: Presence,
+    /// Since when a live session of it works, or all of them wait; none where no record says.
+    pub since: Option<At>,
 }
 
 /// The result file a wake's claude prints, read for whether it failed.
@@ -63,6 +71,11 @@ impl SessionRecord {
     /// Whether its claude runs a turn.
     pub fn busy(&self) -> bool {
         self.status.as_deref() == Some("busy")
+    }
+
+    /// Since when its claude runs a turn, or waits for one.
+    fn since(&self) -> Option<At> {
+        Timestamp::from_millisecond(self.status_updated_at?).ok().map(At::from)
     }
 
     /// Whether its process runs for `member`: the app started it with the member's host session id, or the member is a
@@ -139,28 +152,29 @@ impl Sessions {
     /// The state of the member whose session is `member`: working or idle by its live records, which `alive`
     /// tells, else headless when it `woke`, else down.
     pub fn presence(&self, member: &str, alive: impl Fn(&SessionRecord) -> bool, woke: bool) -> Presence {
+        self.attendance(member, alive, woke).state
+    }
+
+    /// The member's [`Sessions::presence`] and since when: it works since the first of its busy sessions began, and
+    /// waits since the last of its sessions ended a turn.
+    pub fn attendance(&self, member: &str, alive: impl Fn(&SessionRecord) -> bool, woke: bool) -> Attendance {
         let live: Vec<&SessionRecord> = self.0.iter().filter(|r| r.runs_for(member) && alive(r)).collect();
-        match live.as_slice() {
-            [] if woke => Presence::Headless,
-            [] => Presence::Down,
-            _ if live.iter().any(|record| record.busy()) => Presence::Working,
-            _ => Presence::Idle,
-        }
+        let busy: Vec<&SessionRecord> = live.iter().copied().filter(|record| record.busy()).collect();
+        let (state, since) = if live.is_empty() {
+            (if woke { Presence::Headless } else { Presence::Down }, None)
+        } else if busy.is_empty() {
+            (Presence::Idle, live.into_iter().filter_map(SessionRecord::since).max())
+        } else {
+            (
+                Presence::Working,
+                busy.into_iter().filter_map(SessionRecord::since).min(),
+            )
+        };
+        Attendance { state, since }
     }
 }
 
-/// The state as `co staff list` writes it.
-impl fmt::Display for Presence {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.pad(match self {
-            Presence::Working => "working",
-            Presence::Idle => "idle",
-            Presence::Headless => "headless",
-            Presence::Down => "down",
-            Presence::Off => "off",
-        })
-    }
-}
+crate::named!(Presence);
 
 impl Wakes {
     /// The folder the wakes of the ringer under `home` print into, `ring-wakes` in the watcher's.
@@ -172,7 +186,7 @@ impl Wakes {
     /// failed, which answered none of its messages. An empty result is a wake still running.
     pub fn woken_at(&self, member: &str) -> Option<At> {
         let path = self.0.join(format!("{member}.json"));
-        let ended = Timestamp::try_from(fs::metadata(&path).ok()?.modified().ok()?).ok()?;
+        let ended = fs::metadata(&path).ok()?.changed()?;
         let result: WakeResult = fs::read(&path)
             .ok()
             .and_then(|raw| serde_json::from_slice(&raw).ok())

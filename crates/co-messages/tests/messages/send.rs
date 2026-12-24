@@ -19,7 +19,7 @@ use co_messages::envelope::{Kind, MergeAsk, Outgoing, SendRoute, SentTo};
 use co_messages::members::{Reach, Staff};
 use co_messages::messages::WatcherNotice;
 use co_messages::messages::mailroom::{History, Mailroom};
-use co_messages::messages::record::{Ending, Merge, MergeLine, MessageId, Record, RunNow, Sent, Wake};
+use co_messages::messages::record::{ByItself, Ending, Merge, MergeLine, MessageId, Record, RunNow, Sent, Wake};
 use co_messages::messages::room::Room;
 use co_messages::msg::wait::{Heard, Hearing};
 use co_messages::send::{Secrets, Sending, Settlements};
@@ -76,6 +76,7 @@ fn directory() -> Directory {
             .into_iter()
             .map(str::to_owned)
             .collect::<BTreeSet<_>>(),
+        ..Directory::default()
     }
 }
 
@@ -485,7 +486,7 @@ fn a_send_naming_another_sender_is_refused_and_logs_nothing() {
             no_deadline: false,
             merge: None,
         },
-        from: PANEL,
+        from: &PANEL,
     };
     let refused = desk.send_as(&ask).err().unwrap_or_default();
     assert!(refused.contains("unknown field `from`"), "{refused}");
@@ -740,13 +741,17 @@ fn a_session_that_left_the_staff_asks_as_no_member_and_is_told_who_has_its_name(
 
 /// A merge line logs the pull request, the head it names and the main commit that head was tested on, waits on that
 /// pull request, and its merge answers it. Break: leave the `MergeLine` record out of the send, and nothing waits on
-/// the pull request; leave its `tested_on` out, and the log loses the main the checks ran on.
+/// the pull request; leave its `tested_on`, its `unnamed` or its `by_itself`
+/// out, and the log loses the main the checks ran on, the run nobody named or its author's word.
 #[test]
 fn a_merge_line_waits_on_its_pull_request_until_its_merge_answers_it() {
     let desk = Desk::new();
     let pr: PullRequestRef = "https://github.com/o/r/pull/7"
         .parse()
         .unwrap_or_else(|e| panic!("{e}"));
+    let by_itself = ByItself {
+        after: vec!["https://github.com/o/r/pull/6".parse().expect("a pull request")],
+    };
     let merge = |kind| Outgoing {
         address: "dev-a".to_owned(),
         text: "merge https://github.com/o/r/pull/7 at abc".to_owned(),
@@ -757,6 +762,8 @@ fn a_merge_line_waits_on_its_pull_request_until_its_merge_answers_it() {
             sha: "abc".to_owned(),
             tested_on: "fed".to_owned(),
             joint: true,
+            unnamed: Some(vec!["cargo test".to_owned()]),
+            by_itself: Some(by_itself.clone()),
         }),
     };
     let refused = desk.send_as(&merge(Kind::Notice));
@@ -772,6 +779,8 @@ fn a_merge_line_waits_on_its_pull_request_until_its_merge_answers_it() {
         sha: "abc".to_owned(),
         tested_on: Some("fed".to_owned()),
         joint: true,
+        unnamed: Some(vec!["cargo test".to_owned()]),
+        by_itself: Some(by_itself.clone()),
     };
     assert_eq!(lines, slice::from_ref(&logged));
     assert_eq!(line(), Some(logged));

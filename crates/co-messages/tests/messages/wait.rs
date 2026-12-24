@@ -36,6 +36,8 @@ const QUIET: Duration = Duration::from_secs(300);
 
 /// Long enough that only a wait that never answers reaches it.
 const BOUND: Duration = Duration::from_secs(20);
+/// A look for a test that waits one out.
+const SOON: Duration = Duration::from_millis(300);
 
 /// A message to the developer, `ago` before now, from `from`.
 struct Message {
@@ -116,6 +118,7 @@ impl Message {
             answer: false,
             reply: None,
             asks_back: false,
+            moved_from: None,
             follows: None,
             offer: false,
             wake: None,
@@ -226,6 +229,11 @@ struct Desk {
 
 impl Desk {
     fn new(ear: Ear, messages: &[Message]) -> Desk {
+        Desk::looking(ear, messages, LOOK)
+    }
+
+    /// A desk whose wait looks again `every` so often.
+    fn looking(ear: Ear, messages: &[Message], every: Duration) -> Desk {
         let folder = tempfile::tempdir().unwrap_or_else(|e| panic!("{e}"));
         let history = History {
             tasks: "9a8b7c".into(),
@@ -246,6 +254,7 @@ impl Desk {
             ear.clone(),
             Arc::clone(&deliveries),
             Arc::new(SystemClock),
+            every,
         ));
         Desk {
             _folder: folder,
@@ -353,10 +362,10 @@ fn a_message_inside_its_quiet_window_and_grace_answers_once_the_clock_passes_the
 #[test]
 fn a_message_unread_when_the_wait_starts_answers_after_one_look() {
     let message = Message::due(1).ago(Duration::from_secs(1));
-    let desk = Desk::new(Ear::default(), &[Message::due(1).ago(Duration::from_secs(1))]);
+    let desk = Desk::looking(Ear::default(), &[Message::due(1).ago(Duration::from_secs(1))], SOON);
     let (answer, took) = desk.start(BOUND);
     assert_eq!(answer, Message::arrived(&[&message], &["lead"]));
-    assert!(took >= LOOK && took < BOUND, "{took:?}");
+    assert!(took >= SOON && took < BOUND, "{took:?}");
 }
 
 /// A later poll leaves a message inside its quiet window and grace, so the mod hands it to a session that is up first.
@@ -409,23 +418,28 @@ fn a_stop_lifted_answers_within_a_look() {
         kept: Mutex::new(VecDeque::from([true])),
         ..Ear::default()
     };
-    let desk = Desk::new(ear, &[Message::due(1)]);
+    let desk = Desk::looking(ear, &[Message::due(1)], SOON);
     let (answer, took) = desk.poll(BOUND);
     assert_eq!(answer, Message::arrived(&[&message], &["lead"]));
-    assert!(took >= LOOK - Duration::from_millis(100), "{took:?}");
+    assert!(took >= SOON - Duration::from_millis(100), "{took:?}");
     assert!(took < BOUND, "{took:?}");
 }
 
+/// Break: look at the company though no message that prompts is unread, and each idle member's wait reads its stop and
+/// its wake every [`LOOK`].
 #[test]
 fn a_notice_alone_never_answers_and_rides_with_a_message_that_does() {
     let notice = Message::due(1).notice();
     let desk = Desk::new(Ear::default(), &[Message::due(1).notice()]);
     let (answer, _) = desk.poll(Duration::from_millis(300));
     assert_eq!(answer, None);
+    assert_eq!(desk.looks(), 0);
     let message = Message::due(2).from("local_dev-2");
+    let answer = desk.poll_aside(BOUND);
     desk.append(&Message::due(2).from("local_dev-2"));
-    let (answer, _) = desk.poll(Duration::from_millis(300));
+    let (answer, took) = answer.recv_timeout(BOUND).unwrap_or_else(|e| panic!("{e}"));
     assert_eq!(answer, Message::arrived(&[&notice, &message], &["lead", "dev-2"]));
+    assert!(took < LOOK, "slept past the message: {took:?}");
 }
 
 #[test]
@@ -455,19 +469,21 @@ fn a_zero_poll_looks_once() {
     assert_eq!(answer, Message::arrived(&[&message], &["lead"]));
 }
 
-/// Break: answer on any change of the mailroom and another member's message ends the developer's wait.
+/// The lead's unread message, which the owner's hold keeps back, has the wait look. Break: answer on any change of the
+/// mailroom and another member's message ends the developer's wait.
 #[test]
 fn the_caller_s_own_message_wakes_the_wait_and_another_s_does_not() {
     let (looking, looks) = mpsc::channel();
     let ear = Ear {
         looking: Some(looking),
+        managers: Some(vec!["local_manager".into()]),
         ..Ear::default()
     };
-    let desk = Desk::new(ear, &[]);
+    let desk = Desk::new(ear, &[Message::due(1)]);
     let poll = Duration::from_millis(1500);
     let answer = desk.poll_aside(poll);
     looks.recv_timeout(BOUND).unwrap_or_else(|e| panic!("no look: {e}"));
-    desk.append(&Message::due(1).to(LEAD));
+    desk.append(&Message::due(2).to(LEAD));
     let (answer, took) = answer.recv_timeout(BOUND).unwrap_or_else(|e| panic!("{e}"));
     assert_eq!(answer, None);
     assert!(took >= poll, "{took:?}");
@@ -480,10 +496,10 @@ fn the_caller_s_own_message_wakes_the_wait_and_another_s_does_not() {
     let answer = desk.poll_aside(BOUND);
     looks.recv_timeout(BOUND).unwrap_or_else(|e| panic!("no look: {e}"));
     let started = Instant::now();
-    let message = Message::due(2);
-    desk.append(&Message::due(2));
+    let message = Message::due(3).from("local_manager");
+    desk.append(&Message::due(3).from("local_manager"));
     let (answer, _) = answer.recv_timeout(BOUND).unwrap_or_else(|e| panic!("{e}"));
-    assert_eq!(answer, Message::arrived(&[&message], &["lead"]));
+    assert_eq!(answer, Message::arrived(&[&message], &["manager"]));
     let took = started.elapsed();
     assert!(took < LOOK, "waited for a look, not the message: {took:?}");
 }
@@ -498,11 +514,11 @@ fn an_append_lands_while_a_wait_looks() {
         held: Mutex::new(Some(held)),
         ..Ear::default()
     };
-    let desk = Desk::new(ear, &[]);
+    let desk = Desk::new(ear, &[Message::due(1)]);
     let _answer = desk.poll_aside(Duration::from_millis(300));
     looks.recv_timeout(BOUND).unwrap_or_else(|e| panic!("no look: {e}"));
     let appending = Instant::now();
-    desk.append(&Message::due(1).to(LEAD));
+    desk.append(&Message::due(2).to(LEAD));
     assert!(appending.elapsed() < BOUND / 2, "{:?}", appending.elapsed());
     drop(go);
 }
@@ -525,6 +541,7 @@ fn served_the_wait_answers_its_route_on_the_wire() {
         desk.ear.clone(),
         Arc::clone(&desk.deliveries),
         Arc::new(SystemClock),
+        LOOK,
     );
     let served: Served<WaitRoute, Wait> = Served::of(wait, Arc::new(Developer));
     let caller = Caller {

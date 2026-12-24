@@ -1,0 +1,428 @@
+//! `disk.look`: what could go from the machine's disk because it can be built or fetched again, as the last look
+//! found it, and what the last run deleted. A run begins at a press of the owner's alone.
+
+use std::io;
+use std::panic::{self, AssertUnwindSafe};
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::thread;
+
+use co_core::daemon::{Route, Serves};
+use co_core::{At, Build, Clock, CommandRunner, Home, Refusal};
+use co_disk::{Disk, DiskRules, Kind, KindName, Look, Ran, Run, RunLog, Stay, Thing, Users, UsersError};
+use co_docker::{GaveBack, Machine, OwnersMachine};
+use co_messages::button::Mark;
+use co_messages::messages::room::{Part, Room};
+use co_messages::msg::press::routes::FreesDisk;
+use co_shown::{Line, PageScreen, Screens};
+use co_store::roster::Roster;
+use co_store::store::Store;
+use co_sys::FreeSpace as _;
+use serde::{Deserialize, Serialize};
+
+use crate::machine::ShownMachine;
+
+/// `disk.look`: the last look at the machine's disk.
+pub struct DiskRoute;
+
+impl Route for DiskRoute {
+    const NAME: &'static str = "disk.look";
+    type Ask = AskDisk;
+    type Answer = DiskStands;
+    const WRITES: bool = false;
+}
+
+/// What is asked of the disk.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct AskDisk {
+    /// Whether a new look begins. It takes minutes, and [`Part::Disk`] moves once it is ready.
+    #[serde(default)]
+    pub again: bool,
+}
+
+/// How the disk stood at the last look.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DiskStands {
+    /// When it began; none before the first.
+    pub looked_at: Option<At>,
+    /// Whether a new one is on its way.
+    pub looking: bool,
+    /// Why the one after it came to nothing.
+    pub failed: Option<String>,
+    /// The disk's free bytes now.
+    pub free: u64,
+    /// What could go, by kind.
+    pub kinds: Vec<ShownKind>,
+    /// Whether Docker did not answer, so nobody knows what its containers use and everything stays.
+    pub docker_off: bool,
+    /// Whether Docker is off, and its machine's settings said what its containers can see.
+    pub by_settings: bool,
+    /// Since when a run deletes; none while none does.
+    pub freeing: Option<At>,
+    /// What the last run did so far. One that has no end and goes on no more was cut off.
+    pub run: Option<Ran>,
+    /// Why the last run came to nothing.
+    pub run_failed: Option<String>,
+    /// The machine that Docker runs in, as it stands now; none where no settings describe one.
+    pub docker: Option<ShownMachine>,
+}
+
+impl DiskStands {
+    /// Itself with a stand-in for each text that `screen` keeps from the page: a clone can be named after what the
+    /// page never shows.
+    fn screened(mut self, screen: &PageScreen) -> DiskStands {
+        let kinds = self.kinds.iter_mut();
+        let shown = kinds.flat_map(|kind| {
+            let goes = kind.goes.iter_mut().map(|thing| &mut thing.name);
+            goes.chain(kind.stays.iter_mut().flat_map(Self::texts))
+        });
+        let ran = self.run.iter_mut().flat_map(|run| {
+            let docker = run.docker.iter_mut().filter_map(|gave| match gave {
+                GaveBack::Nothing(why) => Some(why),
+                GaveBack::Bytes(_) => None,
+            });
+            run.stays
+                .iter_mut()
+                .flat_map(|kept| Self::texts(&mut kept.stay))
+                .chain(docker)
+        });
+        self.docker = self.docker.map(|machine| machine.screened(screen));
+        let docker = self.docker.iter_mut().flat_map(ShownMachine::texts);
+        let failed = self.failed.iter_mut().chain(&mut self.run_failed);
+        let texts = shown.chain(ran).chain(docker).chain(failed);
+        for text in texts {
+            if Line::of(text, screen, &[]).is_err() {
+                "a name the page does not show".clone_into(text);
+            }
+        }
+        self
+    }
+
+    fn texts(stay: &mut Stay) -> [&mut String; 2] {
+        [&mut stay.name, &mut stay.why]
+    }
+}
+
+/// The things of one kind, as the page shows them.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ShownKind {
+    /// The kind.
+    pub kind: KindName,
+    /// Its name.
+    pub name: String,
+    /// Whether it stands chosen before the owner said anything.
+    pub ticked: bool,
+    /// Whether less may come back than `bytes`: packages share files between folders, and images share layers.
+    pub up_to: bool,
+    /// The bytes that would go.
+    pub bytes: u64,
+    /// How many things would go.
+    pub things: usize,
+    /// The mark of what would go, by its names: each is examined again before it goes, so a size may differ.
+    pub mark: Mark,
+    /// What would go, the largest first.
+    pub goes: Vec<Thing>,
+    /// What stays, and why.
+    pub stays: Vec<Stay>,
+}
+
+impl ShownKind {
+    fn of(kind: Kind) -> Result<ShownKind, serde_json::Error> {
+        let (name, ticked, up_to) = match kind.kind {
+            KindName::Builds => ("Build folders", true, false),
+            KindName::Caches => ("Downloaded packages", true, false),
+            KindName::Packages => ("Installed packages", true, true),
+            KindName::Images => ("Docker images", false, true),
+        };
+        let names: Vec<&str> = kind.goes.iter().map(|thing| thing.name.as_str()).collect();
+        Ok(ShownKind {
+            kind: kind.kind,
+            name: name.to_owned(),
+            ticked,
+            up_to,
+            bytes: kind.bytes(),
+            things: kind.goes.len(),
+            mark: Mark::of(&(kind.kind, names))?,
+            goes: kind.goes,
+            stays: kind.stays,
+        })
+    }
+}
+
+/// What the last looks came to.
+#[derive(Default)]
+struct Looks {
+    last: Option<Found>,
+    looking: bool,
+    failed: Option<String>,
+    freeing: Option<At>,
+    run_failed: Option<String>,
+}
+
+impl Looks {
+    /// What the owner read under `marks`; refused for a mark that is not of the last look.
+    fn chosen(&self, marks: &[Mark]) -> Result<Vec<Kind>, Refusal> {
+        if self.looking {
+            return Err(Refusal::new("a new look is on its way: read it first"));
+        }
+        if marks.is_empty() {
+            return Err(Refusal::new("nothing is chosen"));
+        }
+        let shown = || self.last.iter().flat_map(|found| &found.kinds);
+        let chosen = marks.iter().map(|mark| {
+            shown()
+                .find(|kind| kind.mark == *mark)
+                .map(|kind| Kind {
+                    kind: kind.kind,
+                    goes: kind.goes.clone(),
+                    stays: Vec::new(),
+                })
+                .ok_or_else(|| Refusal::new("something else would go by now: read the new look first"))
+        });
+        chosen.collect()
+    }
+}
+
+/// What a look came to.
+#[derive(Clone)]
+struct Found {
+    looked_at: At,
+    kinds: Vec<ShownKind>,
+    docker_off: bool,
+    /// Whether Docker is off, and its machine's settings said what its containers can see.
+    by_settings: bool,
+}
+
+/// What a look at the disk needs.
+pub struct DiskLooker {
+    /// The company's settings, read as origin's main holds them.
+    pub build: Build,
+    /// The account's home.
+    pub home: PathBuf,
+    /// What runs git, `lsof` and Docker.
+    pub runner: Arc<dyn CommandRunner + Send + Sync>,
+    /// The time.
+    pub clock: Arc<dyn Clock + Send + Sync>,
+    /// Who hears that a look is ready.
+    pub room: Arc<Room>,
+    /// The staff's log, which says whether the owner stopped all work.
+    pub store: Arc<Store>,
+    /// Where a run writes each step down first.
+    pub log: PathBuf,
+    /// What the page never shows.
+    pub screens: Arc<dyn Screens>,
+    /// The machine that Docker runs in; none where no settings describe one.
+    pub docker: Option<Arc<dyn OwnersMachine>>,
+}
+
+/// The `disk.look` route's handler, and what deletes at a press.
+#[derive(Clone)]
+pub struct DiskLooks(Arc<Kept>);
+
+struct Kept {
+    looker: DiskLooker,
+    looks: Mutex<Looks>,
+}
+
+impl DiskLooks {
+    /// The looks of `looker`, none taken yet.
+    pub fn of(looker: DiskLooker) -> DiskLooks {
+        DiskLooks(Arc::new(Kept {
+            looker,
+            looks: Mutex::default(),
+        }))
+    }
+
+    /// Begins a look, unless one is on its way or comes by itself after a run.
+    fn begin(&self) -> Result<(), Refusal> {
+        let mut looks = self.0.looks();
+        if looks.looking || looks.freeing.is_some() {
+            return Ok(());
+        }
+        self.apart(Kept::take)?;
+        looks.looking = true;
+        Ok(())
+    }
+
+    /// Does `work` on a thread of its own.
+    fn apart(&self, work: impl FnOnce(&Kept) + Send + 'static) -> Result<(), Refusal> {
+        let kept = Arc::clone(&self.0);
+        let begun = thread::Builder::new()
+            .name("co disk".to_owned())
+            .spawn(move || work(&kept));
+        begun
+            .map(|_| ())
+            .map_err(|error| Refusal::new(format!("the work on the disk did not begin: {error}")))
+    }
+}
+
+impl FreesDisk for DiskLooks {
+    fn free(&self, marks: &[Mark]) -> Result<At, Refusal> {
+        let looker = &self.0.looker;
+        let mut looks = self.0.looks();
+        if let Some(began) = looks.freeing {
+            return Ok(began);
+        }
+        let chosen = looks.chosen(marks)?;
+        let began = looker.clock.now().into();
+        if looker.stopped(began) {
+            return Err(Refusal::new("all work is stopped, so nothing goes"));
+        }
+        self.apart(move |kept| kept.free(&chosen, began))?;
+        looks.freeing = Some(began);
+        drop(looks);
+        looker.room.moved(Part::Disk);
+        Ok(began)
+    }
+}
+
+impl Serves for DiskLooks {
+    type Route = DiskRoute;
+    type Error = Refusal;
+
+    /// The last look at once, while a new one is on its way too.
+    fn serve(&self, AskDisk { again }: AskDisk) -> Result<DiskStands, Refusal> {
+        if again {
+            self.begin()?;
+        }
+        let free = self
+            .0
+            .looker
+            .home
+            .free_space()
+            .map_err(|error| Refusal::new(format!("the disk's free space is not read: {error}")))?;
+        let run = RunLog::at(self.0.looker.log.clone())
+            .last()
+            .map_err(|error| Refusal::new(format!("the runs' log does not read: {error}")))?;
+        let screen = self.0.looker.screens.screen()?;
+        let looks = self.0.looks();
+        let last = looks.last.clone();
+        let stands = DiskStands {
+            looked_at: last.as_ref().map(|found| found.looked_at),
+            looking: looks.looking,
+            failed: looks.failed.clone(),
+            free,
+            docker_off: last.as_ref().is_some_and(|found| found.docker_off),
+            by_settings: last.as_ref().is_some_and(|found| found.by_settings),
+            kinds: last.map(|found| found.kinds).unwrap_or_default(),
+            freeing: looks.freeing,
+            run,
+            run_failed: looks.run_failed.clone(),
+            docker: self
+                .0
+                .looker
+                .docker
+                .as_ref()
+                .map(|docker| ShownMachine::from(docker.stands())),
+        };
+        drop(looks);
+        Ok(stands.screened(&screen))
+    }
+}
+
+impl Kept {
+    /// The looks, those of a thread that panicked too: each field is set whole.
+    fn looks(&self) -> MutexGuard<'_, Looks> {
+        self.looks.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Deletes `chosen` for the press of `pressed`, then takes a look at what is left.
+    fn free(&self, chosen: &[Kind], pressed: At) {
+        let ran = panic::catch_unwind(AssertUnwindSafe(|| self.looker.free(chosen, pressed)))
+            .unwrap_or_else(|_| Err(Refusal::new("the run panicked")));
+        let mut looks = self.looks();
+        looks.freeing = None;
+        looks.looking = true;
+        looks.run_failed = ran.err().map(|error| {
+            tracing::error!(%error, "co disk: a run came to nothing");
+            error.to_string()
+        });
+        drop(looks);
+        self.looker.room.moved(Part::Disk);
+        self.take();
+    }
+
+    /// Takes a look, keeps what it came to, and tells the page.
+    fn take(&self) {
+        let found = panic::catch_unwind(AssertUnwindSafe(|| self.looker.look()))
+            .unwrap_or_else(|_| Err(Refusal::new("the look panicked")));
+        let mut looks = self.looks();
+        looks.looking = false;
+        looks.failed = None;
+        match found {
+            Ok(found) => looks.last = Some(found),
+            Err(error) => {
+                tracing::warn!(%error, "co disk: a look came to nothing");
+                looks.failed = Some(error.to_string());
+            }
+        }
+        drop(looks);
+        self.looker.room.moved(Part::Disk);
+    }
+}
+
+impl DiskLooker {
+    /// Whether the owner stopped all work since the press of `pressed`, his later word than any stop before it; so too
+    /// where nobody can tell.
+    fn stopped(&self, pressed: At) -> bool {
+        Roster::of(&self.store)
+            .inspect_err(|error| tracing::warn!(%error, "co disk: the staff log did not read, so nothing goes"))
+            .map_or(true, |roster| roster.hold.is_some_and(|hold| hold.at >= pressed))
+    }
+
+    fn free(&self, chosen: &[Kind], pressed: At) -> Result<(), Refusal> {
+        let rules = DiskRules::on_main(&self.build, &*self.runner)?;
+        let run = Run {
+            disk: &Disk {
+                rules: &rules,
+                home: &self.home,
+                runner: &*self.runner,
+            },
+            log: &RunLog::at(self.log.clone()),
+            users: &|| self.users(),
+            stopped: &|| self.stopped(pressed),
+            clock: &*self.clock,
+        };
+        run.free(chosen).map_err(|error| Refusal::new(error.to_string()))
+    }
+
+    /// Who uses what now; while Docker is off, what its containers can see once it is on.
+    fn users(&self) -> Result<Users, UsersError> {
+        let home = Home::at(&self.home);
+        let machine = Machine {
+            runner: &*self.runner,
+            home: &home,
+        };
+        let next = self
+            .docker
+            .as_ref()
+            .and_then(|docker| docker.stands().sees_next(&machine));
+        Users::now(&*self.runner, next)
+    }
+
+    fn look(&self) -> Result<Found, Refusal> {
+        let rules = DiskRules::on_main(&self.build, &*self.runner)?;
+        let disk = Disk {
+            rules: &rules,
+            home: &self.home,
+            runner: &*self.runner,
+        };
+        let users = self.users();
+        if let Err(error) = &users {
+            tracing::warn!(%error, "co disk: nobody knows who uses what, so everything stays");
+        }
+        let Look { looked_at, kinds, .. } = disk
+            .look(self.clock.now().into(), &users)
+            .map_err(|error: io::Error| Refusal::new(format!("the disk is not read: {error}")))?;
+        let kinds = kinds.into_iter().map(ShownKind::of);
+        Ok(Found {
+            looked_at,
+            kinds: kinds
+                .collect::<Result<_, _>>()
+                .map_err(|error| Refusal::new(format!("the look has no mark: {error}")))?,
+            docker_off: matches!(users, Err(UsersError::Docker(_))),
+            by_settings: users.is_ok_and(|users| users.docker_off),
+        })
+    }
+}

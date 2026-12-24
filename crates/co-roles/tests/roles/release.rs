@@ -5,6 +5,7 @@ use std::fs::{self, OpenOptions};
 use std::io::Write;
 use std::path::PathBuf;
 
+use co_core::{RoleNames, Sha};
 use co_fixtures::github::Repo;
 use co_fixtures::tasks::{session, step};
 use co_roles::roles::{Members, WorkError};
@@ -54,6 +55,7 @@ impl Held {
         let members = Members {
             store: self.staffed.folder.store(),
             catalog: &catalog,
+            called: RoleNames::default(),
         };
         members.release(&self.company.root, task, name, &self.work())
     }
@@ -68,10 +70,10 @@ impl Held {
 
     /// Fails unless the keep list holds the pin for `dev-9` and that task alone.
     fn kept(&self) -> Outcome {
-        let kept: Vec<(String, Vec<String>)> = self.company.checkout().kept()?.into_iter().collect();
+        let kept: Vec<(Sha, Vec<String>)> = self.company.checkout().kept()?.into_iter().collect();
         assert_eq!(
             kept,
-            [(self.pin.clone(), vec!["dev-9".to_owned(), "T-0900".to_owned()])]
+            [(self.pin.parse()?, vec!["dev-9".to_owned(), "T-0900".to_owned()])]
         );
         Ok(())
     }

@@ -14,23 +14,23 @@ use std::mem;
 use std::ops::Range;
 use std::path::{Component, Path, PathBuf};
 use std::process::ExitCode;
-use std::str::FromStr;
 use std::sync::LazyLock;
 use std::time::Duration;
 
 use clap::Args;
 use co_command::shim::{Limit, LimitError};
 use co_core::{Build, ConfigError, Refusal, pattern};
+use co_session::Content;
+use co_sys::{Bytes, FreeSpace as _};
 use jiff::Timestamp;
 use regex::Regex;
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
-use toml::de::Error as TomlError;
 
 use crate::Context;
 use crate::cmd::hook::call::{ToolCall, ToolInput, ToolResponse};
 use crate::cmd::hook::heard::commands;
-use crate::cmd::hook::shell::{Ran, Then};
+use co_usage::shell::{Ran, Then};
 
 /// The trigger table's name in the build folder.
 const TABLE: &str = "triggers.toml";
@@ -38,6 +38,20 @@ const TABLE: &str = "triggers.toml";
 const PERSISTED: &str = "<persisted-output>";
 /// How the text of a failed command opens: its exit code, on a line before all it printed.
 pub(crate) const EXITED: &str = "Exit code ";
+
+/// What a conversation reads of a call that failed.
+pub(crate) struct FailedText<'e>(pub(crate) &'e str);
+
+impl<'e> FailedText<'e> {
+    /// The tool's output in it: all but the line that names a command's exit code.
+    pub(crate) fn output(&self) -> &'e str {
+        match self.0.strip_prefix(EXITED) {
+            Some(exited) => exited.split_once('\n').map_or("", |(_, output)| output),
+            None => self.0,
+        }
+    }
+}
+
 /// What a program does that fills the disk: its name and the subcommands that build.
 const BUILDS: [(&str, &[&str]); 2] = [
     (
@@ -109,12 +123,9 @@ impl TriggersHook {
 /// A trigger table that cannot be read or does not parse, a pattern that is no regular expression included.
 #[derive(Debug, Error)]
 pub enum TableError {
-    /// The build folder holds no readable `triggers.toml`.
+    /// The build folder holds no `triggers.toml` that is a list of rules.
     #[error(transparent)]
-    Read(#[from] ConfigError),
-    /// The table is no list of rules.
-    #[error("{TABLE}: {0}")]
-    Toml(#[from] TomlError),
+    Config(#[from] ConfigError),
     /// A rule says a file, and one of its triggers speaks at no call and no company message.
     #[error("{TABLE}: the rule {0} says a file, which only a call or a company message can bring")]
     Unheard(String),
@@ -140,7 +151,12 @@ pub struct Table {
 impl Table {
     /// The table of the build folder.
     pub fn of(build: &Build) -> Result<Table, TableError> {
-        build.text(TABLE)?.parse()
+        let table: Table = build.read(TABLE)?;
+        let unheard = |rule: &&Rule| rule.file().is_some() && !rule.when.iter().all(Trigger::brings_a_file);
+        match table.rule.iter().find(unheard) {
+            Some(rule) => Err(TableError::Unheard(rule.name.0.clone())),
+            None => Ok(table),
+        }
     }
 
     /// Each rule's first fire in `lines` of the transcript, in the order their facts reach the conversation. A line
@@ -171,12 +187,6 @@ impl Table {
     /// Its rules, in the table's order.
     pub fn rules(&self) -> &[Rule] {
         &self.rule
-    }
-
-    /// The table with `rules` after its own.
-    pub fn with(mut self, rules: impl IntoIterator<Item = Rule>) -> Table {
-        self.rule.extend(rules);
-        self
     }
 
     /// The rules a member of `role` reads: those for every role and those that name it. An unknown role reads the
@@ -276,19 +286,6 @@ impl Table {
             let say = rule.say.as_ref().filter(|say| say.live)?;
             Some((rule, say.line.as_str()))
         })
-    }
-}
-
-impl FromStr for Table {
-    type Err = TableError;
-
-    fn from_str(text: &str) -> Result<Table, TableError> {
-        let table: Table = toml::from_str(text)?;
-        let unheard = |rule: &&Rule| rule.file().is_some() && !rule.when.iter().all(Trigger::brings_a_file);
-        match table.rule.iter().find(unheard) {
-            Some(rule) => Err(TableError::Unheard(rule.name.0.clone())),
-            None => Ok(table),
-        }
     }
 }
 
@@ -457,7 +454,7 @@ pub enum Trigger {
     Sleep(Length),
     /// An error that shows a word zsh cut, as it read `$VAR:` as a modifier.
     CutVariable,
-    /// A build, or a look at the disk, while the disk has fewer GiB free than this. A replay does not know the space,
+    /// A build, or a look at the disk, while the disk has fewer GB free than this. A replay does not know the space,
     /// so it never fires there.
     DiskUnder(u64),
     /// An output too long for the conversation, which went to a file.
@@ -499,8 +496,8 @@ impl Trigger {
             | (Trigger::Prompt(pattern), Event::Prompt { text, .. }) => pattern.is_in(text),
             (Trigger::Sleep(least), Event::Call { call, .. }) => call.slept().is_some_and(|slept| slept >= least.0),
             (Trigger::CutVariable, Event::Call { call, .. }) => call.shows_a_cut_variable(),
-            (Trigger::DiskUnder(gib), Event::Call { call, .. }) => {
-                call.minds_the_disk() && call.free().is_some_and(|free| free < gib << 30)
+            (Trigger::DiskUnder(gb), Event::Call { call, .. }) => {
+                call.minds_the_disk() && call.free().is_some_and(|free| free < gb.saturating_mul(Bytes::GB))
             }
             (Trigger::LongOutput, Event::Call { call, .. }) => call.went_to_a_file(),
             (Trigger::HiddenExit(checked), Event::Call { call, .. }) => call.hides_the_exit_of(checked),
@@ -830,8 +827,7 @@ impl Call {
 
     /// The free bytes of the disk it ran on; none when they do not read.
     fn free(&self) -> Option<u64> {
-        let disk = rustix::fs::statvfs(self.disk.as_deref()?).ok()?;
-        Some(disk.f_bavail.saturating_mul(disk.f_frsize))
+        self.disk.as_deref()?.free_space().ok()
     }
 
     /// Whether its output went to a file.
@@ -873,10 +869,7 @@ impl Call {
     /// The tool's output; a failed call's is its error, without the line that names a command's exit code.
     fn output(&self) -> &str {
         if let Some(error) = self.tool.error.as_deref() {
-            return match error.strip_prefix(EXITED) {
-                Some(exited) => exited.split_once('\n').map_or("", |(_, output)| output),
-                None => error,
-            };
+            return FailedText(error).output();
         }
         let response = self.tool.tool_response.as_ref();
         response
@@ -1147,17 +1140,7 @@ struct Origin {
 #[derive(Deserialize)]
 struct Message {
     /// Its words or its blocks.
-    content: Content,
-}
-
-/// A message's content: plain words, or blocks.
-#[derive(Deserialize)]
-#[serde(untagged)]
-enum Content {
-    /// Plain words.
-    Text(String),
-    /// Blocks of text, calls and results.
-    Blocks(Vec<Block>),
+    content: Content<Block>,
 }
 
 /// A block of a message.

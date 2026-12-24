@@ -6,11 +6,12 @@ use std::fmt;
 use std::str::FromStr;
 
 use co_core::{
-    DecisionId, HookRoom, MANAGER, PassedOver, Plan, PrState, PullRequestRef, Refusal, Row, StaffLimits, TEAM_LEAD,
+    DecisionId, MANAGER, PassedOver, Plan, PrState, PullRequestRef, Refusal, RoleNames, Row, StaffLimits, TEAM_LEAD,
     Work,
 };
 use co_github::GitHub;
 use co_store::roster::{Member, Roster, Session};
+use co_store::store::{Store, StoreError};
 use co_store::task::{Task, TaskFile, Tasks};
 use jiff::civil::Date;
 use similar::{ChangeTag, TextDiff};
@@ -216,6 +217,40 @@ impl Rewrite<'_> {
         None
     }
 
+    /// Why the plan is not written over `held` while `task` is paused: an open row names a member, of the task or of the
+    /// staff in `roster`, that the same row did not name before.
+    pub(crate) fn pause_refusal(&self, held: &str, task: &Task, roster: &Roster) -> Option<Refusal> {
+        let refusal = task.pause_refusal().filter(|_| self.file == HandFile::Plan)?;
+        let before = Plan::from(held).open_rows();
+        let staff = roster.members().iter().map(|member| &member.name);
+        let names: BTreeSet<&String> = task.names.values().chain(staff).collect();
+        let given: Vec<String> = Plan::from(self.text)
+            .open_rows()
+            .iter()
+            .flat_map(|row| {
+                let had = |name: &str| before.iter().any(|old| old.id() == row.id() && old.owned_by(name));
+                let anew = names.iter().filter(move |name| row.owned_by(name) && !had(name));
+                anew.map(|name| format!("{} to {name}", row.id())).collect::<Vec<_>>()
+            })
+            .collect();
+        (!given.is_empty()).then(|| Refusal::new(format!("{} The plan gives {}.", refusal.reason(), given.join(", "))))
+    }
+
+    /// `text`, a plan's with each cell `free (<role>)` holding the role's key, whatever `names` calls it.
+    pub(crate) fn keyed(&self, text: String, names: &RoleNames) -> String {
+        if self.file != HandFile::Plan {
+            return text;
+        }
+        let plan = Plan::from(text.as_str());
+        let named = |row: Row| {
+            let role = row.free_for()?;
+            let key = names.key(role).filter(|key| *key != role)?;
+            let cell = format!("free ({key})");
+            Some((row.line, cell))
+        };
+        plan.with_owners(&plan.rows().into_iter().filter_map(named).collect())
+    }
+
     /// The text to write over `held`, ending in one line end: refused where the plan adds or changes a row whose
     /// `free (` owner cell holds notes, or where `held` moved since the base, naming the lines that moved.
     pub fn over(&self, held: &str) -> Result<String, Refusal> {
@@ -290,12 +325,20 @@ impl<'a> Lines<'a> {
 /// push gate's authors come from it, so either writes only while the file reads exactly so.
 pub(crate) struct LastPlanned<'a> {
     /// The task.
-    pub task_id: &'a str,
+    task_id: &'a str,
     /// The text `co plan` last wrote; empty when it wrote none.
-    pub text: String,
+    text: String,
 }
 
-impl LastPlanned<'_> {
+impl<'a> LastPlanned<'a> {
+    /// The plan of `task_id` as `store`'s last commit holds it from `co plan`.
+    pub fn of(store: &Store, task_id: &'a str) -> Result<LastPlanned<'a>, StoreError> {
+        Ok(LastPlanned {
+            task_id,
+            text: store.snapshot()?.planned(task_id)?,
+        })
+    }
+
     /// Why a write over `held` is refused: rows, or else the header, read otherwise than `co plan` last wrote them.
     pub fn refusal(&self, held: &str) -> Option<Refusal> {
         if held == self.text {
@@ -439,11 +482,11 @@ impl Planned {
 
     /// The lines the write added or changed, trimmed.
     pub fn added(&self) -> BTreeSet<String> {
-        let diff = self.diff();
-        diff.lines()
-            .filter(|line| !line.starts_with("+++"))
-            .filter_map(|line| line.strip_prefix('+'))
-            .map(|line| line.trim().to_owned())
+        let (before, after) = (Lines::of(&self.before), Lines::of(&self.after));
+        TextDiff::from_slices(&before.0, &after.0)
+            .iter_all_changes()
+            .filter(|change| change.tag() == ChangeTag::Insert)
+            .map(|change| change.value().trim().to_owned())
             .collect()
     }
 
@@ -571,10 +614,7 @@ impl Company<'_> {
         let snapshot = self.store.snapshot()?;
         let listing = snapshot.tasks()?;
         let open: Vec<&Task> = listing.tasks.iter().filter(|task| task.open()).collect();
-        let linked: Vec<(&String, &String)> = open
-            .iter()
-            .flat_map(|task| task.prs.iter().filter(|(url, _)| !task.settled.contains_key(*url)))
-            .collect();
+        let linked: Vec<(&str, &str)> = open.iter().flat_map(|task| task.unsettled_links()).collect();
         let links = github.and_then(|github| {
             let prs: Vec<PullRequestRef> = linked.iter().filter_map(|(url, _)| url.parse().ok()).collect();
             github
@@ -593,7 +633,7 @@ impl Company<'_> {
         let mut busy: BTreeSet<String> = linked
             .iter()
             .filter(|(url, _)| !parked(url))
-            .map(|(_, by)| (*by).clone())
+            .map(|(_, by)| (*by).to_owned())
             .collect();
         for task in open {
             let plan = Plan::from(snapshot.planned(&task.id)?.as_str());
@@ -601,7 +641,7 @@ impl Company<'_> {
                 .open_rows()
                 .into_iter()
                 .filter(|row| row.free_for().is_none())
-                .filter_map(|row| task.row_takes.get(row.id()).map(|(name, _)| name.clone()));
+                .filter_map(|row| task.row_takes.get(row.id()).map(|take| take.name.clone()));
             for name in takers {
                 let held = roster.members().iter().filter(|member| member.name == name);
                 busy.extend(held.map(|member| member.session.clone()));
@@ -611,7 +651,7 @@ impl Company<'_> {
     }
 
     /// What a member hears when it joins a task or its plan rows change: the task, its role, the intake, and its
-    /// rows of `plan.md`, with the owner's decisions that hold for them; `rows`, when given, are those that changed.
+    /// rows of `plan.md`; `rows`, when given, are those that changed.
     pub fn brief(&self, task_id: &str, member: &str, rows: Option<&[String]>) -> Result<String, CompanyError> {
         let task = self.store.load(task_id)?;
         let folder = self.store.root().join(task_id);
@@ -632,30 +672,23 @@ impl Company<'_> {
                 Changed::listed(&rows)
             ),
         };
-        let brief = |decided: &str| {
-            format!(
-                "{task_id} {}: you are its {role}. Intake: {}.\n{part}{decided}Answer in a line once you have started, or \
-                 say what blocks it.",
-                task.title,
-                folder.join(TaskFile::Intake.name()).display()
-            )
-        };
-        // A hook hands the brief on, quoted, beside other messages.
-        let fits = |decided: &str| HookRoom::hook().half().take(&brief(decided));
-        Ok(brief(&self.decisions_for(&task, &rows, fits)?))
+        Ok(format!(
+            "{task_id} {}: you are its {role}. Intake: {}.\n{part}{}Answer in a line once you have started, or say what \
+             blocks it.",
+            task.title,
+            folder.join(TaskFile::Intake.name()).display(),
+            self.wider_decisions(&task)?
+        ))
     }
 
-    /// What a member hears when rows of `plan.md` that name it change and none is new
-    /// to it: those rows, and the owner's
-    /// decisions that name them.
-    pub fn rows_changed(&self, task: &Task, rows: &[String]) -> Result<String, CompanyError> {
+    /// What a member hears when rows of `plan.md` that name it change and none is new to it: those rows.
+    pub fn rows_changed(&self, task: &Task, rows: &[String]) -> String {
         let task_id = &task.id;
         let plan = self.store.root().join(task_id).join(HandFile::Plan.name());
-        Ok(format!(
-            "{task_id}: your rows of {} changed:\n{}{}",
+        format!(
+            "{task_id}: your rows of {} changed:\n{}",
             plan.display(),
-            Changed::listed(rows),
-            self.decisions_naming(task, rows)?
-        ))
+            Changed::listed(rows)
+        )
     }
 }

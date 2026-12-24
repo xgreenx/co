@@ -26,6 +26,7 @@ fn opened(member: bool) -> Head {
         files: 1,
         state: PrState::Open,
         draft: false,
+        fork: false,
         author: Login::from("someone"),
         member,
         base: "main".to_owned(),
@@ -42,9 +43,17 @@ struct Desk {
     approvals: Approvals,
 }
 
+/// The server's answer to a tool call.
 #[derive(Deserialize)]
-struct Response {
+pub(crate) struct Response {
     result: Outcome,
+}
+
+impl Response {
+    /// Its text, and whether it is an error.
+    pub(crate) fn said(mut self) -> (String, bool) {
+        (self.result.content.remove(0).text, self.result.is_error)
+    }
 }
 
 #[derive(Deserialize)]
@@ -113,6 +122,8 @@ impl Desk {
                 source: format!("T-0001/intake.md:{line}").parse().expect("a source"),
                 supersedes: before.map(|id| id.parse::<DecisionId>().expect("an id")),
                 reach: None,
+                word: None,
+                keeps: None,
             };
             let checked = draft.checked(&self.approvals, &self.store).expect("a sound draft");
             let ledger = lines.parse::<Ledger>().expect("a ledger");
@@ -145,6 +156,7 @@ impl Desk {
             store: &self.store,
             github: &self.github,
             approvals: &self.approvals,
+            closed: Build::compiled().closed_tasks().expect("notes.toml reads"),
             runner: &runner,
             co: self.co(),
             env: Env::current(),
@@ -161,8 +173,7 @@ impl Desk {
         let out = self.serve(&format!(
             r#"{{"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {call}}}"#
         ));
-        let mut answered: Response = serde_json::from_slice(&out).expect("one line");
-        (answered.result.content.remove(0).text, answered.result.is_error)
+        serde_json::from_slice::<Response>(&out).expect("one line").said()
     }
 
     fn answer(&self, call: &str) -> String {
@@ -226,6 +237,24 @@ fn a_decision_replaced_since_is_answered_with_the_one_that_holds() {
         "{words}"
     );
     desk.refusal(r#"{"name": "decisions", "arguments": {}}"#);
+}
+
+/// A decision that stays with a closed task's members is named and no more, and no search by its words finds it. Break:
+/// leave the closed tasks out of `said`, or of the search.
+#[test]
+fn a_closed_tasks_decision_is_named_without_its_words() {
+    let desk = Desk::open();
+    let log = desk.at("tasks/decisions/events.jsonl");
+    let ledger = fs::read_to_string(&log).expect("the ledger");
+    fs::write(&log, ledger.replace(r#""T-0001""#, r#""T-0008""#)).expect("the ledger");
+
+    let named = desk.answer(r#"{"name": "decisions", "arguments": {"id": "P-0002"}}"#);
+    assert_eq!(
+        named.lines().last(),
+        Some("P-0002 (holds; left out: it stays with the members of T-0008)")
+    );
+    let found = desk.answer(r#"{"name": "decisions", "arguments": {"words": "minute"}}"#);
+    assert!(found.ends_with("none: no decisions found"), "{found}");
 }
 
 #[test]

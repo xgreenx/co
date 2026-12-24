@@ -4,14 +4,17 @@
 
 Each member is a [Claude Code](https://code.claude.com/docs) session with a name and a role, such as manager, developer or reviewer. One person, the owner, sets the goals and the limits.
 
+A company runs on a Mac. Its members work through your Claude Code, which needs a paid Claude plan or API credit.
+
 | Part | What it does | Commands |
 |---|---|---|
-| Tasks | one folder per task with its history, plan and blockers, on a git branch of the company's repository | `co task`, `co assign`, `co step`, `co plan`, `co block` |
+| Tasks | one folder per task with its history, plan, blockers and open questions, on a git branch of the company's repository | `co task`, `co assign`, `co step`, `co plan`, `co block`, `co ask`, `co answer` |
 | Messages | an inbox for each member; a question stays open until it is answered, handed on or parked | `co msg`, `co next` |
 | Reviews | each reviewer's verdict on a pull request at one commit, and the merge | `co pr`, `co verdict`, `co queue` |
-| Decisions | the owner's words, found again before somebody asks twice, and what waits on the owner now | `co decision`, `co recall`, `co needs`, `co wait` |
+| Decisions | the owner's words, found again before somebody asks twice, and what waits on the owner now | `co decision`, `co recall`, `co needs`, `co wait`, `co word` |
 | Members | who holds which role, and each role's prompt, made from the company's own texts | `co staff`, `co roles` |
 | Hooks | what a Claude Code session is told, or refused, while it works | `co hook` |
+| Page | the owner's page, served on a Unix socket to a proxy in your own network, and on a second one to the open internet where you name an address for it, and who may open it: whoever shows the accounts and passkeys on the owner's list, which a new one joins on a code the owner types | `co page` |
 | Daemon | the process that carries the messages and hears from GitHub | `co daemon`, `co webhook` |
 
 `co --help` lists every command, and `co <command> --help` explains one.
@@ -25,19 +28,20 @@ Each member is a [Claude Code](https://code.claude.com/docs) session with a name
 
 `co timeout` passes on the code of the program it runs.
 
-A member hears of a message from `co msg wait`, which its card has it run in the background. A Claude Code mod can deliver the messages instead: `co msg prompt` gives it what to say, and `co msg read` marks them read.
+A member hears of a message from `co msg wait`. Its card, the short text that `co staff card` prints at each start of its session, has it run that in the background. A mod, a change to Claude Code's own interface, can deliver the messages instead: `co msg prompt` gives it what to say, and `co msg read` marks them read.
 
 ## Build
 
-You need git and [rustup](https://rustup.rs), which installs the toolchain named in `rust-toolchain.toml`. Git needs your `user.name` and `user.email`: `co` commits too.
+You need git, a C linker and [rustup](https://rustup.rs), which installs the toolchain named in `rust-toolchain.toml`. On a Mac, `xcode-select --install` brings git and the linker. Git needs your `user.name` and `user.email`: `co` commits too.
 
-A company runs on macOS. On Linux `co` builds and its tests run, but it knows no Claude Code session there, so its commands refuse.
+On Linux `co` builds and its tests run, but it knows no Claude Code session there, so its commands refuse.
 
 ```sh
+git clone https://github.com/xgreenx/co && cd co
 cargo build --locked -p co-cli
 ```
 
-The program is `target/debug/co`. A company's settings are compiled in. This build has those of the sample company, Ada's, in `crates/co-fixtures/build`.
+The program is `target/debug/co`. It reads a company's settings from the file beside it that has its name and `.toml`. Without one it has those of the sample company, Ada's, in `crates/co-fixtures/build`.
 
 On ARM Linux, one dependency needs two processor features named:
 
@@ -47,7 +51,7 @@ export CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_RUSTFLAGS="-C target-feature=+fp16
 
 ## Try it
 
-The sample's `co` works on a separate folder, named in `CO_STORE`. It knows who calls it by the Claude Code session it runs in, so start Claude Code in your clone and have it run these commands. Its shell keeps no variable from one call to the next: set `CO_STORE` in each.
+The sample's `co` works on a separate folder, named in `CO_STORE`. It knows who calls it by the Claude Code session it runs in, so start Claude Code in your clone and have it run these commands. Its shell keeps no variable from one call to the next, so each block sets `CO_STORE`.
 
 Make the folder and its first task, which your session manages:
 
@@ -58,15 +62,17 @@ target/debug/co task new --repo acme/site "Set up the company"
 git -C "$CO_STORE" add . && git -C "$CO_STORE" commit -q -m "The first task"
 ```
 
-Start the daemon in the background:
+The daemon reads the tasks from a git branch, which exists with this first commit. Start it in the background, and stop it when you are done:
 
 ```sh
+export CO_STORE="$PWD/target/store"
 target/debug/co daemon --tasks "$CO_STORE"
 ```
 
 Then open a task, move it on and look at it:
 
 ```sh
+export CO_STORE="$PWD/target/store"
 target/debug/co task new --repo acme/site "The sign-in page"
 target/debug/co step T-0002 triage
 target/debug/co route T-0002 --yes unknown
@@ -74,62 +80,75 @@ target/debug/co task list
 cat "$CO_STORE/T-0002/status.md"
 ```
 
-`route` answers the sample's triage questions. "Yes" to `unknown` sends the task to discovery before anybody plans it. The sample has no `origin`, so `task list` ends by saying what is unpublished.
+A task goes from its intake, where its goal is written down, through triage, discovery, clarification, planning and execution to what was learned. `route` answers the sample's triage questions, which decide the steps it takes. "Yes" to `unknown` sends the task to discovery, where somebody finds out what it needs before anybody plans it. The sample has no `origin`, so `task list` ends by saying what is unpublished.
 
 ## Set up a company
 
-A company is a git repository of its own, with a remote `origin` and a folder `build` for its settings. Start from a copy of `crates/co-fixtures/build` and of the page `crates/co-fixtures/docs/org.md`, as `docs/org.md`:
+A company is a git repository of its own, with a remote `origin` and a folder `build` for its settings. Start from a copy of [`sample`](sample), a small one: a manager, a developer and a reviewer, with a text for each, and no App.
+
+```sh
+cp -R sample/. /path/to/company/
+```
+
+Every file of the settings, those it leaves out too, has an example in `crates/co-fixtures/build`:
 
 | File | What it decides |
 |---|---|
-| `company.toml` | the owner, the company's repository, its GitHub App and its folders |
-| `roles.toml`, `templates`, `briefs`, `docs/org.md` | the roles, and the texts their prompts are made from |
+| `company.toml` | the owner, the company's repository, its GitHub App and its folders; `program` is the repository of `co`'s own code, for `co update` |
+| `roles.toml`, `templates`, `briefs`, `docs/org.md` | the roles, and the texts their prompts are made from; a role's `effort` (`medium` where unset), `user_servers = true` for a role whose sessions load your own MCP servers, `records = true` for one that may write a knowledge record |
 | `routing.toml` | the triage questions, and which reviews a change needs |
 | `approvals.toml` | who merges and releases what, and what no stored text may hold |
 | `app.toml` | the GitHub App's id, key file and installations |
 | `reviews.toml`, `limits.toml` | the roles that review, and what a member never takes |
-| `issues.toml`, `runs.toml`, `alerts.toml` | the issues, workflow runs and alerts a role is told of |
-| `checks.toml`, `checks` | your own programs that the daemon runs on a timer, and who hears what they print |
+| `projects.toml` | the repositories of each project |
+| `issues.toml`, `runs.toml`, `alerts.toml` | the issues, workflow runs and alerts a role is told of; the main branches whose red checks are told to who broke them |
+| `deploys.toml` | the workflows whose runs deploy something: how each run ended stands in its task's log |
+| `checks.toml`, `checks` | your own programs that the daemon runs on a timer, one that needs Docker not before it answers, and who hears what they print |
 | `budget.toml` | where the accounts' use of a weekly budget is read, for a word when it runs out early |
 | `triggers.toml` | the hints a session gets at a certain command or output |
+| `shell.toml` | the members whose Bash commands are put right where zsh would misread them, and whether a command that names a path `.claude/settings.json` closes is refused; without the file, neither happens |
 | `memory.toml`, `notes.toml`, `reader.toml` | the notes that members leave each other |
+| `page.toml` | what the owner's page never shows: a task with each pull request it links, a plan row, a decision, a pull request; a row does not bring its pull request, so list its link beside it; `platforms`, what a person's name stands beside: a word, as `x` in `x:name`, `/x/name` and `name.x`, or a site, as `x.example` in `x.example/name` and `name.x.example`; `versions`, which workflow's report tells the versions pinned for testnet and mainnet; `wishes`, the file with the owner's wishes, as `T-0001/wishes.md`: its tables have the columns `action` or `wish`, `row` (the plan rows that make it, as `T-0002 Cart, Till`) and `state` (an empty one is `planned`), and may have `#`, `what happens` and `said`; `quiet`, if set, the file that keeps this machine's builds quiet while it stands; `[site]`, for `co page`, with five texts: `host`, the address without `https://` as a browser sends it, `asked`, the header in which the proxy before the page hands that on, as `Host` or `X-Forwarded-Host`, `owner`, your login as the proxy writes it, `login`, the header it writes that into, and `outside`, the header that marks a request from the open internet; `[site.sign_in]`, without which nobody opens the page: `new` and `known`, how many kinds of proofs a browser shows that never signed in before and one that did, and `providers`, by a name of yours for each, who vouch for an account over OpenID Connect, a passkey being one more kind; a provider has `name`, what its button says, `issuer`, `authorize`, `token` and `client`, as its own documents and your registration there give them, `shows`, if set, `email` or `profile`, what you see of a new account before it joins, and `nonce = false` where its answer repeats none; you register `https://<host>/door/back/<its name here>` there as the address to come back to; and `internet`, if set, the page's address for whoever comes over the open internet, as `page.example:10000`: the proxy brings those requests to a socket of their own, `page-internet.sock` beside `page.sock`, where a browser gets nothing but the sign-in before it is signed in, and you register that address with each provider too; without `page.toml`, the page gets no answer; and, where a company wants its own, the creature of each role and the name of each orbit |
+| `buttons.toml` | what a merge, a workflow's start, another attempt or an approval does, in a sentence for each repository and workflow; an act no entry covers says that nobody wrote it down; a press that comes over the open internet takes the owner's passkey, unless its entry says `passkey = false` |
 | `recall.toml` | the company's own texts that `co recall` searches, beside the owner's decisions |
+| `wake.toml` | the MCP servers a woken session starts with, beside those its role loads; without the file, none |
 | `harness.toml` | the members that run another vendor's program |
 
-1. **Settings:** set `sample = false` and your own values in `company.toml`. Then replace the rest of the sample, in every file:
-   - **The owner's GitHub login,** `login` of `company.toml`: `creator` in `issues.toml`.
-   - **Your repositories:** each `ada/…` and `acme/…`, in `approvals.toml`, `routing.toml`, `reader.toml` and `roles.toml`. Delete the rows of those you have no counterpart for: a table takes each repository once.
-   - **Your App:** its id, its key's path and the number of its installation on each account, in `app.toml`. Without an App, delete the file: `co` then asks for none of its settings. A member that runs another vendor's program (`harness.toml`) does not start without it.
-   - **The folder:** `checkout` in `company.toml` is where the repository stands under `$HOME`; every hook looks for `co` there. Make the folder `work` names: the members' clones go there, and `clones` in `approvals.toml` names it too.
-   - **The one writer:** `[store] writer` in `approvals.toml` names the checkout that writes the tasks.
-   - **Your own texts:** `guides` in `recall.toml`.
-   - **What you do not have yet:** write `cluster = []` in place of the `[[cluster]]` rows of `alerts.toml`, and empty `runs.toml`, `issues.toml`, `limits.toml`, `projects.toml` and `harness.toml`; keep the files. The `rust` rule in `triggers.toml` says a file of rules: name your own there, or take `file` out.
-   - **The sample's tasks:** write `T-0001`, your first one, for `task` in `reviews.toml` and `history_task` in `company.toml`. In `notes.toml` write `task = ""` and `closed = []`.
-   - **The roles:** `co` knows nine by name, so keep them in `roles.toml`: `manager`, `team-lead`, `developer`, `reviewer`, `architect`, `security-auditor`, `performance-engineer`, `code-owner` and `release-operator`. Any other role is yours to name.
-   - **What is left:** `grep -rnwiE 'ada|acme' build` finds it. The `commit` in `roles.toml` comes with the role prompts, step 3.
-2. **Program:** build it with your settings and put it into the company's `bin`, where the members' texts name it. It reads the other files from the folder `CO_BUILD` at run time, so keep that folder in place.
+1. **Settings:** write your GitHub login for `your-login`, your repository's name for `your-company`, and your own name for `Owner` in `company.toml`. `grep -rnE 'your-|"Owner"' build` finds them. Then take out the line `sample = true`: `co` refuses the settings while it stands.
+   - **The folders:** `checkout` in `company.toml` is where the repository stands under `$HOME`; every hook looks for `co` there. `work` is where the members' clones go: make that folder. In `approvals.toml`, `[store] writer` and `clones` are the same two, written with `~/`.
+   - **Without an App,** `[app]` in `company.toml` stays: its `login` is the App's name, and any name stands in for it. `since` is the moment from which a comment under your own login counts as yours, not as a member's.
+   - **More of the settings:** copy the file from `crates/co-fixtures/build` and replace what is the example's: `grep -rnwiE 'ada|acme' build` finds it. An `alerts.toml` without a cluster says `cluster = []`. A member that runs another vendor's program (`harness.toml`) does not start without an App.
+   - **More roles:** `co` knows nine by name: `manager`, `team-lead`, `developer`, `reviewer`, `architect`, `security-auditor`, `performance-engineer`, `code-owner` and `release-operator`. Any other role is yours to name. Each stands in `roles.toml`, in `approvals.toml` where a rule of that file names it, and in `docs/org.md`, and has a text of its own.
+2. **Program:** build it in your clone of `co` and put it into the company's `bin`, where the members' texts name it. The link beside it gives it your settings; it finds the other files in the company's `build`.
    ```sh
-   export CO_SETTINGS=/path/to/company/build/company.toml CO_BUILD=/path/to/company/build
    cargo build --release --locked -p co-cli
    mkdir -p /path/to/company/bin && cp target/release/co /path/to/company/bin/co
+   ln -s ../build/company.toml /path/to/company/bin/co.toml
    /path/to/company/bin/co settings
    ```
-   `co settings` reads the settings and names the first that is wrong. Build again after a change of `company.toml`.
+   `co settings` names the first setting that is wrong. With all of them right it prints the files that the daemon reads at its start. It does not look at the role prompts or the App's key, which come later. A program that already runs, such as the daemon, reads a change of `company.toml` when it starts again.
 
-   Keep the program and the prompts' exports out of git: put `/bin/co` and `/personality/` into `.gitignore`.
-3. **Role prompts:** they come from a second repository, `[personality] repo` in `roles.toml`, at the commit named there. That repository holds `agents/CORE.md`, which every role reads, one `agents/<card>.md` for each role's `card`, and the files that `read` and `[[personality.start]]` name. `docs/org.md` has one row for each card, which goes into that role's prompt. A role with a `text` uses that file of yours instead of its card.
+   The sample's `.gitignore` keeps the program, its link, the prompts' exports and the tasks out of git.
+3. **Role prompts:** each role's prompt is made from `templates/agent.md`, its row in `docs/org.md`, `agents/CORE.md`, which every role reads, and `agents/<card>.md`, which says what this member does and how. Make those texts your own, commit `.gitignore`, `build`, `docs` and `agents`, and push them to `origin`'s branch `main`. Then write the full id of that commit for `commit` in `roles.toml`, and again whenever a text changes.
 
-   Git fetches that commit from GitHub, so push it first. In `roles.toml`, `heading` of `[[personality.start]]` is a heading of your own file, and the rows of `[common] read` go into every prompt. Then `bin/co roles gen` writes the prompts to `.claude/agents`.
-4. **Task store:** commit `.gitignore`, `build`, `docs` and `.claude`, and push them to `origin`'s branch `main`. A member reads its prompt from the commit its task was opened at, so the prompts go in before the first task. Then open the first task from a session in the repository. It makes the branch `tasks` and its folder `.tasks` (git 2.42 or later), and needs no daemon yet.
+   Several companies can share the texts: put them into a repository of their own and name it as `repo` in `roles.toml`. The files that `read` and `[[personality.start]]` name stand there too; `heading` is a heading in such a file, and the rows of `[common] read` go into every prompt. A role with a `text`, such as `text = "build/roles/developer.md"`, takes that file of the company in place of the two in `agents`.
+
+   `bin/co roles gen` then writes the prompts to `.claude/agents`, a line for each. It fetches the commit from GitHub. `bin/co roles check` says whether they still match.
+4. **Task store:** commit `build` and `.claude`, and push them to `main`. A member reads its prompt from the commit its task was opened at, so the prompts go in before the first task. Then open the first task from a session in the repository. It makes the branch `tasks` and its folder `.tasks` (git 2.42 or later), and needs no daemon yet.
    ```sh
    bin/co task new --repo your-org/your-repo "Set up the company"
    git -C .tasks push -u origin tasks
    ```
-   Fill in the goal, the constraints and the definition of done in the task's `intake.md`: a member reads them first.
-5. **Daemon:** keep `bin/co daemon` running, for example with launchd or systemd. On GitHub it works through the [`gh`](https://cli.github.com) command.
+   Fill in the goal, the constraints and the definition of done in the task's `.tasks/T-0001/intake.md`, in your editor: a member reads them first. The next write to the tasks commits your edit.
+5. **Daemon:** keep `bin/co daemon` running, for example with launchd. It takes no argument here and serves `.tasks`; it runs once `bin/co msg inbox` answers. On GitHub it works through the [`gh`](https://cli.github.com) command.
 
    `bin/co msg ring`, kept running beside it, wakes a member whose session has ended: it resumes the conversation without a terminal, for the unread messages. It wakes only members it has seen running. Sign in with `claude` itself: a wake gets no key or token from your environment.
-6. **GitHub App:** two small programs, both executable, let git and `gh` act as your App. Each write to the tasks then publishes itself; without the App, push `.tasks` by hand.
+6. **GitHub App** (optional): with one, the members act on GitHub under its name instead of yours. Without one, go on with step 7. [Make it](https://docs.github.com/en/apps/creating-github-apps/registering-a-github-app/registering-a-github-app) under your account, with read and write access to contents, issues and pull requests and read access to actions and checks, and install it on each account whose repositories the members work in. `app.toml` takes three things from it:
+   - `id`, the App ID on the App's page;
+   - `key`, the path of the private key you download there;
+   - under `[installations]`, for each account, the number at the end of the installation's address, `…/settings/installations/<number>`.
+
+   Two small programs, both executable, let git and `gh` act as your App. Each write to the tasks then publishes itself; without the App, push `.tasks` by hand.
    ```sh
    #!/bin/sh
    # bin/gh-app: git's credential helper
@@ -140,20 +159,74 @@ A company is a git repository of its own, with a remote `origin` and a folder `b
    # bin/shims/gh: stands before the real gh on a session's PATH
    exec "$(dirname "$0")/../co" gh-app gh "$@"
    ```
+   **To hear from GitHub at once** (optional), keep `bin/co webhook` running beside the daemon. Without it nobody is told of a merge, a review, a comment or a finished check as it happens: the daemon finds the review requests, the watched issues and the awaited merges at its next start, and `co pr state` and `co pr merge` ask GitHub themselves. The program listens on `127.0.0.1:18795`, so a tunnel of yours has to bring it what GitHub sends:
+   - **On the App's page:** the webhook address is the tunnel's, ending in `/github`. Its secret is 64 hex characters, such as `openssl rand -hex 32` prints.
+   - **On your Mac:** the same 64 characters, with no line break after them, stand in `github-webhook-secret` in the folder `watcher` of your `work` folder, mode 600.
+   - **Events:** pull requests, their reviews and review comments, issues, issue comments, pushes, check suites, check runs and workflow runs. For the last three the App also needs read access to checks and actions.
 7. **Sessions:** `co hook settings` prints what ties a Claude Code session to `co`: the hooks, and git's settings for the App in `env`. With a `.claude/settings.json` of your own there, add these keys to it in place of the command below. At each start of a session `co shims` names what is missing.
    ```sh
    mkdir -p .claude && bin/co hook settings > .claude/settings.json
    ```
-   Commit and push it, with the two programs of step 6: a member in another clone or worktree has no hooks without them.
-8. **A second member:** start another Claude Code session in the repository, on its own and not from the first one: `co` takes a session that another one started for its parent. Then, in the first session, put it on the staff, give it a role on the task and write to it. Its id is what `echo ${CLAUDE_CODE_HOST_SESSION_ID:-$CLAUDE_CODE_SESSION_ID}` prints in it:
+   Commit and push it, with the two programs of step 6 if you have an App: a member in another clone or worktree has no hooks without them. A session reads its hooks when it starts, so end the first one and go on in it with `claude --resume <its session id>`: it keeps its id, and with it the task.
+8. **A developer:** start another Claude Code session in the repository, on its own and not from the first one: `co` takes a session that another one started for its parent. Then, in the first session, put it on the staff, give it a role on the task and write to it. Its id is what `echo ${CLAUDE_CODE_HOST_SESSION_ID:-$CLAUDE_CODE_SESSION_ID}` prints in it:
    ```sh
    bin/co staff hire <its session id> developer --name dev-1
    bin/co assign T-0001 developer <its session id> --name dev-1
    echo "Say in one line that you are here." | bin/co msg send dev-1 --body-file -
    ```
-   It gets both messages at its next prompt, and its card, `co staff card`, at each start.
+   It gets both messages at its next prompt, and its card at each start. Its answer comes with your first session's next prompt, or with `bin/co msg inbox` there.
 
    Without the desktop app, a member's id is its conversation's, and `/clear` begins another one, which `co` does not take for the member. Close the session instead and go on with `claude --resume <its session id>`.
+
+   **A reviewer** is the third member. The sample's `routing.toml` asks a developer's review for each pull request, which its author cannot give, so `co` links no request of a company's only developer. A reviewer counts as a developer there, and once hired it may review a request of any task, with no `assign`. Start a third session the same way and hire it:
+   ```sh
+   bin/co staff hire <its session id> reviewer --name rev-1
+   ```
+9. **The first merge:** a small change, from its branch to `main`. `gh` has to be signed in. In `approvals.toml`, the repository's `merger` has to be `company`; where it is `owner`, you press the button yourself. The members call `co` by its full path, since they work in clones of the repository.
+   1. **The developer** clones the repository to `<work>/dev-1/<repository>`, `<work>` being the `clones` of `approvals.toml`. It commits the change on a branch, pushes it and opens the pull request. Then, in that clone and on that branch, it links the request to the task and says that it read its own change. The head is the request's last commit, all 40 characters of it:
+      ```sh
+      /path/to/company/bin/co pr link T-0001 <link>
+      /path/to/company/bin/co verdict T-0001 <link> approve --sha <the head>
+      echo "Please review <link>." | /path/to/company/bin/co msg send rev-1 --body-file -
+      ```
+   2. **The reviewer** reads the change in a clone of its own that holds the head, and writes its review to a file:
+      ```sh
+      /path/to/company/bin/co pr diff <link> --clone <its clone>
+      /path/to/company/bin/co verdict T-0001 <link> --sha <the head> --findings review.json
+      ```
+      ```json
+      {
+        "decision": "approve",
+        "read": "whole",
+        "findings": [],
+        "components": [
+          { "name": "the sign-in page", "held": true, "why": "an empty name is refused" },
+          { "name": "the callers of `open`", "held": true, "why": "each passes a name" }
+        ]
+      }
+      ```
+      `components` lists what the change can affect, at least one, and why each held.
+
+      **To ask for changes,** write `"decision": "changes"` and name what is wrong. A component that did not hold has `"held": false` and the number of its finding as `why`:
+      ```json
+      "findings": [
+        {
+          "where": "src/page.rs:12",
+          "text": "An empty name opens the page of the first user.",
+          "trigger": "realistic",
+          "fix": "small",
+          "rule": "none"
+        }
+      ]
+      ```
+      `read` is `whole`, or `since` for a review of what changed since your last one. `rule` names the rule of yours that the finding breaks, or `none`. `where` names a file of the change, `trigger` is `realistic` or `crafted`, and `fix` is `small` or `costly`. The same reviewer's next review also judges each finding of this one: `"prior": [{ "finding": 1, "fixed": true }]`.
+   3. **The first session,** the task's manager, reads where the request stands and merges it at the head that was approved:
+      ```sh
+      bin/co pr state <link>
+      bin/co pr merge <link> --at <the head>
+      ```
+      It stops at a check that failed or still runs and at what people wrote on the request. Once you have read them, add `--read` with the moment it printed: what came since stops it again.
+10. **Search by meaning** (optional): `co recall` finds the members' notes by their words. To find them by meaning too, put `config.json`, `tokenizer.json` and `model.safetensors` of [bge-small-en-v1.5](https://huggingface.co/BAAI/bge-small-en-v1.5/tree/5c38ec7c405ec4b44b94cc5a9bb96e735b38267a) into `~/.cache/co/memory/models/bge-small-en-v1.5-5c38ec7c`.
 
 ## Test
 
@@ -165,8 +238,30 @@ cargo test --locked
 
 The tests make their own stores and a stand-in for GitHub. Some run on macOS only, such as those of launchd.
 
+With `cargo nextest run`, a test that hangs fails after three minutes and shows what it printed (`.config/nextest.toml`).
+
 A test waits for the event it is about. Where it has to compare times, it compares with the wait it must not sit out, far apart, such as 5 s against 10 s: a loaded machine takes a second for what usually takes a millisecond.
 
 ## Layout
 
 Each folder in `crates` is one crate; its `Cargo.toml` says in a line what it does. A crate uses only crates of a lower `layer`, the number in its `Cargo.toml`, and a test checks that. Good places to begin are `co-core` for the stored formats, `co-store` for the tasks and `co-cli` for the commands.
+
+## The owner's page
+
+`web/` is a page for the owner's browser: the open tasks, who is on them, who works with whom, and what waits on the owner. A browser runs its files as they stand. Node checks and tests them, against the sample company's answers in `web/tests/answers`:
+
+```sh
+cd web
+npm ci
+npm run check
+npx playwright install chromium webkit
+npm test
+```
+
+The checks of a pull request leave the browsers out: `npm test` runs on `main`, after the merge, once for each state of `web/`: `ci` names the run that passed it.
+
+## Licence
+
+`co` is source-available under the [Functional Source License 1.1](LICENSE.md) (`FSL-1.1-ALv2`). You may use it, also at work, read it, change it and pass it on. You may not offer it to others in a commercial product or service that takes its place or does much the same. Pass the licence and the copyright notices on with each copy, a changed one too. Two years after a version comes out, that version is also under Apache 2.0.
+
+These sentences are a summary; `LICENSE.md` decides.

@@ -26,12 +26,11 @@ pub struct StoreStaffed {
 impl StoreStaffed {
     /// The members of the company `staff` keeps over `store`, for the user whose home is `home`.
     pub fn of(home: &Home, staff: Arc<KeptStaff>, store: Arc<Store>) -> StoreStaffed {
-        let records = home.claude_sessions();
         StoreStaffed {
             staff,
             store,
-            projects: records.with_file_name("projects"),
-            records: SessionRecords(records),
+            projects: home.claude_projects(),
+            records: SessionRecords(home.claude_sessions()),
             ringer: RingState::file(home),
         }
     }

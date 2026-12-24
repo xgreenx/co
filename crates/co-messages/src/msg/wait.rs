@@ -22,8 +22,9 @@ use crate::msg::window::Window;
 /// that delivers hands it to a session that is up first, and a session that read it is not woken again.
 pub const GRACE: Duration = Duration::from_secs(60);
 
-/// How often a poll looks again at what the mailroom does not hold and other processes end: a stop lifted, a wake
-/// ended. A message logged, or a moment the clock makes one due, ends the wait sooner.
+/// How often a poll looks again, while a message that prompts is unread, at what the mailroom does not hold and other
+/// processes end: a stop lifted, a wake ended. A message logged, or a moment the clock makes one due, ends the wait
+/// sooner.
 pub const LOOK: Duration = Duration::from_secs(5);
 
 /// What a wait or a prompt reads beyond the mailroom: the owner's hold, quiet windows,
@@ -65,6 +66,7 @@ pub struct Wait {
     hearing: Arc<dyn Hearing>,
     deliveries: Arc<Deliveries>,
     clock: Arc<dyn Clock + Send + Sync>,
+    every: Duration,
 }
 
 /// What one look at a member's unread messages found.
@@ -76,25 +78,32 @@ enum Look {
 }
 
 impl Wait {
-    /// The answer over `room`, reading the rest through `hearing` and `deliveries`, its time told by `clock`.
+    /// The answer over `room`, reading the rest through `hearing` and `deliveries`, its time told by `clock`; it looks
+    /// again `every` so often, in the daemon each [`LOOK`].
     pub fn new(
         room: Arc<Room>,
         hearing: Arc<dyn Hearing>,
         deliveries: Arc<Deliveries>,
         clock: Arc<dyn Clock + Send + Sync>,
+        every: Duration,
     ) -> Wait {
         Wait {
             room,
             hearing,
             deliveries,
             clock,
+            every,
         }
     }
 
     /// One look at the asking member's unread messages at `now`, as Python's `settled`: the heard ones, once one that
     /// prompts is past the member's quiet window and [`GRACE`], or at once when `all` are due, while neither a stop nor
-    /// a wake keeps the member. A notice that rides never ends a wait alone, and rides with one that does.
+    /// a wake keeps the member. A notice that rides never ends a wait alone, and rides with one that does: while no
+    /// message that prompts is unread, nothing of the company is read.
     fn look(&self, asking: &Asking, unread: Vec<Sent>, now: Timestamp, all: bool) -> Look {
+        if !unread.iter().any(Sent::prompts) {
+            return Look::Until(None);
+        }
         let member = &asking.member;
         let company = self.hearing.look();
         let heard: Vec<Sent> = unread.into_iter().filter(|sent| company.heard(sent)).collect();
@@ -126,17 +135,18 @@ impl Wait {
 }
 
 impl Answer<WaitRoute> for Wait {
-    /// Looks at once, then again whenever the caller's unread messages change, the clock makes one due, or [`LOOK`]
-    /// passes, until one is due or the poll, at most [`WaitRoute::POLL`], is up; the wait's first poll answers none
-    /// before [`LOOK`] passes, or its end when that comes sooner, and then everything unread. A due message the model
-    /// answered by now is marked read, and the look runs again; one in the request it still answers is left out. The
-    /// mailroom's lock is held only to read the caller's unread messages. The inbox is the member's, whichever of its
-    /// sessions asks; while it waits on the room, a send to the member says its session took the ring.
+    /// Looks at once, then again whenever the caller's unread messages change, the clock makes one due, or, while one
+    /// that prompts is unread, `every` passes, until one is due or the poll, at most [`WaitRoute::POLL`], is up; the
+    /// wait's first poll answers none before `every` passes, or its end when that comes sooner, and then everything
+    /// unread. A due message the model answered by now is marked read, and the look runs again; one in the request it
+    /// still answers is left out. The mailroom's lock is held only to read the caller's unread messages. The inbox is
+    /// the member's, whichever of its sessions asks; while it waits on the room, a send to the member says its session
+    /// took the ring.
     fn answer(&self, asking: &Asking, ask: WaitAsk) -> Result<Option<Arrived>, Refusal> {
         let member = &asking.member;
         let started = Instant::now();
         let ends = started + ask.poll.min(WaitRoute::POLL);
-        let mut opens = ask.first.then(|| ends.min(started + LOOK));
+        let mut opens = ask.first.then(|| ends.min(started + self.every));
         let unread = |mailroom: &Mailroom| -> Vec<Sent> { mailroom.inbox(member.as_str()).unread().cloned().collect() };
         let mut looked: Option<Vec<MessageId>> = None;
         let mut next = Instant::now();
@@ -149,6 +159,7 @@ impl Answer<WaitRoute> for Wait {
                 })
                 .unwrap_or_else(|| self.room.read(unread));
             looked = Some(found.iter().map(|sent| sent.id).collect());
+            let prompts = found.iter().any(Sent::prompts);
             let now = self.clock.now();
             let at = Instant::now();
             let until = match opens {
@@ -176,10 +187,9 @@ impl Answer<WaitRoute> for Wait {
             if at >= ends {
                 return Ok(None);
             }
-            let by_clock = until
-                .and_then(|until| Duration::try_from(until.duration_since(now)).ok())
-                .unwrap_or(LOOK);
-            next = ends.min(at + by_clock.min(LOOK)).min(opens.unwrap_or(ends));
+            let by_clock = until.and_then(|until| Duration::try_from(until.duration_since(now)).ok());
+            let again = prompts.then(|| at + by_clock.unwrap_or(self.every).min(self.every));
+            next = ends.min(again.unwrap_or(ends)).min(opens.unwrap_or(ends));
         }
     }
 }

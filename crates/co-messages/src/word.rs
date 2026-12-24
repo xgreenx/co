@@ -1,0 +1,478 @@
+//! The owner's word from the page: each form makes one sentence, and the sentence is the word. The daemon writes it down
+//! once, under a number, with the browser it came from; that number, looked up in the daemon's own log, is its proof.
+
+use std::fmt;
+
+use co_core::daemon::Route;
+use co_core::{At, Hex as _, Lenient, MANAGER, MemberName, Orbit, Refusal, TaskId, Way, WordId};
+use serde::{Deserialize, Deserializer, Serialize};
+use thiserror::Error;
+
+use crate::button::Mark;
+use crate::door::{Pass, Through};
+use crate::files::{Attached, Picked};
+
+mod change;
+mod log;
+mod mail;
+mod said;
+mod tell;
+
+pub use change::{Applied, Changes, NotChanged};
+pub use log::LogError;
+pub use mail::WordMail;
+pub use said::{Answered, Came, Company, FileRooms, LONGEST, NotSaid, Words};
+pub use tell::PauseNotices;
+
+/// What the owner says with a form of the page.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "says", rename_all = "snake_case", deny_unknown_fields)]
+pub enum Word {
+    /// Answers an item of the owner's list.
+    Answer {
+        /// The item's number.
+        item: u32,
+        /// The mark of the item as the owner read it.
+        mark: Mark,
+        /// The answer.
+        text: String,
+    },
+    /// Asks back about an item of the owner's list, which stays there.
+    AskBack {
+        /// The item's number.
+        item: u32,
+        /// The mark of the item as the owner read it.
+        mark: Mark,
+        /// What the owner asks.
+        text: String,
+    },
+    /// Asks for a new task.
+    Task {
+        /// What it is about.
+        text: String,
+    },
+    /// Writes to a member.
+    Line {
+        /// The member.
+        to: MemberName,
+        /// The line.
+        text: String,
+    },
+    /// Says something about a task, open or closed.
+    About {
+        /// The task.
+        task: TaskId,
+        /// What it is.
+        text: String,
+    },
+    /// Asks for one worker of a kind more or less.
+    Staff {
+        /// The kind, as `developer`.
+        role: MemberName,
+        /// Whether one more is asked for, not one less.
+        more: bool,
+    },
+    /// Puts a member on a task.
+    Assign {
+        /// The member.
+        member: MemberName,
+        /// The task.
+        task: TaskId,
+    },
+    /// Says which requests of a task the owner reads first.
+    Free {
+        /// The task.
+        task: TaskId,
+        /// Whether the critical ones alone need the owner.
+        on: bool,
+    },
+    /// Says how soon a task is wanted.
+    Orbit {
+        /// The task.
+        task: TaskId,
+        /// Its new orbit.
+        to: Orbit,
+    },
+    /// Stops all work.
+    Stop,
+    /// Lets all work go on after a stop.
+    GoOn,
+    /// Puts an item of the owner's list off.
+    Later {
+        /// The item's number.
+        item: u32,
+        /// When it comes back, at the offset of the owner's clock.
+        until: At,
+    },
+    /// Pauses a task, or lets it go on.
+    Pause {
+        /// The task.
+        task: TaskId,
+        /// Whether it pauses.
+        on: bool,
+    },
+    /// Makes this Mac build slowly, or at full speed again.
+    Quiet {
+        /// Whether it builds slowly.
+        on: bool,
+    },
+    /// Takes one of the owner's own words back.
+    Undo {
+        /// The word.
+        word: WordId,
+    },
+}
+
+impl Word {
+    /// The word a stored field holds; none for a form this `co` does not know, which a later one wrote: its line keeps
+    /// its number and its sentence. It is for `deserialize_with`.
+    fn known<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Option<Word>, D::Error> {
+        Lenient::deserialize(deserializer).map(Lenient::into_option)
+    }
+
+    /// What the owner typed; none where the form alone makes the sentence, or files came without a text. Only this is
+    /// ever quoted as the owner's own text.
+    pub fn typed(&self) -> Option<&str> {
+        self.text().filter(|text| !text.is_empty())
+    }
+
+    /// The text of a form that has one, empty where files came alone.
+    fn text(&self) -> Option<&str> {
+        match self {
+            Word::Answer { text, .. }
+            | Word::AskBack { text, .. }
+            | Word::Task { text }
+            | Word::Line { text, .. }
+            | Word::About { text, .. } => Some(text),
+            Word::Staff { .. }
+            | Word::Assign { .. }
+            | Word::Free { .. }
+            | Word::Orbit { .. }
+            | Word::Stop
+            | Word::GoOn
+            | Word::Later { .. }
+            | Word::Pause { .. }
+            | Word::Quiet { .. }
+            | Word::Undo { .. } => None,
+        }
+    }
+
+    /// The task it names; none for a form without one, which may still belong to the task of its item or of the word it
+    /// takes back.
+    pub fn task(&self) -> Option<&TaskId> {
+        match self {
+            Word::About { task, .. }
+            | Word::Assign { task, .. }
+            | Word::Free { task, .. }
+            | Word::Orbit { task, .. }
+            | Word::Pause { task, .. } => Some(task),
+            Word::Answer { .. }
+            | Word::AskBack { .. }
+            | Word::Task { .. }
+            | Word::Line { .. }
+            | Word::Staff { .. }
+            | Word::Stop
+            | Word::GoOn
+            | Word::Later { .. }
+            | Word::Quiet { .. }
+            | Word::Undo { .. } => None,
+        }
+    }
+
+    /// Whether the owner can take it back: it changed a record alone, which held something else before.
+    pub fn undoable(&self) -> bool {
+        match self {
+            Word::Free { .. } | Word::Orbit { .. } | Word::Later { .. } | Word::Pause { .. } | Word::Quiet { .. } => {
+                true
+            }
+            Word::Answer { .. }
+            | Word::AskBack { .. }
+            | Word::Task { .. }
+            | Word::Line { .. }
+            | Word::About { .. }
+            | Word::Staff { .. }
+            | Word::Assign { .. }
+            | Word::Stop
+            | Word::GoOn
+            | Word::Undo { .. } => false,
+        }
+    }
+
+    /// Whether the program does what it says, so that nobody has to answer it.
+    pub fn by_program(&self) -> bool {
+        self.undoable() || matches!(self, Word::Stop | Word::GoOn | Word::Undo { .. })
+    }
+
+    /// The sentence it makes. `about` is what it answers or takes back, in words: the item's question, or the sentence of
+    /// the word that [`Word::Undo`] names. `files`: how many it carries.
+    fn sentence(&self, about: &str, files: usize) -> String {
+        let written = |text| Written { text, files };
+        match self {
+            Word::Answer { item, text, .. } => format!("Item {item}, “{about}”: {}", written(text)),
+            Word::AskBack { item, text, .. } => format!("Item {item}, “{about}”, asks back: {}", written(text)),
+            Word::Task { text } => format!("A new task: {}", written(text)),
+            Word::Line { to, text } => format!("To {to}: {}", written(text)),
+            Word::About { task, text } => format!("About {task}: {}", written(text)),
+            Word::Staff { role, more: true } => format!("One more {}.", Kind(role)),
+            Word::Staff { role, more: false } => format!("One {} fewer.", Kind(role)),
+            Word::Assign { member, task } => format!("{member} goes to {task}."),
+            Word::Free { task, on: true } => format!("In {task} only critical requests need me."),
+            Word::Free { task, on: false } => format!("I see every request of {task} first."),
+            Word::Orbit { task, to } => format!("{task} goes to {}.", Place(*to)),
+            Word::Stop => "Stop all work.".to_owned(),
+            Word::GoOn => "Go on with all work.".to_owned(),
+            Word::Later { item, until } => {
+                format!(
+                    "Item {item} comes back on {}.",
+                    until.civil().strftime("%-d %B %Y at %H:%M")
+                )
+            }
+            Word::Pause { task, on: true } => format!("Nobody starts anything new in {task}."),
+            Word::Pause { task, on: false } => format!("{task} goes on."),
+            Word::Quiet { on: true } => "This Mac builds one thing at a time, slowly.".to_owned(),
+            Word::Quiet { on: false } => "This Mac builds at full speed.".to_owned(),
+            Word::Undo { word } => format!("Take back {word}: {about}"),
+        }
+    }
+}
+
+/// The text of a sentence, or how many files stand for it.
+struct Written<'a> {
+    text: &'a str,
+    files: usize,
+}
+
+impl fmt::Display for Written<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match (self.text, self.files) {
+            ("", 1) => f.write_str("a file"),
+            ("", files) => write!(f, "{files} files"),
+            (text, _) => f.write_str(text),
+        }
+    }
+}
+
+/// A kind of worker in a sentence: `team lead`.
+struct Kind<'a>(&'a MemberName);
+
+impl fmt::Display for Kind<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.0.to_string().replace('-', " "))
+    }
+}
+
+/// An orbit by its name on the page.
+struct Place(Orbit);
+
+impl fmt::Display for Place {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self.0 {
+            Orbit::Now => "Now",
+            Orbit::Next => "Next",
+            Orbit::Later => "Later",
+        })
+    }
+}
+
+/// The number a page draws for each form it shows: the same form sent twice carries the same one.
+#[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(try_from = "String", into = "String")]
+pub struct FormId(String);
+
+/// A text that is no form's number.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
+#[error("not a form's number: 32 digits of 0 to 9 and a to f")]
+pub struct NotAFormId;
+
+impl FormId {
+    /// How many hex digits it has: 128 random bits, so no page draws another's.
+    const DIGITS: usize = 32;
+}
+
+co_core::checked_text!(
+    FormId,
+    |text| text.len() == FormId::DIGITS && text.is_hex(),
+    NotAFormId,
+    |_| NotAFormId
+);
+
+/// A word as the log keeps it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Said {
+    /// Its number.
+    pub id: WordId,
+    /// The form it came with.
+    pub form: FormId,
+    /// When the daemon wrote it down.
+    pub at: At,
+    /// The browser it came from, by the name the owner let it in under.
+    pub browser: String,
+    /// The way it came in.
+    #[serde(default, deserialize_with = "Way::known")]
+    pub way: Way,
+    /// The sentence the owner sent.
+    pub sentence: String,
+    /// The form's fields; none for a form that a later `co` wrote.
+    #[serde(default, deserialize_with = "Word::known")]
+    pub word: Option<Word>,
+    /// The files the owner sent with it.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub files: Vec<Attached>,
+}
+
+impl Said {
+    /// What the owner typed; none for a sentence the program wrote.
+    pub fn typed(&self) -> Option<&str> {
+        self.word.as_ref().and_then(Word::typed)
+    }
+
+    /// The member it is a line to; none for the manager's, who reads every word.
+    pub fn reader(&self) -> Option<&MemberName> {
+        match &self.word {
+            Some(Word::Line { to, .. }) if to.as_str() != MANAGER => Some(to),
+            _ => None,
+        }
+    }
+
+    /// What the owner typed, to be put on record as the owner's own words.
+    pub fn quote(&self) -> Result<&str, NoQuote> {
+        match &self.word {
+            Some(word) => word.typed().ok_or(NoQuote::Pressed(self.id)),
+            None => Err(NoQuote::Unknown(self.id)),
+        }
+    }
+
+    /// What the owner typed, where it can end a hold or a stop: a line to a member never does, nor a sentence about a
+    /// task.
+    pub fn lifts(&self) -> Result<&str, NoQuote> {
+        if let Some(to) = self.reader() {
+            return Err(NoQuote::ToMember {
+                id: self.id,
+                to: to.clone(),
+            });
+        }
+        match &self.word {
+            Some(Word::About { task, .. }) => Err(NoQuote::About {
+                id: self.id,
+                task: task.clone(),
+            }),
+            _ => self.quote(),
+        }
+    }
+}
+
+/// Why a word gives no words of the owner's.
+#[derive(Clone, Debug, PartialEq, Eq, Error)]
+pub enum NoQuote {
+    /// The form alone made its sentence.
+    #[error("{0} was pressed, not typed: its sentence is the program's")]
+    Pressed(WordId),
+    /// A later `co` wrote it.
+    #[error("{0} has a form this co does not know")]
+    Unknown(WordId),
+    /// It was written to one member.
+    #[error("{id} is a line to {to}: only one to the {MANAGER} lifts")]
+    ToMember {
+        /// The word.
+        id: WordId,
+        /// The member.
+        to: MemberName,
+    },
+    /// It is about one task.
+    #[error("{id} is about {task}: only a line to the {MANAGER} lifts")]
+    About {
+        /// The word.
+        id: WordId,
+        /// The task.
+        task: TaskId,
+    },
+}
+
+impl From<NoQuote> for Refusal {
+    fn from(error: NoQuote) -> Refusal {
+        Refusal::new(error.to_string())
+    }
+}
+
+/// What the owner reads before a word goes.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Asked {
+    /// The sentence the form makes.
+    pub sentence: String,
+    /// The mark of the form, its files and its sentence.
+    pub mark: Mark,
+}
+
+impl Asked {
+    /// `sentence`, which `word` makes with `files`.
+    fn of(word: &Word, files: &[Picked], sentence: String) -> Result<Asked, serde_json::Error> {
+        let mark = Mark::of(&(word, files, &sentence))?;
+        Ok(Asked { sentence, mark })
+    }
+}
+
+/// A word as the page sends it, once the owner read its sentence.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Form {
+    /// The number the page drew for the form.
+    pub form: FormId,
+    /// The word.
+    pub word: Word,
+    /// The files it carries.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub files: Vec<Picked>,
+    /// The mark of the sentence that was read.
+    pub mark: Mark,
+}
+
+/// What a word from the page became.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case", deny_unknown_fields)]
+pub enum Worded {
+    /// Its sentence, for the owner to read.
+    Ask(Asked),
+    /// It is written down.
+    Said {
+        /// Its number.
+        id: WordId,
+        /// Its sentence.
+        sentence: String,
+        /// Whether the owner can take it back.
+        undoable: bool,
+    },
+    /// It is written nowhere, for this reason. The reason repeats nothing the owner typed.
+    Refused(String),
+}
+
+/// `word.file_room`: whether the browser with this pass may send a file now. It deletes the files that waited too long.
+pub struct FileRoomRoute;
+
+/// Whether a browser may send a file.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum FileRoom {
+    /// It may.
+    Free,
+    /// Too many files wait for a word, or the disk is full.
+    Full,
+    /// No browser holds the pass.
+    Stranger,
+}
+
+impl Route for FileRoomRoute {
+    const NAME: &'static str = "word.file_room";
+    type Ask = Through<Pass>;
+    type Answer = FileRoom;
+}
+
+/// `word.show`: the owner's word of a number, for any member. No route writes one.
+pub struct ShowRoute;
+
+impl Route for ShowRoute {
+    const NAME: &'static str = "word.show";
+    type Ask = WordId;
+    type Answer = Said;
+    const WRITES: bool = false;
+}

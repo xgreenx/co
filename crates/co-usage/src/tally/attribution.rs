@@ -131,8 +131,8 @@ impl Inner {
                 .log
                 .sent
                 .iter()
-                .filter_map(|id| self.mail.sender(id))
-                .chain(held.log.read.iter().filter_map(|id| self.mail.only_reader(id)))
+                .filter_map(|id| self.mail.sender(*id))
+                .chain(held.log.read.iter().filter_map(|id| self.mail.only_reader(*id)))
                 .collect();
             let mut counts: HashMap<&str, usize> = HashMap::new();
             for app in &named {
@@ -237,6 +237,7 @@ impl<'a> Walk<'a> {
                 tasks: &[],
                 member: self.member,
                 kind: Use::Work,
+                verdicts: &[],
                 tokens: &row.tokens(),
                 day: Some(row.day),
                 agent: false,
@@ -320,6 +321,7 @@ impl<'a> Walk<'a> {
             tasks: &self.current,
             member: self.member,
             kind,
+            verdicts: &turn.verdicts,
             tokens: &turn.total(),
             day: turn.at.map(UtcDay::utc_day),
             agent: false,
@@ -354,6 +356,7 @@ impl<'a> Walk<'a> {
                 tasks: &owners,
                 member: self.member,
                 kind,
+                verdicts: &agent.turn.verdicts,
                 tokens: &agent.turn.total(),
                 day: at.map(UtcDay::utc_day),
                 agent: true,

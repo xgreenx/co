@@ -2,14 +2,22 @@
 
 use std::collections::BTreeSet;
 
-use co_core::{DecisionId, ProjectName, Projects, Repo};
+use co_core::{DecisionId, Repo};
 use co_store::task::{Task, Tasks};
 
 use super::{Decision, Hold, Ledger, Level, Moment};
 
-/// Who asks, at a moment: their tasks, the repositories of those and the projects of these.
+use crate::projects::{ProjectName, Projects};
+
+/// Who asks, at a moment, and their work.
 pub struct Asker<'t, T: Tasks + ?Sized> {
     moment: Moment<'t, T>,
+    work: Work,
+}
+
+/// Tasks, the repositories of those and the projects of these.
+#[derive(Default)]
+pub(crate) struct Work {
     tasks: BTreeSet<String>,
     repos: BTreeSet<Repo>,
     projects: BTreeSet<ProjectName>,
@@ -77,33 +85,38 @@ impl Standing {
     }
 }
 
-impl<'t, T: Tasks + ?Sized> Asker<'t, T> {
-    /// The asker at `moment` whose tasks are `tasks`, `projects` naming the project of each repository.
-    pub fn of<'k>(moment: Moment<'t, T>, tasks: impl IntoIterator<Item = &'k Task>, projects: &Projects) -> Self {
-        let mut asker = Asker {
-            moment,
-            tasks: BTreeSet::new(),
-            repos: BTreeSet::new(),
-            projects: BTreeSet::new(),
-        };
+impl Work {
+    /// The work of `tasks`, `projects` naming the project of each repository.
+    pub(crate) fn of<'k>(tasks: impl IntoIterator<Item = &'k Task>, projects: &Projects) -> Work {
+        let mut work = Work::default();
         for task in tasks {
-            asker.tasks.insert(task.id.clone());
+            work.tasks.insert(task.id.clone());
             for repo in task.repos.iter().filter_map(|repo| repo.parse::<Repo>().ok()) {
-                asker.projects.extend(projects.of_repo(&repo).cloned());
-                asker.repos.insert(repo);
+                work.projects.extend(projects.of_repo(&repo).cloned());
+                work.repos.insert(repo);
             }
         }
-        asker
+        work
     }
 
-    /// How near `level` is.
-    fn near(&self, level: &Level) -> Nearness {
+    /// How near `level` is to it.
+    pub(crate) fn near(&self, level: &Level) -> Nearness {
         match level {
             Level::Task { task, .. } if self.tasks.contains(task.as_str()) => Nearness::Task,
             Level::Repository(repo) if self.repos.contains(repo) => Nearness::Repository,
             Level::Project(name) if self.projects.contains(name) => Nearness::Project,
             Level::Company => Nearness::Company,
             Level::Task { .. } | Level::Repository(_) | Level::Project(_) => Nearness::Elsewhere,
+        }
+    }
+}
+
+impl<'t, T: Tasks + ?Sized> Asker<'t, T> {
+    /// The asker at `moment` whose tasks are `tasks`, `projects` naming the project of each repository.
+    pub fn of<'k>(moment: Moment<'t, T>, tasks: impl IntoIterator<Item = &'k Task>, projects: &Projects) -> Self {
+        Asker {
+            moment,
+            work: Work::of(tasks, projects),
         }
     }
 
@@ -121,7 +134,7 @@ impl<'t, T: Tasks + ?Sized> Asker<'t, T> {
         };
         Standing {
             state,
-            near: level.map_or(Nearness::Elsewhere, |level| self.near(level)),
+            near: level.map_or(Nearness::Elsewhere, |level| self.work.near(level)),
             said: named.into_iter().chain(over).collect(),
         }
     }

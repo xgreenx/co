@@ -1,0 +1,20 @@
+# Who does each kind of act on GitHub: "app", the company's App; "owner", the account `gh` is signed in with; or
+# "program:<file>", a program in this folder, with " as <login>" behind it where GitHub shows another login for it.
+# One for every repository, or a table by repository with a "*". A kind that is left out stays as it is shown here for "*".
+
+# What a member starts: `co pr merge`, `gh`, `git push`. Only a merge can be a program's. `push` holds for a fetch that
+# needs a login too; with "owner" git asks the next credential helper it is set up with.
+[act]
+merge = "owner"
+approve = "app"
+apply = "app"
+release = { "*" = "app", "acme-labs/Engine" = "owner" }
+comment = "app"
+push = "app"
+
+# What a button of the owner's page starts.
+[press]
+merge = "owner"
+approve = "owner"
+apply = { "*" = "owner", "acme/infra" = "program:roll as acme-roll" }
+release = "owner"

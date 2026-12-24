@@ -1,11 +1,12 @@
 //! routing.toml: triage, reviews by path and importance, and escalation.
 
 use std::collections::BTreeSet;
+use std::fmt;
 
 use indexmap::IndexMap;
 use serde::Deserialize;
 
-use crate::company::{OWNER_WORD, role_or_owner};
+use crate::company::OWNER_WORD;
 use crate::event::RouteName;
 use crate::globs::Globs;
 
@@ -13,6 +14,7 @@ use super::{ConfigError, Group};
 
 /// A triage question.
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct Question {
     /// Its key.
     pub key: String,
@@ -51,7 +53,18 @@ pub struct PathRule {
 impl PathRule {
     /// Whether the rule covers `path` of `repo`.
     pub fn matches(&self, repo: &str, path: &str) -> bool {
-        (self.repo == "*" || self.repo == repo) && self.globs.holds(path)
+        self.covers(repo) && self.globs.holds(path)
+    }
+
+    /// Whether it is a rule of `repo`.
+    pub(in crate::config) fn covers(&self, repo: &str) -> bool {
+        self.repo == "*" || self.repo == repo
+    }
+}
+
+impl fmt::Display for PathRule {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{} in {}", self.importance, self.repo)
     }
 }
 
@@ -108,20 +121,30 @@ impl Routing {
         Ok(Route { name, answers, agree })
     }
 
+    /// Whether a review group of any PR holds `role`.
+    pub fn reviews(&self, role: &str) -> bool {
+        let groups = self.always.iter().chain(self.importance.values().flatten());
+        groups.flatten().any(|reviewer| reviewer == role)
+    }
+
     /// The review groups a PR of `repo` changing `files` needs.
     pub fn review_groups(&self, repo: &str, files: &[String]) -> Vec<Group> {
         let mut groups: Vec<Group> = Vec::new();
-        let rules = self
-            .paths
-            .iter()
-            .filter(|rule| files.iter().any(|f| rule.matches(repo, f)));
-        let named = rules.flat_map(|rule| self.importance.get(&rule.importance).into_iter().flatten());
-        for group in self.always.iter().chain(named) {
+        for group in self.always.iter().chain(self.path_groups(repo, files)) {
             if !groups.contains(group) {
                 groups.push(group.clone());
             }
         }
         groups
+    }
+
+    /// The review groups the path rules ask of a PR of `repo` changing `files`, in the table's order.
+    pub(crate) fn path_groups(&self, repo: &str, files: &[String]) -> impl Iterator<Item = &Group> {
+        let rules = self
+            .paths
+            .iter()
+            .filter(move |rule| files.iter().any(|f| rule.matches(repo, f)));
+        rules.flat_map(|rule| self.importance.get(&rule.importance).into_iter().flatten())
     }
 
     /// Whom `role` escalates to, or the topic's owner where a topic is named.
@@ -142,6 +165,7 @@ impl Routing {
 }
 
 #[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 pub(crate) struct RoutingFile {
     /// Off where the file does not hold it.
     #[serde(default)]
@@ -152,11 +176,13 @@ pub(crate) struct RoutingFile {
 }
 
 #[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 struct Triage {
     question: Vec<Question>,
 }
 
 #[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 struct Review {
     always: Vec<Group>,
     importance: IndexMap<String, Vec<Group>>,
@@ -165,6 +191,7 @@ struct Review {
 }
 
 #[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 struct PathRow {
     repo: String,
     globs: Vec<String>,
@@ -172,6 +199,7 @@ struct PathRow {
 }
 
 #[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 struct Escalation {
     rounds: u32,
     next: IndexMap<String, String>,
@@ -198,16 +226,14 @@ impl TryFrom<RoutingFile> for Routing {
                 })
             })
             .collect::<Result<_, ConfigError>>()?;
-        let named =
-            |rows: IndexMap<String, String>| rows.into_iter().map(|(key, to)| (key, role_or_owner(to))).collect();
         Ok(Routing {
             questions: raw.triage.question,
             always: raw.review.always,
             importance: raw.review.importance,
             paths,
             rounds: raw.escalation.rounds,
-            next: named(raw.escalation.next),
-            topic: named(raw.escalation.topic),
+            next: raw.escalation.next,
+            topic: raw.escalation.topic,
             ask_waits: raw.ask_waits,
         })
     }

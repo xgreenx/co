@@ -1,11 +1,14 @@
 //! `co take`: a standing member takes an open plan row marked free for its role, and holds that role on the
 //! task in the repos the row works in.
 
+use std::collections::BTreeSet;
 use std::fs;
 
-use co_core::{Assigned, Body, StepTaken, Taken};
+use co_core::{Assigned, Body, Paused, Refusal, Resumed, StaffLimits, StepTaken, Taken};
 use co_fixtures::tasks::REPO;
 use co_fixtures::{account, name};
+use co_review::plan::{HandFile, Planned};
+use co_store::roster::Roster;
 use co_store::task::{Step, Tasks};
 
 use crate::fixture::{Desk, Outcome, Refused, SECOND_REPO, member};
@@ -326,7 +329,7 @@ fn a_plan_body_built_before_a_take_is_refused() -> Outcome {
     let stale = base.replace("the docs", "the flow docs");
     let refused = desk
         .co("team-lead")
-        .plan(&desk.rewrite(co_review::plan::HandFile::Plan, &stale, Some(&base)))
+        .plan(&desk.rewrite(HandFile::Plan, &stale, Some(&base)))
         .refused();
     assert!(
         refused.contains("moved since the text your body was built from"),
@@ -447,7 +450,7 @@ const COMMITTED: &str = concat!(
 fn committed() -> Outcome<Desk> {
     let desk = Desk::committed()?;
     desk.co("manager")
-        .plan(&desk.rewrite(co_review::plan::HandFile::Plan, COMMITTED, None))?;
+        .plan(&desk.rewrite(HandFile::Plan, COMMITTED, None))?;
     desk.hire("dev-9", "developer", "claude")?;
     Ok(desk)
 }
@@ -533,5 +536,48 @@ fn a_take_reads_the_plan_as_co_plan_last_wrote_it() -> Outcome {
         assert_eq!(desk.store().load(&desk.task)?.role_of(&member("dev-9")), None, "{name}");
         assert!(!desk.planned()?.contains("dev-9"), "{name}");
     }
+    Ok(())
+}
+
+/// In a paused task no row is given, whoever asks, and none is offered; once the owner lets it go on, the row is there
+/// to take. Breaks: drop the pause from the member's refusals, and the row is taken; from the row's, and it is offered.
+#[test]
+fn a_paused_task_gives_and_offers_no_row() -> Outcome {
+    let desk = desk()?;
+    desk.write_as(
+        "manager",
+        Paused {
+            word: "W-0001".parse()?,
+        },
+    )?;
+    let refused = desk.co("dev-9").take(&desk.task, "A").refused();
+    assert!(refused.contains("paused") && refused.contains("W-0001"), "{refused}");
+    assert_eq!(desk.file("plan.md"), PLAN, "nothing written");
+
+    let planned = Planned {
+        file: HandFile::Plan,
+        before: String::new(),
+        after: PLAN.to_owned(),
+    };
+    let task = desk.store().load(&desk.task)?;
+    let freed = planned.freed(
+        &task,
+        &Roster::of(desk.store())?,
+        BTreeSet::new,
+        &StaffLimits::default(),
+    );
+    assert!(!freed.is_empty());
+    for row in &freed {
+        let why = row.takers.as_ref().map_err(Refusal::reason);
+        assert!(why.is_err_and(|why| why.contains("W-0001")), "{row:?}");
+    }
+
+    desk.write_as(
+        "manager",
+        Resumed {
+            word: "W-0002".parse()?,
+        },
+    )?;
+    desk.co("dev-9").take(&desk.task, "A")?;
     Ok(())
 }

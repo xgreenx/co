@@ -1,0 +1,67 @@
+# Changes
+
+What each version changes for a company, and what the company has to do. `co --version` prints the number of yours.
+
+The middle number grows when a company has to do something: a settings file, a command or a stored line it relies on has changed or gone. The last one grows for all else.
+
+## 0.2.0
+
+The first version with a number of its own. "Before" means a program built from the source before this version.
+
+**What you have to do**
+
+- **Read the licence.** `co` is source-available under the [Functional Source License 1.1](LICENSE.md). You may use it, also at work, change it and pass it on. You may not offer it to others in a commercial product or service that takes its place, or that of another product we make with it, or does much the same. Two years after a version comes out, that version is also under Apache 2.0.
+- **Put your settings beside the program.** `co` reads them when it starts, from the file that has its name and `.toml`; before, they were built in. In your company's folder: `ln -s ../build/company.toml bin/co.toml`, then `bin/co settings`, which names the first setting that is wrong. Without that file a program you download serves the sample company, not yours.
+- **Give these settings their new names,** or `co` refuses the file:
+  - `approvals.toml`: `positions` is now `roles`
+  - `reviews.toml`: `seats` is now `roles`
+  - `memory.toml`: the table `[intake]` is gone, and its switch `only_way` stands at the top; without it `co` refuses the file, and a write into a memory folder with it
+  - `approvals.toml` and `routing.toml`: the owner is `owner`, not a name
+- **Raise `disk_under` in `triggers.toml` by 7 %.** It counts in GB of a thousand MB, as `co disk` and `co update` do; before, in GiB. What was 40 is 43.
+- **Look for slips in `routing.toml`.** `co` refuses the file for a key it does not know. `co settings` names each switch that a file leaves out, `ask_waits` there and `on` and `closed` in `shell.toml`: it is off.
+- **Say in `roles.toml` what a role may do.** `records = true` for each role that writes a knowledge record, `effort` where `medium` is not enough, `user_servers = true` for a role whose sessions load your own MCP servers.
+- **Place your tasks anew.** `co task rank` is gone, and old ranks are read no more. A task stands on one of three orbits: `co task move <task> now|next|later`. In `co task list --json`, `orbit` and `placed` stand in place of `rank`.
+- **Write `co block` as you write `co ask`.** A blocker is a question that holds its task: give the situation as `--why` and each answer as `--choice "yes: <what it settles>"`. `--option` is gone, and `--recommend` asks for `--because`. End one with `co answer <Q-id>`; `co resolve` ends those from before.
+- **End an item of the owner's list with `co answer`** where it has an open task and neither a link nor a button: it is a question of that task, which doesn't close before it. `co wait done` refuses it and names the way.
+- **Read a task's blockers with `co task show`,** not in its `status.md`.
+- **Leave these commands out of your scripts,** they are gone: `co fidelity`, `co check`, `co live`, `co lessons`, `co curate`, `co pr untag`, `co knowledge status`, `co roles lessons`, `co roles outdated`, and of `co memory`: `queue`, `store`, `write`, `check`, `flag` and `flags`. `co memory propose` takes a lesson. `live.toml` is read no more.
+- **Change scripts that read an exit code.** 3 now says that the answer is no, or that nothing came. `co cut`, `co knowledge check` and `co roles check` ended with 1 for a no, and `co msg wait` with 2 when its time ran out. 1 still says that `co` refused or failed, and 2 that the call was wrong.
+- **Name what must stop a merge.** `co pr merge` names a missing review and merges all the same. Where one may not be missing, write a row of `[[gate.merge.asked]]` in `approvals.toml`, with `globs`, or with an `importance` of `routing.toml`.
+- **Expect more of `co pr hold`.** It stops `co pr merge` for that pull request, at its later heads too, until `co pr unhold` ends it. The holder or the manager may end it, and `co pr state` names each hold. On the owner's page it closes the merge's button; a press that came before the hold counts. A hold also stops a joint request that joins the held one: its description has to link each request it joins.
+- **Lift your stop of all work before a merge.** While it stands (`co staff hold`), `co pr merge` merges nothing and says since when. `co staff lift` ends it.
+- **Merge a change of `[gate.merge]` before you rely on it.** `co pr merge` reads that table of `build/approvals.toml` from `main` on `origin`, not from your folder, and from `build/routing.toml` there the paths of an `importance` and which reviews an author's own approve may stand for. The reviews a pull request needs are those its last verdict recorded, by the tables `co verdict` read. It refuses when `origin` does not answer or `main` lacks one of the two files.
+- **Delete two prompts from your `build` folder,** nothing uses them now: `templates/shared/lessons.md` and `templates/task/lessons.md`.
+
+**What you may add,** each with an example in the sample's `build` folder
+
+- `[[gate.merge.marked]]`, `[[gate.merge.asked]]` and `[[gate.merge.reasons]]` in `approvals.toml`: which files the owner merges and which the company does, after whose check.
+- `[gate.merge.self]` in `approvals.toml`: which merge lines could merge by themselves, and which importances and paths stay a person's. `co self-merge try <link>` says what keeps a pull request from it, and merges nothing. `co self-merge on` and `off` keep the switch: a manager turns it on, any member off, and no version merges by it yet. A pull request goes to a person while a check on the default branch is red, and where no `[[main]]` row of `runs.toml` names those checks. A row of `after_merge` in it names jobs that run on the default branch alone, with the files they test: red, they keep only a pull request of these files. A `co` from before this version leaves every merge to the owner while the table stands: update each first.
+- `[gate.merge.own_checks]` in `approvals.toml`: the tasks in which an author's own approve is enough where no path and no tag asks for more.
+- `wake.toml`: the MCP servers a woken session starts with.
+- `budget.toml`: where `co` reads how much of the weekly budget is used, so that the manager hears when it runs out early.
+- `deploys.toml`: the workflows whose runs deploy something. `co` writes how each run ended into its task's log.
+- `page.deploys`: a task's deployments that go on, each with its steps, how long each took and when it is expected to end, and the last one that ended.
+- `page.steps`: the steps a task went through, each with when it began and ended, and when a blocker logged for the owner was open in it, and the steps its route still has.
+- `[[main]]` in `runs.toml`: the main branches whose checks `co` watches. Who broke one hears it at once.
+- No file: the author of a request hears at once when it no longer merges into its base, with the files and what brought it, and `co next` lists it until it is mended. While an open blocker of its task links the request, neither does, and the author hears once the blocker has ended. A request that an item of the owner's list has a button to merge is told and listed all the same. The daemon tries the merges in copies of your repositories, under its own state folder.
+- No file: `co task merges <task> off` has the owner asked about each merge of a task, also of a request that another task links too, and of a joint request that holds one of its requests. Any member may say it. `on --by <decision>` ends it: the manager says that, by a decision of the owner for the whole task that is newer than the `off`. A task nobody has set merges as before.
+- `docker.toml`: the virtual machine Docker runs in, started by `colima`. It runs only while a member holds it: `co docker hold <task> --because "<why>"` starts it, `co docker extend` and `co docker done` move and end the hold, and `co docker` says who holds it and which folders its containers see. The page shows the same in its Disk view, where the owner holds the machine with a button. Before a hold ends its holder is reminded, and without one the daemon stops the containers and then the machine, one started by hand too. It removes no container, volume or image. While the machine is off, `co disk` and the page let a folder go that is not in use, unless it touches one that containers can see at the next start. Name in `mounts` each folder your containers need: they see no other.
+- `needs = "docker"` for a check in `checks.toml`: once due, it waits until Docker has answered a member's hold, so that its run is not lost on a machine that is off. Without `docker.toml` it keeps to its pace alone.
+- `lanes.toml`: which builds and tests `co run` may start, one after the other for the whole Mac. `main` lets more long ones run side by side. Set it above 1 only with a script that gives each place, `CO_RUN_PLACE`, a folder and a build output of its own: in one folder two runs write over each other's files. A script that waits for a lock of its own makes the file `CO_RUN_WAITS` names and removes it once it has the lock: `co run list` calls the run waiting meanwhile.
+- `shell.toml`: the members whose Bash commands are put right where zsh would misread them. `closed = true` there refuses a Bash command that names a path your `.claude/settings.json` closes.
+- `recall.toml`: the texts of your own that `co recall` searches.
+- `page.toml`: what the owner's page never shows. Without it the page gets no answer. It may also hold:
+  - `platforms`: sites and words beside which a person's name stands; a text with one stays off the page
+  - `wishes`: the file among your tasks that lists the owner's wishes
+  - `quiet`: the file that keeps this Mac's builds quiet while it stands
+  - `[creatures]`, `[sigils]` and `[orbits]`: the creature and the emblem of each role on the page, and what each orbit is called
+  - `[versions]`: the check that reports the versions pinned for testnet and mainnet
+  - `[site]`: the page's address, its owner's login and the headers of the proxy before it; `co page` serves the page there; where launchd runs it as `<launchd_prefix>.page`, `co update` restarts it with the other services, and a change of `page.toml` does too
+  - `[site.sign_in]`: how many proofs open that page and who vouches for the owner's accounts; `co page take-new` and `co page add` put the first ones on its list, by the code the page shows; with `internet`, the page's address there, `co page` also serves whoever comes over the open internet, on a socket of its own and only once signed in; the page signs a browser out, or all of them, and closes that address
+- `buttons.toml`: what each button of that page does, in a sentence. A press over the open internet takes the owner's passkey, unless the entry says `passkey = false`.
+- No file, but two options of a merge line: `co msg send --merge … --by-itself` says that nothing else has to happen before the merge, and `--after <link>` names a request that merges first. The line shows both above its text; `co pr merge` merges as before.
+- No file, but a command: `co msg taken <id>` says that you have a message and nothing more. It ends the ask and sends nothing; the sender finds it in `co next` for an hour.
+- No file, but two commands: `co task release` lets a task be told of in a chat with people outside `co`, and `co task keep-back` ends that at once. A task with neither is not told of; `co task show` says which was last.
+- No file, but two commands: `co ask` puts a question of a task to whom the asker's role escalates to, and `co answer` ends it or passes it on. A task with an open question does not close.
+- **Questions that go straight to the owner:** those on a topic whose role in `routing.toml` is `owner`, those with an answer that ends a decision, and those with `co ask --kept-by P-…`. Any member asks them so, with `--step`, `--by` and `--undo`. `co decision add --keeps "<what>"` says what a decision leaves to the owner. A manager may take such a question back.
+- No file, but an option: a manager's `co answer <question> --up "<advice>"` puts it on the owner's list, with `--step`, `--by` and `--undo`. The owner's answer ends it, wakes who needs it and is recorded as a decision with the whole words. `--decision P-…` ends one that the owner decided elsewhere. On the page, "Ask back" beside "Send" asks who asked, and the item stays.

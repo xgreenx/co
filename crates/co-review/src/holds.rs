@@ -1,0 +1,46 @@
+//! The holds members set on pull requests, as the judge of a merge asks for them.
+
+use std::fmt;
+
+use co_core::{PullRequestRef, Refusal, TaskId};
+use co_messages::queue::HeldPr;
+use co_store::raised::{TaskQuestions, TellsQuestions};
+
+/// Who tells the holds that stand.
+pub trait Holds {
+    /// The holds on `pr`. An error where nobody tells them, and then nothing merges.
+    fn on(&self, pr: &PullRequestRef) -> Result<Vec<HeldPr>, Refusal>;
+
+    /// Whether a hold may stand on any pull request: no is sure, yes is not.
+    fn may_be(&self) -> bool {
+        true
+    }
+}
+
+/// The holds and the questions of a company that judges no merge and closes no task: it tells none, so nothing merges
+/// through it and each task stays open.
+#[derive(Clone, Copy, Debug)]
+pub struct Untold;
+
+impl Holds for Untold {
+    fn on(&self, pr: &PullRequestRef) -> Result<Vec<HeldPr>, Refusal> {
+        Err(Refusal::new(format!("whether {pr} is held is not known here.")))
+    }
+}
+
+impl TellsQuestions for Untold {
+    fn of(&self, _: &[TaskId]) -> Result<TaskQuestions, Refusal> {
+        Err(Refusal::new("the open questions of a task are not known here."))
+    }
+}
+
+/// A hold as whoever merges, or asks where a PR stands, reads it, with who ends it.
+pub(crate) struct Held<'h>(pub(crate) &'h HeldPr);
+
+impl fmt::Display for Held<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let Held(hold) = self;
+        let HeldPr { pr, by, .. } = hold;
+        write!(f, "{hold} ({by} or the manager ends it: co pr unhold {pr})")
+    }
+}

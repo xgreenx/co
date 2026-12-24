@@ -7,7 +7,7 @@ use std::convert::Infallible;
 use std::path::PathBuf;
 use std::time::{Duration, SystemTime};
 
-use co_core::MANAGER;
+use co_core::{MANAGER, Minute};
 use co_messages::messages::record::Wake;
 use co_session::refusal::{After, Refusals, Stop};
 use co_session::transcript::Transcript;
@@ -37,7 +37,7 @@ pub trait Staffed {
     /// Each member's name and current transcript; a member whose session wrote none is left out.
     fn transcripts(&self) -> Vec<(String, Transcript)>;
 
-    /// The open rows `member` owns in the open tasks' plans; read only for a stop to tell.
+    /// The open rows `member` owns in the open tasks' plans.
     fn rows(&self, member: &str) -> Vec<Row>;
 }
 
@@ -66,8 +66,8 @@ impl<S: Staffed> Safeguards<S> {
     /// to the manager alone when it owns none.
     fn notes(&self, member: &str, stop: &Stop) -> Vec<Tell> {
         let rows = self.staff.rows(member);
-        let at = Timestamp::try_from(stop.refusal.at)
-            .map_or_else(|_| "?".to_owned(), |at| at.strftime("%Y-%m-%d %H:%M UTC").to_string());
+        let at =
+            Timestamp::try_from(stop.refusal.at).map_or_else(|_| "?".to_owned(), |at| format!("{} UTC", Minute(at)));
         let model = &stop.refusal.model;
         let after = match &stop.after {
             After::Switched(to) => format!("Claude Code went on with {to} in place of {model}"),

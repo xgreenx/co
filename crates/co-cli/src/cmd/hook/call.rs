@@ -1,14 +1,19 @@
 //! A tool call as Claude Code's hook input holds it: the tool, what it was given and what it answered, and what the
 //! call read, wrote and printed.
 
+use std::collections::BTreeSet;
 use std::ffi::OsStr;
 use std::fs;
-use std::path::Path;
+use std::iter;
+use std::path::{Path, PathBuf};
+use std::sync::LazyLock;
 
+use co_core::{RunRef, pattern};
 use co_messages::envelope::MessageId;
+use regex::Regex;
 use serde::{Deserialize, Serialize};
 
-use crate::cmd::hook::shell::{Ran, Then};
+use co_usage::shell::{Ran, Then};
 
 /// The tool call in Claude Code's PostToolUse input: the tool, what it was given and what it answered, the fields
 /// that name the files it touched.
@@ -54,6 +59,9 @@ pub struct ToolInput {
     /// Bash's command line.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub command: Option<String>,
+    /// The folder a command of the app's terminal runs in.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cwd: Option<PathBuf>,
     /// The Skill tool's skill.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub skill: Option<String>,
@@ -103,6 +111,9 @@ fn message_id(line: &str) -> Option<MessageId> {
     (rest.contains(" to ") && rest.contains(" at ")).then_some(id)
 }
 
+/// A pull request as a link or a ref's path names it.
+static REQUEST: LazyLock<Regex> = pattern!(r"\b(?:pull|pr)/(\d+)\b");
+
 /// The tools that write a file whole or in part.
 const WRITES: [&str; 3] = ["Write", "Edit", "MultiEdit"];
 
@@ -110,6 +121,54 @@ const WRITES: [&str; 3] = ["Write", "Edit", "MultiEdit"];
 const CREATED: &str = "File created successfully at";
 
 impl ToolCall {
+    /// The numbers of the pull requests Bash's command line names: each in a link, a `pull/<n>` or `pr/<n>` path, and
+    /// each number a command that says `pr` or `verdict` takes, or a loop before it. A message that names one is no
+    /// work on it, and neither is a heredoc's text.
+    pub fn requests(&self) -> BTreeSet<u64> {
+        let Some(line) = self.tool_input.command.as_deref() else {
+            return BTreeSet::new();
+        };
+        let commands: Vec<Ran> = Ran::all(&Ran::with_variables(line, ""))
+            .into_iter()
+            .filter(|ran| !(ran.program == "co" && ran.verb() == Some("msg")))
+            .collect();
+        let words = || {
+            commands
+                .iter()
+                .flat_map(|ran| iter::once(&ran.program).chain(&ran.args))
+        };
+        let named = |word: &String| {
+            let numbers = REQUEST.captures_iter(word).filter_map(|found| found[1].parse().ok());
+            numbers.collect::<Vec<u64>>()
+        };
+        let mut requests: BTreeSet<u64> = words().flat_map(named).collect();
+        if words().any(|word| word == "pr" || word == "verdict") {
+            requests.extend(words().filter_map(|word| word.parse::<u64>().ok()));
+        }
+        requests
+    }
+
+    /// The workflow runs a `gh workflow run` in Bash's command line started, by the links it printed.
+    pub fn started(&self) -> BTreeSet<RunRef> {
+        let line = self
+            .tool_input
+            .command
+            .as_deref()
+            .filter(|line| line.contains("workflow run"));
+        let printed = self.tool_response.as_ref().and_then(|answer| answer.stdout.as_deref());
+        let (Some(line), Some(printed)) = (line, printed) else {
+            return BTreeSet::new();
+        };
+        let starts = |ran: &Ran| ran.program == "gh" && ran.args.iter().take(2).eq(["workflow", "run"]);
+        if !Ran::all(&Ran::with_variables(line, "")).iter().any(starts) {
+            return BTreeSet::new();
+        }
+        printed
+            .split_whitespace()
+            .filter_map(|word| word.parse().ok())
+            .collect()
+    }
+
     /// The line that names each message in the file the call's output went to, when the call marked messages read:
     /// nothing brings them again, and the conversation holds the file's first lines alone. A file that does not read
     /// is named without them.

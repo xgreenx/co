@@ -6,7 +6,8 @@ use std::fs;
 use std::sync::Arc;
 
 use co_core::{
-    At, LauncherRecord, Limit, Never, Pid, Presence, ProcessStart, SessionRecords, StaffLimits, StaffList, Wakes,
+    At, Build, LauncherRecord, Limit, Never, Pid, Presence, ProcessStart, RoleNames, SessionRecord, SessionRecords,
+    StaffLimits, StaffList, Wakes,
 };
 use co_fixtures::{Suite, member_name};
 use co_messages::messages::mailroom::{History, Mailroom};
@@ -97,6 +98,7 @@ impl Staff {
             answer: false,
             reply: None,
             asks_back: false,
+            moved_from: None,
             follows: None,
             offer: false,
             wake: None,
@@ -136,6 +138,33 @@ fn the_list_gives_each_member_s_state_and_queue() -> Outcome {
     Ok(())
 }
 
+/// A member whose session runs a turn lists as working since the moment its session's record gives.
+/// Break: leave `since` out of the row; the list says no moment.
+#[test]
+fn a_member_at_work_lists_since_when() -> Outcome {
+    let staff = Staff::open()?;
+    let me = Pid::own();
+    let record = SessionRecord {
+        pid: Some(me.0),
+        proc_start: Some(me.read().ok_or("this process reads")?.start().started),
+        host_session_id: Some("local_lead-1".into()),
+        status: Some("busy".into()),
+        status_updated_at: Some(1_000),
+        ..SessionRecord::default()
+    };
+    let records = &staff.standings.records.0;
+    fs::create_dir_all(records)?;
+    fs::write(records.join(format!("{}.json", me.0)), serde_json::to_string(&record)?)?;
+
+    let list = staff.standings.list()?.staff;
+
+    let timed: Vec<_> = list.iter().filter(|row| row.since.is_some()).collect();
+    assert_eq!(timed.len(), 1);
+    assert_eq!((timed[0].name.as_str(), timed[0].state), ("lead-1", Presence::Working));
+    assert_eq!(timed[0].since, Some("1970-01-01T00:00:01+00:00".parse()?));
+    Ok(())
+}
+
 /// The table a member reads: name, role and state in columns, the unread count, a woken member's last wake, and what
 /// a member never takes.
 #[test]
@@ -144,7 +173,7 @@ fn the_table_prints_a_member_a_line() -> Outcome {
     let list: StaffList = staff.standings.list()?;
     let woke = list.staff[2].woke.clone().ok_or("rev-1 woke")?;
     assert_eq!(
-        list.table(),
+        list.table(&RoleNames::default()),
         format!(
             concat!(
                 "dev-1                developer              down     2 unread, takes no reviews (a test)\n",
@@ -154,6 +183,28 @@ fn the_table_prints_a_member_a_line() -> Outcome {
             ),
             woke
         )
+    );
+    Ok(())
+}
+
+/// A member that had its name before a role was called so says why no message to that name arrives; a member
+/// named by a role's key and every other one says nothing. Break: leave the clash out of the line, or take a key for one.
+#[test]
+fn a_member_named_as_a_role_is_called_says_so() -> Outcome {
+    let staff = Staff::open()?;
+    let suite = Suite::open()?;
+    fs::write(
+        suite.root().join("roles.toml"),
+        "[role.architect]\ncalled = \"kimi-1\"\n[role.dev-1]\n",
+    )?;
+    let table = staff.standings.list()?.table(&Build::at(suite.root()).role_names()?);
+    let lines: Vec<&str> = table.lines().filter(|line| line.contains("role.")).collect();
+    assert_eq!(
+        lines,
+        [
+            "kimi-1               developer              down     0 unread, role.architect is called the same, so its \
+             name reaches nobody: call the role otherwise"
+        ]
     );
     Ok(())
 }
@@ -205,7 +256,7 @@ fn a_member_that_is_off_lists_as_off_with_nothing_unread() -> Outcome {
             reason: "a test".into(),
         })
         .into();
-    let table = staff.standings.list()?.table();
+    let table = staff.standings.list()?.table(&RoleNames::default());
     let lines: Vec<&str> = table.lines().filter(|line| line.contains("a test")).collect();
     assert_eq!(
         lines,

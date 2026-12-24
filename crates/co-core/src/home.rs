@@ -44,25 +44,20 @@ impl Home {
 
     /// The folder of the members' clones and the company's scratch.
     pub fn work(&self) -> PathBuf {
-        self.0.join(WORK)
+        self.0.join(&*WORK)
     }
 
     /// The co a member runs; it is not on a member's PATH.
     pub fn co(&self) -> PathBuf {
-        self.0.join(CHECKOUT).join("bin").join("co")
+        self.0.join(&*CHECKOUT).join("bin").join("co")
     }
 
     /// The program co starts as Claude Code, [`CLAUDE_PROGRAM`]: a path stands under this home, a name on the PATH.
     pub fn claude(&self) -> PathBuf {
         match CLAUDE_PROGRAM.contains('/') {
-            true => self.0.join(CLAUDE_PROGRAM),
-            false => PathBuf::from(CLAUDE_PROGRAM),
+            true => self.0.join(&*CLAUDE_PROGRAM),
+            false => PathBuf::from(&*CLAUDE_PROGRAM),
         }
-    }
-
-    /// Where each `co pr pass` writes its results, one folder per head.
-    pub fn review_pass(&self) -> PathBuf {
-        self.work().join("review-pass")
     }
 
     /// co-watch's own folder.
@@ -80,6 +75,11 @@ impl Home {
         self.0.join(".claude").join("projects")
     }
 
+    /// The skills every Claude session of the account can load, one folder each.
+    pub fn claude_skills(&self) -> PathBuf {
+        self.0.join(".claude").join("skills")
+    }
+
     /// The harness members' launchers, one folder each, named by the member: its lock and record.
     pub fn launchers(&self) -> PathBuf {
         self.0.join(".cache").join("co-harness")
@@ -90,24 +90,34 @@ impl Home {
         self.0.join(".cache").join("co").join(id.as_str()).join("co.sock")
     }
 
+    /// The socket of the owner's page for the store `id`, beside the daemon's.
+    pub fn page_socket(&self, id: &StoreId) -> PathBuf {
+        self.daemon_socket(id).with_file_name("page.sock")
+    }
+
+    /// The socket of the owner's page for whoever comes over the internet.
+    pub fn page_internet_socket(&self, id: &StoreId) -> PathBuf {
+        self.page_socket(id).with_file_name("page-internet.sock")
+    }
+
+    /// The folder of what co keeps between runs.
+    pub fn state(&self) -> PathBuf {
+        self.0.join(".local").join("state").join("co")
+    }
+
     /// The co daemon's own folder for the store `id`: its message log and what it keeps between runs.
     pub fn state_dir(&self, id: &StoreId) -> PathBuf {
-        self.0.join(".local").join("state").join("co").join(id.as_str())
+        self.state().join(id.as_str())
     }
 
-    /// Where `co hook post` keeps, one file per Claude conversation, how the daemon's message log stood at its last
-    /// ask.
-    pub fn post_cursors(&self) -> PathBuf {
-        self.0.join(".cache").join("co").join("post")
+    /// The folder of the owner's words for the store `id`, with the files that came with them.
+    pub fn words_dir(&self, id: &StoreId) -> PathBuf {
+        self.state_dir(id).join("words")
     }
 
-    /// Where the lines `co hook post` added to each conversation are marked: a folder per conversation.
-    pub fn lines_told(&self) -> PathBuf {
-        self.0.join(".cache").join("co").join("lines")
-    }
-
-    /// Where each note `co hook post` showed is written down, one JSON line each.
-    pub fn notes_shown(&self) -> PathBuf {
-        self.0.join(".local").join("state").join("co").join("notes-shown.jsonl")
+    /// The folder of the company's application in Slack, which it alone reads: its tokens, its key, and the record of
+    /// what it was asked.
+    pub fn slack_dir(&self) -> PathBuf {
+        self.0.join(".config").join("co").join("slack")
     }
 }

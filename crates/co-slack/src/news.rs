@@ -1,0 +1,40 @@
+//! Which news of the team was told last, over a restart.
+
+use std::fs;
+use std::io;
+use std::path::{Path, PathBuf};
+
+use co_core::{IfThere as _, Replace as _};
+
+use crate::team::NewsId;
+
+/// The file with the number of the newest news that was told, in the application's folder.
+pub const NEWS: &str = "news";
+
+/// That file. Without it all news the team keeps comes again, and what stands in its thread is found there.
+pub(crate) struct Newest(PathBuf);
+
+impl Newest {
+    pub(crate) fn of(folder: &Path) -> Newest {
+        Newest(folder.join(NEWS))
+    }
+
+    /// The newest news that was told; none where the file is missing or does not read.
+    pub(crate) fn read(&self) -> Option<NewsId> {
+        match fs::read(&self.0).if_there() {
+            Ok(Some(text)) => serde_json::from_slice(&text)
+                .inspect_err(|error| tracing::warn!(%error, "slack: the newest news does not read"))
+                .ok(),
+            Ok(None) => None,
+            Err(error) => {
+                tracing::warn!(%error, "slack: the newest news does not read");
+                None
+            }
+        }
+    }
+
+    /// Writes down that `news` was told.
+    pub(crate) fn write(&self, news: NewsId) -> io::Result<()> {
+        self.0.replace_with(&serde_json::to_vec(&news)?)
+    }
+}

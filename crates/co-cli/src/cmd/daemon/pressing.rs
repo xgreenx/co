@@ -1,0 +1,241 @@
+//! What a press of the owner's page reads on GitHub and starts there, as the daemon does both.
+
+use std::sync::Arc;
+use std::sync::mpsc::{self, Receiver, SyncSender};
+use std::time::Duration;
+use std::{io, slice, thread};
+
+use co_core::{Acts, ActsError, Build, Config, PullRequestRef, Refusal, SystemClock, WATCHER};
+use co_github::{Act, AskAgain, Carry, Gh, Known};
+use co_messages::button::Buttons;
+use co_messages::button::fixed::Look;
+use co_messages::members::Staff;
+use co_messages::messages::record::MergeLine;
+use co_messages::messages::room::Room;
+use co_messages::msg::buttons::KeptButtons;
+use co_messages::msg::merge::Whose;
+use co_messages::msg::press::routes::Presses;
+use co_messages::msg::press::words_alone::WordsAlone;
+use co_messages::msg::press::{Busy, Looks, Pressing};
+use co_messages::queue::HeldPr;
+use co_review::company::Company;
+use co_review::holds::Holds;
+use co_store::roster::Session;
+use co_store::store::Store;
+use co_watch::event::GitHubEvent;
+use co_watch::offers::Judges;
+use co_watch::prs::Hears;
+
+use super::Daemon;
+use crate::cmd::doers::CompanyDoers;
+
+/// An act or a merge line as GitHub and the store tell of it, read anew for each look.
+pub struct LiveLooks {
+    github: Arc<Gh>,
+    config: Config,
+    build: Build,
+    store: Arc<Store>,
+    known: Known,
+    room: Arc<Room>,
+}
+
+/// The holds in the daemon's own mailroom.
+struct RoomHolds<'l>(&'l LiveLooks);
+
+impl Holds for RoomHolds<'_> {
+    fn on(&self, pr: &PullRequestRef) -> Result<Vec<HeldPr>, Refusal> {
+        let LiveLooks { room, store, .. } = self.0;
+        Ok(room.held(&store.reach()?.directory, slice::from_ref(pr)))
+    }
+
+    fn may_be(&self) -> bool {
+        self.0.room.holds_any()
+    }
+}
+
+impl LiveLooks {
+    /// The company over the daemon's own mailroom.
+    fn company(&self) -> Company<'_> {
+        Company {
+            config: &self.config,
+            build: &self.build,
+            store: &self.store,
+            session: Session {
+                id: WATCHER.to_owned(),
+                claude: None,
+            },
+            carry: Box::new(Some(self.carry())),
+            holds: Box::new(RoomHolds(self)),
+            questions: Box::new(&*self.room),
+        }
+    }
+
+    /// Which approves count at a head.
+    fn carry(&self) -> Carry<'_> {
+        Carry::new(&*self.github, self.known.clone(), Carry::monotonic())
+    }
+
+    /// What the buttons do. A sentence that can't be read is left out; the act stays what it is.
+    fn buttons(&self) -> Buttons {
+        Buttons::of(&self.build).unwrap_or_else(|error| {
+            tracing::error!(%error, "co daemon: the page's buttons say nothing of what they do");
+            Buttons::default()
+        })
+    }
+}
+
+impl Judges for LiveLooks {
+    fn whose(&self, line: &MergeLine) -> Result<Whose, Refusal> {
+        Ok(self.company().whose(&*self.github, &self.buttons(), line)?)
+    }
+}
+
+impl Looks for LiveLooks {
+    fn look(&self, act: &Act) -> Result<Look, Refusal> {
+        let mut company = self.company();
+        Ok(company.look_at(&self.github, Some(self.carry()), &self.buttons(), act)?)
+    }
+
+    fn after_a_step(&self, act: &Act) -> Result<Look, Refusal> {
+        let mut last = None;
+        AskAgain::default().until(|| matches!(last.insert(self.look(act)), Ok(Look::Ready(_))));
+        last.unwrap_or_else(|| self.look(act))
+    }
+}
+
+impl Daemon {
+    /// What the page's buttons do, for the company's daemon alone: one over a copy of the store must start nothing on
+    /// GitHub. None, with an error in the log, where nobody can tell who does an act.
+    pub fn buttons(&self, room: &Arc<Room>, github: &Arc<Gh>, staff: Arc<dyn Staff>) -> Option<Pressing> {
+        if !self.company {
+            return None;
+        }
+        self.pressing(room, github, &staff)
+            .inspect_err(|error| tracing::error!(%error, "co daemon: the page's buttons take no press"))
+            .ok()
+    }
+
+    /// What reads an act or a merge line over `room` and from `github`.
+    pub fn looks(&self, room: &Arc<Room>, github: &Arc<Gh>) -> LiveLooks {
+        LiveLooks {
+            github: Arc::clone(github),
+            config: self.config.clone(),
+            build: self.build.clone(),
+            store: Arc::clone(&self.store),
+            known: Known::home(&self.home),
+            room: Arc::clone(room),
+        }
+    }
+
+    fn pressing(&self, room: &Arc<Room>, github: &Arc<Gh>, staff: &Arc<dyn Staff>) -> Result<Pressing, ActsError> {
+        let approvals = &self.config.approvals;
+        let folder = self.home.state_dir(&self.id);
+        let doers = CompanyDoers::installed(github, &self.build, approvals, &self.home, &folder)?;
+        Ok(Pressing {
+            room: Arc::clone(room),
+            staff: Arc::clone(staff),
+            store: Arc::clone(&self.store),
+            clock: Arc::new(SystemClock),
+            acts: Arc::new(Acts::installed(&self.build)?),
+            looks: Arc::new(self.looks(room, github)),
+            acting: Arc::new(doers),
+            secrets: Arc::new(self.config.approvals.clone()),
+            busy: Busy::default(),
+        })
+    }
+}
+
+/// Hears of the acts that were pressed and have not ended.
+pub struct PressNews {
+    room: Arc<Room>,
+    news: SyncSender<()>,
+}
+
+impl PressNews {
+    /// What hears GitHub's events, and where it tells of one that may be about an open press over `room`.
+    pub fn of(room: Arc<Room>) -> (PressNews, Receiver<()>) {
+        let (news, heard) = mpsc::sync_channel(1);
+        (PressNews { room, news }, heard)
+    }
+}
+
+impl Hears for PressNews {
+    fn hear(&self, event: &GitHubEvent) {
+        let about = |act: &Act| {
+            let number = act.pr().map(|pr| pr.number);
+            *act.repo() == event.repo
+                && ((number.is_some() && number == event.number) || event.head.as_ref() == Some(act.head()))
+        };
+        let open = |act: Option<Act>| act.is_some_and(|act| about(&act));
+        if self
+            .room
+            .read(|mailroom| mailroom.open_presses().any(|press| open(press.act())))
+        {
+            // One that waits already covers this one.
+            let _ = self.news.try_send(());
+        }
+    }
+}
+
+/// What takes what the owner sends from the page.
+#[derive(Clone)]
+pub enum Takes {
+    /// The company's daemon: words and presses.
+    All(Presses),
+    /// One over a copy of the store: words alone.
+    Words(WordsAlone),
+}
+
+impl Takes {
+    /// Goes on with what came from the page.
+    fn tend(&self) {
+        match self {
+            Takes::All(presses) => presses.tend(),
+            Takes::Words(alone) => alone.words.tend(),
+        }
+    }
+
+    /// Where each button stands; none over a copy, which has none.
+    pub fn buttons(&self) -> Option<Arc<KeptButtons>> {
+        match self {
+            Takes::All(presses) => Some(Arc::clone(&presses.buttons)),
+            Takes::Words(_) => None,
+        }
+    }
+}
+
+/// What takes the page's presses and words, and what tells of the acts.
+pub struct Tended {
+    /// What takes them.
+    pub takes: Takes,
+    /// What [`PressNews`] tells.
+    pub heard: Receiver<()>,
+}
+
+impl Tended {
+    /// How long an open press waits without an event before GitHub is asked: one may be lost, and a late act sends none.
+    const PERIOD: Duration = Duration::from_secs(60);
+
+    /// Goes on with what the last daemon left, then with each act as it ends, on a thread of its own; another one reads
+    /// where the buttons stand. The log has to be open.
+    pub fn follow(self) -> io::Result<()> {
+        let Tended { takes, heard } = self;
+        if let Some(buttons) = takes.buttons() {
+            thread::Builder::new()
+                .name("co buttons".to_owned())
+                .spawn(move || buttons.follow())?;
+        }
+        let follow = move || {
+            loop {
+                takes.tend();
+                if heard.recv_timeout(Self::PERIOD) == Err(mpsc::RecvTimeoutError::Disconnected) {
+                    return;
+                }
+            }
+        };
+        thread::Builder::new()
+            .name("co presses".to_owned())
+            .spawn(follow)
+            .map(drop)
+    }
+}

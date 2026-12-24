@@ -4,9 +4,9 @@
 //! daemon's message log as the conversation's last ask left it reads one small file, stats the log and asks the daemon
 //! nothing, unless that ask left a delivery on its way.
 
-use std::fs::{self, DirBuilder, File};
+use std::fs;
 use std::io::{self, Read as _, Write as _};
-use std::os::unix::fs::{DirBuilderExt, MetadataExt};
+use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::str::FromStr;
@@ -14,11 +14,10 @@ use std::time::Duration;
 
 use clap::Args;
 use co_core::daemon::{Unanswered, ask};
-use co_core::{Home, HookRoom, Refusal, Replace as _};
-use co_memory::ToolUseId;
+use co_core::{Home, HookRoom, Refusal, Replace as _, ToolUseId};
 use co_messages::envelope::{PostAsk, PostRoute, Posted};
 use co_messages::msg::shown::Shown;
-use rustix::fs::{Mode, OFlags};
+use co_sys::{OwnFolder as _, PlainFile as _};
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
@@ -31,6 +30,8 @@ use crate::cmd::msg::Desk;
 
 /// How long the ask of the daemon waits: a tool's result waits on it.
 const DEADLINE: Duration = Duration::from_secs(2);
+/// The folder in the home of one file per Claude conversation: how the daemon's message log stood at its last ask.
+const CURSORS: &str = ".cache/co/post";
 /// What separates the parts of one hook's text.
 pub(crate) const GAP: &str = "\n\n";
 
@@ -130,9 +131,18 @@ impl FromStr for Conversation {
     }
 }
 
-/// How the daemon's message log stood at a conversation's last ask: a call that finds it so asks nothing.
+/// How the daemon's message log and the decisions log stood at a conversation's last ask: a call that finds both so
+/// asks nothing.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 struct Cursor {
+    messages: Stand,
+    /// None while there was no decision.
+    decisions: Option<Stand>,
+}
+
+/// How a log stood.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+struct Stand {
     /// The log.
     log: PathBuf,
     /// Its device: with its inode, a new log is another file.
@@ -143,11 +153,11 @@ struct Cursor {
     len: u64,
 }
 
-impl Cursor {
+impl Stand {
     /// How `log` stands now.
-    fn of(log: &Path) -> io::Result<Cursor> {
+    fn of(log: &Path) -> io::Result<Stand> {
         let meta = fs::metadata(log)?;
-        Ok(Cursor {
+        Ok(Stand {
             log: log.to_owned(),
             dev: meta.dev(),
             ino: meta.ino(),
@@ -155,25 +165,41 @@ impl Cursor {
         })
     }
 
-    /// The log `posted` names, as far as the daemon read it for its answer.
+    /// `log` as far as the daemon read it, `end` bytes.
+    fn read(log: &Path, end: u64) -> io::Result<Stand> {
+        Ok(Stand {
+            len: end,
+            ..Stand::of(log)?
+        })
+    }
+
+    /// Whether the log stands as it stood.
+    fn holds(&self) -> bool {
+        Stand::of(&self.log).is_ok_and(|now| now == *self)
+    }
+}
+
+impl Cursor {
+    /// The logs `posted` names, as far as the daemon read them for its answer.
     fn read(posted: &Posted) -> io::Result<Cursor> {
+        let decisions = posted.decisions.as_ref();
         Ok(Cursor {
-            len: posted.end,
-            ..Cursor::of(&posted.log)?
+            messages: Stand::read(&posted.log, posted.end)?,
+            decisions: decisions.map(|log| Stand::read(&log.file, log.end)).transpose()?,
         })
     }
 
     /// The cursor saved at `path`, opened never through a link; none while it is missing or does not parse.
     fn saved(path: &Path) -> Option<Cursor> {
-        let fd = rustix::fs::open(path, OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::CLOEXEC, Mode::empty()).ok()?;
+        let mut file = path.open_plain().ok()??;
         let mut text = Vec::new();
-        File::from(fd).read_to_end(&mut text).ok()?;
+        file.read_to_end(&mut text).ok()?;
         serde_json::from_slice(&text).ok()
     }
 
-    /// Whether the log stands as it stood.
+    /// Whether both logs stand as they stood.
     fn holds(&self) -> bool {
-        Cursor::of(&self.log).is_ok_and(|now| now == *self)
+        self.messages.holds() && self.decisions.as_ref().is_none_or(Stand::holds)
     }
 
     /// Saves the cursor at `path`.
@@ -191,8 +217,15 @@ impl Kept<'_> {
     /// this one reads the old text or the new.
     pub(crate) fn replace(&self, text: &[u8]) -> io::Result<()> {
         let folder = self.0.parent().unwrap_or(Path::new("."));
-        DirBuilder::new().recursive(true).mode(0o700).create(folder)?;
+        folder.make_own()?;
         self.0.replace_with(text)
+    }
+
+    /// Appends `record` to the file as one JSON line, in one write, making the `0600` file and its `0700` folder where
+    /// they are missing.
+    pub(crate) fn append(&self, record: &impl Serialize) -> io::Result<()> {
+        self.0
+            .append_line(serde_json::to_vec(record).map_err(io::Error::other)?)
     }
 }
 
@@ -311,7 +344,14 @@ impl PostHook {
                 }
                 let mut steps: Vec<Brought<'_>> = input.step(call.as_ref()).into_iter().collect();
                 steps.extend(refused.iter().map(Brought::refused));
-                match self.post(ctx, &conversation, &home, room) {
+                let requests = call.as_ref().map(ToolCall::requests).unwrap_or_default();
+                let asked = PostAsk {
+                    conversation: conversation.0.parse().ok(),
+                    room,
+                    requests,
+                    runs: call.as_ref().map(ToolCall::started).unwrap_or_default(),
+                };
+                match self.post(ctx, &conversation, &home, &asked) {
                     Ok(shown) => {
                         steps.extend(
                             shown
@@ -352,27 +392,27 @@ impl PostHook {
         Ok(ExitCode::SUCCESS)
     }
 
-    /// The messages to add, within `room`; none when nothing is new. The cursor saves the log's
-    /// length the daemon read for its answer, so a record appended since moves the log past it and the next call asks
-    /// again; so it does while the answer says to, which saves no cursor.
+    /// The messages `asked` for; none when nothing is new. A call that names pull requests asks the daemon even then,
+    /// since it begins the member's asks about them, and so does one that started a workflow's run. The cursor saves the
+    /// lengths of both logs the daemon read for its answer, so a line appended since moves a log past it and the next
+    /// call asks again; so it does while the answer says to, which saves no cursor.
     fn post(
         &self,
         ctx: &Context<'_>,
         conversation: &Conversation,
         home: &Home,
-        room: HookRoom,
+        asked: &PostAsk,
     ) -> Result<Shown, Skipped> {
-        let saved = home.post_cursors().join(&conversation.0);
-        if Cursor::saved(&saved).is_some_and(|cursor| cursor.holds()) {
+        let saved = home.path().join(CURSORS).join(&conversation.0);
+        if asked.requests.is_empty()
+            && asked.runs.is_empty()
+            && Cursor::saved(&saved).is_some_and(|cursor| cursor.holds())
+        {
             return Ok(Shown::default());
         }
         let desk = Desk::of(ctx.company.env(), ctx.company.build())?;
         let daemon = desk.daemon()?.restarting_within(Duration::ZERO);
-        let asked = PostAsk {
-            conversation: conversation.0.parse().ok(),
-            room,
-        };
-        let posted = ask::<PostRoute>(&daemon, &asked, DEADLINE).map_err(Skipped::Unanswered)?;
+        let posted = ask::<PostRoute>(&daemon, asked, DEADLINE).map_err(Skipped::Unanswered)?;
         if !posted.pending
             && let Err(error) = Cursor::read(&posted).and_then(|cursor| cursor.save(&saved))
         {

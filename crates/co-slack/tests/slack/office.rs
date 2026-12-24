@@ -1,0 +1,245 @@
+//! The team and the model of the tests, and the channel they are spoken to in.
+
+use std::sync::mpsc::{Receiver, SyncSender};
+use std::sync::{Arc, Mutex};
+
+use co_core::{Approvals, At, Build, ChatMessage, Config, Leaving, SlackSettings};
+use co_reader::{Ask, AskError, Replied, Reply as Answer, ReplyError, Shelf};
+use co_slack::{
+    Attendant, Book, Cancelled, ChatAsker, ChatQuestion, ChatTask, Handover, Heard, Mind, News, NewsId, Team, TeamShut,
+};
+use jiff::Timestamp;
+use serde::Deserialize;
+
+use crate::made_up::{MadeUp, Reply};
+
+const SETTINGS: &str = r#"
+[default]
+company = "read"
+outside = "none"
+channels = "write"
+
+[[workspace]]
+id = "T0EXAMPLE"
+
+[[person]]
+id = "T0EXAMPLE/U0ADA"
+name = "Ada"
+may = "write"
+
+[limits]
+person_an_hour = 2
+day = 5
+kept_for_writers = 2
+tasks_a_day = 20
+task_characters = 4000
+at_once = 1
+dollars_an_answer = 0.05
+answer_within = "3m"
+
+[answers]
+model = "a-model"
+"#;
+
+const ADDRESS: Reply = Reply(200, "", r#"{"ok":true,"url":"ws://127.0.0.1:PORT/link/?ticket=1"}"#);
+const OWN: Reply = Reply(
+    200,
+    "",
+    r#"{"ok":true,"team_id":"T0EXAMPLE","user_id":"U0BOT","bot_id":"B0BOT"}"#,
+);
+const SHOP: Reply = Reply(200, "", r#"{"ok":true,"channel":{"id":"C0SHOP"}}"#);
+const DIRECT: Reply = Reply(
+    200,
+    "",
+    r#"{"ok":true,"channel":{"id":"D0ADA","is_im":true,"user":"U0ADA"}}"#,
+);
+const OURS: Reply = Reply(200, "", r#"{"ok":true,"members":["U0ADA","U0CAT","U0BOT"]}"#);
+pub const WITH_A_GUEST: Reply = Reply(200, "", r#"{"ok":true,"members":["U0ADA","U0GUS","U0BOT"]}"#);
+const USERS: Reply = Reply(
+    200,
+    "",
+    r#"{"ok":true,"members":[
+        {"id":"U0ADA","team_id":"T0EXAMPLE","is_restricted":false,"is_ultra_restricted":false},
+        {"id":"U0CAT","team_id":"T0EXAMPLE","is_restricted":false,"is_ultra_restricted":false},
+        {"id":"U0GUS","team_id":"T0EXAMPLE","is_restricted":true,"is_ultra_restricted":false},
+        {"id":"U0BOT","team_id":"T0EXAMPLE","is_bot":true}
+    ]}"#,
+);
+pub const POSTED: Reply = Reply(200, "", r#"{"ok":true,"channel":"C0SHOP","ts":"1760000005.000100"}"#);
+pub const FAILED: Reply = Reply(500, "", "");
+pub const DELETED: Reply = Reply(200, "", r#"{"ok":true}"#);
+pub const MEMBERS: &str = "conversations.members?channel=C0SHOP&limit=200";
+pub const REPLIES: &str =
+    "conversations.replies?channel=C0SHOP&ts=1760000000%2E000100&limit=200&include_all_metadata=true";
+/// The thread before anything was answered.
+pub const ASKED: Reply = Reply(
+    200,
+    "",
+    r#"{"ok":true,"messages":[
+        {"type":"message","user":"U0ADA","text":"When is it shut?","ts":"1760000000.000100"}
+    ]}"#,
+);
+/// The thread with the application's answer to its first message.
+pub const ANSWERED: Reply = Reply(
+    200,
+    "",
+    r#"{"ok":true,"messages":[
+        {"type":"message","user":"U0ADA","text":"When is it shut?","ts":"1760000000.000100"},
+        {"type":"message","user":"U0BOT","bot_id":"B0BOT","text":"At six.","ts":"1760000005.000100",
+         "metadata":{"event_type":"company_answer","event_payload":{"mark":"1760000000.000100"}}}
+    ]}"#,
+);
+
+/// A Slack whose channel only the company reads, but where `replies` say otherwise.
+pub fn slack(replies: &[(&'static str, &[Reply])]) -> MadeUp {
+    let usual: [(&'static str, &[Reply]); 9] = [
+        ("auth.test", &[OWN]),
+        ("conversations.info?channel=C0SHOP", &[SHOP]),
+        ("conversations.info?channel=D0ADA", &[DIRECT]),
+        (MEMBERS, &[OURS]),
+        ("users.list?limit=200", &[USERS]),
+        (REPLIES, &[ASKED]),
+        ("chat.postMessage", &[POSTED]),
+        ("chat.delete", &[DELETED]),
+        ("apps.connections.open", &[ADDRESS]),
+    ];
+    MadeUp::with(&[&usual[..], replies].concat())
+}
+
+/// Both ends of a wait for news: after which it is asked, and what comes.
+type Asked = (SyncSender<Option<NewsId>>, Receiver<News>);
+
+/// The team and the model, which do what a test laid down and keep what they were asked.
+pub struct Office {
+    pub ask: Ask,
+    pub handover: Handover,
+    pub cancelled: Cancelled,
+    /// Where a reply waits: it says that it began, and goes on when it is told to.
+    pub pause: Mutex<Option<(SyncSender<()>, Receiver<()>)>>,
+    /// The news it has: it says after which it is asked, and gives what it is given.
+    pub news: Mutex<Option<Asked>>,
+    /// How often its sources don't come before they do.
+    pub shut: Mutex<u32>,
+    did: Mutex<Vec<Did>>,
+}
+
+/// What the team or the model was asked.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Did {
+    Sorted,
+    Replied,
+    Handed(ChatTask),
+    Cancelled(ChatMessage, ChatAsker),
+}
+
+impl Office {
+    pub fn that_reads(ask: Ask) -> Office {
+        Office {
+            ask,
+            handover: Handover::Taken,
+            cancelled: Cancelled::Cancelled,
+            pause: Mutex::default(),
+            news: Mutex::default(),
+            shut: Mutex::default(),
+            did: Mutex::default(),
+        }
+    }
+
+    fn note(&self, did: Did) {
+        self.did.lock().expect("the notes").push(did);
+    }
+
+    pub fn did(&self) -> Vec<Did> {
+        self.did.lock().expect("the notes").clone()
+    }
+}
+
+impl Team for &Office {
+    fn settings(&self) -> Result<Arc<SlackSettings>, TeamShut> {
+        Ok(Arc::new(SETTINGS.parse().expect("the settings read")))
+    }
+
+    fn shelf(&self) -> Result<Arc<Shelf>, TeamShut> {
+        let mut shut = self.shut.lock().expect("the count");
+        match shut.checked_sub(1) {
+            Some(left) => {
+                *shut = left;
+                Err(TeamShut("no sources here".to_owned()))
+            }
+            None => Ok(Arc::default()),
+        }
+    }
+
+    fn rules(&self) -> Result<Arc<str>, TeamShut> {
+        Ok(Arc::from("Name the unit."))
+    }
+
+    fn hand(&self, task: &ChatTask) -> Result<Handover, TeamShut> {
+        self.note(Did::Handed(task.clone()));
+        Ok(self.handover.clone())
+    }
+
+    fn cancel(&self, task: &ChatMessage, by: &ChatAsker) -> Result<Cancelled, TeamShut> {
+        self.note(Did::Cancelled(task.clone(), by.clone()));
+        Ok(self.cancelled)
+    }
+
+    fn news(&self, after: Option<NewsId>) -> Result<Vec<News>, TeamShut> {
+        let shut = || TeamShut("no news here".to_owned());
+        let news = self.news.lock().expect("the news");
+        let (asked, given) = news.as_ref().ok_or_else(shut)?;
+        asked.send(after).map_err(|_| shut())?;
+        Ok(vec![given.recv().map_err(|_| shut())?])
+    }
+}
+
+impl Mind for &Office {
+    fn sort(&self, _: &str, _: &SlackSettings) -> Result<Ask, AskError> {
+        self.note(Did::Sorted);
+        Ok(self.ask)
+    }
+
+    fn reply(&self, asked: &ChatQuestion<'_>) -> Result<Replied, ReplyError> {
+        assert_eq!(asked.rules, "Name the unit.");
+        self.note(Did::Replied);
+        if let Some((began, goes_on)) = self.pause.lock().expect("the pause").take() {
+            began.send(()).expect("the test waits");
+            goes_on.recv().expect("the test goes on");
+        }
+        Ok(Replied {
+            reply: Answer::Told(Leaving::from("At six.")),
+            spent: Default::default(),
+        })
+    }
+}
+
+/// `seconds` after the first message.
+pub fn at(seconds: i64) -> At {
+    At::from(Timestamp::from_second(1_760_000_000 + seconds).expect("a time"))
+}
+
+/// The message `user` wrote `seconds` after the first one, in a thread of its own.
+pub fn heard(user: &str, words: &str, seconds: i64) -> Heard {
+    let time = format!("{}.000100", 1_760_000_000 + seconds).parse().expect("a time");
+    Heard {
+        conversation: "T0EXAMPLE/C0SHOP".parse().expect("a channel"),
+        time,
+        thread: time,
+        from: format!("T0EXAMPLE/{user}").parse().expect("a person"),
+        words: words.to_owned(),
+        files: false,
+    }
+}
+
+pub fn attendant<'o>(slack: &MadeUp, office: &'o Office) -> Attendant<&'o Office, &'o Office> {
+    let approvals: Approvals = Config::load(&Build::compiled()).expect("the build files").approvals;
+    let book = Book::open(slack.folder(), at(0)).expect("a record");
+    Attendant::new(slack.slack(), book, office, office, approvals).expect("an application")
+}
+
+#[derive(Debug, PartialEq, Eq, Deserialize)]
+pub struct Post {
+    pub channel: String,
+    pub thread_ts: Option<String>,
+    pub text: String,
+}

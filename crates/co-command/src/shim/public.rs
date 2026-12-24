@@ -4,11 +4,12 @@
 
 use std::fs::File;
 use std::io::{Read, Seek};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use co_core::company::{PROGRAM_REPOSITORY, REPOSITORY};
 use co_core::{Build, Command, CommandRunner, Repo, RepoError, System};
 
+use super::upload::{Content, Upload};
 use super::{GhCall, Shim, ShimError, Source, TIMEOUT};
 use crate::args::{API_VALUED, Flag};
 
@@ -41,12 +42,14 @@ struct Sent {
 impl Sent {
     /// What `call` sends.
     fn of(call: GhCall<'_>) -> Sent {
-        let command = call.0.iter().find(|a| !a.starts_with('-')).map(String::as_str);
-        let fields = matches!(command, Some("api" | "workflow"));
+        let fields = matches!(call.command(), Some("api" | "workflow"));
+        let uploads = Upload::in_call(call);
         let mut sent = Sent::default();
-        let mut rest = call.0.iter();
+        let mut rest = call.args().iter();
         while let Some(arg) = rest.next() {
-            if !arg.starts_with('-') || arg == "-" {
+            if !arg.starts_with('-') && uploads {
+                // Searched with the uploads, by the name and label strangers read.
+            } else if !arg.starts_with('-') || arg == "-" {
                 sent.words.push(arg.clone());
             } else if fields {
                 sent.field(Flag::of(arg), &mut rest);
@@ -111,7 +114,7 @@ impl Public {
     /// The repository of co's own code, searched by the program in `build`; None while co's code lies in the company's
     /// own repository, whose texts name the company freely.
     pub fn of(build: &Build) -> Result<Option<Public>, RepoError> {
-        if PROGRAM_REPOSITORY.eq_ignore_ascii_case(REPOSITORY) {
+        if PROGRAM_REPOSITORY.eq_ignore_ascii_case(&REPOSITORY) {
             return Ok(None);
         }
         Ok(Some(Public::new(
@@ -120,13 +123,34 @@ impl Public {
         )))
     }
 
-    /// Whether a call that writes to `repo` writes here: by its name or its link there, or by a link of its own.
+    /// Whether a call that writes to `repo` writes here: by its name or its link there, by a repository its `-R` may
+    /// name, or by a link of its own.
     pub(super) fn takes(&self, repo: &str, call: GhCall<'_>) -> bool {
-        self.repo.named_in(repo) || call.links().any(|linked| self.repo.named_in(&linked))
+        self.repo.named_in(repo)
+            || call.repos().any(|named| self.repo.named_in(named))
+            || call.links().any(|linked| self.repo.named_in(&linked))
     }
 }
 
 impl Shim<'_> {
+    /// The line on the files `call` uploads where strangers read them and no search does, as they hold no text.
+    pub(crate) fn unsearched(&self, call: GhCall<'_>) -> Option<String> {
+        let public = self.public?;
+        let mut files = Upload::all(call, Path::new(self.cwd));
+        files.retain(|upload| matches!(upload.content(self), Content::NoText));
+        if files.is_empty() {
+            return None;
+        }
+        let repo = self.repo_of(call)?;
+        let names: Vec<&str> = files.iter().map(Upload::name).collect();
+        public.takes(&repo, call).then(|| {
+            format!(
+                "strangers read {repo}, and what is no text is not searched: {}",
+                names.join(", ")
+            )
+        })
+    }
+
     /// Refuses `call`, a write to the repository `public`, when the search finds something in what it sends or cannot
     /// run. `input` is the standard input already read, else it is read from `stdin`
     /// where the call takes it; either way
@@ -138,7 +162,16 @@ impl Shim<'_> {
         mut input: Option<File>,
         stdin: &mut impl Read,
     ) -> Result<Option<File>, ShimError> {
-        let Sent { words, files } = Sent::of(call);
+        let Sent { mut words, files } = Sent::of(call);
+        for upload in Upload::all(call, Path::new(self.cwd)) {
+            let (name, text) = match upload.content(self) {
+                Content::NoFile => (upload.word(), None),
+                Content::Text(text) => (upload.name(), Some(text)),
+                Content::NoText => (upload.name(), None),
+            };
+            words.push(name.to_owned());
+            words.extend(text);
+        }
         let mut sent = words.join("\n").into_bytes();
         for file in files {
             sent.push(b'\n');
@@ -170,7 +203,7 @@ impl Shim<'_> {
         }
         Err(ShimError::Public {
             repo: public.repo.clone(),
-            said: String::from_utf8_lossy(&done.stderr).trim().to_owned(),
+            said: done.said(),
         })
     }
 }

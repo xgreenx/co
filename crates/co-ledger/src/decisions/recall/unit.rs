@@ -4,18 +4,19 @@
 use std::sync::LazyLock;
 
 use co_core::company::OWNER;
-use co_core::{Guide, pattern};
+use co_core::{OneLine as _, pattern};
 use co_store::task::TaskFile;
 use regex::Regex;
 use serde::Deserialize;
 
+use crate::guides::Guide;
 use crate::log::{Log, LogError};
 use crate::text::Words;
 
 /// The owner's dated quote as the store records it: `<owner>, 2026-01-31 ~10:00 UTC: "keep both shelves"`.
 static OWNER_QUOTE: LazyLock<Regex> = pattern!(&format!(
     r#"{}\b[^"\n]{{0,80}}?\b(20\d\d-\d\d-\d\d)[^"\n]{{0,60}}?"([^"\n]{{2,}})""#,
-    regex::escape(OWNER)
+    regex::escape(&OWNER)
 ));
 
 /// A Markdown heading: its marks, then its text.

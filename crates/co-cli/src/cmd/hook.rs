@@ -3,31 +3,35 @@
 //! once under the owner's hold or a person's stop. Its block carries the unread messages' text. A notice or an offer
 //! waits for the next wake on its own. `hook prompt` adds the member's unread messages beside its next prompt,
 //! and `hook post` to its next tool result. `hook failed` says when a failed command's output lost its end.
-//! `hook write` refuses a write into Claude Code's own memory folders. `hook triggers` prints where the plain trigger
+//! `hook write` puts a Bash line right that zsh would misread, and refuses a write into Claude Code's own memory
+//! folders. `hook triggers` prints where the plain trigger
 //! rules of `build/triggers.toml` fire in a conversation's transcript. `hook settings` prints the settings that call
 //! them.
 
 pub mod call;
+pub mod closed;
 pub mod failed;
 pub mod heard;
 pub mod lines;
 pub mod mac;
+pub mod misread;
 pub mod notes;
 pub mod post;
 pub mod refused;
+pub mod repaired;
 pub mod settings;
-pub mod shell;
 pub mod triggers;
 pub mod workplace;
 pub mod write;
 
 use clap::{Args, Subcommand};
 use co_core::daemon::{Unanswered, ask};
-use co_core::{Home, HookRoom, Pid, Refusal, SessionRecords};
+use co_core::{Home, HookRoom, Pid, Refusal};
 use co_messages::envelope::{EndedRoute, PostAsk, PostRoute, StandsRoute};
 use co_messages::msg::shown::Shown;
 use co_messages::queue::{Item, OpenRoute, QueueCheck};
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeSet;
 use std::io::{self, Read as _, Write as _};
 use std::process::ExitCode;
 use std::time::Duration;
@@ -71,8 +75,10 @@ pub enum Hook {
     /// Claude Code's UserPromptSubmit hook: `hook post`'s answer, as text added beside the prompt. A co without this
     /// name records no message as posted: Claude Code refuses a prompt's text that names a tool's event.
     Prompt(PostHook),
-    /// Claude Code's PreToolUse hook: reads its input on standard input and, while `build/memory.toml` has
-    /// `only_way = true`, refuses a call that writes into Claude Code's own memory folders; else nothing.
+    /// Claude Code's PreToolUse hook: reads its input on standard input and prints a Bash call whose line zsh would
+    /// misread, put right, for the members `build/shell.toml` names. While `build/memory.toml` has `only_way = true`,
+    /// it refuses a call that writes into Claude Code's own memory folders; while `build/shell.toml` has `closed = true`,
+    /// a command that names a path `.claude/settings.json` closes. Else nothing.
     Write(WriteHook),
     /// Reads a Claude Code transcript and prints, one JSON line each, where each rule of `build/triggers.toml` first
     /// fires in the lines asked: the line that fired it, the line its facts reach the conversation at, and the facts.
@@ -208,8 +214,7 @@ impl StopHook {
     fn decide(&self, ctx: &Context<'_>, text: &str) -> Result<Option<String>, Allowed> {
         let input: StopInput = serde_json::from_str(text).map_err(Allowed::Garbled)?;
         if input.session_id.is_some() {
-            let records = Home::of_user().map(|home| SessionRecords(home.claude_sessions()));
-            let walked = records
+            let walked = crate::Company::user_records()
                 .ok()
                 .and_then(|records| records.conversation(&Pid::own().ancestors()));
             input.matches(walked.as_deref())?;
@@ -243,6 +248,8 @@ impl StopHook {
                 let asked = PostAsk {
                     conversation: input.session_id.as_deref().and_then(|id| id.parse().ok()),
                     room,
+                    requests: BTreeSet::new(),
+                    runs: BTreeSet::new(),
                 };
                 // A daemon that does not say what they hold leaves each named in the list.
                 ask::<PostRoute>(&daemon, &asked, DEADLINE).map_or_else(|_| Shown::default(), |posted| posted.shown)

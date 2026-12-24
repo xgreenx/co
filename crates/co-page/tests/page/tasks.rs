@@ -1,0 +1,267 @@
+//! `page.tasks`: what it says of each open task, and what it keeps off the page.
+
+use std::fs;
+use std::sync::Arc;
+
+use co_core::daemon::Serves as _;
+use co_core::{Body, Build, MergesWithoutOwner, Moved, Orbit, Paused, Resumed};
+use co_page::tasks::{Filled, OpenTask, OpenTasks};
+use co_shown::Line;
+use co_store::roster::{Change, FOLDER as STAFF};
+use co_store::store::{CURRENT, Store};
+use co_store::task::Step;
+
+use crate::day::{Page, at, created, step};
+
+/// A plan of `rows`, each `task | owner | state`.
+pub(crate) fn plan(rows: &[&str]) -> String {
+    let head = "| task | owner | state |\n|---|---|---|\n";
+    let rows: String = rows.iter().map(|row| format!("| {row} |\n")).collect();
+    format!("# Plan\n\n{head}{rows}")
+}
+
+fn moved(to: Orbit) -> Body {
+    Moved { to, word: None }.into()
+}
+
+impl Page {
+    pub(crate) fn write(&self, task: &str, file: &str, text: &str) {
+        fs::write(self.home.path().join("tasks").join(task).join(file), text).expect("a file of the task");
+    }
+
+    /// `session` on the staff as the developer `name`.
+    pub(crate) fn hire(&self, session: &str, name: &str) {
+        let hired = Change::Hired {
+            at: at(0),
+            session: session.into(),
+            name: name.into(),
+            role: "developer".into(),
+            harness: "claude".into(),
+        };
+        let folder = self.home.path().join("tasks").join(STAFF);
+        fs::create_dir_all(&folder).expect("a folder");
+        let line = hired.line().expect("a line");
+        fs::write(folder.join(CURRENT), format!("{line}\n")).expect("the staff's log");
+    }
+
+    pub(crate) fn store(&self) -> Arc<Store> {
+        Arc::new(Store::folder(self.home.path().join("tasks")))
+    }
+
+    pub(crate) fn standing(&self) -> Vec<OpenTask> {
+        self.tasks().serve(()).expect("an answer").tasks
+    }
+
+    /// The route over this company.
+    pub(crate) fn tasks(&self) -> OpenTasks {
+        OpenTasks {
+            questions: self.questions.clone(),
+            store: self.store(),
+            staff: Arc::clone(&self.days.staff),
+            screens: Arc::clone(&self.days.screens),
+            build: Build::at(self.home.path().join("build")),
+        }
+    }
+}
+
+/// The text of each of `lines`, or `-` for none.
+pub(crate) fn texts<'l>(lines: impl IntoIterator<Item = &'l Option<Line>>) -> Vec<&'l str> {
+    let text = |line: &'l Option<Line>| line.as_ref().map_or("-", Line::as_str);
+    lines.into_iter().map(text).collect()
+}
+
+/// What a plan writes behind `done` or `dropped` leaves nothing to do. Break: read the bare word alone.
+#[test]
+fn a_piece_that_is_done_with_a_note_is_done() {
+    let page = Page::open();
+    let rows = [
+        "Cart | dev-1 | done (live since noon)",
+        "Till | dev-1 | dropped (no need)",
+        "Sign | dev-1 | open",
+    ];
+    page.write("T-0001", "plan.md", &plan(&rows));
+
+    let task = page.standing().remove(0);
+
+    assert_eq!(texts(task.rows.iter().map(|row| &row.id)), ["Sign"]);
+    assert_eq!(task.filled, Some(Filled { done: 1, all: 2 }));
+}
+
+/// The name of a piece and the sentence on it are whole, and a piece that names what is listed is missing. Break: show the
+/// label as it is written.
+#[test]
+fn a_piece_has_a_name_and_a_whole_sentence() {
+    let page = Page::open();
+    let rows = [
+        "D8 **The cart keeps its goods.** Reads `cart.md` first. Then more | dev-1 | open",
+        "D9 **The till is loud.** After T-0008 | dev-1 | open",
+    ];
+    page.write("T-0001", "plan.md", &plan(&rows));
+
+    let task = page.standing().remove(0);
+
+    assert_eq!(
+        texts(task.rows.iter().map(|row| &row.label)),
+        ["The cart keeps its goods"]
+    );
+    assert_eq!(texts(task.rows.iter().map(|row| &row.says)), ["Reads cart.md first."]);
+}
+
+/// Break: take the whole goal, count the dropped row, or give the second `Cart` the first one's id; leave
+/// the marks of bold or code in the goal or a state.
+#[test]
+fn a_task_says_what_it_is_for_and_how_full_it_is() {
+    let page = Page::open();
+    page.hire("local_dev", "dev-1");
+    page.write(
+        "T-0001",
+        "intake.md",
+        "# Shop\n\n- **Goal**: Sell `post` cards. Later books.\n",
+    );
+    let rows = [
+        "Cart the first | dev-1 | done",
+        "**Cart** again | dev-1 (reader: dev-2) | open",
+        "Till | free (developer) | open",
+        "Sign | dev-10 | parked (until **spring** and `cart.md`)",
+        "Attic | dev-1 | dropped",
+    ];
+    page.write("T-0001", "plan.md", &plan(&rows));
+    page.log("T-0001", 9, "local_manager", moved(Orbit::Next));
+
+    let tasks = page.standing();
+    let [task] = tasks.as_slice() else {
+        panic!("one task: {tasks:?}");
+    };
+
+    assert_eq!(texts([&task.title, &task.goal]), ["Shop", "Sell post cards."]);
+    assert_eq!(
+        (task.step, task.orbit, task.placed),
+        (Step::Intake, Some(Orbit::Next), Some(at(9)))
+    );
+    assert_eq!(task.filled, Some(Filled { done: 1, all: 4 }));
+    assert_eq!(texts(task.rows.iter().map(|row| &row.id)), ["Cart~2", "Till", "Sign"]);
+    assert_eq!(
+        texts(task.rows.iter().map(|row| &row.free_for)),
+        ["-", "developer", "-"]
+    );
+    assert_eq!(
+        texts(task.rows.iter().map(|row| &row.on_hold)),
+        ["-", "-", "parked (until spring and cart.md)"]
+    );
+    let owners: Vec<usize> = task.rows.iter().map(|row| row.owners.len()).collect();
+    assert_eq!(owners, [1, 0, 0]);
+}
+
+/// The placed tasks come first; a closed one is missing, and one without a plan is neither empty nor full. Break: list
+/// the closed task, answer 0 of 0, or take the first event's time for the last one's.
+#[test]
+fn the_open_tasks_come_by_orbit() {
+    let page = Page::open();
+    for task in ["T-0002", "T-0003"] {
+        page.log(task, 0, "local_manager", created());
+    }
+    page.log("T-0002", 1, "local_manager", step("done", "stopped: test"));
+    page.log("T-0003", 1, "local_manager", moved(Orbit::Later));
+
+    let tasks = page.standing();
+
+    let ids: Vec<&str> = tasks.iter().map(|task| task.id.as_str()).collect();
+    assert_eq!(ids, ["T-0003", "T-0001"]);
+    assert!(tasks.iter().all(|task| task.filled.is_none() && task.goal.is_none()));
+    let last: Vec<_> = tasks.iter().map(|task| task.last).collect();
+    assert_eq!(last, [at(1), at(0)]);
+}
+
+/// Break: count the pause from its second word, or answer a task nobody set as one whose merges need the owner.
+#[test]
+fn a_task_says_since_when_it_is_paused_and_whether_it_merges_without_the_owner() {
+    let word = |id: &str| id.parse().expect("a word");
+    let paused = |id| -> Body { Paused { word: word(id) }.into() };
+    let resumed = || -> Body { Resumed { word: word("W-0003") }.into() };
+    let set = |on| -> Body {
+        MergesWithoutOwner {
+            on,
+            decision: None,
+            word: None,
+        }
+        .into()
+    };
+    let after = |bodies: Vec<Body>| {
+        let page = Page::open();
+        for (second, body) in (1..).zip(bodies) {
+            page.log("T-0001", second, "local_manager", body);
+        }
+        let task = page.standing().remove(0);
+        (task.paused, task.merges_without_owner)
+    };
+
+    assert_eq!(after(Vec::new()), (None, true));
+    let twice = || vec![paused("W-0001"), paused("W-0002"), set(false)];
+    assert_eq!(after(twice()), (Some(at(1)), false));
+    let on_again = [twice(), vec![resumed(), set(true)]].concat();
+    assert_eq!(after(on_again), (None, true));
+}
+
+/// A listed task, a listed row and a row that names either leave no trace, not in the counts either. Break: count a row
+/// before it is judged, or judge its label alone.
+#[test]
+fn what_the_list_holds_is_missing_and_uncounted() {
+    let page = Page::open();
+    page.log("T-0004", 0, "local_manager", created());
+    page.write("T-0001", "intake.md", "- **Goal**: What T-0008 needs. More.\n");
+    let rows = ["Cart | dev-1 | open", "Till | dev-1 | parked (after T-0008)"];
+    page.write("T-0001", "plan.md", &plan(&rows));
+    page.write(
+        "T-0004",
+        "plan.md",
+        &plan(&["Prices | dev-1 | done", "Shelf | dev-1 | open"]),
+    );
+
+    let tasks = page.standing();
+
+    let ids: Vec<&str> = tasks.iter().map(|task| task.id.as_str()).collect();
+    assert_eq!(ids, ["T-0001", "T-0004"]);
+    let one = Some(Filled { done: 0, all: 1 });
+    assert_eq!((tasks[0].filled, tasks[1].filled), (one, one));
+    assert_eq!(
+        texts(tasks.iter().flat_map(|task| &task.rows).map(|row| &row.id)),
+        ["Cart", "Shelf"]
+    );
+    assert_eq!(tasks[0].goal, None);
+}
+
+/// A goal is judged whole before its first sentence is taken, together with its task: one that names a listed task or
+/// row only later is none. Break: judge the first sentence, or judge it without the task.
+#[test]
+fn a_goal_that_names_a_listed_thing_later_is_missing() {
+    let page = Page::open();
+    page.log("T-0004", 0, "local_manager", created());
+    let goal = |text: &str| format!("- **Goal**: The shop gets a second till. {text}\n");
+    page.write("T-0001", "intake.md", &goal("First use: T-0008."));
+    page.write("T-0004", "intake.md", &goal("Then its row Prices."));
+
+    let tasks = page.standing();
+
+    assert_eq!(texts(tasks.iter().map(|task| &task.goal)), ["-", "-"]);
+}
+
+/// A goal runs over its item's lines: its first sentence is shown whole, and a listed task named on a later line, past a
+/// blank one too, holds it back. Break: read the item's first line alone, or end it at the blank line.
+#[test]
+fn a_goal_is_read_over_all_its_lines() {
+    let page = Page::open();
+    page.log("T-0004", 0, "local_manager", created());
+    page.log("T-0005", 0, "local_manager", created());
+    let goal =
+        |text: &str| format!("# Shop\n\n- **Goal**: The shop gets\n  a second till. {text}\n- **Repos**: T-0008\n");
+    page.write("T-0001", "intake.md", &goal("Then a third."));
+    page.write("T-0004", "intake.md", &goal("Its first\n  use is T-0008."));
+    page.write("T-0005", "intake.md", &goal("Then a third.\n\n  After T-0008."));
+
+    let tasks = page.standing();
+
+    assert_eq!(
+        texts(tasks.iter().map(|task| &task.goal)),
+        ["The shop gets a second till.", "-", "-"]
+    );
+}

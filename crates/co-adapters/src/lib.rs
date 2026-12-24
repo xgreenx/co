@@ -23,7 +23,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::str::FromStr;
 
-use co_core::{MemberName, RunError};
+use co_core::{Env, MemberName, RunError};
 use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
@@ -96,13 +96,7 @@ impl FromStr for Vendor {
     }
 }
 
-impl TryFrom<String> for Vendor {
-    type Error = UnknownVendor;
-
-    fn try_from(name: String) -> Result<Vendor, UnknownVendor> {
-        name.parse()
-    }
-}
+co_core::from_text!(Vendor);
 
 /// Where a vendor's CLI sits and what it runs, from `[launcher.adapter.<vendor>]`, and the launcher's own folder.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -114,6 +108,35 @@ pub struct Install {
     /// The launcher's folder, `~/.cache/co-harness/<member>`: what the launcher keeps for the CLI, such as a sign-in
     /// it refreshes.
     pub folder: PathBuf,
+}
+
+impl Install {
+    /// Refuses an install of `vendor` whose executable is no file.
+    pub(crate) fn stands(&self, vendor: Vendor) -> Result<(), AdapterError> {
+        match self.executable.is_file() {
+            true => Ok(()),
+            false => Err(AdapterError::Missing {
+                vendor,
+                path: self.executable.clone(),
+            }),
+        }
+    }
+}
+
+/// What a vendor's CLI runs with when a member's adapter asks it something itself.
+pub(crate) trait MemberEnv {
+    /// This process's environment, with the member's `home` and the adapter's `vars`.
+    fn of_member(home: &Path, vars: &[(&'static str, String)]) -> Self;
+}
+
+impl MemberEnv for Env {
+    fn of_member(home: &Path, vars: &[(&'static str, String)]) -> Env {
+        let mut env = Env::current();
+        env.0.insert("HOME".into(), home.into());
+        env.0
+            .extend(vars.iter().map(|(name, value)| ((*name).into(), value.into())));
+        env
+    }
 }
 
 /// What the member reads first: its role, its name, and its role card.
@@ -199,6 +222,13 @@ pub enum Heard {
     Halt(AdapterError),
     /// A line the adapter cannot read, for the launcher's log.
     Unread(String),
+}
+
+impl Heard {
+    /// A line that no event of the CLI reads as; none for a blank one.
+    pub(crate) fn unread(line: &str) -> Option<Heard> {
+        (!line.trim().is_empty()).then(|| Heard::Unread(line.to_owned()))
+    }
 }
 
 /// Why an adapter cannot do what the launcher asks.

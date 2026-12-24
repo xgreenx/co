@@ -1,0 +1,311 @@
+//! `lanes.toml`: what the machine's one queue of builds and tests may start, and how.
+
+use std::collections::BTreeMap;
+use std::fmt;
+use std::num::NonZeroUsize;
+use std::path::PathBuf;
+
+use co_core::{Build, ConfigError, Refusal, Repo};
+use serde::{Deserialize, Serialize};
+
+/// The file's name in the build folder.
+const FILE: &str = "lanes.toml";
+
+/// What the queue may start, which reasons go ahead of the others, and how each repository's runs start.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Lanes {
+    programs: Vec<Program>,
+    /// How many runs of the main lane go at once.
+    #[serde(default = "Lanes::one")]
+    main: NonZeroUsize,
+    #[serde(default)]
+    front: BTreeMap<String, Front>,
+    #[serde(default)]
+    repo: BTreeMap<Repo, RepoRun>,
+}
+
+/// A program the queue may start, with the first word after it where it needs one: `cargo test`.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+#[serde(from = "String")]
+struct Program(Vec<String>);
+
+impl From<String> for Program {
+    fn from(listed: String) -> Program {
+        Program(listed.split_whitespace().map(str::to_owned).collect())
+    }
+}
+
+impl fmt::Display for Program {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.0.join(" "))
+    }
+}
+
+/// A reason to go ahead of the runs that wait.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Front {
+    /// Whether nothing runs beside it.
+    #[serde(default)]
+    pub alone: bool,
+}
+
+/// How a repository's runs start.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RepoRun {
+    /// The script that lays out the tree and runs the command, in the company's checkout.
+    run: Option<PathBuf>,
+    /// The check on GitHub that answers some of its runs.
+    ci: Option<Ci>,
+}
+
+/// The jobs on GitHub that answer a repository's runs, and the programs whose runs they answer.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Ci {
+    /// The job that sums up the others.
+    pub check: String,
+    /// The job whose log lists each test with its result. Without it no command that names tests has an answer.
+    pub tests: Option<String>,
+    /// The commands whose runs the jobs answer. One with options answers those that begin with the same words.
+    covers: Vec<Program>,
+}
+
+impl Program {
+    fn starts(&self, command: &[String]) -> bool {
+        !self.0.is_empty() && command.starts_with(&self.0)
+    }
+}
+
+/// Which runs take turns with each other.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Lane {
+    /// Tests called by name in one crate or in the test programs of one name, or the check of one crate.
+    Short,
+    /// Every other run.
+    Main,
+}
+
+co_core::named!(Lane);
+
+/// The options of `cargo` and of a test program whose value is the next word.
+const VALUED: &[&str] = &[
+    "--manifest-path",
+    "--target-dir",
+    "--lockfile-path",
+    "--artifact-dir",
+    "--exclude",
+    "--test",
+    "--bin",
+    "--example",
+    "--bench",
+    "--features",
+    "-F",
+    "--target",
+    "--profile",
+    "-j",
+    "--jobs",
+    "--color",
+    "--message-format",
+    "--test-threads",
+    "--skip",
+    "--format",
+    "--logfile",
+    "--config",
+    "-Z",
+    "-D",
+];
+
+/// The options of `cargo test` that change neither which tests run nor what they do.
+const QUIET: &[&str] = &[
+    "--locked",
+    "--offline",
+    "--no-fail-fast",
+    "--nocapture",
+    "-q",
+    "--quiet",
+];
+
+/// The options of `cargo test` that build other programs beside the one `--test` names.
+const WIDER: &[&str] = &[
+    "--all-targets",
+    "--benches",
+    "--bench",
+    "--bins",
+    "--bin",
+    "--doc",
+    "--examples",
+    "--example",
+    "--lib",
+    "--tests",
+];
+
+impl Lane {
+    /// The lane of a command.
+    pub fn of(command: &[String]) -> Lane {
+        let short = Cargo::of(command).is_some_and(|cargo| match cargo.verb {
+            "test" if cargo.names.is_empty() => false,
+            "test" if cargo.whole => cargo.crates.is_empty() && cargo.one_suite(),
+            "test" | "check" => !cargo.whole && cargo.crates.len() == 1,
+            _ => false,
+        });
+        if short { Lane::Short } else { Lane::Main }
+    }
+}
+
+/// A `cargo` command, read as far as the queue needs it.
+#[derive(Debug)]
+struct Cargo<'c> {
+    verb: &'c str,
+    /// Whether it names the whole workspace.
+    whole: bool,
+    crates: Vec<&'c str>,
+    /// The words that are neither options nor an option's value: for a test, the names it looks for.
+    names: Vec<&'c str>,
+    /// Its other options, each with its value where that is the next word.
+    options: Vec<(&'c str, Option<&'c str>)>,
+}
+
+impl<'c> Cargo<'c> {
+    fn of(command: &'c [String]) -> Option<Cargo<'c>> {
+        let mut words = command.iter().map(String::as_str);
+        if words.next() != Some("cargo") {
+            return None;
+        }
+        let mut cargo = Cargo {
+            verb: words.next()?,
+            whole: false,
+            crates: Vec::new(),
+            names: Vec::new(),
+            options: Vec::new(),
+        };
+        while let Some(word) = words.next() {
+            match word {
+                "--workspace" | "--all" => cargo.whole = true,
+                "-p" | "--package" => cargo.crates.extend(words.next()),
+                "--" => {}
+                _ if let Some(named) = word.strip_prefix("--package=") => cargo.crates.push(named),
+                _ if let Some(named) = word.strip_prefix("-p") => cargo.crates.push(named),
+                _ if word.starts_with('-') => {
+                    let value = if VALUED.contains(&word) { words.next() } else { None };
+                    cargo.options.push((word, value));
+                }
+                _ => cargo.names.push(word),
+            }
+        }
+        Some(cargo)
+    }
+
+    /// Whether it builds the test programs of one name alone. Cargo reads `*`, `?` and `[` in that name as a pattern.
+    fn one_suite(&self) -> bool {
+        let mut suites = self.options.iter().filter(|(option, _)| *option == "--test");
+        let one = matches!((suites.next(), suites.next()), (Some((_, Some(suite))), None) if !suite.contains(['*', '?', '[']));
+        one && !self.options.iter().any(|(option, _)| WIDER.contains(option))
+    }
+
+    /// Whether no option but those of `known` changes which tests run or how.
+    fn plain_beside(&self, known: &[(&str, Option<&str>)]) -> bool {
+        self.options.iter().all(|option| {
+            let (name, value) = option;
+            QUIET.contains(name) || *name == "--test" && value.is_some() || known.contains(option)
+        })
+    }
+}
+
+/// The tests that a command picks by their crate, their suite or a part of their names. A crate, a suite or a name that is mistyped,
+/// or whose tests only one system has, picks nothing.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct NamedTests {
+    /// The crates it names; none for all of them.
+    pub packages: Vec<String>,
+    /// The test programs it names; none for all of them.
+    pub suites: Vec<String>,
+    /// The parts of names it looks for; a test with any of them runs, and every one where it names none.
+    pub names: Vec<String>,
+}
+
+impl NamedTests {
+    /// The tests `command` picks; none when it runs all there are, or is no run of tests.
+    pub fn of(command: &[String]) -> Option<NamedTests> {
+        let cargo = Cargo::of(command)?;
+        let names = match cargo.verb {
+            "test" => &cargo.names[..],
+            // Its first word is `run`.
+            "nextest" => cargo.names.get(1..)?,
+            _ => return None,
+        };
+        let owned = |words: &[&str]| words.iter().map(|&word| word.to_owned()).collect::<Vec<_>>();
+        let suites = cargo.options.iter().filter(|(option, _)| *option == "--test");
+        let named = NamedTests {
+            // Beside `--workspace` a crate's name picks nothing.
+            packages: if cargo.whole { Vec::new() } else { owned(&cargo.crates) },
+            suites: suites.filter_map(|(_, suite)| *suite).map(str::to_owned).collect(),
+            names: owned(names),
+        };
+        (!named.packages.is_empty() || !named.whole_crates()).then_some(named)
+    }
+
+    /// Whether it picks every test of its crates.
+    pub fn whole_crates(&self) -> bool {
+        self.suites.is_empty() && self.names.is_empty()
+    }
+}
+
+impl Lanes {
+    /// The settings in `build`.
+    pub fn of(build: &Build) -> Result<Lanes, ConfigError> {
+        build.read(FILE)
+    }
+
+    fn one() -> NonZeroUsize {
+        NonZeroUsize::MIN
+    }
+
+    /// How many runs of the main lane go at once; one where the settings say nothing.
+    pub fn main(&self) -> NonZeroUsize {
+        self.main
+    }
+
+    /// Refuses a command the settings do not list, by its program and first word.
+    pub fn admits(&self, command: &[String]) -> Result<(), Refusal> {
+        if self.programs.iter().any(|program| program.starts(command)) {
+            return Ok(());
+        }
+        let known: Vec<String> = self.programs.iter().map(Program::to_string).collect();
+        let asked = command.iter().take(2).map(String::as_str).collect::<Vec<_>>().join(" ");
+        Err(Refusal::new(format!(
+            "the queue does not start `{asked}`; it starts: {}",
+            known.join(", ")
+        )))
+    }
+
+    /// How a run with this reason goes ahead of the others.
+    pub fn front(&self, reason: &str) -> Result<Front, Refusal> {
+        self.front.get(reason).copied().ok_or_else(|| {
+            let known: Vec<&str> = self.front.keys().map(String::as_str).collect();
+            Refusal::new(format!(
+                "`{reason}` is no reason to go ahead; the reasons: {}",
+                known.join(", ")
+            ))
+        })
+    }
+
+    /// The script that starts the runs of `repo`, relative to the company's checkout; none runs them in their clone.
+    pub fn script(&self, repo: &Repo) -> Option<&PathBuf> {
+        self.repo.get(repo)?.run.as_ref()
+    }
+
+    /// The jobs on GitHub that answer `command` for `repo`; none where only a run does.
+    pub fn ci(&self, repo: &Repo, command: &[String]) -> Option<&Ci> {
+        let ci = self.repo.get(repo)?.ci.as_ref()?;
+        let cargo = Cargo::of(command);
+        let covers = |program: &Program| {
+            let known = Cargo::of(&program.0).map_or_else(Vec::new, |known| known.options);
+            program.starts(command) && cargo.as_ref().is_none_or(|cargo| cargo.plain_beside(&known))
+        };
+        ci.covers.iter().any(covers).then_some(ci)
+    }
+}

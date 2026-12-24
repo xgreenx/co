@@ -2,8 +2,8 @@
 
 use co_cli::cmd::msg::Desk;
 use co_core::daemon::{Reply, Request, StoreId};
-use co_core::{Build, CompanySession, Env, Home};
-use co_fixtures::member_name;
+use co_core::{Build, Env, Home};
+use co_fixtures::{company_session, member_name};
 use co_messages::envelope::{Kind, MessageId, Outgoing, Recipient, SentTo};
 use std::error::Error;
 use std::ffi::OsString;
@@ -40,10 +40,6 @@ fn env(vars: &[(&str, &Path)]) -> Env {
         .iter()
         .map(|(key, value)| (OsString::from(key), value.as_os_str().to_owned()))
         .collect())
-}
-
-fn session(text: &str) -> CompanySession {
-    text.parse().expect("a company session")
 }
 
 /// A build folder that is no checkout: a desk that asks git for the main checkout fails on it.
@@ -93,7 +89,7 @@ fn a_test_store_runs_with_the_session_and_home_its_environment_names() {
         Desk {
             tasks,
             copy: true,
-            session: session("local_beside"),
+            session: company_session("local_beside"),
             home: Home::at(home.path()),
         }
     );
@@ -211,13 +207,15 @@ fn msg_send_on_the_binary_asks_the_store_s_daemon_and_prints_its_answer() -> Res
         id: "M-0001".parse::<MessageId>()?,
         to: vec![Recipient {
             name: member_name("dev-1"),
-            session: session("local_dev-1"),
+            session: company_session("local_dev-1"),
             rang: true,
             due: None,
             deaf: None,
         }],
         unopened: Vec::new(),
         passed_over: Vec::new(),
+        question: None,
+        line: None,
     };
     let home = home();
     let (listening, served) = Listening::send(&tasks, home.path(), sent)?;

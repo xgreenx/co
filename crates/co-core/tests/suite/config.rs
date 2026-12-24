@@ -4,17 +4,28 @@ use std::collections::BTreeSet;
 use std::fs;
 use std::os::unix::fs::symlink;
 use std::path::{Path, PathBuf};
+use std::slice;
 
 use co_core::company::{OWNER_NAME_WORD, OWNER_WORD};
 use co_core::{
-    Account, AskedMethod, Build, Config, GateName, Group, Groups, MergedBy, ProjectName, PushRef, Repo, RouteName,
-    System,
+    Account, AskedMethod, Build, ByHand, Changed, Config, Critical, GateName, Group, Groups, MergeTable, PushRef, Repo,
+    RouteName, Ruling, System, WATCHER,
 };
 use tempfile::TempDir;
 
 /// The small company's checkout: `build/` and `docs/`.
 fn checkout() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("tests").join("fixtures")
+}
+
+/// Whether `table` leaves a change no row of it names to the company in `repo`.
+fn company_merges(table: &MergeTable, repo: &Repo) -> bool {
+    let plain = Changed {
+        path: "src/lib.rs",
+        previous: None,
+        lines: Some(Vec::new()),
+    };
+    table.ruling(repo, &[plain], |_, _| false) == Ruling::Company
 }
 
 fn build() -> Build {
@@ -70,25 +81,16 @@ fn a_plan_s_save_asks_about_waits_only_where_the_routing_table_says_so() {
     assert!(asks());
 }
 
-/// Break: let one of the two keys win, and a list somebody edits decides nothing.
+/// Break: read past a key nobody knows, and `reviews.toml` lists no role without a word.
 #[test]
-fn a_list_of_roles_reads_under_its_former_key_but_not_under_both() {
+fn a_list_of_roles_under_another_key_is_refused() {
     let company = Rewritten::new();
-    let roles = config().approvals.roles;
-    let seats = build().seats().expect("reviews.toml reads");
     company.rewrite("approvals.toml", "\nroles = [", "\npositions = [");
     company.rewrite("reviews.toml", "\nroles = [", "\nseats = [");
-    assert_eq!(Config::load(&company.build()).expect("it loads").approvals.roles, roles);
-    assert_eq!(company.build().seats().expect("it reads"), seats);
-
-    company.rewrite("approvals.toml", "\npositions = [", "\nroles = []\npositions = [");
-    company.rewrite("reviews.toml", "\nseats = [", "\nroles = []\nseats = [");
-    let approvals = Config::load(&company.build()).map(|_| ()).expect_err("two lists");
-    let reviews = company.build().seats().expect_err("two lists");
-    for (error, named) in [(approvals, "positions"), (reviews, "seats")] {
-        let said = error.to_string();
-        assert!(said.contains(named) && said.contains("`roles`"), "{said}");
-    }
+    let approvals = Config::load(&company.build()).map(|_| ()).expect_err("no roles");
+    let reviews = company.build().seats().expect_err("no roles");
+    assert!(approvals.to_string().contains("missing field `roles`"), "{approvals}");
+    assert!(reviews.to_string().contains("unknown field `seats`"), "{reviews}");
 }
 
 /// `reviews.toml` lists the roles that review, developer first.
@@ -105,87 +107,11 @@ fn the_review_task_reads() {
     assert_eq!(task.as_deref(), Some("T-0004"));
 }
 
-/// `issues.toml` names whom the site's bug reports are told to.
-#[test]
-fn the_issue_watch_reads() {
-    let rows = Build::compiled().issue_watch().expect("issues.toml reads");
-    let site: Repo = "acme/site".parse().expect("a repo");
-    let row = rows.iter().find(|row| row.repo == site).expect("the site's row");
-    assert_eq!((row.label.as_str(), row.to.as_str()), ("bug-report", "team-lead"));
-}
-
-/// `recall.toml` lists a folder, whose Markdown files read by name, and a file; one that is not there takes only itself
-/// from the search, and a company without the table has no guides. Break: read the folder's other files, or refuse.
-#[test]
-fn the_guides_read_a_folder_and_a_file() {
-    let company = tempfile::tempdir().expect("a folder");
-    let at = |path: &str| company.path().join(path);
-    for folder in ["build", "docs"] {
-        fs::create_dir(at(folder)).expect("a folder");
-    }
-    let build = Build::at(at("build"));
-    assert_eq!(build.guides().expect("no recall.toml"), []);
-    for (file, text) in [
-        ("docs/shop.md", "# Shop\n"),
-        ("docs/bikes.md", "# Bikes\n"),
-        ("docs/price.csv", "1,2\n"),
-        ("KEYS.md", "# Keys\n"),
-        ("build/recall.toml", "guides = [\"docs\", \"GONE.md\", \"KEYS.md\"]\n"),
-    ] {
-        fs::write(at(file), text).expect("a file");
-    }
-    let guides = build.guides().expect("recall.toml reads");
-    let files: Vec<(&str, &str)> = guides
-        .iter()
-        .map(|one| (one.file.as_str(), one.text.as_str()))
-        .collect();
-    assert_eq!(
-        files,
-        [
-            ("docs/bikes.md", "# Bikes\n"),
-            ("docs/shop.md", "# Shop\n"),
-            ("KEYS.md", "# Keys\n")
-        ]
-    );
-}
-
-/// A folder has one name however `recall.toml` spells it. Break: join the spelling as it stands.
-#[test]
-fn a_guide_is_named_by_its_plain_path() {
-    let company = tempfile::tempdir().expect("a folder");
-    let at = |path: &str| company.path().join(path);
-    for folder in ["build", "docs"] {
-        fs::create_dir(at(folder)).expect("a folder");
-    }
-    fs::write(at("docs/keys.md"), "# Keys\n").expect("a file");
-    for spelt in ["docs", "docs/", "./docs", "docs//keys.md", "./docs/./keys.md"] {
-        fs::write(at("build/recall.toml"), format!("guides = [\"{spelt}\"]\n")).expect("a file");
-        let guides = Build::at(at("build")).guides().expect("recall.toml reads");
-        let files: Vec<&str> = guides.iter().map(|one| one.file.as_str()).collect();
-        assert_eq!(files, ["docs/keys.md"], "{spelt}");
-    }
-}
-
 /// `notes.toml` names the task whose plan takes the notes a program could take the place of.
 #[test]
 fn the_notes_task_reads() {
     let task = Build::compiled().notes_task().expect("notes.toml reads");
     assert_eq!(task.as_deref(), Some("T-0007"));
-}
-
-/// Break: match a glob against the repository's name as GitHub spells it, or give a repository its first project alone.
-#[test]
-fn a_repository_is_part_of_each_project_that_names_it() {
-    let projects = build().projects().expect("projects.toml reads");
-    let of = |repo: &str| -> Vec<String> {
-        let repo = repo.parse().expect("a repository");
-        projects.of_repo(&repo).map(ToString::to_string).collect()
-    };
-    assert_eq!(of("acme-labs/core-contracts"), ["core"]);
-    assert_eq!(of("Acme-Labs/Indexer"), ["core", "site"]);
-    assert_eq!(of("acme/infra"), Vec::<String>::new());
-    assert!("acme.site".parse::<ProjectName>().is_ok());
-    assert!("Core".parse::<ProjectName>().is_err());
 }
 
 /// Every gate loads, and a repo with no row of its own merges as the `*` row says.
@@ -198,8 +124,8 @@ fn every_gate_loads() {
     }
     assert!("deploy".parse::<GateName>().is_err());
     let [app, infra, site] = ["Acme/App", "acme/infra", "acme/site"].map(|repo| repo.parse().expect("a repo"));
-    assert_eq!(approvals.merge.merger_of(&infra), MergedBy::Owner);
-    assert_eq!(approvals.merge.merger_of(&app), MergedBy::Company);
+    assert!(!company_merges(&approvals.merge, &infra));
+    assert!(company_merges(&approvals.merge, &app));
     assert_eq!(approvals.merge.method_of(&site), AskedMethod::Squash);
     assert_eq!(approvals.merge.method_of(&app), AskedMethod::Rebase);
 }
@@ -228,7 +154,70 @@ fn a_change_of_named_paths_asks_for_its_run() {
     assert!(sample.asks_runs(&company));
 }
 
-/// A merge table that leaves a repo without an answer, or names an answer or a repo there is none of, is refused.
+/// The merge gate of another commit's approvals.toml takes the place of the loaded one, owners, needed verdicts and
+/// table alike, and every other gate stays; what a path needs is that commit's too. Breaks, each in turn: leave the
+/// loaded owners in `with_merge_gate`; or leave the loaded routing there.
+#[test]
+fn the_merge_gate_of_another_commit_takes_the_loaded_ones_place() {
+    let loaded = config();
+    let text = |file: &str| build().text(file).expect("the file reads");
+    let (approvals, routing) = (text("approvals.toml"), text("routing.toml"));
+    let merge = "[gate.merge]\nowners = [\"team-lead\"]";
+    assert!(approvals.contains(merge));
+    let elsewhere = approvals
+        .replace(merge, "[gate.merge]\nowners = [\"manager\"]")
+        .replace("owners = [\"release-operator\"]", "owners = [\"developer\"]")
+        .replace(r#""acme/site" = "squash""#, r#""acme/site" = "rebase""#);
+    let lifted = routing.replace(r#""src/keys/**", "#, "");
+    assert_ne!(lifted, routing);
+    let taken = loaded.with_merge_gate(&elsewhere, &lifted).expect("a gate");
+    let app = "acme/app".parse().expect("a repo");
+    let needs = |config: &Config| config.required(&app, &["src/keys/one.rs".to_owned()], GateName::Merge, &[]);
+    let auditor = vec!["security-auditor".to_owned()];
+    assert!(needs(&loaded).contains(&auditor) && !needs(&taken).contains(&auditor));
+    let taken = taken.approvals;
+    let owners = |gate: GateName| taken.gate(gate).map(|gate| gate.owners.clone());
+    assert_eq!(owners(GateName::Merge), Some(vec!["manager".to_owned()]));
+    assert_eq!(owners(GateName::Release), Some(vec!["release-operator".to_owned()]));
+    let site = "acme/site".parse().expect("a repo");
+    assert_eq!(taken.merge.method_of(&site), AskedMethod::Rebase);
+}
+
+/// A merge gate with a key this program does not know leaves every change to the owner, by that key's name, and one
+/// whose tested row holds such a field is refused. Break: drop `deny_unknown_fields` from `TestedRow`.
+#[test]
+fn a_merge_gate_with_an_unknown_field_merges_nothing() {
+    let sample = Build::compiled();
+    let loaded = Config::load(&sample).expect("the sample loads");
+    let text = |file: &str| sample.text(file).expect("the file reads");
+    let (approvals, routing) = (text("approvals.toml"), text("routing.toml"));
+    let with = |row: &str, field: &str| {
+        assert!(approvals.contains(row), "{row}");
+        loaded.with_merge_gate(&approvals.replacen(row, &format!("{row}{field}"), 1), &routing)
+    };
+    let frozen = with("[gate.merge]\n", "frozen = true\n").expect("a gate");
+    let repo = "ada/company".parse().expect("a repo");
+    let file = Changed {
+        path: "README.md",
+        previous: None,
+        lines: Some(vec!["a line"]),
+    };
+    let ruled = |config: &Config| {
+        config
+            .approvals
+            .merge
+            .ruling(&repo, slice::from_ref(&file), |_, _| true)
+    };
+    assert_eq!(ruled(&loaded), Ruling::Company);
+    assert_eq!(ruled(&frozen), Ruling::Owner(Critical::UnknownKey("frozen".to_owned())));
+    let refused = with("[[gate.merge.tested]]\n", "frozen = true\n").expect_err("a field no one knows");
+    assert!(refused.to_string().contains("frozen"), "{refused}");
+    assert!(with("[gate.merge]\nowners = [", "\"nobody\", ").is_err());
+}
+
+/// A merge table that leaves a repo without an answer, names an answer or a repo there is none of, or holds a pattern
+/// that matches more than it says, is refused. Break: anchor a pattern before it is read alone, or take an empty
+/// one.
 #[test]
 fn a_merge_table_with_no_answer_for_a_repo_is_refused() {
     let folder = TempDir::new().expect("a folder");
@@ -256,6 +245,17 @@ fn a_merge_table_with_no_answer_for_a_repo_is_refused() {
             "[[gate.merge.tested]]\nrepo = \"acme/app\"\nglobs = [\"src/**\"]\nrun = \" \"\n\n[gate.release]",
             "a tested row of acme/app names no run",
         ),
+        (
+            "[gate.release]",
+            "[[gate.merge.marked]]\nrepos = [\"acme/app\"]\nglobs = [\"docs/**\"]\nline = \"\"\n\n[gate.release]",
+            "an empty pattern matches every line",
+        ),
+        (
+            "[gate.release]",
+            "[[gate.merge.asked]]\nrepos = [\"acme/app\"]\nglobs = [\"docs/**\"]\nrole = \"reviewer\"\ncheck = \"read\"\n\
+             lines = \"a)|(?:.*\"\n\n[gate.release]",
+            "unopened group",
+        ),
     ] {
         fs::write(folder.path().join("approvals.toml"), approvals.replace(row, wrong)).expect("an edit");
         let refused = Config::load(&build).expect_err(why).to_string();
@@ -263,7 +263,7 @@ fn a_merge_table_with_no_answer_for_a_repo_is_refused() {
     }
 }
 
-/// The owner's name in lower case reads as `owner` in the merge and the escalation tables.
+/// The merge and the escalation tables name the owner as `owner`; the owner's own name is refused there.
 #[test]
 fn tables_that_name_the_owner_read_as_owner() {
     let folder = tempfile::tempdir().expect("a folder");
@@ -279,8 +279,7 @@ fn tables_that_name_the_owner_read_as_owner() {
                 r#"opener = { "*" = "app""#,
                 r#"opener = { "*" = "app", "acme/infra" = "owner""#,
             )
-            .replace("[escalation.topic]", "manager = \"owner\"\n\n[escalation.topic]")
-            .replace(r#"= "owner""#, &format!("= {OWNER_NAME_WORD:?}"));
+            .replace("[escalation.topic]", "manager = \"owner\"\n\n[escalation.topic]");
         fs::write(folder.path().join(file.file_name()), text).expect("it writes");
     }
 
@@ -288,7 +287,7 @@ fn tables_that_name_the_owner_read_as_owner() {
 
     let infra: Repo = "acme/infra".parse().expect("a repo");
     let merge = &config.approvals.merge;
-    assert_eq!(merge.merger_of(&infra), MergedBy::Owner);
+    assert!(!company_merges(merge, &infra));
     assert_eq!(merge.opener_of(&infra), Account::Owner);
     assert_eq!(merge.retargeter_of(&infra), Account::Owner);
     let routing = &config.routing;
@@ -297,6 +296,15 @@ fn tables_that_name_the_owner_read_as_owner() {
         routing.escalate("developer", Some("product")).expect("a topic"),
         OWNER_WORD
     );
+
+    for table in ["approvals.toml", "routing.toml"] {
+        let path = folder.path().join(table);
+        let text = fs::read_to_string(&path).expect("it reads");
+        let named = text.replace(r#"= "owner""#, &format!("= {OWNER_NAME_WORD:?}"));
+        fs::write(&path, named).expect("it writes");
+        assert!(Config::load(&Build::at(folder.path())).is_err(), "{table}");
+        fs::write(&path, text).expect("it writes");
+    }
 }
 
 /// A route answers every question, in the table's order; an unknown answer is refused.
@@ -322,7 +330,8 @@ fn a_role_with_no_row_escalates_to_the_owner() {
 
 /// A pinned build keeps the text it read, whatever a merge writes or unlinks after, under a folder reached through a
 /// symlink too: the temporary folder's `/var` is `/private/var` on macOS; a file git is writing refuses the pin.
-/// Break: look a pinned file up by `fs::canonicalize`, and the unlinked one is not found.
+/// Break: look a pinned file up by `fs::canonicalize`, and the unlinked one is not found; or need `reviews.toml`, and a
+/// company without it starts no launcher.
 #[test]
 fn a_pinned_build_reads_its_own_text() {
     let dir = TempDir::new().expect("a folder");
@@ -353,6 +362,10 @@ fn a_pinned_build_reads_its_own_text() {
     fs::copy(checkout().join("docs/org.md"), link.join("docs/org.md")).expect("it is back");
     fs::write(link.join("build/app.toml"), "[half").expect("git writes one");
     assert!(build.pinned().is_err(), "a file does not parse");
+    fs::copy(checkout().join("build/app.toml"), link.join("build/app.toml")).expect("it is back");
+    fs::remove_file(link.join("build/reviews.toml")).expect("a company without one");
+    let pinned = build.pinned().expect("no other file is missing");
+    assert_eq!(pinned.seats().expect("no seats"), Vec::<String>::new());
 }
 
 /// A push to a branch no reviewed push lands on, or to a name git refuses, is refused; a PR's branch is not.
@@ -374,6 +387,49 @@ fn a_push_is_judged_only_for_a_branch_git_accepts() {
 fn a_standing_member_holds_any_role_but_the_manager_s() {
     let roles = build().staff_roles().expect("roles.toml reads");
     assert_eq!(roles, BTreeSet::from(["auditor", "developer"].map(String::from)));
+}
+
+/// A role goes by its key and by what the company calls it. Break: leave the key out of `key`, and a store's older words
+/// name nobody.
+#[test]
+fn a_role_goes_by_its_key_and_by_what_it_is_called() {
+    let folder = Rewritten::new();
+    let calls = |called: &str| {
+        let card = "card = \"developer\"\n";
+        folder.rewrite("roles.toml", card, &format!("{card}called = {called:?}\n"));
+        let names = folder.build().role_names();
+        folder.rewrite("roles.toml", &format!("called = {called:?}\n"), "");
+        names
+    };
+    let names = calls("captain").expect("roles.toml reads");
+    assert_eq!(
+        ["captain", "developer"].map(|name| names.key(name)),
+        [Some("developer"); 2]
+    );
+    assert_eq!(names.key("cook"), None);
+    assert_eq!(
+        ["developer", "auditor"].map(|key| names.called(key)),
+        ["captain", "auditor"]
+    );
+    assert_eq!(
+        calls("developer").expect("its own key").called("developer"),
+        "developer"
+    );
+
+    for (called, why) in [
+        ("The Captain", "write lowercase letters, digits and dashes"),
+        ("", "write lowercase letters, digits and dashes"),
+        ("auditor", "which names role.auditor too"),
+        ("reviewer", "a name co keeps for itself"),
+        (OWNER_WORD, "a name co keeps for itself"),
+        (WATCHER, "a name co keeps for itself"),
+    ] {
+        let refused = calls(called).expect_err(called).to_string();
+        assert!(refused.contains("role.developer") && refused.contains(why), "{refused}");
+    }
+    folder.rewrite("roles.toml", "card = \"project-manager\"", "called = \"captain\"");
+    let refused = calls("captain").expect_err("two captains").to_string();
+    assert!(refused.contains("too: give it another"), "{refused}");
 }
 
 /// Only a role that names `every` has a weekly run, with its text as written; the rest are not listed.
@@ -584,5 +640,74 @@ fn a_missing_or_empty_list_of_credentials_is_refused() {
         fs::write(folder.path().join("approvals.toml"), format!("{before}{list}{rest}")).expect("the approvals");
         let refused = Config::load(&Build::at(folder.path())).expect_err(list).to_string();
         assert!(refused.contains("notes"), "{refused}");
+    }
+}
+
+/// Break: leave out the tags, the old name of a renamed file or the paths, and a change a person merges goes in by itself.
+#[test]
+fn a_change_merges_by_itself_only_where_the_table_leaves_it_to_nobody() {
+    let sample = build();
+    let loaded = Config::load(&sample).expect("the fixture loads");
+    let text = |file: &str| sample.text(file).expect("the file reads");
+    let (approvals, routing) = (text("approvals.toml"), text("routing.toml"));
+    let with = |table: &str| loaded.with_merge_gate(&format!("{approvals}\n{table}"), &routing);
+    let table =
+        "[gate.merge.self]\nrepos = [\"acme/app\"]\nby_hand = [\"gate\"]\nby_hand_paths = [\"**/Cargo.lock\"]\n";
+    let (app, site): (Repo, Repo) = (
+        "acme/app".parse().expect("a repo"),
+        "acme/site".parse().expect("a repo"),
+    );
+    let by_hand = |config: &Config, repo: &Repo, files: &[(&str, Option<&str>)], tags: &[&str]| {
+        let files: Vec<Changed<'_>> = files
+            .iter()
+            .map(|&(path, previous)| Changed {
+                path,
+                previous,
+                lines: None,
+            })
+            .collect();
+        config.approvals.merge.by_hand(repo, &files, tags.iter().copied())
+    };
+    let readme = [("README.md", None)];
+
+    let config = with(table).expect("the table loads");
+    assert_eq!(by_hand(&config, &app, &readme, &["design"]), None);
+    assert_eq!(by_hand(&config, &app, &[], &[]), Some(ByHand::Unlisted));
+    assert_eq!(by_hand(&config, &site, &readme, &[]), Some(ByHand::Repo(site)));
+    assert_eq!(
+        by_hand(&config, &app, &readme, &["gate"]),
+        Some(ByHand::Tagged("gate".to_owned()))
+    );
+    let gate = Some(ByHand::Importance {
+        path: "src/login.rs".to_owned(),
+        importance: "gate".to_owned(),
+    });
+    assert_eq!(
+        by_hand(&config, &app, &[("README.md", None), ("src/login.rs", None)], &[]),
+        gate
+    );
+    assert_eq!(
+        by_hand(&config, &app, &[("src/other.rs", Some("src/login.rs"))], &[]),
+        gate
+    );
+    for lock in ["Cargo.lock", "web/Cargo.lock"] {
+        assert_eq!(
+            by_hand(&config, &app, &[(lock, None)], &[]),
+            Some(ByHand::Path(lock.to_owned()))
+        );
+    }
+
+    assert_eq!(by_hand(&loaded, &app, &readme, &[]), Some(ByHand::Repo(app)));
+    for (wrong, why) in [
+        (table.replace("by_hand = [\"gate\"]\n", ""), "missing field `by_hand`"),
+        (
+            table.replace("by_hand_paths = [\"**/Cargo.lock\"]\n", ""),
+            "missing field `by_hand_paths`",
+        ),
+        (table.replace("\"gate\"", "\"gates\""), "gates"),
+        (format!("{table}by_hands = []\n"), "unknown field"),
+    ] {
+        let refused = with(&wrong).expect_err(why).to_string();
+        assert!(refused.contains(why), "{refused}");
     }
 }

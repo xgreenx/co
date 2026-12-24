@@ -1,0 +1,390 @@
+//! `disk.look`: what the page reads of the machine's disk, what a new look reads, and what a press deletes.
+
+use std::fs;
+use std::path::Path;
+use std::process;
+use std::sync::mpsc::{self, Receiver, Sender};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+use co_core::daemon::Serves as _;
+use co_core::{Build, Command, CommandRunner, Done, Refusal, RunError, System, SystemClock};
+use co_disk::KindName;
+use co_docker::{Because, GaveBack, Given, Hold as DockerHold, Holder, OwnersMachine, Power, Stands, Wish};
+use co_messages::button::Mark;
+use co_messages::messages::mailroom::{History, Mailroom};
+use co_messages::messages::room::{Part, Room};
+use co_messages::msg::press::routes::FreesDisk as _;
+use co_page::disk::{AskDisk, DiskLooker, DiskLooks, DiskStands};
+use co_page::machine::ShownHolder;
+use co_store::roster::{Change, FOLDER, Hold};
+use co_store::store::Store;
+use jiff::SignedDuration;
+use tempfile::TempDir;
+
+use crate::day::{LIST, Listed};
+
+/// The settings that let the cache go.
+const CACHE: &str = r#"
+repos = []
+clones = []
+[[caches]]
+path = "cache"
+"#;
+
+/// The settings that let nothing go.
+const NOTHING: &str = "repos = []\nclones = []\n";
+
+/// git as it is, and a machine where nobody uses anything: `lsof` answers once the test lets it, and Docker as told.
+struct Machine {
+    go: Mutex<Receiver<()>>,
+    docker: i32,
+}
+
+impl CommandRunner for Machine {
+    fn run(&self, command: &Command) -> Result<Done, RunError> {
+        let (code, stdout) = match command.argv()[0].as_str() {
+            "lsof" => {
+                let go = self.go.lock().expect("one look at a time");
+                go.recv_timeout(Duration::from_secs(30)).expect("the test's go");
+                (0, "p1\ncinit\nn/\n")
+            }
+            // What `fstrim` says instead of a number.
+            "docker" if command.argv()[1] == "run" => (0, "T-0008 is no disk"),
+            "docker" => (self.docker, ""),
+            _ => return System::default().run(command),
+        };
+        Ok(Done {
+            program: command.argv()[0].clone(),
+            code: Some(code),
+            signal: None,
+            stdout: stdout.into(),
+            stderr: Vec::new(),
+        })
+    }
+}
+
+/// A machine that stands so, and that a member and the owner hold.
+struct Held(Power);
+
+impl OwnersMachine for Held {
+    fn stands(&self) -> Stands {
+        let moment = |time: &str| format!("2100-01-01T{time}:00Z").parse().expect("a moment");
+        let hold = |holder: Holder, because: Option<&str>| DockerHold {
+            holder,
+            because: because.map(|text| Because::try_from(text.to_owned()).expect("a reason")),
+            since: moment("10:00"),
+            until: moment("10:30"),
+            reminded: false,
+        };
+        let member = |task: &str| Holder::Member {
+            name: "dev-1".parse().expect("a name"),
+            task: task.parse().expect("a task"),
+        };
+        Stands {
+            power: self.0,
+            on_since: Some(moment("10:00")),
+            holds: vec![
+                hold(member("T-0001"), Some("the tests")),
+                hold(member("T-0008"), Some("as T-0008 asks")),
+                hold(Holder::Owner, None),
+            ],
+            off_at: None,
+            refused: None,
+            given: Given {
+                cores: 4,
+                memory_gib: 8,
+                mounts: Vec::new(),
+                longest: SignedDuration::from_mins(30),
+            },
+        }
+    }
+
+    fn wish(&self, _: Wish) -> Result<(), Refusal> {
+        Ok(())
+    }
+}
+
+/// A home whose cache holds one file, and the company's checkout beside it.
+struct Page {
+    home: TempDir,
+    room: Arc<Room>,
+    store: Arc<Store>,
+    looks: DiskLooks,
+    go: Sender<()>,
+}
+
+impl Page {
+    /// A page over settings that origin's main holds as `main`, and the working tree as `tree`.
+    fn open(main: &str, tree: &str, docker: i32) -> Page {
+        Page::beside(main, tree, docker, Power::On)
+    }
+
+    /// The same beside a machine that stands so.
+    fn beside(main: &str, tree: &str, docker: i32, power: Power) -> Page {
+        let home = tempfile::tempdir().expect("a folder");
+        let company = home.path().join("company");
+        fs::create_dir_all(home.path().join("cache")).expect("a cache");
+        fs::write(home.path().join("cache/package"), "x".repeat(5000)).expect("a package");
+        fs::create_dir_all(company.join("build")).expect("a build folder");
+        fs::write(company.join("build/disk.toml"), main).expect("the settings");
+        company.git(&["init", "--quiet", "--initial-branch=main"]);
+        company.git(&["add", "build/disk.toml"]);
+        company.git(&["-c", "commit.gpgsign=false", "commit", "--quiet", "-m", "the settings"]);
+        company.git(&["update-ref", "refs/remotes/origin/main", "HEAD"]);
+        fs::write(company.join("build/disk.toml"), tree).expect("the settings");
+
+        let history = History {
+            tasks: "9a8b7c".into(),
+            log: Vec::new(),
+        };
+        let started = "2026-12-18T09:00:00+00:00".parse().expect("a moment");
+        let mailroom = Mailroom::start(&home.path().join("messages"), &history, started).expect("a start");
+        let room = Arc::new(Room::of(mailroom));
+        fs::write(company.join("build/page.toml"), LIST).expect("a list");
+        fs::create_dir_all(home.path().join("tasks")).expect("the store's folder");
+        let store = Arc::new(Store::folder(home.path().join("tasks")));
+        let (go, wait) = mpsc::channel();
+        let looks = DiskLooks::of(DiskLooker {
+            build: Build::at(company.join("build")),
+            home: home.path().to_owned(),
+            runner: Arc::new(Machine {
+                go: Mutex::new(wait),
+                docker,
+            }),
+            clock: Arc::new(SystemClock),
+            room: Arc::clone(&room),
+            store: Arc::clone(&store),
+            log: home.path().join("runs"),
+            screens: Arc::new(Listed(Build::at(company.join("build")))),
+            docker: Some(Arc::new(Held(power))),
+        });
+        Page {
+            home,
+            room,
+            store,
+            looks,
+            go,
+        }
+    }
+
+    fn ask(&self, again: bool) -> DiskStands {
+        self.looks.serve(AskDisk { again }).expect("an answer")
+    }
+
+    /// The answer once a look that begins now is ready.
+    fn looked(&self) -> DiskStands {
+        assert!(self.ask(true).looking);
+        self.go.send(()).expect("a machine");
+        self.settled()
+    }
+
+    /// The answer once neither a look nor a run goes on.
+    fn settled(&self) -> DiskStands {
+        let deadline = Instant::now() + Duration::from_secs(30);
+        let settled = |stands: &DiskStands| !stands.looking && stands.freeing.is_none();
+        let ready = self.room.wait(deadline, |_| Some(self.ask(false)).filter(settled));
+        ready.expect("the end")
+    }
+
+    fn has_package(&self) -> bool {
+        self.home.path().join("cache/package").exists()
+    }
+
+    /// The owner stops all work at `at`.
+    fn stops(&self, at: &str) {
+        let hold = Hold {
+            at: at.parse().expect("a moment"),
+            entry: "W-0001".to_owned(),
+            words: "Stop all work.".to_owned(),
+        };
+        let line = Change::from(hold).line().expect("a line");
+        let held = self.store.write(|write| write.add_lines(FOLDER, &[line], "held"));
+        held.expect("a hold");
+    }
+
+    /// Asserts that a press on `marks` is refused with `why`, and deletes nothing.
+    fn refuses(&self, marks: &[Mark], why: &str) {
+        let refused = self.looks.free(marks).expect_err("a refusal");
+        assert!(refused.to_string().contains(why), "{refused}");
+        assert!(self.has_package() && self.ask(false).freeing.is_none());
+    }
+}
+
+/// git in a folder.
+trait InGit {
+    fn git(&self, args: &[&str]);
+}
+
+impl InGit for Path {
+    fn git(&self, args: &[&str]) {
+        let who = ["-c", "user.name=Ada", "-c", "user.email=ada@acme.test"];
+        let run = process::Command::new("git")
+            .args(who)
+            .args(args)
+            .current_dir(self)
+            .status();
+        assert!(run.expect("git runs").success(), "{args:?}");
+    }
+}
+
+/// Breaks: begin a look at every ask; clear the last look when the next begins.
+#[test]
+fn the_last_look_is_answered_until_the_next_is_ready() {
+    let page = Page::open(CACHE, CACHE, 0);
+    let first = page.ask(false);
+    assert_eq!((first.looked_at, first.looking), (None, false));
+    assert!(first.free > 0 && first.kinds.is_empty());
+
+    let looked = page.looked();
+    assert!(looked.looked_at.is_some() && !looked.looking && !looked.docker_off);
+    let caches = &looked.kinds[1];
+    assert_eq!((caches.kind, caches.things), (KindName::Caches, 1));
+    assert!(caches.bytes >= 5000);
+
+    // The next look waits for its go meanwhile.
+    let meanwhile = page.ask(true);
+    assert!(meanwhile.looking);
+    assert_eq!(meanwhile.kinds, looked.kinds);
+    page.go.send(()).expect("a machine");
+}
+
+/// Break: leave a hold's reason or its task unscreened, and the page names what it never shows.
+#[test]
+fn the_machine_stands_beside_the_disk_with_who_holds_it() {
+    let page = Page::open(CACHE, CACHE, 0);
+    let docker = page.ask(false).docker.expect("a machine");
+    let size = (docker.cores, docker.memory_gib, docker.minutes);
+    assert_eq!((docker.power, size), (Power::On, (4, 8, 30)));
+    let because: Vec<Option<&str>> = docker.holds.iter().map(|hold| hold.because.as_deref()).collect();
+    assert_eq!(
+        because,
+        [Some("the tests"), Some("a name the page does not show"), None]
+    );
+    let holder = |task: Option<&str>| {
+        Some(ShownHolder {
+            name: Some("dev-1".parse().expect("a name")),
+            task: task.map(|task| task.parse().expect("a task")),
+        })
+    };
+    let by: Vec<Option<ShownHolder>> = docker.holds.into_iter().map(|hold| hold.by).collect();
+    assert_eq!(by, [holder(Some("T-0001")), holder(None), None]);
+}
+
+/// Break: read the settings from the working tree.
+#[test]
+fn a_line_of_the_working_tree_alone_lets_nothing_go() {
+    let page = Page::open(NOTHING, CACHE, 0);
+    assert!(page.looked().kinds.iter().all(|kind| kind.goes.is_empty()));
+}
+
+/// Break: answer an empty look for settings that do not read.
+#[test]
+fn a_look_without_settings_says_why_it_failed() {
+    let page = Page::open("caches = 1", CACHE, 0);
+    page.ask(true);
+    let stands = page.settled();
+    assert_eq!(stands.looked_at, None);
+    assert!(stands.failed.expect("a reason").contains("disk.toml"));
+}
+
+/// Break: take a Docker that does not answer for one without containers.
+#[test]
+fn all_stays_while_docker_does_not_answer() {
+    let page = Page::open(CACHE, CACHE, 1);
+    let looked = page.looked();
+    assert!(looked.docker_off);
+    assert!(looked.kinds.iter().all(|kind| kind.goes.is_empty()));
+    assert!(page.has_package());
+}
+
+/// Breaks: judge by the settings while the machine starts; or call the look one that Docker answered.
+#[test]
+fn a_look_goes_by_the_machine_s_settings_only_while_it_is_off() {
+    for (power, off) in [(Power::Off, true), (Power::Starting, false)] {
+        let page = Page::beside(CACHE, CACHE, 1, power);
+        let own = page.home.path().join(".colima/default");
+        fs::create_dir_all(&own).expect("the machine's folder");
+        fs::write(own.join("colima.yaml"), "mounts:\n  - location: ~/shared\n").expect("its file");
+        let looked = page.looked();
+        assert_eq!((looked.by_settings, looked.docker_off), (off, !off), "{power:?}");
+        assert_eq!(looked.kinds[1].things, usize::from(off), "{power:?}");
+    }
+}
+
+/// Breaks: begin a second run at a second press; or show the page the old look once the run ended.
+#[test]
+fn a_press_deletes_what_was_read_once_and_a_new_look_follows() {
+    let page = Page::open(CACHE, CACHE, 0);
+    let read = page.looked();
+    let marks = [read.kinds[1].mark.clone()];
+    let moves = page.room.moves(Part::Disk);
+    let began = page.looks.free(&marks).expect("a run");
+    assert!(page.room.moves(Part::Disk) > moves);
+    assert_eq!(page.ask(true).freeing, Some(began));
+    assert_eq!(page.looks.free(&marks).expect("the same run"), began);
+
+    // One go for the thing it deletes, one for the look.
+    page.go.send(()).expect("a machine");
+    page.go.send(()).expect("a machine");
+    let after = page.settled();
+    assert!(!page.has_package());
+    assert_eq!(after.run_failed, None);
+    // The new look finds nothing left.
+    assert_eq!(after.kinds[1].things, 0);
+    let run = after.run.expect("a run");
+    assert!(run.ended.is_some());
+    assert_eq!((run.went[0].kind, run.went[0].things), (KindName::Caches, 1));
+}
+
+/// Breaks: go by a mark of other names than the last look's; or have the mark cover a size.
+#[test]
+fn a_press_on_other_things_deletes_nothing() {
+    let page = Page::open(CACHE, CACHE, 0);
+    let marks = [page.looked().kinds[1].mark.clone()];
+    fs::write(page.home.path().join("cache/another"), "x".repeat(9000)).expect("a package");
+    assert_eq!(page.looked().kinds[1].mark, marks[0]);
+    let other = Mark::of(&(KindName::Caches, ["another cache"])).expect("a mark");
+    page.refuses(&[other], "something else");
+    page.refuses(&[], "nothing is chosen");
+}
+
+/// Breaks: count a stop from before the press, or none that comes after it.
+#[test]
+fn a_press_is_the_later_word_than_a_stop_before_it_and_a_stop_after_it_ends_the_run() {
+    let two = format!("{CACHE}\n[[caches]]\npath = \"smaller\"\n");
+    let page = Page::open(&two, &two, 0);
+    fs::create_dir(page.home.path().join("smaller")).expect("a cache");
+    let smaller = page.home.path().join("smaller/package");
+    fs::write(&smaller, "a package").expect("a package");
+    page.stops("2026-12-18T09:00:00+00:00");
+    let marks = [page.looked().kinds[1].mark.clone()];
+    page.looks.free(&marks).expect("a run");
+
+    // The larger one waits for its go meanwhile, where the run came to it already.
+    page.stops("2100-01-01T00:00:00+00:00");
+    page.go.send(()).expect("a machine");
+    page.go.send(()).expect("a machine");
+    let after = page.settled();
+    assert!(after.run.expect("a run").ended.is_some());
+    assert!(smaller.exists());
+    let refused = page.looks.free(&[after.kinds[1].mark.clone()]).expect_err("a refusal");
+    assert!(refused.to_string().contains("stopped"), "{refused}");
+}
+
+/// Breaks: send a folder's name as it stands, or Docker's words.
+#[test]
+fn a_text_with_what_the_page_never_shows_has_a_stand_in_there() {
+    let settings = CACHE.replace("\"cache\"", "\"T-0008\"");
+    let page = Page::open(&settings, &settings, 0);
+    fs::rename(page.home.path().join("cache"), page.home.path().join("T-0008")).expect("another name");
+    let looked = page.looked();
+    assert_eq!(looked.kinds[1].goes[0].name, "a name the page does not show");
+
+    page.looks.free(&[looked.kinds[1].mark.clone()]).expect("a run");
+    page.go.send(()).expect("a machine");
+    page.go.send(()).expect("a machine");
+    let run = page.settled().run.expect("a run");
+    let stand_in = "a name the page does not show".to_owned();
+    assert_eq!(run.docker, Some(GaveBack::Nothing(stand_in)));
+}

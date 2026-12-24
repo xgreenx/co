@@ -264,6 +264,7 @@ impl Run<'_, '_> {
         Ok(Members {
             store: self.company.store(self.checked)?,
             catalog: self.catalog,
+            called: self.merged.company.build().role_names().map_err(Run::refuse)?,
         })
     }
 
@@ -333,7 +334,7 @@ impl Run<'_, '_> {
                 Ok(ExitCode::from(NO))
             }
             CatalogAction::Show { path, personality } => {
-                let other = personality.map(|commit| self.personality.at(commit.as_str()));
+                let other = personality.map(|commit| self.personality.at(commit));
                 let at = other.as_ref().unwrap_or(self.personality);
                 at.sync().map_err(Run::refuse)?;
                 out.print(at.read(&path).map_err(Run::refuse)?)?;
@@ -347,8 +348,11 @@ impl Run<'_, '_> {
                 about,
                 session,
             } => {
-                let role = self.catalog.role(&role).map_err(Run::refuse)?;
                 let members = self.members()?;
+                let role = self
+                    .catalog
+                    .role(members.called.key(&role).unwrap_or(&role))
+                    .map_err(Run::refuse)?;
                 let task = members.store.load(task_id.as_str()).map_err(Run::refuse)?;
                 let states = |root: &Path, commit: &str| self.merged.pin_state(root, commit);
                 let pin = self
@@ -379,7 +383,11 @@ impl Run<'_, '_> {
                 lens,
                 session,
             } => {
-                let role = self.catalog.reviewer(&lens).map_err(Run::refuse)?;
+                let names = self.merged.company.build().role_names().map_err(Run::refuse)?;
+                let role = self
+                    .catalog
+                    .reviewer(names.key(&lens).unwrap_or(&lens))
+                    .map_err(Run::refuse)?;
                 let listing = self.company.store(self.checked)?.tasks().map_err(Run::refuse)?;
                 let states = |root: &Path, commit: &str| self.merged.pin_state(root, commit);
                 let pin = self
@@ -395,7 +403,7 @@ impl Run<'_, '_> {
                     manager: &manager,
                     runs: session.runs,
                     pin: &pin.commit,
-                    personality: &personality,
+                    personality: personality.as_str(),
                 };
                 out.print(self.compose().review(role, &reviewer).map_err(Run::refuse)?)?;
                 Ok(ExitCode::SUCCESS)
@@ -428,7 +436,7 @@ impl Run<'_, '_> {
         let mut lines: Vec<String> = served.changed.iter().chain(&served.problems).cloned().collect();
         let kept = Checkout(self.root.clone()).kept().map_err(Run::refuse)?;
         lines.extend(kept.keys().filter_map(|commit| {
-            let pin = TaskPin::new(self.root, commit);
+            let pin = TaskPin::new(self.root, commit.as_str());
             pin.written().then(|| {
                 format!(
                     "{EXPORT}/{commit}.agents/ holds the prompts of task pin {}",

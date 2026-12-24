@@ -6,25 +6,37 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::fmt;
-use std::fs::{self, DirBuilder, File, OpenOptions};
+use std::fs::{self, File, OpenOptions};
 use std::io::{self, BufRead, BufReader, Read as _, Write as _};
-use std::os::unix::fs::{DirBuilderExt, FileExt as _};
+use std::iter;
+use std::os::unix::fs::FileExt as _;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
 use crate::messages::WatcherNotice;
-use co_core::{At, PullRequestRef, RunRef, WATCHER};
+use co_core::details::Details;
+use co_core::{At, PullRequestRef, QuestionId, Repo, RunRef, Sha, TaskId, WATCHER, WordId};
+use co_github::Act;
 use co_store::store::CURRENT;
+use co_sys::{FileLock, OwnFolder as _};
 use sha2::{Digest, Sha256};
 use thiserror::Error;
 
-use super::inbox::Inbox;
+use super::ended::{EndedBy, EndedItem};
+use super::inbox::{Ask, Inbox};
+use super::lately::Lately;
+use super::lists::KeptList;
+use super::presses::{PressedAct, Presses};
+use super::questions::{Open, Questions};
 use super::recent::Recent;
 use super::record::{
-    Awaited, AwaitedDone, AwaitedRunDone, Ending, Genesis, Imported, KindOf, Merge, MergeLine, Merged, MessageId,
-    Parked, Read, Record, RunEnded, RunEnding, RunNow, Sent, Settled, Switch, Until, Wake,
+    Awaited, AwaitedDone, AwaitedLater, AwaitedRunDone, Ending, Genesis, Imported, KindOf, Merge, MergeLine, Merged,
+    MessageId, Parked, PrHold, PrUnhold, Read, Record, RunEnded, RunEnding, RunNow, Sent, Settled, Switch, Until, Wake,
 };
+use super::shown::DecisionsShown;
+use super::taken::{Marks, Taken};
 use super::traffic::Traffic;
+use crate::awaited::{Item, NotListed};
 use crate::envelope::{Prompting, Seq};
 use crate::queue::ReviewAsk;
 
@@ -189,13 +201,8 @@ impl Mailroom {
             path: folder.to_owned(),
             source,
         };
-        DirBuilder::new()
-            .recursive(true)
-            .mode(0o700)
-            .create(folder)
-            .map_err(in_folder)?;
-        let turn = File::create(folder.join(START_LOCK)).map_err(in_folder)?;
-        turn.lock().map_err(in_folder)?;
+        folder.make_own().map_err(in_folder)?;
+        let turn = FileLock::open(&folder.join(START_LOCK)).map_err(in_folder)?;
         let own = LogFile::of(folder, CURRENT);
         if own.path.exists() {
             return Err(started());
@@ -264,9 +271,9 @@ impl Mailroom {
                 }
             }
             match &record {
-                Record::Unknown => index.unknown.count(own.kind(line, number)?),
+                Record::Unknown => index.skips(own.kind(line, number)?),
                 Record::Imported(imported) => match own.imported(imported, number)? {
-                    Record::Unknown => index.unknown.count(own.kind(imported.line.as_bytes(), number)?),
+                    Record::Unknown => index.skips(own.kind(imported.line.as_bytes(), number)?),
                     inner => index.add(&inner, at),
                 },
                 _ => index.add(&record, at),
@@ -351,6 +358,17 @@ impl Mailroom {
             .max(MessageId::DAEMON)
     }
 
+    /// The ids that the next messages take, in their order.
+    pub(crate) fn next_ids(&self) -> impl Iterator<Item = MessageId> + use<> {
+        iter::successors(Some(self.next_id()), |id| Some(id.next()))
+    }
+
+    /// The messages that log `notices` in one append.
+    pub(crate) fn numbered(&self, notices: impl Iterator<Item = WatcherNotice>) -> Vec<Record> {
+        let numbered = notices.zip(self.next_ids());
+        numbered.map(|(notice, id)| Record::Sent(notice.sent(id))).collect()
+    }
+
     /// The message `draft` repeats, which a send of it answers with in its place: its sender's latest one to the same
     /// address within [`RESENT`](super::RESENT) before it, as [`Sent::repeats`] tells one.
     pub fn repeated(&self, draft: &Sent) -> Option<&Sent> {
@@ -379,6 +397,22 @@ impl Mailroom {
             .collect();
         due.sort_unstable_by(|(a, _), (b, _)| a.cmp(b));
         due
+    }
+
+    /// Whether the owner's word `word` went out as a message.
+    pub fn sent_word(&self, word: WordId) -> bool {
+        self.index.traffic.wrote(&word.to_string())
+    }
+
+    /// The lines of the messages a word went out as, and of the answers to it.
+    pub fn word_lines(&self, word: WordId) -> (Vec<Line>, Vec<Line>) {
+        let word = word.to_string();
+        let lines = |ids: &mut dyn Iterator<Item = MessageId>| ids.filter_map(|id| self.line(id)).collect();
+        let traffic = &self.index.traffic;
+        (
+            lines(&mut traffic.sent(&word)),
+            lines(&mut traffic.reached(&word).into_iter()),
+        )
     }
 
     /// A member's part of the log.
@@ -445,6 +479,11 @@ impl Mailroom {
         self.index.answered.contains(&self.index.latest(id))
     }
 
+    /// The marks `sender` is shown at `now` on its messages, in the order logged.
+    pub(crate) fn taken(&self, sender: &str, now: At) -> Vec<Taken> {
+        self.index.taken.of(sender, now).cloned().collect()
+    }
+
     /// Whether the message `id` asks one of its recipients for an answer: only then can a park wait for its
     /// answer. A notice, an offer, an answer and a message from before the genesis line ask none.
     pub fn asks_answer(&self, id: MessageId) -> bool {
@@ -487,9 +526,63 @@ impl Mailroom {
         lines.iter().filter(|line| !self.answered(line.id))
     }
 
+    /// The last merge line of each member naming `pr`, in the order sent, but for an answered one, by a notice too: its
+    /// author's line before it does not count again.
+    pub fn last_merge_lines(&self, pr: &PullRequestRef) -> impl Iterator<Item = &MergeLine> {
+        let lines = self.index.merging.get(pr).map(Vec::as_slice).unwrap_or_default();
+        let last = |at: usize, line: &MergeLine| lines.iter().skip(at + 1).all(|later| later.by != line.by);
+        let lasts = lines.iter().enumerate().filter(move |&(at, line)| last(at, line));
+        let stands = |id| !self.answered(id) && !self.index.noted.contains(&self.index.latest(id));
+        lasts.map(|(_, line)| line).filter(move |line| stands(line.id))
+    }
+
+    /// The last merge line of each member naming each pull request, but for an answered one.
+    pub fn last_lines(&self) -> impl Iterator<Item = &MergeLine> {
+        self.index.merging.keys().flat_map(|pr| self.last_merge_lines(pr))
+    }
+
+    /// Whether the owner's list has or had a button that merges or approves `pr` at `head`.
+    pub fn was_offered(&self, pr: &PullRequestRef, head: &Sha) -> bool {
+        self.index.offered.get(pr).is_some_and(|heads| heads.contains(head))
+    }
+
+    /// The holds that stand on `pr`, one a member, in the order set.
+    pub fn pr_holds(&self, pr: &PullRequestRef) -> &[PrHold] {
+        self.index.holds.get(pr).map(Vec::as_slice).unwrap_or_default()
+    }
+
+    /// The holds that stand on the pull requests of `repo`, by pull request, each one's in the order set.
+    pub fn repo_holds(&self, repo: &Repo) -> Vec<PrHold> {
+        let mut holds: Vec<_> = self.index.holds.iter().filter(|(pr, _)| pr.repo == *repo).collect();
+        holds.sort_by_key(|(pr, _)| pr.number);
+        holds.into_iter().flat_map(|(_, holds)| holds.clone()).collect()
+    }
+
+    /// Whether a hold stands on any pull request.
+    pub fn holds_any(&self) -> bool {
+        self.index.holds.values().any(|holds| !holds.is_empty())
+    }
+
+    /// The switch that lets merge lines merge by themselves, while it stands. Off without one, and from a line of a
+    /// kind this co does not know on, which may be a stop.
+    pub fn self_merge(&self) -> Option<&Switch> {
+        self.index.self_merge.as_ref()
+    }
+
+    /// How far `member` was shown the owner's decisions the last time; none before the first.
+    pub fn decisions_shown(&self, member: &str) -> Option<&DecisionsShown> {
+        self.index.decisions_shown.get(member)
+    }
+
     /// The merge line `id`, answered or not, until its pull request's merge is logged.
     pub fn merge_line(&self, id: MessageId) -> Option<&MergeLine> {
         self.index.merging.values().flatten().find(|line| line.id == id)
+    }
+
+    /// Whether an answer to `id` ends a merge line: it is one, or the last ask a chain of hands passed one on as.
+    pub(crate) fn ends_merge_line(&self, id: MessageId) -> bool {
+        let mut lines = self.index.merging.values().flatten();
+        lines.any(|line| self.awaited(line.id) == id)
     }
 
     /// The review `ask` can ask for: of the only pull request its text links. None for an open merge line, which that
@@ -521,12 +614,7 @@ impl Mailroom {
         if lines.is_empty() {
             return records;
         }
-        let mut id = self.next_id();
-        let mut notices = Vec::new();
-        for line in lines {
-            notices.push(Record::Sent(line.merged(&merge, at).sent(id)));
-            id = id.next();
-        }
+        let notices = self.numbered(lines.into_iter().map(|line| line.merged(&merge, at)));
         records.push(Record::Merged(Merged {
             pr: pr.clone(),
             at,
@@ -537,20 +625,108 @@ impl Mailroom {
         records
     }
 
+    /// The tasks' questions.
+    pub fn questions(&self) -> &Questions {
+        &self.index.questions
+    }
+
+    /// The open question that `ask` carries, handed on or not.
+    pub fn question_of(&self, ask: MessageId) -> Option<QuestionId> {
+        let carries = |open: &&Open| open.ask == ask || self.index.latest(open.ask) == ask;
+        self.questions().open().find(carries).map(|open| open.question.id)
+    }
+
     /// The items on the owner's list, in the order added.
     pub fn awaited_items(&self) -> impl Iterator<Item = &Awaited> {
         self.index.items.values()
     }
 
-    /// How often the owner's list changed since the log's start: it tells one state of the list from another, over a
-    /// restart too.
+    /// The task that the item `n` of the owner's list belongs to, on the list still or not; none for one of the whole
+    /// company.
+    pub fn task_of_item(&self, n: u32) -> Option<&TaskId> {
+        self.index.item_tasks.get(&n)
+    }
+
+    /// The items of `task` that left the owner's list, by their numbers.
+    pub fn ended_items(&self, task: &TaskId) -> impl Iterator<Item = &EndedItem> {
+        let of = move |ended: &&EndedItem| self.task_of_item(ended.item.n) == Some(task);
+        self.index.ended.values().filter(of)
+    }
+
+    /// The owner's list as it is read, in the order added.
+    pub fn items(&self) -> impl Iterator<Item = Item> {
+        self.awaited_items().map(|item| self.item(item))
+    }
+
+    /// `item` as it is read, with the time it comes back at, where the owner put it off, and the question it asks.
+    pub(crate) fn item(&self, item: &Awaited) -> Item {
+        Item {
+            until: self.put_off(item.n).last().and_then(|later| later.until),
+            question: self.questions().on_item(item.n).map(|open| open.question.id),
+            ..Item::from(item)
+        }
+    }
+
+    /// Each time the owner put item `n` off or took it back, the last one the one that stands; empty for an item the
+    /// owner never put off.
+    pub fn put_off(&self, n: u32) -> &[AwaitedLater] {
+        self.index.later.get(&n).map_or(&[], Vec::as_slice)
+    }
+
+    /// When the item `n` of the owner's list was last written, added or anew; none for one off the list.
+    pub fn asked_at(&self, n: u32) -> Option<At> {
+        let added = self.index.items.get(&n)?.at;
+        Some(self.index.rewritten.get(&n).copied().unwrap_or(added))
+    }
+
+    /// How often the owner's list changed since the log's start, or a hold that may close a button of it: it tells one
+    /// state of the list from another, over a restart too.
     pub fn list_changes(&self) -> u64 {
         self.index.list_changes
+    }
+
+    /// The last press of `item`'s button, as long as the item is on the list or more is to come of the press.
+    pub fn press(&self, item: u32) -> Option<&PressedAct> {
+        self.index.presses.of(item)
+    }
+
+    /// The presses that more is to come of, by their items' numbers.
+    pub fn open_presses(&self) -> impl Iterator<Item = &PressedAct> {
+        self.index.presses.open()
+    }
+
+    /// The lists of buttons that were pressed, in their order: each until it ended and another one is pressed, or one of
+    /// its items alone.
+    pub fn lists(&self) -> impl Iterator<Item = &KeptList> {
+        self.index.lists.values()
+    }
+
+    /// The pressed list with the number `n`, as long as [`Mailroom::lists`] has it.
+    pub(crate) fn list(&self, n: u32) -> Option<&KeptList> {
+        self.index.lists.get(&n)
+    }
+
+    /// The number the next pressed list gets.
+    pub(crate) fn next_list(&self) -> u32 {
+        self.index.last_list.saturating_add(1)
+    }
+
+    /// The address of the manager who added `item`, while it is on the owner's list.
+    pub(crate) fn adder(&self, item: u32) -> Option<&str> {
+        self.index.items.get(&item).map(|item| item.by.as_str())
     }
 
     /// The number the next item on the owner's list gets.
     pub(crate) fn next_item(&self) -> u32 {
         self.index.last_item.saturating_add(1)
+    }
+
+    /// Refused for the first of `numbers` that no item on the owner's list has.
+    pub(crate) fn listed(&self, numbers: impl IntoIterator<Item = u32>) -> Result<(), NotListed> {
+        match numbers.into_iter().find(|n| !self.index.items.contains_key(n)) {
+            Some(n) => Err(NotListed(n)),
+            None => Ok(()),
+        }
     }
 
     /// The items on the owner's list that wait on `pr`, in the order added.
@@ -626,26 +802,24 @@ impl Mailroom {
                 None => String::new(),
             };
             let text = format!("{run} {}, seen at {at}.{by}", RunEnding::Ended(how.clone()));
-            notices.extend(approved.iter().map(|by| WatcherNotice {
-                address: (*by).to_owned(),
-                to: vec![(*by).to_owned()],
-                text: text.clone(),
-                at,
-                wake: Wake::Now,
-            }));
+            notices.extend(
+                approved
+                    .iter()
+                    .map(|by| WatcherNotice::to_member(by, text.clone(), at, Wake::Now)),
+            );
         }
-        let mut id = self.next_id();
-        for notice in notices {
-            records.push(Record::Sent(notice.sent(id)));
-            id = id.next();
-        }
+        records.extend(self.numbered(notices.into_iter()));
         records
     }
 
     /// What an `ending` of `pr`, which came at `at`, appends: each item waiting on it taken off the owner's list, and
-    /// one message to each manager who added one; those managers. An approval ends no item added after it.
+    /// one message to each manager who added one; those managers. An approval ends no item added after it, nor one
+    /// whose button merges: that waits for the merge.
     pub(crate) fn ending(&self, pr: &PullRequestRef, ending: &Ending, at: At) -> Vec<Record> {
-        let over = |item: &&Awaited| !matches!(ending, Ending::Approved(_)) || item.at <= at;
+        let over = |item: &&Awaited| match ending {
+            Ending::Approved(_) => item.at <= at && !matches!(item.button, Some(Act::Merge { .. })),
+            Ending::Merged(_) | Ending::Closed | Ending::Removed(_) => true,
+        };
         let mut records = Vec::new();
         let mut adders: BTreeMap<&str, Vec<&Awaited>> = BTreeMap::new();
         for item in self.items_on(pr).filter(over) {
@@ -656,11 +830,10 @@ impl Mailroom {
             }));
             adders.entry(&item.by).or_default().push(item);
         }
-        let mut id = self.next_id();
-        for (by, items) in &adders {
-            records.push(Record::Sent(Awaited::ended(by, items, pr, ending, at).sent(id)));
-            id = id.next();
-        }
+        let told = adders
+            .iter()
+            .map(|(by, items)| Awaited::ended(by, items, pr, ending, at));
+        records.extend(self.numbered(told));
         records
     }
 
@@ -677,12 +850,28 @@ impl Mailroom {
         queues
     }
 
+    /// Each open ask with the member that owes its answer, by member.
+    pub(crate) fn open_asks(&self) -> Vec<(&str, &Ask)> {
+        let inboxes = self.index.inboxes.iter();
+        let mut asks: Vec<(&str, &Ask)> = inboxes
+            .flat_map(|(member, inbox)| inbox.open().map(|ask| (member.as_str(), ask)))
+            .collect();
+        asks.sort_by_key(|(member, ask)| (*member, ask.sent.at));
+        asks
+    }
+
+    /// The messages at `since` or later, in the order logged, as far back as
+    /// [`TrafficRoute::WINDOW`](crate::traffic::TrafficRoute::WINDOW) before the last one.
+    pub(crate) fn lately(&self, since: At) -> Vec<MessageId> {
+        self.index.lately.since(since)
+    }
+
     /// Since when the ask gate stands, while it does.
     pub fn gated(&self) -> Option<At> {
         self.index.gate.as_ref().map(|gate| gate.since)
     }
 
-    /// Whether the ask `id` holds its member's forward steps: logged while the ask gate stands.
+    /// Whether the ask `id` keeps its member's turn from ending: logged while the ask gate stands.
     pub fn gates(&self, id: MessageId) -> bool {
         self.index.gate.as_ref().is_some_and(|gate| gate.asks.contains(&id))
     }
@@ -694,7 +883,7 @@ impl Mailroom {
             return Err(MailroomError::Gated { since });
         }
         let switch = Record::Gated(Switch { by: by.to_owned(), at });
-        Ok(std::iter::once(switch)
+        Ok(iter::once(switch)
             .chain(notices.into_iter().map(Record::Sent))
             .collect())
     }
@@ -732,7 +921,7 @@ impl Mailroom {
 /// mailroom opens, let go when dropped or when the process ends.
 #[derive(Debug)]
 pub struct Writer {
-    _lock: File,
+    _lock: FileLock,
 }
 
 impl Writer {
@@ -746,21 +935,10 @@ impl Writer {
             path: path.clone(),
             source,
         };
-        DirBuilder::new()
-            .recursive(true)
-            .mode(0o700)
-            .create(folder)
-            .map_err(io)?;
-        let lock = OpenOptions::new()
-            .write(true)
-            .create(true)
-            .truncate(false)
-            .open(&path)
-            .map_err(io)?;
-        match lock.try_lock() {
-            Ok(()) => Ok(Writer { _lock: lock }),
-            Err(fs::TryLockError::WouldBlock) => Err(MailroomError::Held { path }),
-            Err(fs::TryLockError::Error(source)) => Err(io(source)),
+        folder.make_own().map_err(io)?;
+        match FileLock::try_open(&path).map_err(io)? {
+            Some(lock) => Ok(Writer { _lock: lock }),
+            None => Err(MailroomError::Held { path }),
         }
     }
 }
@@ -779,10 +957,9 @@ impl Written {
     pub fn messages(&self, member: &str) -> Result<Vec<Sent>, MailroomError> {
         let mut found = Vec::new();
         self.sent(|sent| {
-            if sent.sender == member || sent.to.iter().any(|to| to == member) {
+            if sent.opens_to(member) {
                 found.push(sent);
             }
-            true
         })?;
         Ok(found)
     }
@@ -795,33 +972,28 @@ impl Written {
             if sent.sender == WATCHER && sent.at >= since {
                 told.entry(sent.text).or_default().extend(sent.to);
             }
-            true
         })?;
         Ok(told)
     }
 
-    /// Runs `each` on every message of the history, then of the daemon's own file up to `end`, until it returns false.
+    /// Runs `each` on every message of the history, then of the daemon's own file up to `end`.
     /// Both files are checked as a start checks them before any message is read: the own file's chain line by line,
     /// and the history against the hash its genesis line names, so a line rewritten in place refuses the read. Each
     /// file is read a line at a time, once to check it and once for its messages.
-    fn sent(&self, mut each: impl FnMut(Sent) -> bool) -> Result<(), MailroomError> {
+    fn sent(&self, mut each: impl FnMut(Sent)) -> Result<(), MailroomError> {
         self.check()?;
         for (file, end) in [(&self.history, None), (&self.own, Some(self.end))] {
             let mut number = 0;
-            let mut more = true;
             file.scan(end, |line| {
                 number += 1;
                 let line = line.strip_suffix(b"\n").unwrap_or(line);
                 if !line.trim_ascii().is_empty()
                     && let Record::Sent(sent) = file.logged(line, number)?
                 {
-                    more = each(sent);
+                    each(sent);
                 }
-                Ok(more)
+                Ok(true)
             })?;
-            if !more {
-                return Ok(());
-            }
         }
         Ok(())
     }
@@ -949,11 +1121,15 @@ struct AskGate {
 #[derive(Debug, Default)]
 struct Index {
     recent: Recent,
+    /// The messages of the last days, in the order logged.
+    lately: Lately,
     inboxes: HashMap<String, Inbox>,
     /// Whether the fold is past the genesis line, from where messages ask.
     asking: bool,
     /// The messages answered.
     answered: HashSet<MessageId>,
+    /// The messages a notice answered and left open, as it does a merge line, and the asks they were handed on as.
+    noted: HashSet<MessageId>,
     /// The messages that ask one of their recipients for an answer.
     asked: HashSet<MessageId>,
     /// Each ask handed on, and the ask its hand logged: an answer to that one settles both.
@@ -963,19 +1139,41 @@ struct Index {
     waiting: HashMap<Until, Vec<String>>,
     /// The merge lines not yet answered by their pull request's merge, by that pull request.
     merging: HashMap<PullRequestRef, Vec<MergeLine>>,
+    /// The heads whose merge or approval the owner's list ever had a button for, by their pull request, until it merged.
+    offered: HashMap<PullRequestRef, BTreeSet<Sha>>,
+    /// The holds that stand, by their pull request.
+    holds: HashMap<PullRequestRef, Vec<PrHold>>,
     /// The ask gate, while it stands.
     gate: Option<AskGate>,
+    /// The switch that lets merge lines merge by themselves, while it stands.
+    self_merge: Option<Switch>,
     /// The items on the owner's list, by their numbers.
     items: BTreeMap<u32, Awaited>,
+    /// The items of a task that left it, by their numbers.
+    ended: BTreeMap<u32, EndedItem>,
+    /// When each of them that was written anew was, the last time.
+    rewritten: BTreeMap<u32, At>,
+    /// The task of each item that ever stood on that list, by the item's number.
+    item_tasks: BTreeMap<u32, TaskId>,
+    /// Each time an item on it was put off or taken back, by its number.
+    later: BTreeMap<u32, Vec<AwaitedLater>>,
     /// The number of the last item put on the owner's list; 0 before the first.
     last_item: u32,
-    /// How many records changed the owner's list.
+    /// The last press of each item's button.
+    presses: Presses,
+    /// The lists of buttons that were pressed, by their numbers.
+    lists: BTreeMap<u32, KeptList>,
+    /// The number of the last pressed list; 0 before the first.
+    last_list: u32,
+    /// How many records changed the owner's list or a hold.
     list_changes: u64,
     /// The runs that took an item off the owner's list as they were approved and have not ended, each with the managers
     /// to tell of its end.
     approved_runs: BTreeMap<RunRef, BTreeSet<String>>,
     /// Who read that a pull request merged from the end of its item on the owner's list.
     merge_told: HashMap<PullRequestRef, BTreeSet<String>>,
+    /// The tasks' questions.
+    questions: Questions,
     /// How many messages are folded: the place in the log of the last one.
     places: u64,
     /// How many records are folded, of every kind: each append and each read mark moves it.
@@ -986,6 +1184,10 @@ struct Index {
     highest: Option<MessageId>,
     /// Every message's moment and id by its sender and its recipients.
     traffic: Traffic,
+    /// How far each member was shown the owner's decisions the last time, by its session.
+    decisions_shown: HashMap<String, DecisionsShown>,
+    /// Which messages their readers have lately.
+    taken: Marks,
     /// The lines of no kind this co knows, folded into nothing.
     unknown: Unknown,
 }
@@ -998,20 +1200,23 @@ impl Index {
             Record::Sent(sent) => {
                 self.highest = self.highest.max(Some(sent.id));
                 self.recent.add(sent.clone());
+                self.lately.add(sent);
                 self.places += 1;
                 let place = self.places;
                 self.sent.insert(sent.id, at);
                 self.traffic.add(sent);
-                let own = self.inbox(&sent.sender);
                 if let Some(reply) = sent.reply {
-                    own.resolved(reply);
+                    let holder = sent.moved_from.as_ref().unwrap_or(&sent.sender);
+                    self.inbox(holder).resolved(reply);
                 }
+                let own = self.inbox(&sent.sender);
                 if sent.reaches(&sent.sender) {
                     own.got(sent, place);
                 }
                 for (n, to) in sent.to.iter().enumerate() {
                     // A line folds once into each member it names, however often it names it.
-                    if *to != sent.sender && !sent.to[..n].contains(to) {
+                    // An answer to the owner's word is read on the page: no session has its inbox.
+                    if *to != sent.sender && !sent.to[..n].contains(to) && to.parse::<WordId>().is_err() {
                         let asks = self.asking && sent.asks(to);
                         if asks {
                             self.asked.insert(sent.id);
@@ -1026,6 +1231,9 @@ impl Index {
                         }
                     }
                 }
+                if sent.notice {
+                    self.noted.extend(sent.follows);
+                }
                 match sent.reply {
                     Some(reply) if sent.answer => {
                         self.answered.insert(reply);
@@ -1034,12 +1242,15 @@ impl Index {
                     // A hand: the handed ask is answered when the ask it logged is, so a park waits for that one.
                     Some(reply) if self.asking => {
                         self.handed.insert(reply, sent.id);
+                        if self.noted.contains(&reply) {
+                            self.noted.insert(sent.id);
+                        }
                         self.passed(&Until::Answer(reply), Until::Answer(sent.id));
                     }
                     Some(_) | None => {}
                 }
             }
-            Record::Read(Read { id, reader, .. }) => self.inbox(reader).read(*id),
+            Record::Read(Read { id, reader, at }) => self.inbox(reader).read(*id, *at),
             Record::Parked(Parked { id, by, until, .. }) => {
                 let until = match until {
                     Until::Answer(answered) => Until::Answer(self.latest(*answered)),
@@ -1057,8 +1268,9 @@ impl Index {
             Record::Settled(Settled { pr, .. }) => self.came(&Until::Settled(pr.clone())),
             Record::MergeLine(line) => self.merging.entry(line.pr.clone()).or_default().push(line.clone()),
             Record::Merged(Merged { pr, .. }) => {
+                self.offered.remove(pr);
                 for line in self.merging.remove(pr).unwrap_or_default() {
-                    self.merged(line.id);
+                    self.closed(line.id);
                 }
             }
             Record::Gated(Switch { at, .. }) => {
@@ -1068,29 +1280,138 @@ impl Index {
                 })
             }
             Record::Ungated(_) => self.gate = None,
-            Record::Awaited(item) => {
+            Record::SelfMergeOn(switch) => self.self_merge = Some(switch.clone()),
+            Record::SelfMergeOff(_) => self.self_merge = None,
+            Record::PrHeld(hold) => {
+                self.list_changes += 1;
+                let holds = self.holds.entry(hold.pr.clone()).or_default();
+                holds.retain(|held| held.by != hold.by);
+                holds.push(hold.clone());
+            }
+            Record::PrUnheld(PrUnhold { pr, holder, .. }) => {
+                self.list_changes += 1;
+                if let Some(holds) = self.holds.get_mut(pr) {
+                    holds.retain(|held| held.by != *holder);
+                }
+            }
+            Record::Awaited(item) | Record::AwaitedChoice(item) => {
                 self.last_item = self.last_item.max(item.n);
                 self.list_changes += 1;
                 self.items.insert(item.n, item.clone());
+                self.offers(item.button.as_ref());
+                self.places(item.n, item.details.as_ref());
             }
-            Record::AwaitedDone(AwaitedDone { n, ending, .. }) => {
+            Record::AwaitedEdited(edited) => {
                 self.list_changes += 1;
-                if let Some(Awaited { by, link: Some(pr), .. }) = self.items.remove(n)
+                self.offers(edited.button.as_ref());
+                if let Some(item) = self.items.get_mut(&edited.n) {
+                    edited.write_on(item);
+                    self.rewritten.insert(edited.n, edited.at);
+                    self.places(edited.n, Some(&edited.details));
+                }
+                self.presses.edited(edited.n);
+            }
+            Record::AwaitedLater(later) => {
+                self.list_changes += 1;
+                if self.items.contains_key(&later.n) {
+                    self.later.entry(later.n).or_default().push(later.clone());
+                }
+            }
+            Record::AwaitedDone(AwaitedDone { n, at, ending }) => {
+                self.list_changes += 1;
+                self.later.remove(n);
+                if let Some(Awaited { by, link: Some(pr), .. }) = self.ends(*n, *at, EndedBy::Item(ending.clone()))
                     && matches!(ending, Ending::Merged(_))
                 {
                     self.merge_told.entry(pr).or_default().insert(by);
                 }
+                self.presses.left(*n);
             }
-            Record::AwaitedRunDone(AwaitedRunDone { n, ending, .. }) => {
+            Record::AwaitedRunDone(AwaitedRunDone { n, at, ending }) => {
                 self.list_changes += 1;
-                if let Some(Awaited { by, run: Some(run), .. }) = self.items.remove(n)
+                self.later.remove(n);
+                if let Some(Awaited { by, run: Some(run), .. }) = self.ends(*n, *at, EndedBy::Run(ending.clone()))
                     && matches!(ending, RunEnding::Approved(_))
                 {
                     self.approved_runs.entry(run.link).or_default().insert(by);
                 }
+                self.presses.left(*n);
+            }
+            Record::Pressed(step) => {
+                self.list_changes += 1;
+                let by = self.items.get(&step.n).map(|item| item.by.as_str());
+                self.presses.started(step, by);
+                self.lists
+                    .retain(|_, kept| !kept.list.is_ended() || kept.act(step.n).is_none());
+            }
+            Record::PressSeen(read) => {
+                self.list_changes += 1;
+                let done = self
+                    .presses
+                    .seen(read)
+                    .filter(|press| press.is_done())
+                    .and_then(PressedAct::act);
+                // A press that is done ends its item, whatever the item waits on, and its manager was told so.
+                if let Some(act) = done
+                    && let Some(Awaited { by, .. }) = self.ends(read.n, read.at, EndedBy::Press(act.clone()))
+                {
+                    match act {
+                        Act::Merge { pr, .. } => {
+                            self.merge_told.entry(pr).or_default().insert(by);
+                        }
+                        Act::ApproveRun { run, .. } => {
+                            self.approved_runs.entry(run).or_default().insert(by);
+                        }
+                        Act::Approve { .. }
+                        | Act::StartWorkflow { .. }
+                        | Act::Rerun { .. }
+                        | Act::PublishRelease { .. } => {}
+                    }
+                }
+                if !self.items.contains_key(&read.n) {
+                    self.presses.left(read.n);
+                }
+            }
+            Record::PressedList(line) => {
+                self.list_changes += 1;
+                if line.n > self.last_list {
+                    self.last_list = line.n;
+                    self.lists.retain(|_, kept| !kept.list.is_ended());
+                }
+                match &line.kept {
+                    Some(kept) => self.lists.insert(line.n, kept.clone()),
+                    None => self.lists.remove(&line.n),
+                };
             }
             Record::RunEnded(RunEnded { run, .. }) => {
                 self.approved_runs.remove(run);
+            }
+            Record::QuestionAsked(asked) => self.questions.asked(asked),
+            Record::QuestionPassed(passed) => {
+                let ask = self.questions.passed(passed);
+                self.moved_on(ask);
+            }
+            Record::QuestionPutToOwner(put) => {
+                let ask = self.questions.put_to_owner(put);
+                self.moved_on(ask);
+            }
+            Record::QuestionDecided(decided) => self.questions.decided(decided),
+            Record::QuestionEnded(ended) => {
+                if let Some(ask) = self.questions.end(ended) {
+                    self.closed(ask);
+                }
+            }
+            Record::DecisionsShown(shown) => {
+                self.decisions_shown.insert(shown.member.clone(), shown.clone());
+            }
+            Record::Taken(taken) => {
+                let inbox = self.inbox(&taken.by);
+                if inbox.ask(taken.id).is_some() {
+                    inbox.resolved(taken.id);
+                    self.answered.insert(taken.id);
+                    self.came(&Until::Answer(taken.id));
+                }
+                self.taken.add(taken);
             }
             Record::Genesis(_) => self.asking = true,
             // `open` folds the record an imported line keeps; a meeting reached its members as the messages about it.
@@ -1102,9 +1423,20 @@ impl Index {
         self.inboxes.entry(member.to_owned()).or_default()
     }
 
-    /// Answers the merge line `id` by its pull request's merge: it leaves the queue of whoever holds it, the last
-    /// member it was handed to, and each ask parked until its answer returns.
-    fn merged(&mut self, id: MessageId) {
+    /// Takes `ask`, which carried a question until it went on, out of every queue: whoever it reached has it no more.
+    fn moved_on(&mut self, ask: Option<MessageId>) {
+        let Some(ask) = ask else {
+            return;
+        };
+        let ask = self.latest(ask);
+        for inbox in self.inboxes.values_mut() {
+            inbox.resolved(ask);
+        }
+    }
+
+    /// Answers the ask `id` by what it asked for, a merge or a question's end: it leaves the queue of whoever holds it,
+    /// the last member it was handed to, and each ask parked until its answer returns.
+    fn closed(&mut self, id: MessageId) {
         let held = self.latest(id);
         if !self.answered.insert(held) {
             return;
@@ -1128,6 +1460,33 @@ impl Index {
             self.inbox(&member).reparked(event, &instead);
             self.waiting.entry(instead.clone()).or_default().push(member);
         }
+    }
+
+    /// Takes the item `n` off the owner's list, which `by` ended at `at`; none where it is off already. One of a task
+    /// is kept for what was done in it.
+    fn ends(&mut self, n: u32, at: At, by: EndedBy) -> Option<Awaited> {
+        let item = self.items.remove(&n)?;
+        self.rewritten.remove(&n);
+        if self.item_tasks.contains_key(&n) {
+            let item = item.clone();
+            self.ended.insert(n, EndedItem { item, at, by });
+        }
+        Some(item)
+    }
+
+    /// Notes the head that `button` merges or approves.
+    fn offers(&mut self, button: Option<&Act>) {
+        if let Some(Act::Merge { pr, head, .. } | Act::Approve { pr, head }) = button {
+            self.offered.entry(pr.clone()).or_default().insert(head.clone());
+        }
+    }
+
+    /// Notes the task that `details` puts the item `n` in.
+    fn places(&mut self, n: u32, details: Option<&Details>) {
+        match details.and_then(|details| details.task.clone()) {
+            Some(task) => self.item_tasks.insert(n, task),
+            None => self.item_tasks.remove(&n),
+        };
     }
 
     /// The ask whose answer settles `id`: the last of the chain of hands from it. Each hand logs a newer id than the
@@ -1157,13 +1516,19 @@ impl Index {
             if !line.trim_ascii().is_empty() {
                 let record = file.record(line, number)?;
                 match record {
-                    Record::Unknown => self.unknown.count(file.kind(line, number)?),
+                    Record::Unknown => self.skips(file.kind(line, number)?),
                     record => self.add(&record, LineAt::of(Part::History, at, number, line)),
                 }
             }
             Ok(true)
         })?;
         Ok(hex::encode(hash.finalize()))
+    }
+
+    /// Passes over a line of `kind`, which this co does not know: nothing merges by itself after it.
+    fn skips(&mut self, kind: String) {
+        self.unknown.count(kind);
+        self.self_merge = None;
     }
 }
 

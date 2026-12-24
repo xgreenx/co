@@ -5,11 +5,12 @@ use co_cli::cmd::ledger::Office;
 use co_cli::cmd::ledger::decision::{Added, DecisionAdd, ReachFlags, Replaces};
 use co_cli::cmd::staff::{CardArgs, CardText, Desk, Stands};
 use co_core::company::{OWNER, OWNER_WORD};
-use co_core::{At, Blocker, Config, Home, HookRoom, Joined, MANAGER, Refusal};
+use co_core::{At, Blocker, Config, Home, HookRoom, Joined, MANAGER, Refusal, TaskId};
 use co_fixtures::member_name;
 use co_fixtures::tasks::{TaskFolder, session, step};
 use co_messages::messages::record::Wake;
 use co_messages::queue::Item;
+use co_store::raised::{self, Raised, RaisedId, TaskQuestions};
 use co_store::roster::{Change, FOLDER, Session};
 use co_store::store::CURRENT;
 use co_store::task::Step;
@@ -17,6 +18,8 @@ use std::cell::Cell;
 use std::error::Error;
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
+
+use crate::msg::Scripted;
 
 type Outcome = Result<(), Box<dyn Error>>;
 
@@ -32,6 +35,8 @@ const CO: &str = "/opt/co/bin/co";
 struct Said {
     answer: Result<Option<String>, String>,
     items: Result<Vec<Item>, String>,
+    decided: Result<Option<String>, String>,
+    questions: Result<TaskQuestions, String>,
     asked: Cell<u32>,
 }
 
@@ -43,6 +48,14 @@ impl Stands for Said {
 
     fn items(&self) -> Result<Vec<Item>, Refusal> {
         self.items.clone().map_err(Refusal::new)
+    }
+
+    fn questions(&self, _: &[TaskId]) -> Result<TaskQuestions, Refusal> {
+        self.questions.clone().map_err(Refusal::new)
+    }
+
+    fn decided(&self, _: HookRoom) -> Result<Option<String>, Refusal> {
+        self.decided.clone().map_err(Refusal::new)
     }
 }
 
@@ -63,6 +76,8 @@ impl Hall {
         let daemon = Said {
             answer: Ok(None),
             items: Ok(Vec::new()),
+            decided: Ok(None),
+            questions: Ok(TaskQuestions::default()),
             asked: Cell::new(0),
         };
         Hall {
@@ -78,6 +93,8 @@ impl Hall {
         let daemon = Said {
             answer: answer.map(|line| line.map(str::to_owned)).map_err(str::to_owned),
             items: Ok(Vec::new()),
+            decided: Ok(None),
+            questions: Ok(TaskQuestions::default()),
             asked: Cell::new(0),
         };
         Hall { daemon, ..self }
@@ -127,8 +144,8 @@ impl Hall {
     /// A decision of the task that the owner took on `said`, as the manager gives it.
     fn decision(&self, said: &str, words: &str) -> DecisionAdd {
         DecisionAdd {
-            said: said.parse().expect("a day"),
-            source: format!("chat:{}", said.replace('-', "")).parse().expect("a place"),
+            said: Some(said.parse().expect("a day")),
+            source: Some(format!("chat:{}", said.replace('-', "")).parse().expect("a place")),
             settles: format!("{said} settles it"),
             task: self.task.parse().ok(),
             reach: ReachFlags {
@@ -139,6 +156,8 @@ impl Hall {
             replaces: Some(Replaces::Nothing),
             words: Some(words.to_owned()),
             words_file: None,
+            word: None,
+            keeps: None,
         }
     }
 
@@ -154,7 +173,7 @@ impl Hall {
             decisions_md: self.folder.root().join("decisions.md"),
             now: NOW.parse::<At>()?,
         };
-        match add.run(&office).map_err(Refusal::from)? {
+        match add.run(&office, &Scripted::new()).map_err(Refusal::from)? {
             Added::Recorded(_) => Ok(()),
             Added::Asked(asked) => Err(asked.to_string().into()),
         }
@@ -175,6 +194,7 @@ impl Hall {
             to: to.into(),
             options: Vec::new(),
             recommend: String::new(),
+            details: None,
         };
         self.folder
             .append(&self.task, &session("local_developer"), blocker.into(), None)?;
@@ -219,12 +239,49 @@ fn a_manager_reads_what_is_open_and_the_decisions_in_force() -> Outcome {
     hall.block("B2", MANAGER, "which release\ntakes it")?;
     hall.block("B3", "architect", "the shape of the index")?;
     let card = CardText {
-        text: include_str!("../staff/manager.txt").replace("OWNER", OWNER),
+        text: include_str!("../staff/manager.txt").replace("OWNER", &OWNER),
         standing: false,
         role: Some(MANAGER.to_owned()),
     };
     assert_eq!(hall.card("manager", true)?, card);
     assert_eq!(hall.card("manager", false)?, card, "by hand");
+    Ok(())
+}
+
+/// Breaks, each in turn: read the blockers alone; list a question for another role; or keep silent where the questions
+/// are not known.
+#[test]
+fn a_manager_s_card_lists_the_questions_it_answers() -> Outcome {
+    let mut hall = Hall::open();
+    let asked = [
+        ("Q-0001", MANAGER, "which lamp"),
+        ("Q-0002", "architect", "which shape"),
+    ];
+    let raised = asked.into_iter().map(|(id, to, what)| -> Result<_, Box<dyn Error>> {
+        let raised = Raised {
+            id: RaisedId::Question(id.parse()?),
+            to: to.to_owned(),
+            since: "2026-12-18T02:00:00+00:00".parse()?,
+            blocks: true,
+            stands: raised::Stands::Open {
+                asker: "local_developer".to_owned(),
+                what: what.to_owned(),
+                beside: Vec::new(),
+            },
+        };
+        Ok((hall.task.parse()?, raised))
+    });
+    hall.daemon.questions = Ok(raised.collect::<Result<_, Box<dyn Error>>>()?);
+    let text = hall.card("manager", true)?.text;
+    assert!(
+        text.contains("T-0001 Q-0001: which lamp (waits on you since 2026-12-18)"),
+        "{text}"
+    );
+    assert!(!text.contains("which shape"), "{text}");
+    hall.daemon.questions = Err("the daemon does not answer".to_owned());
+    let text = hall.card("manager", true)?.text;
+    let line = "whether a question holds a task is not known: the daemon does not answer";
+    assert!(text.contains(line), "{text}");
     Ok(())
 }
 
@@ -278,11 +335,17 @@ fn a_manager_s_card_says_when_its_queue_did_not_read() -> Outcome {
 /// Break: give open items all the room; decisions are left out.
 #[test]
 fn a_manager_s_hook_card_fits_one_hook_s_output_and_counts_the_rest() -> Outcome {
-    const EACH: usize = 60;
+    const BLOCKS: usize = 28;
+    const DECISIONS: usize = 12;
     let hall = Hall::open().saying(Ok(Some("a stop of yours stands")));
-    for n in 0..EACH {
+    for n in 0..BLOCKS {
         hall.block(&format!("B{n}"), MANAGER, &format!("{} end-{n}", "word ".repeat(50)))?;
-        hall.decide(&format!("2026-12-{:02}", n % 17 + 1), &"said ".repeat(3))?;
+    }
+    for n in 0..DECISIONS {
+        hall.record(DecisionAdd {
+            settles: "settled ".repeat(30),
+            ..hall.decision(&format!("2026-12-{:02}", n + 1), "said")
+        })?;
     }
     let whole = hall.card("manager", false)?.text;
     let hooked = hall.card("manager", true)?.text;
@@ -306,14 +369,14 @@ fn a_manager_s_hook_card_fits_one_hook_s_output_and_counts_the_rest() -> Outcome
     }
     let blocks = shown.lines().filter(|line| line.contains("(waits on you ")).count();
     let decisions = shown.lines().filter(|line| line.starts_with("  P-")).count();
-    assert!(blocks > 0 && blocks < EACH, "{blocks} blocks");
-    assert_eq!(decisions, EACH, "every decision fits the half open items leave");
+    assert!(blocks > 0 && blocks < BLOCKS, "{blocks} blocks");
+    assert_eq!(decisions, DECISIONS, "every decision fits the half open items leave");
     assert_eq!(
         last,
         format!(
             "Left out: {} open items and {} decisions; `/opt/co/bin/co staff card` prints every one.",
-            EACH - blocks,
-            EACH - decisions
+            BLOCKS - blocks,
+            DECISIONS - decisions
         )
     );
     assert!(!whole.contains("Left out"), "{whole}");
@@ -457,6 +520,24 @@ fn a_session_off_the_staff_reads_nothing_and_is_refused_without_the_hook() -> Ou
     assert_eq!(
         refused.as_deref(),
         Some("this session is not on the staff: its manager puts it there with `co staff hire`")
+    );
+    Ok(())
+}
+
+/// Break: leave the decisions out of a member's card, and a session after a compaction works past them.
+#[test]
+fn a_member_s_card_ends_with_the_decisions_for_its_rows() -> Outcome {
+    let mut hall = Hall::open();
+    hall.hire(NOW.parse()?)?;
+    let before = hall.card("developer", true)?.text;
+    let decided = "1 decision holds:\n- the page is blue";
+    hall.daemon.decided = Ok(Some(decided.to_owned()));
+    assert_eq!(hall.card("developer", true)?.text, format!("{before}\n\n{decided}\n"));
+    hall.daemon.decided = Err("no daemon".to_owned());
+    let text = hall.card("developer", true)?.text;
+    assert!(
+        text.contains("were not read: no daemon. `co decision list <task> --row <row>`"),
+        "{text}"
     );
     Ok(())
 }

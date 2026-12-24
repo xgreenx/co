@@ -8,6 +8,7 @@ mod form;
 mod near;
 mod place;
 mod quotation;
+mod showing;
 
 pub use form::{
     AnyOf, Checked, Event, Form, How, Known, KnownError, Needed, NoForm, On, Program, Shown, Text, TextError, Topic,
@@ -16,6 +17,7 @@ pub use form::{
 pub use near::{Near, Topics};
 pub use place::{Place, Source};
 pub use quotation::Quotation;
+pub use showing::{Showing, Showings};
 
 use co_core::{Approvals, At, NoteId, Refusal};
 use co_store::task::Tasks;
@@ -177,17 +179,7 @@ enum Row {
     },
 }
 
-impl fmt::Display for Ending {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(match self {
-            Ending::Refused => "refused",
-            Ending::Overturned => "overturned",
-            Ending::Built => "built",
-            Ending::Wrong => "wrong",
-            Ending::Unhelpful => "unhelpful",
-        })
-    }
-}
+co_core::named!(Ending);
 
 impl fmt::Display for State {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {

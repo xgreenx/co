@@ -4,6 +4,7 @@ description = "Role cards, their pinned exports and each product repository's pl
 version = "0.1.0"
 edition.workspace = true
 rust-version.workspace = true
+license.workspace = true
 publish.workspace = true
 
 [package.metadata.co]
@@ -15,8 +16,8 @@ test = false
 [dependencies]
 co-core.workspace = true
 co-github.workspace = true
-co-ledger.workspace = true
 co-store.workspace = true
+co-sys.workspace = true
 globset.workspace = true
 # hex: object ids inside git's tree objects and blob ids.
 hex.workspace = true

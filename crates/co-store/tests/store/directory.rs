@@ -2,12 +2,15 @@
 //! a task no answer on what they learned, and who a task's moves skip or add.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::fs;
 use std::time::Duration;
 
 use co_core::{
     Assigned, At, Blocker, Body, Build, CompanySession, Created, Decision, Event, Joined, PrLinked, Resolved,
     StepTaken, Verdict,
 };
+use co_fixtures::Suite;
+use co_store::raised::{Raised, RaisedId, Stands, TaskQuestions};
 use co_store::roster::{CLAUDE, Change, Directory, Roster, Session};
 use co_store::task::Task;
 
@@ -142,8 +145,9 @@ fn members(set: &BTreeSet<&str>) -> Vec<String> {
 
 #[test]
 fn a_task_is_quiet_with_a_pr_no_changes_verdict_and_nobody_blocked() {
-    assert!(task("T-0001", linked()).quiet());
-    assert!(!task("T-0001", []).quiet(), "no PR");
+    let quiet = |task: &Task| TaskQuestions::default().quiet(task);
+    assert!(quiet(&task("T-0001", linked())));
+    assert!(!quiet(&task("T-0001", [])), "no PR");
     let blocker = Blocker {
         id: "B1".into(),
         role: "developer".into(),
@@ -151,6 +155,7 @@ fn a_task_is_quiet_with_a_pr_no_changes_verdict_and_nobody_blocked() {
         to: "manager".into(),
         options: Vec::new(),
         recommend: String::new(),
+        details: None,
     };
     let resolved = Resolved {
         blocker: "B1".into(),
@@ -159,15 +164,28 @@ fn a_task_is_quiet_with_a_pr_no_changes_verdict_and_nobody_blocked() {
     let blocked = linked()
         .into_iter()
         .chain([(DEV, blocker.into()), (MGR, resolved.into())]);
-    assert!(!task("T-0001", blocked).quiet(), "a resolved blocker");
+    assert!(!quiet(&task("T-0001", blocked)), "a resolved blocker");
+    let after = |blocks| -> TaskQuestions {
+        let raised = Raised {
+            id: RaisedId::Question("Q-0001".parse().expect("an id")),
+            to: "manager".to_owned(),
+            since: AT.parse().expect("a moment"),
+            blocks,
+            stands: Stands::Ended(AT.parse().expect("a moment")),
+        };
+        [("T-0001".parse().expect("an id"), raised)].into_iter().collect()
+    };
+    let linked_ = task("T-0001", linked());
+    assert!(!after(true).quiet(&linked_), "a blocking question that ended");
+    assert!(after(false).quiet(&linked_), "a question that blocks nothing");
     let route = linked()
         .into_iter()
         .chain([(ARCH, verdict("route", None, "architect", Decision::Changes))]);
-    assert!(!task("T-0001", route).quiet(), "the route sent back");
+    assert!(!quiet(&task("T-0001", route)), "the route sent back");
     let own = linked()
         .into_iter()
         .chain([(DEV, verdict(URL, Some("b"), "developer", Decision::Changes))]);
-    assert!(!task("T-0001", own).quiet(), "the PR author's own change request");
+    assert!(!quiet(&task("T-0001", own)), "the PR author's own change request");
 }
 
 /// A quiet task closes with its manager's row alone; once it was sent back every member owes but its standing team
@@ -181,16 +199,17 @@ fn the_members_owing_no_answer_are_the_quiet_tasks_and_the_standing_leads_the_br
         Hand::of("arch-2", ARCH, "architect").hired(CLAUDE),
         fired("arch-2"),
     ]);
+    let none = TaskQuestions::default();
     let quiet = task("T-0001", linked());
-    let owe_none = staff.owe_none(&quiet, &build).expect("the roles");
+    let owe_none = staff.owe_none(&quiet, &none, &build).expect("the roles");
     assert_eq!(members(&owe_none), [ARCH, DEV, LEAD, RED]);
     let sent_back = linked()
         .into_iter()
         .chain([(LEAD, verdict(URL, Some("a"), "team-lead", Decision::Changes))]);
     let sent_back = task("T-0001", sent_back);
-    let owe_none = staff.owe_none(&sent_back, &build).expect("the roles");
+    let owe_none = staff.owe_none(&sent_back, &none, &build).expect("the roles");
     assert_eq!(members(&owe_none), [ARCH, LEAD, RED]);
-    let nobody_standing = roster(&[]).owe_none(&sent_back, &build).expect("the roles");
+    let nobody_standing = roster(&[]).owe_none(&sent_back, &none, &build).expect("the roles");
     assert_eq!(
         members(&nobody_standing),
         [RED],
@@ -444,15 +463,6 @@ fn a_task_member_never_on_the_staff_stays_one_beside_a_namesake() {
     assert_eq!(directory.resolve("developer").expect("a role"), [DEV, "local_new"]);
 }
 
-/// A member reassigned keeps its place and takes its new role.
-#[test]
-fn a_tasks_managers_are_its_members_holding_the_role_in_the_order_assigned() {
-    let second = (MGR, Hand::of("", "local_m2", "manager").assigned());
-    assert_eq!(task("T-0001", [second.clone()]).managers(), [MGR, "local_m2"]);
-    let first_now_developer = (MGR, Hand::of("", MGR, "developer").assigned());
-    assert_eq!(task("T-0001", [second, first_now_developer]).managers(), ["local_m2"]);
-}
-
 #[test]
 fn an_address_that_is_a_member_id_or_a_session_name_is_no_role() {
     let directory = Directory {
@@ -461,4 +471,30 @@ fn an_address_that_is_a_member_id_or_a_session_name_is_no_role() {
         ..Directory::default()
     };
     assert!(!directory.is_role("developer"));
+}
+
+/// A message to a role goes to its holders by its key and by what the company calls it, and is kept under the key; a
+/// name that a member has and a role is called reaches neither, and the refusal names both. Break: keep the address as
+/// it was typed, look a role up by its key alone, or leave out the look for both.
+#[test]
+fn a_role_called_otherwise_is_addressed_by_both_names_unless_a_member_has_one() {
+    let suite = Suite::open().expect("a folder");
+    let roles = "[role.manager]\ncalled = \"chef\"\n[role.developer]\ncalled = \"engineer\"\n\
+                 [role.architect]\ncalled = \"ruby-1\"\n";
+    fs::write(suite.root().join("roles.toml"), roles).expect("the roles are written");
+    let called = Build::at(suite.root()).role_names().expect("the names read");
+    let directory = directory().calling(called);
+    for typed in ["chef", "manager"] {
+        assert_eq!(directory.address(typed), "manager");
+        assert_eq!(directory.resolve(typed).expect("the role"), [MGR]);
+    }
+    assert!(directory.is_role("engineer"), "by what it is called");
+    assert_eq!(
+        directory.resolve("ruby-1").expect_err("both have it").to_string(),
+        format!(
+            "ruby-1 names the member {RED} and is what role.architect is called: call the role otherwise in roles.toml, \
+             or write to {RED} or architect"
+        )
+    );
+    assert_eq!(directory.resolve(RED).expect("the member"), [RED]);
 }

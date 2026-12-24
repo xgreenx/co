@@ -1,0 +1,648 @@
+//! A harness member's launcher, run against an `sh` script standing in for a vendor's CLI: one process per summon,
+//! resumed on the conversation the first one named, at its turn's start or end, a crash loop's halt and its one
+//! notice, the lock, the reload and the memories a summon carries.
+
+use std::ffi::OsString;
+use std::fs::{self, OpenOptions};
+use std::io::{self, Read, Write};
+use std::net::Shutdown;
+use std::os::unix::net::UnixStream;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard};
+use std::thread;
+use std::time::Duration;
+
+use co_adapters::usage::{ReadUsage, UsageRead};
+use co_adapters::{Adapter, AdapterError, Card, Conversation, Ended, Heard, Output, Turn, Vendor, Written};
+use co_core::daemon::Unanswered;
+use co_core::{CompanySession, LauncherRecord, LimitWindow, PlanLimit};
+use co_fixtures::member_name;
+use co_messages::envelope::MessageId;
+use co_staff::doorbell::{Doorbell, RING_TIMEOUT};
+use co_staff::harness::launcher::{Exit, Launch, LaunchError, Mail, Stopper, Timing, Unread};
+use tempfile::TempDir;
+
+/// A CLI that names its conversation, keeps the summon's prompt, and ends its turn.
+const DONE: &str = r#"conv=${1:-c-$$}
+echo "resume=$1 env=$ZV_ENV" >> "$HOME/starts"
+echo "started $conv"
+cat >> "$HOME/prompts"
+echo "ended done"
+"#;
+
+/// A CLI that exits before its turn ends.
+const CRASH: &str = r#"echo "resume=$1" >> "$HOME/starts"
+exit 3
+"#;
+
+/// A CLI that has lost each conversation it resumes, and starts a new one otherwise.
+const FORGETFUL: &str = r#"echo "resume=$1" >> "$HOME/starts"
+if [ -n "$1" ]; then echo "no such thread" >&2; exit 1; fi
+echo "started c-$$"
+cat >> "$HOME/prompts"
+echo "ended done"
+"#;
+
+/// A CLI that names its conversation only as its turn ends.
+const FINISHING: &str = r#"echo "resume=$1" >> "$HOME/starts"
+cat >> "$HOME/prompts"
+echo "finished ${1:-c-$$}"
+"#;
+
+/// A CLI that names its conversation and then prints nothing.
+const SILENT: &str = r#"echo "resume=$1" >> "$HOME/starts"
+echo "started ${1:-c-$$}"
+exec sleep 30
+"#;
+
+const FAST: Timing = Timing {
+    backoff_first: Duration::from_millis(10),
+    backoff_max: Duration::from_millis(40),
+    crash_window: Duration::from_secs(60),
+    crash_ends: 3,
+    turn_quiet: Duration::from_secs(10),
+    limit_first: Duration::from_millis(10),
+    limit_max: Duration::from_millis(40),
+    stop: Duration::from_secs(2),
+};
+
+/// How long a test waits for a step of the launcher before it fails.
+const PATIENCE: Duration = Duration::from_secs(15);
+
+/// The vendor's adapter, its CLI an `sh` script, each done turn noted in the mailbox.
+struct Script {
+    sh: &'static str,
+    mailbox: Mailbox,
+}
+
+impl Adapter for Script {
+    fn vendor(&self) -> Vendor {
+        Vendor::Kimi
+    }
+
+    fn env(&self) -> Vec<(&'static str, String)> {
+        vec![("ZV_ENV", "set".to_owned())]
+    }
+
+    fn setup(&mut self, card: &Card, _home: &Path) -> Result<Vec<Written>, AdapterError> {
+        Ok(vec![Written {
+            path: PathBuf::from("agent/card.md"),
+            text: card.text.clone(),
+        }])
+    }
+
+    fn skills(&self) -> PathBuf {
+        PathBuf::from("agent/skills")
+    }
+
+    fn turn(&mut self, _card: &Card, conversation: Option<&Conversation>, prompt: &str) -> Result<Turn, AdapterError> {
+        let resumed = conversation
+            .map(|conversation| conversation.0.clone())
+            .unwrap_or_default();
+        Ok(Turn {
+            argv: ["/bin/sh", "-c", self.sh, "sh", &resumed].map(OsString::from).into(),
+            stdin: format!("{prompt}\n").into_bytes(),
+        })
+    }
+
+    fn heard(&mut self, from: Output, line: &str) -> Option<Heard> {
+        if let Some(conversation) = line.strip_prefix("started ") {
+            return Some(Heard::Started(Conversation(conversation.to_owned())));
+        }
+        if let Some(conversation) = line.strip_prefix("finished ") {
+            self.mailbox.step(|steps| steps.done += 1);
+            return Some(Heard::Finished(Conversation(conversation.to_owned())));
+        }
+        match (from, line) {
+            (Output::Stdout, "ended done") => {
+                self.mailbox.step(|steps| steps.done += 1);
+                Some(Heard::Ended(Ended::Done))
+            }
+            (Output::Stderr, "no such thread") => Some(Heard::Lost),
+            (Output::Stderr, _) => None,
+            (Output::Stdout, _) => Some(Heard::Unread(line.to_owned())),
+        }
+    }
+
+    fn usage(&self) -> Box<dyn ReadUsage> {
+        Box::new(Plan)
+    }
+}
+
+/// The vendor's report of its plan's usage: one limit, each read noted in the CLI's home with the env it was given.
+struct Plan;
+
+impl Plan {
+    fn limit() -> PlanLimit {
+        PlanLimit {
+            group: "code".to_owned(),
+            window: LimitWindow::Week,
+            used: 0.25,
+            reset: Some("2026-12-21T00:00:00Z".parse().expect("a time")),
+        }
+    }
+}
+
+impl ReadUsage for Plan {
+    fn read(&self, home: &Path, env: &[(&'static str, String)]) -> Result<UsageRead, AdapterError> {
+        let path = home.join("reads");
+        let noted = OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(&path)
+            .and_then(|mut reads| writeln!(reads, "{env:?}"));
+        noted.map_err(|source| AdapterError::Io { path, source })?;
+        Ok(UsageRead {
+            limits: vec![Plan::limit()],
+            answer: "{}".to_owned(),
+        })
+    }
+}
+
+/// The daemon, which the launcher's steps reach: a test waits on them here.
+#[derive(Clone, Default)]
+struct Mailbox {
+    steps: Arc<Mutex<Steps>>,
+    stepped: Arc<Condvar>,
+}
+
+/// The ids the daemon answers, and what the launcher did.
+#[derive(Default)]
+struct Steps {
+    unread: Vec<MessageId>,
+    /// How often the launcher asked for unread messages.
+    asks: usize,
+    /// How many turns the CLI ended as done.
+    done: usize,
+    /// How many of them were over at the launcher's last ask: their process gone, their record kept.
+    over: usize,
+    /// The managers' notices.
+    told: Vec<String>,
+}
+
+impl Mailbox {
+    fn holding(ids: &[u64]) -> Mailbox {
+        let mailbox = Mailbox::default();
+        mailbox.hold(ids);
+        mailbox
+    }
+
+    fn hold(&self, ids: &[u64]) {
+        let ids = ids
+            .iter()
+            .map(|id| format!("M-{id:04}").parse().expect("a message id"))
+            .collect();
+        self.step(|steps| steps.unread = ids);
+    }
+
+    fn told(&self) -> Vec<String> {
+        self.steps().told.clone()
+    }
+
+    fn steps(&self) -> MutexGuard<'_, Steps> {
+        self.steps.lock().expect("the steps")
+    }
+
+    /// Notes a step and wakes the test that waits for one.
+    fn step<T>(&self, step: impl FnOnce(&mut Steps) -> T) -> T {
+        let noted = step(&mut self.steps());
+        self.stepped.notify_all();
+        noted
+    }
+
+    /// Waits until `reached` holds of the steps, or fails the test naming `what`.
+    fn wait(&self, what: &str, reached: impl Fn(&Steps) -> bool) {
+        let (steps, waited) = self
+            .stepped
+            .wait_timeout_while(self.steps(), PATIENCE, |steps| !reached(steps))
+            .expect("the steps");
+        drop(steps);
+        assert!(!waited.timed_out(), "waited {PATIENCE:?} for {what}");
+    }
+
+    /// Waits until the launcher asked for unread messages `asks` times.
+    fn asked(&self, asks: usize) {
+        self.wait(&format!("ask {asks}"), |steps| steps.asks >= asks);
+    }
+
+    /// Waits until done turn `turn` is over and the launcher asked for the next messages.
+    fn over(&self, turn: usize) {
+        self.wait(&format!("the end of done turn {turn}"), |steps| steps.over >= turn);
+    }
+}
+
+impl Mail for Mailbox {
+    fn unread(&self) -> Result<Unread, Unanswered> {
+        let ids = self.step(|steps| {
+            steps.asks += 1;
+            steps.over = steps.done;
+            steps.unread.clone()
+        });
+        Ok(match ids.is_empty() {
+            true => Unread::Nothing,
+            false => Unread::Ids(ids),
+        })
+    }
+
+    fn tell_managers(&self, text: &str) -> Result<(), Unanswered> {
+        self.step(|steps| steps.told.push(text.to_owned()));
+        Ok(())
+    }
+}
+
+/// The folders one launcher keeps: its own, the member's work, the skills, and the ring sockets'.
+struct Place {
+    root: TempDir,
+    sockets: TempDir,
+    doorbell: Doorbell,
+}
+
+impl Place {
+    fn new() -> Place {
+        let root = tempfile::tempdir().expect("a temp folder");
+        // A socket's path holds at most 104 bytes on macOS.
+        let sockets = tempfile::Builder::new()
+            .prefix("zv")
+            .tempdir_in("/tmp")
+            .expect("a sockets folder");
+        let doorbell = Doorbell::at(sockets.path(), RING_TIMEOUT);
+        for folder in ["work", "skills/plain-words"] {
+            fs::create_dir_all(root.path().join(folder)).expect("a folder");
+        }
+        fs::write(root.path().join("skills/plain-words/SKILL.md"), "plain words").expect("a skill");
+        Place {
+            root,
+            sockets,
+            doorbell,
+        }
+    }
+
+    fn folder(&self) -> PathBuf {
+        self.root.path().join("co-harness").join("ruby-9")
+    }
+
+    /// Records the conversation `c-kept`, begun on `card`.
+    fn keep_conversation(&self, card: &str) {
+        fs::create_dir_all(self.folder()).expect("the launcher's folder");
+        let mut record = LauncherRecord::default();
+        record.bind(card);
+        record.conversation = "c-kept".to_owned();
+        record.save(&self.folder()).expect("the record written");
+    }
+
+    fn state(&self, file: &str) -> String {
+        fs::read_to_string(self.folder().join("state").join(file)).unwrap_or_default()
+    }
+
+    fn launch<'m>(&'m self, sh: &'static str, mailbox: &'m Mailbox) -> Launch<'m> {
+        Launch {
+            member: member_name("ruby-9"),
+            session: session(),
+            folder: self.folder(),
+            work: self.root.path().join("work"),
+            doorbell: &self.doorbell,
+            card: Card {
+                role: "red-team".to_owned(),
+                name: member_name("ruby-9"),
+                text: "the red team's card".to_owned(),
+            },
+            skills: vec![self.root.path().join("skills/plain-words")],
+            co: "/home/bin/co".to_owned(),
+            build: None,
+            adapter: Box::new(Script {
+                sh,
+                mailbox: mailbox.clone(),
+            }),
+            mail: mailbox,
+            timing: FAST,
+        }
+    }
+
+    fn ring(&self) {
+        assert!(
+            self.doorbell.ring(&session()),
+            "the launcher listens in {}",
+            self.sockets.path().display()
+        );
+    }
+
+    /// Rings, and waits until the ring is in the launcher's queue, ahead of a stop sent after it. The launcher reads
+    /// one connection at a time and queues its ring before it takes the next, so once it closed a second one, or is
+    /// gone with its socket, it has the first.
+    fn queue_ring(&self) {
+        self.ring();
+        let Ok(mut second) = UnixStream::connect(self.sockets.path().join(format!("{}.sock", session()))) else {
+            return;
+        };
+        second.set_read_timeout(Some(PATIENCE)).expect("a time limit");
+        drop(second.shutdown(Shutdown::Write));
+        if let Err(error) = second.read_to_end(&mut Vec::new()) {
+            assert_ne!(error.kind(), io::ErrorKind::WouldBlock, "the launcher reads its socket");
+        }
+    }
+}
+
+fn session() -> CompanySession {
+    "local_ruby-9".parse().expect("a session")
+}
+
+/// Stops the launcher when the test's driver ends, its checks failed or not.
+struct StopOnDrop(Stopper);
+
+impl Drop for StopOnDrop {
+    fn drop(&mut self) {
+        self.0.stop(15);
+    }
+}
+
+#[test]
+fn each_summon_resumes_the_conversation_the_first_one_named() {
+    let place = Place::new();
+    let mailbox = Mailbox::holding(&[1]);
+    let launcher = place.launch(DONE, &mailbox).open().expect("the launcher opens");
+    let stop = StopOnDrop(launcher.stopper());
+
+    let exit = thread::scope(|scope| {
+        scope.spawn(|| {
+            let stop = stop;
+            mailbox.over(1);
+            mailbox.hold(&[1, 2]);
+            place.ring();
+            mailbox.over(2);
+            drop(stop);
+        });
+        launcher.run()
+    });
+
+    assert_eq!(exit, Exit::Signal(15));
+    let starts: Vec<String> = place.state("starts").lines().map(str::to_owned).collect();
+    let first = LauncherRecord::read(&place.folder()).conversation;
+    assert!(first.starts_with("c-"), "{first:?}");
+    assert_eq!(
+        starts,
+        ["resume= env=set".to_owned(), format!("resume={first} env=set")]
+    );
+    let prompts = place.state("prompts");
+    assert_eq!(prompts.matches("M-0001").count(), 1, "{prompts}");
+    assert_eq!(prompts.matches("M-0002").count(), 1, "{prompts}");
+    assert_eq!(place.state("agent/card.md"), "the red team's card");
+    assert_eq!(place.state("agent/skills/plain-words/SKILL.md"), "plain words");
+    let record = LauncherRecord::read(&place.folder());
+    assert_eq!((record.launcher, record.harness, record.busy), (None, None, false));
+    assert!(mailbox.told().is_empty(), "{:?}", mailbox.told());
+}
+
+#[test]
+fn a_turns_end_keeps_the_plans_limits_read_once_while_fresh() {
+    let place = Place::new();
+    let mailbox = Mailbox::holding(&[1]);
+    let launcher = place.launch(DONE, &mailbox).open().expect("the launcher opens");
+    let stop = StopOnDrop(launcher.stopper());
+
+    thread::scope(|scope| {
+        scope.spawn(|| {
+            let stop = stop;
+            mailbox.over(1);
+            mailbox.hold(&[1, 2]);
+            place.ring();
+            mailbox.over(2);
+            drop(stop);
+        });
+        launcher.run()
+    });
+
+    let record = LauncherRecord::read(&place.folder());
+    assert_eq!(record.limits, [Plan::limit()]);
+    assert!(record.limits_at.is_some(), "{record:?}");
+    assert_eq!(place.state("reads"), "[(\"ZV_ENV\", \"set\")]\n");
+}
+
+#[test]
+fn a_launcher_with_no_mail_keeps_the_plans_limits_before_any_turn() {
+    let place = Place::new();
+    // A member's CLI home, signed in by its earlier turns.
+    fs::create_dir_all(place.folder().join("state")).expect("the CLI's home");
+    let mailbox = Mailbox::holding(&[]);
+    let launcher = place.launch(DONE, &mailbox).open().expect("the launcher opens");
+    let stop = StopOnDrop(launcher.stopper());
+
+    thread::scope(|scope| {
+        scope.spawn(|| {
+            let stop = stop;
+            mailbox.asked(1);
+            drop(stop);
+        });
+        launcher.run()
+    });
+
+    let record = LauncherRecord::read(&place.folder());
+    assert_eq!(record.limits, [Plan::limit()]);
+    assert_eq!(place.state("prompts"), "");
+    assert_eq!(place.state("reads"), "[(\"ZV_ENV\", \"set\")]\n");
+}
+
+#[test]
+fn a_conversation_named_as_its_turn_ends_is_resumed_and_the_turn_done() {
+    let place = Place::new();
+    let mailbox = Mailbox::holding(&[1]);
+    let launcher = place.launch(FINISHING, &mailbox).open().expect("the launcher opens");
+    let stop = StopOnDrop(launcher.stopper());
+
+    thread::scope(|scope| {
+        scope.spawn(|| {
+            let stop = stop;
+            mailbox.over(1);
+            mailbox.hold(&[1, 2]);
+            place.ring();
+            mailbox.over(2);
+            drop(stop);
+        });
+        launcher.run()
+    });
+
+    let first = LauncherRecord::read(&place.folder()).conversation;
+    assert!(first.starts_with("c-"), "{first:?}");
+    let starts: Vec<String> = place.state("starts").lines().map(str::to_owned).collect();
+    assert_eq!(starts, ["resume=".to_owned(), format!("resume={first}")]);
+    let prompts = place.state("prompts");
+    assert_eq!(prompts.matches("M-0001").count(), 1, "{prompts}");
+    assert!(mailbox.told().is_empty(), "{:?}", mailbox.told());
+}
+
+#[test]
+fn a_conversation_started_on_another_card_is_not_resumed() {
+    for (card, resumed) in [("the red team's card", "c-kept"), ("an older card", "")] {
+        let place = Place::new();
+        place.keep_conversation(card);
+        let mailbox = Mailbox::holding(&[1]);
+        let launcher = place.launch(DONE, &mailbox).open().expect("the launcher opens");
+        let stop = StopOnDrop(launcher.stopper());
+
+        thread::scope(|scope| {
+            scope.spawn(|| {
+                let stop = stop;
+                mailbox.over(1);
+                drop(stop);
+            });
+            launcher.run()
+        });
+
+        let first = place.state("starts").lines().next().map(str::to_owned);
+        assert_eq!(
+            first,
+            Some(format!("resume={resumed} env=set")),
+            "the conversation began on {card:?}"
+        );
+    }
+}
+
+#[test]
+fn a_second_launcher_for_the_member_is_refused() {
+    let place = Place::new();
+    let mailbox = Mailbox::holding(&[]);
+    let first = place.launch(DONE, &mailbox).open().expect("the first launcher opens");
+
+    let second = place.launch(DONE, &mailbox).open().err().expect("the lock is held");
+
+    assert!(
+        matches!(second, LaunchError::Held(ref lock) if *lock == place.folder().join("lock")),
+        "{second:?}"
+    );
+    drop(first);
+}
+
+#[test]
+fn failed_summons_in_a_row_halt_the_member_with_one_notice() {
+    let place = Place::new();
+    let mailbox = Mailbox::holding(&[1]);
+    let launcher = place.launch(CRASH, &mailbox).open().expect("the launcher opens");
+    let stop = StopOnDrop(launcher.stopper());
+
+    thread::scope(|scope| {
+        scope.spawn(|| {
+            let stop = stop;
+            mailbox.wait("the managers' notice", |steps| !steps.told.is_empty());
+            place.ring();
+            mailbox.hold(&[1, 2]);
+            place.queue_ring();
+            drop(stop);
+        });
+        launcher.run()
+    });
+
+    let told = mailbox.told();
+    assert_eq!(told.len(), 1, "{told:?}");
+    assert!(
+        told[0].starts_with("launcher for ruby-9: its kimi CLI failed 3 summons in a row"),
+        "{told:?}"
+    );
+    assert_eq!(place.state("starts").lines().count(), 3);
+    assert_eq!(mailbox.steps().asks, 3, "a halted member's mail is not asked for");
+}
+
+#[test]
+fn a_summon_the_launcher_stops_counts_toward_no_crash_loop() {
+    let place = Place::new();
+    place.keep_conversation("the red team's card");
+    let mailbox = Mailbox::holding(&[1]);
+    let quick = Timing {
+        turn_quiet: Duration::from_millis(300),
+        ..FAST
+    };
+    let launcher = Launch {
+        timing: quick,
+        ..place.launch(SILENT, &mailbox)
+    }
+    .open()
+    .expect("the launcher opens");
+    let stop = StopOnDrop(launcher.stopper());
+
+    thread::scope(|scope| {
+        scope.spawn(|| {
+            let stop = stop;
+            // Three failed summons halt the member: the fourth ask comes only if the stopped ones count as none.
+            mailbox.asked(4);
+            drop(stop);
+        });
+        launcher.run()
+    });
+
+    assert!(mailbox.told().is_empty(), "{:?}", mailbox.told());
+    assert!(
+        place.state("starts").lines().all(|start| start == "resume=c-kept"),
+        "each summon resumes the conversation the stopped ones kept: {}",
+        place.state("starts")
+    );
+    assert_eq!(LauncherRecord::read(&place.folder()).conversation, "c-kept");
+}
+
+#[test]
+fn a_moved_build_ends_the_launcher_between_turns() {
+    let place = Place::new();
+    let mailbox = Mailbox::holding(&[1]);
+    let link = place.root.path().join("co-current");
+    std::os::unix::fs::symlink("build-a", &link).expect("the build link");
+    let launcher = Launch {
+        build: Some(link.clone()),
+        ..place.launch(DONE, &mailbox)
+    }
+    .open()
+    .expect("the launcher opens");
+    let stop = StopOnDrop(launcher.stopper());
+
+    let exit = thread::scope(|scope| {
+        scope.spawn(|| {
+            let stop = stop;
+            mailbox.over(1);
+            fs::remove_file(&link).expect("the old link removed");
+            std::os::unix::fs::symlink("build-b", &link).expect("the new link");
+            mailbox.hold(&[1, 2]);
+            place.queue_ring();
+            drop(stop);
+        });
+        launcher.run()
+    });
+
+    assert_eq!(exit, Exit::Reload);
+    assert!(!place.state("prompts").contains("M-0002"), "{}", place.state("prompts"));
+    assert!(mailbox.told().is_empty(), "{:?}", mailbox.told());
+}
+
+#[test]
+fn a_lost_conversation_is_started_anew_at_once() {
+    let place = Place::new();
+    let mailbox = Mailbox::holding(&[1]);
+    // A failed summon waits a minute, far past the test's patience: only a lost conversation's new start comes at once.
+    let slow = Timing {
+        backoff_first: Duration::from_secs(60),
+        backoff_max: Duration::from_secs(60),
+        ..FAST
+    };
+    let launcher = Launch {
+        timing: slow,
+        ..place.launch(FORGETFUL, &mailbox)
+    }
+    .open()
+    .expect("the launcher opens");
+    let stop = StopOnDrop(launcher.stopper());
+
+    thread::scope(|scope| {
+        scope.spawn(|| {
+            let stop = stop;
+            for (round, ids) in [[1, 2], [1, 3], [1, 4]].into_iter().enumerate() {
+                mailbox.over(round + 1);
+                mailbox.hold(&ids);
+                place.ring();
+            }
+            mailbox.over(4);
+            drop(stop);
+        });
+        launcher.run()
+    });
+
+    assert!(mailbox.told().is_empty(), "{:?}", mailbox.told());
+    let starts = place.state("starts");
+    let resumed = starts.lines().filter(|start| *start != "resume=").count();
+    assert_eq!((starts.lines().count(), resumed), (7, 3), "{starts}");
+    assert!(place.state("prompts").contains("M-0004"), "{}", place.state("prompts"));
+}

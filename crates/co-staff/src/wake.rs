@@ -4,18 +4,18 @@
 
 use std::collections::BTreeMap;
 use std::ffi::{OsStr, OsString};
-use std::fs::{self, DirBuilder, File, OpenOptions};
+use std::fs::{self, File, OpenOptions};
 use std::io::{self, Read, Seek};
-use std::os::unix::fs::DirBuilderExt;
 use std::os::unix::process::ExitStatusExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::time::Duration;
 
-use co_core::{Exited, HOST_SESSION, Home};
+use co_core::{Build, Exited, HOST_SESSION, Home};
+use co_messages::envelope::COMPACT_WINDOW;
 use co_session::summon::Summon;
 use co_store::store::Store;
-use co_sys::NewSession;
+use co_sys::{NewSession, OwnFolder as _};
 use rustix::io::Errno;
 use rustix::process::{Pid as RawPid, Signal, kill_process_group};
 use serde::Deserialize;
@@ -23,10 +23,8 @@ use serde::de::IgnoredAny;
 use thiserror::Error;
 
 use crate::profile::Profile;
+use crate::servers::WakeServers;
 
-/// The context a woken claude compacts itself at, claude 2.1.341's least: a resumed history past it would be written to
-/// the cache again on every cold wake.
-pub const COMPACT_WINDOW: u32 = 100_000;
 /// The variables a woken claude keeps from the watcher's environment, which launchd gives it: where it runs, who for,
 /// and its locale. Nothing else passes, so no token or API key of the watcher's reaches a woken session, which signs in
 /// as the user.
@@ -68,11 +66,6 @@ impl WakeEnv {
             ),
         ]);
         WakeEnv { vars }
-    }
-
-    /// The variables, as `of` set them.
-    pub fn vars(&self) -> &[(OsString, OsString)] {
-        &self.vars
     }
 
     /// The member whose wake `env`, a process's starting environment, is; none for any other. A claude a wake
@@ -131,6 +124,10 @@ pub struct Resume {
     pub folder: PathBuf,
     /// The home whose claude and session profile the wake starts with.
     pub home: Home,
+    /// The build whose `roles.toml` sets the effort and the servers of each role.
+    pub build: Build,
+    /// The tool servers each wake is handed.
+    pub servers: WakeServers,
     /// The watcher's environment, of which a wake keeps [`KEPT`].
     pub env: Vec<(OsString, OsString)>,
     /// How long a wake runs before it is stopped.
@@ -150,7 +147,7 @@ impl Resume {
     ) -> Result<Option<String>, WakeError> {
         FileName::of(wake.member)
             .ok_or_else(|| WakeError::Failed(format!("{:?} is no member id a wake prints under", wake.member)))?;
-        let flags = Profile::flags(store, wake.member, &self.home)
+        let flags = Profile::flags(store, wake.member, &self.build, &self.home, &self.servers)
             .map_err(|e| WakeError::Failed(format!("the session profile of {} did not read: {e}", wake.member)))?;
         let ids: Vec<&str> = wake.unread.iter().map(String::as_str).collect();
         let prompt = OsString::from(Summon { ids, co: &self.co }.to_string());
@@ -214,11 +211,7 @@ impl Resume {
         launched: &mut dyn FnMut(u32) -> io::Result<()>,
     ) -> Result<(i32, String), WakeError> {
         let cannot = |e: io::Error| WakeError::Failed(format!("cannot run claude: {e}"));
-        DirBuilder::new()
-            .recursive(true)
-            .mode(0o700)
-            .create(&self.folder)
-            .map_err(cannot)?;
+        self.folder.make_own().map_err(cannot)?;
         let out = File::create(self.folder.join(format!("{}.json", wake.member))).map_err(cannot)?;
         let mut err = OpenOptions::new()
             .read(true)

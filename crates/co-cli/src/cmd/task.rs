@@ -1,26 +1,24 @@
 //! `task`, `queue` and `publish`: the task store's commands.
 
-use std::collections::BTreeSet;
 use std::fmt;
 use std::io;
 use std::process::ExitCode;
 use std::time::{Duration, Instant};
 
 use clap::{Args, Subcommand};
-use co_core::{At, Home, Refusal, TaskId, daemon};
-use co_github::Carry;
+use co_core::{DecisionId, Home, Orbit, Refusal, TaskId, daemon};
 use co_github::github::GitHub;
 use co_messages::envelope::{UnpublishedAsk, UnpublishedRoute};
-use co_messages::queue::QueueCheck;
-use co_review::company::{Company as Review, NewTask, Pin};
+use co_messages::queue::{QueueCheck, Stop};
+use co_review::company::{Merges, NewTask, Pin};
 use co_store::board::{BoardRoute, Form};
 use co_store::page::Page;
 use co_store::publish::{AppLogin, Pause, Publisher, Stall};
 use co_store::queue::{Queue, QueueRoute};
-use co_store::rank::{Kind, Ranks};
+use co_store::raised::TellsQuestions as _;
 use co_store::roster::Directory;
 use co_store::store::Store;
-use co_store::task::{NoCarry, Task, Tasks};
+use co_store::task::{NoCarry, Task, Tasks, Telling};
 use co_watch::kernel::Kernel;
 use co_watch::watcher::{Input, Next, Watch};
 
@@ -52,13 +50,18 @@ pub enum TaskArgs {
 /// `co task`: the task store.
 #[derive(Debug, Subcommand)]
 pub enum TaskCommand {
-    /// every task with its step, open ones in rank order
+    /// every task with its step, open ones by orbit: now, next, later, then those without a place
     List(ListArgs),
     /// one task on one screen: its step, members, open PRs, blockers and open rows
     Show(ShowArgs),
-    /// the whole order of the feature or the tooling tasks, first to last (manager): the first open feature ranks 1,
-    /// tooling 2.1, 2.2, …, the other features 3, 4, …
-    Rank(RankArgs),
+    /// place an open task on an orbit, last of those there: how soon it is wanted (manager)
+    Move(MoveArgs),
+    /// let a task be told of in the chat (its manager or team lead)
+    Release(TellArgs),
+    /// tell of a task in no chat any more (its manager or team lead, or a security auditor)
+    KeepBack(TellArgs),
+    /// whether the owner is asked before each merge of a task: off by any member, on by the manager's decision
+    Merges(MergesArgs),
     /// add repos to a running task, or take them off (manager)
     Repos(ReposArgs),
     /// open a task folder; this session becomes its manager (the manager of an open task, or anyone in an empty store)
@@ -88,13 +91,7 @@ impl NewArgs {
             Some(pin) => pin,
             None => head.fetched()?.parse::<Pin>()?,
         };
-        let mut co = Review {
-            config: company.config()?,
-            build: company.build(),
-            store,
-            session: company.session()?.clone(),
-            carry: Box::new(None::<Carry<'_>>),
-        };
+        let mut co = company.acting(store)?;
         let new = NewTask {
             title: &self.title,
             repos: &self.repos,
@@ -130,13 +127,7 @@ impl ReposArgs {
     /// Writes the change through `store` as the caller's, refused unless it manages the task, and returns the task's
     /// repos after it.
     fn write(&self, company: &Company<'_>, store: &Store) -> Result<Vec<String>, Refusal> {
-        let mut co = Review {
-            config: company.config()?,
-            build: company.build(),
-            store,
-            session: company.session()?.clone(),
-            carry: Box::new(None::<Carry<'_>>),
-        };
+        let mut co = company.acting(store)?;
         let task = match self.action {
             ReposAction::Add => co.add_repos(self.id.as_str(), &self.repos),
             ReposAction::Remove => co.remove_repos(self.id.as_str(), &self.repos),
@@ -174,7 +165,14 @@ impl ShowArgs {
             return Err(refused(&format!("{id} stays with its members")));
         }
         let github = company.pr_states()?;
-        Page::of(store, &task, github.as_ref().map(|github| github as &dyn GitHub)).map_err(|e| refused(&e))
+        let github = github.as_ref().map(|github| github as &dyn GitHub);
+        let questions = task
+            .id
+            .parse()
+            .map_err(|e| refused(&e))
+            .and_then(|id| company.of(&[id]));
+        let questions = questions.inspect_err(|error| tracing::warn!(%error, "co task show: the questions"));
+        Page::of(store, &task, github, questions.as_ref().ok()).map_err(|e| refused(&e))
     }
 }
 
@@ -213,48 +211,80 @@ impl QueueArgs {
     }
 }
 
-/// `co task rank`.
+/// `co task move`.
 #[derive(Debug, Args)]
-pub struct RankArgs {
-    /// feature or tooling
-    pub kind: Kind,
-    /// the tasks, first to last
-    #[arg(required = true, value_name = "id")]
-    pub ids: Vec<String>,
+pub struct MoveArgs {
+    /// the task
+    pub id: TaskId,
+    /// now, next or later
+    pub to: Orbit,
 }
 
-impl RankArgs {
-    /// Writes the order through `store` as the caller's, refused unless it runs as a manager, and returns the ranks
-    /// after it.
-    fn write(&self, company: &Company<'_>, store: &Store) -> Result<Ranked, Refusal> {
-        let directory = Directory::load(store)?;
-        if !directory.manages(company.session()?) {
-            return Err(Refusal::new("the order of tasks belongs to the manager"));
-        }
-        let ranks = store.rank(self.kind, &self.ids, At::from(company.now()))?;
-        let open = store.tasks()?.open();
-        Ok(Ranked { ranks, open })
+impl MoveArgs {
+    /// Writes the move through `store` as the caller's, refused unless it runs as a manager.
+    fn write(&self, company: &Company<'_>, store: &Store) -> Result<(), Refusal> {
+        let mut co = company.acting(store)?;
+        co.place(self.id.as_str(), self.to)?;
+        Ok(())
     }
 }
 
-/// The ranks after an order and the open tasks they rank, printed one ranked open task a line, first to last, its
-/// rank padded to five.
-struct Ranked {
-    /// The orders after the write.
-    ranks: Ranks,
-    /// The open tasks' ids.
-    open: BTreeSet<String>,
+/// `co task release` and `co task keep-back`.
+#[derive(Debug, Args)]
+pub struct TellArgs {
+    /// the task
+    pub id: TaskId,
 }
 
-impl fmt::Display for Ranked {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let shown = self.ranks.shown(&self.open);
-        for id in self.ranks.ordered(&self.open, shown.keys().map(String::as_str)) {
-            if let Some(rank) = shown.get(id) {
-                writeln!(f, "{:<5}  {id}", rank.to_string())?;
-            }
-        }
-        Ok(())
+impl TellArgs {
+    /// Writes `telling` through `ctx`'s store as the caller's and prints it.
+    fn run(&self, ctx: &mut Context<'_>, checked: &Checked<TaskArgs>, telling: Telling) -> Result<ExitCode, Refusal> {
+        let company = &ctx.company;
+        let mut co = company.acting(company.store(checked)?)?;
+        co.tell(self.id.as_str(), telling)?;
+        ctx.out
+            .write_all(format!("{} is {telling}\n", self.id).as_bytes())
+            .map_err(|e| Refusal::new(format!("co task: {e}")))?;
+        Ok(ExitCode::SUCCESS)
+    }
+}
+
+/// `co task merges <id> on --by <decision>|off`.
+#[derive(Debug, Args)]
+pub struct MergesArgs {
+    /// the task
+    pub id: TaskId,
+    /// on: the company merges what the table of `approvals.toml` leaves to it (manager); off: the owner is asked first
+    pub to: MergesSwitch,
+    /// the owner's decision that switches it on, for the whole of this task and newer than its off
+    #[arg(long, value_name = "decision", required_if_eq("to", "on"))]
+    pub by: Option<DecisionId>,
+}
+
+/// What `co task merges` sets.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, clap::ValueEnum)]
+pub enum MergesSwitch {
+    /// The company merges without the owner.
+    On,
+    /// The owner is asked about each merge.
+    Off,
+}
+
+impl MergesArgs {
+    /// Writes the switch through `store` as the caller's, and returns how it stands after it.
+    fn write(&self, company: &Company<'_>, store: &Store) -> Result<&'static str, Refusal> {
+        let to = match (self.to, self.by) {
+            (MergesSwitch::On, Some(id)) => Merges::Company(id),
+            (MergesSwitch::Off, None) => Merges::AskOwner,
+            (MergesSwitch::On, None) => return Err(Refusal::new("on needs --by <decision>")),
+            (MergesSwitch::Off, Some(_)) => return Err(Refusal::new("--by goes with on alone")),
+        };
+        let mut co = company.acting(store)?;
+        let task = co.set_merges(&self.id, to)?;
+        Ok(match task.merges_without_owner() {
+            true => "the company merges what approvals.toml leaves to it",
+            false => "the owner is asked about each merge",
+        })
     }
 }
 
@@ -264,8 +294,11 @@ impl Command for TaskArgs {
             TaskArgs::Task(TaskCommand::List(_)) => QueueCheck::Read,
             TaskArgs::Task(TaskCommand::Show(_)) => QueueCheck::Read,
             TaskArgs::Queue(_) => QueueCheck::Read,
-            TaskArgs::Task(TaskCommand::Rank(_)) => QueueCheck::Forward,
+            TaskArgs::Task(TaskCommand::Move(_)) => QueueCheck::Forward,
             TaskArgs::Task(TaskCommand::Repos(_)) => QueueCheck::Forward,
+            TaskArgs::Task(TaskCommand::KeepBack(_)) => QueueCheck::Stop(Stop::Hold),
+            TaskArgs::Task(TaskCommand::Release(_)) => QueueCheck::Forward,
+            TaskArgs::Task(TaskCommand::Merges(_)) => QueueCheck::Forward,
             TaskArgs::Task(TaskCommand::New(_)) => QueueCheck::Forward,
             // A process each write starts, which waits on no one's queue.
             TaskArgs::Publish => QueueCheck::Read,
@@ -304,6 +337,15 @@ impl Command for TaskArgs {
                     .map_err(|e| Refusal::new(format!("co task repos: {e}")))?;
                 Ok(ExitCode::SUCCESS)
             }
+            TaskArgs::Task(TaskCommand::Release(told)) => told.run(ctx, &checked, Telling::Released),
+            TaskArgs::Task(TaskCommand::KeepBack(told)) => told.run(ctx, &checked, Telling::KeptBack),
+            TaskArgs::Task(TaskCommand::Merges(merges)) => {
+                let now = merges.write(&ctx.company, ctx.company.store(&checked)?)?;
+                ctx.out
+                    .write_all(format!("{}: {now}\n", merges.id).as_bytes())
+                    .map_err(|e| Refusal::new(format!("co task merges: {e}")))?;
+                Ok(ExitCode::SUCCESS)
+            }
             TaskArgs::Task(TaskCommand::New(new)) => {
                 let store = ctx.company.store(&checked)?;
                 let (task, pin) = new.write(&ctx.company, store)?;
@@ -313,11 +355,11 @@ impl Command for TaskArgs {
                     .map_err(|e| Refusal::new(format!("co task new: {e}")))?;
                 Ok(ExitCode::SUCCESS)
             }
-            TaskArgs::Task(TaskCommand::Rank(rank)) => {
-                let ranked = rank.write(&ctx.company, ctx.company.store(&checked)?)?;
+            TaskArgs::Task(TaskCommand::Move(moved)) => {
+                moved.write(&ctx.company, ctx.company.store(&checked)?)?;
                 ctx.out
-                    .write_all(ranked.to_string().as_bytes())
-                    .map_err(|e| Refusal::new(format!("co task rank: {e}")))?;
+                    .write_all(format!("{:<5}  {}\n", moved.to, moved.id.as_str()).as_bytes())
+                    .map_err(|e| Refusal::new(format!("co task move: {e}")))?;
                 Ok(ExitCode::SUCCESS)
             }
             TaskArgs::Publish => Heard(Watch::new()).publish(&ctx.company, ctx.company.store(&checked)?),

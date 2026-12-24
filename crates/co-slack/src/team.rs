@@ -1,0 +1,169 @@
+//! The team behind its one door, as the application sees it: words go in as a task, and news of that task comes back.
+
+use std::fmt;
+use std::sync::Arc;
+
+use co_core::{ChatMessage, ChatPerson, ChatWords, PullRequestRef, SlackPlace, SlackSettings, SlackStanding, TaskId};
+use co_reader::Shelf;
+use serde::{Deserialize, Serialize};
+
+/// Somebody who wants something of the team, with what decides whether they may.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ChatAsker {
+    /// Who.
+    pub person: ChatPerson,
+    /// Where they wrote.
+    pub place: SlackPlace,
+    /// How Slack lists them.
+    pub standing: SlackStanding,
+}
+
+/// Somebody's words for the team.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ChatTask {
+    /// The message, which names the task: handed in twice, it is one.
+    pub message: ChatMessage,
+    /// The first message of its thread.
+    pub thread: ChatMessage,
+    /// Who wrote it.
+    pub by: ChatAsker,
+    /// The words.
+    pub words: ChatWords,
+}
+
+/// What the team did with somebody's words.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case", deny_unknown_fields)]
+pub enum Handover {
+    /// They are a task now.
+    Taken,
+    /// They went to the open task of their thread.
+    Added {
+        /// That task.
+        id: TaskId,
+    },
+    /// The task of their thread is over, and no other starts there.
+    Over,
+    /// Whoever wrote them may give no task there.
+    NoRight,
+    /// They are too long for a task.
+    TooLong {
+        /// The most characters of one.
+        most: usize,
+    },
+    /// No more tasks are taken today.
+    TooMany,
+}
+
+/// What became of the wish to cancel a task.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Cancelled {
+    /// The task is cancelled.
+    Cancelled,
+    /// Whoever asks neither gave it nor may give one there.
+    NotTheirs,
+    /// It was over before.
+    Ended,
+    /// The team knows no such task.
+    Unknown,
+}
+
+/// The number of a piece of news. Later news has a greater one, over every restart of the team.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct NewsId(pub u64);
+
+impl fmt::Display for NewsId {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "news-{}", self.0)
+    }
+}
+
+/// Something the team wants of the application.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct News {
+    /// Its number.
+    pub id: NewsId,
+    /// What it is.
+    pub what: NewsKind,
+}
+
+/// What a piece of news is.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case", deny_unknown_fields)]
+pub enum NewsKind {
+    /// Something became of a task: it is said.
+    Task(TaskNews),
+    /// A message is to be forgotten: its answer goes out of the chat, and its record is deleted.
+    Forget {
+        /// The message.
+        message: ChatMessage,
+    },
+}
+
+/// Something that became of a task from a chat.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct TaskNews {
+    /// The first message of the thread the task was given in.
+    pub thread: ChatMessage,
+    /// Who gave it.
+    pub from: ChatPerson,
+    /// What became of it.
+    pub kind: TaskNewsKind,
+}
+
+/// What became of a task.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case", deny_unknown_fields)]
+pub enum TaskNewsKind {
+    /// Work on it can start.
+    Opened {
+        /// The task.
+        id: TaskId,
+    },
+    /// A pull request for it is open.
+    RequestOpened {
+        /// The pull request.
+        request: PullRequestRef,
+    },
+    /// A pull request of it is merged.
+    RequestMerged {
+        /// The pull request.
+        request: PullRequestRef,
+    },
+    /// It is done.
+    Done,
+    /// It is closed and not done.
+    Dropped,
+    /// Somebody of the team says something.
+    Says {
+        /// Their words, which no check has read yet.
+        words: String,
+    },
+}
+
+/// Why the team did not answer. Whatever was asked is asked again.
+#[derive(Debug, thiserror::Error)]
+#[error("the team does not answer: {0}")]
+pub struct TeamShut(pub String);
+
+/// The team, behind its one door.
+pub trait Team: Send + Sync {
+    /// The settings as they are now.
+    fn settings(&self) -> Result<Arc<SlackSettings>, TeamShut>;
+    /// What answers are drawn from now.
+    fn shelf(&self) -> Result<Arc<Shelf>, TeamShut>;
+    /// What an answer keeps to now, in the team's words.
+    fn rules(&self) -> Result<Arc<str>, TeamShut>;
+    /// Hands somebody's words in.
+    fn hand(&self, task: &ChatTask) -> Result<Handover, TeamShut>;
+    /// Cancels the task that `task` gave, as `by` wants.
+    fn cancel(&self, task: &ChatMessage, by: &ChatAsker) -> Result<Cancelled, TeamShut>;
+    /// The news after `after`, all that is kept without one, the oldest first. It returns once there is any.
+    fn news(&self, after: Option<NewsId>) -> Result<Vec<News>, TeamShut>;
+}

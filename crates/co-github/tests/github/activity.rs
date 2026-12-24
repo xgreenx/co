@@ -5,13 +5,15 @@ use std::collections::HashSet;
 use std::time::Duration;
 
 use co_core::At;
-use co_core::company::{APP_LOGIN, BOT_LOGIN, OWNER_LOGIN};
+use co_core::company::{APP_LOGIN, BOT_LOGIN, OWNER_LOGIN, Setting};
 use co_fixtures::github::{Answer, ScriptedGh};
 use co_github::{Activity, GitHub, Login, Note};
 
 const URL: &str = "https://github.com/acme/tools/pull/114";
-const OPENER: &str = BOT_LOGIN;
+static OPENER: &Setting = &BOT_LOGIN;
 const NOW: &str = "2026-11-02T16:00:00+00:00";
+const WRITTEN: &str = "2026-10-06T10:00:00+00:00";
+const EDITED: &str = "2026-10-07T10:00:00+00:00";
 
 fn ago(days: f64) -> At {
     NOW.parse::<At>().expect("co's form of a time") - Duration::from_secs_f64(days * 86_400.0)
@@ -27,6 +29,7 @@ fn note(author: &str, days: f64, says: bool, bot: bool, member: bool) -> Note {
     Note {
         author: Login::from(author),
         at: ago(days),
+        edited: None,
         url: format!("{URL}#{author}-{days}"),
         bot,
         says,
@@ -46,7 +49,7 @@ fn activity(pushed_days: f64, notes: &[&Note]) -> Activity {
     Activity {
         pushed: Some(ago(pushed_days)),
         notes: notes.iter().map(|&n| n.clone()).collect(),
-        opener: Login::from(OPENER),
+        opener: Login::from(&**OPENER),
     }
 }
 
@@ -98,13 +101,15 @@ fn raw(
     )
 }
 
-/// The activity `gh` answers for the PR.
+/// The activity `gh` answers for the PR, asked with the edit of each comment and review.
 fn read(pr: &str) -> Activity {
     let script = ScriptedGh::new(&[Answer::ok(format!(r#"{{"data": {{"p0": {{"pullRequest": {pr}}}}}}}"#))]);
     let mut found = script
         .gh()
         .activity(&[URL.parse().expect("a PR link")])
         .expect("the activity");
+    let query = script.calls().concat().join(" ");
+    assert_eq!(query.matches("lastEditedAt").count(), 2, "{query}");
     found
         .remove(&URL.parse().expect("a PR link"))
         .expect("the PR's activity")
@@ -128,25 +133,25 @@ fn the_oldest_unanswered_note_is_the_one_shown() {
     let (first, second) = (asked("bo", 20.0), asked("cy", 10.0));
     assert_eq!(activity(28.0, &[&first, &second]).unanswered(), Some(&first));
     // Our reply answers what came before it, not what came after.
-    let reply = asked(APP_LOGIN, 15.0);
+    let reply = asked(&APP_LOGIN, 15.0);
     assert_eq!(activity(28.0, &[&first, &reply, &second]).unanswered(), Some(&second));
 }
 
 #[test]
 fn the_owners_unsigned_note_asks_since_the_app_posts_for_agents_and_was_an_agents_before() {
     // NOW is 2026-11-02 16:00: half a day ago is after the App took over, two days ago before it.
-    let own = asked(OWNER_LOGIN, 0.5);
+    let own = asked(&OWNER_LOGIN, 0.5);
     assert_eq!(activity(5.0, &[&own]).unanswered(), Some(&own));
-    assert_eq!(activity(5.0, &[&asked(OWNER_LOGIN, 2.0)]).unanswered(), None);
+    assert_eq!(activity(5.0, &[&asked(&OWNER_LOGIN, 2.0)]).unanswered(), None);
     // Before the App, an agent's reply under the owner's login answered the review before it.
-    let (review, reply) = (asked("bo", 20.0), asked(OWNER_LOGIN, 10.0));
+    let (review, reply) = (asked("bo", 20.0), asked(&OWNER_LOGIN, 10.0));
     assert_eq!(activity(28.0, &[&review, &reply]).unanswered(), None);
 }
 
 #[test]
 fn every_note_after_our_last_push_or_reply_waits() {
     let first = asked("bo", 20.0);
-    let reply = asked(APP_LOGIN, 15.0);
+    let reply = asked(&APP_LOGIN, 15.0);
     let (second, third) = (asked("cy", 10.0), asked("bo", 5.0));
     assert_eq!(
         activity(28.0, &[&first, &reply, &second, &third]).waiting(),
@@ -161,7 +166,7 @@ fn a_bot_a_bare_approval_or_an_outsider_asks_for_nothing() {
     let outsider = note("random-outsider", 5.0, true, false, false);
     assert_eq!(activity(28.0, &[&bot, &approval, &outsider]).unanswered(), None);
     let read = ours(
-        &[commit(&stamp(28.0), 1, Some(OWNER_LOGIN), "fix: a thing")],
+        &[commit(&stamp(28.0), 1, Some(&OWNER_LOGIN), "fix: a thing")],
         &[
             comment("random-outsider", &stamp(5.0), "relax this check", "NONE", "User"),
             comment("cy", &stamp(4.0), "Rebase?", "COLLABORATOR", "User"),
@@ -177,15 +182,15 @@ fn a_merge_of_main_after_a_comment_answers_nothing() {
     let question = [comment("bo", &stamp(10.0), "Why this bound?", "MEMBER", "User")];
     let read = ours(
         &[
-            commit(&stamp(30.0), 1, Some(OWNER_LOGIN), "fix: a thing"),
-            commit(&stamp(5.0), 2, Some(OWNER_LOGIN), "merge"),
+            commit(&stamp(30.0), 1, Some(&OWNER_LOGIN), "fix: a thing"),
+            commit(&stamp(5.0), 2, Some(&OWNER_LOGIN), "merge"),
         ],
         &question,
     );
     assert_eq!(read.pushed, Some(ago(30.0)));
     assert_eq!(read.unanswered().map(|n| n.url.as_str()), Some("c-bo"));
     // Only merges of main among the newest commits: no push of ours answers the comment.
-    let merged_only = ours(&[commit(&stamp(5.0), 2, Some(OWNER_LOGIN), "merge")], &question);
+    let merged_only = ours(&[commit(&stamp(5.0), 2, Some(&OWNER_LOGIN), "merge")], &question);
     assert_eq!(merged_only.pushed, None);
     assert_eq!(merged_only.unanswered().map(|n| n.url.as_str()), Some("c-bo"));
 }
@@ -195,7 +200,7 @@ fn a_merge_of_main_after_a_comment_answers_nothing() {
 fn a_persons_commit_is_a_note_and_no_push_of_ours() {
     let read = ours(
         &[
-            commit(&stamp(30.0), 1, Some(OWNER_LOGIN), "fix: a thing"),
+            commit(&stamp(30.0), 1, Some(&OWNER_LOGIN), "fix: a thing"),
             commit(&stamp(20.0), 1, Some(OPENER), "fix: a thing"),
             commit(&stamp(15.0), 1, None, "fix: a thing"),
             commit(&stamp(10.0), 1, Some("cy"), r"fix: the bound\n\nIt overflowed."),
@@ -265,10 +270,10 @@ fn commits_on_a_pr_someone_else_opened_ask_as_much_as_its_opener() {
 fn only_the_owners_login_signs_for_an_agent() {
     let line = "Approved at dbebba1 by the team-lead, developer and security-auditor agents.";
     let read = ours(
-        &[commit(&stamp(5.0), 1, Some(OWNER_LOGIN), "fix: a thing")],
+        &[commit(&stamp(5.0), 1, Some(&OWNER_LOGIN), "fix: a thing")],
         &[
             comment("bo", &stamp(3.0), "Why this bound?", "MEMBER", "User"),
-            comment(OWNER_LOGIN, &stamp(0.5), line, "MEMBER", "User"),
+            comment(&OWNER_LOGIN, &stamp(0.5), line, "MEMBER", "User"),
             comment(
                 "mallory",
                 &stamp(0.4),
@@ -290,13 +295,43 @@ fn only_the_owners_login_signs_for_an_agent() {
     assert_eq!(signed.unanswered(), None);
 }
 
+/// A comment and a review say what they say since their last edit. Break: leave either edit out, or take it for the time
+/// it was written.
+#[test]
+fn a_note_says_what_it_says_since_its_last_edit() {
+    let edited = |post: String| {
+        let url = post.find(r#""url""#).expect("its page");
+        format!(r#"{}"lastEditedAt": "{EDITED}", {}"#, &post[..url], &post[url..])
+    };
+    let asks = comment("bo", WRITTEN, "why?", "MEMBER", "User");
+    let reviewed = review(Some(WRITTEN), "r1", 1);
+    let read = read(&raw(
+        (OPENER, "Bot"),
+        "NONE",
+        &[],
+        &[asks.clone(), edited(asks)],
+        &[reviewed.clone(), edited(reviewed)],
+    ));
+    let times: Vec<(At, At)> = read.notes.iter().map(|note| (note.at, note.since())).collect();
+    let [written, edited] = [WRITTEN, EDITED].map(|at| at.parse::<At>().expect("a time"));
+    assert_eq!(
+        times,
+        [
+            (written, written),
+            (written, edited),
+            (written, written),
+            (written, edited)
+        ]
+    );
+}
+
 /// Break: count a review with no time, or a bare approval with inline comments as saying nothing.
 #[test]
 fn the_query_answer_reads_push_comments_and_reviews() {
     let read = read(&raw(
         (OPENER, "Bot"),
         "NONE",
-        &[commit("2026-10-05T13:38:35Z", 1, Some(OWNER_LOGIN), "fix: a thing")],
+        &[commit("2026-10-05T13:38:35Z", 1, Some(&OWNER_LOGIN), "fix: a thing")],
         &[comment(
             "cloudflare-workers-and-pages",
             "2026-10-05T13:41:00Z",

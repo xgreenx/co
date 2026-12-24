@@ -4,6 +4,7 @@ description = "The gh shim, which runs each gh call on the owner's login or the 
 version = "0.1.0"
 edition.workspace = true
 rust-version.workspace = true
+license.workspace = true
 publish.workspace = true
 
 [package.metadata.co]
@@ -31,8 +32,6 @@ signal-hook.workspace = true
 thiserror.workspace = true
 # tempfile: a gh call's standard input, kept for gh once the shim read it.
 tempfile.workspace = true
-# toml: the GitHub App's `app.toml`.
-toml.workspace = true
 tracing.workspace = true
 
 [dev-dependencies]

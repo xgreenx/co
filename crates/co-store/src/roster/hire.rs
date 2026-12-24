@@ -13,7 +13,7 @@ pub struct Hire<'h> {
     pub session: &'h str,
     /// The name it gets, its address for messages.
     pub name: &'h str,
-    /// Its role, one of `roles.toml`'s.
+    /// Its role, one of `roles.toml`'s, by its key or by what the company calls it.
     pub role: &'h str,
 }
 
@@ -32,15 +32,15 @@ impl Roster {
         if !Session::is_name(name) {
             return Err(Refusal::new(format!("session name {name:?}: {}", Session::NAME_FORM)));
         }
-        let roles = build.staff_roles()?;
-        if !roles.contains(role) {
-            let roles: Vec<&str> = roles.iter().map(String::as_str).collect();
+        let (roles, names) = (build.staff_roles()?, build.role_names()?);
+        let Some(key) = names.key(role).filter(|key| roles.contains(*key)) else {
+            let roles: Vec<&str> = roles.iter().map(|key| names.called(key)).collect();
             return Err(Refusal::new(format!(
                 "no member of the staff has the role {role:?}; roles: {}",
                 roles.join(", ")
             )));
-        }
-        if roles.contains(name) || [MANAGER, OWNER_WORD, OWNER_LOGIN, PANEL, WATCHER].contains(&name) {
+        };
+        if names.key(name).is_some() || [MANAGER, OWNER_WORD, &OWNER_LOGIN, &PANEL, WATCHER].contains(&name) {
             return Err(Refusal::new(format!(
                 "{name} is the name of a role, of the owner or of co itself: give the member another"
             )));
@@ -61,7 +61,7 @@ impl Roster {
             at: At::exact(now),
             session: session.to_owned(),
             name: name.to_owned(),
-            role: role.to_owned(),
+            role: key.to_owned(),
             harness: CLAUDE.to_owned(),
         })
     }

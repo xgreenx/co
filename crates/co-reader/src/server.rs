@@ -2,18 +2,23 @@
 
 use std::io::{self, BufRead, Write};
 
-use co_core::company::OWNER;
 use serde::{Deserialize, Serialize};
 use serde_json::value::RawValue;
 
-use crate::look::{Call, World};
+use crate::look::LookError;
 
-/// Each look-up's name, description and arguments, as a tool list holds them, the owner's name written `{owner}`.
-const LOOKS: &str = include_str!("looks.json");
+/// Look-ups that a session may ask.
+pub trait Looks {
+    /// Each one's name, description and arguments, as a tool list holds them.
+    fn list(&self) -> String;
+
+    /// The answer to the call that `params`, a tool call's parameters, name.
+    fn called(&self, params: &str) -> Result<String, LookError>;
+}
 
 /// The server of one reading. Each answer starts with its number, `#12`, which the reader cites as proof.
 pub struct Server<'w> {
-    world: &'w World<'w>,
+    looks: &'w dyn Looks,
     answered: u32,
 }
 
@@ -90,15 +95,15 @@ struct Part {
 }
 
 impl<'w> Server<'w> {
-    /// The look-ups of `world`.
-    pub fn new(world: &'w World<'w>) -> Server<'w> {
-        Server { world, answered: 0 }
+    /// A server of `looks`.
+    pub fn new(looks: &'w dyn Looks) -> Server<'w> {
+        Server { looks, answered: 0 }
     }
 
     /// Answers each message of `input` on `out`, until it ends.
     pub fn serve(&mut self, input: impl BufRead, mut out: impl Write) -> io::Result<()> {
         // A message is one line, and JSON holds a line break only between its tokens.
-        let looks = LOOKS.replace('\n', "").replace("{owner}", OWNER);
+        let looks = self.looks.list().replace('\n', "");
         let looks: &RawValue = serde_json::from_str(&looks)?;
         for line in input.lines() {
             let line = line?;
@@ -139,10 +144,7 @@ impl<'w> Server<'w> {
     /// The answer to the call `params` names; one that is no look-up, or that a look-up refuses, is an error.
     fn called(&mut self, params: &str) -> Outcome<'static> {
         self.answered += 1;
-        let answer = match serde_json::from_str::<Call>(params) {
-            Ok(call) => self.world.answer(&call).map_err(|e| e.to_string()),
-            Err(e) => Err(format!("refused, which proves nothing: {e}")),
-        };
+        let answer = self.looks.called(params).map_err(|e| e.to_string());
         let is_error = answer.is_err();
         let (Ok(text) | Err(text)) = answer;
         Outcome::Called {

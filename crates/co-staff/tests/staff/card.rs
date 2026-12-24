@@ -6,8 +6,9 @@ use std::os::unix::fs::symlink;
 use std::path::Path;
 
 use co_core::company::OWNER;
-use co_core::{At, Build, Template};
+use co_core::{At, Build};
 use co_staff::card::Card;
+use co_store::Template;
 use co_store::roster::Member;
 use tempfile::TempDir;
 
@@ -22,7 +23,7 @@ const PERSONA: &str = "You look for the smallest experiment first.";
 
 /// A kept card, with the owner's name filled in.
 fn expected(card: &str) -> String {
-    Template(card).safe_substitute(&[("owner", OWNER)])
+    Template(card).safe_substitute(&[("owner", &*OWNER)])
 }
 
 /// A company with the sample templates, a role with a brief beside those with a card, and the developer's seat.

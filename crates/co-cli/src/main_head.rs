@@ -1,13 +1,13 @@
 //! origin's main in the main checkout: the pin of a card read now, or of a task opened now.
 
-use std::path::{Path, PathBuf};
+use std::fmt::Display;
+use std::path::Path;
 use std::time::Duration;
 
-use co_core::{Command, CommandRunner, Env, GitDir, Refusal, System};
-use co_github::github::checkout::ORIGIN_MAIN;
+use co_core::{Command, CommandRunner, Config, Env, GitDir, MainRow, ORIGIN_MAIN, Refusal, System};
 use co_github::{Git, GitReads};
 
-/// How long the fetch of main's head may take.
+/// How long a fetch of main's head, or a read of it, may take.
 const FETCH: Duration = Duration::from_secs(60);
 
 /// origin's main in the main checkout, read with the real git and gh.
@@ -20,11 +20,9 @@ pub struct MainHead<'m> {
 impl<'m> MainHead<'m> {
     /// origin's main in `main`, read with the real tools `env` finds.
     pub fn of(env: &Env, main: &'m Path) -> MainHead<'m> {
-        let real = env.clone().real();
-        let tool = |name: &str| real.which_real(name, main).unwrap_or_else(|| PathBuf::from(name));
         MainHead {
-            git: Git::new(tool("git")),
-            env: real.for_repo(),
+            git: Git::new(env.real_tool("git", main)),
+            env: env.clone().real().for_repo(),
             main,
         }
     }
@@ -48,20 +46,52 @@ impl<'m> MainHead<'m> {
 
     /// The commit origin/main names after a fetch now: a new task's pin.
     pub(crate) fn fetched(&self) -> Result<String, Refusal> {
+        self.newest()
+            .map_err(|e| Refusal::new(format!("{e}: fetch it, or pass --pin <commit>")))
+    }
+
+    /// The text of the file at `path`, from the checkout's root, in `head`, a commit of origin/main: what the working
+    /// tree holds of it does not count.
+    pub fn file(&self, head: &str, path: &str) -> Result<String, Refusal> {
+        let argv = ["git", "show", &format!("{head}:{path}")].map(String::from);
+        let show = Command::new(argv, FETCH).cwd(self.main).env(self.env.clone());
+        let unread = |why: &dyn Display| Refusal::new(format!("cannot read {path} in origin/main: {why}"));
+        let done = System::default().run(&show).and_then(|done| done.checked());
+        let done = done.map_err(|e| unread(&e))?;
+        String::from_utf8(done.stdout).map_err(|e| unread(&e))
+    }
+
+    /// `config` with the merge gate that the newest commit of origin/main holds. Who may merge is what reviewers let
+    /// into main: an edit in the main checkout's folder gives no one a merge.
+    pub fn gated(&self, config: &Config) -> Result<Config, Refusal> {
+        self.gated_at(&self.newest()?, config)
+    }
+
+    /// [`MainHead::gated`] at `head`, a commit of origin/main.
+    pub(crate) fn gated_at(&self, head: &str, config: &Config) -> Result<Config, Refusal> {
+        let approvals = self.file(head, "build/approvals.toml")?;
+        let routing = self.file(head, "build/routing.toml")?;
+        Ok(config.with_merge_gate(&approvals, &routing)?)
+    }
+
+    /// The main branches whose checks `head`, a commit of origin/main, has watched.
+    pub(crate) fn mains(&self, head: &str) -> Result<Vec<MainRow>, Refusal> {
+        Ok(MainRow::read(&self.file(head, "build/runs.toml")?)?)
+    }
+
+    /// The commit origin/main names after a fetch now.
+    pub fn newest(&self) -> Result<String, Refusal> {
         let argv = ["git", "fetch", "--quiet", "origin", "refs/heads/main"].map(String::from);
         let fetch = Command::new(argv, FETCH).cwd(self.main).env(self.env.clone());
         System::default()
             .run(&fetch)
             .and_then(|done| done.checked())
-            .map_err(|e| {
-                Refusal::new(format!(
-                    "cannot fetch origin main: {e}; fetch it, or pass --pin <commit>"
-                ))
-            })?;
+            .map_err(|e| Refusal::new(format!("cannot fetch origin main: {e}")))?;
         let head = self.git.commit(self.main, ORIGIN_MAIN);
         let head = head.inspect_err(|error| tracing::warn!(%error, "origin/main does not read"));
-        head.ok().flatten().map(String::from).ok_or_else(|| {
-            Refusal::new("origin/main is unreadable in the main checkout: fetch it, or pass --pin <commit>")
-        })
+        head.ok()
+            .flatten()
+            .map(String::from)
+            .ok_or_else(|| Refusal::new("origin/main is unreadable in the main checkout"))
     }
 }

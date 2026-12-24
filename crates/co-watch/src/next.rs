@@ -1,20 +1,29 @@
 //! A member's next moves on open tasks, the asks it owes an answer, the closed tasks it owes its answer on and its
 //! move PRs red at their head: what `co next` prints, each task read as the owner watch reads it.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use std::fmt;
 use std::sync::Arc;
 
 use co_core::daemon::Route;
-use co_core::{MergeTable, MergedBy, Plan, PullRequestRef, Refusal, Row, TaskId};
-use co_github::{ByPr, GitHub, KeptCarry};
+use co_core::{MergeTable, Minute, Plan, PrState, PullRequestRef, Refusal, Row, Ruling, TaskId};
+use co_github::{ByPr, Gh, GitHub, KeptCarry};
 use co_messages::answer::{Answer, Asking};
-use co_messages::queue::{Item, OpenRoute};
+use co_messages::msg::taken::{ByMember, TakenBy, Takers};
+use co_messages::question::{RaisedRoute, Waiting, Waits};
+use co_messages::queue::{HeldPr, HoldsRoute, Item, OpenRoute};
+use co_store::raised::TaskQuestions;
 use co_store::roster::{Roster, RosterError};
 use co_store::store::{Snapshot, Store, StoreError};
-use co_store::task::{Carries, MergeState, Merger, Merges, Moves, Step, Task, TaskFile, Tasks as _};
+use co_store::task::{
+    Ahead as _, Carries, Judge, KeptFiles, MergeState, Merger, Merges, Moves, Step, Task, TaskFile, Tasks as _, Who,
+};
+use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
+
+use crate::conflicts::{Conflicts, ConflictsTold};
+use crate::duty::Records;
 
 /// `watch.next`: what waits on the caller.
 pub struct NextRoute;
@@ -36,21 +45,47 @@ pub struct Nexts {
     pub github: Arc<dyn GitHub + Send + Sync>,
     /// What the daemon has read of GitHub to tell which earlier verdicts count.
     pub carry: Arc<KeptCarry>,
+    /// The files it has read of them.
+    pub files: KeptFiles,
+    /// The members' holds on pull requests.
+    pub holds: Arc<dyn Answer<HoldsRoute>>,
     /// The caller's open items.
     pub items: Arc<dyn Answer<OpenRoute>>,
+    /// The tasks' questions.
+    pub questions: Arc<dyn Waits>,
+    /// Those that hold a task's moves.
+    pub raised: Arc<dyn Answer<RaisedRoute>>,
+    /// Who has the caller's messages.
+    pub taken: Arc<dyn Takers>,
+    /// The duties' records, for the conflicts.
+    pub records: Records,
 }
 
 impl Answer<NextRoute> for Nexts {
     fn answer(&self, asking: &Asking, (): ()) -> Result<Next, Refusal> {
         let items = self.items.answer(asking, ())?;
+        let conflicts = self.records.told::<Conflicts<Gh>>().inspect_err(|error| {
+            tracing::warn!(%error, "co_watch::next::Nexts::answer: the conflicts were not read");
+        });
         let reads = Reads {
             store: &self.store,
             merge: &self.merge,
             github: Some(&*self.github),
+            files: &self.files,
+            conflicts: conflicts.as_ref().ok(),
+            holds: &|prs| self.holds.answer(asking, prs),
+            questions: &|tasks| self.raised.answer(asking, tasks),
         };
-        self.carry
+        self.carry.read_ahead(&self.store.tasks()?.tasks);
+        let next = self
+            .carry
             .lend(|carry| Next::of(asking.session.as_str(), &reads, carry, items))
-            .map_err(|error| Refusal::new(error.to_string()))
+            .map_err(|error| Refusal::new(error.to_string()))?;
+        let next = next.asked(self.questions.waiting(asking.member.as_str()));
+        Ok(Next {
+            taken: self.taken.taken(asking.member.as_str())?,
+            ..next
+        })
     }
 }
 
@@ -71,6 +106,10 @@ pub struct Move {
 pub enum Unknown {
     /// Its merge state, which says whether its merge or its author moves next.
     Merge,
+    /// The files it changes, which say whose merge it is.
+    Files,
+    /// Who holds it, which says whether anybody merges it.
+    Holds,
     /// How CI stands at its head.
     Ci,
     /// Which earlier verdicts count at its head, which says whose move it is.
@@ -81,6 +120,8 @@ impl fmt::Display for Unknown {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(match self {
             Unknown::Merge => "GitHub did not tell its merge state, so its move may be another's",
+            Unknown::Files => "GitHub did not list its files, so whose merge it is is not known",
+            Unknown::Holds => "its holds were not read, so whether it may merge is not known",
             Unknown::Ci => "GitHub did not tell how CI stands at its head",
             Unknown::Carry => "GitHub did not tell which earlier verdicts count, so whose move it is is not known",
         })
@@ -98,21 +139,69 @@ pub struct Unread {
     pub unknown: Unknown,
 }
 
-/// A member's next moves, the asks waiting on it, the answers it owes on what it
+/// An open PR that conflicts with its base.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Conflicting {
+    /// The task's id.
+    pub task: String,
+    /// The PR's link.
+    pub pr: String,
+    /// Who mends it, by name.
+    pub author: String,
+    /// When the conflict was seen first.
+    pub since: Timestamp,
+}
+
+impl fmt::Display for Conflicting {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let since = Minute(self.since);
+        write!(
+            f,
+            "{}: {}, {} mends it, since {since} UTC",
+            self.task, self.pr, self.author
+        )
+    }
+}
+
+/// A member's next moves, the questions and asks waiting on it, the answers it owes on what it
 /// learned, its move PRs red at their head, and the PRs
 /// GitHub did not tell.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Next {
+    /// The open questions it answers, and its own that wait too long: those first.
+    #[serde(default)]
+    pub questions: Vec<Waiting>,
     /// The moves, task by task in id order, each in the order the owner watch lists them.
     pub moves: Vec<Move>,
     /// The asks it owes an answer, as its queue holds them: each an [`Item::Ask`].
     pub asks: Vec<Item>,
     /// The closed tasks it has not said yet what it learned on, as its queue holds them.
     pub learned: Vec<TaskId>,
+    /// The PRs at their merge turn that wait on a hold, on the tasks it manages and among those it wrote.
+    #[serde(default)]
+    pub held: Vec<Halted>,
     /// The links of its move PRs whose CI at their head failed on a check that ran.
     pub red: Vec<String>,
     /// The PRs whose move or CI GitHub did not tell.
     pub unread: Vec<Unread>,
+    /// The conflicts of its own requests and of those of the tasks it leads.
+    #[serde(default)]
+    pub conflicts: Vec<Conflicting>,
+    /// Whether nobody could say which requests conflict.
+    #[serde(default)]
+    pub conflicts_unread: bool,
+    /// Who has a message of its own and says no more to it, of the last while.
+    #[serde(default)]
+    pub taken: Vec<TakenBy>,
+}
+
+/// A PR at its merge turn that a member holds back.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Halted {
+    /// The task's id.
+    pub task: String,
+    /// The hold.
+    pub hold: HeldPr,
 }
 
 /// Why `co next` has nothing to print.
@@ -124,6 +213,9 @@ pub enum NextError {
     /// The staff's roster did not read.
     #[error(transparent)]
     Roster(#[from] RosterError),
+    /// Nobody told the questions of the open tasks.
+    #[error(transparent)]
+    Questions(#[from] Refusal),
     /// The session is no member.
     #[error("session {0} is neither on the staff nor a member of an open task, so nothing waits on it")]
     Stranger(String),
@@ -138,6 +230,38 @@ pub struct Reads<'r> {
     pub merge: &'r MergeTable,
     /// GitHub.
     pub github: Option<&'r dyn GitHub>,
+    /// The files read of it before.
+    pub files: &'r KeptFiles,
+    /// The requests that conflict with their base; none where the record of them did not read.
+    pub conflicts: Option<&'r ConflictsTold>,
+    /// The holds that stand on the PRs asked, or why nobody tells them.
+    pub holds: &'r dyn Fn(Vec<PullRequestRef>) -> Result<Vec<HeldPr>, Refusal>,
+    /// The questions asked in some tasks.
+    pub questions: &'r dyn Fn(Vec<TaskId>) -> Result<TaskQuestions, Refusal>,
+}
+
+impl Reads<'_> {
+    /// The requests of `task` whose conflict the author was told of and that are `member`'s to mend, or all where it leads
+    /// the task.
+    fn conflicting(&self, task: &Task, member: &str, roster: &Roster) -> Vec<Conflicting> {
+        let leads = task.lead(&roster.fired) == Some(member);
+        let conflicts = task
+            .unsettled()
+            .filter_map(|url| Some((url, self.conflicts?.of(url)?, task.developer(url, &roster.fired)?)))
+            .filter(|(_, conflict, _)| !conflict.untold);
+        conflicts
+            .filter(|(.., author)| leads || *author == member)
+            .map(|(url, conflict, author)| Conflicting {
+                task: task.id.clone(),
+                pr: url.to_owned(),
+                author: roster
+                    .by_session(author)
+                    .map_or(author, |author| &author.name)
+                    .to_owned(),
+                since: conflict.since,
+            })
+            .collect()
+    }
 }
 
 impl Next {
@@ -162,8 +286,11 @@ impl Next {
             return Err(NextError::Stranger(member.to_owned()));
         }
         carry.expect(&open.iter().flat_map(|task| task.unsettled()).collect::<Vec<_>>());
-        let merging = Merging::read(reads, &open, carry);
-        let mut next = Next::default();
+        let merging = Merging::read(reads, member, &listing.tasks, carry);
+        let mut next = Next {
+            conflicts_unread: reads.conflicts.is_none(),
+            ..Next::default()
+        };
         for item in queue {
             match item {
                 Item::Ask { .. } => next.asks.push(item),
@@ -172,12 +299,19 @@ impl Next {
             }
         }
         let staffing = around.roster.staffing();
+        let ids: Vec<TaskId> = open.iter().filter_map(|task| task.id.parse().ok()).collect();
+        let questions = (reads.questions)(ids)?;
+        let planned = open.iter().filter(|task| task.step() == Step::Execution);
+        around
+            .snapshot
+            .read_ahead(planned.map(|task| task.id.as_str()), TaskFile::Plan)?;
         for task in &open {
             let rows = around.rows(task)?;
             let moves = Moves {
                 staffing: &staffing,
                 rows: &rows,
                 merges: &merging,
+                questions: &questions,
             };
             let owners = task.turns(carry).next_owners(&moves);
             let on = owners.on.get(member).into_iter().flatten();
@@ -186,6 +320,20 @@ impl Next {
                 pr: pr.clone(),
                 why: why.clone(),
             }));
+            next.conflicts.extend(reads.conflicting(task, member, &around.roster));
+            let managed = task.managed_by(member);
+            next.held.extend(
+                merging
+                    .held
+                    .iter()
+                    .filter(|(url, _)| managed || task.developer(url, staffing.gone) == Some(member))
+                    .filter(|(url, _)| task.prs.contains_key(*url))
+                    .flat_map(|(_, holds)| holds)
+                    .map(|hold| Halted {
+                        task: task.id.clone(),
+                        hold: hold.clone(),
+                    }),
+            );
             if joined(task) {
                 next.unread.extend(merging.unread(task));
                 next.unread.extend(owners.unread.iter().map(|pr| Unread {
@@ -199,6 +347,19 @@ impl Next {
             next.read_ci(github);
         }
         Ok(next)
+    }
+
+    /// These moves with the open `questions` among them; the ask that carries one stands there no second time.
+    pub fn asked(self, questions: Vec<Waiting>) -> Next {
+        let mut asks = self.asks;
+        asks.retain(|ask| {
+            !matches!(ask, Item::Ask { id, .. } if questions.iter().any(|question| question.mine && question.ask == *id))
+        });
+        Next {
+            questions,
+            asks,
+            ..self
+        }
     }
 
     /// Reads CI at the head of each PR a move is on, in one batch: red where a check that ran failed, unread where
@@ -237,12 +398,19 @@ impl Next {
     }
 }
 
-/// `co next`: one line a move, ask, owed answer, red PR or unread PR; a line saying so when there is none.
+/// `co next`: one line a question that waits too long, move, question, ask, owed answer, hold, red PR, conflict or unread
+/// PR, or a line saying so when there is none; then one line of who has which message of its own.
 impl fmt::Display for Next {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let none = self.moves.is_empty() && self.asks.is_empty() && self.learned.is_empty();
-        if none && self.red.is_empty() && self.unread.is_empty() {
-            return writeln!(f, "nothing waits on you; the watcher wakes you when something does");
+        let none = none && self.questions.is_empty() && self.conflicts.is_empty() && self.held.is_empty();
+        let read = self.unread.is_empty() && !self.conflicts_unread;
+        if none && self.red.is_empty() && read {
+            writeln!(f, "nothing waits on you; the watcher wakes you when something does")?;
+        }
+        let (late, early): (Vec<_>, Vec<_>) = self.questions.iter().partition(|question| question.late);
+        for question in late {
+            writeln!(f, "{question}")?;
         }
         for m in &self.moves {
             let on = if m.pr.is_empty() {
@@ -258,6 +426,9 @@ impl fmt::Display for Next {
                 .collect();
             writeln!(f, "move: {}{on}: {}", m.task, why.join("; "))?;
         }
+        for question in early {
+            writeln!(f, "{question}")?;
+        }
         for ask in &self.asks {
             if let Item::Ask { id, from, .. } = ask {
                 writeln!(f, "ask: {id} from {from}, unanswered")?;
@@ -269,11 +440,23 @@ impl fmt::Display for Next {
                 "learned: {task}: say what you learned (co memory learned {task} <N-… or nothing>)"
             )?;
         }
+        for Halted { task, hold } in &self.held {
+            writeln!(f, "held: {task}: {hold}")?;
+        }
         for url in &self.red {
             writeln!(f, "CI red: {url}")?;
         }
+        for conflict in &self.conflicts {
+            writeln!(f, "conflict: {conflict}")?;
+        }
+        if self.conflicts_unread {
+            writeln!(f, "unread: the conflicts of the open requests")?;
+        }
         for unread in &self.unread {
             writeln!(f, "unread: {} {}: {}", unread.task, unread.pr, unread.unknown)?;
+        }
+        if !self.taken.is_empty() {
+            writeln!(f, "taken: {}", ByMember(&self.taken))?;
         }
         Ok(())
     }
@@ -297,36 +480,41 @@ impl Around<'_> {
 }
 
 /// What GitHub and the merge table tell the owner watch: the merge state of each PR at its merge turn, read in one
-/// batch, and who merges it, by its repo.
-struct Merging<'r> {
-    table: &'r MergeTable,
+/// batch, and who merges it, by the files it changes.
+#[derive(Default)]
+struct Merging {
     states: ByPr<MergeState>,
-    /// The PRs at their merge turn whose merge state GitHub did not tell.
-    untold: BTreeSet<String>,
+    /// The holds on each open one somebody holds: it is nobody's to merge.
+    held: BTreeMap<String, Vec<HeldPr>>,
+    /// Who merges each open one of the asker's tasks to manage, where GitHub listed its files.
+    mergers: BTreeMap<String, Merger>,
+    /// The PRs at their merge turn GitHub did not tell all of, each with what.
+    untold: BTreeMap<String, Unknown>,
 }
 
-impl<'r> Merging<'r> {
-    /// The merge states of `open`'s PRs at their merge turn, as `reads.github` tells them; none without GitHub. A PR
-    /// whose turn the carry cannot tell is not at it: its task's owners tell it unread.
-    fn read<C: Carries + ?Sized>(reads: &Reads<'r>, open: &[&Task], carry: &mut C) -> Merging<'r> {
-        let mut merging = Merging {
-            table: reads.merge,
-            states: ByPr::new(),
-            untold: BTreeSet::new(),
-        };
+impl Merging {
+    /// The merge states of the open `tasks`' PRs at their merge turn, as `reads.github` tells them; none without GitHub. A PR
+    /// whose turn the carry cannot tell is not at it: its task's owners tell it unread. Whose merge one is moves only
+    /// its task's managers, so its files are read where `member` is one.
+    fn read<C: Carries + ?Sized>(reads: &Reads<'_>, member: &str, tasks: &[Task], carry: &mut C) -> Merging {
+        let mut merging = Merging::default();
         let mut at_merge = Vec::new();
-        for task in open {
+        for task in tasks.iter().filter(|task| task.open()) {
+            let managed = task.managed_by(member);
             let mut turns = task.turns(carry);
-            for url in task.prs.keys().filter(|url| !task.settled.contains_key(*url)) {
-                if turns.complete(url).unwrap_or(false) {
-                    at_merge.push(url.clone());
+            for url in task.unsettled() {
+                let Ok(Some(turn)) = turns.turn(url) else { continue };
+                if turn.who == Who::Merge
+                    && let Ok(said) = turns.said(url, turn.sha.as_deref(), tasks)
+                {
+                    at_merge.push((url.to_owned(), turn.sha, managed.then_some(said)));
                 }
             }
         }
         let Some(github) = reads.github else {
             return merging;
         };
-        let refs: Vec<PullRequestRef> = at_merge.iter().filter_map(|url| url.parse().ok()).collect();
+        let refs: Vec<PullRequestRef> = at_merge.iter().filter_map(|(url, ..)| url.parse().ok()).collect();
         if !refs.is_empty() {
             match github.merge_states(&refs) {
                 Ok(states) => merging.states = states,
@@ -335,37 +523,70 @@ impl<'r> Merging<'r> {
                 }
             }
         }
-        let untold = at_merge.into_iter().filter(|url| merging.state(url).is_none());
-        merging.untold = untold.collect();
+        let holds = (reads.holds)(refs).inspect_err(|error| {
+            tracing::warn!(%error, "co_watch::next::Merging::read: the holds were not read");
+        });
+        let judge = Judge {
+            table: reads.merge,
+            github,
+        };
+        let now = reads.store.now();
+        for (url, head, said) in at_merge {
+            let Some(state) = merging.state(&url) else {
+                merging.untold.insert(url, Unknown::Merge);
+                continue;
+            };
+            let Ok(pr) = url.parse::<PullRequestRef>() else {
+                continue;
+            };
+            if state.state != PrState::Open {
+                continue;
+            }
+            let Ok(holds) = &holds else {
+                merging.untold.insert(url, Unknown::Holds);
+                continue;
+            };
+            let on: Vec<HeldPr> = holds.iter().filter(|hold| hold.pr == pr).cloned().collect();
+            if !on.is_empty() {
+                merging.held.insert(url, on);
+                continue;
+            }
+            let Some(said) = said else { continue };
+            match reads.files.ruling(&judge, (&pr, head.as_deref()), &said, now) {
+                Ok(Ruling::Company) => {
+                    merging.mergers.insert(url, Merger::Manager);
+                }
+                Ok(Ruling::Owner(_)) => {
+                    merging.mergers.insert(url, Merger::Owner);
+                }
+                Err(error) => {
+                    tracing::warn!(%error, %url, "co_watch::next::Merging::read: GitHub did not list its files");
+                    merging.untold.insert(url, Unknown::Files);
+                }
+            }
+        }
         merging
     }
 
-    /// The PRs of `task` at their merge turn whose merge state GitHub did not tell.
+    /// The PRs of `task` at their merge turn GitHub did not tell all of.
     fn unread(&self, task: &Task) -> Vec<Unread> {
         task.prs
             .keys()
-            .filter(|url| self.untold.contains(*url))
-            .map(|url| Unread {
+            .filter_map(|url| Some((url, self.untold.get(url)?)))
+            .map(|(url, unknown)| Unread {
                 task: task.id.clone(),
                 pr: url.clone(),
-                unknown: Unknown::Merge,
+                unknown: *unknown,
             })
             .collect()
     }
 }
 
-impl Merges for Merging<'_> {
-    /// The owner where a repo's PRs merge by the owner alone; else the manager, who merges a company repo's PRs on
-    /// their authors' merge lines. A link that names no PR is the owner's, so nobody else is rung for it.
-    fn owner(&self, url: &str, _state: Option<&MergeState>) -> Merger {
-        match url.parse::<PullRequestRef>() {
-            Ok(pr) if self.table.merger_of(&pr.repo) == MergedBy::Owner => Merger::Owner,
-            Ok(_) => Merger::Manager,
-            Err(error) => {
-                tracing::warn!(%error, %url, "co_watch::next::Merging::owner: the link names no PR");
-                Merger::Owner
-            }
-        }
+impl Merges for Merging {
+    /// The owner where the merge table makes it his; else the manager, who merges the company's on their authors' merge
+    /// lines.
+    fn owner(&self, url: &str, _state: Option<&MergeState>) -> Option<Merger> {
+        self.mergers.get(url).copied()
     }
 
     fn state(&self, url: &str) -> Option<MergeState> {

@@ -191,17 +191,40 @@ fn nothing_is_refused_while_the_switch_is_off() {
     assert!(!off.refuses_line("echo x > ~/.claude/projects/-tmp-repo/memory/a.md"));
 }
 
-/// Break: the switch read at the top alone, so an older file's guard falls silently.
+/// Breaks, each in turn: take a table without the switch as one that is off, or let the call go on where the table does
+/// not read.
 #[test]
-fn an_older_file_holds_the_switch_in_its_intake_block() {
-    let older = |only_way: &str| {
-        Switch::of(&format!(
-            "[intake]\nlive = false\n{only_way}queue = \"q.jsonl\"\nprojects = []\n"
-        ))
-    };
-    let file = format!("{HOME}/{FOLDER}/a.md");
-    assert!(older("only_way = true\n").refuses_file("Write", &file));
-    assert!(!older("").refuses_file("Write", &file));
+fn a_switch_that_does_not_read_lets_no_note_in() {
+    for (slip, told) in [("onlyway = true\n", "onlyway"), ("", "only_way")] {
+        let slipped = Switch::of(slip);
+        let asks = |file: &str| {
+            let given = ToolInput {
+                file_path: Some(file.to_owned()),
+                ..ToolInput::default()
+            };
+            let call = ToolCall {
+                tool_name: "Write".to_owned(),
+                tool_input: given,
+                ..ToolCall::default()
+            };
+            let input = Input {
+                call,
+                cwd: "/tmp/repo".into(),
+            };
+            slipped.answer(&serde_json::to_string(&input).expect("the hook's input"))
+        };
+        let printed = asks(&format!("{HOME}/{FOLDER}/a.md"));
+        let Decision {
+            permission_decision,
+            permission_decision_reason: why,
+            ..
+        } = serde_json::from_str::<Answer>(&printed)
+            .expect("an answer")
+            .hook_specific_output;
+        assert_eq!(permission_decision, "deny");
+        assert!(why.starts_with(LINE) && why.contains(told), "{why}");
+        assert_eq!(asks("/tmp/repo/src/a.rs"), "", "a write elsewhere goes on");
+    }
 }
 
 /// Break: an input that does not read refuses the call.

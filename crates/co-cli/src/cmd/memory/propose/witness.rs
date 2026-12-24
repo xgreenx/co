@@ -5,6 +5,7 @@ use std::fmt;
 use std::io;
 use std::path::{Path, PathBuf};
 
+use co_core::OneLine as _;
 use co_ledger::notes::{Event, Needed, Place, Quotation, Shown};
 use co_reader::Screen;
 use co_session::session::SessionId;
@@ -200,7 +201,7 @@ impl Around {
     /// What was called there, on one line.
     pub fn called(&self) -> String {
         let called = self.step.first().map_or("", String::as_str);
-        let line = called.split_whitespace().collect::<Vec<_>>().join(" ");
+        let line = called.one_line();
         line.chars().take(COMMAND).collect()
     }
 }

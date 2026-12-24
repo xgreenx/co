@@ -10,10 +10,12 @@ use std::sync::mpsc;
 use std::thread;
 use std::time::Duration;
 
-use co_core::{Home, Pid};
+use co_core::{Build, Home, Pid, RoleSettings};
 use co_fixtures::Program;
+use co_fixtures::logs::Warnings;
 use co_fixtures::store::GitStore;
 use co_staff::profile::Profile;
+use co_staff::servers::WakeServers;
 use co_staff::wake::{Resume, WAKE_DEADLINE, WakeError, Woken};
 use co_store::roster::FOLDER;
 use co_store::store::{Store, StoreError};
@@ -57,6 +59,8 @@ impl Fake {
             model: "m".to_owned(),
             folder: dir.path().join("wakes"),
             home: Home::at("/Users/someone"),
+            build: Build::compiled(),
+            servers: WakeServers::of(&Build::compiled()).expect("wake.toml reads"),
             env,
             deadline: WAKE_DEADLINE,
         };
@@ -132,14 +136,63 @@ const HIRED: &str = r#"{"v": 1, "kind": "hired", "at": "2026-12-17T10:33:00+00:0
 const PROMPT: &str = "1 unread company messages (M-0001). Run `co msg inbox`, act on them, and answer with `co msg send \
                       <sender> --body-file -`; a notice needs no answer.";
 
+/// The flags a wake starts with come from `roles.toml` as it stands then. Break: refuse the wake where the file
+/// does not read, or say nothing of it.
+#[test]
+fn a_wake_reads_its_roles_settings_and_falls_back_to_the_defaults() {
+    let folder = tempfile::tempdir().expect("a build folder");
+    let high = "[role.developer]\neffort = \"high\"\nuser_servers = true\n";
+    let cases = [
+        (Some(high), "high", true, ""),
+        (Some("[role.developer]\n"), "medium", false, ""),
+        (Some("[role.manager]\n"), "medium", false, "no such role"),
+        (
+            Some("[role.developer]\neffort = \"hgih\"\n"),
+            "medium",
+            false,
+            "do not read",
+        ),
+        (None, "medium", false, "do not read"),
+    ];
+    for (roles, effort, servers, warned) in cases {
+        let file = folder.path().join("roles.toml");
+        match roles {
+            Some(text) => fs::write(&file, text).expect("the roles"),
+            None => fs::remove_file(&file).expect("no roles"),
+        }
+        let mut fake = Fake::claude(&recording(r#"{"session_id": "c-next"}"#));
+        fake.resume.build = Build::at(folder.path());
+        let ((answer, _), log) = Warnings::during(|| fake.wake("local_peer"));
+        assert_eq!(answer, Ok(Some("c-next".to_owned())), "{roles:?}");
+        let argvs = fake.argvs();
+        let argv = argvs.last().expect("a wake");
+        assert!(
+            argv.windows(2).any(|pair| pair == ["--effort", effort]),
+            "{roles:?}: {argv:?}"
+        );
+        assert_eq!(
+            !argv.iter().any(|flag| flag == "--strict-mcp-config"),
+            servers,
+            "{roles:?}"
+        );
+        assert!(log.contains(warned), "{roles:?}: {log}");
+        assert_eq!(
+            log.contains("the default settings hold"),
+            !warned.is_empty(),
+            "{roles:?}: {log}"
+        );
+    }
+}
+
 #[test]
 fn a_wake_continues_its_conversation_with_its_profile_and_its_prompt_last_in_its_own_environment() {
     let fake = Fake::claude(&recording(r#"{"session_id": "c-next"}"#));
     let (answer, pids) = fake.wake("local_peer");
     assert_eq!(answer, Ok(Some("c-next".to_owned())));
     assert_eq!(pids.len(), 1);
-    let flags = Profile::new("dev-2", "developer").argv(&fake.resume.home);
+    let flags = Profile::new("dev-2", RoleSettings::default()).argv(&fake.resume.home, &fake.resume.servers);
     assert!(!flags.is_empty(), "a developer's wake refuses its unused tools");
+    assert!(!fake.resume.servers.is_empty(), "the wake is handed a server");
     let mut expected: Vec<String> = ["-p", "--resume", "c-peer", "--model", "m", "--output-format", "json"]
         .map(String::from)
         .into();
@@ -155,7 +208,7 @@ fn a_wake_continues_its_conversation_with_its_profile_and_its_prompt_last_in_its
     env.sort();
     let path = format!("PATH={}:/usr/bin:/bin", fake.path("bin").display());
     let mut expected = vec![
-        "CLAUDE_CODE_AUTO_COMPACT_WINDOW=100000".to_owned(),
+        "CLAUDE_CODE_AUTO_COMPACT_WINDOW=350000".to_owned(),
         "CLAUDE_CODE_HOST_SESSION_ID=local_peer".to_owned(),
         "CO_WATCHER_WAKE=1".to_owned(),
         "HOME=/Users/someone".to_owned(),

@@ -51,13 +51,53 @@ run = "cargo test -p company"
 [gate.merge.admin_code]
 "acme-labs/Engine" = ["src/**/*.ts", "!**/*.config.*"]
 
+# In these tasks the author's own approve stands for the reviews every request of the repository needs; what its paths
+# and its tags ask for stays.
+[gate.merge.own_checks]
+"acme-labs/plugins" = ["T-0001"]
+
 [gate.merge.routine]
 "acme/site" = ["src/**", "docs/**", "*.md", "!src/till/**"]
 "acme/infra" = ["docs/**", "*.md"]
 
 [gate.merge.never]
 "acme/infra" = ["terraform/**"]
+"acme-labs/engine" = ["**/CODEOWNERS"]
 "ada/personality" = ["**"]
+
+# A change of a line that holds `line`, or one whose lines GitHub does not show, is the owner's on these paths.
+[[gate.merge.marked]]
+repos = ["acme-labs/engine"]
+globs = ["docs/**", "site/**"]
+line = '0x[0-9a-fA-F]{40}'
+
+# The company merges these paths once an approve of `role` at the head carries `check`. With `lines`, only a change of
+# whole lines it matches.
+[[gate.merge.asked]]
+repos = ["ada/company", "acme-labs/engine"]
+globs = [".github/**"]
+role = "security-auditor"
+check = "not-critical"
+
+# With `importance` in place of `globs`, the paths are those routing.toml gives that importance in the repo.
+[[gate.merge.asked]]
+repos = ["ada/company"]
+importance = "gate"
+role = "security-auditor"
+check = "not-critical"
+
+[[gate.merge.asked]]
+repos = ["acme/infra"]
+globs = ["overlays/live/shop-*.yaml"]
+role = "release-operator"
+check = "on-testnet"
+lines = ' *image: registry\.example/acme/shop:[0-9.]+'
+
+# What a refused merge says beside the path.
+[[gate.merge.reasons]]
+repos = ["acme/infra"]
+globs = ["terraform/**"]
+why = "it goes live with the next run"
 
 [gate.release]
 owners = ["release-operator"]

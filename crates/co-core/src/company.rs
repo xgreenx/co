@@ -1,21 +1,425 @@
-//! The company this binary serves, compiled in from its settings file: no file, flag or variable changes them later.
+//! The company this co serves. It reads the settings once, at its start, from `<program>.toml` beside it. Without that
+//! file it serves the company it was built with, the sample in a build of cargo's own. No flag, variable or current folder
+//! names other settings.
+
+use std::fmt::{self, Debug, Display, Formatter};
+use std::ops::Deref;
+use std::path::{Path, PathBuf};
+use std::sync::LazyLock;
+use std::{env, fs, io};
 
 use serde::{Deserialize, Deserializer};
+use thiserror::Error;
+use toml::de::Error as TomlError;
+use toml::value::Datetime;
 
-include!(concat!(env!("OUT_DIR"), "/company.rs"));
+use crate::IfThere as _;
+use crate::text::Hex as _;
+
+/// The settings this program was built with.
+const BUILT_IN: &str = include_str!(env!("CO_SETTINGS"));
+/// The folder of tables that belongs to them.
+const BUILT_IN_TABLES: &str = env!("CO_BUILD");
+/// The company this program serves.
+static HERE: LazyLock<Result<Here, SettingsError>> = LazyLock::new(|| {
+    let program = env::current_exe()
+        .and_then(fs::canonicalize)
+        .map_err(SettingsError::Program)?;
+    Here::of(&program)
+});
+
+/// The company's own repository, as `owner/name`.
+pub static REPOSITORY: Setting = Setting(|settings| &settings.repository);
+/// The repository that holds co's own code, as `owner/name`.
+pub static PROGRAM_REPOSITORY: Setting = Setting(|settings| &settings.program_repository);
+/// The owner, as co prints it.
+pub static OWNER: Setting = Setting(|settings| &settings.owner);
+/// The owner's name in lower case, which older rows hold for [`OWNER_WORD`].
+pub static OWNER_NAME_WORD: Setting = Setting(|settings| &settings.owner_name_word);
+/// The owner's members panel, as a message's sender.
+pub static PANEL: Setting = Setting(|settings| &settings.panel);
+/// The owner's GitHub login.
+pub static OWNER_LOGIN: Setting = Setting(|settings| &settings.owner_login);
+/// The App's login as `gh pr view` gives it.
+pub static APP_LOGIN: Setting = Setting(|settings| &settings.app_login);
+/// The App's login as the REST API gives it.
+pub static BOT_LOGIN: Setting = Setting(|settings| &settings.bot_login);
+/// Since when agents post as the App and not under the owner's login.
+pub static APP_SINCE: Setting = Setting(|settings| &settings.app_since);
+/// The company's main checkout, under the home folder.
+pub static CHECKOUT: Setting = Setting(|settings| &settings.checkout);
+/// The members' work folders, under the home folder.
+pub static WORK: Setting = Setting(|settings| &settings.work);
+/// The program co starts as Claude Code: a name on the PATH, or a path under the home folder.
+pub static CLAUDE_PROGRAM: Setting = Setting(|settings| &settings.claude_program);
+/// What the label of each launchd job starts with.
+pub static LAUNCHD_PREFIX: Setting = Setting(|settings| &settings.launchd_prefix);
+/// The label of the issues the board lists as blocking.
+pub static BLOCKING_LABEL: Setting = Setting(|settings| &settings.blocking_label);
+/// The title of the daily alert summary.
+pub static DAILY_ALERT: Setting = Setting(|settings| &settings.daily_alert);
+/// The task whose folder holds the counted history of token use.
+pub static USAGE_HISTORY_TASK: Setting = Setting(|settings| &settings.usage_history_task);
+/// The GitHub accounts whose repositories the board reads.
+pub static BOARD_ACCOUNTS: SettingList = SettingList(|settings| &settings.board_accounts);
+/// Their repositories that only tests use, which the board leaves out.
+pub static BOARD_FIXTURES: SettingList = SettingList(|settings| &settings.board_fixtures);
 
 /// The owner in approvals.toml, in routing.toml and as a blocker's addressee.
 pub const OWNER_WORD: &str = "owner";
 
-/// `word`, a role or the owner, with [`OWNER_NAME_WORD`] read as [`OWNER_WORD`].
-pub(crate) fn role_or_owner(word: String) -> String {
-    match word == OWNER_NAME_WORD {
-        true => OWNER_WORD.to_owned(),
-        false => word,
+/// Why a program does not know the company it serves.
+#[derive(Debug, Error)]
+pub enum SettingsError {
+    /// Its own path is unknown.
+    #[error("this program's own path is unknown: {0}")]
+    Program(#[source] io::Error),
+    /// An installed program without a settings file beside it.
+    #[error("no company's settings: {} is missing", .0.display())]
+    Missing(PathBuf),
+    /// The file beside it cannot be read.
+    #[error("{} is unreadable: {source}", .file.display())]
+    Unread {
+        /// The file.
+        file: PathBuf,
+        /// Why.
+        source: io::Error,
+    },
+    /// The settings are no company's: a key is unknown, one is missing, or a value has the wrong form.
+    #[error("{} does not read: {source}", .file.display())]
+    Unparsed {
+        /// The file.
+        file: PathBuf,
+        /// Why.
+        source: Box<TomlError>,
+    },
+    /// The file beside it holds the sample's settings, whose owner is no word of a company's store.
+    #[error("{} holds the sample's settings and no company's", .0.display())]
+    Sample(PathBuf),
+}
+
+/// What a program knows of the company it serves.
+#[derive(Debug)]
+struct Here {
+    settings: Settings,
+    /// The folder of its tables.
+    tables: PathBuf,
+    /// The build its name holds.
+    build: Option<String>,
+}
+
+impl Here {
+    /// The company of `program`, a path without links.
+    fn of(program: &Path) -> Result<Here, SettingsError> {
+        let build = Here::build(program);
+        let file = Settings::beside(program);
+        let (settings, tables) = match fs::read_to_string(&file).if_there() {
+            Ok(Some(text)) => {
+                let settings = Settings::read(&file, &text)?;
+                if settings.sample {
+                    return Err(SettingsError::Sample(file));
+                }
+                let folder = program.parent().and_then(Path::parent).unwrap_or(program);
+                (settings, folder.join("build"))
+            }
+            Ok(None) => {
+                let settings = Settings::read(Path::new(env!("CO_SETTINGS")), BUILT_IN)?;
+                if settings.sample && build.is_some() {
+                    return Err(SettingsError::Missing(file));
+                }
+                (settings, PathBuf::from(BUILT_IN_TABLES))
+            }
+            Err(source) => return Err(SettingsError::Unread { file, source }),
+        };
+        Ok(Here {
+            settings,
+            tables,
+            build,
+        })
+    }
+
+    /// The build in the name of a program that `co update` installed, `co-<build>`.
+    fn build(program: &Path) -> Option<String> {
+        let build = program.file_name()?.to_str()?.strip_prefix("co-")?;
+        ((40..=64).contains(&build.len()) && build.is_hex()).then(|| build.to_owned())
+    }
+
+    fn get() -> &'static Here {
+        match &*HERE {
+            Ok(here) => here,
+            Err(e) => unreachable!("`Settings::check` refuses such a program at its start: {e}"),
+        }
     }
 }
 
-/// A stored role or owner, read by [`role_or_owner`].
+/// The folder of the company's tables.
+pub(crate) fn tables() -> &'static Path {
+    &Here::get().tables
+}
+
+/// The build of this program; none for one that `co update` did not install.
+pub(crate) fn build() -> Option<&'static str> {
+    Here::get().build.as_deref()
+}
+
+/// The settings, each in the form co uses.
+#[derive(Debug)]
+pub struct Settings {
+    sample: bool,
+    repository: String,
+    program_repository: String,
+    owner: String,
+    owner_name_word: String,
+    panel: String,
+    owner_login: String,
+    app_login: String,
+    bot_login: String,
+    app_since: String,
+    checkout: String,
+    work: String,
+    claude_program: String,
+    launchd_prefix: String,
+    blocking_label: String,
+    daily_alert: String,
+    usage_history_task: String,
+    board_accounts: Vec<&'static str>,
+    board_fixtures: Vec<&'static str>,
+}
+
+impl Settings {
+    /// Reads the settings: why this program does not know its company, which a caller asks before it uses the first.
+    pub fn check() -> Result<(), &'static SettingsError> {
+        HERE.as_ref().map(drop)
+    }
+
+    /// Whether these are the sample's settings and no company's.
+    pub fn sample() -> bool {
+        Here::get().settings.sample
+    }
+
+    /// The file beside `program` that holds its settings.
+    pub fn beside(program: &Path) -> PathBuf {
+        let mut file = program.as_os_str().to_owned();
+        file.push(".toml");
+        file.into()
+    }
+
+    /// The settings in `text`, which `file` holds.
+    fn read(file: &Path, text: &str) -> Result<Settings, SettingsError> {
+        let document: Document = toml::from_str(text).map_err(|source| SettingsError::Unparsed {
+            file: file.to_owned(),
+            source: Box::new(source),
+        })?;
+        Ok(document.into())
+    }
+}
+
+impl From<Document> for Settings {
+    fn from(file: Document) -> Settings {
+        let word = file.owner.name.0.to_lowercase();
+        let app = file.app.login.0;
+        // Read once, these texts live as long as the program.
+        let texts = |list: Vec<Text>| list.into_iter().map(|text| &*text.0.leak()).collect();
+        Settings {
+            sample: file.sample,
+            repository: file.company.repository.0,
+            program_repository: file.company.program.0,
+            owner: file.owner.name.0,
+            panel: format!("{word}-panel"),
+            owner_name_word: word,
+            owner_login: file.owner.login.0,
+            app_login: format!("app/{app}"),
+            bot_login: format!("{app}[bot]"),
+            app_since: file.app.since.0,
+            checkout: file.folders.checkout.0,
+            work: file.folders.work.0,
+            claude_program: file.claude.program.0,
+            launchd_prefix: file.launchd.prefix.0,
+            blocking_label: file.board.blocking.0,
+            daily_alert: file.alerts.daily.0,
+            usage_history_task: file.usage.history_task.0,
+            board_accounts: texts(file.board.accounts),
+            board_fixtures: texts(file.board.fixtures),
+        }
+    }
+}
+
+/// One text of the settings: it reads, compares and prints as that text.
+pub struct Setting(fn(&Settings) -> &str);
+
+impl Deref for Setting {
+    type Target = str;
+
+    fn deref(&self) -> &str {
+        (self.0)(&Here::get().settings)
+    }
+}
+
+impl Display for Setting {
+    fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
+        Display::fmt(&**self, f)
+    }
+}
+
+impl Debug for Setting {
+    fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
+        Debug::fmt(&**self, f)
+    }
+}
+
+impl PartialEq<Setting> for str {
+    fn eq(&self, setting: &Setting) -> bool {
+        *self == **setting
+    }
+}
+
+impl PartialEq<Setting> for &str {
+    fn eq(&self, setting: &Setting) -> bool {
+        **self == **setting
+    }
+}
+
+impl PartialEq<Setting> for String {
+    fn eq(&self, setting: &Setting) -> bool {
+        **self == **setting
+    }
+}
+
+/// One list of the settings.
+pub struct SettingList(fn(&Settings) -> &[&'static str]);
+
+impl Deref for SettingList {
+    type Target = [&'static str];
+
+    fn deref(&self) -> &[&'static str] {
+        (self.0)(&Here::get().settings)
+    }
+}
+
+/// A value of the settings that holds text.
+#[derive(Deserialize)]
+#[serde(try_from = "String")]
+struct Text(String);
+
+impl TryFrom<String> for Text {
+    type Error = &'static str;
+
+    fn try_from(text: String) -> Result<Text, &'static str> {
+        match text.trim() == text && !text.is_empty() {
+            true => Ok(Text(text)),
+            false => Err("a setting is empty or has space around it"),
+        }
+    }
+}
+
+/// A moment of the settings, to the second, in the form co writes a time.
+#[derive(Deserialize)]
+#[serde(try_from = "Datetime")]
+struct Since(String);
+
+impl TryFrom<Datetime> for Since {
+    type Error = &'static str;
+
+    fn try_from(moment: Datetime) -> Result<Since, &'static str> {
+        match (moment.date, moment.time, moment.offset) {
+            (Some(_), Some(time), Some(_)) if time.nanosecond == 0 => {
+                Ok(Since(moment.to_string().replace('Z', "+00:00")))
+            }
+            _ => Err("a moment is a date, a time to the second and an offset, such as 2026-01-31T00:00:00Z"),
+        }
+    }
+}
+
+/// The settings file.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Document {
+    #[serde(default)]
+    sample: bool,
+    company: Company,
+    owner: Owner,
+    app: App,
+    folders: Folders,
+    claude: Claude,
+    launchd: Launchd,
+    board: Board,
+    alerts: Alerts,
+    usage: Usage,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Company {
+    repository: Text,
+    program: Text,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Owner {
+    name: Text,
+    login: Text,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct App {
+    login: Text,
+    since: Since,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Folders {
+    checkout: Text,
+    work: Text,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Claude {
+    program: Text,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Launchd {
+    prefix: Text,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Board {
+    accounts: Vec<Text>,
+    fixtures: Vec<Text>,
+    #[serde(default = "Board::blocking")]
+    blocking: Text,
+}
+
+impl Board {
+    /// The label where the settings name none.
+    fn blocking() -> Text {
+        Text("blocking".to_owned())
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Alerts {
+    daily: Text,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Usage {
+    history_task: Text,
+}
+
+/// A stored role or owner, with [`OWNER_NAME_WORD`] read as [`OWNER_WORD`].
 pub(crate) fn read_role_or_owner<'de, D: Deserializer<'de>>(from: D) -> Result<String, D::Error> {
-    String::deserialize(from).map(role_or_owner)
+    let word = String::deserialize(from)?;
+    Ok(match word == OWNER_NAME_WORD {
+        true => OWNER_WORD.to_owned(),
+        false => word,
+    })
 }

@@ -2,9 +2,9 @@
 sample = true
 
 [company]
-# The repository that holds this file, `build/rust` and the company's records.
+# The repository that holds this file and the company's records.
 repository = "ada/company"
-# The repository that holds co's own code.
+# The repository that holds co's own code, which `co update` builds.
 program = "ada/co"
 
 [owner]
@@ -31,7 +31,7 @@ program = "claude"
 prefix = "example.co"
 
 [board]
-# The label of the issues it lists as blocking.
+# The label of the issues it lists as blocking; `blocking` where this key is left out.
 blocking = "blocking"
 accounts = ["acme", "acme-labs"]
 fixtures = ["acme/sandbox-public", "acme/sandbox-private"]

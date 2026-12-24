@@ -6,16 +6,17 @@ use std::collections::BTreeMap;
 use std::fmt;
 use std::rc::Rc;
 use std::str::FromStr;
+use std::sync::Arc;
 
-use co_core::{DecisionId, Plan, ProjectName, Projects, Refusal, Repo, Row, TaskId};
-use co_store::task::{LoadError, Task, TaskFile, Tasks};
+use co_core::{DecisionId, OneLine as _, Plan, Refusal, Repo, Row, TaskId};
+use co_store::task::{LoadError, TaskFile, Tasks};
 use jiff::civil::Date;
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
 use super::CheckError;
 use crate::day::Day;
-use crate::text::Words;
+use crate::projects::{ProjectName, Projects};
 
 /// For whom a decision holds, and what ends it: only the pairs that fit each other.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -152,7 +153,7 @@ pub struct Moment<'t, T: Tasks + ?Sized> {
 /// A task as an end asks for it.
 struct State {
     open: bool,
-    rows: Vec<Row>,
+    rows: Arc<[Row]>,
 }
 
 impl Reach {
@@ -245,19 +246,7 @@ impl FromStr for RowName {
     }
 }
 
-impl TryFrom<String> for RowName {
-    type Error = RowNameError;
-
-    fn try_from(text: String) -> Result<Self, Self::Error> {
-        text.parse()
-    }
-}
-
-impl From<RowName> for String {
-    fn from(name: RowName) -> String {
-        name.0
-    }
-}
+co_core::as_text!(RowName);
 
 impl FromStr for Level {
     type Err = LevelError;
@@ -348,13 +337,12 @@ impl<'t, T: Tasks + ?Sized> Moment<'t, T> {
         }
     }
 
-    /// The moment with `task` and `plan` as a write under way leaves them, in place of what the tasks hold.
-    pub fn with(self, task: &Task, plan: &Plan) -> Moment<'t, T> {
-        let state = State {
-            open: task.open(),
-            rows: plan.rows(),
-        };
-        self.read.borrow_mut().insert(task.id.clone(), Some(Rc::new(state)));
+    /// The moment with `task` open and its plan's `rows` as its caller keeps them, read from no file.
+    pub fn open(self, task: &TaskId, rows: Arc<[Row]>) -> Moment<'t, T> {
+        let state = State { open: true, rows };
+        self.read
+            .borrow_mut()
+            .insert(task.as_str().to_owned(), Some(Rc::new(state)));
         self
     }
 
@@ -396,7 +384,9 @@ impl State {
     fn of(tasks: &(impl Tasks + ?Sized), task: &TaskId) -> Result<State, LoadError> {
         Ok(State {
             open: tasks.load(task.as_str())?.open(),
-            rows: Plan::from(tasks.text(task.as_str(), TaskFile::Plan)?.as_str()).rows(),
+            rows: Plan::from(tasks.text(task.as_str(), TaskFile::Plan)?.as_str())
+                .rows()
+                .into(),
         })
     }
 

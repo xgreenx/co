@@ -16,7 +16,9 @@ use yaml_rust2::yaml::Hash;
 use yaml_rust2::{Yaml, YamlEmitter};
 
 use crate::usage::{ReadUsage, USAGE_WITHIN, UsageRead};
-use crate::{Adapter, AdapterError, Card, Conversation, Ended, Heard, Install, Output, Turn, Vendor, Written};
+use crate::{
+    Adapter, AdapterError, Card, Conversation, Ended, Heard, Install, MemberEnv as _, Output, Turn, Vendor, Written,
+};
 
 /// The folder of agy's agents under the CLI's home: the member's card is the main agent there, named by its role.
 const AGENTS: &str = ".gemini/config/agents";
@@ -187,10 +189,6 @@ impl AgyUsage {
 
 impl ReadUsage for AgyUsage {
     fn read(&self, home: &Path, env: &[(&'static str, String)]) -> Result<UsageRead, AdapterError> {
-        let mut vars = Env::current();
-        vars.0.insert("HOME".into(), home.into());
-        vars.0
-            .extend(env.iter().map(|(name, value)| ((*name).into(), value.into())));
         let argv = [
             self.executable.display().to_string(),
             "usage".to_owned(),
@@ -201,7 +199,7 @@ impl ReadUsage for AgyUsage {
             source,
         };
         let done = System::default()
-            .run(&Command::new(argv, USAGE_WITHIN).env(vars))
+            .run(&Command::new(argv, USAGE_WITHIN).env(Env::of_member(home, env)))
             .and_then(|done| done.checked())
             .map_err(ran)?;
         let answer = String::from_utf8_lossy(&done.stdout).trim().to_owned();
@@ -217,19 +215,17 @@ impl ReadUsage for AgyUsage {
 struct Antigravity {
     executable: PathBuf,
     model: String,
+    /// The member's home, once set up.
+    home: Option<PathBuf>,
 }
 
 impl Antigravity {
     fn of(install: Install) -> Result<Antigravity, AdapterError> {
-        if !install.executable.is_file() {
-            return Err(AdapterError::Missing {
-                vendor: Vendor::Antigravity,
-                path: install.executable,
-            });
-        }
+        install.stands(Vendor::Antigravity)?;
         Ok(Antigravity {
             executable: install.executable,
             model: install.model,
+            home: None,
         })
     }
 }
@@ -297,7 +293,8 @@ impl Adapter for Antigravity {
         vec![("AGY_CLI_DISABLE_AUTO_UPDATE", "true".to_owned())]
     }
 
-    fn setup(&mut self, card: &Card, _home: &Path) -> Result<Vec<Written>, AdapterError> {
+    fn setup(&mut self, card: &Card, home: &Path) -> Result<Vec<Written>, AdapterError> {
+        self.home = Some(home.to_owned());
         let agent = FrontMatter { card };
         let settings = Settings {
             enable_terminal_sandbox: false,
@@ -356,11 +353,15 @@ impl Adapter for Antigravity {
     fn heard(&mut self, from: Output, line: &str) -> Option<Heard> {
         match from {
             Output::Stderr => line.starts_with(SIGNED_OUT).then(|| {
+                let home = self
+                    .home
+                    .as_ref()
+                    .map_or_else(String::new, |home| format!("={}", home.display()));
                 Heard::Halt(AdapterError::SignIn {
                     vendor: Vendor::Antigravity,
                     why: format!(
-                        "is missing: the member needs `antigravity login` with HOME set to its launcher's state \
-                         folder, {OWNER}'s step in SETUP.md 5j"
+                        "is missing: the member needs `antigravity login` with its own HOME{home}, which {OWNER} runs \
+                         in a terminal"
                     ),
                 })
             }),
@@ -370,7 +371,7 @@ impl Adapter for Antigravity {
                 }
                 Ok(Event::Result { result }) => Some(result.heard()),
                 Ok(Event::Init { .. } | Event::Progress) => None,
-                Err(_) => (!line.trim().is_empty()).then(|| Heard::Unread(line.to_owned())),
+                Err(_) => Heard::unread(line),
             },
         }
     }

@@ -1,5 +1,8 @@
 //! How each repository merges: approvals.toml's `[gate.merge]`.
 
+mod by_itself;
+mod ruling;
+
 use std::collections::BTreeMap;
 use std::fmt;
 
@@ -7,9 +10,13 @@ use serde::Deserialize;
 use thiserror::Error;
 
 use super::approvals::{Gate, GateName, GateRow};
-use crate::company::{OWNER_WORD, role_or_owner};
+use crate::company::OWNER_WORD;
 use crate::globs::Globs;
 use crate::subject::{Repo, RepoError};
+
+pub use by_itself::{ByHand, SelfMerges};
+use ruling::Rulings;
+pub use ruling::{Changed, Critical, HeldBy, Ruling};
 
 /// The account that acts on a repo's PRs.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
@@ -25,7 +32,6 @@ impl TryFrom<String> for Account {
     type Error = UnknownWord;
 
     fn try_from(word: String) -> Result<Account, UnknownWord> {
-        let word = role_or_owner(word);
         match word.as_str() {
             "app" => Ok(Account::App),
             OWNER_WORD => Ok(Account::Owner),
@@ -37,7 +43,7 @@ impl TryFrom<String> for Account {
 /// Who merges a repo's PRs.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
 #[serde(try_from = "String")]
-pub enum MergedBy {
+enum MergedBy {
     /// The company, through the merge gate.
     Company,
     /// The owner.
@@ -48,7 +54,6 @@ impl TryFrom<String> for MergedBy {
     type Error = UnknownWord;
 
     fn try_from(word: String) -> Result<MergedBy, UnknownWord> {
-        let word = role_or_owner(word);
         match word.as_str() {
             "company" => Ok(MergedBy::Company),
             OWNER_WORD => Ok(MergedBy::Owner),
@@ -90,14 +95,14 @@ impl fmt::Display for AskedMethod {
 /// A setting by repo: the repo's own row, else the `*` row.
 #[derive(Clone, Debug, Deserialize)]
 #[serde(try_from = "BTreeMap<String, T>")]
-struct ByRepo<T> {
+pub(crate) struct ByRepo<T> {
     rows: BTreeMap<Repo, T>,
     every: T,
 }
 
 /// Rows that name no setting for each repo.
 #[derive(Debug, Error)]
-enum ByRepoError {
+pub enum ByRepoError {
     /// No row for a repo with none of its own.
     #[error("no \"*\" row, for each repo with none of its own")]
     NoEvery,
@@ -106,9 +111,17 @@ enum ByRepoError {
     Repo(#[from] RepoError),
 }
 
-impl<T: Copy> ByRepo<T> {
-    fn of(&self, repo: &Repo) -> T {
-        self.rows.get(repo).copied().unwrap_or(self.every)
+impl<T> ByRepo<T> {
+    /// `set` for each repo.
+    pub(crate) fn every(set: T) -> ByRepo<T> {
+        ByRepo {
+            rows: BTreeMap::new(),
+            every: set,
+        }
+    }
+
+    pub(crate) fn of(&self, repo: &Repo) -> &T {
+        self.rows.get(repo).unwrap_or(&self.every)
     }
 }
 
@@ -135,6 +148,7 @@ struct TestedRule {
 }
 
 #[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 struct TestedRow {
     repo: Repo,
     globs: Vec<String>,
@@ -176,27 +190,42 @@ pub struct MergeTable {
     retargeter: ByRepo<Account>,
     #[serde(default)]
     tested: Vec<TestedRule>,
+    /// The tasks of a repo whose pull requests merge on their author's own approve.
+    #[serde(default)]
+    own_checks: BTreeMap<Repo, Vec<String>>,
+    /// What merges by itself; none for nothing.
+    #[serde(default, rename = "self")]
+    by_itself: Option<SelfMerges>,
+    #[serde(flatten)]
+    rulings: Rulings,
 }
 
 impl MergeTable {
     /// Whose account opens the repo's PRs: the owner's where a squash would make the App the author on main.
     pub fn opener_of(&self, repo: &Repo) -> Account {
-        self.opener.of(repo)
+        *self.opener.of(repo)
     }
 
     /// Who merges the repo's PRs.
-    pub fn merger_of(&self, repo: &Repo) -> MergedBy {
-        self.merger.of(repo)
+    fn merger_of(&self, repo: &Repo) -> MergedBy {
+        *self.merger.of(repo)
     }
 
     /// How the repo's PRs merge.
     pub fn method_of(&self, repo: &Repo) -> AskedMethod {
-        self.method.of(repo)
+        *self.method.of(repo)
     }
 
     /// Whose account moves the repo's PR bases: the App's, so the PR's author runs `gh pr edit --base`, or the owner's.
     pub fn retargeter_of(&self, repo: &Repo) -> Account {
-        self.retargeter.of(repo)
+        *self.retargeter.of(repo)
+    }
+
+    /// Whether the author's own approve stands for the reviews each of the repo's PRs needs, in `task`.
+    pub fn on_own_checks(&self, repo: &Repo, task: &str) -> bool {
+        self.own_checks
+            .get(repo)
+            .is_some_and(|tasks| tasks.iter().any(|named| named == task))
     }
 
     /// Whether some paths of the repo ask a test run of a pull request that changes them.
@@ -213,6 +242,18 @@ impl MergeTable {
             .map(|rule| rule.run.clone())
             .collect()
     }
+}
+
+/// approvals.toml read for its merge gate alone.
+#[derive(Deserialize)]
+pub(crate) struct MergeFile {
+    pub(crate) gate: MergeGate,
+}
+
+/// The merge gate's place in [`MergeFile`].
+#[derive(Deserialize)]
+pub(crate) struct MergeGate {
+    pub(crate) merge: MergeRow,
 }
 
 #[derive(Deserialize)]

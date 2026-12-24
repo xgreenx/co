@@ -1,0 +1,478 @@
+//! The checks on the main branch of each repository `build/runs.toml` names in a `[[main]]` row. Where they turn red,
+//! the member whose pull request brought a failure hears of it at once, with its team lead: each failing test or lint,
+//! by the first run since the last pass that has it. A test that was red in an earlier run too, with a pass between, is
+//! likely flaky: the team lead alone hears of it. A run still red after the row's `repair` time is told to the lead
+//! alone. Everybody told hears once that the checks pass again. A run GitHub gave no machine is told to the lead as
+//! that; one that was cancelled or skipped says nothing. What was told is read from the watcher's log, so a restart
+//! tells nothing twice.
+
+use crate::hook::logged::Logged;
+use crate::hook::notices::{Linked, Present, Untold};
+use crate::hook::reach::Reach;
+use crate::listed::Listed;
+use crate::runwatch::{Failure, JobLog};
+use co_core::{MainRow, PullRequestRef, Repo, Sha, StaffLimits};
+use co_github::{Conclusion, Ended, Gate, GitHub, GitHubError, JobAttempt, Landed, WorkflowRun};
+use co_messages::members::KeptStaff;
+use co_messages::messages::record::Wake;
+use co_store::roster::Directory;
+use jiff::{SignedDuration, Timestamp};
+use lru::LruCache;
+use std::collections::{BTreeMap, BTreeSet};
+use std::num::NonZeroUsize;
+use std::sync::Arc;
+
+/// How many runs' ends are kept, so a run's jobs and logs are read once.
+const ENDED: NonZeroUsize = NonZeroUsize::new(512).expect("512 is not zero");
+/// The most failures, and the most other pull requests, one notice names.
+const NAMED: usize = 5;
+
+/// How long after a notice the log did not take it is tried again, without news.
+const AGAIN: SignedDuration = SignedDuration::from_mins(1);
+
+/// One workflow on a watched main branch, and the job that passes when its tests did.
+struct Check<'r> {
+    row: &'r MainRow,
+    workflow: &'r str,
+    gate: &'r str,
+}
+
+impl Check<'_> {
+    /// How the notice of the red run at `url` opens, up to its colon.
+    fn red(&self, url: &str) -> String {
+        format!(
+            "`{}` is red on {} of {}, {url}",
+            self.gate, self.row.branch, self.row.repo
+        )
+    }
+
+    /// How the word that it still is opens.
+    fn still_red(&self, url: &str) -> String {
+        format!(
+            "`{}` is still red on {} of {}, {url}",
+            self.gate, self.row.branch, self.row.repo
+        )
+    }
+
+    /// How the word that it passes again after the red run at `url` opens.
+    fn passes_again(&self, url: &str) -> String {
+        format!(
+            "`{}` passes again on {} of {} after {url}",
+            self.gate, self.row.branch, self.row.repo
+        )
+    }
+}
+
+/// How a run ended.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum End {
+    Passed,
+    /// What failed, by name: a test or a lint where the log names one, else the job.
+    Red(BTreeSet<Failure>),
+    /// No job got a machine of GitHub's.
+    NoMachine,
+    /// It was cancelled or skipped, or still goes on.
+    Silent,
+}
+
+/// A red run that was told and stands, and when its team lead hears that nobody repaired it.
+struct Standing {
+    /// Who hears then.
+    lead: String,
+    /// When.
+    at: Timestamp,
+    /// What it says.
+    text: String,
+}
+
+/// Who hears of a red run: whose pull request brought it, and the team lead of its task.
+struct Hearers {
+    author: String,
+    lead: String,
+    /// The author's name.
+    name: String,
+}
+
+/// The watch of the main branches.
+pub(crate) struct Trunk<G> {
+    rows: Vec<MainRow>,
+    github: Arc<G>,
+    staff: Arc<KeptStaff>,
+    limits: StaffLimits,
+    reach: Arc<dyn Reach>,
+    ended: LruCache<(u64, u64), End>,
+    /// Each red run told since the start, by its link.
+    standing: BTreeMap<String, Standing>,
+}
+
+impl<G: GitHub> Trunk<G> {
+    /// The watch of `rows`, reading `github`.
+    pub(crate) fn of(
+        rows: Vec<MainRow>,
+        github: Arc<G>,
+        staff: Arc<KeptStaff>,
+        limits: StaffLimits,
+        reach: Arc<dyn Reach>,
+    ) -> Trunk<G> {
+        Trunk {
+            rows,
+            github,
+            staff,
+            limits,
+            reach,
+            ended: LruCache::new(ENDED),
+            standing: BTreeMap::new(),
+        }
+    }
+
+    /// The repositories it watches.
+    pub(crate) fn repos(&self) -> BTreeSet<Repo> {
+        self.rows.iter().map(|row| row.repo.clone()).collect()
+    }
+
+    /// When the next red run still standing is told to its team lead.
+    pub(crate) fn next(&self) -> Option<Timestamp> {
+        self.standing.values().map(|standing| standing.at).min()
+    }
+
+    /// Reads the runs on the main branch of `repo` and tells what is new, at `now`: no GitHub call where no row names it.
+    pub(crate) fn moved(&mut self, log: &mut Logged, repo: &Repo, now: Timestamp) -> Result<(), Untold> {
+        let rows: Vec<MainRow> = self.rows.iter().filter(|row| row.repo == *repo).cloned().collect();
+        let mut untold = Ok(());
+        for row in &rows {
+            for (workflow, gate) in &row.workflows {
+                let check = Check { row, workflow, gate };
+                untold = self.follow(log, &check, now).and(untold);
+            }
+        }
+        untold
+    }
+
+    /// Tells the team lead of each red run that still stands at `now` past its time. One the log does not take is told
+    /// [`AGAIN`] later.
+    pub(crate) fn overdue(&mut self, log: &mut Logged, now: Timestamp) {
+        self.standing.retain(|_, standing| {
+            let due = standing.at <= now;
+            if due && log.once(&standing.lead, &standing.text, Wake::Now).is_ok() {
+                return false;
+            }
+            if due {
+                standing.at = now + AGAIN;
+            }
+            true
+        });
+    }
+
+    /// Reads the runs of `check` back to the newest that passed, and tells what they say.
+    fn follow(&mut self, log: &mut Logged, check: &Check<'_>, now: Timestamp) -> Result<(), Untold> {
+        let Check { row, workflow, gate } = *check;
+        let unread = |e: GitHubError| {
+            tracing::warn!(repo = %row.repo, workflow, error = %e, "co watch.github: the main branch's checks were not read");
+            Untold
+        };
+        let mut runs = self
+            .github
+            .runs(&row.repo, workflow, "push", Some(&row.branch))
+            .map_err(unread)?;
+        runs.sort_by_key(|run| run.id);
+        let mut reds: Vec<(&WorkflowRun, BTreeSet<Failure>)> = Vec::new();
+        let (mut unserved, mut last_pass, mut before) = (None, None, &runs[..0]);
+        for (n, run) in runs.iter().enumerate().rev() {
+            match self.end(&row.repo, gate, run).map_err(unread)? {
+                End::Passed => {
+                    self.passes_again(log, check, run, &runs[..=n])?;
+                    (last_pass, before) = (Some(&run.head), &runs[..n]);
+                    break;
+                }
+                End::Red(names) => reds.push((run, names)),
+                End::NoMachine if reds.is_empty() && unserved.is_none() => unserved = Some(run),
+                End::NoMachine | End::Silent => {}
+            }
+        }
+        if let Some(run) = unserved {
+            self.no_machine(log, check, run)?;
+        }
+        reds.reverse();
+        let blamed = Blamed::of(&reds).0;
+        for run in &runs {
+            if !blamed.iter().any(|(red, _)| red.id == run.id) {
+                self.standing.remove(&run.url);
+            }
+        }
+        for (run, names) in blamed {
+            let seen = self.seen(check, before, &names).map_err(unread)?;
+            let red = Red {
+                run,
+                names,
+                seen,
+                last_pass,
+            };
+            self.red(log, check, &red, now)?;
+        }
+        Ok(())
+    }
+
+    /// Which tests of `names` were red in one of `before` too, the runs up to the last that passed, each with the newest
+    /// that has it.
+    fn seen<'r>(
+        &mut self,
+        check: &Check<'_>,
+        before: &'r [WorkflowRun],
+        names: &BTreeSet<Failure>,
+    ) -> Result<BTreeMap<Failure, &'r WorkflowRun>, GitHubError> {
+        let mut unseen: BTreeSet<&Failure> = names.iter().filter(|name| matches!(name, Failure::Test(_))).collect();
+        let mut seen = BTreeMap::new();
+        for run in before.iter().rev() {
+            if unseen.is_empty() {
+                break;
+            }
+            if let End::Red(earlier) = self.end(&check.row.repo, check.gate, run)? {
+                seen.extend(
+                    unseen
+                        .extract_if(.., |name| earlier.contains(*name))
+                        .map(|name| (name.clone(), run)),
+                );
+            }
+        }
+        Ok(seen)
+    }
+
+    /// How `run` ended, as its workflow's `gate` job and the others tell.
+    fn end(&mut self, repo: &Repo, gate: &str, run: &WorkflowRun) -> Result<End, GitHubError> {
+        let attempt = (run.id, run.attempt);
+        if let Some(end) = self.ended.get(&attempt) {
+            return Ok(end.clone());
+        }
+        let end = match Gate(gate).ended(run, || self.github.job_attempts(repo, run.id))? {
+            Ended::Passed => End::Passed,
+            Ended::Red { failed, .. } => End::Red(self.failures(repo, &failed)?),
+            Ended::Broken(name) => End::Red(BTreeSet::from([Failure::Check(name)])),
+            Ended::NoMachine => End::NoMachine,
+            Ended::Silent => End::Silent,
+        };
+        // Of these no job was read; a run that goes on ends in the same attempt.
+        if !matches!(run.conclusion, None | Some(Conclusion::Success)) {
+            self.ended.put(attempt, end.clone());
+        }
+        Ok(end)
+    }
+
+    /// The tests and lints the logs of `jobs` name as failed, and each job whose log names none or is gone.
+    fn failures(&self, repo: &Repo, jobs: &[JobAttempt]) -> Result<BTreeSet<Failure>, GitHubError> {
+        let mut failures = BTreeSet::new();
+        for job in jobs {
+            let named = match self.github.job_log(repo, job.id) {
+                Ok(log) => JobLog(&log).failures(),
+                Err(e) if e.answered() => BTreeSet::new(),
+                Err(e) => return Err(e),
+            };
+            if named.is_empty() {
+                failures.insert(Failure::Check(job.name.clone()));
+            }
+            failures.extend(named);
+        }
+        Ok(failures)
+    }
+
+    /// Tells of `red` whose pull request brought it and the team lead, each once; the lead alone where every failure is
+    /// likely flaky.
+    fn red(&mut self, log: &mut Logged, check: &Check<'_>, red: &Red<'_>, now: Timestamp) -> Result<(), Untold> {
+        let Red { run, last_pass, .. } = red;
+        if self.standing.contains_key(&run.url) {
+            return Ok(());
+        }
+        let mut landed = self
+            .github
+            .merged(&check.row.repo, &run.head, *last_pass)
+            .map_err(|e| {
+                tracing::warn!(url = %run.url, error = %e, "co watch.github: what a red run tested was not read");
+                Untold
+            })?;
+        if last_pass.is_none() {
+            landed.truncate(1);
+        }
+        let hearers = self.hearers(landed.first().and_then(|own| own.pr.as_ref()))?;
+        let opening = check.red(&run.url);
+        let text = format!("{opening}: {}", red.told(&check.row.branch, &landed));
+        let told = log.told_opening(&opening)?;
+        for Hearers { author, lead, .. } in &hearers {
+            let asked = red.brought().next().map(|_| author);
+            for member in asked.into_iter().chain([lead]).collect::<BTreeSet<_>>() {
+                if !told.contains(member) {
+                    log.once(member, &text, Wake::Now)?;
+                }
+            }
+        }
+        if let Some(Hearers { lead, name, .. }) = hearers.into_iter().next() {
+            let who = match red.brought().next() {
+                Some(_) => format!("{name} was told."),
+                None => "It was taken for flaky.".to_owned(),
+            };
+            let standing = Standing {
+                text: format!(
+                    "{}: nobody repaired it in {:#}. {who}",
+                    check.still_red(&run.url),
+                    check.row.repair
+                ),
+                lead,
+                at: now + check.row.repair,
+            };
+            self.standing.insert(run.url.clone(), standing);
+        }
+        Ok(())
+    }
+
+    /// Tells everybody told that one of `runs` was red that `check` passes again with `run`, the last of them, each once.
+    fn passes_again(
+        &self,
+        log: &mut Logged,
+        check: &Check<'_>,
+        run: &WorkflowRun,
+        runs: &[WorkflowRun],
+    ) -> Result<(), Untold> {
+        for red in runs {
+            let opening = check.passes_again(&red.url);
+            let heard = log.told_opening(&opening)?;
+            for member in log.told_opening(&check.red(&red.url))?.difference(&heard) {
+                log.once(member, &format!("{opening}: {}", run.url), Wake::Ride)?;
+            }
+        }
+        Ok(())
+    }
+
+    /// Tells the team lead of the pull request `run` tested that GitHub gave it no machine, once.
+    fn no_machine(&self, log: &mut Logged, check: &Check<'_>, run: &WorkflowRun) -> Result<(), Untold> {
+        let Check { row, gate, .. } = *check;
+        let text = format!(
+            "`{gate}` on {} of {} got no machine from GitHub: {}. No test failed.",
+            row.branch, row.repo, run.url
+        );
+        if log.opened(&text)? {
+            return Ok(());
+        }
+        let landed = self.github.merged(&row.repo, &run.head, None).map_err(|e| {
+            tracing::warn!(url = %run.url, error = %e, "co watch.github: what a run without a machine tested was not read");
+            Untold
+        })?;
+        for hearer in self.hearers(landed.first().and_then(|own| own.pr.as_ref()))? {
+            log.once(&hearer.lead, &text, Wake::Ride)?;
+        }
+        Ok(())
+    }
+
+    /// Who hears of a red run `pr` brought: by its task, open or closed since; the managers where no task links it.
+    fn hearers(&self, pr: Option<&PullRequestRef>) -> Result<Vec<Hearers>, Untold> {
+        let reached = self.reach.look();
+        let url = pr.map(PullRequestRef::to_string);
+        let read = self.staff.read(|index, roster| {
+            let present = Present {
+                roster,
+                limits: &self.limits,
+                reached: &*reached,
+            };
+            let linked = url.as_deref().and_then(|url| {
+                Linked::find(index.open(), url)
+                    .or_else(|| Linked::find(index.tasks(), url))
+                    .and_then(|(task, by)| Some((Linked::of(task, by, &present)?, Linked::lead(task, &present)?)))
+            });
+            let Some((author, lead)) = linked else {
+                let managers = present.managers().into_iter();
+                return managers
+                    .map(|manager| Hearers {
+                        author: manager.clone(),
+                        lead: manager,
+                        name: "The manager".to_owned(),
+                    })
+                    .collect();
+            };
+            let directory = Directory::of(index.tasks(), roster);
+            vec![Hearers {
+                name: directory.label(&author.to).to_owned(),
+                author: author.to,
+                lead: lead.to,
+            }]
+        });
+        read.map_err(|e| {
+            tracing::warn!(error = %e, "co watch.github: who hears of the main branch was not read");
+            Untold
+        })
+    }
+}
+
+/// A red run that brought failures, what they are, which of them an earlier run had, and the commit of the last run
+/// before it that passed.
+struct Red<'r> {
+    run: &'r WorkflowRun,
+    names: BTreeSet<Failure>,
+    seen: BTreeMap<Failure, &'r WorkflowRun>,
+    last_pass: Option<&'r Sha>,
+}
+
+impl Red<'_> {
+    /// The failures no earlier run had.
+    fn brought(&self) -> impl Iterator<Item = &Failure> {
+        self.names.iter().filter(|name| !self.seen.contains_key(*name))
+    }
+
+    /// What its notice says after the opening, where `landed` came to `branch` since the last pass, its own change first.
+    fn told(&self, branch: &str, landed: &[Landed]) -> String {
+        let flaky = Listed::<NAMED>::of(
+            self.seen
+                .iter()
+                .map(|(name, run)| format!("{name} (red in {} too)", run.url)),
+        );
+        let own = landed
+            .first()
+            .map_or_else(|| self.run.head.to_string(), Landed::to_string);
+        let brought = Listed::<NAMED>::of(self.brought().map(Failure::to_string));
+        if brought.shown.is_empty() {
+            return format!("{flaky}. {branch} passed between, so likely flaky. {own} is not blamed.");
+        }
+        let without = match landed.first() {
+            Some(Landed { pr: Some(_), .. }) => "",
+            _ => ", without a pull request",
+        };
+        let mut named = BTreeSet::from([own.clone()]);
+        let also = Listed::<NAMED>::of(
+            landed
+                .iter()
+                .map(Landed::to_string)
+                .filter(|one| named.insert(one.clone())),
+        );
+        let mut told = format!("{brought}. {own} brought it{without}.");
+        if !also.shown.is_empty() {
+            told += &format!(" Also merged since the last pass: {also}.");
+        }
+        if !flaky.shown.is_empty() {
+            told += &format!(" Likely flaky, for {branch} passed between: {flaky}.");
+        }
+        told + " Repair it, or tell your team lead whose it is."
+    }
+}
+
+/// What still fails in the newest of a branch's red runs, by the run that brought each failure: the first of those that
+/// have it without a break up to the newest.
+struct Blamed<'r>(Vec<(&'r WorkflowRun, BTreeSet<Failure>)>);
+
+impl<'r> Blamed<'r> {
+    /// Of `reds`, the runs since the last pass, oldest first.
+    fn of(reds: &[(&'r WorkflowRun, BTreeSet<Failure>)]) -> Blamed<'r> {
+        let Some((_, mut left)) = reds.last().cloned() else {
+            return Blamed(Vec::new());
+        };
+        let mut blamed = Vec::new();
+        let earlier = reds.iter().rev().skip(1).map(|(_, names)| Some(names)).chain([None]);
+        for ((run, _), before) in reds.iter().rev().zip(earlier) {
+            let brought: BTreeSet<Failure> = left
+                .iter()
+                .filter(|name| before.is_none_or(|before| !before.contains(*name)))
+                .cloned()
+                .collect();
+            left.retain(|name| !brought.contains(name));
+            if !brought.is_empty() {
+                blamed.push((*run, brought));
+            }
+        }
+        Blamed(blamed)
+    }
+}

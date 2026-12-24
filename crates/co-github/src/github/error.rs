@@ -1,7 +1,9 @@
 //! How a read of GitHub or of the local checkout fails, one variant per remedy.
 
 use co_core::{Refusal, Repo, RunError};
+use std::io;
 use std::sync::Arc;
+use std::time::Duration;
 use thiserror::Error;
 
 /// A read that failed. A caller retries a call that failed or timed out; any other variant is an answer the gate
@@ -25,6 +27,12 @@ pub enum GitHubError {
         #[source]
         source: RunError,
     },
+    /// Not asked: GitHub refused a call for a rate limit a moment ago.
+    #[error("GitHub's rate limit is used up; nothing is asked of it for another {} s", left.as_secs())]
+    Paused {
+        /// How long the pause lasts from here.
+        left: Duration,
+    },
     /// GitHub answered with a shape this crate does not read.
     #[error("{what} read as {answer:?}")]
     Shape {
@@ -42,6 +50,16 @@ pub enum GitHubError {
         listed: usize,
         /// GitHub's cap.
         cap: usize,
+    },
+    /// A list that holds more than one read of it shows.
+    #[error("GitHub shows {shown} of {all} in {what}.")]
+    Cut {
+        /// The list.
+        what: String,
+        /// How many it showed.
+        shown: usize,
+        /// How many there are.
+        all: usize,
     },
     /// A merged PR's list whose length is not the count read with its head.
     #[error("{url} at {head} changes {counted} files as GitHub counts them, and {source_list} lists {listed}.")]
@@ -89,7 +107,7 @@ pub enum GitHubError {
         /// The path.
         path: String,
     },
-    /// A compare that gives no patch for a file: binary, too large, a mode change or a rename with no edit.
+    /// A compare that gives no patch for a file that is not only renamed: binary, too large or a mode change.
     #[error("GitHub's compare gives no patch for {files}")]
     NoPatch {
         /// Up to five of the files, comma separated.
@@ -101,6 +119,25 @@ pub enum GitHubError {
         /// Up to five of the files, comma separated.
         files: String,
     },
+    /// A run's file larger than its reader takes.
+    #[error("{what} holds {bytes} bytes, and at most {most} are read")]
+    TooLarge {
+        /// The artifact.
+        what: String,
+        /// The file's size.
+        bytes: u64,
+        /// The most its reader takes.
+        most: u64,
+    },
+    /// An artifact whose file could not be kept here or read.
+    #[error("{what}: {source}")]
+    Unpacked {
+        /// The artifact.
+        what: String,
+        /// Why.
+        #[source]
+        source: io::Error,
+    },
     /// The failure of an earlier read that this one would repeat.
     #[error(transparent)]
     Kept(Arc<GitHubError>),
@@ -108,13 +145,32 @@ pub enum GitHubError {
 
 impl GitHubError {
     /// Whether GitHub answered, so asking again brings the same: anything but a call that failed or timed out, and a
-    /// call it refused because it holds no such commit, PR or repo.
+    /// call it refused because it holds no such commit, PR, repo or log, or no longer.
     pub fn answered(&self) -> bool {
         match self {
-            Self::Failed { stderr, .. } => ["(HTTP 404)", "(HTTP 422)"].iter().any(|gone| stderr.contains(gone)),
+            Self::Failed { stderr, .. } => ["(HTTP 404)", "(HTTP 410)", "(HTTP 422)"]
+                .iter()
+                .any(|gone| stderr.contains(gone)),
             Self::Kept(error) => error.answered(),
-            Self::Run { .. } => false,
+            Self::Run { .. } | Self::Paused { .. } => false,
             _ => true,
+        }
+    }
+}
+
+impl GitHubError {
+    /// Whether GitHub does not show what was asked, or does not know the login that asked: it says neither which of
+    /// the two, nor whether another login would see it.
+    pub(crate) fn hidden(&self) -> bool {
+        matches!(self, Self::Failed { stderr, .. } if ["(HTTP 401)", "(HTTP 404)"].iter().any(|no| stderr.contains(no)))
+    }
+
+    /// Whether a rate limit is used up, as GitHub said just now or a moment ago.
+    pub(crate) fn limited(&self) -> bool {
+        match self {
+            Self::Failed { stderr, .. } => stderr.contains("rate limit"),
+            Self::Paused { .. } => true,
+            _ => false,
         }
     }
 }

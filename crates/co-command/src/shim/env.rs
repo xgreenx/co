@@ -4,9 +4,10 @@ use std::ffi::{OsStr, OsString};
 
 use co_core::Env;
 
-/// What gh would hand the token to, or send it with: a pager, an editor, a browser, a forced terminal, another host.
+/// What gh would hand the token to, or send it with: a pager, an editor, a browser, a forced terminal, another host,
+/// another folder of settings.
 /// GH_PAGER, GH_EDITOR and GH_BROWSER, set from [`GH_INERT`], win over gh's own config too.
-const GH_SPAWNS: [&str; 9] = [
+const GH_SPAWNS: [&str; 11] = [
     "PAGER",
     "GH_FORCE_TTY",
     "BROWSER",
@@ -16,6 +17,8 @@ const GH_SPAWNS: [&str; 9] = [
     "GH_HOST",
     "GH_ENTERPRISE_TOKEN",
     "GITHUB_ENTERPRISE_TOKEN",
+    "GH_CONFIG_DIR",
+    "XDG_CONFIG_HOME",
 ];
 
 /// The variable the shim counts its own nesting in: each gh it runs sees one more.
@@ -51,10 +54,10 @@ impl ShimEnv for Env {
         self.0.extend(inert());
         self.0
             .insert(OsString::from(NESTED), OsString::from(nested.to_string()));
-        if let Some(token) = token {
-            self.0.insert(OsString::from("GH_TOKEN"), OsString::from(token));
+        match token {
+            Some(token) => self.with_token(token),
+            None => self,
         }
-        self
     }
 
     fn nested(&self) -> u32 {

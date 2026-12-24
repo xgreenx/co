@@ -1,6 +1,6 @@
 //! A note as its writer gives it, and the checks before it enters the log.
 
-use co_core::{Approvals, DecisionId, NoteId, Refusal};
+use co_core::{Approvals, DecisionId, NoteId, Refusal, Repo};
 use serde::{Deserialize, Serialize};
 use std::fmt;
 use std::str::FromStr;
@@ -265,6 +265,24 @@ impl Form {
             .map(|(field, _)| field)
     }
 
+    /// All that the form names: its texts, and the ids and links it rests on.
+    pub fn names(&self) -> Vec<String> {
+        let texts = self.texts().into_iter().map(str::to_owned);
+        let said = match &self.without {
+            Without::Said { id } => Some(id.to_string()),
+            _ => None,
+        };
+        texts.chain(self.source.link()).chain(said).collect()
+    }
+
+    /// The repositories it is for, was learned in and rests on, as far as they read as one: a bare `#7` in its texts is
+    /// a pull request of one of them.
+    pub fn repos(&self) -> Vec<Repo> {
+        let named = self.repositories.iter().chain(&self.learned_in);
+        let source = self.source.repo().cloned();
+        named.filter_map(|repo| repo.parse().ok()).chain(source).collect()
+    }
+
     /// Every text of the form.
     fn texts(&self) -> Vec<&str> {
         self.fields().into_iter().flat_map(|(_, texts)| texts).collect()
@@ -397,14 +415,7 @@ impl fmt::Display for Text {
     }
 }
 
-impl fmt::Display for How {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(match self {
-            How::Extends => "extends",
-            How::Replaces => "replaces",
-        })
-    }
-}
+co_core::named!(How);
 
 impl fmt::Display for Known {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -430,19 +441,7 @@ impl FromStr for Known {
     }
 }
 
-impl TryFrom<String> for Known {
-    type Error = KnownError;
-
-    fn try_from(text: String) -> Result<Self, Self::Error> {
-        text.parse()
-    }
-}
-
-impl From<Known> for String {
-    fn from(known: Known) -> String {
-        known.to_string()
-    }
-}
+co_core::as_text!(Known);
 
 /// Refuses `texts` when one holds a credential `approvals` names.
 pub(crate) fn refuse_secret<'a>(

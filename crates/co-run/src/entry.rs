@@ -1,0 +1,179 @@
+//! What a run's file says of it.
+
+use std::fmt;
+use std::path::PathBuf;
+
+use co_core::{At, ProcessStart, Repo, Sha, TaskId};
+use serde::{Deserialize, Serialize};
+
+use crate::lanes::Lane;
+
+/// The version of the file.
+pub(crate) const VERSION: u32 = 1;
+
+/// What was asked of the queue.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct What {
+    /// Who asked: a member, or the session of whoever is none.
+    pub owner: String,
+    /// The task it is for.
+    pub task: Option<TaskId>,
+    /// The repository its clone is of.
+    pub repo: Option<Repo>,
+    /// The clone it was asked in.
+    pub clone: PathBuf,
+    /// The folder within the clone it was asked in, where a repository with no script of its own runs it.
+    #[serde(default)]
+    pub folder: PathBuf,
+    /// The clone's commit.
+    pub commit: Option<Sha>,
+    /// Git's tree of the files to test, uncommitted ones included.
+    pub tree: Option<Sha>,
+    /// The words of one command; none only holds the queue.
+    pub command: Vec<String>,
+    /// Which runs it takes turns with.
+    pub lane: Lane,
+    /// Why it goes ahead of those that wait.
+    pub front: Option<String>,
+    /// Whether nothing runs beside it.
+    pub alone: bool,
+    /// Why only this machine can answer it.
+    pub mac: Option<String>,
+    /// When a hold ends.
+    pub until: Option<At>,
+}
+
+/// A run, as its file tells of it. The file tells and never commands: the process runs what it was started with.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Entry {
+    /// The version of the file.
+    pub v: u32,
+    /// Its number, in the order runs were added.
+    pub id: u64,
+    /// What was asked.
+    #[serde(flatten)]
+    pub what: What,
+    /// When it was added.
+    pub added: At,
+    /// Its process, which leads the group of all it starts.
+    pub process: Option<ProcessStart>,
+    /// When its turn came.
+    pub started: Option<At>,
+    /// Which of its lane's places it took then, from 1 on.
+    #[serde(default)]
+    pub place: Option<usize>,
+    /// When it ended.
+    pub ended: Option<At>,
+    /// How it ended.
+    pub end: Option<End>,
+}
+
+impl Entry {
+    /// Whether it goes before `other` while both wait: those in front first, then by number.
+    pub fn precedes(&self, other: &Entry) -> bool {
+        let place = |entry: &Entry| (entry.what.front.is_none(), entry.id);
+        place(self) < place(other)
+    }
+}
+
+/// How a run ended.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum End {
+    /// Its command exited 0.
+    Passed,
+    /// Its command exited with this code; none for a signal.
+    Failed(Option<i32>),
+    /// The clone's files changed before its turn, and its repository's runs start in the clone itself.
+    Moved,
+    /// Its command did not start, for this reason.
+    Unstarted(String),
+    /// Its repository's script found that nothing may run now, such as on a full disk; its output says why.
+    Refused,
+    /// GitHub had tested its commit when its turn came, and said this.
+    Answered(String),
+    /// A hold reached its time.
+    Released,
+}
+
+impl fmt::Display for End {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            End::Passed => f.write_str("passed"),
+            End::Failed(Some(code)) => write!(f, "failed, exit code {code}"),
+            End::Failed(None) => f.write_str("failed, ended by a signal"),
+            End::Moved => f.write_str("not run: the clone's files changed before its turn"),
+            End::Unstarted(why) => write!(f, "not run: {why}"),
+            End::Refused => f.write_str("not run: its script refused, and its output says why"),
+            End::Answered(answer) => write!(f, "not run: {answer}"),
+            End::Released => f.write_str("released"),
+        }
+    }
+}
+
+/// Who took a run out, and why.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Out {
+    /// Who.
+    pub by: String,
+    /// Why.
+    pub why: String,
+    /// When.
+    pub at: At,
+}
+
+/// Where a run stands, from its file and its locks.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum State {
+    /// Its process waits for its turn.
+    Waiting,
+    /// Its turn has come, and its repository's script waits for a lock of its own.
+    AtLock,
+    /// Its turn has come.
+    Running,
+    /// It ended by itself.
+    Ended(End),
+    /// Somebody took it out; `building` while its process, or what it started, runs on.
+    Out {
+        /// Who, and why.
+        out: Out,
+        /// Whether it runs on.
+        building: bool,
+    },
+    /// Its process ended without a word; `building` while what it started runs on.
+    Died {
+        /// Whether its command runs on.
+        building: bool,
+    },
+}
+
+impl State {
+    /// Whether it still takes a place in the queue.
+    pub fn open(&self) -> bool {
+        matches!(
+            self,
+            State::Waiting
+                | State::AtLock
+                | State::Running
+                | State::Out { building: true, .. }
+                | State::Died { building: true }
+        )
+    }
+}
+
+impl fmt::Display for State {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            State::Waiting => f.write_str("waiting"),
+            State::AtLock => f.write_str("waiting at its lane's lock"),
+            State::Running => f.write_str("running"),
+            State::Ended(end) => end.fmt(f),
+            State::Out { out, building } => {
+                write!(f, "taken out by {}: {}", out.by, out.why)?;
+                f.write_str(if *building { "; it runs on" } else { "" })
+            }
+            State::Died { building: true } => f.write_str("died, and its command runs on"),
+            State::Died { building: false } => f.write_str("died"),
+        }
+    }
+}

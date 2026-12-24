@@ -3,7 +3,7 @@
 //! through the daemon's `update.failed`. The update cases are build/tests/test_entry.py's, against a cargo and a
 //! launchctl stood in for.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsString;
 use std::fs::{self, OpenOptions};
 use std::io::{self, Write};
@@ -38,6 +38,7 @@ use co_messages::messages::room::Room;
 use co_messages::msg::wait::{Heard as Hears, Hearing};
 use co_messages::send::{Secrets, Sending, Settlements};
 use co_store::store::Store;
+use rustix::process::getuid;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use tempfile::TempDir;
@@ -84,15 +85,20 @@ fi
 [ -z "$FAIL" ]
 "#;
 
-/// A stand-in for launchctl: it logs each call; every job is loaded when LOADED is set, the job STALE names prints a
-/// stale code requirement and its plist path, and the kickstart of the job KICK_FAILS names fails.
+/// The jobs of this company that launchd may have, in the order they restart.
+const EVERY_JOB: [Job; 4] = [Job::Webhook, Job::Ring, Job::Page, Job::Daemon];
+
+/// A stand-in for launchctl: it logs each call; every job but the one ABSENT names is loaded when LOADED is set, the job
+/// STALE names prints a stale code requirement and its plist path, the kickstart of the job KICK_FAILS names fails, and so
+/// does every bootstrap when BOOTSTRAP_FAILS is set.
 const LAUNCHCTL: &str = r#"#!/bin/sh
 echo "$*" >> "$LAUNCHES"
 case "$1" in
 print) [ -n "$LOADED" ] || exit 1
-  case "$2" in */"$STALE")
+  case "$2" in */"$ABSENT") exit 1 ;; */"$STALE")
     printf '%s\n' "gui/0/$STALE = {" "	path = /agents/$STALE.plist" "	properties = keepalive | runatload | inferred program | needs LWCR update | managed LWCR | has LWCR" "}" ;;
   esac ;;
+bootstrap) [ -z "$BOOTSTRAP_FAILS" ] ;;
 kickstart) [ -z "$KICK_FAILS" ] || case "$3" in */"$KICK_FAILS") exit 1 ;; esac ;;
 esac
 "#;
@@ -262,7 +268,7 @@ impl Checkout {
         self.git(&["update-ref", "refs/remotes/origin/main", "HEAD"]);
     }
 
-    /// The name of the binary of HEAD, as SETUP.md's check computes it.
+    /// The name of the binary of HEAD.
     fn tree(&self) -> Tree {
         let sources = self.git(&["rev-parse", "HEAD:build/rust", "HEAD:build/company.toml"]) + "\n";
         hex::encode(Sha256::digest(sources)).parse().expect("a name")
@@ -402,8 +408,19 @@ impl Checkout {
     /// The binaries in bin.
     fn binaries(&self) -> BTreeSet<String> {
         let mut binaries = self.names("co-");
-        binaries.remove("co-current");
+        binaries.retain(|name| name != "co-current" && !name.ends_with(".toml"));
         binaries
+    }
+
+    /// The settings files in bin, each with its text.
+    fn beside(&self) -> BTreeMap<String, String> {
+        let files = self.names("co-").into_iter().filter(|name| name.ends_with(".toml"));
+        files
+            .map(|name| {
+                let text = fs::read_to_string(self.bin.join(&name)).expect("the settings");
+                (name, text)
+            })
+            .collect()
     }
 
     /// The restart markers in bin.
@@ -440,7 +457,7 @@ trait Kickstart {
 
 impl Kickstart for Job {
     fn kickstart(self) -> String {
-        format!("kickstart -k gui/{}/{self}", rustix::process::getuid().as_raw())
+        format!("kickstart -k gui/{}/{self}", getuid().as_raw())
     }
 }
 
@@ -495,10 +512,14 @@ fn jobs(run: &ActionsRun) -> Vec<JobAttempt> {
     };
     ["Its tests", gate]
         .map(|name| JobAttempt {
+            id: 0,
             name: name.to_owned(),
             attempt: run.attempt,
             machine: true,
+            status: RunStatus::Completed,
             conclusion: run.conclusion.clone(),
+            started: None,
+            ended: None,
         })
         .into()
 }
@@ -703,10 +724,14 @@ impl Pushed {
     /// The jobs of `run`: the attempt, the name, whether it got a machine, and how it ended, empty while it has not.
     fn tries(&mut self, run: u64, jobs: &[(u64, &str, bool, &str)]) {
         let jobs = jobs.iter().map(|&(attempt, name, machine, ended)| JobAttempt {
+            id: 0,
             name: name.to_owned(),
             attempt,
             machine,
+            status: RunStatus::Completed,
             conclusion: ended.parse().ok(),
+            started: None,
+            ended: None,
         });
         self.github
             .attempts
@@ -725,7 +750,7 @@ impl Pushed {
 #[test]
 fn a_run_on_main_passed_when_its_gate_did() {
     const TESTS: &str = "Tests on Linux";
-    let cases: [&[(u64, &str, bool, &str)]; 2] = [
+    let cases: [&[(u64, &str, bool, &str)]; 3] = [
         &[
             (1, TESTS, false, "cancelled"),
             (1, "Tests on Linux, second try", true, "success"),
@@ -735,6 +760,13 @@ fn a_run_on_main_passed_when_its_gate_did() {
             (1, TESTS, true, "failure"),
             (1, "ci", true, "failure"),
             (2, TESTS, true, "success"),
+            (2, "ci", true, "success"),
+        ],
+        &[
+            (1, TESTS, true, "failure"),
+            (1, "ci", true, "failure"),
+            (2, TESTS, false, "cancelled"),
+            (2, "Tests on Linux, second try", true, "success"),
             (2, "ci", true, "success"),
         ],
     ];
@@ -823,16 +855,14 @@ fn a_commit_that_has_not_passed_on_macos_is_built_and_said() {
                 s.run(MACOS).conclusion = None;
             },
         ),
-        ("no machine", Some("the newest run: no machine"), |s| {
-            s.tries(
-                MACOS,
-                &[
-                    (1, MAC, false, "cancelled"),
-                    (1, "macos", false, "skipped"),
-                    (1, "No macOS machine came", true, "success"),
-                ],
-            );
-        }),
+        (
+            "no machine",
+            Some("the newest run: no machine came, nothing was tested"),
+            |s| {
+                s.tries(MACOS, &[(1, MAC, false, "cancelled"), (1, "macos", false, "skipped")]);
+                s.run(MACOS).conclusion = Some(Conclusion::Failure);
+            },
+        ),
         ("none", Some("the newest run: none"), |s| {
             s.runs().retain(|run| run.id != MACOS);
         }),
@@ -907,7 +937,7 @@ fn a_commit_of_another_repository_is_not_built() {
         step: Step::Unproven,
     };
     assert_eq!(ran.told(), [stopped], "{}", ran.err);
-    assert!(ran.err.contains(PROGRAM_REPOSITORY), "{}", ran.err);
+    assert!(ran.err.contains(&*PROGRAM_REPOSITORY), "{}", ran.err);
     assert_eq!(checkout.builds(), 0);
 }
 
@@ -1086,7 +1116,7 @@ fn builds_in_build_rust_target_whatever_cargo_target_dir_says() {
     assert!(!elsewhere.exists());
 }
 
-/// The tree's binary is built before, under no floor, so `co update`'s own floor, 40 GiB, asks nothing of this machine's
+/// The tree's binary is built before, under no floor, so `co update`'s own floor, 43 GB, asks nothing of this machine's
 /// disk.
 #[test]
 fn a_worktree_updates_the_main_checkout_even_with_a_test_store() {
@@ -1275,6 +1305,18 @@ fn a_moved_link_restarts_each_loaded_job_the_daemon_last() {
     checkout.update(&[("LOADED", "1")]);
     checkout.update(&[("LOADED", "1")]);
 
+    assert_eq!(checkout.kicks(), EVERY_JOB.map(Kickstart::kickstart));
+    assert_eq!(checkout.markers(), BTreeSet::new());
+}
+
+/// Break: take a job that launchd does not have for one that failed to restart.
+#[test]
+fn a_machine_without_the_page_s_service_restarts_the_others_and_the_update_stands() {
+    let checkout = Checkout::open();
+
+    let ran = checkout.update(&[("LOADED", "1"), ("ABSENT", &Job::Page.to_string())]);
+
+    assert_eq!(ran.stopped(), None, "{}", ran.err);
     assert_eq!(
         checkout.kicks(),
         [Job::Webhook, Job::Ring, Job::Daemon].map(Kickstart::kickstart)
@@ -1293,10 +1335,7 @@ fn changed_settings_restart_each_loaded_job_once_and_build_nothing() {
     checkout.update(&[("LOADED", "1")]);
 
     assert_eq!(ran.stopped(), None, "{}", ran.err);
-    assert_eq!(
-        checkout.kicks(),
-        [Job::Webhook, Job::Ring, Job::Daemon].map(Kickstart::kickstart)
-    );
+    assert_eq!(checkout.kicks(), EVERY_JOB.map(Kickstart::kickstart));
     assert_eq!(checkout.markers(), BTreeSet::new());
     assert_eq!(checkout.builds(), 1);
 }
@@ -1317,7 +1356,7 @@ fn staged_settings_restart_nothing_until_they_are_committed() {
 
     checkout.limit("two");
     checkout.update(&[("LOADED", "1")]);
-    assert_eq!(checkout.kicks().len(), 3);
+    assert_eq!(checkout.kicks().len(), EVERY_JOB.len());
 }
 
 /// Break: restart before the settings are read, and one bad line leaves every member without the daemon.
@@ -1337,7 +1376,7 @@ fn settings_that_do_not_read_restart_nothing_until_they_do() {
 
     checkout.limit("good");
     checkout.update(&[("LOADED", "1")]);
-    assert_eq!(checkout.kicks().len(), 3);
+    assert_eq!(checkout.kicks().len(), EVERY_JOB.len());
 }
 
 /// A new binary that cannot read the settings would leave the daemon down after its restart.
@@ -1363,7 +1402,7 @@ fn a_binary_without_the_settings_command_becomes_current() {
     let ran = checkout.update(&[("OLD", "1"), ("UNREAD", "unrecognized subcommand"), ("LOADED", "1")]);
 
     assert_eq!(ran.stopped(), None, "{}", ran.err);
-    assert_eq!(checkout.kicks().len(), 3);
+    assert_eq!(checkout.kicks().len(), EVERY_JOB.len());
 }
 
 /// A copy of the sample company's `build/`.
@@ -1397,6 +1436,68 @@ fn each_setting_reads_as_the_sample_has_it_and_not_once_it_is_broken() {
     }
 }
 
+/// Break: leave out the read of `lanes.toml`, and the next build or test finds the bad key.
+#[test]
+fn a_misspelt_key_of_the_queue_is_told_with_its_file() {
+    let sample = Sample::copied();
+    let file = sample.0.path().join(Setting::Lanes.file());
+    let listed = fs::read_to_string(&file).expect("the file");
+    fs::write(&file, listed.replace("programs", "programms")).expect("the file");
+
+    let why = Setting::Lanes
+        .read(&Build::at(sample.0.path()))
+        .expect_err("a misspelt key")
+        .to_string();
+
+    assert!(why.contains("lanes.toml") && why.contains("programms"), "{why}");
+}
+
+/// Breaks, each in turn: read past a key of `routing.toml` that nobody knows, or leave a switch out of the table of
+/// switches, and a guard is off without a word.
+#[test]
+fn a_slip_in_a_switch_is_told() {
+    let sample = Sample::copied();
+    let build = Build::at(sample.0.path());
+    let unsaid = |setting: Setting| setting.unsaid(&build).expect("the file reads");
+    let slips = [
+        (Setting::Routing, "ask_waits = false", "ask_wait = true", "ask_waits"),
+        (Setting::Shell, "closed = false", "close = true", "closed"),
+    ];
+    for (setting, line, slip, switch) in slips {
+        assert_eq!(unsaid(setting), Vec::<&str>::new(), "{setting}");
+        let file = sample.0.path().join(setting.file());
+        let said = fs::read_to_string(&file).expect("the file");
+        assert!(said.contains(line), "{setting}");
+
+        fs::write(&file, said.replacen(line, "", 1)).expect("the file");
+        assert!(sample.reads(setting), "{setting} may leave it out");
+        assert_eq!(unsaid(setting), [switch]);
+
+        fs::write(&file, said.replacen(line, slip, 1)).expect("the file");
+        let why = setting.read(&build).expect_err("a slip").to_string();
+        let key = slip.split(' ').next().expect("a key");
+        assert!(why.contains(&format!("unknown field `{key}`")), "{why}");
+    }
+    let routing = sample.0.path().join(Setting::Routing.file());
+    let said = fs::read_to_string(Build::compiled().path().join(Setting::Routing.file())).expect("the file");
+    fs::write(&routing, said.replacen("discovery = true", "discover = true", 1)).expect("the file");
+    assert!(!sample.reads(Setting::Routing), "a question's slip");
+}
+
+/// Break: leave a file out of [`Setting::ALL`], and its mistake is found by the command that reads it. The program
+/// reads `company.toml` at each start, before any command.
+#[test]
+fn every_file_of_a_companys_settings_is_read() {
+    let mut files: Vec<String> = fs::read_dir(Build::compiled().path())
+        .expect("the sample")
+        .map(|entry| entry.expect("an entry").file_name().into_string().expect("a name"))
+        .filter(|name| name.ends_with(".toml") && name != "company.toml")
+        .collect();
+    files.sort();
+
+    assert_eq!(files, Setting::ALL.map(Setting::file));
+}
+
 /// The daemon starts without a duty's file and not without the first three; a command refuses without the others.
 #[test]
 fn only_the_files_the_services_start_with_must_be_there() {
@@ -1415,6 +1516,7 @@ fn only_the_files_the_services_start_with_must_be_there() {
         [
             "approvals.toml",
             "harness.toml",
+            "lanes.toml",
             "limits.toml",
             "memory.toml",
             "notes.toml",
@@ -1437,11 +1539,15 @@ fn only_the_files_the_services_read_once_restart_them() {
     assert_eq!(
         others,
         [
+            "buttons.toml",
+            "disk.toml",
             "harness.toml",
+            "lanes.toml",
             "memory.toml",
             "notes.toml",
             "projects.toml",
             "recall.toml",
+            "shell.toml",
             "triggers.toml"
         ]
     );
@@ -1455,7 +1561,7 @@ fn a_job_with_a_stale_code_requirement_is_loaded_again_from_its_plist() {
 
     checkout.update(&[("LOADED", "1"), ("STALE", &Job::Ring.to_string())]);
 
-    let uid = rustix::process::getuid().as_raw();
+    let uid = getuid().as_raw();
     let launches = checkout.launches();
     let job = Job::Ring.to_string();
     let ring: Vec<&String> = launches.iter().filter(|line| line.contains(&job)).collect();
@@ -1469,9 +1575,31 @@ fn a_job_with_a_stale_code_requirement_is_loaded_again_from_its_plist() {
     );
     assert_eq!(
         checkout.kicks(),
-        [Job::Webhook, Job::Daemon].map(Kickstart::kickstart),
+        [Job::Webhook, Job::Page, Job::Daemon].map(Kickstart::kickstart),
         "the other jobs are kickstarted"
     );
+    assert_eq!(checkout.markers(), BTreeSet::new());
+}
+
+/// A new binary in between keeps the job's marker. Break: write the plist after the bootout, or the markers anew.
+#[test]
+fn a_job_an_update_left_unloaded_is_loaded_by_the_next() {
+    let checkout = Checkout::open();
+    let job = Job::Ring.to_string();
+    checkout.update(&[("LOADED", "1"), ("STALE", &job), ("BOOTSTRAP_FAILS", "1")]);
+    assert_eq!(checkout.markers(), [".co-restart-ring".to_owned()].into());
+    checkout.settle("two");
+
+    checkout.update(&[]);
+
+    let uid = getuid().as_raw();
+    let bootstrap = format!("bootstrap gui/{uid} /agents/{job}.plist");
+    let loads: Vec<String> = checkout
+        .launches()
+        .into_iter()
+        .filter(|line| line.starts_with("bootstrap"))
+        .collect();
+    assert_eq!(loads, [bootstrap.clone(), bootstrap]);
     assert_eq!(checkout.markers(), BTreeSet::new());
 }
 
@@ -1524,7 +1652,7 @@ fn too_little_free_space_builds_nothing_and_the_current_binary_keeps_serving() {
 
     assert_eq!(ran.result, Err(second.failed(Step::Disk)));
     assert!(
-        ran.err.contains("GiB a build needs; co-current still serves"),
+        ran.err.contains(" GB a build needs; co-current still serves"),
         "{}",
         ran.err
     );
@@ -1570,6 +1698,36 @@ fn a_failure_the_daemon_does_not_hear_still_stops_the_update_and_says_so() {
         ran.err.contains("the managers were not told (co daemon not answering)"),
         "{}",
         ran.err
+    );
+}
+
+/// Each binary has its own settings beside it, which leave with it. An update writes those that are missing. Break:
+/// write the checkout's file, or write only beside a binary it built.
+#[test]
+fn each_binary_stands_beside_the_settings_of_its_commit() {
+    let checkout = Checkout::open();
+    let one = checkout.tree();
+    checkout.update(&[("EDIT", "1")]);
+    assert_eq!(checkout.beside(), BTreeMap::new(), "an update that stopped wrote none");
+    checkout.git(&["checkout", "--", "build/company.toml"]);
+    checkout.update(&[]);
+    assert_eq!(checkout.beside(), [(format!("co-{one}.toml"), "one".to_owned())].into());
+
+    fs::remove_file(checkout.bin.join(format!("co-{one}.toml"))).expect("the settings go");
+    checkout.update(&[]);
+    assert_eq!(checkout.beside(), [(format!("co-{one}.toml"), "one".to_owned())].into());
+
+    let two = checkout.settle("two");
+    checkout.update(&[]);
+    let three = checkout.settle("three");
+    checkout.update(&[]);
+    assert_eq!(
+        checkout.beside(),
+        [
+            (format!("co-{two}.toml"), "two".to_owned()),
+            (format!("co-{three}.toml"), "three".to_owned()),
+        ]
+        .into()
     );
 }
 
@@ -1619,6 +1777,32 @@ fn refuses_a_commit_origin_s_main_lacks() {
 
     checkout.merged();
     assert_eq!(checkout.update(&[]).stopped(), None);
+}
+
+/// Break: read every exit of git but 0 as a HEAD that origin's main lacks.
+#[test]
+fn a_history_git_cannot_read_is_no_head_off_main() {
+    let checkout = Checkout::open();
+    let served = checkout.tree();
+    checkout.update(&[]);
+    let head = checkout.git(&["rev-parse", "HEAD"]);
+    let [lost, tip] = ["lost", "tip"].map(|text| {
+        checkout.commit(text);
+        checkout.git(&["rev-parse", "HEAD"])
+    });
+    checkout.git(&["reset", "-q", "--hard", &head]);
+    checkout.git(&["update-ref", "refs/remotes/origin/main", &tip]);
+    let (folder, file) = lost.split_at(2);
+    fs::remove_file(checkout.root.join(".git/objects").join(folder).join(file)).expect("the commit goes");
+
+    let ran = checkout.update(&[]);
+
+    assert!(
+        ran.err.contains("git cannot tell whether HEAD is in origin/main"),
+        "{}",
+        ran.err
+    );
+    assert_eq!(checkout.serves(), format!("built {served}"));
 }
 
 #[test]

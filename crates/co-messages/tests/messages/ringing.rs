@@ -54,6 +54,7 @@ fn directory() -> Directory {
             .map(str::to_owned)
             .into_iter()
             .collect::<BTreeSet<_>>(),
+        ..Directory::default()
     }
 }
 
@@ -100,6 +101,7 @@ fn sent(n: u32, sender: &str, to: &str) -> Sent {
         answer: false,
         reply: None,
         asks_back: false,
+        moved_from: None,
         follows: None,
         offer: false,
         wake: None,

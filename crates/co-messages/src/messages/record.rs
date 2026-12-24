@@ -1,5 +1,5 @@
 //! The lines of the messages log: a message sent, a read mark, a meeting called and decided, an ask parked, a pull
-//! request an ask waits on settled, the ask gate switched, an item put on the owner's list and taken off it, and the
+//! request an ask waits on settled, a task's question asked, passed on and ended, the ask gate switched, an item put on the owner's list, written anew and taken off it, and the
 //! genesis line the daemon's own file starts with. Each line is written with the spacing and escaping the Python co writes, so the history it logged and the daemon's lines
 //! read alike.
 
@@ -8,10 +8,17 @@ use std::fmt;
 use std::ops::Not;
 use std::str::FromStr;
 
-use co_core::{At, PullRequestRef, RunRef, StoreJson};
+use co_core::details::{Details, Say};
+use co_core::{At, Lenient, PullRequestRef, RunRef, StoreJson, WordId};
+use co_github::{Act, Before, Seen};
 use jiff::Timestamp;
 use serde::{Deserialize, Deserializer, Serialize};
 use thiserror::Error;
+
+use crate::messages::lists::ListLine;
+use crate::messages::questions::{self, Asked, Ended, Passed, PutToOwner};
+use crate::messages::shown::DecisionsShown;
+use crate::messages::taken::Taken;
 
 /// The format version each line carries as `v`.
 pub const VERSION: u8 = 1;
@@ -46,23 +53,11 @@ macro_rules! numbered {
             }
         }
 
-        impl TryFrom<String> for $name {
-            type Error = IdError;
-
-            fn try_from(text: String) -> Result<Self, Self::Error> {
-                text.parse()
-            }
-        }
+        co_core::as_text!($name);
 
         impl fmt::Display for $name {
             fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
                 write!(f, concat!($kind, "-{:04}"), self.0)
-            }
-        }
-
-        impl From<$name> for String {
-            fn from(id: $name) -> Self {
-                id.to_string()
             }
         }
     };
@@ -126,11 +121,12 @@ pub struct Sent {
     pub id: MessageId,
     /// When it was logged.
     pub at: At,
-    /// The sending member's id, or a sender no roster names: [`WATCHER`](super::WATCHER), [`PANEL`](super::PANEL).
+    /// The sending member's id, or a sender no roster names: [`WATCHER`](super::WATCHER), [`PANEL`](super::PANEL), the
+    /// number of the owner's word.
     pub sender: String,
     /// The sender's name as recipients read it.
     pub name: String,
-    /// The members it reached, by id.
+    /// The members it reached, by id; for an answer to the owner, the word it answers.
     pub to: Vec<String>,
     /// What its sender addressed: a member, a name, a role or `manager`.
     pub address: String,
@@ -148,13 +144,19 @@ pub struct Sent {
     /// An answer to the recipient's own ask: unless it asks one back, it summons no harness turn.
     #[serde(default, skip_serializing_if = "Not::not")]
     pub answer: bool,
-    /// The ask it resolves for its sender: the one an answer answers, or a hand passes on.
+    /// The ask it resolves for its sender: the one an answer answers, or a hand passes on. A moved ask resolves it for
+    /// [`Sent::moved_from`].
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reply: Option<MessageId>,
+    /// The member whose queue the ask `reply` leaves, for one that moved to another member unbegun: its asker is still
+    /// its sender.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub moved_from: Option<String>,
     /// An answer whose sender asks for one back: it waits in the recipient's queue as any ask.
     #[serde(default, skip_serializing_if = "Not::not")]
     pub asks_back: bool,
-    /// The recipient's own message it answers, which was no open ask of the sender's: it asks nothing back.
+    /// The recipient's own message it answers, which was no open ask of the sender's, or a merge line that a notice
+    /// leaves open: it asks nothing back.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub follows: Option<MessageId>,
     /// An offer of a free plan row to one free member of its role: it prompts, and asks no answer.
@@ -282,19 +284,7 @@ impl fmt::Display for Until {
     }
 }
 
-impl TryFrom<String> for Until {
-    type Error = UntilError;
-
-    fn try_from(text: String) -> Result<Self, Self::Error> {
-        text.parse()
-    }
-}
-
-impl From<Until> for String {
-    fn from(until: Until) -> Self {
-        until.to_string()
-    }
-}
+co_core::as_text!(Until);
 
 /// A member's park of an ask in its queue: out of the queue until an event, for a reason it gives.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -339,6 +329,38 @@ pub struct MergeLine {
     /// Whether it is a joint request, which merges by a merge commit whatever the repository's method.
     #[serde(default, skip_serializing_if = "Not::not")]
     pub joint: bool,
+    /// The test runs `build/approvals.toml` asks for the files it changes that its author's words leave out; none where
+    /// the table asks none of the repository, or GitHub did not list the files, or in a line that does not say.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub unnamed: Option<Vec<String>>,
+    /// Its author's word that nothing else has to happen before the merge; none where they gave none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub by_itself: Option<ByItself>,
+}
+
+impl MergeLine {
+    /// The pull requests that merge before its own.
+    pub fn first(&self) -> impl Iterator<Item = &PullRequestRef> {
+        self.by_itself.iter().flat_map(|word| &word.after)
+    }
+}
+
+/// The author's word on a merge line that nothing else has to happen before its merge, but for the merges it names.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ByItself {
+    /// The pull requests that merge first.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub after: Vec<PullRequestRef>,
+}
+
+impl fmt::Display for ByItself {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("by itself")?;
+        for (n, pr) in self.after.iter().enumerate() {
+            write!(f, "{}{pr}", if n == 0 { ", after " } else { " and " })?;
+        }
+        f.write_str(": nothing else has to happen first")
+    }
 }
 
 /// How a pull request merged, as GitHub reads it: the head it merged and the commit the merge made on its base.
@@ -364,33 +386,41 @@ pub struct Merged {
     pub commit: String,
 }
 
-/// A manager's switch of the ask gate: from a `gated` line on, each ask sent since it refuses its member's
-/// forward steps until answered, handed on or parked; an `ungated` line ends that.
+/// Who switched something, and when. From a `gated` line on, each ask sent since it keeps its member's turn from ending
+/// until answered, handed on or parked; an `ungated` line ends that. From a `self_merge_on` line on, complete merge lines
+/// merge by themselves; a `self_merge_off` line ends that.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Switch {
-    /// The manager's session.
+    /// The member's session.
     pub by: String,
     /// When.
     pub at: At,
 }
 
-/// What a manager recommends the owner to answer.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub enum Recommend {
-    /// Do it.
-    Yes,
-    /// Leave it.
-    No,
+/// A member's stop of one pull request's merge, at whatever head it is, until a `pr_unheld` line ends it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PrHold {
+    /// The pull request.
+    pub pr: PullRequestRef,
+    /// The session of the member who holds it.
+    pub by: String,
+    /// When.
+    pub at: At,
+    /// Why it must not merge.
+    pub reason: String,
 }
 
-impl fmt::Display for Recommend {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(match self {
-            Recommend::Yes => "yes",
-            Recommend::No => "no",
-        })
-    }
+/// The end of one member's hold of a pull request.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PrUnhold {
+    /// The pull request.
+    pub pr: PullRequestRef,
+    /// The session of the member whose hold ends.
+    pub holder: String,
+    /// The session that ended it: the holder's own, or a manager's.
+    pub by: String,
+    /// When.
+    pub at: At,
 }
 
 /// An item a manager put on the owner's list: what waits on the owner now.
@@ -405,13 +435,59 @@ pub struct Awaited {
     /// What the owner is asked to do.
     pub what: String,
     /// What the manager recommends.
-    pub recommend: Recommend,
+    pub recommend: Say,
     /// The pull request that ends the item once it merges, closes or gets the owner's approval.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub link: Option<PullRequestRef>,
     /// The workflow run that ends the item, for one of no pull request.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub run: Option<AwaitedRun>,
+    /// What the owner needs to decide on it; none on an item added before a new one had to give them.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub details: Option<Details>,
+    /// What its button does; none without a button.
+    #[serde(default, deserialize_with = "Act::known", skip_serializing_if = "Option::is_none")]
+    pub button: Option<Act>,
+}
+
+/// An item of the owner's list as a manager wrote it anew: its number, its adder, its moment and what ends it stay.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AwaitedEdited {
+    /// The item.
+    pub n: u32,
+    /// The manager's session.
+    pub by: String,
+    /// When.
+    pub at: At,
+    /// What the owner is asked to do.
+    pub what: String,
+    /// What the manager recommends.
+    pub recommend: Say,
+    /// What the owner needs to decide on it.
+    pub details: Details,
+    /// What its button does; none without a button, as an edit by a `co` older than buttons leaves it.
+    #[serde(default, deserialize_with = "Act::known", skip_serializing_if = "Option::is_none")]
+    pub button: Option<Act>,
+}
+
+impl From<Awaited> for Record {
+    /// The kind every `co` that reads the log can take `item` in.
+    fn from(item: Awaited) -> Record {
+        match item.recommend.is_yes_or_no() {
+            true => Record::Awaited(item),
+            false => Record::AwaitedChoice(item),
+        }
+    }
+}
+
+impl AwaitedEdited {
+    /// Writes `item` anew.
+    pub(crate) fn write_on(&self, item: &mut Awaited) {
+        item.what.clone_from(&self.what);
+        item.recommend.clone_from(&self.recommend);
+        item.details = Some(self.details.clone());
+        item.button.clone_from(&self.button);
+    }
 }
 
 /// A workflow run an item waits on.
@@ -563,6 +639,61 @@ pub struct AwaitedDone {
     pub ending: Ending,
 }
 
+/// An item of the owner's list that the owner put off, or took back from there.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AwaitedLater {
+    /// The item.
+    pub n: u32,
+    /// When it was said.
+    pub at: At,
+    /// When it comes back; none for one that is back at once.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub until: Option<At>,
+    /// The owner's word that says so.
+    pub word: WordId,
+}
+
+/// One step of a pressed button's act, written down before it starts: a merge with an approval has two.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Pressed {
+    /// The item the button stands at.
+    pub n: u32,
+    /// When.
+    pub at: At,
+    /// The browser that sent the press, by the name it gave itself.
+    pub browser: String,
+    /// What the button does; none for an act this co does not know, which a later one wrote.
+    #[serde(default, deserialize_with = "Act::known", skip_serializing_if = "Option::is_none")]
+    pub button: Option<Act>,
+    /// Which of its steps this is, from 0.
+    pub step: usize,
+    /// What stood on GitHub then.
+    pub before: Before,
+}
+
+/// What became of the last step of an item's press that was written down.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PressSeen {
+    /// The item.
+    pub n: u32,
+    /// When it was read.
+    pub at: At,
+    /// What it showed; for an end this co does not know, that nobody can tell.
+    #[serde(deserialize_with = "PressSeen::known")]
+    pub seen: Seen,
+}
+
+impl PressSeen {
+    /// `seen` as this co knows it.
+    fn known<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Seen, D::Error> {
+        let seen = Lenient::deserialize(deserializer).map(Lenient::into_option)?;
+        Ok(seen.unwrap_or_else(|| Seen::Unknown {
+            why: "A later version of co wrote down how it ended.".to_owned(),
+            until: None,
+        }))
+    }
+}
+
 /// One line of the messages log.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "lowercase")]
@@ -588,8 +719,30 @@ pub enum Record {
     Gated(Switch),
     /// The ask gate turned off.
     Ungated(Switch),
+    /// Complete merge lines merge by themselves from here.
+    #[serde(rename = "self_merge_on")]
+    SelfMergeOn(Switch),
+    /// None does from here.
+    #[serde(rename = "self_merge_off")]
+    SelfMergeOff(Switch),
+    /// A pull request held back from its merge.
+    #[serde(rename = "pr_held")]
+    PrHeld(PrHold),
+    /// The end of a hold.
+    #[serde(rename = "pr_unheld")]
+    PrUnheld(PrUnhold),
     /// An item put on the owner's list.
     Awaited(Awaited),
+    /// One whose recommended answer is neither `yes` nor `no`: a `co` that reads only those two in an `awaited` line
+    /// passes over this kind, and its daemon starts.
+    #[serde(rename = "awaited_choice")]
+    AwaitedChoice(Awaited),
+    /// An item on it written anew.
+    #[serde(rename = "awaited_edited")]
+    AwaitedEdited(AwaitedEdited),
+    /// An item on it put off, or taken back.
+    #[serde(rename = "awaited_later")]
+    AwaitedLater(AwaitedLater),
     /// An item taken off it.
     #[serde(rename = "awaited_done")]
     AwaitedDone(AwaitedDone),
@@ -599,6 +752,34 @@ pub enum Record {
     /// The end of an approved run.
     #[serde(rename = "run_ended")]
     RunEnded(RunEnded),
+    /// A step of a pressed button's act, before it starts.
+    Pressed(Pressed),
+    /// What became of it.
+    #[serde(rename = "press_seen")]
+    PressSeen(PressSeen),
+    /// A step of a pressed list.
+    #[serde(rename = "pressed_list")]
+    PressedList(ListLine),
+    /// A question of a task asked.
+    #[serde(rename = "question_asked")]
+    QuestionAsked(Asked),
+    /// One passed on to who answers next.
+    #[serde(rename = "question_passed")]
+    QuestionPassed(Passed),
+    /// One put to the owner.
+    #[serde(rename = "question_put_to_owner")]
+    QuestionPutToOwner(PutToOwner),
+    /// One ended.
+    #[serde(rename = "question_ended")]
+    QuestionEnded(Ended),
+    /// The owner's answer to one, on record as a decision.
+    #[serde(rename = "question_decided")]
+    QuestionDecided(questions::Decided),
+    /// How far a member was shown the owner's decisions.
+    #[serde(rename = "decisions_shown")]
+    DecisionsShown(DecisionsShown),
+    /// A message a member has and says no more to.
+    Taken(Taken),
     /// Where the daemon's log starts.
     Genesis(Genesis),
     /// A line Python's co wrote to the store's log, in the daemon's own file.

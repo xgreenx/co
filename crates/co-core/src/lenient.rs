@@ -26,20 +26,19 @@ impl<T> Default for Lenient<T> {
 }
 
 impl<T> Lenient<T> {
-    /// The value, when the field had the expected shape.
-    pub fn get(&self) -> Option<&T> {
-        match self {
-            Self::Read(value) => Some(value),
-            Self::Other(_) => None,
-        }
-    }
-
     /// The value, owned, when the field had the expected shape.
     pub fn into_option(self) -> Option<T> {
         match self {
             Self::Read(value) => Some(value),
             Self::Other(_) => None,
         }
+    }
+}
+
+impl<'de, T: Deserialize<'de>> Lenient<T> {
+    /// For `deserialize_with` on an `Option`: the value, none when the field is null or of another shape.
+    pub(crate) fn option<D: Deserializer<'de>>(deserializer: D) -> Result<Option<T>, D::Error> {
+        Lenient::deserialize(deserializer).map(Lenient::into_option)
     }
 }
 

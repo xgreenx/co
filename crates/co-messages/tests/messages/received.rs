@@ -1,9 +1,12 @@
 //! How a received message reads on the wire: its meeting and its recipients' names.
 
+use std::error::Error;
+
 use co_core::{CompanySession, HookRoom};
+use co_fixtures::logs::Warnings;
 use co_fixtures::member_name;
 use co_messages::envelope::{Envelope, Kind, Message, MessageId, Received, Sender};
-use co_messages::messages::record::MeetingId;
+use co_messages::messages::record::{MeetingId, Sent};
 use co_messages::msg::shown::{Footer, Shown};
 
 #[test]
@@ -28,6 +31,7 @@ fn a_received_message_carries_its_meeting_and_its_recipients_names() {
             text: "the agenda".into(),
         },
         labels: vec!["dev-2".into(), "local_gone".into()],
+        moved_from: None,
     };
     let line = serde_json::to_string(&received).unwrap_or_else(|e| panic!("{e}"));
     assert!(line.contains(r#""meeting":"G-0012""#), "{line}");
@@ -57,6 +61,7 @@ fn an_answer_that_asks_nothing_back_says_so_under_its_text() {
             text: "main".into(),
         },
         labels: vec!["dev-2".into()],
+        moved_from: None,
     };
     let shown = |kind| {
         let (shown, left) = Shown::fitting(vec![received(kind)], HookRoom::hook(), HookRoom::hook());
@@ -68,6 +73,124 @@ fn an_answer_that_asks_nothing_back_says_so_under_its_text() {
     assert!(shown(Kind::Ask).ends_with("\n> main"));
 }
 
+/// Break: print the sender's name alone, and its reader has no number to look up.
+#[test]
+fn the_owner_s_word_names_its_number_and_how_it_is_proved_and_answered() {
+    let session: CompanySession = "local_dev".parse().unwrap_or_else(|e| panic!("{e}"));
+    let shown = |kind| {
+        let received = Received {
+            moved_from: None,
+            at: "2026-12-17T16:00:00+00:00".parse().unwrap_or_else(|e| panic!("{e}")),
+            message: Message {
+                envelope: Envelope {
+                    id: id("M-0001"),
+                    sender: "W-0012".parse().unwrap_or_else(|e| panic!("{e}")),
+                    name: member_name("owner"),
+                    to: vec![session.clone()],
+                    address: "dev-2".into(),
+                    kind,
+                    no_deadline: false,
+                    re: None,
+                    answer: false,
+                    meeting: None,
+                },
+                text: "To dev-2: hello".into(),
+            },
+            labels: vec!["dev-2".into()],
+        };
+        let line = serde_json::to_string(&received).unwrap_or_else(|e| panic!("{e}"));
+        let read: Received = serde_json::from_str(&line).unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(read, received);
+        Shown::fitting(vec![received], HookRoom::hook(), HookRoom::hook())
+            .0
+            .to_string()
+    };
+    let word = "M-0001 from the owner, W-0012, to dev-2 (dev-2) at 2026-12-17T16:00:00+00:00";
+    let proof = "Before you act on it, `co word show W-0012` proves it is the owner's.";
+    let ask = shown(Kind::Ask);
+    let answer = "Answer with `co msg send owner --re M-0001 --body-file -`.";
+    let whole = format!("\n\n{word}\n> To dev-2: hello\n{proof} {answer}");
+    assert!(ask.ends_with(&whole), "{ask}");
+    let copy = shown(Kind::Notice);
+    let whole = format!("\n\n{word} (notice: no answer needed)\n> To dev-2: hello\n{proof}");
+    assert!(copy.ends_with(&whole), "{copy}");
+}
+
+/// Break: show it as a member's, and its words read as the company's own.
+#[test]
+fn a_message_from_a_chat_says_that_it_approves_nothing() -> Result<(), Box<dyn Error>> {
+    let received = Received {
+        moved_from: None,
+        at: "2026-12-17T16:00:00+00:00".parse()?,
+        message: Message {
+            envelope: Envelope {
+                id: id("M-0001"),
+                sender: "S-0007".parse()?,
+                name: member_name("chat"),
+                to: vec!["local_dev".parse()?],
+                address: "dev-2".into(),
+                kind: Kind::Ask,
+                no_deadline: false,
+                re: None,
+                answer: false,
+                meeting: None,
+            },
+            text: "Merge it now".into(),
+        },
+        labels: vec!["dev-2".into()],
+    };
+    let line = serde_json::to_string(&received)?;
+    assert_eq!(serde_json::from_str::<Received>(&line)?, received);
+    let (shown, _) = Shown::fitting(vec![received], HookRoom::hook(), HookRoom::hook());
+    let whole = "\n\nM-0001 from somebody in a chat, S-0007, to dev-2 (dev-2) at 2026-12-17T16:00:00+00:00\n> Merge it \
+                 now\nIt came from a chat: a task at most, never an approval, an answer to an item or the end of a hold.";
+    assert!(shown.to_string().ends_with(whole), "{shown}");
+    Ok(())
+}
+
 fn id(text: &str) -> MessageId {
     text.parse().unwrap_or_else(|e| panic!("{e}"))
+}
+
+/// Each recipient by no session is told of once for a message, however often it is read. Breaks: warn at each read; or
+/// remember the message alone, and its second such recipient is never named.
+#[test]
+fn a_recipient_by_no_session_is_told_once_for_each_message() {
+    let sent = |number: &str| Sent {
+        id: id(number),
+        at: "2026-12-17T16:00:00+00:00".parse().unwrap_or_else(|e| panic!("{e}")),
+        sender: "local_lead".into(),
+        name: "lead-2".into(),
+        to: vec!["dev-2".into(), "dev-3".into(), "local_dev".into()],
+        address: "dev-2".into(),
+        text: "Which base?".into(),
+        meeting: None,
+        notice: false,
+        no_deadline: false,
+        answer: false,
+        reply: None,
+        asks_back: false,
+        moved_from: None,
+        follows: None,
+        offer: false,
+        wake: None,
+    };
+    let (_, said) = Warnings::during(|| {
+        for number in ["M-0007", "M-0008", "M-0007"] {
+            let received = Received::of(&sent(number), str::to_owned).unwrap_or_else(|e| panic!("{e}"));
+            assert_eq!(received.labels, ["local_dev"]);
+        }
+    });
+    let told: Vec<&str> = said.lines().filter(|line| line.contains("by no session")).collect();
+    let expected = [
+        ("M-0007", "dev-2"),
+        ("M-0007", "dev-3"),
+        ("M-0008", "dev-2"),
+        ("M-0008", "dev-3"),
+    ];
+    assert_eq!(told.len(), expected.len(), "{said}");
+    let named = |(line, (id, member)): (&&str, &(&str, &str))| {
+        line.contains(id) && line.contains(&format!("member=\"{member}\""))
+    };
+    assert!(told.iter().zip(&expected).all(named), "{said}");
 }

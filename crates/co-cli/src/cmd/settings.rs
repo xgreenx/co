@@ -1,22 +1,35 @@
 //! `settings`: the files of the company's `build/`, each read as the services, the hooks and the launchers read it.
 
+use std::collections::BTreeMap;
 use std::error::Error;
 use std::fmt;
+use std::io::{self, Write as _};
 use std::process::ExitCode;
 
 use clap::Args;
 use co_adapters::config::HarnessToml;
 use co_command::ghapp::AppConfig;
-use co_core::{Build, Config, Refusal, System};
+use co_core::{Build, Config, MainRow, Refusal};
+use co_disk::DiskRules;
+use co_docker::DockerRules;
+use co_ledger::{Guide, Projects};
 use co_memory::config::MemoryToml;
+use co_messages::button::Buttons;
 use co_messages::queue::QueueCheck;
 use co_reader::ReaderToml;
+use co_run::Lanes;
+use co_shown::{PageList, PageLook};
+use co_staff::servers::WakeServers;
 use co_watch::alertwatch::AlertSource;
 use co_watch::checks::Check;
+use co_watch::deploys::DeployRow;
+use co_watch::hook::IssueWatch;
 use co_watch::pace::Budget;
 use co_watch::runwatch::Watched;
 use co_watch::weekly::WeeklyRuns;
+use serde::de::IgnoredAny;
 
+use crate::cmd::hook::repaired::ShellToml;
 use crate::cmd::hook::triggers::Table;
 use crate::cmd::msg::Print;
 use crate::{Checked, Command, Context};
@@ -33,18 +46,25 @@ impl Command for SettingsArgs {
     }
 
     /// Reads each file from the main checkout, then prints its name where a change of it restarts the services; the
-    /// first that does not read is the refusal.
+    /// first that does not read is the refusal. A switch that a file leaves out is told on standard error: `co update`
+    /// reads the names.
     fn run(self, ctx: &mut Context<'_>, _checked: Checked<Self>) -> Result<ExitCode, Refusal> {
-        let main = ctx
-            .company
-            .build()
-            .main_checkout(&System::default())
-            .map_err(|e| Refusal::new(format!("co settings: no main checkout: {e}")))?;
+        let main = ctx.company.main_checkout()?;
         let build = Build::at(main.join("build"));
         for setting in Setting::ALL {
             setting
                 .read(&build)
                 .map_err(|e| Refusal::new(format!("co settings: build/{setting}: {e}")))?;
+            let unsaid = setting
+                .unsaid(&build)
+                .map_err(|e| Refusal::new(format!("co settings: build/{setting}: {e}")))?;
+            for switch in unsaid {
+                writeln!(
+                    io::stderr(),
+                    "co settings: build/{setting} does not say `{switch}`, so it is off"
+                )
+                .ok();
+            }
             if setting.at_start() {
                 ctx.out.print(format_args!("{setting}\n"))?;
             }
@@ -64,18 +84,30 @@ pub enum Setting {
     Approvals,
     /// Where the weekly budget's use is read.
     Budget,
+    /// What the acts behind the page's buttons do.
+    Buttons,
     /// The company's own checks.
     Checks,
+    /// The workflows whose runs deploy something.
+    Deploys,
+    /// What may go from the machine's disk.
+    Disk,
+    /// The virtual machine Docker runs in.
+    Docker,
     /// The members that run another vendor's program.
     Harness,
     /// The issues somebody is told of.
     Issues,
+    /// What the machine's queue of builds and tests may start.
+    Lanes,
     /// What the members never take.
     Limits,
     /// Whether a note goes through `co memory propose` alone.
     Memory,
     /// Where the notes' small tasks go, and the tasks whose texts stay with their members.
     Notes,
+    /// What the owner's page never shows.
+    Page,
     /// The repositories of each project.
     Projects,
     /// The model that reads a report.
@@ -90,23 +122,33 @@ pub enum Setting {
     Routing,
     /// The workflows whose runs are watched.
     Runs,
+    /// The members whose Bash lines are put right where zsh would misread them.
+    Shell,
     /// The hints a session gets at a certain command or output.
     Triggers,
+    /// The tool servers of a woken member.
+    Wake,
 }
 
 impl Setting {
     /// Every one of them.
-    pub const ALL: [Setting; 18] = [
+    pub const ALL: [Setting; 26] = [
         Setting::Alerts,
         Setting::App,
         Setting::Approvals,
         Setting::Budget,
+        Setting::Buttons,
         Setting::Checks,
+        Setting::Deploys,
+        Setting::Disk,
+        Setting::Docker,
         Setting::Harness,
         Setting::Issues,
+        Setting::Lanes,
         Setting::Limits,
         Setting::Memory,
         Setting::Notes,
+        Setting::Page,
         Setting::Projects,
         Setting::Reader,
         Setting::Recall,
@@ -114,7 +156,9 @@ impl Setting {
         Setting::Roles,
         Setting::Routing,
         Setting::Runs,
+        Setting::Shell,
         Setting::Triggers,
+        Setting::Wake,
     ];
 
     /// Its file in `build/`.
@@ -124,12 +168,18 @@ impl Setting {
             Setting::App => "app.toml",
             Setting::Approvals => "approvals.toml",
             Setting::Budget => "budget.toml",
+            Setting::Buttons => "buttons.toml",
             Setting::Checks => "checks.toml",
+            Setting::Deploys => "deploys.toml",
+            Setting::Disk => "disk.toml",
+            Setting::Docker => "docker.toml",
             Setting::Harness => "harness.toml",
             Setting::Issues => "issues.toml",
+            Setting::Lanes => "lanes.toml",
             Setting::Limits => "limits.toml",
             Setting::Memory => "memory.toml",
             Setting::Notes => "notes.toml",
+            Setting::Page => "page.toml",
             Setting::Projects => "projects.toml",
             Setting::Reader => "reader.toml",
             Setting::Recall => "recall.toml",
@@ -137,20 +187,26 @@ impl Setting {
             Setting::Roles => "roles.toml",
             Setting::Routing => "routing.toml",
             Setting::Runs => "runs.toml",
+            Setting::Shell => "shell.toml",
             Setting::Triggers => "triggers.toml",
+            Setting::Wake => "wake.toml",
         }
     }
 
-    /// Whether `co daemon` or `co msg ring` reads it at its start and never again, so a change of it takes a restart. The
-    /// others are read at each use.
+    /// Whether `co daemon`, `co msg ring` or `co page` reads a part of it at its start and never again, so a change of it takes
+    /// a restart. The others are read at each use.
     pub fn at_start(self) -> bool {
         !matches!(
             self,
-            Setting::Harness
+            Setting::Buttons
+                | Setting::Disk
+                | Setting::Harness
+                | Setting::Lanes
                 | Setting::Memory
                 | Setting::Notes
                 | Setting::Projects
                 | Setting::Recall
+                | Setting::Shell
                 | Setting::Triggers
         )
     }
@@ -162,6 +218,7 @@ impl Setting {
             self,
             Setting::Approvals
                 | Setting::Harness
+                | Setting::Lanes
                 | Setting::Limits
                 | Setting::Memory
                 | Setting::Notes
@@ -171,30 +228,59 @@ impl Setting {
         )
     }
 
+    /// The keys at the top of the file that switch a guard, each of which is off where the file leaves it out.
+    fn switches(self) -> &'static [&'static str] {
+        match self {
+            Setting::Routing => &["ask_waits"],
+            Setting::Shell => &["on", "closed"],
+            _ => &[],
+        }
+    }
+
+    /// The switches that the file in `build` leaves out; none for a file that is not there, whose duty does not run.
+    pub fn unsaid(self, build: &Build) -> Result<Vec<&'static str>, Box<dyn Error>> {
+        if self.switches().is_empty() || !build.path().join(self.file()).try_exists()? {
+            return Ok(Vec::new());
+        }
+        let said: BTreeMap<String, IgnoredAny> = toml::from_str(&build.text(self.file())?)?;
+        let switches = self.switches().iter().copied();
+        Ok(switches.filter(|switch| !said.contains_key(*switch)).collect())
+    }
+
     /// Reads the file in `build` as the services do. One that is not there is refused only where they need it.
     pub fn read(self, build: &Build) -> Result<(), Box<dyn Error>> {
-        let path = build.path().join(self.file());
-        if !self.needed() && !path.try_exists()? {
+        if !self.needed() && !build.path().join(self.file()).try_exists()? {
             return Ok(());
         }
         match self {
-            Setting::Alerts => drop(AlertSource::load(&path)?),
+            Setting::Alerts => drop(AlertSource::of(build)?),
             Setting::App => drop(AppConfig::load(build)?),
             Setting::Approvals | Setting::Routing => drop(Config::load(build)?),
-            Setting::Budget => drop(Budget::load(&path)?),
-            Setting::Checks => drop(Check::load(&path)?),
+            Setting::Budget => drop(Budget::of(build)?),
+            Setting::Buttons => drop(Buttons::of(build)?),
+            Setting::Checks => drop(Check::all(build)?),
+            Setting::Deploys => drop(DeployRow::all(build)?),
+            Setting::Disk => drop(DiskRules::of(build)?),
+            Setting::Docker => drop(DockerRules::of(build)?),
             Setting::Harness => drop(HarnessToml::of(build)?),
-            Setting::Issues => drop(build.issue_watch()?),
+            Setting::Issues => drop(IssueWatch::all(build)?),
+            Setting::Lanes => drop(Lanes::of(build)?),
             Setting::Limits => drop(build.limits()?),
             Setting::Memory => MemoryToml::of(build).map(|_| ())?,
             Setting::Notes => drop(build.closed_tasks()?),
-            Setting::Projects => drop(build.projects()?),
+            Setting::Page => {
+                PageList::of(build)?;
+                PageLook::of(build)?;
+            }
+            Setting::Projects => drop(Projects::of(build)?),
             Setting::Reader => drop(ReaderToml::of(build)?),
-            Setting::Recall => drop(build.guides()?),
+            Setting::Recall => drop(Guide::all(build)?),
             Setting::Reviews => drop(build.review_task()?),
             Setting::Roles => drop(WeeklyRuns::schedules(build)?),
-            Setting::Runs => drop(Watched::load(&path)?),
+            Setting::Runs => drop((Watched::all(build)?, MainRow::all(build)?)),
+            Setting::Shell => drop(ShellToml::of(build)?),
             Setting::Triggers => drop(Table::of(build)?),
+            Setting::Wake => drop(WakeServers::of(build)?),
         }
         Ok(())
     }

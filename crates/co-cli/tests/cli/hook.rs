@@ -1,7 +1,7 @@
 //! `co hook stop`'s check of its input against the conversation the process walk finds, which tool calls touch Rust, and
 //! `co hook failed`'s line beside a cut output. The settings `co hook settings` prints.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::error::Error;
 use std::fs;
 use std::io::Write as _;
@@ -136,6 +136,54 @@ fn shell(command: &str, stdout: &str) -> ToolCall {
     }
 }
 
+/// Break: take a message's text for work on the request it names, or a number of any command for a request's.
+#[test]
+fn a_command_names_the_requests_it_works_on() {
+    let cases: [(&str, &[u64]); 9] = [
+        ("gh pr view 202 -R acme/site", &[202]),
+        ("co pr diff https://github.com/acme/site/pull/202 --since", &[202]),
+        ("git fetch origin pull/202/head && git diff FETCH_HEAD~3", &[202]),
+        (
+            "co verdict T-0001 https://github.com/acme/site/pull/7 approve --sha abc",
+            &[7],
+        ),
+        ("for n in 7 8; do gh pr checks $n; done", &[7, 8]),
+        (
+            "co msg send dev-1 --body-file - <<'E'\nRead https://github.com/acme/site/pull/202\nE",
+            &[],
+        ),
+        ("cat > note.md <<'E'\nhttps://github.com/acme/site/pull/202\nE", &[]),
+        ("sleep 30; tail -5 run.log", &[]),
+        ("co msg show 202", &[]),
+    ];
+    for (command, requests) in cases {
+        assert_eq!(
+            shell(command, "").requests(),
+            requests.iter().copied().collect(),
+            "{command}"
+        );
+    }
+}
+
+/// Break: take a link that any command prints, or one a command only speaks of, for a run it started.
+#[test]
+fn a_command_that_starts_a_workflow_names_its_run_by_the_link_it_printed() {
+    let link = "https://github.com/acme/site/actions/runs/7";
+    let started = BTreeSet::from([link.parse().expect("a run's link")]);
+    let start = "gh workflow run deploy.yml -R acme/site -f stage=test";
+    assert_eq!(shell(start, &format!("{link}\n")).started(), started);
+    let after = format!("cd site && {start}; echo done");
+    assert_eq!(shell(&after, &format!("Started: {link}\ndone\n")).started(), started);
+    for command in [
+        "gh run list -R acme/site",
+        "gh workflow view deploy.yml",
+        "echo 'gh workflow run deploy.yml'",
+    ] {
+        assert_eq!(shell(command, link).started(), BTreeSet::new(), "{command}");
+    }
+    assert_eq!(shell(start, "").started(), BTreeSet::new());
+}
+
 /// Each way a call touches Rust counts, and none of the others does. Break: leave Bash's output unread, and
 /// `co pr diff` of a `.rs` file counts as none.
 #[test]
@@ -211,22 +259,25 @@ fn hook(name: &str, input: &str, limit: Option<&str>) -> Result<Output, Box<dyn 
 
 /// A failed command's output that fills the limit lost its end, and the member reads so beside it; a shorter one, and
 /// one in a session with no limit, adds nothing. Claude Code trims the newline the cut left, so an output one short of
-/// the limit was cut too.
-/// Break: compare without the trimmed characters; the output of 9,999 adds nothing.
+/// the limit was cut too. A failure that names no exit code is all output.
+/// Break: compare without the trimmed characters; the output of 9,999 adds nothing. Or drop the first line whatever it
+/// says; the one without an exit code adds nothing.
 #[test]
 fn a_failed_command_s_cut_output_is_named() -> Result<(), Box<dyn Error>> {
-    let input = |length: usize| {
+    let input = |opens: &str, length: usize| {
         let output = "x".repeat(length);
-        format!(r#"{{"hook_event_name":"PostToolUseFailure","tool_name":"Bash","error":"Exit code 3\n{output}"}}"#)
+        format!(r#"{{"hook_event_name":"PostToolUseFailure","tool_name":"Bash","error":"{opens}{output}"}}"#)
     };
     let said = r#"{"hookSpecificOutput":{"hookEventName":"PostToolUseFailure","additionalContext":"The end of this command's output is missing: only its first 10000 characters are here. If it changes nothing, run it again into a file, `<command> > <file> 2>&1`, and read the file's last lines."}}"#;
-    for (length, limit, answer) in [
-        (10_000, Some("10000"), format!("{said}\n")),
-        (9_999, Some("10000"), format!("{said}\n")),
-        (9_000, Some("10000"), String::new()),
-        (10_000, None, String::new()),
+    let exited = r"Exit code 3\n";
+    for (opens, length, limit, answer) in [
+        (exited, 10_000, Some("10000"), format!("{said}\n")),
+        (exited, 9_999, Some("10000"), format!("{said}\n")),
+        ("", 10_000, Some("10000"), format!("{said}\n")),
+        (exited, 9_000, Some("10000"), String::new()),
+        (exited, 10_000, None, String::new()),
     ] {
-        let out = failed(&input(length), limit)?;
+        let out = failed(&input(opens, length), limit)?;
         assert_eq!(out.status.code(), Some(0));
         assert_eq!(String::from_utf8(out.stdout)?, answer, "{length} of {limit:?}");
     }

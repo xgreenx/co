@@ -17,7 +17,7 @@ mod words;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
-use co_core::{Approvals, Refusal};
+use co_core::{Approvals, Refusal, RoleSettings};
 use indexmap::IndexMap;
 use serde::Deserialize;
 use thiserror::Error;
@@ -27,7 +27,7 @@ pub use citation::{Citation, Quote};
 pub use finding::{Check, Finding, Level};
 pub use playbook::{Item, PLAYBOOK, Playbook, PlaybookError, Playbooks, Problem};
 pub use record::Record;
-pub use scope::{Projects, Scope};
+pub use scope::{ProjectRepos, Scope};
 pub use sentence::{Outside, OutsideError, Sentence};
 pub use words::Words;
 
@@ -147,17 +147,17 @@ pub struct Knowledge {
     root: PathBuf,
     records: IndexMap<String, Record>,
     playbooks: IndexMap<String, Playbook>,
-    projects: Projects,
+    projects: ProjectRepos,
     findings: Vec<Finding>,
 }
 
 impl Knowledge {
-    /// The records and playbooks under `root`, each file that is none a finding.
-    pub fn load(root: &Path) -> Result<Knowledge, KnowledgeError> {
+    /// The records and playbooks under `root`, each file that is none a finding. `roles` say who may write a record.
+    pub fn load(root: &Path, roles: &BTreeMap<String, RoleSettings>) -> Result<Knowledge, KnowledgeError> {
         let source = Checkout::on_disk(root);
         let Playbooks { books, mut findings } = Playbooks::read(&source)?;
         // A link's text can change in a commit that touches no file here.
-        findings.extend(source.entries().into_iter().filter(|e| e.link).map(|e| {
+        findings.extend(source.entries()?.into_iter().filter(|e| e.link).map(|e| {
             let rel = e
                 .path
                 .strip_prefix(root)
@@ -167,7 +167,7 @@ impl Knowledge {
             Finding::error(Check::Link, &rel, "a link, not a file")
         }));
         let mut records = IndexMap::new();
-        let mut projects = Projects::new();
+        let mut projects = ProjectRepos::new();
         for (rel, text) in source.files(".json")? {
             let (folder, name) = rel.rsplit_once('/').unwrap_or(("", &rel));
             if name == PROJECT {
@@ -180,10 +180,11 @@ impl Knowledge {
                 }
                 continue;
             }
-            match Record::of(FileText {
+            let file = FileText {
                 path: &rel,
                 text: &text,
-            }) {
+            };
+            match Record::of(file, roles) {
                 Ok(record) => {
                     records.insert(record.id.clone(), record);
                 }
@@ -516,21 +517,17 @@ impl Knowledge {
     pub fn added(&self, base: &str) -> Result<BTreeSet<String>, KnowledgeError> {
         let repo = Checkout::on_disk(&self.root);
         let since = repo.merge_base(base)?;
-        let listed = repo
-            .git(&[
-                "diff",
-                "-z",
-                "--name-only",
-                "--diff-filter=A",
-                "--relative",
-                &since,
-                "--",
-                ".",
-            ])
-            .unwrap_or_default();
-        let untracked = repo
-            .git(&["ls-files", "-z", "--others", "--exclude-standard"])
-            .unwrap_or_default();
+        let listed = repo.answer(&[
+            "diff",
+            "-z",
+            "--name-only",
+            "--diff-filter=A",
+            "--relative",
+            &since,
+            "--",
+            ".",
+        ])?;
+        let untracked = repo.answer(&["ls-files", "-z", "--others", "--exclude-standard"])?;
         Ok(listed
             .split('\0')
             .chain(untracked.split('\0'))
@@ -544,9 +541,7 @@ impl Knowledge {
     pub fn edits(&self, base: &str) -> Result<Vec<Finding>, KnowledgeError> {
         let repo = Checkout::on_disk(&self.root);
         let since = repo.merge_base(base)?;
-        let changed = repo
-            .git(&["diff", "-z", "--name-status", "--no-renames", &since, "--", "."])
-            .unwrap_or_default();
+        let changed = repo.answer(&["diff", "-z", "--name-status", "--no-renames", &since, "--", "."])?;
         let fields: Vec<&str> = changed.split('\0').collect();
         Ok(fields
             .as_chunks::<2>()

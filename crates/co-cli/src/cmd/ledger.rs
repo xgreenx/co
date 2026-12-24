@@ -10,23 +10,22 @@ use super::awaited::Listed;
 use super::msg::ANSWER;
 use super::note::NoteCommand;
 use clap::{Args, Subcommand};
-use co_core::company::OWNER;
+use co_core::company::{BOARD_ACCOUNTS, OWNER};
 use co_core::daemon::{self, Daemon, ask};
 use co_core::{
-    At, Build, ClosedTasks, Config, Home, MANAGER, MergedBy, PullRequestRef, Refusal, ReminderId, Repo, StoreJson,
-    System,
+    At, Build, ClosedTasks, Config, Home, IfThere as _, MANAGER, Refusal, ReminderId, Repo, Ruling, StoreJson,
 };
-use co_github::{Gh, GitHub};
-use co_ledger::Day;
+use co_github::GitHub;
 use co_ledger::decisions::{Asker, Ledger, Moment, Recall, Unit};
-use co_ledger::needs::{Needs, OWNERS, Reads};
+use co_ledger::needs::{Needs, Reads};
 use co_ledger::reminders::{self, Reminders};
+use co_ledger::{Day, Guide, Projects};
 use co_messages::awaited::{Item, ListRoute};
 use co_messages::envelope::{InboxAsk, InboxRoute, Received};
 use co_messages::queue::QueueCheck;
 use co_store::roster::{Directory, Roster, Session};
 use co_store::store::Store;
-use co_store::task::{Task, TaskFile, Tasks};
+use co_store::task::{Judge, Task, TaskFile, Tasks};
 use jiff::Timestamp;
 use jiff::civil::Date;
 use jiff::tz::TimeZone;
@@ -34,7 +33,6 @@ use serde::Serialize;
 use std::collections::{BTreeMap, HashSet};
 use std::error::Error;
 use std::fs;
-use std::io;
 use std::path::PathBuf;
 use std::process::ExitCode;
 
@@ -188,7 +186,7 @@ impl Command for LedgerArgs {
         };
         let printed = match self {
             LedgerArgs::Decision(DecisionCommand::Add(add)) => {
-                let recorded = match add.run(&office)? {
+                let recorded = match add.run(&office, company.daemon()?)? {
                     Added::Asked(asked) => {
                         ctx.out.write_all(asked.to_string().as_bytes()).ok();
                         return Ok(ExitCode::FAILURE);
@@ -196,10 +194,10 @@ impl Command for LedgerArgs {
                     Added::Recorded(recorded) => recorded,
                 };
                 let mut printed = recorded.to_string();
-                for member in recorded.heard.iter().filter(|_| company.copy_folder().is_none()) {
-                    printed.push_str(&match recorded.tell(member, company) {
-                        Ok(sent) => format!("told {sent}\n"),
-                        Err(error) => format!("not told: {member}: {error}\n"),
+                for member in recorded.woken.iter().filter(|_| company.copy_folder().is_none()) {
+                    printed.push_str(&match recorded.wake(member, company) {
+                        Ok(sent) => format!("woken: {sent}\n"),
+                        Err(error) => format!("not woken: {member}: {error}\n"),
                     });
                 }
                 printed
@@ -210,15 +208,7 @@ impl Command for LedgerArgs {
             LedgerArgs::Decision(DecisionCommand::List(list)) => list.run(&office)?,
             LedgerArgs::Decision(DecisionCommand::Show(show)) => show.run(&office)?,
             LedgerArgs::Recall(recall) => recall.run(&office, company.daemon()?)?,
-            LedgerArgs::Needs(needs) => {
-                let main = company
-                    .build()
-                    .main_checkout(&System::default())
-                    .map_err(|e| Refusal::new(format!("no main checkout: {e}")))?;
-                let real = company.env().clone().real();
-                let tool = |name: &str| real.which_real(name, &main).unwrap_or_else(|| PathBuf::from(name));
-                needs.run(&office, &Gh::new(tool("gh")), company.daemon()?)?
-            }
+            LedgerArgs::Needs(needs) => needs.run(&office, &company.github()?, company.daemon()?)?,
             LedgerArgs::Remind(remind) => remind.run(&office)?,
             LedgerArgs::Note(note) => note.run(&office)?,
         };
@@ -296,7 +286,7 @@ impl Office<'_> {
             .iter()
             .filter(|task| task.open() && me.is_some_and(|me| task.members.contains_key(me)));
         let moment = Moment::at(self.store, self.today());
-        Ok(Asker::of(moment, mine, &self.build.projects()?))
+        Ok(Asker::of(moment, mine, &Projects::of(self.build)?))
     }
 
     /// Refused when `what` stays with the members of `task`, and the caller is none.
@@ -355,7 +345,7 @@ impl Office<'_> {
                 units.extend(Unit::of_file(task, &titles[task], file, &self.store.text(task, file)?));
             }
         }
-        units.extend(self.build.guides()?.iter().flat_map(Unit::of_guide));
+        units.extend(Guide::all(self.build)?.iter().flat_map(Unit::of_guide));
         if let Some(mail) = mail {
             let logged = Unit::of_messages(&self.store.read_log(MESSAGES)?)?;
             let held: HashSet<String> = logged.iter().map(|unit| unit.file.clone()).collect();
@@ -371,15 +361,16 @@ impl Office<'_> {
             );
             for task in &tasks {
                 let folder = self.store.root().join(task).join("threads");
-                let mut threads: Vec<String> = match fs::read_dir(&folder) {
-                    Ok(entries) => entries
-                        .filter_map(Result::ok)
-                        .map(|entry| entry.file_name().to_string_lossy().into_owned())
-                        .filter(|name| name.ends_with(".md"))
-                        .collect(),
-                    Err(e) if e.kind() == io::ErrorKind::NotFound => Vec::new(),
-                    Err(e) => return Err(Refusal::new(format!("{}: {e}", folder.display())).into()),
-                };
+                let entries = fs::read_dir(&folder)
+                    .if_there()
+                    .map_err(|e| Refusal::new(format!("{}: {e}", folder.display())))?;
+                let mut threads: Vec<String> = entries
+                    .into_iter()
+                    .flatten()
+                    .filter_map(Result::ok)
+                    .map(|entry| entry.file_name().to_string_lossy().into_owned())
+                    .filter(|name| name.ends_with(".md"))
+                    .collect();
                 threads.sort();
                 for name in threads {
                     let text = self.store.text_at(&format!("{task}/threads/{name}"))?;
@@ -390,9 +381,12 @@ impl Office<'_> {
         Ok(units)
     }
 
-    /// Whether the owner, rather than a team lead, merges `pr` at its merge turn, by the merge table.
-    fn owner_merges(&self, pr: &PullRequestRef) -> bool {
-        self.config.approvals.merge.merger_of(&pr.repo) == MergedBy::Owner
+    /// The merge table over the files `github` lists.
+    fn judge<'g>(&'g self, github: &'g (dyn GitHub + Sync)) -> Judge<'g, dyn GitHub + Sync + 'g> {
+        Judge {
+            table: &self.config.approvals.merge,
+            github,
+        }
     }
 }
 
@@ -448,9 +442,13 @@ impl NeedsArgs {
         let reads = Reads {
             store: office.store,
             github,
-            accounts: OWNERS,
+            accounts: &BOARD_ACCOUNTS,
         };
-        let needs = Needs::of(&reads, office.now, |pr| office.owner_merges(pr))?;
+        let staffed = Staffed::of(office.store, office.build)?;
+        let needs = Needs::of(&reads, office.now, |pr, said| {
+            Ok(office.judge(github).ruling(pr, said)? != Ruling::Company)
+        })?
+        .shown(|task| staffed.shows(task, office.session));
         let waits = ask::<ListRoute>(daemon, &(), ANSWER)
             .inspect_err(|error| tracing::warn!(%error, "co needs: the owner's list was not read"))
             .ok();

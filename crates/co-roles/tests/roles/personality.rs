@@ -9,6 +9,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
 
+use co_core::Sha;
 use co_fixtures::github::Repo;
 use co_roles::roles::{Committed, EXPORT, KEEP, PROMPTS, PersonalityError, Pins, Roles, TaskPin};
 use co_store::task::Task;
@@ -244,6 +245,28 @@ fn a_brief_or_sync_naming_another_pin_than_the_task_recorded_is_refused() -> Out
     Ok(())
 }
 
+/// Break: name the pin's folder by the commit as it was typed.
+#[test]
+fn a_pin_typed_in_capitals_is_the_same_pin() -> Outcome {
+    let company = Pinned::open()?;
+    let pinned = company.commit_company("cards")?;
+    let typed = TaskPin::resolve(&company.root, &pinned.to_uppercase(), &merged)?;
+    assert_eq!(typed, TaskPin::new(&company.root, &pinned));
+    Ok(())
+}
+
+/// Break: take any text as the personality's commit.
+#[test]
+fn a_personality_pinned_by_a_short_commit_is_refused_at_its_line() -> Outcome {
+    let mut company = Pinned::open()?;
+    let short = company.commit[..7].to_owned();
+    company.set_pin(&short)?;
+    let refused = company.catalog().err().map(|e| e.to_string()).unwrap_or_default();
+    assert!(refused.contains(&format!("commit = \"{short}\"")), "{refused}");
+    assert!(refused.contains("not a sha: 40 hex digits"), "{refused}");
+    Ok(())
+}
+
 #[test]
 fn sync_keeps_a_pin_only_when_it_is_the_one_the_task_recorded() -> Outcome {
     let company = Pinned::open()?;
@@ -258,8 +281,8 @@ fn sync_keeps_a_pin_only_when_it_is_the_one_the_task_recorded() -> Outcome {
     assert!(refused.contains(&format!("T-0009 is pinned at {other}")), "{refused}");
     assert!(company.checkout().kept()?.is_empty());
     pins.keep(&pinned, "T-0009", Some(&recorded(&pinned)))?;
-    let kept: Vec<(String, Vec<String>)> = company.checkout().kept()?.into_iter().collect();
-    assert_eq!(kept, [(pinned, vec!["T-0009".to_owned()])]);
+    let kept: Vec<(Sha, Vec<String>)> = company.checkout().kept()?.into_iter().collect();
+    assert_eq!(kept, [(pinned.parse()?, vec!["T-0009".to_owned()])]);
     Ok(())
 }
 
@@ -354,7 +377,7 @@ fn prune_removes_a_symlinked_entry_without_following_it() -> Outcome {
     fs::create_dir(&victim)?;
     fs::write(victim.join("precious.txt"), "keep me\n")?;
     company.root.join(EXPORT).join("link").link_to(&victim)?;
-    let exports = BTreeSet::from([company.commit.clone()]);
+    let exports = BTreeSet::from([company.commit.parse()?]);
     assert_eq!(company.checkout().prune(&exports, &BTreeSet::new())?, ["link"]);
     assert!(victim.join("precious.txt").exists());
     Ok(())
@@ -398,7 +421,7 @@ fn committed_reads_every_pin_in_one_batch_and_fails_only_the_pin_without_its_fil
             .into();
         let want = Committed {
             prompts,
-            personality: company.commit.clone(),
+            personality: company.commit.parse()?,
         };
         assert_eq!(read.as_ref().map_err(ToString::to_string)?, &want);
     }
@@ -453,5 +476,19 @@ fn check_names_each_drift_once_however_many_pins_share_a_personality() -> Outcom
     assert!(problems.contains(&prompt), "{problems:#?}");
     let first_prompts = format!("{first}{PROMPTS}");
     assert!(!problems.iter().any(|p| p.contains(&first_prompts)), "{problems:#?}");
+    Ok(())
+}
+
+/// Break: leave the pattern out, and the export lacks the files it names while the drift check passes.
+#[test]
+fn a_pattern_it_cannot_read_is_refused() -> Outcome {
+    let company = Pinned::open()?;
+    let mut catalog = company.catalog()?;
+    catalog.pin.paths.push("roles/*.{md".to_owned());
+    let refused = company.personality(&catalog).sync().map_err(|e| e.to_string());
+    assert!(
+        refused.as_ref().is_err_and(|why| why.contains("roles/*.{md")),
+        "{refused:?}"
+    );
     Ok(())
 }

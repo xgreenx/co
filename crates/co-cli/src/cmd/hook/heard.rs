@@ -25,15 +25,15 @@ use thiserror::Error;
 
 use crate::Company;
 use crate::cmd::hook::call::ToolCall;
-use crate::cmd::hook::shell::{Ran, Script};
 use crate::cmd::hook::triggers::{EXITED, Telling, Tellings, Told};
+use co_usage::shell::{Ran, Script};
 
 /// The shells whose `-c` runs a line of commands.
-const SHELLS: [&str; 3] = ["sh", "bash", "zsh"];
+pub(crate) const SHELLS: [&str; 3] = ["sh", "bash", "zsh"];
 /// The programs whose `-c` or `-e` is code of their own.
 const INTERPRETERS: [&str; 4] = ["python3", "node", "perl", "ruby"];
 /// The options that hand an interpreter its program as an argument.
-const INLINE: [&str; 4] = ["-c", "-e", "-pe", "-ne"];
+const INLINE: [&str; 6] = ["-c", "-e", "-pe", "-ne", "--eval", "--print"];
 /// The endings of a program's file.
 const PROGRAMS: [&str; 9] = ["py", "sh", "js", "mjs", "ts", "rb", "pl", "rs", "zsh"];
 /// The programs whose arguments are text or patterns, which run nothing.
@@ -41,7 +41,7 @@ const WORDY: [&str; 10] = [
     "echo", "printf", "grep", "egrep", "rg", "ugrep", "awk", "sed", "jq", "tr",
 ];
 /// The options that take the text of a message.
-const SAYS: [&str; 11] = [
+pub(crate) const SAYS: [&str; 11] = [
     "-m",
     "-b",
     "-t",
@@ -396,21 +396,7 @@ impl From<&Inner> for Plain {
 pub(crate) fn commands(line: &str) -> Vec<Inner> {
     let mut all = Vec::new();
     for ran in Ran::all(line) {
-        let script = match ran.program.as_str() {
-            "ssh" => ran
-                .args
-                .len()
-                .checked_sub(1)
-                .filter(|&last| ran.args[last].contains(char::is_whitespace)),
-            shell if SHELLS.contains(&shell) => ran
-                .args
-                .iter()
-                .position(|arg| arg.starts_with('-') && !arg.starts_with("--") && arg.ends_with('c'))
-                .map(|flag| flag + 1)
-                .filter(|&script| script < ran.args.len()),
-            _ => None,
-        };
-        let Some(script) = script else {
+        let Some(script) = ran.script() else {
             all.push(Inner {
                 within: String::new(),
                 ran,
@@ -494,8 +480,46 @@ impl ToolCall {
     }
 }
 
-impl Ran {
+/// What a hook asks of a command that ran.
+pub(crate) trait Asked {
     /// The program it runs, `co` whichever build of it.
+    fn name(&self) -> &str;
+
+    /// Whether it is a command of `co` whose words only speak of other calls.
+    fn speaks(&self) -> bool;
+
+    /// Whether it runs programs in a language of their own.
+    fn interprets(&self) -> bool;
+
+    /// Whether what it reads is a program: it runs one, or writes a program's file.
+    fn takes_a_program(&self) -> bool;
+
+    /// The program it gets as an argument.
+    fn inline(self) -> Option<String>;
+
+    /// Which of its arguments is a line of commands: what a shell's `-c` or `ssh` runs.
+    fn script(&self) -> Option<usize>;
+
+    /// The words that say what it does: without the text of a message, a pattern, or code in another language.
+    fn said(&self) -> String;
+
+    /// The file `sed` or `perl` edits in place.
+    fn edited(&self) -> Option<&str>;
+
+    /// Whether it only shows what stood somewhere already, so its answer is no event.
+    fn reads(&self) -> bool;
+
+    /// Whether its arguments, those of `gh api`, ask for more than a GET: by the method they name, else by a field
+    /// they send.
+    fn posts(&self) -> bool;
+}
+
+/// Whether `program`, by its name alone, runs programs in a language of their own.
+pub(crate) fn is_interpreter(program: &str) -> bool {
+    program.starts_with("python") || INTERPRETERS.contains(&program)
+}
+
+impl Asked for Ran {
     fn name(&self) -> &str {
         match self.program.as_str() {
             "co-current" => "co",
@@ -503,30 +527,41 @@ impl Ran {
         }
     }
 
-    /// Whether it is a command of `co` whose words only speak of other calls.
     fn speaks(&self) -> bool {
         self.name() == "co" && self.args.first().is_some_and(|verb| SPEAKS.contains(&verb.as_str()))
     }
 
-    /// Whether it runs programs in a language of their own.
     fn interprets(&self) -> bool {
-        self.program.starts_with("python") || INTERPRETERS.contains(&self.program.as_str())
+        is_interpreter(&self.program)
     }
 
-    /// Whether what it reads is a program: it runs one, or writes a program's file.
     fn takes_a_program(&self) -> bool {
         let writes = || self.written().into_iter().any(|path| is_program(Path::new(path)));
         self.interprets() || SHELLS.contains(&self.program.as_str()) || writes()
     }
 
-    /// The program it gets as an argument.
     fn inline(self) -> Option<String> {
         let interprets = self.interprets();
         let mut args = self.args.into_iter().skip_while(|arg| !INLINE.contains(&arg.as_str()));
         args.nth(1).filter(|_| interprets)
     }
 
-    /// The words that say what it does: without the text of a message, a pattern, or code in another language.
+    fn script(&self) -> Option<usize> {
+        let args = &self.args;
+        match self.program.as_str() {
+            "ssh" => args
+                .len()
+                .checked_sub(1)
+                .filter(|&last| args[last].contains(char::is_whitespace)),
+            shell if SHELLS.contains(&shell) => args
+                .iter()
+                .position(|arg| arg.starts_with('-') && !arg.starts_with("--") && arg.ends_with('c'))
+                .map(|flag| flag + 1)
+                .filter(|&script| script < args.len()),
+            _ => None,
+        }
+    }
+
     fn said(&self) -> String {
         let wordy = WORDY.contains(&self.program.as_str());
         let interprets = INTERPRETERS.contains(&self.program.as_str());
@@ -553,7 +588,6 @@ impl Ran {
         words.join(" ")
     }
 
-    /// The file `sed` or `perl` edits in place.
     fn edited(&self) -> Option<&str> {
         let edits = matches!(self.program.as_str(), "sed" | "perl")
             && self
@@ -564,7 +598,6 @@ impl Ran {
         named.rfind(|arg| !arg.starts_with(['-', '>'])).filter(|_| edits)
     }
 
-    /// Whether it only shows what stood somewhere already, so its answer is no event.
     fn reads(&self) -> bool {
         let program = self.name();
         if READERS.contains(&program) || WORDY.contains(&program) {
@@ -594,8 +627,6 @@ impl Ran {
         })
     }
 
-    /// Whether its arguments, those of `gh api`, ask for more than a GET: by the method they name, else by a field
-    /// they send.
     fn posts(&self) -> bool {
         let args = &self.args;
         let method = args.iter().enumerate().find_map(|(at, arg)| match arg.as_str() {
@@ -656,11 +687,11 @@ pub struct Transcripts {
 impl Transcripts {
     /// Those of the members `store` names.
     pub(crate) fn of(company: &Company<'_>, store: &Store) -> Result<Transcripts, Refusal> {
-        let sessions = company.records_home()?.claude_sessions();
+        let home = company.records_home()?;
         let directory = Directory::load(store).map_err(|e| Refusal::new(format!("the members: {e}")))?;
         Ok(Transcripts {
-            projects: sessions.with_file_name("projects"),
-            members: directory.conversations(&SessionRecords(sessions)),
+            projects: home.claude_projects(),
+            members: directory.conversations(&SessionRecords(home.claude_sessions())),
         })
     }
 
@@ -716,11 +747,6 @@ impl Firings {
         let apart = fired.len().div_ceil(PLACES).max(1);
         firings.places = fired.into_iter().step_by(apart).collect();
         Ok(firings)
-    }
-
-    /// How often it happened in 100 calls.
-    pub fn in_a_hundred(&self) -> f64 {
-        100.0 * self.count as f64 / self.steps.max(1) as f64
     }
 }
 

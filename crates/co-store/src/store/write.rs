@@ -9,9 +9,8 @@ use indexmap::IndexMap;
 use jiff::Timestamp;
 
 use super::files::OnDisk;
-use super::fold::Fold;
 use super::{CURRENT, MESSAGES, Store, StoreError};
-use crate::task::{Task, TaskFile};
+use crate::task::TaskFile;
 
 /// One write in progress, under the store lock. Each method that adds to the store takes it, so nothing writes
 /// outside a write, and reads through it see what it added.
@@ -64,21 +63,6 @@ impl<'s> Write<'s> {
     /// `folder`'s log as this write has it, after the message log's older files.
     pub fn read_log(&self, folder: &str) -> Result<String, StoreError> {
         self.store.read_log_through(folder, |path| self.read(path))
-    }
-
-    /// `fold` moved past the lines written to `folder`'s log since it last read it, then this write's own lines
-    /// folded into a copy, which `fold` does not keep: the write may yet be taken back.
-    pub fn fold<T: Clone, E: From<StoreError>>(
-        &self,
-        folder: &str,
-        fold: &mut Fold<T>,
-        mut step: impl FnMut(&mut T, &[u8]) -> Result<(), E>,
-    ) -> Result<T, E> {
-        let mut value = self.store.fold(folder, fold, &mut step)?.clone();
-        if let Some(adding) = self.added(&format!("{folder}/{CURRENT}")) {
-            step(&mut value, adding)?;
-        }
-        Ok(value)
     }
 
     /// Appends `lines` to `folder`'s log outside every task, each line ended; `kind` names the part in the commit.
@@ -193,12 +177,14 @@ impl<'s> Write<'s> {
         Ok(data)
     }
 
-    /// The tasks whose logs the write appends to, by id.
-    pub(crate) fn task_logs(&self) -> BTreeSet<String> {
-        self.added
-            .iter()
-            .filter_map(|(path, _)| path.strip_suffix(CURRENT)?.strip_suffix('/'))
-            .filter(|folder| Task::is_id(folder))
+    /// The store's folders the write changes a file in, a task's by its id.
+    pub(crate) fn folders(&self) -> BTreeSet<String> {
+        let added = self.added.iter().map(|(path, _)| path);
+        let replaced = self.replaced.iter().map(|(path, ..)| path);
+        added
+            .chain(replaced)
+            .filter_map(|path| Store::folder_of(path))
+            .chain(self.status.keys().map(String::as_str))
             .map(str::to_owned)
             .collect()
     }

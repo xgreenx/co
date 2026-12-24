@@ -11,6 +11,7 @@ use co_core::{
 use co_fixtures::Suite;
 use co_fixtures::github::{ALL_METHODS, Batch, FakeGitHub};
 use co_github::{Carries, Carry, Known, MergeMethods, MergeStatus, ReviewDecision};
+use co_store::raised::{Raised, RaisedId, Stands, TaskQuestions};
 use co_store::task::{MergeState, Merger, Merges, Moves, NoCarry, Owners, Staffing, Step, Task};
 use indexmap::IndexMap;
 
@@ -163,8 +164,8 @@ impl AtMerge {
 }
 
 impl Merges for AtMerge {
-    fn owner(&self, url: &str, state: Option<&MergeState>) -> Merger {
-        (self.owner)(url, state)
+    fn owner(&self, url: &str, state: Option<&MergeState>) -> Option<Merger> {
+        Some((self.owner)(url, state))
     }
 
     fn state(&self, _: &str) -> Option<MergeState> {
@@ -180,6 +181,7 @@ fn state(status: MergeStatus, decision: Option<ReviewDecision>) -> MergeState {
         state: PrState::Open,
         stacked_on: None,
         into_default: true,
+        by_itself: false,
         methods: ALL_METHODS,
     }
 }
@@ -189,6 +191,7 @@ struct Around {
     gone: BTreeSet<String>,
     rows: Vec<Row>,
     merges: AtMerge,
+    questions: TaskQuestions,
 }
 
 impl Around {
@@ -197,6 +200,7 @@ impl Around {
             gone: BTreeSet::new(),
             rows: Vec::new(),
             merges: AtMerge::lead(),
+            questions: TaskQuestions::default(),
         }
     }
 
@@ -219,6 +223,7 @@ impl Around {
             staffing: &staffing,
             rows: &self.rows,
             merges: &self.merges,
+            questions: &self.questions,
         };
         task.turns(carry).next_owners(&moves)
     }
@@ -665,6 +670,7 @@ fn a_pr_stacked_on_an_open_pr_rests_on_it_however_its_own_base_reads() {
     let stacked = MergeState {
         stacked_on: Some(base.parse().expect("a PR link")),
         into_default: false,
+        by_itself: false,
         ..state(MergeStatus::Clean, None)
     };
     for merges in [AtMerge::lead(), AtMerge::owner()] {
@@ -831,6 +837,7 @@ fn blocker(id: &str, role: &str, what: &str, to: &str) -> Body {
         to: to.into(),
         options: Vec::new(),
         recommend: String::new(),
+        details: None,
     }
     .into()
 }
@@ -863,6 +870,34 @@ fn a_blocker_to_the_owner_holds_the_task() {
     ];
     let task_ = task(steps(&[Step::Execution]).into_iter().chain(bodies));
     Around::new().owners(&task_).is(&[], &format!("blocker B1 to {OWNER}"));
+}
+
+/// Break: count each open question as one that blocks, or none.
+#[test]
+fn only_a_question_that_blocks_takes_the_place_of_the_other_moves() {
+    let task_ = task(steps(&[Step::Execution]));
+    let asking = |to: &str, blocks| {
+        let raised = Raised {
+            id: RaisedId::Question("Q-0003".parse().expect("an id")),
+            to: to.to_owned(),
+            since: AT.parse().expect("a moment"),
+            blocks,
+            stands: Stands::Open {
+                asker: DEV.to_owned(),
+                what: "which chain?".to_owned(),
+                beside: Vec::new(),
+            },
+        };
+        let task = task_.id.parse().expect("an id");
+        let around = Around {
+            questions: [(task, raised)].into_iter().collect(),
+            ..Around::new()
+        };
+        around.owners(&task_)
+    };
+    asking("team-lead", false).is(&[(LEAD, "name the next PR or step on")], "");
+    asking("manager", true).is(&[(MGR, "answer question Q-0003")], "");
+    asking(OWNER_WORD, true).is(&[], &format!("question Q-0003 to {OWNER}"));
 }
 
 #[test]

@@ -2,7 +2,7 @@
 //! first, and one record without them. Then where the company's own texts come nearest.
 
 use co_core::company::OWNER;
-use co_core::{DecisionId, Refusal, pattern};
+use co_core::{DecisionId, OneLine as _, Refusal, pattern};
 use co_store::task::Tasks;
 use regex::Regex;
 use std::cmp::Ordering;
@@ -14,7 +14,6 @@ use thiserror::Error;
 
 use super::asker::{Asker, Nearness, Standing, State};
 use super::{Decision, Ledger, WORDS_DECIDE};
-use crate::text::Words;
 
 mod unit;
 mod weigh;
@@ -40,7 +39,7 @@ const WIDTH: usize = 400;
 /// The day of words of the owner's: their name, and the date within a few words of it.
 static OWNER_DATE: LazyLock<Regex> = pattern!(&format!(
     r#"{}\b[^"\n]{{0,80}}?\b(20\d\d-\d\d-\d\d)"#,
-    regex::escape(OWNER)
+    regex::escape(&OWNER)
 ));
 
 /// What stands before each further line of a record.
@@ -280,6 +279,12 @@ impl Named {
 }
 
 impl Ledger {
+    /// A line for each decision that `id` replaced.
+    fn superseded(&self, id: DecisionId) -> impl Iterator<Item = String> {
+        let older = self.replaced(id).iter();
+        older.map(|older| format!("supersedes {}", older.line()))
+    }
+
     /// Decision `id` as its bare id prints it for `asker`: its line and how it stands; all of the owner's words when they
     /// run past their first line; the decisions it superseded; then those that superseded it, nearest first, down to the
     /// current one. None when the ledger records no decision `id`.
@@ -291,11 +296,7 @@ impl Ledger {
         if said.count() > 1 {
             lines.push(format!("words: \"{}\"", decision.words.one_line()));
         }
-        lines.extend(
-            self.replaced(id)
-                .iter()
-                .map(|older| format!("supersedes {}", older.line())),
-        );
+        lines.extend(self.superseded(id));
         lines.extend(
             self.replacing(id)
                 .iter()
@@ -364,11 +365,7 @@ impl<'r> Found<'r> {
             Record::Decision(decision, standing) => (
                 decision.line(),
                 standing.told(),
-                ledger
-                    .replaced(decision.id)
-                    .iter()
-                    .map(|older| format!("supersedes {}", older.line()))
-                    .collect(),
+                ledger.superseded(decision.id).collect(),
                 standing.state == State::Holds,
             ),
             Record::Unit(unit, _) => (unit.head(), String::new(), vec![unit.numbered()], false),

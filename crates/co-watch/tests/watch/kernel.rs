@@ -9,6 +9,7 @@ use std::time::Duration;
 
 use co_watch::kernel::{FollowError, Kernel};
 use co_watch::watcher::Input;
+use jiff::{SignedDuration, Timestamp};
 
 /// Long enough for a loaded Mac; the speed target (≤ 100 ms) is measured, not asserted here.
 const HEARD_WITHIN: Duration = Duration::from_secs(30);
@@ -92,6 +93,25 @@ fn a_new_entry_in_a_followed_folder_is_heard() {
         inputs.recv_timeout(HEARD_WITHIN).unwrap(),
         Input::Changed(folder.path().to_owned())
     );
+    drop(kernel);
+}
+
+/// Break: let a write to an entry count as the folder's, and each line of a log in it wakes whoever follows the folder.
+#[test]
+fn a_write_to_an_entry_of_a_followed_folder_is_not_heard() {
+    let folder = tempfile::tempdir().unwrap();
+    let elsewhere = tempfile::tempdir().unwrap();
+    let (log, after) = (folder.path().join("1.log"), elsewhere.path().join("after"));
+    fs::write(&log, "").unwrap();
+    fs::write(&after, "").unwrap();
+    let (sender, inputs) = mpsc::channel();
+    let kernel = Kernel::start(sender).unwrap();
+    kernel.follow(folder.path()).unwrap();
+    kernel.follow(&after).unwrap();
+    log.append("a line\n");
+    after.append("{}\n");
+    let last = Input::Changed(after);
+    assert_eq!(inputs.up_to(&last), [last]);
     drop(kernel);
 }
 
@@ -321,5 +341,26 @@ fn a_followed_file_removed_while_held_open_is_heard() {
     fs::remove_file(&log).unwrap();
     assert_eq!(inputs.recv_timeout(HEARD_WITHIN).unwrap(), Input::Changed(log));
     drop(held);
+    drop(kernel);
+}
+
+/// Breaks: hear of the time before the wall clock says it; keep the time that another replaced; or leave out one that has
+/// passed.
+#[test]
+fn the_time_asked_for_last_is_heard_once_it_has_come() {
+    let (sender, inputs) = mpsc::channel();
+    let kernel = Kernel::start(sender).unwrap();
+    let past = Timestamp::now() - SignedDuration::from_hours(1);
+    kernel.wake_at(Some(past)).unwrap();
+    assert_eq!(inputs.recv_timeout(HEARD_WITHIN).unwrap(), Input::Due);
+    kernel
+        .wake_at(Some(Timestamp::now() + SignedDuration::from_hours(1)))
+        .unwrap();
+    let soon = Timestamp::now() + SignedDuration::from_secs(1);
+    kernel.wake_at(Some(soon)).unwrap();
+    assert_eq!(inputs.recv_timeout(HEARD_WITHIN).unwrap(), Input::Due);
+    assert!(Timestamp::now() >= soon);
+    kernel.wake_at(None).unwrap();
+    assert_eq!(inputs.recv_timeout(UNHEARD_FOR), Err(RecvTimeoutError::Timeout));
     drop(kernel);
 }

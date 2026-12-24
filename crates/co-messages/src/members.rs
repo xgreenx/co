@@ -1,17 +1,14 @@
 //! Who the daemon's callers and recipients are: the store's tasks and roster, read with no mailroom lock held, the
 //! member each caller runs as, and the closed tasks each member still owes its answer on.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
-use std::fs;
-use std::io;
-use std::os::unix::fs::MetadataExt;
 use std::path::Path;
 use std::sync::{Arc, Mutex, PoisonError, TryLockError};
 use std::time::Instant;
 
 use co_core::daemon::Caller;
-use co_core::{Callers, CompanySession, Pid, Refusal, TaskId};
+use co_core::{Build, Callers, CompanySession, FileStamp, Pid, Refusal, Repo, RoleNames, TaskId};
 use co_store::index::Index;
 use co_store::roster::{Directory, FOLDER as ROSTER, Roster, Session};
 use co_store::store::{CURRENT, JournalPlace, Journaled, Store};
@@ -19,6 +16,9 @@ use co_store::task::{Task, Tasks};
 use co_sys::Process;
 
 use crate::answer::{Asking, Identify};
+use crate::awaited::{BlockerRef, OwnersBlocker};
+use crate::msg::awaited::Blockers;
+use crate::msg::traffic::Works;
 use crate::queue::Owing;
 
 /// Who a message can reach at one instant: the members the tasks and the roster name.
@@ -53,6 +53,7 @@ impl Staff for Store {
 /// [`KeptStaff::read`] lends the same tasks and roster to any other reader, so a daemon holds one fold of its store.
 pub struct KeptStaff {
     store: Arc<Store>,
+    called: RoleNames,
     kept: Mutex<Kept>,
     /// The members and the roster the last finished members ask found; none before the first.
     found: Mutex<Option<Members>>,
@@ -73,34 +74,9 @@ struct Kept {
     index: Index,
     /// Where the last refresh stood in the store's journal; none before the first.
     place: Option<JournalPlace>,
-    roster: Option<(Option<Seen>, Arc<Roster>)>,
+    roster: Option<(Option<FileStamp>, Arc<Roster>)>,
     /// The members the index and the roster name; none once either changed.
     directory: Option<Arc<Directory>>,
-}
-
-/// A file as one look at it found it: a write appends to it, or puts another file in its place.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-struct Seen {
-    device: u64,
-    inode: u64,
-    length: u64,
-    modified: (i64, i64),
-}
-
-impl Seen {
-    /// The file at `path`; none where there is none.
-    fn of(path: &Path) -> io::Result<Option<Seen>> {
-        match fs::metadata(path) {
-            Ok(file) => Ok(Some(Seen {
-                device: file.dev(),
-                inode: file.ino(),
-                length: file.len(),
-                modified: (file.mtime(), file.mtime_nsec()),
-            })),
-            Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(None),
-            Err(e) => Err(e),
-        }
-    }
 }
 
 impl KeptStaff {
@@ -108,9 +84,15 @@ impl KeptStaff {
     pub fn of(store: Arc<Store>) -> KeptStaff {
         KeptStaff {
             store,
+            called: RoleNames::default(),
             kept: Mutex::default(),
             found: Mutex::default(),
         }
+    }
+
+    /// This staff, in a company that calls its roles as `called` says.
+    pub fn calling(self, called: RoleNames) -> KeptStaff {
+        KeptStaff { called, ..self }
     }
 
     /// The store's folder.
@@ -142,7 +124,7 @@ impl KeptStaff {
         let directory = match directory.as_ref() {
             Some(members) => Arc::clone(members),
             None => {
-                let members = Arc::new(Directory::of(index.tasks(), &roster));
+                let members = Arc::new(Directory::of(index.tasks(), &roster).calling(self.called.clone()));
                 *directory = Some(Arc::clone(&members));
                 members
             }
@@ -159,6 +141,45 @@ impl KeptStaff {
         kept.refresh(&self.store)?;
         let roster = kept.roster(&self.store)?;
         Ok(read(&kept.index, &roster))
+    }
+}
+
+/// The open blockers to the owner in the tasks a [`KeptStaff`] keeps.
+pub struct KeptBlockers {
+    /// The tasks and who is on them.
+    pub staff: Arc<KeptStaff>,
+    /// Names the tasks whose texts stay with their members.
+    pub build: Build,
+}
+
+impl Blockers for KeptBlockers {
+    fn to_owner(&self, reader: &Asking) -> Result<Vec<OwnersBlocker>, Refusal> {
+        let closed = self.build.closed_tasks().map_err(|e| Refusal::new(e.to_string()))?;
+        let Members { directory, .. } = self.staff.members()?;
+        let reader = Session {
+            id: reader.member.as_str().to_owned(),
+            claude: None,
+        };
+        self.staff.read(|index, _| {
+            let mut blockers = Vec::new();
+            for task in index.tasks().filter(|task| task.open()) {
+                let told = directory.shows(task, &reader, &closed);
+                for raised in task.owners_blockers() {
+                    let words = told.then_some(&raised.body);
+                    blockers.push(OwnersBlocker {
+                        blocker: BlockerRef {
+                            task: task.id.parse().map_err(|e| Refusal::new(format!("{}: {e}", task.id)))?,
+                            id: raised.body.id.clone(),
+                        },
+                        what: words.map(|body| body.what.clone()),
+                        recommend: words.map(|body| body.recommend.clone()).unwrap_or_default(),
+                        since: raised.at,
+                        details: words.and_then(|body| body.details.clone()),
+                    });
+                }
+            }
+            Ok(blockers)
+        })?
     }
 }
 
@@ -195,7 +216,7 @@ impl Kept {
     /// The roster of `store`, read again when its file changed since the last look.
     fn roster(&mut self, store: &Store) -> Result<Arc<Roster>, Refusal> {
         let file = store.root().join(ROSTER).join(CURRENT);
-        let now = Seen::of(&file).map_err(|e| Reach::unread(format!("{}: {e}", file.display())))?;
+        let now = FileStamp::of(&file).map_err(|e| Reach::unread(format!("{}: {e}", file.display())))?;
         match self.roster.as_ref() {
             Some((at, read)) if *at == now => Ok(Arc::clone(read)),
             _ => {
@@ -220,6 +241,19 @@ impl Owing for KeptStaff {
             task.id.parse().map_err(unread)
         })
         .collect()
+    }
+}
+
+impl Works for KeptStaff {
+    /// A task whose id is none, or a repository that is no `owner/name`, is left out.
+    fn repos(&self) -> Result<BTreeMap<TaskId, Vec<Repo>>, Refusal> {
+        self.read(|index, _| {
+            let of = |task: &Task| {
+                let repos = task.repos.iter().filter_map(|repo| repo.parse().ok());
+                Some((task.id.parse().ok()?, repos.collect()))
+            };
+            index.tasks().filter_map(of).collect()
+        })
     }
 }
 

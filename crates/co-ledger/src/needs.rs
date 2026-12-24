@@ -11,12 +11,12 @@ mod store;
 pub use item::{Asked, Blocked, Item, Owner, Priority, Title};
 pub use store::{Approved, Project, Question};
 
-use co_core::company::{APP_LOGIN, BLOCKING_LABEL, BOARD_ACCOUNTS, BOARD_FIXTURES, OWNER_LOGIN};
+use co_core::company::{APP_LOGIN, BLOCKING_LABEL, BOARD_FIXTURES, OWNER_LOGIN, Setting};
 use co_core::{At, PrState, PullRequestRef, Refusal, SubjectError, pattern};
 use co_github::{GitHub, GitHubError, SearchKind};
 use co_store::roster::{Roster, RosterError};
 use co_store::store::{Store, StoreError};
-use co_store::task::{NoCarry, Task, Tasks};
+use co_store::task::{NoCarry, Said, Task, Tasks, Who};
 use indexmap::IndexMap;
 use jiff::{SignedDuration, Timestamp};
 use regex::Regex;
@@ -33,14 +33,12 @@ use crate::reminders::{Reminder, Reminders};
 /// An answer recorded on a question, below the template's empty answer line: `- **Answer (<owner>, 2026-11-26):** …`.
 pub(crate) static ANSWERED: LazyLock<Regex> = pattern!(r"(?m)^- \*\*Answer(?: \([^)\n]*\))?(?:\*\*:|:\*\*)[ \t]*\S");
 
-/// The accounts the board searches.
-pub const OWNERS: &[&str] = BOARD_ACCOUNTS;
 /// The search for open PRs that request the owner's review, in person or through a team.
 pub static REVIEW_REQUESTED: LazyLock<String> = LazyLock::new(|| format!("--review-requested={OWNER_LOGIN}"));
 /// The search for open PRs GitHub reports approved.
 const APPROVED: &str = "--review=approved";
 /// Whom the company's PRs open from: one search each.
-const OURS: [&str; 2] = [OWNER_LOGIN, APP_LOGIN];
+static OURS: [&Setting; 2] = [&OWNER_LOGIN, &APP_LOGIN];
 /// A PR with its approvals in waits on its team lead this long after its last verdict or message.
 const LEAD: SignedDuration = SignedDuration::from_mins(30);
 /// Our PR with no activity for this long is stale.
@@ -178,9 +176,23 @@ impl<T> Joined<T> for ScopedJoinHandle<'_, T> {
 }
 
 impl Needs {
-    /// What waits on the owner at `now`. `owner_merges` is the merge table: whether the owner, rather than a team lead,
-    /// merges a PR at its merge turn.
-    pub fn of(reads: &Reads<'_>, now: At, owner_merges: impl Fn(&PullRequestRef) -> bool) -> Result<Needs, NeedsError> {
+    /// It with the task and number alone of each question and blocker of a task `shows` refuses.
+    pub fn shown(mut self, shows: impl Fn(&str) -> bool) -> Needs {
+        let told = |question: Question| match shows(&question.task) {
+            true => question,
+            false => question.untold(),
+        };
+        self.questions = self.questions.into_iter().map(told).collect();
+        self
+    }
+
+    /// What waits on the owner at `now`. `owner_merges` judges whether the owner, rather than the company, merges a PR at
+    /// its merge turn, by the checks its approves say.
+    pub fn of(
+        reads: &Reads<'_>,
+        now: At,
+        owner_merges: impl Fn(&PullRequestRef, &Said) -> Result<bool, GitHubError>,
+    ) -> Result<Needs, NeedsError> {
         let searches = Searches::of(reads)?;
         let age = |at: &At| Timestamp::from(now).duration_since(Timestamp::from(*at));
         let fixture = |pr: &PullRequestRef| BOARD_FIXTURES.contains(&pr.repo.as_str());
@@ -214,14 +226,22 @@ impl Needs {
             item
         };
 
+        let mut said = BTreeMap::new();
         let at_merge: Prs = links
             .iter()
             .filter(|(_, _, task)| task.open())
             .filter_map(|(pr, url, task)| Some((pr, url, task, ours.get(pr)?)))
             .filter(|(_, _, _, item)| !item.parked())
-            .filter(|(_, url, task, _)| {
-                let Ok(complete) = task.turns(&mut NoCarry).complete(url);
-                complete
+            .filter(|(pr, url, task, _)| {
+                let (mut none, merge) = (NoCarry, Who::Merge);
+                let mut turns = task.turns(&mut none);
+                let Ok(turn) = turns.turn(url);
+                let Some(turn) = turn.filter(|turn| turn.who == merge) else {
+                    return false;
+                };
+                let Ok(checks) = turns.said(url, turn.sha.as_deref(), &every);
+                said.insert((*pr).clone(), checks);
+                true
             })
             .map(|(pr, _, _, item)| (pr.clone(), with_task(pr, item.clone())))
             .collect();
@@ -253,10 +273,14 @@ impl Needs {
         let (states, activity) = (states?, activity?);
         let stacked = |pr: &PullRequestRef| states.get(pr).and_then(|state| state.stacked_on.as_ref());
 
-        let gated = at_merge
-            .iter()
-            .filter(|(pr, _)| stacked(pr).is_none() && owner_merges(pr));
+        let mut gated = Vec::new();
+        for one in at_merge.iter().filter(|(pr, _)| stacked(pr).is_none()) {
+            if owner_merges(&one.0, &said.remove(&one.0).unwrap_or_default())? {
+                gated.push(one);
+            }
+        }
         let mut merge: Prs = gated
+            .into_iter()
             .chain(&approved)
             .map(|(pr, item)| {
                 let blocked = Blocked::of(states.get(pr));
@@ -492,8 +516,6 @@ struct Board<'n> {
     at: At,
     merge: Vec<item::Row<'n>>,
     blocking: Vec<item::Row<'n>>,
-    /// `blocking` under its former key, for a reader that asks for it.
-    mainnet: Vec<item::Row<'n>>,
     reminders: &'n [Reminder],
     questions: Vec<store::QuestionRow<'n>>,
     review: Vec<item::Row<'n>>,
@@ -512,7 +534,6 @@ impl<'n> From<&'n Needs> for Board<'n> {
             at: needs.at,
             merge: rows(&needs.merge),
             blocking: rows(&needs.blocking),
-            mainnet: rows(&needs.blocking),
             reminders: &needs.reminders,
             questions: needs.questions.iter().map(Into::into).collect(),
             review: rows(&needs.review),

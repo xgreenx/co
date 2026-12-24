@@ -5,9 +5,10 @@ use std::collections::BTreeSet;
 
 use co_core::{Assigned, Blocker, Decision, Learned, Resolved, RouteName, Routed, StepTaken, Verdict};
 use co_fixtures::tasks::verdict_of;
-use co_store::task::Step;
+use co_store::raised::Stands;
+use co_store::task::{Step, Tasks};
 
-use crate::fixture::{Desk, Outcome, Refused};
+use crate::fixture::{Desk, HOLDS_TOKEN, LATER, Outcome, Refused, question, token, unanswered};
 
 /// The keys of the triage questions answered yes.
 fn yes(keys: &[&str]) -> BTreeSet<String> {
@@ -24,6 +25,18 @@ impl Desk {
         };
         self.write_to(task_id, role, route)
     }
+}
+
+/// A step whose note holds a credential is not taken. Break: drop the check of the note.
+#[test]
+fn a_note_that_holds_a_credential_takes_no_step() -> Outcome {
+    let desk = Desk::open()?;
+    let fresh = desk.open_task("Steps")?;
+    let note = format!("read with {}", token());
+    let taken = desk.co("manager").step(&fresh, Step::Triage, &note);
+    assert_eq!(taken.refused(), HOLDS_TOKEN);
+    assert_eq!(desk.store().load(&fresh)?.step(), Step::Intake);
+    Ok(())
 }
 
 /// Triage needs route.
@@ -190,6 +203,7 @@ fn a_finished_task_closed_early_needs_its_blockers_resolved_and_records_who_owes
             to: "team-lead".into(),
             options: Vec::new(),
             recommend: String::new(),
+            details: None,
         },
     )?;
     assert_eq!(
@@ -300,5 +314,25 @@ fn the_manager_replaces_the_route_co_wrote_before_learning_once() -> Outcome {
              `auto:` route before learning."
         )
     );
+    Ok(())
+}
+
+/// Break: take the task to done with a question open, or with nobody to tell whether one is; or count one that ended.
+#[test]
+fn a_task_with_an_open_question_does_not_close() -> Outcome {
+    let desk = Desk::open()?;
+    let close = || {
+        desk.co("manager")
+            .step(&desk.task, Step::Done, "stopped: the owner stopped the pilot")
+    };
+    let ended = question("Q-0006", Stands::Ended(LATER.parse()?))?;
+    let open = question("Q-0007", unanswered())?;
+    desk.questions.0.replace(Some(vec![ended.clone(), open]));
+    assert_eq!(close().refused(), "open questions: Q-0007");
+    desk.questions.0.replace(None);
+    let untold = close().refused();
+    assert!(untold.contains("nobody tells the open questions"), "{untold}");
+    desk.questions.0.replace(Some(vec![ended]));
+    assert_eq!(close()?.step(), Step::Done);
     Ok(())
 }

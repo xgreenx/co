@@ -7,13 +7,13 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::atomic::{AtomicU32, AtomicUsize, Ordering};
 use std::sync::{Arc, Barrier, mpsc};
 use std::thread;
 use std::time::Duration;
 
 use co_core::daemon::{Caller, Handler, Reply, Route};
-use co_core::{At, Clock, CompanySession, HookRoom, Refusal, TaskId};
+use co_core::{At, Clock, CompanySession, HookRoom, MemberName, Refusal, RunRef, TaskId};
 use co_fixtures::member_name;
 use co_messages::answer::{Answer, Asking, Identify, Served};
 use co_messages::envelope::{
@@ -23,10 +23,12 @@ use co_messages::members::{Reach, Staff};
 use co_messages::messages::mailroom::{History, Mailroom};
 use co_messages::messages::record::{Record, Sent, Switch};
 use co_messages::messages::room::Room;
+use co_messages::msg::begun::Begun;
+use co_messages::msg::decisions::{Decisions, LogEnd};
 use co_messages::msg::delivered::{Delivered, Deliveries, Underway};
-use co_messages::msg::prompt::{DELIVERED, Prompting, WAKE_HOLD};
+use co_messages::msg::prompt::{DELIVERED, Prompting, Starts, WAKE_HOLD};
 use co_messages::msg::reads::Reading;
-use co_messages::msg::wait::{GRACE, Heard, Hearing, Wait};
+use co_messages::msg::wait::{GRACE, Heard, Hearing, LOOK, Wait};
 use co_messages::queue::{Item, OpenRoute, Owing};
 use co_session::session::SessionId;
 use co_store::roster::Directory;
@@ -83,6 +85,7 @@ fn sent(n: u32, sender: &str, ago: Duration, text: &str) -> Sent {
         answer: false,
         reply: None,
         asks_back: false,
+        moved_from: None,
         follows: None,
         offer: false,
         wake: None,
@@ -108,10 +111,18 @@ fn directory() -> Directory {
             .map(str::to_owned)
             .into_iter()
             .collect::<BTreeSet<_>>(),
+        ..Directory::default()
     }
 }
 
 struct Fixed(Reach);
+
+/// Hears of no run.
+struct Untold;
+
+impl Starts for Untold {
+    fn started(&self, _: &MemberName, _: &BTreeSet<RunRef>) {}
+}
 
 impl Staff for Fixed {
     fn reach(&self) -> Result<Reach, Refusal> {
@@ -125,6 +136,22 @@ struct OwesNone;
 impl Owing for OwesNone {
     fn learned(&self, _: &str) -> Result<Vec<TaskId>, Refusal> {
         Ok(Vec::new())
+    }
+}
+
+/// Counts the looks for new decisions of the developer.
+#[derive(Clone, Default)]
+struct Looks(Arc<AtomicUsize>);
+
+impl Decisions for Looks {
+    fn tell(&self, member: &CompanySession) -> Result<Option<LogEnd>, Refusal> {
+        assert_eq!(member.as_str(), DEV);
+        self.0.fetch_add(1, Ordering::SeqCst);
+        Ok(None)
+    }
+
+    fn in_force(&self, _: &CompanySession, _: HookRoom) -> Result<Option<String>, Refusal> {
+        Err(Refusal::new("a post asks for the new ones alone"))
     }
 }
 
@@ -246,6 +273,8 @@ fn post_ask(conversation: &str, room: HookRoom) -> PostAsk {
     PostAsk {
         conversation: Some(conversation.parse().unwrap_or_else(|e| panic!("{e}"))),
         room,
+        requests: BTreeSet::new(),
+        runs: BTreeSet::new(),
     }
 }
 
@@ -255,7 +284,9 @@ struct Desk {
     folder: TempDir,
     room: Arc<Room>,
     deliveries: Arc<Deliveries>,
+    begun: Arc<Begun>,
     ear: Ear,
+    decisions: Looks,
 }
 
 impl Desk {
@@ -276,11 +307,13 @@ impl Desk {
         Desk {
             room: Arc::new(Room::of(mailroom)),
             deliveries,
+            begun: Arc::default(),
             ear: Ear {
                 held: false,
                 stopped: false,
                 waking: false,
             },
+            decisions: Looks::default(),
             folder,
         }
     }
@@ -319,6 +352,9 @@ impl Desk {
             })),
             hearing,
             deliveries: Arc::clone(&self.deliveries),
+            begun: Arc::clone(&self.begun),
+            decisions: Arc::new(self.decisions.clone()),
+            starts: Arc::new(Untold),
             clock: Arc::new(Stopped(at)),
         }
     }
@@ -386,6 +422,7 @@ impl Desk {
             Arc::new(self.ear),
             Arc::clone(&self.deliveries),
             Arc::new(Stopped(at)),
+            LOOK,
         );
         let asking = As(JOINED).asking(&CALLER).unwrap_or_else(|e| panic!("{e}"));
         let ask = WaitAsk {
@@ -612,6 +649,21 @@ fn a_prompt_and_a_post_each_read_the_company_once_however_many_lines() {
         [id(1), id(2), id(3)]
     );
     assert_eq!(counting.looks.load(Ordering::SeqCst), 2, "one look for the post");
+}
+
+/// Break: ask for the view of the company before the unread messages, and every call of a member with nothing to read
+/// judges its stop from all the conversations.
+#[test]
+fn a_post_with_nothing_unread_never_looks_at_the_company() {
+    let desk = Desk::new(&[sent(1, LEAD, QUIET, "PR 9 is ready for you.")]);
+    let counting = Arc::new(Counting {
+        ear: desk.ear,
+        looks: AtomicU32::new(0),
+    });
+    assert_eq!(desk.post_heard(As(SECOND), now(), counting.clone()), [id(1)]);
+    assert_eq!(counting.looks.load(Ordering::SeqCst), 1, "one look for the message");
+    assert!(desk.post_heard(As(SECOND), now(), counting.clone()).is_empty());
+    assert_eq!(counting.looks.load(Ordering::SeqCst), 1, "none once it is on its way");
 }
 
 /// Python: `math.ceil(first prompting's sent_at + quiet - now)`; the mod sleeps it and asks again.
@@ -921,6 +973,8 @@ fn an_ask_naming_a_session_is_refused() {
         ask: PostAsk {
             conversation: Some(conversation()),
             room: HookRoom::hook(),
+            requests: BTreeSet::new(),
+            runs: BTreeSet::new(),
         },
         session: "local_7d0c1f9e-5b2a-4c3d-8e4f-000000000000",
     };
@@ -1071,6 +1125,34 @@ fn a_post_stalled_on_its_hearing_holds_no_other_sessions_post() {
 /// What the model reads of a delivery: the text of the messages posted.
 fn said(posted: &Posted) -> String {
     posted.shown.to_string()
+}
+
+/// Break: mark nothing in the post, or every ask whatever its text names.
+#[test]
+fn a_call_that_names_a_request_begins_each_ask_that_links_it() {
+    let link = |n: u32| format!("Please review https://github.com/acme/site/pull/{n}.");
+    let asks = [
+        (200_001, link(7)),
+        (200_002, link(8)),
+        (200_003, "Which base for 7?".to_owned()),
+    ];
+    let gate = Switch {
+        at: At::exact(now() - SignedDuration::from_mins(2)),
+        by: MANAGER.to_owned(),
+    };
+    let asks = asks.map(|(n, text)| Record::Sent(sent(n, LEAD, Duration::from_secs(60), &text)));
+    let desk = Desk::new(&[]);
+    desk.room
+        .add([vec![Record::Gated(gate)], asks.to_vec()].concat())
+        .unwrap_or_else(|e| panic!("{e}"));
+    let ask = PostAsk {
+        requests: BTreeSet::from([7]),
+        ..post_ask(CONVERSATION, HookRoom::hook())
+    };
+    desk.posting_ask(As(JOINED), now(), Arc::new(desk.ear), ask);
+    let begun = [200_001, 200_002, 200_003].map(|n| desk.begun.holds(DEV, id(n)));
+    assert_eq!(begun, [true, false, false]);
+    assert!(!desk.begun.holds(LEAD, id(200_001)), "it is the member's own");
 }
 
 /// A message counts as read once its text stands in the conversation's transcript, with no command,
@@ -1354,4 +1436,12 @@ fn a_delivery_to_a_conversation_with_no_transcript_goes_again_after_a_while() {
     assert_eq!(desk.post(), []);
     let past = now() + SignedDuration::try_from(Deliveries::UNSEEN).unwrap_or_else(|e| panic!("{e}"));
     assert_eq!(desk.post_as(As(JOINED), past), [id(1)]);
+}
+
+/// A post looks for the member's new decisions once, also under a stop, where their notice waits unread.
+#[test]
+fn a_post_looks_for_the_new_decisions() {
+    let desk = Desk::new(&[]);
+    desk.posted_now();
+    assert_eq!(desk.decisions.0.load(Ordering::SeqCst), 1);
 }

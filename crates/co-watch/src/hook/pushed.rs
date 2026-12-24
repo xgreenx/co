@@ -1,7 +1,7 @@
-//! A push to a pull request its reviewers judged: which of their verdicts it left behind, and the command that prints
-//! each one what changed since its own.
+//! A push to a pull request its reviewers judged: which of their verdicts it left behind, the command that prints each
+//! one what changed since its own, and the word that the new head's CI passed.
 
-use co_core::Body;
+use co_core::{Body, ShortSha as _};
 use co_store::task::{Carries, Task};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
@@ -17,6 +17,11 @@ pub(crate) struct Pushed<'p> {
 }
 
 impl<'p> Pushed<'p> {
+    /// Whether the task records the PR as merged or closed.
+    pub(crate) fn over(&self) -> bool {
+        self.task.settled.contains_key(self.url)
+    }
+
     /// The members that gave the PR a verdict and none at this head: neither its author, nor one of `gone`, nor one the
     /// task unassigned since. A standing reviewer gives its verdict with no role on the task.
     pub(crate) fn reviewers(&self, gone: &BTreeSet<String>) -> BTreeSet<&'p str> {
@@ -62,8 +67,15 @@ impl<'p> Pushed<'p> {
             "{}: {url} is at {}, past your verdict. What changed since, from a clone: `git fetch origin {head} && {} pr \
              diff {url} --since`",
             task.id,
-            head.get(..7).unwrap_or(head),
+            head.short_sha(),
             co.display()
         )
+    }
+
+    /// The notice to a reviewer that CI passed at the head, where its verdict is still to come.
+    pub(crate) fn passed(&self) -> String {
+        let Pushed { task, url, head } = self;
+        let short = head.short_sha();
+        format!("{}: {url}: CI passed at {short}, past your verdict", task.id)
     }
 }

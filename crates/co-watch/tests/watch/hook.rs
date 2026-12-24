@@ -15,10 +15,8 @@ use std::time::{Duration, Instant};
 use co_core::company::APP_LOGIN;
 use co_core::daemon::{Caller, Daemon, Handler, Reply, Route, Unanswered};
 use co_github::PostId;
-use co_watch::event::{By, GitHubEvent, GitHubRoute, MissedRoute, OutsidePost};
-use co_watch::hook::{
-    Arrivals, BODIES, BODY_MAX, CONNECTIONS, HEAD_DEADLINE, Kind, Listener, READ_DEADLINE, Secret, SecretError, Status,
-};
+use co_watch::event::{By, GitHubEvent, GitHubRoute, MissedRoute, OutsidePost, PrChange};
+use co_watch::hook::{Arrivals, BODIES, BODY_MAX, CONNECTIONS, Deadlines, Kind, Listener, Secret, SecretError, Status};
 use co_watch::prs::Hears;
 use hmac::{Hmac, KeyInit, Mac};
 use serde_json::value::{RawValue, to_raw_value};
@@ -164,13 +162,18 @@ impl SecretFile for TempDir {
 impl Hook {
     /// Starts a listener holding [`KEY`]; its thread serves until the suite exits.
     fn start() -> Hook {
+        Hook::within(Deadlines::default())
+    }
+
+    /// A listener as [`Hook::start`], whose connections have until `deadlines`.
+    fn within(deadlines: Deadlines) -> Hook {
         let secrets = tempfile::tempdir().unwrap();
         let secret = Secret::read(&secrets.secret(KEY.as_bytes(), 0o600)).unwrap();
         drop(secrets);
         let taken = Taken::default();
         let tcp = TcpListener::bind("127.0.0.1:0").unwrap();
         let addr = tcp.local_addr().unwrap();
-        let listener = Listener::new(secret, taken.clone());
+        let listener = Listener::new(secret, taken.clone(), deadlines);
         thread::spawn(move || listener.serve(&tcp));
         Hook { addr, taken }
     }
@@ -303,6 +306,42 @@ fn ci_goes_on_until_a_suite_or_a_run_ends_or_a_check_fails() {
             [going],
             "{kind} {action}"
         );
+    }
+}
+
+/// Break: name a tag as a branch, or hand on the ref as it stands.
+#[test]
+fn a_push_names_the_branch_it_moved() {
+    for (moved, branch) in [
+        ("refs/heads/main", Some("main")),
+        ("refs/heads/a/b", Some("a/b")),
+        ("refs/tags/v1", None),
+    ] {
+        let after = "a".repeat(40);
+        let body = format!(r#"{{"ref": "{moved}", "after": "{after}", "repository": {{"full_name": "ada/company"}}}}"#);
+        let hook = Hook::start();
+        assert_eq!(hook.deliver("push", &body), Status::Accepted.answer());
+        let taken: Vec<_> = hook.taken().into_iter().map(|event| event.branch).collect();
+        assert_eq!(taken, [branch.map(str::to_owned)], "{moved}");
+    }
+}
+
+/// Break: read a push as any other change, and the daemon asks GitHub for the state of the pull request at each.
+#[test]
+fn a_pull_request_s_event_says_what_it_did() {
+    for (action, change) in [
+        ("closed", PrChange::State),
+        ("reopened", PrChange::State),
+        ("synchronize", PrChange::Pushed),
+        ("opened", PrChange::Aside),
+        ("edited", PrChange::Aside),
+        ("review_requested", PrChange::Aside),
+    ] {
+        let body = PULL_REQUEST.replacen(r#""action": "closed""#, &format!(r#""action": "{action}""#), 1);
+        let hook = Hook::start();
+        assert_eq!(hook.deliver("pull_request", &body), Status::Accepted.answer());
+        let taken: Vec<_> = hook.taken().iter().map(|event| event.change).collect();
+        assert_eq!(taken, [Some(change)], "{action}");
     }
 }
 
@@ -566,11 +605,16 @@ fn a_connection_past_the_limit_waits_for_a_slot_and_is_answered() {
 
 #[test]
 fn a_head_sent_too_slowly_is_refused_at_the_head_deadline() {
-    let hook = Hook::start();
+    let deadlines = Deadlines {
+        head: Duration::from_millis(200),
+        read: Duration::from_secs(20),
+    };
+    let hook = Hook::within(deadlines);
+    // The listener counts from its accept, which comes after this.
+    let started = Instant::now();
     let mut stream = TcpStream::connect(hook.addr).unwrap();
     stream.set_read_timeout(Some(UNANSWERED)).unwrap();
     stream.write_all(b"POST /github HTTP/1.1\r\n").unwrap();
-    let started = Instant::now();
 
     let mut answer = String::new();
     stream.read_to_string(&mut answer).unwrap();
@@ -578,25 +622,31 @@ fn a_head_sent_too_slowly_is_refused_at_the_head_deadline() {
     assert_eq!(answer, Status::NotFound.answer());
     // Without a deadline of its own the head is refused with the body, at the read deadline.
     let elapsed = started.elapsed();
-    assert!((HEAD_DEADLINE..READ_DEADLINE).contains(&elapsed), "{elapsed:?}");
+    assert!((deadlines.head..deadlines.read).contains(&elapsed), "{elapsed:?}");
     hook.taken.missed.wait(1);
 }
 
 #[test]
 fn a_body_sent_too_slowly_is_refused_at_the_read_deadline_and_handed_to_no_one() {
-    let hook = Hook::start();
+    let deadlines = Deadlines {
+        head: Duration::from_secs(20),
+        read: Duration::from_millis(300),
+    };
+    let hook = Hook::within(deadlines);
     let request = Sent::github("pull_request", PULL_REQUEST).request();
+    // The listener counts from its accept, which comes after this.
+    let started = Instant::now();
     let mut stream = TcpStream::connect(hook.addr).unwrap();
     stream.set_read_timeout(Some(UNANSWERED)).unwrap();
     stream.write_all(&request.as_bytes()[..request.len() - 10]).unwrap();
-    let started = Instant::now();
 
     let mut answer = String::new();
     stream.read_to_string(&mut answer).unwrap();
 
     assert_eq!(answer, Status::NotFound.answer());
     let elapsed = started.elapsed();
-    assert!(elapsed > READ_DEADLINE - Duration::from_secs(1), "{elapsed:?}");
+    // Without a deadline of its own the body is refused at the head's.
+    assert!((deadlines.read..deadlines.head).contains(&elapsed), "{elapsed:?}");
     assert_eq!(hook.taken(), []);
     hook.taken.missed.wait(1);
 }
@@ -737,9 +787,10 @@ fn events_are_announced_as_one_until_heard_and_each_still_reaches_its_route() {
     let (arrived, heard) = mpsc::sync_channel(1);
     let caller = Caller { pid: 1, pid_version: 1 };
     let prs = Arc::new(Heard::default());
+    let buttons = Arc::new(Heard::default());
     let route = Arrivals {
         route: Echo,
-        prs: prs.clone(),
+        hears: vec![prs.clone(), buttons.clone()],
         arrived,
     };
     let hand = |ask: Box<RawValue>| {
@@ -768,7 +819,11 @@ fn events_are_announced_as_one_until_heard_and_each_still_reaches_its_route() {
         head: None,
         outside: None,
         going: false,
+        change: None,
+        branch: None,
     };
     hand(to_raw_value(&event).expect("an event's JSON"));
-    assert_eq!(*prs.0.lock().expect("an unpoisoned list"), [event]);
+    for one in [prs, buttons] {
+        assert_eq!(*one.0.lock().expect("an unpoisoned list"), std::slice::from_ref(&event));
+    }
 }

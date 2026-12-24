@@ -1,14 +1,22 @@
 //! co-github's suite: the calls co makes through `gh`, GitHub's answers as co reads them, and what co decides from them
 //! about checks, workflow runs and carried approvals.
 
+mod act;
 mod activity;
+mod ancestry;
 mod carry;
 mod carry_warnings;
+mod doers;
 mod fake;
+mod form;
 mod gh;
+mod mirror;
+mod object;
 mod pin;
 mod queries;
+mod reader;
 mod runs;
+mod touched;
 
 use co_core::{Repo, Sha};
 

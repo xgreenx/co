@@ -3,6 +3,7 @@
 
 use std::fmt;
 
+use co_core::company::OWNER_WORD;
 use co_core::{At, Refusal};
 
 use crate::answer::{Answer, Asking};
@@ -25,15 +26,17 @@ impl Answer<GateRoute> for Sending {
         }
         let staged = |mailroom: &Mailroom| match gate {
             Gate::On => {
-                let mut id = mailroom.next_id();
                 let mut told = Vec::new();
                 let mut notices = Vec::new();
-                for (to, asks) in mailroom.queues(at) {
+                for ((to, asks), id) in mailroom.queues(at).into_iter().zip(mailroom.next_ids()) {
                     let older = OlderAsks {
                         since: at,
                         asks: asks
                             .iter()
-                            .map(|ask| (ask.id, directory.label(&ask.sender).to_owned()))
+                            .map(|ask| match ask.word() {
+                                Some(_) => (ask.id, OWNER_WORD.to_owned()),
+                                None => (ask.id, directory.label(&ask.sender).to_owned()),
+                            })
                             .collect(),
                     };
                     told.push(Listed {
@@ -41,7 +44,6 @@ impl Answer<GateRoute> for Sending {
                         asks: asks.len(),
                     });
                     notices.push(older.notice(to, id));
-                    id = id.next();
                 }
                 Ok::<_, MailroomError>((mailroom.gating(member, at, notices)?, told))
             }
@@ -64,14 +66,7 @@ struct OlderAsks {
 impl OlderAsks {
     /// The watcher's notice of them to `member`, logged as `id`; it rides with the member's next wake.
     fn notice(&self, member: &str, id: MessageId) -> Sent {
-        WatcherNotice {
-            address: member.to_owned(),
-            to: vec![member.to_owned()],
-            text: self.to_string(),
-            at: self.since,
-            wake: Wake::Ride,
-        }
-        .sent(id)
+        WatcherNotice::to_member(member, self.to_string(), self.since, Wake::Ride).sent(id)
     }
 }
 
@@ -79,8 +74,8 @@ impl fmt::Display for OlderAsks {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(
             f,
-            "The ask gate stands from {}: an ask sent to you from now on holds your forward steps until you answer it \
-             (`co msg send <sender> --re <id> --body-file -`, with `--notice` for an acknowledgement), hand it on \
+            "The ask gate stands from {}: an ask sent to you from now on keeps your turn from ending until you answer it \
+             (`co msg send <sender> --re <id> --body-file -`), say only that you have it (`co msg taken <id>`), hand it on \
              (`co msg hand <id> <member> --body-file -`) or park it (`co msg park <id> --until <M-…, PR link or time> \
              --reason <why>`). These older asks of yours stay out of your queue:",
             self.since

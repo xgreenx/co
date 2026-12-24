@@ -2,9 +2,10 @@
 //! or the turn ended unanswered. Read from Claude Code's own line fields, never from a message's content.
 
 use std::fs::File;
-use std::io::{self, ErrorKind};
+use std::io;
 use std::time::SystemTime;
 
+use co_core::IfThere as _;
 use memchr::memmem;
 use serde::{Deserialize, Serialize};
 
@@ -15,7 +16,7 @@ use crate::transcript::Transcript;
 /// The field Claude Code writes on an answer its safeguards refused; inside a message's content it stands escaped.
 const REFUSED: &[u8] = br#""stop_reason":"refusal""#;
 /// The field every answer's line carries.
-const ANSWER: &[u8] = br#""type":"assistant""#;
+pub(crate) const ANSWER: &[u8] = br#""type":"assistant""#;
 /// The model Claude Code names on an answer line it wrote itself, such as an API error.
 const SYNTHETIC: &str = "<synthetic>";
 
@@ -163,9 +164,8 @@ impl Transcript {
             stops: Vec::new(),
             kept: Refusals::default(),
         };
-        let file = match File::open(self.path()) {
-            Err(error) if error.kind() == ErrorKind::NotFound => return Ok(refused),
-            file => file?,
+        let Some(file) = File::open(self.path()).if_there()? else {
+            return Ok(refused);
         };
         let mut lines = Forward::open(file, kept.place.as_ref())?;
         if lines.began() > 0 {

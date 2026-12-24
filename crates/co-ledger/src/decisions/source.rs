@@ -1,7 +1,7 @@
 //! The line that records a decision.
 
-use co_core::Refusal;
 use co_core::company::OWNER;
+use co_core::{Refusal, WordId};
 use co_store::task::{Task, Tasks};
 use serde::{Deserialize, Serialize};
 use std::fmt;
@@ -14,6 +14,9 @@ use crate::text::Words;
 
 /// The task store's folder, as a source cites a line in it.
 const STORE: &str = ".tasks/";
+
+/// The log of the owner's words from the page.
+const WORDS: &str = "words.jsonl";
 
 /// The line that quotes a decision's words, `path:line`: a file of the task store, `.tasks/T-0001/intake.md:3`, or a
 /// place outside it, cited as given. Its line counts from 1, and only the form co writes reads, no `0` or `07`, so each
@@ -38,12 +41,17 @@ impl Source {
         let Some(path) = self.path.strip_prefix(STORE) else {
             return Ok(None);
         };
-        let folder = path.split_once('/').map_or(path, |(folder, _)| folder);
-        let upper = folder.to_uppercase();
-        if Task::is_id(&upper) && upper != folder {
-            return Err(Refusal::new(format!("{folder} is no task")));
+        match self.task() {
+            Some(folder) if !Task::is_id(folder) => Err(Refusal::new(format!("{folder} is no task"))),
+            _ => Ok(Some(path)),
         }
-        Ok(Some(path))
+    }
+
+    /// The folder of the task whose file it cites, as it is spelt there; none for any other place.
+    pub fn task(&self) -> Option<&str> {
+        let path = self.path.strip_prefix(STORE)?;
+        let folder = path.split_once('/').map_or(path, |(folder, _)| folder);
+        Task::is_id(&folder.to_uppercase()).then_some(folder)
     }
 
     /// Whether the line it cites in `text`, the cited file's whole text, holds the first line of `words`, compared
@@ -95,16 +103,14 @@ impl FromStr for Source {
     }
 }
 
-impl TryFrom<String> for Source {
-    type Error = SourceError;
-
-    fn try_from(text: String) -> Result<Self, Self::Error> {
-        text.parse()
+impl From<WordId> for Source {
+    /// The word's line in the log of the owner's words, which holds one a line, in the order of their numbers.
+    fn from(id: WordId) -> Source {
+        Source {
+            path: WORDS.to_owned(),
+            line: NonZeroUsize::MIN.saturating_add(id.number() as usize - 1),
+        }
     }
 }
 
-impl From<Source> for String {
-    fn from(source: Source) -> Self {
-        source.to_string()
-    }
-}
+co_core::as_text!(Source);

@@ -5,16 +5,16 @@
 
 use std::collections::BTreeMap;
 use std::error::Error;
-use std::fmt;
 use std::fs;
 use std::io::ErrorKind;
 use std::os::unix::fs::{MetadataExt, symlink};
 use std::path::{Path, PathBuf};
-use std::process::{Command, Output};
+use std::process::Command;
+use std::slice;
 
 use co_cli::main_head::MainHead;
 use co_core::company::CHECKOUT;
-use co_core::{At, Build, Env};
+use co_core::{AskedMethod, At, Build, Changed, Config, Env, Ruling};
 use co_fixtures::github::Repo;
 use co_fixtures::roles::{ORG, REVIEWER, ROLES, THINKING};
 use co_fixtures::tasks::{TaskFolder, session};
@@ -22,6 +22,8 @@ use co_fixtures::{Prepared, Program};
 use co_roles::roles::{Catalog, Checkout, Compose, EXPORT, PROMPTS, Personality};
 use co_store::roster::{Change, FOLDER};
 use tempfile::TempDir;
+
+use crate::done::Done;
 
 type Outcome<T = ()> = Result<T, Box<dyn Error>>;
 
@@ -34,33 +36,6 @@ CO_CHECKOUT="$here" exec "$here/bin/co-current" "$@"
 "#;
 /// The tools a session's start could start, each logged by a script of its name first on PATH.
 const LOGGED: [&str; 3] = ["git", "gh", "python3"];
-
-/// What a run printed and how it exited.
-struct Done {
-    code: Option<i32>,
-    stdout: String,
-    stderr: String,
-}
-
-impl Done {
-    fn of(output: Output) -> Outcome<Done> {
-        Ok(Done {
-            code: output.status.code(),
-            stdout: String::from_utf8(output.stdout)?,
-            stderr: String::from_utf8(output.stderr)?,
-        })
-    }
-}
-
-impl fmt::Display for Done {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(
-            f,
-            "exit {:?}\nstdout:\n{}\nstderr:\n{}",
-            self.code, self.stdout, self.stderr
-        )
-    }
-}
 
 /// A personality remote, a company checkout pinned to it with its agents committed and its launcher running this
 /// build's binary, a task store with one open task, and a logging `git`.
@@ -138,7 +113,7 @@ impl World {
             fs::create_dir_all(dir.path().join("shims"))?;
             shim.script(&logging)?;
         }
-        let company = dir.path().join("home").join(CHECKOUT);
+        let company = dir.path().join("home").join(&*CHECKOUT);
         fs::create_dir_all(company.parent().ok_or("a folder above the company")?)?;
         symlink(&root, &company)?;
         let tasks = TaskFolder::open();
@@ -228,32 +203,28 @@ impl World {
     /// `line` run as Claude Code runs a SessionStart hook in the company checkout for the session `local_<key>`, its
     /// store the task folder.
     fn session_start_of(&self, line: &str, key: &str) -> Outcome<Done> {
-        let output = Command::new("sh")
-            .arg("-c")
-            .arg(line)
-            .env_clear()
-            .env("PATH", self.path())
-            .env("HOME", self.dir.path().join("home"))
-            .env("CLAUDE_PROJECT_DIR", &self.root)
-            .env("CO_STORE", self.tasks.root())
-            .env("CLAUDE_CODE_HOST_SESSION_ID", format!("local_{key}"))
-            .current_dir(&self.root)
-            .output()?;
-        Done::of(output)
+        let mut hook = self.start_hook(line);
+        hook.env("CO_STORE", self.tasks.root())
+            .env("CLAUDE_CODE_HOST_SESSION_ID", format!("local_{key}"));
+        Done::of(hook.output()?)
     }
 
     /// `line` run as Claude Code runs a SessionStart hook in the company checkout.
     fn session_start(&self, line: &str) -> Outcome<Done> {
-        let output = Command::new("sh")
-            .arg("-c")
+        Done::of(self.start_hook(line).output()?)
+    }
+
+    /// `line` as Claude Code starts a SessionStart hook in the company checkout.
+    fn start_hook(&self, line: &str) -> Command {
+        let mut hook = Command::new("sh");
+        hook.arg("-c")
             .arg(line)
             .env_clear()
             .env("PATH", self.path())
             .env("HOME", self.dir.path().join("home"))
             .env("CLAUDE_PROJECT_DIR", &self.root)
-            .current_dir(&self.root)
-            .output()?;
-        Done::of(output)
+            .current_dir(&self.root);
+        hook
     }
 
     /// The command lines of the logged tools started since the last [`World::forget_gits`].
@@ -275,7 +246,8 @@ impl World {
 
     /// The keep list: each pin with the tasks that keep it.
     fn kept(&self) -> Outcome<Vec<(String, Vec<String>)>> {
-        Ok(Checkout(self.root.clone()).kept()?.into_iter().collect())
+        let kept = Checkout(self.root.clone()).kept()?;
+        Ok(kept.into_iter().map(|(pin, tasks)| (pin.to_string(), tasks)).collect())
     }
 }
 
@@ -487,6 +459,76 @@ fn a_cards_pin_is_read_from_the_ref_files_without_a_process() -> Outcome {
     assert_eq!(MainHead::of(&env, &world.root).pin()?, world.pin);
     let gits = world.gits()?;
     assert!(gits.iter().any(|line| line.starts_with("git fetch")), "{gits:?}");
+    Ok(())
+}
+
+/// A file of origin's main is read from the newest commit there: an edit the main checkout's folder holds does not
+/// count, nor a commit on a branch, and a file main does not hold is refused by its name. Break: read the folder in
+/// `MainHead::file`, or leave out the fetch of `MainHead::newest`.
+#[test]
+fn a_file_of_main_is_read_from_its_newest_commit() -> Outcome {
+    let world = World::open()?;
+    let env = world.env();
+    let (root, path) = (&world.root, "build/approvals.toml");
+    let head = MainHead::of(&env, root);
+    let absent = head.file(&head.newest()?, path).map_err(|refused| refused.to_string());
+    assert!(absent.as_ref().is_err_and(|why| why.contains(path)), "{absent:?}");
+    write(&root.join(path), "one\n")?;
+    root.run(&["add", path]);
+    root.run(&["commit", "-qm", "approvals"]);
+    root.run(&["switch", "-qc", "topic"]);
+    write(&root.join(path), "two\n")?;
+    root.run(&["commit", "-qam", "another"]);
+    write(&root.join(path), "three\n")?;
+    assert_eq!(head.file(&head.newest()?, path)?, "one\n");
+    Ok(())
+}
+
+/// What decides a merge is the gate main holds: neither the loaded one nor an edit in the main
+/// checkout's folder, and so are the paths of an importance it names. Breaks, each in turn: answer the loaded config in
+/// `MainHead::gated`; or take those paths from the loaded routing.
+#[test]
+fn a_merge_is_decided_by_the_gate_main_holds() -> Outcome {
+    let world = World::open()?;
+    let env = world.env();
+    let (root, path) = (&world.root, "build/approvals.toml");
+    let sample = Build::compiled();
+    let (loaded, approvals) = (Config::load(&sample)?, sample.text("approvals.toml")?);
+    let (paths, routing) = ("build/routing.toml", sample.text("routing.toml")?);
+    let (row, gate) = (r#"globs = ["build/approvals.toml", "#, r#"globs = ["docs/gate.md", "#);
+    assert!(routing.contains(row), "{row}");
+    let method = |asked: &str| {
+        let row = r#""ada/company" = "squash""#;
+        assert!(approvals.contains(row), "{row}");
+        approvals.replace(row, &format!(r#""ada/company" = "{asked}""#))
+    };
+    write(&root.join(path), &method("merge"))?;
+    write(&root.join(paths), &routing.replace(row, gate))?;
+    root.run(&["add", path, paths]);
+    root.run(&["commit", "-qm", "the tables"]);
+    write(&root.join(path), &method("rebase"))?;
+    write(&root.join(paths), &routing)?;
+    let gated = MainHead::of(&env, root).gated(&loaded)?;
+    assert_eq!(
+        gated.approvals.merge.method_of(&"ada/company".parse()?),
+        AskedMethod::Merge
+    );
+    let file = Changed {
+        path: "docs/gate.md",
+        previous: None,
+        lines: Some(vec!["a line"]),
+    };
+    let ruled = |config: &Config, checked: bool| {
+        let table = &config.approvals.merge;
+        table.ruling(
+            &"ada/company".parse().expect("a repo"),
+            slice::from_ref(&file),
+            |_, _| checked,
+        )
+    };
+    assert_eq!(ruled(&loaded, false), Ruling::Company);
+    assert!(matches!(ruled(&gated, false), Ruling::Owner(_)));
+    assert_eq!(ruled(&gated, true), Ruling::Company);
     Ok(())
 }
 

@@ -3,7 +3,7 @@
 use super::{ANSWER, Mail, Print as _};
 use clap::Args;
 use co_core::daemon::ask;
-use co_core::{EveryLine as _, Fold as _, MemberName, Refusal};
+use co_core::{Beginning as _, EveryLine as _, Fold as _, MemberName, Minute, Refusal};
 use co_messages::envelope::{InboxAsk, InboxRoute, Received};
 use co_messages::queue::QueueCheck;
 use jiff::Timestamp;
@@ -94,7 +94,9 @@ struct Line<'a> {
 
 impl fmt::Display for Line<'_> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let Received { at, message, labels } = self.message;
+        let Received {
+            at, message, labels, ..
+        } = self.message;
         let mut lines = message
             .text
             .every_line()
@@ -107,14 +109,11 @@ impl fmt::Display for Line<'_> {
             f,
             "{} {} {} to {}: ",
             message.envelope.id,
-            Timestamp::from(*at).strftime("%Y-%m-%d %H:%MZ"),
+            format_args!("{}Z", Minute::from(*at)),
             message.envelope.name,
             labels.join(", "),
         )?;
-        match line.char_indices().nth(TEXT) {
-            Some((end, _)) => writeln!(f, "{}…", &line[..end]),
-            None => writeln!(f, "{line}"),
-        }
+        writeln!(f, "{}", line.beginning(TEXT))
     }
 }
 

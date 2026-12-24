@@ -1,6 +1,8 @@
-//! A member's queue: the messages it has not read, the asks it owes an answer and the closed tasks it owes its
-//! answer on what it learned, which it resolves before a forward step, and how it resolves an ask.
+//! A member's queue: the messages it has not read and the closed tasks it owes its answer on what it learned, which it
+//! resolves before a forward step, the asks it owes an answer, which it resolves before its turn ends, and how it
+//! resolves an ask.
 
+use std::fmt;
 use std::path::PathBuf;
 
 use co_core::daemon::Route;
@@ -8,7 +10,7 @@ use co_core::{At, MemberName, PullRequestRef, Refusal, TaskId};
 use serde::{Deserialize, Serialize};
 
 use crate::envelope::{MessageId, SentTo};
-use crate::messages::record::{MergeLine, Until, Wake};
+use crate::messages::record::{MergeLine, PrHold, Until, Wake};
 
 /// One open item in a member's queue.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -52,15 +54,24 @@ pub enum Item {
 }
 
 impl Item {
-    /// Whether it refuses the member's forward step: every item but a quiet unread message.
+    /// Whether it refuses the member's forward step: a closed task's owed answer, and an unread message but a quiet one.
+    /// An ask the member read refuses none.
     pub fn holds_a_step(&self) -> bool {
-        !matches!(self, Item::Unread { quiet: true, .. })
+        match self {
+            Item::Ask { .. } => false,
+            Item::Unread { quiet, .. } => !quiet,
+            Item::Learned { .. } => true,
+        }
     }
 
-    /// Whether it keeps the member's turn from ending: what refuses a step, but for a line that rides, which waits for
-    /// the session's next wake.
+    /// Whether it keeps the member's turn from ending: an ask, and what refuses a step, but for a line that rides, which
+    /// waits for the session's next wake.
     pub fn holds_a_turn(&self) -> bool {
-        self.holds_a_step() && !matches!(self, Item::Unread { wake: Wake::Ride, .. })
+        match self {
+            Item::Ask { .. } => true,
+            Item::Unread { wake: Wake::Ride, .. } => false,
+            Item::Unread { .. } | Item::Learned { .. } => self.holds_a_step(),
+        }
     }
 }
 
@@ -136,11 +147,11 @@ pub enum Resolved {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Stop {
-    /// `co hold`.
+    /// `co staff hold`, `co pr hold` of one pull request, `co self-merge off` and `co task keep-back`.
     Hold,
     /// A `changes` verdict.
     Changes,
-    /// `co block`.
+    /// `co block` and `co ask`.
     Block,
     /// Withdrawing a ready line.
     WithdrawReady,
@@ -149,10 +160,10 @@ pub enum Stop {
 }
 
 /// How a co command meets its caller's queue. Each command declares one; the dispatcher refuses a `Forward` while
-/// the caller has an open item.
+/// the caller has an open item that holds a step ([`Item::holds_a_step`]).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum QueueCheck {
-    /// A forward step: refused while the caller's queue has an open item.
+    /// A forward step: refused while an open item of the caller's queue holds it.
     Forward,
     /// A stop: never waits on the queue.
     Stop(Stop),
@@ -182,6 +193,143 @@ impl Route for MergeLinesRoute {
     const WRITES: bool = false;
 }
 
+/// `queue.last_merge_lines`: each member's last merge line on the pull request asked, but for an answered one.
+pub struct LastMergeLinesRoute;
+
+impl Route for LastMergeLinesRoute {
+    const NAME: &'static str = "queue.last_merge_lines";
+    type Ask = PullRequestRef;
+    type Answer = Vec<MergeLine>;
+    const WRITES: bool = false;
+}
+
+/// `self_merge.switch`: a manager lets complete merge lines merge by themselves, and any member ends it.
+pub struct SelfMergeSwitchRoute;
+
+impl Route for SelfMergeSwitchRoute {
+    const NAME: &'static str = "self_merge.switch";
+    type Ask = SelfMergeSwitch;
+    type Answer = SelfMerge;
+}
+
+/// `self_merge.standing`: whether they do.
+pub struct SelfMergeRoute;
+
+impl Route for SelfMergeRoute {
+    const NAME: &'static str = "self_merge.standing";
+    type Ask = ();
+    type Answer = SelfMerge;
+    const WRITES: bool = false;
+}
+
+/// Which way it is switched.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SelfMergeSwitch {
+    /// Complete merge lines merge by themselves.
+    On,
+    /// None does.
+    Off,
+}
+
+/// Whether complete merge lines merge by themselves.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SelfMerge {
+    /// They do.
+    On {
+        /// Who turned it on, by the name the staff has for the member now, else its session.
+        by: String,
+        /// When.
+        at: At,
+    },
+    /// None does.
+    Off,
+}
+
+impl fmt::Display for SelfMerge {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            SelfMerge::On { by, at } => write!(f, "on since {at}, by {by}"),
+            SelfMerge::Off => f.write_str("off"),
+        }
+    }
+}
+
+/// `pr.hold`: the caller keeps one pull request from merging, whatever head it is at.
+pub struct HoldRoute;
+
+impl Route for HoldRoute {
+    const NAME: &'static str = "pr.hold";
+    type Ask = HoldPr;
+    type Answer = ();
+}
+
+/// A hold as its member asks it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct HoldPr {
+    /// The pull request.
+    pub pr: PullRequestRef,
+    /// Why it must not merge.
+    pub reason: String,
+}
+
+/// `pr.unhold`: the caller lets a pull request go, a manager for everyone who holds it; answers the holds ended.
+pub struct UnholdRoute;
+
+impl Route for UnholdRoute {
+    const NAME: &'static str = "pr.unhold";
+    type Ask = PullRequestRef;
+    type Answer = Vec<HeldPr>;
+}
+
+/// `pr.holds`: the holds that stand on the pull requests asked.
+pub struct HoldsRoute;
+
+impl Route for HoldsRoute {
+    const NAME: &'static str = "pr.holds";
+    type Ask = Vec<PullRequestRef>;
+    type Answer = Vec<HeldPr>;
+    const WRITES: bool = false;
+}
+
+/// A hold that stands on a pull request, its member by name.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct HeldPr {
+    /// The pull request.
+    pub pr: PullRequestRef,
+    /// Who holds it.
+    pub by: String,
+    /// Since when.
+    pub at: At,
+    /// Why.
+    pub reason: String,
+}
+
+impl HeldPr {
+    /// `hold`, whose member goes by the name `by`.
+    pub(crate) fn of(hold: &PrHold, by: &str) -> HeldPr {
+        HeldPr {
+            pr: hold.pr.clone(),
+            by: by.to_owned(),
+            at: hold.at,
+            reason: hold.reason.clone(),
+        }
+    }
+
+    /// `holds` as why the merge button of their pull request can't be pressed.
+    pub fn closes(holds: &[HeldPr]) -> Vec<String> {
+        holds.iter().map(|hold| format!("On hold: {hold}")).collect()
+    }
+}
+
+impl fmt::Display for HeldPr {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let HeldPr { pr, by, at, reason } = self;
+        write!(f, "{by} holds {pr} since {at}: {reason}")
+    }
+}
+
 /// `queue.resolve`: resolve one of the caller's asks.
 pub struct ResolveRoute;
 
@@ -207,7 +355,7 @@ impl Resolved {
 pub enum Gate {
     /// From now on, each new ask waits in its member's queue until resolved.
     On,
-    /// Asks no longer hold forward steps.
+    /// Asks no longer wait in a queue.
     Off,
 }
 

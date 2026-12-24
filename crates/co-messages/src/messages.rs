@@ -1,10 +1,17 @@
 //! Posts and deliveries between members, and what wakes a member's session.
 
+pub mod ended;
 pub mod inbox;
+mod lately;
+pub mod lists;
 pub mod mailroom;
+pub mod presses;
+pub mod questions;
 pub(crate) mod recent;
 pub mod record;
 pub mod room;
+pub mod shown;
+pub mod taken;
 pub mod traffic;
 
 use std::collections::HashSet;
@@ -12,11 +19,11 @@ use std::sync::LazyLock;
 use std::time::Duration;
 
 use co_core::company::OWNER;
-use co_core::{At, CompanySession, MANAGER, MemberName, PullRequestRef, StoreJson};
+use co_core::{At, CompanySession, MANAGER, MemberName, Minute, PullRequestRef, Refusal, StoreJson, WordId};
 use co_store::roster::Directory;
 use serde::Serialize;
 
-use record::{Awaited, Ending, Merge, MergeLine, MessageId, Sent, Wake};
+use record::{Awaited, AwaitedLater, Ending, Merge, MergeLine, MessageId, Sent, Wake};
 
 use crate::envelope::Received;
 
@@ -46,6 +53,33 @@ pub struct WatcherNotice {
 }
 
 impl WatcherNotice {
+    /// One to the session `member` alone.
+    pub(crate) fn to_member(member: &str, text: String, at: At, wake: Wake) -> WatcherNotice {
+        WatcherNotice {
+            address: member.to_owned(),
+            to: vec![member.to_owned()],
+            text,
+            at,
+            wake,
+        }
+    }
+
+    /// One to every manager in `directory`.
+    pub(crate) fn to_managers(
+        directory: &Directory,
+        text: String,
+        at: At,
+        wake: Wake,
+    ) -> Result<WatcherNotice, Refusal> {
+        Ok(WatcherNotice {
+            address: MANAGER.to_owned(),
+            to: directory.resolve(MANAGER)?,
+            text,
+            at,
+            wake,
+        })
+    }
+
     /// The message it logs as `id`: a notice from [`WATCHER`].
     pub fn sent(self, id: MessageId) -> Sent {
         Sent {
@@ -62,6 +96,7 @@ impl WatcherNotice {
             answer: false,
             reply: None,
             asks_back: false,
+            moved_from: None,
             follows: None,
             offer: false,
             wake: Some(self.wake),
@@ -85,13 +120,7 @@ impl MergeLine {
                 Wake::Now,
             )
         };
-        WatcherNotice {
-            address: self.by.clone(),
-            to: vec![self.by.clone()],
-            text,
-            at,
-            wake,
-        }
+        WatcherNotice::to_member(&self.by, text, at, wake)
     }
 }
 
@@ -108,13 +137,28 @@ impl Awaited {
         for item in items {
             text.push_str(&format!("\n- {}: {}", item.n, item.what));
         }
-        WatcherNotice {
-            address: by.to_owned(),
-            to: vec![by.to_owned()],
-            text,
-            at,
-            wake,
-        }
+        WatcherNotice::to_member(by, text, at, wake)
+    }
+}
+
+impl Awaited {
+    /// The watcher's message to who added it that the owner put it off, or took it back, as `later` says.
+    pub(crate) fn moved(&self, later: &AwaitedLater) -> WatcherNotice {
+        let (n, word) = (self.n, later.word);
+        let text = match later.until {
+            Some(until) => {
+                let until = Minute::from(until);
+                format!(
+                    "{OWNER} put item {n} off ({word}): it comes back at {until} UTC. {}",
+                    self.what
+                )
+            }
+            None => format!(
+                "{OWNER} took item {n} back ({word}): it waits on {OWNER} again. {}",
+                self.what
+            ),
+        };
+        WatcherNotice::to_member(&self.by, text, later.at, Wake::Ride)
     }
 }
 
@@ -130,9 +174,14 @@ impl Sent {
             })
     }
 
+    /// The owner's word it carries; none for any other sender's.
+    pub fn word(&self) -> Option<WordId> {
+        self.sender.parse().ok()
+    }
+
     /// Whether `member` may open it: its sender, or a member it went to.
     pub fn opens_to(&self, member: &str) -> bool {
-        self.sender == member || self.to.iter().any(|to| to == member)
+        self.sender == member || self.reaches(member)
     }
 
     /// Whether it prompts its recipient's session now; any other rides with the session's next wake.
@@ -140,10 +189,11 @@ impl Sent {
         self.wakes() == Wake::Now
     }
 
-    /// Whether it ends its recipient's quiet window at once: a line from the owner's panel or a manager, an
+    /// Whether it ends its recipient's quiet window at once: a line from the owner or a manager, an
     /// answer to the recipient's own ask, which unblocks it, or the watcher's word of the owner's hold or lift.
     pub fn rushes(&self, directory: &Directory) -> bool {
         self.sender == PANEL
+            || self.word().is_some()
             || self.answer
             || self.sender == WATCHER && (self.text == *HELD || self.text == *LIFTED)
             || directory.holds(MANAGER, &self.sender)
@@ -179,32 +229,6 @@ impl Sent {
         (self.notice || self.offer) && !(self.sender == WATCHER && self.text == *HELD)
     }
 
-    /// The message as `co msg inbox` and `co msg show` print it: its head line, its text, and for a meeting's message
-    /// the command that answers its sender, run as `co`. `label` names each recipient.
-    pub fn show(&self, label: impl Fn(&str) -> String, co: &str) -> String {
-        let to: Vec<String> = self.to.iter().map(|member| label(member)).collect();
-        let from = self.sender_name();
-        let kind = if self.notice {
-            " (notice: no answer needed)"
-        } else if self.offer {
-            " (offer: take it or leave it, no answer needed)"
-        } else {
-            ""
-        };
-        let reply = self
-            .meeting
-            .map(|_| format!("reply to its sender: {co} msg send {from} --body-file -\n"))
-            .unwrap_or_default();
-        format!(
-            "{} from {from} to {} ({}) at {}{kind}\n{}\n{reply}",
-            self.id,
-            self.address,
-            to.join(", "),
-            self.at,
-            self.text.trim_end()
-        )
-    }
-
     /// Its sender's name on the staff when it was logged, or its sender's session for a line that names none.
     pub fn sender_name(&self) -> &str {
         if self.name.is_empty() { &self.sender } else { &self.name }
@@ -223,7 +247,7 @@ impl Sent {
     }
 
     /// Whether it went to `member`.
-    fn reaches(&self, member: &str) -> bool {
+    pub(crate) fn reaches(&self, member: &str) -> bool {
         self.to.iter().any(|to| to == member)
     }
 

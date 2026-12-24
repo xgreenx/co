@@ -1,7 +1,9 @@
 //! Workflow runs as Actions lists them: each row a run, and an answer of another shape an error.
 
 use co_fixtures::github::{Answer, ScriptedGh};
-use co_github::{ActionsRun, Conclusion, GitHub, GitHubError, JobAttempt, RunEvent, RunStand, RunStatus};
+use co_github::{
+    ActionsRun, Conclusion, Gate, GitHub, GitHubError, JobAttempt, Landed, RunEvent, RunStand, RunStatus, Tested,
+};
 
 use crate::{repo, sha};
 
@@ -15,9 +17,25 @@ fn listed(id: &str, attempt: &str) -> String {
 /// GitHub's run `id` at its `attempt`, of the branch `t9`.
 fn run(id: &str, attempt: &str) -> String {
     format!(
-        r#"{{"id": {id}, "html_url": "https://github.com/o/r/actions/runs/5", "path": ".github/workflows/ci.yml", "head_repository": {{"full_name": "O/r"}}, "head_branch": "t9", "head_sha": "{}", "event": "pull_request", "status": "completed", "conclusion": "success", "run_attempt": {attempt}, "run_started_at": "2026-12-18T10:00:00Z"}}"#,
+        r#"{{"id": {id}, "html_url": "https://github.com/o/r/actions/runs/5", "path": ".github/workflows/ci.yml", "head_repository": {{"full_name": "O/r"}}, "head_branch": "t9", "head_sha": "{}", "event": "pull_request", "status": "completed", "conclusion": "success", "run_attempt": {attempt}, "run_started_at": "2026-12-18T10:00:00Z", "updated_at": "2026-12-18T10:00:00Z"}}"#,
         sha(HEAD)
     )
+}
+
+/// Break: ask for the workflow's list, or leave out when GitHub changed the run last.
+#[test]
+fn a_run_reads_alone_by_its_link() {
+    let answer = run("5", "2").replace(
+        r#""updated_at": "2026-12-18T10:00:00Z""#,
+        r#""updated_at": "2026-12-18T10:07:00Z""#,
+    );
+    let script = ScriptedGh::new(&[Answer::ok(answer)]);
+    let link = "https://github.com/o/r/actions/runs/5".parse().expect("a run");
+    let run = script.gh().workflow_run(&link, "ci.yml").expect("the run");
+    let seen = (run.id, run.attempt, run.workflow.as_str(), run.conclusion);
+    assert_eq!(seen, (5, 2, "ci.yml", Some(Conclusion::Success)));
+    assert_eq!(run.changed.to_string(), "2026-12-18T10:07:00+00:00");
+    assert!(script.calls()[0].contains(&"repos/o/r/actions/runs/5".to_owned()));
 }
 
 /// `Gh::run_stand` tells whether a run waits for a person, who answered, and how it ended.
@@ -165,20 +183,27 @@ mod jobs {
     }
 
     #[test]
-    fn an_attempt_says_whether_it_had_a_machine_and_how_it_ended() {
+    fn an_attempt_says_whether_it_had_a_machine_how_it_ended_and_when() {
         let script = ScriptedGh::new(&[Answer::ok(
             r#"{"jobs": [
-                {"id": 11, "name": "Tests on macOS", "status": "completed", "conclusion": "failure", "run_attempt": 1, "runner_id": 1000006300},
+                {"id": 11, "name": "Tests on macOS", "status": "completed", "conclusion": "failure", "run_attempt": 1, "runner_id": 1000006300, "started_at": "2026-12-20T09:51:00Z", "completed_at": "2026-12-20T09:58:00Z"},
                 {"id": 12, "name": "Tests on macOS", "status": "completed", "conclusion": "cancelled", "run_attempt": 2, "runner_id": 0},
                 {"id": 13, "name": "Tests on macOS", "status": "queued", "conclusion": null, "run_attempt": 3, "runner_id": null}
             ]}"#,
         )]);
         let attempts = script.gh().job_attempts(&repo("o/r"), 5).expect("the attempts");
         let attempt = |attempt, machine, conclusion| JobAttempt {
+            id: 10 + attempt,
             name: "Tests on macOS".into(),
             attempt,
             machine,
+            status: match attempt {
+                3 => RunStatus::Open("queued".into()),
+                _ => RunStatus::Completed,
+            },
             conclusion,
+            started: (attempt == 1).then(|| "2026-12-20T09:51:00+00:00".parse().expect("a time")),
+            ended: (attempt == 1).then(|| "2026-12-20T09:58:00+00:00".parse().expect("a time")),
         };
         assert_eq!(
             attempts,
@@ -191,6 +216,65 @@ mod jobs {
         let argv = &script.calls()[0];
         assert!(argv.contains(&"repos/o/r/actions/runs/5/jobs?filter=all&per_page=100".to_owned()));
         assert!(argv.contains(&"--paginate".to_owned()));
+    }
+
+    /// GitHub's answers for four runs of this repository's macOS workflow, cut to a job's name, times and end.
+    /// Break: count a job cancelled on its machine as given up, or a run without jobs as one without a machine.
+    #[test]
+    fn a_runs_jobs_say_what_became_of_its_tests() {
+        let cases = [
+            (
+                "two tries were given up and the third passed",
+                include_str!("fixtures/run-jobs/51263689290.json"),
+                Tested::Passed,
+            ),
+            (
+                "three tries were given up",
+                include_str!("fixtures/run-jobs/51236801451.json"),
+                Tested::NoMachine,
+            ),
+            (
+                "the time limit cut the tests off",
+                include_str!("fixtures/run-jobs/51264710235.json"),
+                Tested::Red("Lints and tests on macOS".to_owned()),
+            ),
+            (
+                "a newer push came before it started",
+                include_str!("fixtures/run-jobs/51240823502.json"),
+                Tested::Open,
+            ),
+        ];
+        for (case, answer, tested) in cases {
+            let script = ScriptedGh::new(&[Answer::ok(answer)]);
+            let jobs = script.gh().job_attempts(&repo("o/r"), 5).expect("the attempts");
+            assert_eq!(Gate("macos").tested(1, &jobs), tested, "{case}");
+            let failed = Gate("macos").failed(1, &jobs);
+            let red = failed.first().map(|job| Tested::Red(job.name.clone()));
+            assert_eq!(
+                red,
+                Some(tested).filter(|tested| matches!(tested, Tested::Red(_))),
+                "{case}"
+            );
+        }
+    }
+
+    /// Break: keep the commit of the last pass, and what passed is named among what may have broken the branch.
+    #[test]
+    fn the_commits_merged_since_one_name_their_pull_requests() {
+        let answer = include_str!("fixtures/merged.json");
+        let merged = |after: Option<&str>| {
+            let script = ScriptedGh::new(&[Answer::ok(answer)]);
+            let head = "d".repeat(40).parse().expect("a sha");
+            let after = after.map(|after| after.repeat(40).parse().expect("a sha"));
+            let landed = script
+                .gh()
+                .merged(&repo("o/r"), &head, after.as_ref())
+                .expect("the commits");
+            landed.iter().map(Landed::to_string).collect::<Vec<_>>()
+        };
+        let (newest, own) = ("https://github.com/o/r/pull/12", "c".repeat(40));
+        assert_eq!(merged(Some("b")), [newest, &own]);
+        assert_eq!(merged(None), [newest, &own, "https://github.com/o/r/pull/10"]);
     }
 
     #[test]
@@ -230,5 +314,55 @@ mod numbers {
         }
         let read = runs(listed("5", "2")).expect("the runs");
         assert_eq!((read[0].id, read[0].attempt), (5, 2));
+    }
+}
+
+/// `Gh::run_file` reads the one file of a run's artifact, which `gh` unpacks into a folder.
+mod run_file {
+    use super::*;
+    use co_fixtures::Program as _;
+    use co_github::Gh;
+    use tempfile::TempDir;
+
+    /// The bytes of each file the script unpacks.
+    const BYTES: u64 = 8;
+
+    /// What `run_file` gives of an artifact that holds `files`, for a reader of at most `most` bytes.
+    fn read(files: &[&str], most: u64) -> Result<String, GitHubError> {
+        let folder = TempDir::new().expect("a temporary folder");
+        let gh = folder.path().join("gh");
+        let written: String = files
+            .iter()
+            .map(|name| format!("printf 12345678 > \"$9/{name}\"\n"))
+            .collect();
+        gh.script(&format!(
+            "#!/bin/sh\n[ \"$*\" = \"run download 5 --repo o/r --name report --dir $9\" ] || exit 1\n{written}"
+        ))
+        .expect("an executable script");
+        Gh::new(gh).run_file(
+            &"https://github.com/o/r/actions/runs/5".parse().expect("a run"),
+            "report",
+            most,
+        )
+    }
+
+    /// Break: read the first of several.
+    #[test]
+    fn an_artifact_of_one_file_is_read() {
+        assert_eq!(read(&["report.json"], BYTES).expect("the file"), "12345678");
+        for files in [&[][..], &["a.json", "b.json"]] {
+            let refused = read(files, BYTES);
+            assert!(matches!(refused, Err(GitHubError::Shape { .. })), "{refused:?}");
+        }
+    }
+
+    /// Break: compare with `>=`, or not at all.
+    #[test]
+    fn a_file_past_its_reader_s_most_is_refused() {
+        let refused = read(&["report.json"], BYTES - 1);
+        assert!(
+            matches!(refused, Err(GitHubError::TooLarge { bytes: BYTES, .. })),
+            "{refused:?}"
+        );
     }
 }

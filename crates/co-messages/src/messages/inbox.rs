@@ -2,7 +2,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use co_core::At;
+use co_core::{At, PullRequestRef};
 
 use super::record::{MessageId, Sent, Until};
 use crate::envelope::Prompting;
@@ -24,15 +24,19 @@ pub struct Inbox {
 
 /// An ask of the member's: a message that waits in its queue until the member answers it, hands it on or parks it.
 #[derive(Clone, Debug, PartialEq, Eq)]
-struct Ask {
-    sent: Sent,
+pub(crate) struct Ask {
+    pub(crate) sent: Sent,
+    /// When the member first read it.
+    pub(crate) read: Option<At>,
     /// The event a park waits for, until it comes.
     parked: Option<Until>,
+    /// Whether the member ever parked it.
+    kept: bool,
 }
 
 impl Ask {
     /// Whether it stands in the queue at `now`: never parked, or its park's event came.
-    fn queued(&self, now: At) -> bool {
+    pub(crate) fn queued(&self, now: At) -> bool {
         match &self.parked {
             None => true,
             Some(Until::Time(at)) => *at <= now,
@@ -41,11 +45,11 @@ impl Ask {
     }
 }
 
-/// What names a message the member has not got yet: the highest id it got, and the read marks past it.
+/// What names a message the member has not got yet: the highest id it got, and the read marks past it, each with its moment.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 struct Ahead {
     got: Option<MessageId>,
-    read: BTreeSet<MessageId>,
+    read: BTreeMap<MessageId, At>,
 }
 
 impl Inbox {
@@ -53,7 +57,7 @@ impl Inbox {
     pub(crate) fn got(&mut self, sent: &Sent, place: u64) {
         self.place = Some(place);
         self.ahead.got = self.ahead.got.max(Some(sent.id));
-        if !self.ahead.read.contains(&sent.id) {
+        if !self.ahead.read.contains_key(&sent.id) {
             self.unread.insert(place, sent.clone());
             self.places.insert((sent.id, place));
         }
@@ -63,19 +67,30 @@ impl Inbox {
     pub(crate) fn add_ask(&mut self, sent: &Sent) {
         self.asks.push(Ask {
             sent: sent.clone(),
+            read: self.ahead.read.get(&sent.id).copied(),
             parked: None,
+            kept: false,
         });
     }
 
-    /// The member's read mark of a message: each unread one with its id leaves, found through `places`.
-    pub(crate) fn read(&mut self, id: MessageId) {
+    /// The member's read mark at `at` of a message: each unread one with its id leaves, found through `places`, and its
+    /// open ask keeps the first mark's moment.
+    pub(crate) fn read(&mut self, id: MessageId, at: At) {
         if self.ahead.got.is_none_or(|got| id > got) {
-            self.ahead.read.insert(id);
+            self.ahead.read.entry(id).or_insert(at);
+        }
+        if let Some(ask) = self.asks.iter_mut().find(|a| a.sent.id == id) {
+            ask.read.get_or_insert(at);
         }
         while let Some(place) = self.unread_place(id) {
             self.places.remove(&(id, place));
             self.unread.remove(&place);
         }
+    }
+
+    /// Whether the member has a message `id` it has not read.
+    pub fn waits(&self, id: MessageId) -> bool {
+        self.unread_place(id).is_some()
     }
 
     /// The place in the log of the first unread message with id `id`.
@@ -95,7 +110,26 @@ impl Inbox {
     pub(crate) fn park(&mut self, id: MessageId, until: &Until) {
         if let Some(ask) = self.asks.iter_mut().find(|a| a.sent.id == id) {
             ask.parked = Some(until.clone());
+            ask.kept = true;
         }
+    }
+
+    /// Whether the member ever parked its open ask `id`: it said when it comes back to it.
+    pub fn kept(&self, id: MessageId) -> bool {
+        self.asks.iter().any(|a| a.sent.id == id && a.kept)
+    }
+
+    /// What its open ask `id` is parked for at `now`; none for one that stands in the queue.
+    pub fn parked(&self, id: MessageId, now: At) -> Option<&Until> {
+        let ask = self.asks.iter().find(|ask| ask.sent.id == id && !ask.queued(now))?;
+        ask.parked.as_ref()
+    }
+
+    /// Whether an ask of the member's not resolved yet, parked or not, links `pr`.
+    pub(crate) fn asked_about(&self, pr: &PullRequestRef) -> bool {
+        self.asks
+            .iter()
+            .any(|a| PullRequestRef::linked(&a.sent.text).any(|linked| linked == *pr))
     }
 
     /// Parks each ask parked until `event` until `instead`.
@@ -131,6 +165,11 @@ impl Inbox {
     /// whose event came, in the order logged.
     pub fn queue(&self, now: At) -> impl Iterator<Item = &Sent> {
         self.asks.iter().filter(move |a| a.queued(now)).map(|a| &a.sent)
+    }
+
+    /// Its asks not resolved yet, parked or not, in the order logged.
+    pub(crate) fn open(&self) -> impl Iterator<Item = &Ask> {
+        self.asks.iter()
     }
 
     /// The member's ask `id` it has not resolved, parked or not: the one an answer, a hand or a park of it names.

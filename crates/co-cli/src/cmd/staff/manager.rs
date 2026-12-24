@@ -2,11 +2,12 @@
 //! decisions in force on the open tasks, as whole lines within one hook's output.
 
 use co_core::company::OWNER;
-use co_core::{At, HookRoom, MANAGER};
+use co_core::{At, HookRoom, MANAGER, OneLine as _, TaskId};
 use co_ledger::Day;
 use co_ledger::decisions::Ledger;
 use co_ledger::needs::Question;
 use co_messages::queue::Item;
+use co_store::raised::TaskQuestions;
 use co_store::store::Store;
 use co_store::task::{Task, Tasks};
 use jiff::Timestamp;
@@ -16,6 +17,7 @@ use std::collections::BTreeSet;
 use std::fmt;
 
 use crate::cmd::ledger::LedgerError;
+use crate::cmd::staff::Stands;
 
 /// What a manager reads.
 pub(crate) struct ManagerCard<'c> {
@@ -48,31 +50,31 @@ struct LeftOut<'c> {
 }
 
 impl<'c> ManagerCard<'c> {
-    /// The card over `store` for a manager whose queue holds `queue`, or did not read.
-    pub(crate) fn of(
-        store: &Store,
-        queue: Result<Vec<Item>, impl fmt::Display>,
-        co: &'c str,
-    ) -> Result<ManagerCard<'c>, LedgerError> {
+    /// The card over `store` for a manager of whom the daemon tells `stands`.
+    pub(crate) fn of(store: &Store, stands: &dyn Stands, co: &'c str) -> Result<ManagerCard<'c>, LedgerError> {
         let every = store.tasks()?.tasks;
         let tasks: Vec<&Task> = every.iter().filter(|task| task.open()).collect();
-        let mut open = match queue {
+        let mut open = match stands.items() {
             Ok(items) => items.iter().map(|item| Queued(item).to_string()).collect(),
             Err(why) => vec![format!("{why}; run `{co} msg inbox`")],
         };
+        let ids: Vec<TaskId> = tasks.iter().filter_map(|task| task.id.parse().ok()).collect();
+        let questions = stands.questions(&ids).unwrap_or_else(|why| {
+            open.push(format!("whether a question holds a task is not known: {why}"));
+            TaskQuestions::default()
+        });
         let mut blocks: Vec<(At, String)> = Vec::new();
         for task in &tasks {
-            for (id, blocker) in &task.blockers {
-                if blocker.body.to == MANAGER && !task.resolutions.contains_key(id) {
-                    blocks.push((blocker.at, format!("{} {id}: {}", task.id, blocker.body.what)));
-                }
+            for raised in questions.holding(task).iter().filter(|raised| raised.to == MANAGER) {
+                let what = raised.what().unwrap_or_default();
+                blocks.push((raised.since, format!("{} {}: {what}", task.id, raised.id)));
             }
         }
         let asked = Question::open(store, &tasks)?
             .into_iter()
             .map(|ask| (ask.since, format!("{} {}", ask.task, ask.what)))
             .collect();
-        for (who, mut waiting) in [("you", blocks), (OWNER, asked)] {
+        for (who, mut waiting) in [("you", blocks), (&*OWNER, asked)] {
             waiting.sort_by_key(|(since, _)| Reverse(*since));
             open.extend(waiting.into_iter().map(|(since, what)| {
                 let day = Day::from(Timestamp::from(since).to_zoned(TimeZone::UTC).date());
@@ -135,7 +137,7 @@ impl Section {
         room.take(&text);
         let mut fit = 0;
         for line in &self.lines {
-            let line = format!("  {}\n", line.split_whitespace().collect::<Vec<_>>().join(" "));
+            let line = format!("  {}\n", line.one_line());
             if !room.take(&line) {
                 break;
             }

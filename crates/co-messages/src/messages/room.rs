@@ -3,14 +3,15 @@
 
 use std::collections::BTreeMap;
 use std::process;
-use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Condvar, Mutex, MutexGuard, OnceLock};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, OnceLock, PoisonError};
 use std::time::Instant;
 
-use co_core::{At, PullRequestRef, RunRef};
+use co_core::{At, Deadline as _, PullRequestRef, Refusal, RunRef, Sha, TaskId};
+use co_store::raised::{TaskQuestions, TellsQuestions};
 
 use super::mailroom::{Mailroom, MailroomError, Tail};
-use super::record::{Ending, Merge, MessageId, Record, RunNow};
+use super::record::{Ending, Merge, MessageId, Record, RunNow, Sent};
 
 /// The daemon's [`Mailroom`], shared by every `msg.*` answer.
 pub struct Room {
@@ -24,6 +25,83 @@ pub struct Room {
     /// How many normal turn ends members' Stop hooks counted (`msg.ended`) since the daemon started: each says a
     /// session got an answer from its plan.
     served: AtomicU64,
+    moves: Moves,
+    /// Whether the changes outside the mailroom are heard no more, so the counts in `moves` stand still.
+    deaf: AtomicBool,
+    /// The pull requests that conflict with their base.
+    mending: Mutex<BTreeMap<PullRequestRef, Mending>>,
+}
+
+/// Who mends a pull request's conflict with its base.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Mending {
+    /// The head that conflicts. At another one nobody has tried it yet.
+    pub head: Sha,
+    /// The member's name.
+    pub by: String,
+}
+
+/// A part of the company's state that changes outside the mailroom.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Part {
+    /// The tasks and the decisions.
+    Store,
+    /// The members' sessions.
+    Staff,
+    /// The pull requests, as GitHub tells of them.
+    Prs,
+    /// Where the buttons of the owner's list stand.
+    Buttons,
+    /// Which pull requests conflict with their base, and who mends them.
+    Conflicts,
+    /// The owner's answers to the items of the list.
+    Answers,
+    /// What the owner's page never shows.
+    Unnamed,
+    /// Whether this machine builds quietly.
+    Quiet,
+    /// The last look at the machine's disk.
+    Disk,
+    /// The deployments that go on.
+    Deploys,
+}
+
+/// How often each part changed since the daemon started.
+#[derive(Default)]
+struct Moves {
+    store: AtomicU64,
+    staff: AtomicU64,
+    prs: AtomicU64,
+    buttons: AtomicU64,
+    conflicts: AtomicU64,
+    answers: AtomicU64,
+    unnamed: AtomicU64,
+    quiet: AtomicU64,
+    disk: AtomicU64,
+    deploys: AtomicU64,
+}
+
+impl Moves {
+    fn of(&self, part: Part) -> &AtomicU64 {
+        match part {
+            Part::Store => &self.store,
+            Part::Staff => &self.staff,
+            Part::Prs => &self.prs,
+            Part::Buttons => &self.buttons,
+            Part::Conflicts => &self.conflicts,
+            Part::Answers => &self.answers,
+            Part::Unnamed => &self.unnamed,
+            Part::Quiet => &self.quiet,
+            Part::Disk => &self.disk,
+            Part::Deploys => &self.deploys,
+        }
+    }
+}
+
+impl TellsQuestions for Room {
+    fn of(&self, tasks: &[TaskId]) -> Result<TaskQuestions, Refusal> {
+        Ok(self.read(|mailroom| mailroom.questions().of(tasks)))
+    }
 }
 
 impl Room {
@@ -44,6 +122,9 @@ impl Room {
             opened: Condvar::new(),
             waiting: Mutex::default(),
             served: AtomicU64::new(0),
+            moves: Moves::default(),
+            deaf: AtomicBool::new(false),
+            mending: Mutex::default(),
         }
     }
 
@@ -66,9 +147,63 @@ impl Room {
     /// Counts a member's normal turn end, and wakes every waiter to look again.
     pub fn serve(&self) {
         self.served.fetch_add(1, Ordering::SeqCst);
-        // Taken and let go so no waiter looks between the count and the wake and sleeps past it.
-        drop(self.lock());
-        self.changed.notify_all();
+        self.wake();
+    }
+
+    /// Counts a change of `part`, and wakes every waiter to look again.
+    pub fn moved(&self, part: Part) {
+        self.moves.of(part).fetch_add(1, Ordering::SeqCst);
+        self.wake();
+    }
+
+    /// How many changes of `part` [`Room::moved`] counted.
+    pub fn moves(&self, part: Part) -> u64 {
+        self.moves.of(part).load(Ordering::SeqCst)
+    }
+
+    /// Takes `found` for every pull request that conflicts with its base now. Another answer than the last is
+    /// a change.
+    pub fn conflicts(&self, found: BTreeMap<PullRequestRef, Mending>) {
+        let mut mending = self.mending.lock().unwrap_or_else(PoisonError::into_inner);
+        let news = *mending != found;
+        *mending = found;
+        drop(mending);
+        if news {
+            self.moved(Part::Conflicts);
+        }
+    }
+
+    /// Who mends the conflict that `pr` has at `head`; none where none is known.
+    pub fn mended_by(&self, pr: &PullRequestRef, head: &Sha) -> Option<String> {
+        let mending = self.mending.lock().unwrap_or_else(PoisonError::into_inner);
+        mending
+            .get(pr)
+            .filter(|mending| mending.head == *head)
+            .map(|mending| mending.by.clone())
+    }
+
+    /// Records that no change outside the mailroom is counted from now on, and wakes every waiter to look again.
+    pub fn deafen(&self) {
+        self.deaf.store(true, Ordering::SeqCst);
+        self.wake();
+    }
+
+    /// Whether [`Room::deafen`] said that such changes go uncounted.
+    pub fn deaf(&self) -> bool {
+        self.deaf.load(Ordering::SeqCst)
+    }
+
+    /// Wakes every waiter to look at what changed outside the mailroom. Before the open nobody waits here, and the
+    /// caller goes on: whoever waits for the open looks after it.
+    pub fn wake(&self) {
+        let opening = self.opening.lock().unwrap_or_else(|_| Room::poisoned());
+        let opened = self.mailroom.get();
+        drop(opening);
+        if let Some(opened) = opened {
+            // Taken and let go so no waiter looks between the change and the wake and sleeps past it.
+            drop(opened.lock());
+            self.changed.notify_all();
+        }
     }
 
     /// How many normal turn ends [`Room::serve`] counted.
@@ -80,6 +215,14 @@ impl Room {
     /// `look` reads memory alone: no file, subprocess or network, and no formatting of the reply.
     pub fn read<T>(&self, look: impl FnOnce(&Mailroom) -> T) -> T {
         look(&self.lock())
+    }
+
+    /// The message `id`, read from the log; none where it holds none.
+    pub(crate) fn message(&self, id: MessageId) -> Result<Option<Sent>, Refusal> {
+        self.read(|mailroom| mailroom.line(id))
+            .map(|line| line.message())
+            .transpose()
+            .map_err(|e| Refusal::new(format!("the daemon's log cannot be read: {e}")))
     }
 
     /// What `publish` answers once the records `stage` picks are on disk and folded in. One append runs at a time,
@@ -180,10 +323,7 @@ impl Room {
             if let Some(found) = ready(&mailroom) {
                 break Some(found);
             }
-            let Some(left) = deadline
-                .checked_duration_since(Instant::now())
-                .filter(|left| !left.is_zero())
-            else {
+            let Some(left) = deadline.left() else {
                 break None;
             };
             mailroom = self

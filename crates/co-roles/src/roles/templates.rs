@@ -2,10 +2,10 @@
 //! the values co fills in.
 
 use std::fs;
-use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 
-use co_core::{Build, Template};
+use co_core::{Build, IfThere as _};
+use co_store::Template;
 
 use super::personality::PersonalityError;
 
@@ -91,7 +91,7 @@ impl Part {
         path: "shared/skills.md",
         blanks: &[],
     };
-    /// The lines each review finding ends with, which `co fidelity` reads.
+    /// The lines each review finding ends with.
     pub const TAGS: Part = Part {
         path: "shared/tags.md",
         blanks: &[],
@@ -185,11 +185,10 @@ impl Templates {
     /// What the role `key` looks for in a review, `brief/lens/<key>.md`; no text for a role without the file.
     pub fn lens(&self, key: &str) -> Result<String, PersonalityError> {
         let path = self.0.join("brief").join("lens").join(format!("{key}.md"));
-        match fs::read_to_string(&path) {
-            Ok(text) => Ok(text),
-            Err(e) if e.kind() == ErrorKind::NotFound => Ok(String::new()),
-            Err(e) => Err(PersonalityError::io(&path)(e)),
-        }
+        let text = fs::read_to_string(&path)
+            .if_there()
+            .map_err(PersonalityError::io(&path))?;
+        Ok(text.unwrap_or_default())
     }
 
     /// Why a part cannot be filled in: its file is missing, or has a blank co does not know.

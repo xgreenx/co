@@ -1,0 +1,35 @@
+//! What the owner's page shows of the company's tasks and of what its members learned. Each route answers any caller
+//! on the daemon's socket, and leaves out whole every record that names what `page.toml` lists.
+
+#![deny(dead_code)]
+#![deny(missing_docs)]
+#![deny(
+    clippy::expect_used,
+    clippy::panic,
+    clippy::print_stderr,
+    clippy::print_stdout,
+    clippy::unwrap_used
+)]
+
+pub mod day;
+pub mod decisions;
+pub mod deploys;
+pub mod disk;
+pub mod follow;
+pub mod history;
+pub mod link;
+pub mod look;
+pub mod machine;
+pub mod members;
+pub mod notes;
+pub mod place;
+pub mod plans;
+mod reader;
+pub mod roles;
+pub mod rows;
+pub mod steps;
+pub mod switches;
+pub mod talk;
+pub mod tasks;
+pub mod waits;
+pub mod wishes;

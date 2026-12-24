@@ -5,6 +5,7 @@ use std::fs::{self, File};
 use std::io::{self, BufRead as _, BufReader, Seek as _, SeekFrom};
 use std::path::PathBuf;
 
+use co_core::IfThere as _;
 use serde::Deserialize;
 use serde::de::IgnoredAny;
 
@@ -37,12 +38,9 @@ impl Refusals {
     /// shorter than what was read. A new
     /// conversation's first prompt comes before its transcript: nothing is read of it yet.
     pub fn take(&self) -> io::Result<Vec<ToolCall>> {
-        let mut file = match File::open(&self.transcript) {
-            Err(error) if error.kind() == io::ErrorKind::NotFound => {
-                Kept(&self.read).replace(b"0")?;
-                return Ok(Vec::new());
-            }
-            file => file?,
+        let Some(mut file) = File::open(&self.transcript).if_there()? else {
+            Kept(&self.read).replace(b"0")?;
+            return Ok(Vec::new());
         };
         let length = file.metadata()?.len();
         let Some(from) = self.from().filter(|from| *from <= length) else {

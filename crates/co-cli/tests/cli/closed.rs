@@ -1,0 +1,854 @@
+//! `co hook write` over a Bash line that names a path the settings close: which lines are refused, which run, and what
+//! the member reads.
+
+use std::collections::BTreeMap;
+use std::error::Error;
+use std::ffi::OsString;
+use std::fs::{self, Permissions};
+use std::os::unix::fs::{PermissionsExt as _, symlink};
+use std::path::Path;
+use std::process::ExitCode;
+use std::time::{Duration, Instant};
+
+use co_cli::cmd::hook::write::WriteHook;
+use co_cli::{Company, Context};
+use co_core::{Build, Env, SystemClock};
+use co_store::roster::{Change, FOLDER};
+use serde::Deserialize;
+use tempfile::TempDir;
+
+type Outcome = Result<(), Box<dyn Error>>;
+
+/// One path closed to reading and one to a change alone, beside a rule that closes no path.
+const SETTINGS: &str = r#"{"permissions":{"deny":["Read(~/.vault/**)","Read(~/.keyrc)","Read(//open/safe/**)","Edit(/ledger/*.toml)","SomeTool"]}}"#;
+
+/// A home, a company's checkout and a store of one developer.
+struct Desk {
+    home: TempDir,
+    main: TempDir,
+    tasks: TempDir,
+}
+
+impl Desk {
+    /// The desk whose `.claude/settings.json` is `settings`, with the refusal on.
+    fn open(settings: &str) -> Result<Desk, Box<dyn Error>> {
+        let desk = Desk {
+            home: tempfile::tempdir()?,
+            main: tempfile::tempdir()?,
+            tasks: tempfile::tempdir()?,
+        };
+        for folder in [".git", ".claude", "build", "ledger"] {
+            fs::create_dir(desk.main.path().join(folder))?;
+        }
+        fs::write(desk.main.path().join(".git/HEAD"), "ref: refs/heads/main\n")?;
+        fs::write(desk.main.path().join(".claude/settings.json"), settings)?;
+        fs::write(desk.main.path().join("build/memory.toml"), "only_way = true\n")?;
+        desk.switch("closed = true\n")?;
+        let hired = Change::Hired {
+            at: "2026-12-22T08:00:00+00:00".parse()?,
+            session: "local_developer".to_owned(),
+            name: "dry-developer".to_owned(),
+            role: "developer".to_owned(),
+            harness: "claude".to_owned(),
+        };
+        let folder = desk.tasks.path().join(FOLDER);
+        fs::create_dir_all(&folder)?;
+        fs::write(folder.join("events.jsonl"), format!("{}\n", hired.line()?))?;
+        Ok(desk)
+    }
+
+    fn switch(&self, shell: &str) -> Outcome {
+        Ok(fs::write(self.main.path().join("build/shell.toml"), shell)?)
+    }
+
+    /// What the hook answers to the Bash call of `line` in the checkout; none when it says nothing.
+    fn answer(&self, line: &str) -> Result<Option<Decision>, Box<dyn Error>> {
+        // The real path: macOS's temporary folder is a link.
+        self.answer_in(&self.main.path().canonicalize()?, line)
+    }
+
+    fn answer_in(&self, cwd: &Path, line: &str) -> Result<Option<Decision>, Box<dyn Error>> {
+        self.answer_to(
+            "Bash",
+            cwd,
+            &format!(r#"{{"command":{}}}"#, serde_json::to_string(line)?),
+        )
+    }
+
+    /// What the hook answers to a call of `tool` with `input` in a session that stands in `cwd`.
+    fn answer_to(&self, tool: &str, cwd: &Path, input: &str) -> Result<Option<Decision>, Box<dyn Error>> {
+        let env = Env(BTreeMap::from(
+            [
+                ("HOME", self.home.path().as_os_str()),
+                ("CO_STORE", self.tasks.path().as_os_str()),
+                ("CLAUDE_CODE_HOST_SESSION_ID", "local_developer".as_ref()),
+            ]
+            .map(|(name, value)| (OsString::from(name), value.to_owned())),
+        ));
+        let mut out = Vec::new();
+        let mut ctx = Context {
+            company: Company::new(&env, Build::at(self.main.path().join("build")), SystemClock),
+            out: &mut out,
+        };
+        let cwd = serde_json::to_string(cwd)?;
+        let input =
+            format!(r#"{{"hook_event_name":"PreToolUse","cwd":{cwd},"tool_name":"{tool}","tool_input":{input}}}"#);
+        assert_eq!(WriteHook {}.answer(&mut ctx, &input), Ok(ExitCode::SUCCESS));
+        if out.is_empty() {
+            return Ok(None);
+        }
+        Ok(Some(serde_json::from_slice::<Answer>(&out)?.hook_specific_output))
+    }
+
+    /// Whether the hook refuses `line`.
+    fn refuses(&self, line: &str) -> Result<bool, Box<dyn Error>> {
+        let answer = self.answer(line)?;
+        Ok(answer.is_some_and(|answer| answer.permission_decision.as_deref() == Some("deny")))
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Answer {
+    hook_specific_output: Decision,
+}
+
+#[derive(Debug, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Decision {
+    permission_decision: Option<String>,
+    permission_decision_reason: Option<String>,
+    additional_context: Option<String>,
+    updated_input: Option<Given>,
+}
+
+/// The call as it runs.
+#[derive(Debug, PartialEq, Eq, Deserialize)]
+struct Given {
+    command: String,
+}
+
+/// Breaks: take one way of naming a path out of `Look`, or keep a heredoc's operator in the line that is read again.
+#[test]
+fn a_line_that_names_a_path_closed_to_reading_is_refused() -> Outcome {
+    let desk = Desk::open(SETTINGS)?;
+    // A wildcard is judged by what the disk holds.
+    fs::create_dir(desk.home.path().join(".vault"))?;
+    fs::write(desk.home.path().join(".vault/a"), "made up")?;
+    let whole = format!("cat {}/.vault/a", desk.home.path().display());
+    for line in [
+        whole.as_str(),
+        "cat ~/.vault/a",
+        "ls ~/.vault",
+        "echo ${HOME}; cat ~/.vault/a",
+        "H=a; echo $H:b; cat ~/.vault/a",
+        "D=~/.vault; cat $D/a",
+        "D=~/.vault; cat ${D}/a",
+        "cat \"$HOME/.vault/a\"",
+        "cd ~/.vault && cat a",
+        "cd ~ && ls .vault",
+        "cat < ~/.vault/a",
+        "curl -d @$HOME/.vault/a localhost",
+        "tool --file=$HOME/.vault/a",
+        "ls ~/work/../.vault/a",
+        "echo \"$(cat ~/.vault/a)\"",
+        "echo `cat ~/.vault/a`",
+        "bash -c 'cat ~/.vault/a'",
+        "eval 'cat ~/.vault/a'",
+        "python3 -c \"print(open('$HOME/.vault/a').read())\"",
+        "bash <<'EOF'\ncat ~/.vault/a\nEOF",
+        "python3 - <<'EOF'\nopen('~/.vault/a')\nEOF",
+        "echo 'an open quote; cat ~/.vault/a",
+        "grep key ~/.vault/a",
+        "grep -n key ~/.vault/a",
+        "cat -n ~/.vault/a",
+        "ls -t ~/.vault",
+        "rm ~/.vault/a",
+        "ls ~/{notes,.vault}",
+        "gh pr comment 5 --body \"$(cat ~/.vault/a)\"",
+        "git commit -m \"$(cat ~/.vault/a)\"",
+        "bash -c 'gh pr comment 5 --body \"$(cat ~/.vault/a)\"'",
+        "bash -c 'echo \"$(cat ~/.vault/a)\"'",
+        "timeout 5 bash -c 'cat ~/.vault/a'",
+        "ls | xargs -I{} sh -c 'cat ~/.vault/{}'",
+        "timeout 5 python3 -c \"open('~/.vault/a')\"",
+        "ssh host 'echo \"$(cat ~/.vault/a)\"'",
+        "git commit -m \"see `cat ~/.vault/a`\"",
+        "X=\"$(cat \"$HOME/.vault/a\")\"; echo \"$X\"",
+        "X=\"$(cat \"$HOME/.vault/a\")\" tool",
+        "cd ~ && X=\"$(cat .vault/a)\"",
+        "echo \"a $(echo \"b)\" $(cat ~/.vault/a))\"",
+        "gh pr comment 5 --body-file - <<EOF\nit's $(cat ~/.vault/a)\nEOF",
+        "ls ~/{a,{b,.vault}}/c",
+        "for d in ~/notes ~/.vault; do ls $d; done",
+        "T=$(ls ~/.vault); echo $T",
+        "export X=~/a:$PATH; ls ~/.vault",
+        "VAULT=~/.vault program",
+        "CI=1 VAULT=$HOME/.vault/a program",
+        "export VAULT=~/.vault",
+        "cd; cat .vault/a",
+        "cd && cat .vault/a",
+        "cat<~/.vault/a",
+        "<~/.vault/a cat",
+        "< ~/.vault/a cat",
+        "~/.vault/a",
+        "cat ~/.VAULT/a",
+        "cat <<<\"$(cat ~/.vault/a)\"",
+        "cat ~/\\.vault/a",
+        "cat ~//.vault/a",
+        "cat ~/./.vault/a",
+        "cat ~/\".vault\"/a",
+        "cat \"$HOME\"/.vault/a",
+        "cat \"$(echo ~)/.vault/a\"",
+        "echo a # it's\ncat ~/.vault/a",
+        "if true; then cat ~/.vault/a; fi",
+        "echo ~/.vault/a | xargs cat",
+        "echo ~/.vault/*",
+        "cat $(echo ~/.vault/a)",
+        "grep -A 3 key ~/.vault/a",
+        "grep -e key ~/.vault/a",
+        "grep -rnA3 key ~/.vault",
+        "grep -f ~/.vault/a notes",
+        "grep --file=$HOME/.vault/a notes",
+        "rg -g '*.md' key ~/.vault",
+        "rg --files ~/.vault | xargs cat",
+        "git log -S key -- ~/.vault/a",
+        "python3 -c \"from pathlib import Path; print((Path.home()/'.vault/a').read_text())\"",
+        "python3 - <<E\nfrom pathlib import Path\np = Path.home() / \".vault\" / \"a\"\nE",
+        "python3 - <<E\nimport os\nopen(os.path.join(os.environ[\"HOME\"], \".vault/a\"))\nE",
+        "node -e \"fs.readFileSync(os.homedir()+'/.vault/a')\"",
+        "node -e \"fs.readFileSync(os.homedir()+'/.keyrc','utf8')\"",
+        "node --eval \"fs.readFileSync(os.homedir()+'/.vault/a')\"",
+        "node --print \"fs.readFileSync(os.homedir()+'/.vault/a')\"",
+        "ruby -e \"puts File.read(Dir.home + '/.vault/a')\"",
+        "rg -r x key ~/.vault",
+        "python3 -c \"open(Path.home()/'.keyrc', 'r')\"",
+        "gh pr comment 5 --body-file - <<E\nhi\nE\ncat ~/.vault/a",
+        "cat <<-'E'\nhi\nE\ncat ~/.vault/a",
+        "echo \"1 << n\"\ncat $HOME/.vault/a",
+        "tar -C ~ -cf a.tar .vault",
+        "tar cf a.tar --directory=$HOME .vault",
+        "cd ~ && tar cf a.tar notes .vault",
+        "git -C ~/work show ../.vault/a",
+        "node -p \"fs.readFileSync(os.homedir()+'/.vault/a')\"",
+        "node --eval=\"fs.readFileSync(os.homedir()+'/.vault/a')\"",
+        "perl -lne \"open(F, '$HOME/.vault/a')\"",
+        "cat ~/.vault/a\\ b",
+        "cat \"$HOME/.vault/a b\"",
+        "pushd ~ && cat .vault/a",
+        "cd ~ && pushd /tmp && popd && cat .vault/a",
+        "grep -r key ~",
+        "grep -rn key docs ~/",
+        "cd ~ && grep -R key .",
+        "cd ~ && grep --recursive key",
+        "rg key /open",
+        "cd /open && rg key",
+        "rg --hidden key ~",
+        "rg -uu key ~",
+        "find ~ -type f -exec cat {} +",
+        "cd /open; find . -not -path '*/notes/*' -exec cat {} +",
+        "cd /open; find . -path '*/notes/*'",
+        "python3 -c \"import glob; glob.glob('/open/*/a')\"",
+        "cp -R ~ /tmp/x",
+        "cp -a /open /tmp/x",
+        "rsync -a ~/ /tmp/x",
+        "ln -s ~ /tmp/x",
+        "ln -s /open",
+        "mv /open /tmp/x",
+        "tar czf a.tgz ~",
+        "tar -C ~ -cf a.tar .",
+        "tar --create --file=a.tar ~",
+        "zip -qr a.zip ~",
+        "cat ~/.v*/a",
+        "cat ~/.vaul?/a",
+        "cat ~/.[v]ault/a",
+        "cat /open/*",
+        "ls /open/* | xargs cat",
+        "ls /open/* | while read a; do cat $a; done",
+        "cat /**/a",
+        "grep -r --include='*.md' key /open",
+        "grep -r --include='.key*' key ~",
+        "grep -r key /op*",
+        "grep -r --exclude-dir=node_modules key ~",
+        "grep -r --exclude-dir node_modules key ~",
+        "grep -r --exclude-dir={node_modules,.git} key ~",
+        "grep -r --exclude-dir=.vault key ~",
+        "grep -r --exclude=safe key /open",
+        "rg --hidden -g '!node_modules' key ~",
+        "tar czf a.tgz --exclude=node_modules /open",
+        "rsync -a --exclude target /open /tmp/x",
+        "zip -r a.zip /open -x '*.png'",
+        "find /open -type f -not -name '*.png' -exec cat {} +",
+        "find /open -not -name safe -exec cat {} +",
+        "find /open -not -path '*/safe' -exec cat {} +",
+        "find /open -name node_modules -prune -o -type f -exec cat {} +",
+        "find /open -name safe -o -name notes -prune -o -exec cat {} +",
+        "find ~ -name .vault -prune -o -not -name '*.png' -exec cat {} +",
+        "grep -r key /{notes,open}",
+        "cat $(ls -t /open/*/* | head -1)",
+        "cat \"$(echo /open/*/a)\"",
+        "for a in $(ls /open/*/*); do cat $a; done",
+        // The program matches each of these against something else than the closed path.
+        "cd /; zip -r a.zip open -x safe",
+        "cd /; zip -r a.zip open -x 'safe/*'",
+        "cd /; zip -r a.zip open -x '*/safe'",
+        "zip -9r a.zip /open",
+        "cd /; find $PWD/open -type f -not -path './safe/*' -exec cat {} +",
+        "cd /; find $PWD/open -type f -not -path './open/safe/*' -exec cat {} +",
+        "cd /; find open -type f -not -path 'safe/*' -exec cat {} +",
+        "cd /; find ./open -type f -not -path 'open/safe/*' -exec cat {} +",
+        "cd /; find open -path safe -prune -o -type f -exec cat {} +",
+        "find /open -not -path '*/safe/*.md' -exec cat {} +",
+        "find /open -not -path '*/safe/*/*' -exec cat {} +",
+        "cd /; tar czf a.tgz --exclude=notes/safe open",
+        "cd /; tar czf a.tgz --exclude=/safe open",
+        "rsync -a --exclude=notes/safe /open /tmp/x",
+        "rsync -a --exclude=/safe /open /tmp/x",
+        "rsync -a --exclude='*/safe' /open/ /tmp/x",
+        "rsync -a --exclude='o*e' /open /tmp/x",
+        "rsync -a --exclude='safe/**' /open /tmp/x",
+        "rsync -a --exclude='**/safe' /open/ /tmp/x",
+        "rsync -a --exclude='*/.vault' --exclude=.keyrc ~/ /tmp/x",
+        "rsync -a --exclude='*/.vault' --exclude=.keyrc ~/. /tmp/x",
+        "rsync -a --exclude='**/safe/**' /open/ /tmp/x",
+        "rsync -a --include='o**' --exclude=safe /open/ /tmp/x",
+        "cd /open; tar czf /tmp/a.tgz --exclude='*/safe' .",
+        "cd /open; tar czf /tmp/a.tgz --exclude='*/safe/*' .",
+        "cd /open; tar czf /tmp/a.tgz --exclude='**/safe/**' .",
+        "rsync -a --include='*/' --include='*.md' --exclude='*' /open /tmp/x",
+        "rsync -a --exclude=.vault --include='*.md' ~ /tmp/x",
+        "rg -g '!notes/safe' key /open",
+        "rg -g '!safe/*' key /open",
+        "grep -r --exclude-dir=notes/safe key /open",
+        "grep -r --exclude-dir=.vault --exclude-dir=.keyrc key ~",
+        "find ~ -name .vault -prune -o -not \\( -name '*.png' -o -name '*.jpg' \\) -exec cat {} +",
+        "find ~ \\( -name .git -o -name node_modules \\) -prune -o -type f -exec cat {} +",
+        "find /open -not \\( -name '*.png' -o -path '*/notes/*' \\) -exec cat {} +",
+        "find /open -not \\( -path '*/safe/*' -name '*.md' \\) -exec cat {} +",
+        // What `find` prints goes on to a command that opens it.
+        "find /open -type f | xargs cat",
+        "find -- /open -type f | xargs cat",
+        "find -L -- /open -type f -exec cat {} +",
+        "find /open -not -name '*.png' | xargs cat",
+        "f=$(find /open -type f | head -1); cat $f",
+        "find /open -name '*' -type f | xargs cat",
+        "find ~ -name .keyrc | xargs cat",
+        // Its files come before the folder that is pruned, or no test is asked at its depth.
+        "find -d /open -name safe -prune -o -type f -print | xargs cat",
+        "find /open -depth -name safe -prune -o -type f -print | xargs cat",
+        "find /open -mindepth 2 -name safe -prune -o -type f -print | xargs cat",
+        "find /open -type d -o -name safe -prune -o -type f -print | xargs cat",
+        "find ~ -name '.key*' | xargs cat",
+        "find /open -type f | while read test; do cat $test; done",
+        "find /open -not -type d | xargs cat",
+        "find /open ! -type d | xargs cat",
+        "find /open ! \\( -type d \\) | xargs cat",
+        "find /open -type d -o -type f | xargs cat",
+        "find /open -name a -o -type f | xargs cat",
+        "cat $(find /open -path '*notes/a.md')",
+        "find /open \\( -name a -o -type f \\) | xargs cat",
+        "find /open \\( -type d -o -type f \\) | xargs cat",
+        "find /open -type l | xargs cat",
+        "find -L /open -type f | xargs cat",
+        "find /open -path '*/o*' | xargs cat",
+        "find /open -type f | while read a; do cat $a; done",
+        "cat $(find /open -type f)",
+        "find /open -type f -ok cat {} \\;",
+        "cd /open; cat $PWD/safe/a",
+        "cd /open; cat $(pwd)/safe/a",
+        "cd /open; cat `pwd -P`/safe/a",
+        "cd /open; D=$(pwd); cat $D/safe/a",
+        "rm -rf /open",
+        "diff -r /open /tmp/x",
+    ] {
+        assert!(desk.refuses(line)?, "runs: {line}");
+    }
+    Ok(())
+}
+
+/// Breaks: judge the shell's own tools alone, or read a relative path from the session's folder.
+#[test]
+fn a_command_of_the_apps_terminal_is_judged_in_the_folder_it_names() -> Outcome {
+    let desk = Desk::open(SETTINGS)?;
+    let main = desk.main.path().canonicalize()?;
+    let home = serde_json::to_string(desk.home.path())?;
+    let asked = |input: &str| desk.answer_to("mcp__terminal__run_in_terminal", &main, input);
+    let refused = |answer: Option<Decision>| answer.and_then(|answer| answer.permission_decision);
+    let deny = Some("deny".to_owned());
+    assert_eq!(refused(asked(r#"{"command":"cat ~/.vault/a","title":"a"}"#)?), deny);
+    assert_eq!(
+        refused(asked(&format!(r#"{{"command":"cat .vault/a","cwd":{home}}}"#))?),
+        deny
+    );
+    assert_eq!(asked(r#"{"command":"cat .vault/a"}"#)?, None);
+    Ok(())
+}
+
+/// Break: count every word of a line, the text of a message among them.
+#[test]
+fn text_for_a_reader_and_a_path_beside_a_closed_one_run() -> Outcome {
+    let desk = Desk::open(SETTINGS)?;
+    for line in [
+        "git commit -m '~/.vault stays closed'",
+        "git commit -m ~/.vault",
+        "gh pr create --title ~/.vault",
+        "echo 'see ~/.vault/a'",
+        "grep -rn '.vault/a' src",
+        "grep -n ~/.vault notes.md",
+        "cat <<'EOF' > notes.md\nsee ~/.vault/a\nEOF",
+        "cat ~/.vaults/a",
+        "cat ~/notes/.vault.md",
+        "echo 'an open quote; ls ~/notes",
+        "NOTES=~/notes program",
+        "git commit -m \"$(cat <<'EOF'\nIt doesn't open ~/.vault/a) or `~/.vault/b`\nEOF\n)\"",
+        "git commit -m 'the text $(cat ~/.vault/a) runs nothing'",
+        "gh pr comment 5 --body-file - <<'EOF'\nrun $(cat ~/.vault/a)\nEOF",
+        "echo \"$(date) and $((1 + 2))\"",
+        "bash -c 'git commit -m \"see ~/.vault/a\"'",
+        "ls ~/{notes,vault}/.vault",
+        "find . -name a -exec cat {} +",
+        "grep -rn -A 3 '~/.vault' docs",
+        "grep -rnm5 '~/.vault/a' docs",
+        "grep -rn -e '~/.vault' docs",
+        "grep -rn --regexp='~/.vault' docs",
+        "rg -g '*.md' '~/.vault' docs",
+        "rg -r '' '~/.vault' docs",
+        "rg --replace '' '~/.vault' docs",
+        "co recall '~/.vault'",
+        "git grep -n '~/.vault' -- docs",
+        "git log -S '~/.vault' -- docs",
+        "git log --grep='~/.vault'",
+        "printf '%s\\n' '~/.vault'",
+        "MSG='it is closed (~/.vault/a) to all' tool",
+        "MSG='leave ~/.vault alone' tool",
+        "co recall 'what is ~/.vault for?'",
+        "rsync -a --exclude=.vault ~/notes /tmp/n",
+        "jq '.permissions' s.json | grep -c '~/.vault'",
+        "nc host.vault.internal 22",
+        "cd ~/w; find . -not -path '*/.vault/*'",
+        "cd /open; find . -not -path '*/notes/*'",
+        "cd /open; find . -type f ! -path './*/notes/*' | head",
+        "python3 -c \"import glob, sys; glob.glob(sys.argv[1] + '/**/a.md', recursive=True)\"",
+        "cd ~/w && grep -rn '.vault' docs",
+        "sort<notes",
+        "cd - && ls .vault",
+        "pushd ~ && popd && cat .vault/a",
+        "tar -C ~/notes -cf a.tar .vault",
+        "grep -C 3 key notes",
+        "grep key ~/*.md",
+        "grep -r key ~/notes",
+        "grep -r --exclude-dir=.vault --exclude=.keyrc key ~",
+        "grep -r --exclude-dir={node_modules,safe} key /open",
+        "grep -r --exclude-dir safe key /open",
+        "rg --hidden -g '!.vault' -g '!.keyrc' key ~",
+        "rg key ~",
+        "cd /open && ls | rg key",
+        "find ~ -name notes.md",
+        "find ~ \\( -name .vault -o -name .keyrc \\) -prune -o -exec cat {} +",
+        "find ~ -path '*/.vault' -prune -o -not -name .keyrc -exec cat {} +",
+        "find /open -not -path '*/safe/*' -exec cat {} +",
+        "find /open -name safe -prune -o -name '*.md' -exec cat {} +",
+        "ls ~",
+        "cp ~/notes ~",
+        "cp -R ~/notes ~",
+        "ln -s ~/notes ~",
+        "mv notes ~",
+        "rsync -a --exclude=.vault --exclude .keyrc ~ /tmp/x",
+        "tar czf a.tgz --exclude='safe/*' /open",
+        "zip -r a.zip /open -x 'node_modules/*' '*/safe/*'",
+        "cd /; zip -r a.zip open -x 'open/safe/*'",
+        "cd /open; zip -r a.zip . -x 'safe/*'",
+        "cd /; find $PWD/open -not -path \"$PWD/open/safe/*\" -exec cat {} +",
+        "cd /; find ./open -not -path './open/safe/*' -exec cat {} +",
+        "cd /open; find . -path ./safe -prune -o -exec cat {} +",
+        "find /open -not \\( -path '*/notes/*' -o -path '*/safe/*' \\) -exec cat {} +",
+        "find /open -not -path '*/safe/*' | xargs cat",
+        "find /open -type f | head",
+        "find /open -type d | xargs cat",
+        "find /open -name a.md | xargs cat",
+        "find ~ \\( -name .vault -o -name .keyrc \\) -prune -o -type f -print | xargs cat",
+        "find /open -type d -name safe -prune -o -type f -print | xargs cat",
+        "find /open -iname SAFE -prune -o -type f -print | xargs cat",
+        "find /open -path '*/n*' -name a.md | xargs cat",
+        "find /open -maxdepth 3 -name safe -prune -o -mtime -1 -type f -exec cat {} +",
+        "find /open -name node_modules -prune -o -name safe -prune -o -type f -print | xargs cat",
+        "find /open \\( -name safe -prune \\) -o -type f -print | xargs cat",
+        "find /open -mindepth 1 -name safe -prune -o -type f -print | xargs cat",
+        "find ~ \\( -name .vault -o -name .keyrc \\) -prune -o \\( -type f -print0 \\) | xargs -0 cat",
+        "f=$(find /open -name a.md | head -1); cat $f",
+        "find /open -type l | xargs -n 1 readlink",
+        "find /open -type f | xargs -n 1 basename",
+        "cd /open; grep -r --exclude-dir=safe key .",
+        "cd /; tar czf a.tgz --exclude=open/safe open",
+        "rsync -a --exclude=/safe /open/ /tmp/x",
+        "rsync -a --exclude=/.vault --exclude=/.keyrc ~/ /tmp/x",
+        "cd /open; cat $(pwd)/notes/a",
+        "rsync -a --exclude=/open/safe /open /tmp/x",
+        "rsync -a --exclude=safe/ /open /tmp/x",
+        "rsync -a --exclude='safe/***' /open /tmp/x",
+        "cd /open; tar czf /tmp/a.tgz --exclude=./safe .",
+        "cd /; tar czf /tmp/a.tgz --exclude='*/safe' ./open",
+        "rsync -a --exclude=.vault --exclude=.keyrc --include='*.md' ~ /tmp/x",
+        "rsync -a --include='*.md' --exclude='*' /open /tmp/x",
+        "cd /open; rg -g '!safe/*' key",
+        "rm -r ~/notes",
+        "rm /open",
+        "cd /; rg -g '!open/safe' key open",
+        "rg -g '!**/safe/**' key /open",
+        "echo \"$(du -sh /open/* | tail -1)\"",
+        "tar xzf a.tgz -C ~",
+        "tar -C ~ -czf a.tgz notes",
+        "zip -r a.zip ~/notes",
+        "ls /open/*",
+        "ls -d /open/* | head -3",
+        "cat ~/.k*/a",
+        "cat ~/*/a",
+        "ls ~/*",
+        "cat ~/.n*/a",
+        "ls ~/notes/**/a",
+        "tool 'see ~/.vault/a'",
+    ] {
+        assert!(!desk.refuses(line)?, "refused: {line}");
+    }
+    Ok(())
+}
+
+/// Breaks: read the commands inside a line however deep they stand, or none below a depth; fill in a value however long
+/// it is; keep each folder a line goes into; or judge a path, or a list in braces, of any length; or copy a
+/// command's words for each of them.
+#[test]
+fn a_long_line_is_judged_in_time() -> Outcome {
+    let desk = Desk::open(SETTINGS)?;
+    let deep = |inner: &str| (0..30).fold(inner.to_owned(), |inner, n| format!("cd d{n}; echo $({inner})"));
+    let started = Instant::now();
+    assert!(desk.refuses(&deep("cat ~/.vault/a"))?);
+    assert!(!desk.refuses(&deep("cat ~/notes"))?);
+    let cells = |n: usize| r#"{"a/b":[1,2,{"c":3}]},"#.repeat(n);
+    for line in [
+        format!("A=aaaaaaaaaa; {}echo $A > notes", "A=$A$A; ".repeat(25)),
+        format!("cat {}a", "a/".repeat(20_000)),
+        "cd a; ".repeat(1_000),
+        format!("ls {}", "{a,b}".repeat(1_000)),
+        format!("curl -d '{}' localhost", cells(500)),
+        format!("ls {}", "a ".repeat(10_000)),
+        format!("find . {} -print", "( ".repeat(20_000)),
+        format!("find . -name a {} | xargs cat", "-o -name a ".repeat(5_000)),
+        format!("ls {}", "bash ".repeat(2_000)),
+    ] {
+        assert!(!desk.refuses(&line)?, "refused: {line:.80}");
+        assert!(desk.refuses(&format!("{line}; cat ~/.vault/a"))?, "runs: {line:.80}");
+    }
+    let took = started.elapsed();
+    assert!(took < Duration::from_secs(5), "{took:?}");
+    Ok(())
+}
+
+/// Breaks: let `Find::passes_files` say yes always, or `Find::keeps_to` answer every usable test.
+#[test]
+fn a_find_leaves_a_file_out_only_where_no_way_through_its_tests_shows_it() -> Outcome {
+    // One closed file alone: another beside it would be the reason of a refusal.
+    let desk = Desk::open(r#"{"permissions":{"deny":["Read(~/.keyrc)"]}}"#)?;
+    for line in [
+        // A `-prune` holds for what it stops at, so the line prints that too, but for one half that shows alone.
+        "find ~ -name .keyrc -prune | xargs cat",
+        "find ~ -type f -name .keyrc -prune | xargs cat",
+        "find ~ -name .keyrc -prune -print | xargs cat",
+        "find ~ \\( -name .keyrc -prune \\) | xargs cat",
+        "cat $(find ~ -name .keyrc -prune)",
+        "find ~ -name .keyrc -prune , -print | xargs cat",
+        "find ~ \\( -name .keyrc -prune -o -name notes -print \\) -print | xargs cat",
+        "find ~ -name .keyrc -prune -o -name notes -print , -print | xargs cat",
+        "find ~ -name .keyrc -prune -type d -o -type f -print | xargs cat",
+        "find ~ -name .keyrc -prune -false -o -type f -print | xargs cat",
+        "find ~ -type d -name .keyrc -prune -o -type f -print | xargs cat",
+        "find ~ -name .keyrc -name notes -prune -o -type f -print | xargs cat",
+        "find ~ -name .keyrc ! -prune -o -type f -print | xargs cat",
+        "find ~ -name notes -o -type f | xargs cat",
+        "find ~ ! -name .keyrc -o -print -o -name notes -print | xargs cat",
+        "find ~ -path '*/.ke*' -print -o -name notes -print | xargs cat",
+        "find ~ -name .KEYRC -prune -o -type f -print | xargs cat",
+        "find ~ -type f -name .keyrc -prune -o -print | xargs cat",
+        "find ~ -name .keyrc -prune -exec cat {} +",
+        "find ~ -name .keyrc -prune -print -o -name notes -print | xargs cat",
+        "find ~ \\( -name .keyrc -prune -o -name notes.md \\) -print | xargs cat",
+    ] {
+        assert!(desk.refuses(line)?, "runs: {line}");
+    }
+    for line in [
+        "find ~ -name .keyrc -prune -o -print | xargs cat",
+        "find ~ -name .keyrc -prune -o -type f -exec cat {} +",
+        "find ~ -iname .KEYRC -prune -o -type f -print | xargs cat",
+        "find ~ \\( -name .keyrc -prune \\) -o -type f -print | xargs cat",
+        "find ~ -name notes -prune -o -name .keyrc -o -type f -print | xargs cat",
+        "find ~ -type f -o -name .keyrc -prune -o -print | xargs cat",
+        "find ~ -type f ! -name .keyrc -print | xargs cat",
+        "find ~ ! \\( -name .keyrc -o -name notes \\) | xargs cat",
+        "find ~ -name notes -print -o -name .keyrc -prune | xargs cat",
+        "find ~ -name notes ! -name .keyrc | xargs cat",
+        "find ~ -path '*/n*' -name a.md | xargs cat",
+    ] {
+        assert!(!desk.refuses(line)?, "refused: {line}");
+    }
+    // More brackets or turns than are worked out leave nothing out.
+    for (open, close) in [
+        ("\\( ".repeat(150), "\\) ".repeat(150)),
+        ("! ".repeat(150), String::new()),
+    ] {
+        let line = format!("find ~ ! -name .keyrc {open}-true {close}-o -print | xargs cat");
+        assert!(desk.refuses(&line)?, "runs: {line:.80}");
+    }
+    Ok(())
+}
+
+/// Breaks: hold a pattern against the closed path in small letters.
+#[test]
+fn a_pattern_leaves_out_the_closed_path_in_its_own_letters_alone() -> Outcome {
+    let desk = Desk::open(r#"{"permissions":{"deny":["Read(~/a/.KeyRc)","Read(//Open/Safe/**)"]}}"#)?;
+    for line in [
+        "find ~/a -name .keyrc -prune -o -type f -print | xargs cat",
+        "find ~/a -type f ! -name .keyrc | xargs cat",
+        "find /Open -name safe -prune -o -type f -print | xargs cat",
+        "find /Open -type f ! -path '*/safe/*' | xargs cat",
+        "find /open -type f ! -path '/Open/Safe/*' | xargs cat",
+        "grep -r --exclude-dir=safe key /Open",
+        "grep -r --exclude=.keyrc key ~/a",
+        "rg -g '!safe' key /Open",
+    ] {
+        assert!(desk.refuses(line)?, "runs: {line}");
+    }
+    for line in [
+        "find ~/a -name .KeyRc -prune -o -type f -print | xargs cat",
+        "find ~/a -type f ! -iname .keyrc | xargs cat",
+        "find /Open -name Safe -prune -o -type f -print | xargs cat",
+        "find /Open -type f ! -ipath '*/SAFE/*' | xargs cat",
+        "find /open -type f ! -path '/open/Safe/*' | xargs cat",
+        "grep -r --exclude-dir=Safe key /Open",
+        "grep -r --exclude=.KeyRc key ~/a",
+        "rg -g '!Safe' key /Open",
+    ] {
+        assert!(!desk.refuses(line)?, "refused: {line}");
+    }
+    Ok(())
+}
+
+/// Breaks: count a read, or leave one way of changing a file out of `Look::command`.
+#[test]
+fn a_path_closed_to_a_change_is_read_freely() -> Outcome {
+    let desk = Desk::open(SETTINGS)?;
+    for line in [
+        "cat ledger/a.toml",
+        "grep -n x ledger/a.toml",
+        "cp ledger/a.toml /tmp/a.toml",
+        "touch ledger/a.md",
+        "cd ledger && awk '$1>300.toml' notes",
+        "cd ledger && grep -o \"[a-z<>-]*.toml\" notes",
+    ] {
+        assert!(!desk.refuses(line)?, "refused: {line}");
+    }
+    for line in [
+        "echo x > ledger/a.toml",
+        "echo ${HOME}; echo x >> ledger/a.toml",
+        "awk '$1>300' notes>ledger/a.toml",
+        "echo \"a>b\" > ledger/a.toml",
+        "echo \\> >ledger/a.toml",
+        "echo x | tee ledger/a.toml",
+        "cp /tmp/a.toml ledger/a.toml",
+        "mv ledger/a.toml /tmp/a.toml",
+        "sed -i '' s/a/b/ ledger/a.toml",
+        "cd ledger && rm a.toml",
+        "touch ledger/a.toml",
+    ] {
+        assert!(desk.refuses(line)?, "runs: {line}");
+    }
+    Ok(())
+}
+
+/// Break: let the change of a line stand before its refusal.
+#[test]
+fn a_line_put_right_and_refused_stays_refused() -> Outcome {
+    let desk = Desk::open(SETTINGS)?;
+    desk.switch("closed = true\non = true\nmembers = [\"dry-developer\"]\n")?;
+    let right = desk.answer("git show $REV:crates/a.rs")?.ok_or("not put right")?;
+    assert_eq!(right.permission_decision, None);
+    let runs = right.updated_input.map(|given| given.command);
+    assert_eq!(runs.as_deref(), Some("git show ${REV}:crates/a.rs"));
+    let answer = desk
+        .answer("git show $REV:crates/a.rs; cat ~/.vault/a")?
+        .ok_or("runs")?;
+    assert_eq!(answer.permission_decision.as_deref(), Some("deny"));
+    assert_eq!(answer.updated_input, None);
+    Ok(())
+}
+
+/// Break: leave the path, the rule or the settings' own word out of the answer.
+#[test]
+fn the_member_reads_the_path_its_rule_and_what_to_do_instead() -> Outcome {
+    let desk = Desk::open(SETTINGS)?;
+    let text = "This command names ~/.vault/a, which `Read(~/.vault/**)` in .claude/settings.json closes to every \
+                session. Run it without that path. In a search, name the folders beside it, or leave out all that is in it: \
+                `--exclude-dir=NAME` in `grep`, `-not -path '*/NAME/*'` in `find`. What you need from there, ask your lead.";
+    let refused = |why: String| Decision {
+        permission_decision: Some("deny".to_owned()),
+        permission_decision_reason: Some(why),
+        additional_context: None,
+        updated_input: None,
+    };
+    assert_eq!(desk.answer("cat ~/.vault/a")?, Some(refused(text.to_owned())));
+    desk.switch("closed = true\n[instead]\n\"Read(~/.vault/**)\" = \"A copy is in ~/notes.\"\n")?;
+    let expected = refused(format!("{text} A copy is in ~/notes."));
+    assert_eq!(desk.answer("cat ~/.vault/a")?, Some(expected));
+    Ok(())
+}
+
+/// Break: name one closed path alone, or show a line that would be refused again.
+#[test]
+fn a_refused_search_is_shown_with_the_closed_path_left_out() -> Outcome {
+    let desk = Desk::open(SETTINGS)?;
+    let shown = |line: &str| -> Result<Option<String>, Box<dyn Error>> {
+        let answer = desk.answer(line)?.ok_or(format!("runs: {line}"))?;
+        let why = answer.permission_decision_reason.ok_or("no reason")?;
+        let shown = why.split_once("This line leaves it out and runs:\n");
+        Ok(shown.and_then(|(_, rest)| Some(rest.split_once("\nWhat you need")?.0.to_owned())))
+    };
+    for (line, runs) in [
+        ("grep -rn key ~", "grep --exclude=.keyrc --exclude-dir=.vault -rn key ~"),
+        ("cd /; rg key open | head", "cd /; rg -g '!safe' key open | head"),
+        (
+            "find /open -type f -exec cat {} +",
+            "find /open -not -path '*/safe/*' -type f -exec cat {} +",
+        ),
+        ("find /open | xargs cat", "find /open -not -path '*/safe/*' | xargs cat"),
+    ] {
+        assert_eq!(shown(line)?.as_deref(), Some(runs), "{line}");
+        assert!(!desk.refuses(runs)?, "is refused again: {runs}");
+    }
+    assert_eq!(
+        shown("find -L /open -type f | xargs cat")?.as_deref(),
+        Some("find -L /open -not -path '*/safe/*' -type f | xargs cat")
+    );
+    for line in [
+        "cat ~/.vault/a",
+        "cp -r /open /tmp/x",
+        "grep -r key /open; grep -r lock /open",
+        "find /open -name a -o -type f -exec cat {} +",
+        "grep -r key /open /open/safe/a",
+    ] {
+        assert_eq!(shown(line)?, None, "{line}");
+    }
+    Ok(())
+}
+
+/// Breaks: ask the disk for a path whose rest holds another wildcard, a variable, a list, `..` or nothing; take a name
+/// that cannot be read for a missing one; ask from a folder that the line may have left; or let a `find` by name go on
+/// without a look.
+#[test]
+fn a_wildcard_is_refused_where_the_disk_holds_the_closed_path_it_can_stand_for() -> Outcome {
+    let desk = Desk::open(r#"{"permissions":{"deny":["Read(~/team/vault/**)","Read(~/team/deep/a/b/**)"]}}"#)?;
+    let team = desk.home.path().join("team");
+    for folder in ["vault/shut", "deep/a/b", "notes"] {
+        fs::create_dir_all(team.join(folder))?;
+    }
+    fs::write(team.join("vault/app"), "made up")?;
+    fs::write(team.join("vault/Key.pem"), "made up")?;
+    fs::write(team.join("vault/shut/a"), "made up")?;
+    symlink("/nowhere/at/all", team.join("vault/gone"))?;
+    let shut = team.join("vault/shut");
+    fs::set_permissions(&shut, Permissions::from_mode(0o000))?;
+    let refused = [
+        "cat ~/team/*/app",
+        "cat ~/t*/vault/app",
+        "cat $(readlink -f ~/team/*/app)",
+        "find ~ -name app | xargs cat",
+        "find ~/team -type f -path '*/vault/*p' | xargs cat",
+        "cat $(find ~/team -path '*app')",
+        "find ~/team -path '*/vault/shut/a' | xargs cat",
+        "cat $(find ~/team -name app -type f)",
+        "find ~ -name Key.pem | xargs cat",
+        "for a in ~/team/*/app; do cat $a; done",
+        "cat ~/team/*/gone",
+        "cat ~/team/*/shut/a",
+        "cat ~/team/*/none ~/team/*/app",
+        "grep -r key ~/team/*/a",
+        // What the disk is not asked for.
+        "cat ~/team/*",
+        "ls ~/team/*/. | xargs cat",
+        "cat ~/team/*/no*",
+        "cat ~/team/**/none",
+        "cat ~/team/*/{none,nil}",
+        "cat ~/team/*/../vault/none",
+        "D=none; cat ~/team/*/$D",
+        "D=none; for D in app; do cat ~/team/*/$D ~/team/*/none; done",
+        "cat \"$HOME/team/\"*/none",
+        "HOME=/tmp; cat ~/team/*/none",
+        "cd ~/team; pushd /tmp; popd; cat */none",
+        "(cd ~/team; cat */none)",
+        "tar czf /tmp/a.tgz ~/team/*/none",
+    ];
+    let runs = [
+        "cat ~/team/*/none",
+        "cat ${HOME}/team/v*/none",
+        "cat ~/team/*/none/at/all",
+        "find ~ -name none | xargs cat",
+        "find ~ -name app",
+        "find ~ -type l | xargs readlink",
+        "find ~ -type d | xargs ls",
+        "find ~ -name none -o -name lost | xargs cat",
+        "find ~ -type d \\( -name a -o -name b \\) -prune -o -type d -name c | while read d; do du $d; done",
+        "cat ~/team/*/app/none",
+        "cd ~/team && cat */none",
+        "grep -r key ~/team/*/none",
+    ];
+    let judged = |lines: &[&str]| {
+        lines
+            .iter()
+            .map(|line| desk.refuses(line))
+            .collect::<Result<Vec<_>, _>>()
+    };
+    let (refused_all, runs_all) = (judged(&refused), judged(&runs));
+    // The home goes with the test.
+    fs::set_permissions(&shut, Permissions::from_mode(0o700))?;
+    for (line, refuses) in refused.iter().zip(refused_all?) {
+        assert!(refuses, "runs: {line}");
+    }
+    for (line, refuses) in runs.iter().zip(runs_all?) {
+        assert!(!refuses, "refused: {line}");
+    }
+    Ok(())
+}
+
+/// Break: judge a line while the switch is off.
+#[test]
+fn nothing_is_refused_while_the_switch_is_off() -> Outcome {
+    let desk = Desk::open(SETTINGS)?;
+    for shell in ["", "closed = false\n"] {
+        desk.switch(shell)?;
+        assert_eq!(desk.answer("cat ~/.vault/a")?, None, "{shell:?}");
+    }
+    Ok(())
+}
+
+/// Break: pass over settings that do not read.
+#[test]
+fn settings_that_do_not_read_are_told() -> Outcome {
+    let desk = Desk::open("{")?;
+    let answer = desk.answer("cat ~/.vault/a")?.ok_or("nothing said")?;
+    assert_eq!(answer.permission_decision, None);
+    let told = answer.additional_context.ok_or("no word to the member")?;
+    assert!(told.starts_with("No command is checked for closed paths: "), "{told}");
+    assert!(told.contains("/.claude/settings.json: "), "{told}");
+
+    desk.switch("closed = true\non = true\nmembers = [\"dry-developer\"]\n")?;
+    let answer = desk.answer("git show $REV:crates/a.rs")?.ok_or("nothing said")?;
+    assert!(answer.updated_input.is_some());
+    let told = answer.additional_context.ok_or("no word to the member")?;
+    assert!(
+        told.contains("zsh would have misread") && told.contains("No command is checked"),
+        "{told}"
+    );
+
+    desk.switch("closed = maybe")?;
+    let answer = desk.answer("ls")?.ok_or("nothing said")?;
+    let told = answer.additional_context.ok_or("no word to the member")?;
+    assert!(told.contains("shell.toml"), "{told}");
+    Ok(())
+}

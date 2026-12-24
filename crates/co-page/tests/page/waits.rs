@@ -1,0 +1,530 @@
+//! `page.waits`: what it says of each thing that waits on the owner, and what it counts alone.
+
+use std::sync::Arc;
+
+use co_core::company::OWNER_WORD;
+use co_core::daemon::Serves as _;
+use co_core::details::{Details, His};
+use co_core::{Blocker, Build, Clock, Config, Created, DecisionId, Way};
+use co_ledger::decisions::Draft;
+use co_messages::awaited::Item;
+use co_messages::messages::mailroom::{History, Mailroom};
+use co_messages::messages::record::{Awaited, AwaitedEdited, AwaitedLater, Record};
+use co_messages::messages::room::Room;
+use co_messages::msg::buttons::KeptButtons;
+use co_messages::word::{Came, Form, Word, Words};
+use co_page::waits::{Ended, OnOwner, Owned, OwnerWaits, WaitingHold, WaitingItem};
+use co_shown::Line;
+use co_store::store::Store;
+
+use jiff::Timestamp;
+
+use crate::button::Told;
+use crate::day::{Page, assigned, at, blocker, created, linked, resolved, step};
+use crate::decisions::cart;
+use crate::talk::Everybody;
+
+/// A text that shows nothing of what turns it around, and carries its markup as it is.
+const TURNED: &str = "Open <b>the\u{202e} shop</b>\u{200b}";
+const PLAIN: &str = "Open <b>the shop</b>";
+
+/// The second of the day at which the list is read.
+const NOW: u32 = 600;
+
+/// A clock that stands at [`NOW`].
+struct Now;
+
+impl Clock for Now {
+    fn now(&self) -> Timestamp {
+        at(NOW).into()
+    }
+}
+
+/// Item `n` put off until the second `until`, or taken back.
+fn later(n: u32, until: Option<u32>) -> Record {
+    Record::AwaitedLater(AwaitedLater {
+        n,
+        at: at(NOW - 1),
+        until: until.map(at),
+        word: "W-0001".parse().expect("a word's number"),
+    })
+}
+
+/// Whole details on T-0001, with `undo`.
+pub(crate) fn details(undo: &str) -> Details {
+    Details {
+        task: Some("T-0001".parse().expect("a task")),
+        step: "The menu is written.".into(),
+        why: "Two menus are ready.".into(),
+        act: vec!["Pick one".into(), "Tell the manager".into()],
+        because: "It is shorter.".into(),
+        choices: ["yes: the first opens", "no: both wait"]
+            .map(|text| text.parse().expect("a choice"))
+            .into(),
+        takes: "one answer".into(),
+        by: Some("Friday".into()),
+        undo: undo.into(),
+        holds: ["dev-1", "T-0001/Menu"]
+            .map(|text| text.parse().expect("a hold"))
+            .into(),
+        his: None,
+    }
+}
+
+/// Item `n` of T-0001, whose first answer ends the decision `id`.
+fn ending(n: u32, id: DecisionId) -> Awaited {
+    let mut ending = details("Paint it again.");
+    ending.choices[0].replaces = Some(id);
+    Awaited {
+        details: Some(ending),
+        ..item(n, "Paint the cart blue")
+    }
+}
+
+/// The item `n` of the owner's list.
+pub(crate) fn item(n: u32, what: &str) -> Awaited {
+    Awaited {
+        n,
+        by: "local_manager".into(),
+        at: at(n),
+        what: what.into(),
+        recommend: "yes".parse().expect("an answer"),
+        link: None,
+        run: None,
+        details: None,
+        button: None,
+    }
+}
+
+/// `item` written anew at the second `second`, asking `what`.
+fn anew(item: &Awaited, second: u32, what: &str) -> Record {
+    Record::AwaitedEdited(AwaitedEdited {
+        n: item.n,
+        by: item.by.clone(),
+        at: at(second),
+        what: what.into(),
+        recommend: item.recommend.clone(),
+        details: details("Close it again."),
+        button: None,
+    })
+}
+
+/// The question `what` to the owner, `id` in its task.
+fn asked(id: &str, what: &str) -> Blocker {
+    Blocker {
+        id: id.into(),
+        to: OWNER_WORD.into(),
+        ..blocker(what, &[])
+    }
+}
+
+impl Page {
+    /// What waits on the owner, with `items` on the list.
+    fn waits(&self, items: Vec<Awaited>) -> OnOwner {
+        let items = items.into_iter().map(Record::from).collect();
+        self.waits_with(items, Some(Told::Nothing))
+    }
+
+    /// The same after `records`, with what GitHub tells of the buttons; none where the daemon takes no press.
+    pub(crate) fn waits_with(&self, records: Vec<Record>, told: Option<Told>) -> OnOwner {
+        self.owner_waits(records, told).serve(()).expect("an answer")
+    }
+
+    /// The owner's words as their log holds them, for a company with `item` on the owner's list.
+    fn words(&self, item: Awaited) -> Words {
+        let Config { approvals, .. } = Config::load(&Build::compiled()).expect("the settings");
+        let folder = self.home.path().join("words");
+        Words::open(&folder, Arc::new(Everybody(item)), approvals, Arc::new(Now))
+    }
+
+    /// Has the owner answer `text` to `item` at [`NOW`].
+    fn answer(&self, item: &Awaited, text: &str) {
+        let words = self.words(item.clone());
+        let word = Word::Answer {
+            item: item.n,
+            mark: Item::from(item).mark().expect("a mark"),
+            text: text.to_owned(),
+        };
+        let form = Form {
+            form: format!("{:032x}", item.n).parse().expect("a form's number"),
+            mark: words.ask(word.clone(), &[]).expect("a sentence").mark,
+            files: Vec::new(),
+            word,
+        };
+        let came = Came {
+            browser: "browser",
+            way: Way::Inside,
+        };
+        words.say(came, form).expect("a word");
+    }
+
+    /// The route over a list that holds `records`, with the answers the owner gave before.
+    pub(crate) fn owner_waits(&self, records: Vec<Record>, told: Option<Told>) -> OwnerWaits {
+        let history = History {
+            tasks: "0f1e2d".into(),
+            log: Vec::new(),
+        };
+        let folder = self.home.path().join("messages");
+        let room = Room::of(Mailroom::start(&folder, &history, at(0)).expect("a start"));
+        room.add(records).expect("the list");
+        let room = Arc::new(room);
+        let buttons = told.map(|told| {
+            let buttons = KeptButtons::of(told.pressing(&room, folder.with_extension("none")));
+            buttons.read_due();
+            Arc::new(buttons)
+        });
+        OwnerWaits {
+            store: Arc::new(Store::folder(self.home.path().join("tasks"))),
+            room,
+            words: Arc::new(self.words(item(1, "Pick a name"))),
+            buttons,
+            staff: Arc::clone(&self.days.staff),
+            screens: Arc::clone(&self.days.screens),
+            clock: Arc::new(Now),
+        }
+    }
+}
+
+/// Break: a field of the details left out of the answer, or a text that keeps the mark that turns it.
+#[test]
+fn an_item_comes_whole_with_who_asks() {
+    let page = Page::open();
+    let whole = Awaited {
+        details: Some(details("Close it again.")),
+        link: Some("https://github.com/acme/shop/pull/9".parse().expect("a link")),
+        ..item(2, TURNED)
+    };
+    let waits = page.waits(vec![item(1, "Pick a name"), whole]);
+    let [plain, whole] = waits.items.as_slice() else {
+        panic!("two items: {:?}", waits.items);
+    };
+    assert_eq!(
+        (plain.n, plain.what.as_str(), &plain.details),
+        (1, "Pick a name", &None)
+    );
+
+    assert_eq!((whole.n, whole.what.as_str(), whole.since), (2, PLAIN, at(2)));
+    assert_eq!(whole.by.as_ref().map(|name| name.as_str()), Some("manager"));
+    assert_eq!(whole.recommend.as_str(), "yes");
+    let link = whole.link.as_ref().map(ToString::to_string);
+    assert_eq!(link.as_deref(), Some("https://github.com/acme/shop/pull/9"));
+
+    // The page's details read back as the type a manager's `co` writes.
+    let shown = serde_json::to_string(&whole.details).expect("the details");
+    let read: Option<Details> = serde_json::from_str(&shown).expect("the same shape");
+    assert_eq!(read, Some(details("Close it again.")));
+    assert_eq!((waits.hidden, waits.unread), (0, 0));
+}
+
+/// Breaks: leave out what an answer ends; say of every answer that it does.
+#[test]
+fn an_answer_that_ends_a_decision_says_what_that_one_settled() {
+    let page = Page::open();
+    let red = page.says([cart()]).pop().expect("a decision");
+    let waits = page.waits(vec![ending(1, red)]);
+    let choices = &waits.items[0].details.as_ref().expect("the details").choices;
+    let ends: Vec<_> = choices.iter().map(|choice| choice.ends.as_ref()).collect();
+    let [Some(Ended::Decision { id, settles }), None] = ends[..] else {
+        panic!("the first alone ends one: {ends:?}");
+    };
+    assert_eq!((*id, settles.as_str()), (red, "The cart is red."));
+}
+
+/// Breaks: hold the item back with the decision, or say what that one settled.
+#[test]
+fn an_answer_that_ends_a_decision_the_page_may_not_show_stays_and_does_not_name_it() {
+    let page = Page::open();
+    let named = |settles: &str| Draft {
+        settles: settles.into(),
+        ..cart()
+    };
+    let secret = format!("Use npm_{}", "a1B2c3D4e5F6".repeat(3));
+    let recorded_elsewhere = Draft {
+        task: Some("T-0008".into()),
+        ..cart()
+    };
+    let held = page.says([named("The till of T-0008 is red."), named(&secret), recorded_elsewhere]);
+    let nobodys = "P-0999".parse().expect("a decision");
+    let items: Vec<Awaited> = held
+        .into_iter()
+        .chain([nobodys])
+        .zip(1..)
+        .map(|(id, n)| ending(n, id))
+        .collect();
+    let waits = page.waits(items);
+    assert_eq!(waits.hidden, 0);
+    let ends = |item: &WaitingItem| item.details.as_ref().expect("the details").choices[0].ends.clone();
+    assert_eq!(
+        waits.items.iter().map(ends).collect::<Vec<_>>(),
+        vec![Some(Ended::Earlier); 4]
+    );
+}
+
+/// Breaks: leave out what a decision keeps; or show the words of one that names what the page never shows.
+#[test]
+fn an_item_says_what_makes_it_the_owners_to_decide() {
+    let page = Page::open();
+    let keeping = |keeps: &str| Draft {
+        keeps: Some(keeps.into()),
+        ..cart()
+    };
+    let kept = page.says([keeping("each new colour"), keeping("the till of T-0008")]);
+    let decisions = kept.into_iter().map(His::Decision);
+    let items = decisions
+        .chain([His::Topic("prices".into()), His::Act("merge a contract".into())])
+        .zip(1..)
+        .map(|(his, n)| Awaited {
+            details: Some(Details {
+                his: Some(his),
+                ..details("Close it again.")
+            }),
+            ..item(n, "Pick a name")
+        });
+    let waits = page.waits(items.collect());
+    assert_eq!(waits.hidden, 0);
+    let his: Vec<_> = waits
+        .items
+        .iter()
+        .map(|item| item.details.as_ref().expect("the details").his.as_ref())
+        .collect();
+    let [
+        Some(Owned::Decision { id: _, keeps }),
+        Some(Owned::Earlier),
+        Some(Owned::Topic(topic)),
+        Some(Owned::Act(act)),
+    ] = his[..]
+    else {
+        panic!("a decision, one unnamed, a topic and an act: {his:?}");
+    };
+    assert_eq!(
+        (keeps.as_str(), topic.as_str(), act.as_str()),
+        ("each new colour", "prices", "merge a contract")
+    );
+}
+
+/// Break: leave the answer out, or read it from anything else than the log.
+#[test]
+fn an_answered_item_says_so_with_the_owners_words() {
+    let page = Page::open();
+    let (named, open) = (item(1, "Pick a name"), item(2, "Pick a colour"));
+    page.answer(&named, "The short one");
+    let waits = page.waits(vec![named, open]);
+    let [named, open] = waits.items.as_slice() else {
+        panic!("two items: {:?}", waits.items);
+    };
+    let answered = named.answered.as_ref().expect("an answer");
+    assert_eq!(answered.at, at(NOW));
+    assert_eq!(answered.words.as_ref().map(Line::as_str), Some("The short one"));
+    assert_eq!(open.answered, None);
+}
+
+/// Break: go by the mark alone, or by the moment alone.
+#[test]
+fn an_item_asked_again_is_open_again() {
+    let asked = Awaited {
+        details: Some(details("Close it again.")),
+        ..item(1, "Pick a name")
+    };
+    let open = |second, what| {
+        let page = Page::open();
+        page.answer(&asked, "The short one");
+        let records = vec![asked.clone().into(), anew(&asked, second, what)];
+        let waits = page.waits_with(records, Some(Told::Nothing));
+        waits.items[0].answered.is_none()
+    };
+    assert!(
+        open(NOW + 1, "Pick a name"),
+        "the same question, asked after the answer"
+    );
+    assert!(
+        open(NOW, "Pick a longer name"),
+        "another question in the second of the answer"
+    );
+    assert!(!open(NOW - 1, "Pick a name"), "the question as the owner answered it");
+}
+
+/// Break: count it as hidden, which reads as waiting, or show the words.
+#[test]
+fn an_answer_shows_no_more_than_the_page_may() {
+    let page = Page::open();
+    let (hidden, plain) = (item(1, "Open T-0008"), item(2, "Pick a colour"));
+    page.answer(&hidden, "Yes");
+    page.answer(&plain, "As in T-0008");
+    let waits = page.waits(vec![hidden, plain]);
+    let [plain] = waits.items.as_slice() else {
+        panic!("one item: {:?}", waits.items);
+    };
+    assert_eq!(plain.answered.as_ref().map(|answer| &answer.words), Some(&None));
+    assert_eq!(waits.hidden, 0);
+}
+
+/// Break: count an item that is put off among those that wait, or leave one whose time has come among those put off.
+#[test]
+fn an_item_put_off_stands_apart_until_its_time_comes() {
+    let page = Page::open();
+    let names = [
+        "Pick a name",
+        "Pick a colour",
+        "Pick a shop",
+        "Pick a day",
+        "Pick a menu",
+        "Open T-0008",
+    ];
+    let mut records: Vec<Record> = (1..).zip(names).map(|(n, what)| item(n, what).into()).collect();
+    records.extend([
+        later(1, Some(NOW + 60)),
+        later(2, Some(NOW + 30)),
+        later(3, Some(NOW)),
+        later(4, Some(NOW + 60)),
+        later(4, None),
+        later(6, Some(NOW + 60)),
+    ]);
+    let waits = page.waits_with(records, Some(Told::Nothing));
+    let waiting: Vec<u32> = waits.items.iter().map(|item| item.n).collect();
+    let put_off: Vec<_> = waits.later.iter().map(|later| (later.item.n, later.until)).collect();
+    assert_eq!(waiting, [3, 4, 5]);
+    assert_eq!(put_off, [(2, at(NOW + 30)), (1, at(NOW + 60))]);
+    assert_eq!((waits.hidden, waits.later_hidden), (0, 1));
+}
+
+/// Break: list each blocker of a task, or those of a closed one.
+#[test]
+fn an_open_blocker_to_the_owner_says_who_raised_it() {
+    let page = Page::open();
+    page.log("T-0001", 1, "local_dev", asked("B1", "Which name?").into());
+    page.log("T-0001", 2, "local_dev", asked("B2", TURNED).into());
+    page.log("T-0001", 3, "local_dev", blocker("Which colour?", &[]).into());
+    page.log("T-0001", 4, "local_manager", resolved("Shop"));
+    let detailed = Blocker {
+        recommend: "yes".into(),
+        details: Some(details("Close it again.")),
+        ..asked("B3", "Which menu?")
+    };
+    page.log("T-0001", 5, "local_gone", detailed.into());
+    page.log("T-0002", 0, "local_manager", created());
+    page.log("T-0002", 1, "local_manager", asked("B1", "Too late?").into());
+    page.log("T-0002", 2, "local_manager", step("done", ""));
+
+    let waits = page.waits(Vec::new());
+    let told = waits.blockers.iter().map(|raised| {
+        let by = raised.by.as_ref().map(|name| name.as_str());
+        let recommend = raised.recommend.as_ref().map(Line::as_str);
+        (raised.blocker.id.as_str(), raised.what.as_str(), by, recommend)
+    });
+    assert_eq!(
+        told.collect::<Vec<_>>(),
+        [
+            ("B2", PLAIN, Some("dev-1"), None),
+            ("B3", "Which menu?", None, Some("yes"))
+        ]
+    );
+    let details = waits.blockers[1].details.as_ref().expect("details");
+    assert!(matches!(details.holds.as_slice(), [WaitingHold::Member(name), _] if name.as_str() == "dev-1"));
+    assert_eq!(waits.hidden, 0);
+}
+
+/// Each item and blocker below names what the page never shows in one field, or holds a text it may not show. Break:
+/// judge a field alone, or leave one out of the judge; or leave the record out of the count.
+#[test]
+fn what_the_page_may_not_show_is_counted_without_a_word() {
+    let page = Page::open();
+    page.log("T-0004", 0, "local_manager", created());
+    let held = |hold: &str| Awaited {
+        details: Some(Details {
+            holds: vec![hold.parse().expect("a hold")],
+            ..details("Close it again.")
+        }),
+        ..item(0, "Pick a name")
+    };
+    let of_task = Awaited {
+        details: Some(Details {
+            task: Some("T-0008".parse().expect("a task")),
+            ..details("Close it again.")
+        }),
+        ..item(0, "Pick a name")
+    };
+    let undone = Awaited {
+        details: Some(details("As in T-00\u{200b}08.")),
+        ..item(0, "Pick a name")
+    };
+    let link = Awaited {
+        link: Some("https://github.com/acme/shop/pull/71".parse().expect("a link")),
+        ..item(0, "Pick a name")
+    };
+    // A bare number is a pull request of the linked repository, and of any where no task that reads says
+    // which.
+    let of_other = Created {
+        title: "Menu".into(),
+        repos: vec!["acme/menu".into()],
+    };
+    page.log("T-0002", 0, "local_manager", of_other.into());
+    let numbered = Awaited {
+        link: Some("https://github.com/acme/shop/pull/9".parse().expect("a link")),
+        details: Some(Details {
+            task: Some("T-0002".parse().expect("a task")),
+            ..details("Close it again.")
+        }),
+        ..item(0, "Merge after #71")
+    };
+    let bare = item(0, "Merge after #71");
+    let of_unread = |task: &str| Awaited {
+        details: Some(Details {
+            task: Some(task.parse().expect("a task")),
+            ..details("Close it again.")
+        }),
+        ..item(0, "Merge after #71")
+    };
+    page.line("T-0005", "no event");
+    let secret = item(0, &format!("Use npm_{}", "a1B2c3D4e5F6".repeat(3)));
+    let hidden = [
+        held("T-0008/Till"),
+        held("T-0004/Prices"),
+        of_task,
+        undone,
+        link,
+        numbered,
+        bare,
+        of_unread("T-0005"),
+        of_unread("T-0999"),
+        secret,
+    ];
+    let items = hidden.into_iter().zip(2..).map(|(item, n)| Awaited { n, ..item });
+    let items: Vec<Awaited> = [item(1, "Pick a colour")].into_iter().chain(items).collect();
+
+    page.log("T-0001", 1, "local_dev", asked("B1", "After #71?").into());
+    page.log("T-0004", 1, "local_dev", asked("B1", "Which Prices?").into());
+    page.log("T-0008", 1, "local_dev", asked("B1", "Which till?").into());
+    page.log("T-0001", 2, "local_dev", asked("B2", "Which till?").into());
+
+    let waits = page.waits(items);
+    assert_eq!(waits.items.iter().map(|item| item.n).collect::<Vec<_>>(), [1]);
+    let told: Vec<&str> = waits.blockers.iter().map(|raised| raised.what.as_str()).collect();
+    assert_eq!(told, ["Which till?"]);
+    assert_eq!(waits.hidden, 10 + 3);
+}
+
+/// Break: show the name, which is the listed task's.
+#[test]
+fn what_a_member_named_after_a_listed_task_asks_is_counted_alone() {
+    let page = Page::open();
+    page.log(
+        "T-0001",
+        1,
+        "local_manager",
+        assigned("developer", "local_fix", "t8-fix"),
+    );
+    page.log("T-0001", 2, "local_fix", asked("B1", "Which name?").into());
+    let waits = page.waits(Vec::new());
+    assert_eq!((waits.blockers, waits.hidden), (Vec::new(), 1));
+}
+
+/// Break: count none, and the owner takes a number for whole that is not; or count the listed task.
+#[test]
+fn a_task_whose_log_does_not_read_is_counted() {
+    let page = Page::open();
+    page.log("T-0001", 1, "local_dev", linked("https://github.com/acme/shop/pull/9"));
+    for task in ["T-0005", "T-0008"] {
+        page.line(task, "no event");
+    }
+    assert_eq!(page.waits(Vec::new()).unread, 1);
+}

@@ -7,13 +7,13 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use co_core::daemon::{Route, Serves};
-use co_core::{At, Body, Group, PrState, PullRequestRef, Refusal, RouteName, StaffLimits, StoreJson};
+use co_core::{At, Body, Group, Orbit, PrState, PullRequestRef, Refusal, RouteName, StaffLimits, StoreJson, TaskId};
 use co_github::LinkState;
 use co_github::github::{ByPr, GitHub};
 use indexmap::IndexMap;
 use serde::{Deserialize, Serialize};
 
-use crate::rank::{Rank, RankError, Ranks};
+use crate::raised::{RaisedId, Stands, TaskQuestions, TellsQuestions};
 use crate::roster::{Roster, RosterError, Seating};
 use crate::store::{Store, StoreError};
 use crate::task::{NoCarry, Round, Seat, Seated, Step, Stepped, Task, Tasks, Turn};
@@ -63,6 +63,8 @@ pub struct Boards {
     pub limits: StaffLimits,
     /// The decisions' counts, read at each ask.
     pub decisions: Box<DecisionCounts>,
+    /// The questions asked in the tasks.
+    pub questions: Arc<dyn TellsQuestions + Send + Sync>,
 }
 
 impl Boards {
@@ -70,7 +72,7 @@ impl Boards {
     pub fn printed(&self, form: Form) -> Result<Printed, BoardError> {
         let decisions = (self.decisions)(&self.store);
         Ok(Printed(match form {
-            Form::Json => Board::of(&self.store, &self.limits)?
+            Form::Json => Board::asked(&self.store, &self.limits, |tasks| self.questions.of(tasks))?
                 .with_decisions(&decisions)
                 .to_json()?,
             Form::Table => Table::of(&self.store, self.github.as_ref(), &self.publish_log, &decisions)?.to_string(),
@@ -135,6 +137,29 @@ pub struct OpenBlocker {
     pub at: At,
 }
 
+impl OpenBlocker {
+    /// What holds the other moves of `task`, by its blockers and `questions`.
+    fn all(task: &Task, questions: &TaskQuestions) -> Vec<OpenBlocker> {
+        let role = |asker: &str| task.members.get(asker).cloned().unwrap_or_default();
+        let open = questions.holding(task).into_iter().filter_map(|raised| {
+            let Stands::Open { asker, what, .. } = raised.stands else {
+                return None;
+            };
+            Some(OpenBlocker {
+                role: match &raised.id {
+                    RaisedId::Blocker(id) => task.blockers.get(id)?.body.role.clone(),
+                    RaisedId::Question(_) => role(&asker),
+                },
+                id: raised.id.to_string(),
+                what,
+                to: raised.to,
+                at: raised.since,
+            })
+        });
+        open.collect()
+    }
+}
+
 /// A task as the board shows it, and as `co task list --json` writes it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Listed {
@@ -154,8 +179,10 @@ pub struct Listed {
     pub prs: Vec<Pr>,
     /// Its open blockers.
     pub blockers: Vec<OpenBlocker>,
-    /// Its rank in the company's list; none when unranked or closed.
-    pub rank: Option<Rank>,
+    /// How soon it is wanted; none for one without a place, or closed.
+    pub orbit: Option<Orbit>,
+    /// Since when it stands on its orbit.
+    pub placed: Option<At>,
     /// How many of the owner's decisions hold in it, by [`Board::with_decisions`]; none on a closed one.
     #[serde(default)]
     pub decisions: usize,
@@ -163,7 +190,8 @@ pub struct Listed {
 
 impl Listed {
     /// `task` as the board shows it, its seats held by the standing members in `standing`.
-    pub fn of(task: &Task, standing: &Seating, rank: Option<Rank>) -> Listed {
+    pub fn of(task: &Task, standing: &Seating) -> Listed {
+        let place = task.place();
         let mut linked: IndexMap<&str, At> = IndexMap::new();
         for event in &task.events {
             if let Body::PrLinked(link) = &event.body {
@@ -199,18 +227,6 @@ impl Listed {
                 })
             })
             .collect();
-        let blockers = task
-            .blockers
-            .iter()
-            .filter(|(id, _)| !task.resolutions.contains_key(*id))
-            .map(|(_, raised)| OpenBlocker {
-                id: raised.body.id.clone(),
-                role: raised.body.role.clone(),
-                what: raised.body.what.clone(),
-                to: raised.body.to.clone(),
-                at: raised.at,
-            })
-            .collect();
         Listed {
             id: task.id.clone(),
             title: task.title.clone(),
@@ -219,14 +235,15 @@ impl Listed {
             steps: task.steps.iter().map(ListedStep::from).collect(),
             members: task.members.iter().map(member).collect(),
             prs,
-            blockers,
-            rank,
+            blockers: OpenBlocker::all(task, &TaskQuestions::default()),
+            orbit: place.map(|place| place.orbit),
+            placed: place.map(|place| place.since),
             decisions: 0,
         }
     }
 }
 
-/// Every task that loads, the open ones in rank order and the rest by id, and each task that does not load with why.
+/// Every task that loads, the open ones by orbit and the closed ones last, and each task that does not load with why.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Board {
     /// The tasks.
@@ -241,15 +258,15 @@ pub enum BoardError {
     /// The staff log reads as no roster.
     #[error(transparent)]
     Roster(#[from] RosterError),
-    /// The ranks log reads as no order, or the tasks could not be listed.
-    #[error(transparent)]
-    Rank(#[from] RankError),
     /// The store's git did not say what is unpublished.
     #[error(transparent)]
     Store(#[from] StoreError),
     /// The board does not write as JSON.
     #[error("the board writes as no JSON: {0}")]
     Json(#[from] serde_json::Error),
+    /// Nobody told the questions of its tasks.
+    #[error(transparent)]
+    Questions(#[from] Refusal),
 }
 
 impl From<BoardError> for Refusal {
@@ -258,10 +275,10 @@ impl From<BoardError> for Refusal {
     }
 }
 
-/// The store's tasks in the order `co task list` prints them: the open ones by rank, then the closed ones by id.
+/// The store's tasks in the order `co task list` prints them: the open ones by orbit, then the closed ones by id.
 struct Lineup {
-    /// Each task that loads, with its rank; none for a task with no rank, or closed.
-    tasks: Vec<(Task, Option<Rank>)>,
+    /// Each task that loads.
+    tasks: Vec<Task>,
     /// Each task whose log does not load, with why.
     broken: BTreeMap<String, String>,
 }
@@ -269,36 +286,38 @@ struct Lineup {
 impl Lineup {
     /// The tasks of `store`, read without its lock.
     fn of(store: &Store) -> Result<Lineup, BoardError> {
-        let listing = store.tasks().map_err(RankError::from)?;
-        let ranks = Ranks::of(store)?;
-        let open = listing.open();
-        let shown = ranks.shown(&open);
-        let ids = listing.tasks.iter().map(|task| task.id.as_str());
-        let ordered: Vec<String> = ranks.ordered(&open, ids).into_iter().map(str::to_owned).collect();
-        let mut by_id: BTreeMap<String, Task> = listing.tasks.into_iter().map(|task| (task.id.clone(), task)).collect();
-        let tasks = ordered
-            .iter()
-            .filter_map(|id| Some((by_id.remove(id)?, shown.get(id).copied())))
-            .collect();
+        let mut listing = store.tasks()?;
+        listing.tasks.sort_by(Task::by_orbit);
         Ok(Lineup {
-            tasks,
+            tasks: listing.tasks,
             broken: listing.broken,
         })
     }
 }
 
 impl Board {
-    /// The board of `store`, read without its lock; `limits` keep a standing member from the seats it never takes.
+    /// The board of `store`, read without its lock; `limits` keep a standing member from the seats it never takes. Its
+    /// open blockers are those of the tasks' own logs.
     pub fn of(store: &Store, limits: &StaffLimits) -> Result<Board, BoardError> {
+        Board::asked(store, limits, |_| Ok(TaskQuestions::default()))
+    }
+
+    /// The board as [`Board::of`] reads it, with the `questions` that hold a task's moves among its blockers.
+    fn asked(
+        store: &Store,
+        limits: &StaffLimits,
+        questions: impl FnOnce(&[TaskId]) -> Result<TaskQuestions, Refusal>,
+    ) -> Result<Board, BoardError> {
         let standing = Roster::of(store)?.seating(limits);
         let lineup = Lineup::of(store)?;
-        let tasks = lineup
-            .tasks
-            .iter()
-            .map(|(task, rank)| Listed::of(task, &standing, *rank))
-            .collect();
+        let ids: Vec<TaskId> = lineup.tasks.iter().filter_map(|task| task.id.parse().ok()).collect();
+        let questions = questions(&ids)?;
+        let listed = lineup.tasks.iter().map(|task| Listed {
+            blockers: OpenBlocker::all(task, &questions),
+            ..Listed::of(task, &standing)
+        });
         Ok(Board {
-            tasks,
+            tasks: listed.collect(),
             unreadable: lineup.broken,
         })
     }
@@ -380,7 +399,7 @@ impl Links {
     }
 }
 
-/// `co task list`'s table: each task's rank, id, step and title, the open ones in rank order, then the closed ones;
+/// `co task list`'s table: each task's orbit, id, step and title, the open ones by orbit, then the closed ones;
 /// under an open task how many of the owner's decisions hold, with their page, and each PR merged or closed, else whose
 /// move it waits on; each task whose log does not load; and the store's commits origin does not have yet, with the
 /// log of the `co publish` that pushes them.
@@ -397,13 +416,15 @@ impl Table {
         decisions: &BTreeMap<String, usize>,
     ) -> Result<Table, BoardError> {
         let lineup = Lineup::of(store)?;
-        let open = lineup.tasks.iter().map(|(task, _)| task).filter(|task| task.open());
+        let open = lineup.tasks.iter().filter(|task| task.open());
         let links = Links::of(github, open);
         let mut table = String::new();
-        for (task, rank) in &lineup.tasks {
-            let rank = rank.map_or_else(|| "-".to_owned(), |rank| rank.to_string());
+        for task in &lineup.tasks {
+            let orbit = task
+                .place()
+                .map_or_else(|| "-".to_owned(), |place| place.orbit.to_string());
             let step = task.step().to_string();
-            table += &format!("{rank:<5}  {}  {step:<13}  {}\n", task.id, task.title);
+            table += &format!("{orbit:<5}  {}  {step:<13}  {}\n", task.id, task.title);
             if !task.open() {
                 continue;
             }
@@ -456,8 +477,8 @@ impl From<&Stepped> for ListedStep {
 /// A review group a PR requires at its latest head, as the board lists it: how it stands and who holds it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ListedSeat {
-    /// The group.
-    pub group: Group,
+    /// Its roles: an approval of any one meets it.
+    pub roles: Group,
     /// How it stands.
     pub state: Seated,
     /// Who holds it.
@@ -467,7 +488,7 @@ pub struct ListedSeat {
 impl From<Seat> for ListedSeat {
     fn from(seat: Seat) -> ListedSeat {
         ListedSeat {
-            group: seat.group,
+            roles: seat.group,
             state: seat.state,
             holders: seat.holders,
         }

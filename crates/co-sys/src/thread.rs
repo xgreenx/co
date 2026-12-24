@@ -1,7 +1,9 @@
-//! The calling thread's scheduling: lowered to the background, so its reads yield the disk and CPU to every other
-//! thread.
+//! The calling thread's scheduling: lowered below the process's other threads, so its reads yield the CPU to theirs.
 
 use std::io;
+
+#[cfg(target_os = "macos")]
+use libc::qos_class_t;
 
 /// The niceness Linux gives a background thread: the lowest priority.
 #[cfg(target_os = "linux")]
@@ -12,21 +14,20 @@ const NICEST: libc::c_int = 19;
 pub struct ThisThread;
 
 impl ThisThread {
-    /// Lowers the thread to the background: on macOS its CPU and disk reads are throttled under all others', on
-    /// Linux it runs at the lowest niceness. Other threads of the process keep their priority.
+    /// Lowers the thread below the process's others: to the utility class on macOS, to the lowest niceness on Linux.
+    /// macOS's background class is lower still: on a busy machine a thread of it gets almost no CPU.
     #[cfg(target_os = "macos")]
     pub fn background() -> io::Result<()> {
-        // SAFETY: setpriority takes plain integers and touches no memory of ours; `who` 0 names the calling thread.
-        let set = unsafe { libc::setpriority(libc::PRIO_DARWIN_THREAD, 0, libc::PRIO_DARWIN_BG) };
+        // SAFETY: the call takes a class and a plain integer and touches no memory of ours; it names the calling thread.
+        let set = unsafe { libc::pthread_set_qos_class_self_np(qos_class_t::QOS_CLASS_UTILITY, 0) };
         if set == 0 {
             Ok(())
         } else {
-            Err(io::Error::last_os_error())
+            Err(io::Error::from_raw_os_error(set))
         }
     }
 
-    /// Lowers the thread to the background: on macOS its CPU and disk reads are throttled under all others', on
-    /// Linux it runs at the lowest niceness. Other threads of the process keep their priority.
+    /// Lowers the thread below the process's others: to the utility class on macOS, to the lowest niceness on Linux.
     #[cfg(target_os = "linux")]
     pub fn background() -> io::Result<()> {
         // SAFETY: gettid takes no arguments and cannot fail.

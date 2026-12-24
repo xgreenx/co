@@ -8,12 +8,15 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use co_core::company::OWNER;
-use co_core::{At, MANAGER, Repo};
+use co_core::{At, Build, MANAGER, Repo};
 use co_fixtures::github::{Answer, ScriptedGh};
-use co_github::{Annotation, AnnotationLevel, Conclusion, GitHubError, WorkflowRun};
+use co_github::{Annotation, AnnotationLevel, Conclusion, GitHubError, JobAttempt, RunStatus, WorkflowRun};
 use co_messages::messages::record::Wake;
+use co_run::NamedTests;
 use co_watch::duty::{Duty, Tell};
-use co_watch::runwatch::{FailedRun, JobLog, RUN_WATCH, RunReads, Runs, RunsFileError, RunsTold, Watched};
+use co_watch::runwatch::{
+    FailedRun, Failure, JobLog, RUN_WATCH, Results, RunReads, Runs, RunsFileError, RunsTold, Watched,
+};
 use jiff::Timestamp;
 
 /// A made-up answer in GitHub's shape: the annotations of a job it refused to start for billing.
@@ -54,6 +57,7 @@ pub(crate) fn row(repo: &str, workflows: &[&str], event: &str, to: &str) -> Watc
         to: to.into(),
         branch: String::new(),
         held: false,
+        gate: None,
     }
 }
 
@@ -77,6 +81,7 @@ pub(crate) struct Actions {
     branches: BTreeMap<u64, String>,
     said: BTreeMap<u64, Vec<Annotation>>,
     logs: BTreeMap<u64, String>,
+    attempts: BTreeMap<u64, Vec<JobAttempt>>,
     jobless: BTreeSet<u64>,
     down: bool,
 }
@@ -98,9 +103,11 @@ impl Actions {
 fn live_run(i: u64, conclusion: &str, workflow: &str) -> WorkflowRun {
     WorkflowRun {
         id: i,
+        head: "a".repeat(40).parse().expect("a sha"),
         workflow: workflow.into(),
         url: format!("https://github.com/{REPO}/actions/runs/{i}"),
         started: at("2026-10-31T13:58:27Z") + Duration::from_secs(i * 86_400),
+        changed: at("2026-10-31T13:58:27Z") + Duration::from_secs(i * 86_400),
         conclusion: conclusion.parse().ok(),
         attempt: 1,
     }
@@ -120,6 +127,16 @@ impl RunReads for Actions {
             .filter(on)
             .cloned()
             .collect())
+    }
+
+    fn job_attempts(&self, _: &Repo, run: u64) -> Result<Vec<JobAttempt>, GitHubError> {
+        if self.down {
+            return Err(GitHubError::Failed {
+                command: "gh api".into(),
+                stderr: "gh: HTTP 502".into(),
+            });
+        }
+        Ok(self.attempts.get(&run).cloned().unwrap_or_default())
     }
 
     fn run_jobs(&self, _: &Repo, run: u64) -> Result<Vec<u64>, GitHubError> {
@@ -361,6 +378,7 @@ mod live {
             "live.yml".into(),
             vec![WorkflowRun {
                 started: at("2026-11-30T15:00:00Z"),
+                changed: at("2026-11-30T15:00:00Z"),
                 attempt: 2,
                 ..live_run(30, "failure", "live.yml")
             }],
@@ -500,9 +518,11 @@ mod held {
             listed.retain(|run| run.id != i);
             listed.push(WorkflowRun {
                 id: i,
+                head: "a".repeat(40).parse().expect("a sha"),
                 workflow,
                 url: format!("https://github.com/{SITE}/actions/runs/{i}"),
                 started: at(&format!("2026-12-04T{i:02}:21:00Z")),
+                changed: at(&format!("2026-12-04T{i:02}:21:00Z")),
                 conclusion: conclusion.parse().ok(),
                 attempt: 1,
             });
@@ -568,6 +588,128 @@ mod held {
         );
     }
 
+    /// Lines as nextest, cargo's own runner, Playwright and clippy print them. Break: read the summary's `error: test run failed`, or
+    /// a test that passed, as a name.
+    #[test]
+    fn a_log_names_its_failed_tests_and_lints() {
+        let log = "2026-12-23T18:05:10.1234567Z \u{1b}[32;1m        PASS\u{1b}[0m [   0.004s] (  11/2802) co-core::suite at::reads\n\
+            2026-12-23T18:05:10.1234567Z \u{1b}[31;1m        FAIL\u{1b}[0m [   0.006s] (2798/2802) co-web::web served::whole\n\
+            2026-12-23T18:05:10.1234567Z      TIMEOUT [  60.006s] (2799/2802) co-watch waits\n\
+            2026-12-23T18:05:10.1234567Z test links::name_a_link ... FAILED\n\
+            2026-12-23T18:05:10.1234567Z   1) [android] › tests/map.spec.ts:26:1 › tell @everyone, https://example.com \n\
+            2026-12-23T18:05:10.1234567Z   = help: for further information visit \
+            https://rust-lang.github.io/rust-clippy/rust-1.100.0/index.html#too_many_arguments\n\
+            2026-12-23T18:05:10.1234567Z error: test run failed\n";
+        let tests = [
+            "co-watch waits",
+            "co-web::web served::whole",
+            "links::name_a_link",
+            "tests/map.spec.ts in android",
+        ];
+        let mut named = BTreeSet::from(tests.map(|test| Failure::Test(test.to_owned())));
+        named.insert(Failure::Check("too_many_arguments".to_owned()));
+        assert_eq!(JobLog(log).failures(), named);
+    }
+
+    /// Break: count the words of a failed test that nextest rarely prints as no end, and one passed test beside it hides it.
+    #[test]
+    fn every_end_but_a_pass_or_a_leak_is_a_failure() {
+        for status in [
+            "FAIL",
+            "TIMEOUT",
+            "SIGABRT",
+            "ABORT SIG 40",
+            "FAIL + LEAK",
+            "LEAK-FAIL",
+            "XFAIL",
+        ] {
+            let log = format!("{status:>12} [   0.006s] (1/2) engine::suite turns::first\n");
+            assert_eq!(
+                JobLog(&log).failures(),
+                [Failure::Test("engine::suite turns::first".to_owned())].into(),
+                "{status}"
+            );
+        }
+        for other in ["PASS [   0.006s]", "LEAK [   0.106s]", "SLOW [> 60.000s]", "NOTE [see]"] {
+            let log = format!("        {other} (1/2) engine::suite turns::first\n");
+            assert_eq!(JobLog(&log).failures(), BTreeSet::new(), "{other}");
+        }
+    }
+
+    /// Break: let one seen word answer for the others, and a mistyped one has passed.
+    #[test]
+    fn a_log_answers_named_tests_when_each_word_has_a_test() {
+        let log = "\
+            2026-01-01T10:00:00.1Z \u{1b}[32;1m        PASS\u{1b}[0m [   0.003s] (   1/5) \u{1b}[35;1mengine::suite\u{1b}[0m \u{1b}[36mturns\u{1b}[0m\u{1b}[36m::\u{1b}[0m\u{1b}[34;1mfirst\u{1b}[0m\n\
+            2026-01-01T10:00:00.2Z         PASS [   0.003s] (   2/5) wheel::suite turns::first\n\
+            2026-01-01T10:00:00.3Z         SLOW [> 60.000s] (   3/5) engine::suite turns::slow\n\
+            2026-01-01T10:00:00.4Z         FAIL [  61.003s] (   3/5) engine::suite turns::slow\n\
+            2026-01-01T10:00:00.5Z     running 1 test, PASS or FAIL\n\
+            2026-01-01T10:00:00.6Z      TIMEOUT [ 120.000s] (   4/5) engine stops\n\
+            2026-01-01T10:00:00.8Z         FAIL [  61.003s] (   3/5) engine::suite turns::slow\n";
+        let results = |line: &str| {
+            let line: Vec<String> = line.split_whitespace().map(str::to_owned).collect();
+            JobLog(log).results(&NamedTests::of(&line).expect("named tests"))
+        };
+        let set = |tests: &[&str]| tests.iter().map(|&test| test.to_owned()).collect::<BTreeSet<_>>();
+        let both = Results {
+            passed: set(&["engine::suite turns::first"]),
+            failed: set(&["engine::suite turns::slow", "engine stops"]),
+        };
+        assert_eq!(results("cargo test -p engine turns -- stops"), Some(both));
+        let everywhere = results("cargo test first").expect("results");
+        assert_eq!(
+            everywhere.passed,
+            set(&["engine::suite turns::first", "wheel::suite turns::first"])
+        );
+        for unseen in [
+            "cargo test only_on_macos",
+            "cargo test -p engine turns -- only_on_macos",
+            "cargo test -p engine -p brakes turns",
+            "cargo test -p engine --test other turns",
+            "cargo test -p engine engine",
+        ] {
+            assert_eq!(results(unseen), None, "{unseen}");
+        }
+    }
+
+    /// A pull request's own test prints what it likes. Break: take any word as a test's binary, or a name of any length.
+    #[test]
+    fn a_log_names_nothing_that_is_no_name() {
+        let long = "a".repeat(201);
+        for name in [
+            "https://example.com/x reads",
+            "@name reads",
+            "\u{7}bell reads",
+            &format!("{long} reads"),
+            &long,
+        ] {
+            let log = format!("        FAIL [   0.006s] (1/2) {name}\ntest {name} ... FAILED\n");
+            assert_eq!(JobLog(&log).failures(), BTreeSet::new(), "{name:?}");
+        }
+        assert_eq!(
+            JobLog(&format!("error: could not compile `{long}`\n")).failures(),
+            BTreeSet::new()
+        );
+    }
+
+    /// Cargo's last line of a crate stands under a lint's too, where the lint says more. Break: name no crate, and two
+    /// changes that each break the build look like one failure.
+    #[test]
+    fn a_log_without_a_test_or_lint_names_the_crates_that_do_not_compile() {
+        let unbuilt = "2026-12-23T19:42:10.1234567Z \u{1b}[1m\u{1b}[91merror\u{1b}[0m: could not compile `co-review` \
+            (test \"review\") due to 1 previous error\n";
+        assert_eq!(
+            JobLog(unbuilt).failures(),
+            [Failure::Check("co-review does not compile".to_owned())].into()
+        );
+        let lint = "2026-12-23T19:42:09.1234567Z https://rust-lang.github.io/rust-clippy/rust-1.100.0/index.html#unused_self\n";
+        assert_eq!(
+            JobLog(&format!("{lint}{unbuilt}")).failures(),
+            [Failure::Check("unused_self".to_owned())].into()
+        );
+    }
+
     /// Break: quote every failing line.
     #[test]
     fn a_run_quotes_twenty_failing_lines_at_most() {
@@ -575,9 +717,11 @@ mod held {
             watched: uptime(),
             run: WorkflowRun {
                 id: 20,
+                head: "a".repeat(40).parse().expect("a sha"),
                 workflow: "uptime.yml".into(),
                 url: "u".into(),
                 started: at("2026-12-04T20:21:00Z"),
+                changed: at("2026-12-04T20:21:00Z"),
                 conclusion: Some(Conclusion::Failure),
                 attempt: 1,
             },
@@ -610,6 +754,100 @@ mod held {
         );
     }
 
+    /// The run's own conclusion is GitHub's for each: it fails a run once a job got no machine.
+    /// Break: leave the row's gate unread, or drop a run it says nothing of.
+    #[test]
+    fn a_rows_gate_tells_how_a_run_ended() {
+        const TESTS: &str = "Tests on macOS";
+        const AGAIN: &str = "Tests on macOS, second try";
+        let head = |what: &str| format!("A push run of site.yml on main in {SITE}{what}");
+        type Jobs = &'static [(&'static str, bool, &'static str)];
+        let cases: [(&str, &str, Jobs, Option<String>); 6] = [
+            (
+                "a later try passed",
+                "failure",
+                &[
+                    (TESTS, false, "cancelled"),
+                    (AGAIN, true, "success"),
+                    ("macos", true, "success"),
+                ],
+                None,
+            ),
+            (
+                "no try got a machine",
+                "failure",
+                &[
+                    (TESTS, false, "cancelled"),
+                    (AGAIN, false, "cancelled"),
+                    ("macos", false, "skipped"),
+                ],
+                Some(head(": no machine came, nothing was tested")),
+            ),
+            (
+                "a test failed",
+                "failure",
+                &[
+                    (TESTS, true, "failure"),
+                    (AGAIN, false, "skipped"),
+                    ("macos", true, "failure"),
+                ],
+                Some(head(" failed")),
+            ),
+            (
+                "the time limit cut it off",
+                "cancelled",
+                &[
+                    (TESTS, true, "cancelled"),
+                    (AGAIN, false, "skipped"),
+                    ("macos", true, "failure"),
+                ],
+                Some(head(" failed")),
+            ),
+            ("a newer push cancelled it", "cancelled", &[], None),
+            (
+                "GitHub refused to start it",
+                "startup_failure",
+                &[],
+                Some(head(" failed")),
+            ),
+        ];
+        for (case, conclusion, jobs, told) in cases {
+            let mut watch = Watch::of(vec![Watched {
+                held: false,
+                gate: Some("macos".into()),
+                ..site()
+            }]);
+            watch.pass();
+            watch.hour(20, conclusion);
+            let attempts = jobs.iter().map(|(name, machine, how)| JobAttempt {
+                id: 0,
+                name: (*name).into(),
+                attempt: 1,
+                machine: *machine,
+                status: RunStatus::Completed,
+                conclusion: how.parse().ok(),
+                started: None,
+                ended: None,
+            });
+            watch.actions.attempts.insert(20, attempts.collect());
+
+            watch.actions.down = true;
+            assert_eq!(
+                watch.pass(),
+                vec![],
+                "{case}: jobs that do not read wait for the next read"
+            );
+            watch.actions.down = false;
+            let texts = watch.texts();
+            let heads: Vec<_> = texts
+                .iter()
+                .filter_map(|text| text.split(": https://").next())
+                .collect();
+            assert_eq!(heads, told.iter().map(String::as_str).collect::<Vec<_>>(), "{case}");
+            assert_eq!(watch.pass(), vec![], "{case}: told once");
+        }
+    }
+
     /// Break: read every branch's runs.
     #[test]
     fn a_row_with_a_branch_reads_only_that_branch() {
@@ -630,10 +868,10 @@ mod held {
     #[test]
     fn no_workflow_run_row_filters_by_branch() {
         let folder = tempfile::tempdir().expect("a temp folder");
-        let file = folder.path().join("runs.toml");
+        let build = Build::at(folder.path());
         for rule in ["branch = \"main\"", "held = true"] {
             fs::write(
-                &file,
+                build.path().join("runs.toml"),
                 format!(
                     "[[watch]]\nrepo = \"{SITE}\"\nworkflows = [\"publish.yml\"]\nevent = \"workflow_run\"\nto = \
                      \"team-lead\"\n{rule}\n"
@@ -641,7 +879,7 @@ mod held {
             )
             .expect("the rows write");
             assert!(
-                matches!(Watched::load(&file), Err(RunsFileError::WorkflowRunFiltered { repo, .. }) if repo.as_str() == SITE),
+                matches!(Watched::all(&build), Err(RunsFileError::WorkflowRunFiltered { repo, .. }) if repo.as_str() == SITE),
                 "{rule}"
             );
         }
@@ -799,6 +1037,7 @@ mod held {
             .cloned();
         let rerun = WorkflowRun {
             started: at("2026-12-04T20:50:00Z"),
+            changed: at("2026-12-04T20:50:00Z"),
             conclusion: Some(Conclusion::Success),
             attempt: 2,
             ..first.expect("run 20")
@@ -937,7 +1176,7 @@ mod reads {
         let sha = "a".repeat(40);
         let run = |id: u64, started: &str, status: &str, conclusion: &str, attempt: u64| {
             format!(
-                r#"{{"id": {id}, "html_url": "https://github.com/{REPO}/actions/runs/{id}", "path": ".github/workflows/live.yml", "head_repository": {{"full_name": "{REPO}"}}, "head_branch": "main", "head_sha": "{sha}", "event": "schedule", "status": "{status}", "conclusion": {conclusion}, "run_attempt": {attempt}, "run_started_at": "{started}"}}"#
+                r#"{{"id": {id}, "html_url": "https://github.com/{REPO}/actions/runs/{id}", "path": ".github/workflows/live.yml", "head_repository": {{"full_name": "{REPO}"}}, "head_branch": "main", "head_sha": "{sha}", "event": "schedule", "status": "{status}", "conclusion": {conclusion}, "run_attempt": {attempt}, "run_started_at": "{started}", "updated_at": "{started}"}}"#
             )
         };
         let failed = run(46000000101, "2026-11-30T13:58:27Z", "completed", r#""failure""#, 2);

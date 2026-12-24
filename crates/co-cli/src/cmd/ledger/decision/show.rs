@@ -8,6 +8,7 @@ use co_core::{DecisionId, Refusal};
 use co_ledger::decisions::{self, Decision, Hold, Ledger, Moment};
 
 use crate::cmd::ledger::{LedgerError, Office};
+use crate::cmd::word::Quoted;
 
 /// `co decision show`.
 #[derive(Debug, Args)]
@@ -56,10 +57,15 @@ impl fmt::Display for Whole<'_> {
             decision.source
         )?;
         writeln!(f, "{OWNER}'s words:")?;
-        for line in decision.words.lines() {
-            writeln!(f, "> {line}")?;
+        write!(f, "{}", Quoted(&decision.words))?;
+        if let Some(word) = &decision.word {
+            writeln!(f, "{} from the page, in whole:", word.id)?;
+            write!(f, "{}", Quoted(&word.way.tell(&word.sentence)))?;
         }
         writeln!(f, "Settles: {}", decision.settles)?;
+        if let Some(keeps) = &decision.keeps {
+            writeln!(f, "Keeps for {OWNER}: {keeps}")?;
+        }
         if let Some(reach) = &decision.reach {
             writeln!(f, "For: {}", reach.level())?;
             writeln!(f, "Ends: {}", reach.ends())?;

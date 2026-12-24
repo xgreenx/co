@@ -3,7 +3,8 @@
 
 use co_core::company::OWNER;
 use co_core::{
-    Account, DEVELOPER, GateName, Group, PrLinked, PrTagged, PrUntagged, PullRequestRef, Refusal, TEAM_LEAD,
+    Account, DEVELOPER, GateName, Group, PrLinked, PrTagged, PrUntagged, PullRequestRef, Refusal, ShortSha as _,
+    TEAM_LEAD,
 };
 use co_github::PullRequest;
 use co_store::roster::{FOLDER, Roster};
@@ -66,13 +67,12 @@ impl LinkedFrom {
         if self.branch.as_ref() == Some(&pr.head_branch) || (outside && detached_at_head) {
             return Ok(());
         }
-        let short = |sha: &str| sha.get(..7).unwrap_or(sha).to_owned();
         let on = match (&self.branch, &self.head) {
             (Some(branch), _) => branch.clone(),
-            (None, Some(head)) => format!("no branch at {}", short(head)),
+            (None, Some(head)) => format!("no branch at {}", head.short_sha()),
             (None, None) => "no branch at an unknown commit".to_owned(),
         };
-        let (pr, branch, head) = (&pr.reference, &pr.head_branch, short(&pr.head_sha));
+        let (pr, branch, head) = (&pr.reference, &pr.head_branch, pr.head_sha.short_sha());
         Err(Refusal::new(match outside {
             true => format!(
                 "link {pr} from the checkout of its branch {branch}, or a detached checkout of its head {head}; this \
@@ -345,8 +345,8 @@ impl Company<'_> {
             {
                 let named = group.join(" or ");
                 return Err(Refusal::new(format!(
-                    "{url} needs {named} review, and {} is the only {named}: a developer opens the PR and links it; \
-                     you review it.",
+                    "{url} needs {named} review, and {} is the only {named}, who does not review its own: hire a \
+                     second one, or let another member open the PR and link it, and review it yourself.",
                     first.name
                 ))
                 .into());

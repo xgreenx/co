@@ -1,0 +1,296 @@
+//! `slack.toml`: who may do what where, and the settings that are refused.
+
+use std::path::Path;
+use std::time::Duration;
+
+use co_core::{
+    SlackGrant, SlackLevel, SlackPerson, SlackPlace, SlackRevision, SlackRight, SlackSettings, SlackSource,
+    SlackStanding,
+};
+
+const SETTINGS: &str = r#"
+[default]
+company = "read"
+outside = "none"
+channels = "write"
+
+[[workspace]]
+id = "T0EXAMPLE"
+
+[[group]]
+name = "leads"
+may = "write"
+people = [{ id = "T0EXAMPLE/U0ADA", name = "Ada" }, { id = "T0EXAMPLE/U0BEN", name = "Ben" }]
+
+[[person]]
+id = "T0EXAMPLE/U0BEN"
+may = "read"
+
+[[person]]
+id = "T0EXAMPLE/U0CLEO"
+may = "none"
+
+[[source]]
+repository = "example/site"
+paths = ["docs", "src/shop"]
+at = "live"
+level = "company"
+
+[limits]
+person_an_hour = 10
+day = 60
+kept_for_writers = 20
+tasks_a_day = 20
+task_characters = 4000
+at_once = 3
+dollars_an_answer = 0.05
+answer_within = "3m"
+
+[answers]
+model = "a-model"
+"#;
+
+fn person(id: &str) -> SlackPerson {
+    id.parse().expect("a person's id")
+}
+
+fn channel(id: &str) -> SlackPlace {
+    SlackPlace::Channel(id.parse().expect("a channel's id"))
+}
+
+/// The settings with `lines` after them.
+fn with(lines: &str) -> SlackSettings {
+    format!("{SETTINGS}{lines}").parse().expect("the settings read")
+}
+
+/// Why the settings with `written` in the place of `sample` are refused.
+fn refused(sample: &str, written: &str) -> String {
+    assert_eq!(SETTINGS.matches(sample).count(), 1, "{sample}");
+    let read = SETTINGS.replace(sample, written).parse::<SlackSettings>();
+    read.expect_err("refused").message().to_owned()
+}
+
+/// Somebody who asks in a channel, and somebody who gives tasks there.
+const ASKS: SlackRight = SlackRight::May(SlackGrant {
+    level: SlackLevel::Company,
+    tasks: false,
+});
+const GIVES: SlackRight = SlackRight::May(SlackGrant {
+    level: SlackLevel::Company,
+    tasks: true,
+});
+/// Somebody who gives tasks, in a message to the application alone.
+const ALONE: SlackRight = SlackRight::May(SlackGrant {
+    level: SlackLevel::Work,
+    tasks: true,
+});
+
+#[test]
+fn a_person_s_own_line_goes_before_their_group_s_and_that_before_the_default() {
+    let settings = with("");
+    let room = channel("T0EXAMPLE/C0SHOP");
+    for (id, grant) in [
+        ("T0EXAMPLE/U0ADA", GIVES),
+        ("T0EXAMPLE/U0BEN", ASKS),
+        ("T0EXAMPLE/U0CLEO", SlackRight::Nothing),
+        ("T0EXAMPLE/U0DAN", ASKS),
+    ] {
+        assert_eq!(settings.grant(&person(id), SlackStanding::Member, &room), grant, "{id}");
+    }
+}
+
+#[test]
+fn only_who_gives_tasks_is_answered_in_a_direct_message_and_who_may_ask_is_sent_to_a_channel() {
+    let settings = with("");
+    let alone = |id| settings.grant(&person(id), SlackStanding::Member, &SlackPlace::Direct);
+    assert_eq!(alone("T0EXAMPLE/U0ADA"), ALONE);
+    for id in ["T0EXAMPLE/U0BEN", "T0EXAMPLE/U0DAN"] {
+        assert_eq!(alone(id), SlackRight::InChannel, "{id}");
+    }
+    // Who may nothing hears nothing, and neither does an outsider.
+    assert_eq!(alone("T0EXAMPLE/U0CLEO"), SlackRight::Nothing);
+    let outsider = settings.grant(&person("T0EXAMPLE/U0DAN"), SlackStanding::Outside, &SlackPlace::Direct);
+    assert_eq!(outsider, SlackRight::Nothing);
+}
+
+#[test]
+fn an_outsider_may_nothing_whatever_their_line_says() {
+    let settings = with("");
+    let room = channel("T0EXAMPLE/C0SHOP");
+    for place in [&room, &SlackPlace::Direct] {
+        assert_eq!(
+            settings.grant(&person("T0EXAMPLE/U0ADA"), SlackStanding::Outside, place),
+            SlackRight::Nothing
+        );
+        // The same user id in a workspace no line names is somebody else.
+        assert_eq!(
+            settings.grant(&person("T0OTHER/U0ADA"), SlackStanding::Member, place),
+            SlackRight::Nothing
+        );
+    }
+}
+
+#[test]
+fn a_channel_only_lowers_a_right_and_one_without_a_line_to_what_the_default_says() {
+    let lines = r#"
+[[channel]]
+id = "T0EXAMPLE/C0SHOP"
+may = "read"
+
+[[channel]]
+id = "T0EXAMPLE/C0LEADS"
+may = "write"
+"#;
+    let settings = |channels: &str, lines: &str| -> SlackSettings {
+        let default = SETTINGS.replace(r#"channels = "write""#, &format!("channels = \"{channels}\""));
+        format!("{default}{lines}").parse().expect("the settings read")
+    };
+    let (ada, dan) = (person("T0EXAMPLE/U0ADA"), person("T0EXAMPLE/U0DAN"));
+    let yard = channel("T0EXAMPLE/C0YARD");
+    let member = SlackStanding::Member;
+    for (default, unlisted) in [("none", SlackRight::Nothing), ("read", ASKS), ("write", GIVES)] {
+        let listed = settings(default, lines);
+        assert_eq!(listed.grant(&ada, member, &channel("T0EXAMPLE/C0SHOP")), ASKS);
+        assert_eq!(listed.grant(&ada, member, &channel("T0EXAMPLE/C0LEADS")), GIVES);
+        assert_eq!(listed.grant(&dan, member, &channel("T0EXAMPLE/C0LEADS")), ASKS);
+        assert_eq!(listed.grant(&ada, member, &SlackPlace::Direct), ALONE);
+        // Without any line, a channel gives no more than with some.
+        for settings in [listed, settings(default, "")] {
+            assert_eq!(settings.grant(&ada, member, &yard), unlisted, "{default}");
+        }
+    }
+}
+
+#[test]
+fn a_channel_of_a_workspace_that_is_not_listed_gives_nothing() {
+    let listed = "[[channel]]\nid = \"T0EXAMPLE/C0ROOM\"\nmay = \"write\"\n";
+    for settings in [with(""), with(listed)] {
+        let grant = |place| settings.grant(&person("T0EXAMPLE/U0ADA"), SlackStanding::Member, &channel(place));
+        assert_eq!(grant("T0EXAMPLE/C0ROOM"), GIVES);
+        assert_eq!(grant("T0OTHER/C0ROOM"), SlackRight::Nothing);
+    }
+}
+
+#[test]
+fn a_person_goes_by_the_name_the_settings_give_them() {
+    let settings = with("");
+    // The own line lowers a right and leaves the group's name.
+    for (id, name) in [
+        ("T0EXAMPLE/U0ADA", Some("Ada")),
+        ("T0EXAMPLE/U0BEN", Some("Ben")),
+        ("T0EXAMPLE/U0DAN", None),
+    ] {
+        assert_eq!(settings.name(&person(id)), name, "{id}");
+    }
+}
+
+#[test]
+fn everybody_can_never_be_given_the_right_to_give_tasks() {
+    assert!(refused("company = \"read\"", "company = \"write\"").contains("unknown variant `write`"));
+    assert!(refused("outside = \"none\"", "outside = \"write\"").contains("unknown variant `write`"));
+}
+
+#[test]
+fn a_source_opens_the_paths_it_names_and_no_way_out_of_them() {
+    let source = &with("").sources[0];
+    assert_eq!(
+        (source.at, source.level, source.requests),
+        (SlackRevision::Live, SlackLevel::Company, false)
+    );
+    for (path, open) in [
+        ("docs/linking.md", true),
+        ("src/shop/till.rs", true),
+        ("src/shopkeeper.rs", false),
+        ("src", false),
+        ("docs/../secret.md", false),
+        ("/docs/linking.md", false),
+        ("", false),
+    ] {
+        assert_eq!(source.holds(Path::new(path)), open, "{path}");
+    }
+    let written = serde_json::to_string(source).expect("it writes");
+    assert_eq!(
+        &serde_json::from_str::<SlackSource>(&written).expect("it reads"),
+        source
+    );
+    let whole: SlackSettings = SETTINGS
+        .replace(r#"["docs", "src/shop"]"#, r#"["."]"#)
+        .parse()
+        .expect("they read");
+    assert!(whole.sources[0].holds(Path::new("src/shopkeeper.rs")));
+}
+
+#[test]
+fn an_answer_s_time_is_written_as_people_write_it() {
+    assert_eq!(with("").limits.answer_within, Duration::from_secs(180));
+}
+
+#[test]
+fn settings_nobody_can_go_by_are_refused_with_the_line_to_mend() {
+    let ben = r#"id = "T0EXAMPLE/U0BEN", name"#;
+    for (sample, written, why) in [
+        (
+            ben,
+            r#"id = "T0OTHER/U0BEN", name"#,
+            "T0OTHER/U0BEN is of no [[workspace]] listed",
+        ),
+        (ben, r#"id = "U0BEN", name"#, r#""U0BEN" is no person in Slack"#),
+        (
+            ben,
+            r#"id = "T0EXAMPLE/C0BEN", name"#,
+            r#""T0EXAMPLE/C0BEN" is no person in Slack"#,
+        ),
+        (
+            ben,
+            r#"id = "T0EXAMPLE/U0ADA", name"#,
+            r#"stands in the group "leads" and in one before it"#,
+        ),
+        (
+            r#"name = "Ada""#,
+            r#"name = "Ada\nDecision:""#,
+            "is no name on one line",
+        ),
+        (r#"name = "Ada""#, r#"name = " ""#, "is no name on one line"),
+        (
+            r#"may = "none""#,
+            r#"may = "write""#,
+            "T0EXAMPLE/U0CLEO may write and has no name",
+        ),
+        (
+            r#""T0EXAMPLE/U0CLEO""#,
+            r#""T0EXAMPLE/U0BEN""#,
+            "T0EXAMPLE/U0BEN has two lines",
+        ),
+        (r#"["docs", "src/shop"]"#, "[]", "the source example/site opens no path"),
+        (
+            r#""src/shop""#,
+            r#""../shop""#,
+            r#""../shop" of the source example/site is no path in it"#,
+        ),
+        (
+            r#""src/shop""#,
+            r#""/shop""#,
+            r#""/shop" of the source example/site is no path in it"#,
+        ),
+        (
+            "kept_for_writers = 20",
+            "kept_for_writers = 61",
+            "kept_for_writers is more than day",
+        ),
+        ("an_answer = 0.05", "an_answer = 0.0", "dollars_an_answer is no price"),
+        ("an_answer = 0.05", "an_answer = nan", "dollars_an_answer is no price"),
+        (r#""3m""#, r#""0s""#, "answer_within is no time"),
+        (r#""a-model""#, r#"" ""#, "model is empty"),
+        ("at_once = 3", "at_once = 3\nweek = 9", "unknown field `week`"),
+    ] {
+        let said = refused(sample, written);
+        assert!(said.contains(why), "{written}: {said}");
+    }
+    let twice = "\n[[channel]]\nid = \"T0EXAMPLE/C0SHOP\"\nmay = \"read\"\n".repeat(2);
+    let read = format!("{SETTINGS}{twice}").parse::<SlackSettings>();
+    assert!(
+        read.expect_err("refused")
+            .message()
+            .contains("T0EXAMPLE/C0SHOP has two lines")
+    );
+}

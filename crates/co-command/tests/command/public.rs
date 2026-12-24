@@ -3,10 +3,12 @@
 
 use std::ffi::OsString;
 use std::fs::{self, File};
+use std::io;
+use std::path::Path;
 
-use co_command::ghapp::{AppError, Mint};
+use co_command::ghapp::{Age, AppError, Mint};
 use co_command::shim::{Public, Shim, ShimError};
-use co_core::Env;
+use co_core::{Acts, Env};
 use co_fixtures::Program;
 use tempfile::TempDir;
 
@@ -19,6 +21,10 @@ struct App;
 impl Mint for App {
     fn token(&self, repo: &str) -> Result<String, AppError> {
         Ok(format!("app-token-for-{repo}"))
+    }
+
+    fn reading(&self, account: &str, _: Age) -> Result<String, AppError> {
+        Ok(format!("reads-{account}"))
     }
 }
 
@@ -49,6 +55,11 @@ impl Folder {
 
     /// The same, where the shim has already read `kept`.
     fn run_kept(&self, args: &[&str], kept: Option<File>, input: &str) -> Result<String, ShimError> {
+        self.run_by(true, args, kept, input)
+    }
+
+    /// The same, in a company that has an App or none.
+    fn run_by(&self, app: bool, args: &[&str], kept: Option<File>, input: &str) -> Result<String, ShimError> {
         let real = self.dir.path().join("gh").display().to_string();
         let cwd = self.dir.path().display().to_string();
         let env = Env([(OsString::from("PATH"), OsString::from("/usr/bin:/bin"))].into());
@@ -58,6 +69,7 @@ impl Folder {
             env: &env,
             cwd: &cwd,
             public: Some(&public),
+            acts: &Acts::read(Path::new("no folder"), app),
         };
         let words: Vec<String> = args.iter().map(|arg| (*arg).to_owned()).collect();
         let mut gh = shim.gh(&words, kept, &mut input.as_bytes(), &App)?;
@@ -66,6 +78,22 @@ impl Folder {
         }
         let done = gh.output().expect("gh ran");
         Ok(String::from_utf8(done.stdout).expect("text"))
+    }
+
+    /// What the shim tells the writer of `gh args`.
+    fn told(&self, args: &[&str]) -> Vec<String> {
+        let real = self.dir.path().join("gh").display().to_string();
+        let cwd = self.dir.path().display().to_string();
+        let public = Public::new(PUBLIC.parse().expect("a repo"), self.dir.path().join("search"));
+        let shim = Shim {
+            real: &real,
+            env: &Env::default(),
+            cwd: &cwd,
+            public: Some(&public),
+            acts: &Acts::read(Path::new("no folder"), true),
+        };
+        let words: Vec<String> = args.iter().map(|arg| (*arg).to_owned()).collect();
+        shim.advice(&words, &mut io::empty()).expect("no input").lines
     }
 
     fn write(&self, name: &str, text: &str) {
@@ -83,7 +111,11 @@ impl Folder {
 fn a_word_the_search_finds_stops_the_call_wherever_it_stands() {
     let folder = Folder::new("ada/other");
     folder.write("note.md", "a hidden word");
-    let calls: [&[&str]; 19] = [
+    folder.write("tool.txt", "a hidden tool");
+    folder.write("plain.txt", "plain");
+    folder.write("#tool.txt", "a hidden tool");
+    folder.write("-tool.txt", "a hidden tool");
+    let calls: [&[&str]; 33] = [
         &["pr", "create", "-R", PUBLIC, "--title", "hidden", "--body", "x"],
         &["pr", "create", "-Rada/co", "--title=hidden"],
         &["pr", "create", "-R", LINK, "-t", "x", "-b", "hidden"],
@@ -110,6 +142,33 @@ fn a_word_the_search_finds_stops_the_call_wherever_it_stands() {
         &["pr", "merge", LINK, "-R", "ada/other", "--body", "hidden"],
         &["issue", "create", "-R", PUBLIC, "-t", "x", "-b", "hidden"],
         &["release", "create", "v1", "-R", PUBLIC, "--notes-file", "note.md"],
+        &["release", "create", "v1", "tool.txt", "-R", PUBLIC],
+        &["release", "upload", "v1", "plain.txt", "tool.txt", "-R", PUBLIC],
+        &["release", "upload", "v1", "tool.txt#A tool", "-R", PUBLIC],
+        &["release", "upload", "v1", "plain.txt#hidden", "-R", PUBLIC],
+        &["release", "upload", "v1", "t*.txt", "-R", PUBLIC],
+        &["release", "upload", "v1", "./[s-u]?ol\\.txt", "-R", PUBLIC],
+        &["release", "upload", "v1", "#tool.txt", "-R", PUBLIC],
+        &["release", "upload", "v1", "-R", PUBLIC, "--", "-tool.txt"],
+        &["release", "create", "hidden", "-R", PUBLIC],
+        &[
+            "pr",
+            "merge",
+            "9",
+            "-R",
+            PUBLIC,
+            "--body",
+            "hidden",
+            "--subject",
+            "-R",
+            "--squash",
+        ],
+        &[
+            "pr", "comment", "9", "-R", PUBLIC, "--body", "hidden", "--body", "-R", "x",
+        ],
+        &["pr", "merge", "9", "-dR", PUBLIC, "--body", "hidden"],
+        &["pr", "merge", "9", "-dRada/co", "--body", "hidden"],
+        &["pr", "merge", "9", "-dR=ada/co", "--body", "hidden"],
         &["api", "repos/ada/co/issues", "-f", "title=hidden"],
         &["api", "repos/ada/co/issues", "-F", "body=@note.md"],
         &["api", "repos/ada/co/issues", "--input", "note.md"],
@@ -127,9 +186,10 @@ fn a_word_the_search_finds_stops_the_call_wherever_it_stands() {
 #[test]
 fn a_call_that_names_no_repository_is_the_folders() {
     let folder = Folder::new("Ada/Co");
-    let calls: [&[&str]; 3] = [
+    let calls: [&[&str]; 4] = [
         &["pr", "comment", "9", "-b", "hidden"],
         &["pr", "merge", "9", "--subject", "hidden"],
+        &["pr", "merge", "9", "--body", "hidden", "--subject", "-R", "--squash"],
         &["api", "graphql", "-f", "query=mutation { hidden }"],
     ];
     for args in calls {
@@ -138,6 +198,47 @@ fn a_call_that_names_no_repository_is_the_folders() {
             "{args:?}"
         );
     }
+}
+
+/// The owner's login opens the repository strangers read under any name gh takes for it. Break: search only what is
+/// read as its link.
+#[test]
+fn an_address_nobody_reads_is_searched_on_the_owners_login() {
+    let folder = Folder::new("ada/other");
+    let flag = folder.run_by(
+        false,
+        &[
+            "pr",
+            "merge",
+            "9",
+            "-Rhttps://github.com:443/ada/co",
+            "--subject",
+            "hidden",
+        ],
+        None,
+        "",
+    );
+    assert!(matches!(flag, Err(ShimError::Public { .. })), "{flag:?}");
+    for link in [
+        "http://www.github.com/ada/co/pull/9",
+        "https://github.com:443/ada/co/pull/9",
+        "https://x@github.com/ada/co/pull/9",
+        "https://github.com/ada/%63o/pull/9",
+    ] {
+        let merge = folder.run_by(false, &["pr", "merge", link, "--subject", "hidden"], None, "");
+        assert!(matches!(merge, Err(ShimError::Public { .. })), "{link}: {merge:?}");
+    }
+}
+
+/// Break: take a merge's flag without a value for one that a `-R` may be the value of.
+#[test]
+fn a_merge_that_names_another_repository_is_not_searched() {
+    let folder = Folder::new(PUBLIC);
+    for flags in [&["--squash"][..], &["--rebase", "--delete-branch"], &["-sd"]] {
+        let call = [&["pr", "merge", "9"][..], flags, &["-R", "ada/hidden"]].concat();
+        folder.run(&call, "").expect("gh runs");
+    }
+    assert_eq!(folder.searched(), None);
 }
 
 /// Break: search the reads or another repository's writes, whose texts are full of our own names.
@@ -164,6 +265,27 @@ fn reads_and_other_repositories_are_not_searched() {
         folder.run(args, "").expect("gh runs");
     }
     assert_eq!(folder.searched(), None);
+}
+
+/// Break: leave a program's name out of the line, search it, or tell of a file in another repository.
+#[test]
+fn a_release_s_file_that_is_no_text_is_told_and_sent() {
+    let folder = Folder::new("ada/other");
+    folder.write("tool", "a hidden\0program");
+    let told = |repo: &str| folder.told(&["release", "upload", "v1", "tool", "-R", repo]);
+    assert_eq!(
+        told(PUBLIC),
+        ["strangers read ada/co, and what is no text is not searched: tool"]
+    );
+    assert_eq!(told("ada/other"), [] as [String; 0]);
+    assert_eq!(
+        folder.told(&["release", "upload", "v1", "t*", "/dev/null", "-R", PUBLIC]),
+        ["strangers read ada/co, and what is no text is not searched: tool, null"]
+    );
+    folder
+        .run(&["release", "upload", "v1", "tool", "-R", PUBLIC], "")
+        .expect("gh runs");
+    assert!(folder.searched().is_some_and(|text| text.contains("tool")));
 }
 
 /// Break: put a file's name among the words, and a path through a company folder is refused.

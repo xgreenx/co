@@ -352,8 +352,8 @@ fn a_verdict_on_a_linked_pr_appends_its_thread() {
         .append(&task.id, &manager, message.into(), None)
         .expect("a message");
     let expected = format!(
-        "# {URL}\n\n## {AT} · developer (local_dev) at aaaaaaaaaaaa · approve\n\nSelf-review: clean.\n\n## {AT} · \
-         team-lead (lead-1) at aaaaaaaaaaaa\n"
+        "# {URL}\n\n## {AT} · developer (local_dev) at aaaaaaa · approve\n\nSelf-review: clean.\n\n## {AT} · \
+         team-lead (lead-1) at aaaaaaa\n"
     );
     assert_eq!(fs::read_to_string(&thread).expect("the thread"), expected);
 }
@@ -527,6 +527,14 @@ impl Carries for Asked {
         Ok(false)
     }
 
+    fn on_base(&mut self, _url: &str, _verdict: &Verdict) -> Result<bool, Infallible> {
+        Ok(true)
+    }
+
+    fn reads_on(&mut self, _url: &str, _before: &Verdict, _after: &Verdict) -> Result<bool, Infallible> {
+        Ok(true)
+    }
+
     fn hold(&mut self, _held: bool) {}
 
     fn expect(&mut self, _: &[&str]) {}
@@ -597,7 +605,7 @@ fn a_verdict_lands_with_its_turn_unknown_where_the_carry_fails() {
         .store()
         .append(&task.id, |_| Ok::<_, LoadError>(body), writer, None)
         .expect("a write");
-    let landed = task.verdicts.last().expect("the verdict");
+    let landed = task.verdicts().next_back().expect("the verdict");
     assert_eq!(landed.session, "local_developer");
     let status = folder.file(&task.id, TaskFile::Status.name());
     assert!(

@@ -1,13 +1,21 @@
-//! `co cut` on the binary: a member whose turn was cut learns whether the staff was cut with it (exit 0: go on) or a
+//! `co cut`: a member whose turn was cut learns whether the staff was cut with it (exit 0: go on) or a
 //! person stopped it alone (exit 1: wait for the owner), over a test store and a home of Claude Code's records and
 //! transcripts.
 
+use std::collections::BTreeMap;
+use std::ffi::OsString;
 use std::fs;
 use std::path::PathBuf;
-use std::process::Command;
+use std::process::{Command, ExitCode};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
+use co_cli::cmd::limits::LimitsArgs;
+use co_cli::{Company, Context};
 use co_core::company::OWNER;
+use co_core::{Build, Clock, Env};
 use co_store::roster::FOLDER;
+use jiff::Timestamp;
 use tempfile::TempDir;
 
 /// A cut marker's day, after co began reading transcripts for cuts and long settled.
@@ -17,6 +25,27 @@ const LOOK: &str = "Look first at what the cut calls left behind, then go on.";
 /// The owner's hold of all work, as `co hold` appends it.
 const HELD: &str =
     r#"{"v": 1, "kind": "held", "at": "2026-12-17T10:40:00+00:00", "entry": "u-1", "words": "stop all"}"#;
+
+/// A clock on which time passes only while somebody waits by it, and what happens in the first wait.
+struct Waits {
+    now: Mutex<Timestamp>,
+    lands: Mutex<Option<Box<dyn FnOnce() + Send>>>,
+    slept: Arc<Mutex<Vec<Duration>>>,
+}
+
+impl Clock for Waits {
+    fn now(&self) -> Timestamp {
+        *self.now.lock().expect("the time")
+    }
+
+    fn sleep(&self, time: Duration) {
+        if let Some(lands) = self.lands.lock().expect("what lands").take() {
+            lands();
+        }
+        *self.now.lock().expect("the time") += time;
+        self.slept.lock().expect("the waits").push(time);
+    }
+}
 
 /// A test store of standing developers and the home their Claude Code records and transcripts are under.
 struct Staff {
@@ -113,14 +142,52 @@ impl Staff {
 
     /// The marker Claude Code writes when a member's turn is cut, at `time` on [`DAY`].
     fn cut(&self, member: &str, time: &str) {
+        self.cut_again(member, 1, time);
+    }
+
+    /// The marker of a cut as [`Staff::cut`], as the `line`th entry of the member's conversation.
+    fn cut_again(&self, member: &str, line: usize, time: &str) {
         let n = self.index(member);
         self.say(
             member,
             &format!(
                 r#"{{"type":"user","uuid":"{}","timestamp":"{DAY}T{time}Z","isSidechain":false,"message":{{"content":[{{"type":"text","text":"[Request interrupted by user]"}}]}}}}"#,
-                Self::uuid(n, 1)
+                Self::uuid(n, line)
             ),
         );
+    }
+
+    /// All members cut at 12:00:00, when the first one's `co cut` starts, and `lands` done in its first wait: what that
+    /// one is told, and how long it waited each time.
+    fn cut_and(self, lands: impl FnOnce(&Staff) + Send + 'static) -> (ExitCode, String, Vec<Duration>) {
+        for member in &self.members {
+            self.cut(member, "12:00:00.000");
+        }
+        let env = Env(BTreeMap::from([
+            (OsString::from("CO_STORE"), self.tasks.path().as_os_str().to_owned()),
+            (OsString::from("HOME"), self.home.path().as_os_str().to_owned()),
+            (
+                OsString::from("CLAUDE_CODE_HOST_SESSION_ID"),
+                OsString::from("local_dev-1"),
+            ),
+        ]));
+        let staff = Arc::new(self);
+        let waited = Arc::clone(&staff);
+        let waits = Arc::new(Mutex::new(Vec::new()));
+        let clock = Waits {
+            now: Mutex::new(format!("{DAY}T12:00:00Z").parse().expect("a moment")),
+            lands: Mutex::new(Some(Box::new(move || lands(&waited)))),
+            slept: Arc::clone(&waits),
+        };
+        let mut out = Vec::new();
+        let mut ctx = Context {
+            company: Company::new(&env, Build::compiled(), clock),
+            out: &mut out,
+        };
+        let code = ctx.run(LimitsArgs::Cut).expect("a verdict");
+        drop(ctx);
+        let waits = waits.lock().expect("the waits").clone();
+        (code, String::from_utf8(out).expect("a line"), waits)
     }
 
     /// `co cut` as `member`'s session: its exit code and the line it printed.
@@ -211,4 +278,37 @@ fn a_session_that_is_no_member_waits_for_the_owner() {
         staff.judged("stranger"),
         (3, format!("cannot tell: this session is no member; wait for {OWNER}\n"))
     );
+}
+
+/// A cut just written settles first, then the member goes on. Break: judge no marker younger than the settle time.
+#[test]
+fn a_fresh_cut_of_the_staff_goes_on() {
+    let staff = Staff::hired(&["dev-1", "dev-2", "dev-3"]);
+    let (code, line, waits) = staff.cut_and(|_| ());
+    assert_eq!(code, ExitCode::SUCCESS, "{line}");
+    assert_eq!(waits, [Duration::from_secs(5)]);
+}
+
+/// A hold that lands while a cut settles counts. Break: read the hold before the wait alone, or take the wait out.
+#[test]
+fn a_hold_that_lands_in_the_wait_waits() {
+    let staff = Staff::hired(&["dev-1", "dev-2", "dev-3"]);
+    let (code, line, _) = staff.cut_and(Staff::hold);
+    assert_eq!(
+        (code, line),
+        (
+            ExitCode::from(3),
+            format!("held by {OWNER} since 2026-12-17 10:40 UTC: wait\n")
+        )
+    );
+}
+
+/// A person's stop that lands while a cut of the staff settles stands once it has settled itself. Break: wait once.
+#[test]
+fn a_persons_stop_that_lands_in_the_wait_waits() {
+    let staff = Staff::hired(&["dev-1", "dev-2", "dev-3"]);
+    let (code, line, waits) = staff.cut_and(|staff| staff.cut_again("dev-1", 2, "12:00:03.000"));
+    assert_eq!(code, ExitCode::from(3), "{line}");
+    assert!(line.contains("stands (alone)"), "{line}");
+    assert_eq!(waits, [Duration::from_secs(5), Duration::from_secs(3)]);
 }

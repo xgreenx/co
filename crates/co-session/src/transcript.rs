@@ -1,22 +1,17 @@
 //! A Claude Code session's transcript and what its last turn says.
 
 use std::fs::{self, File};
-use std::io::{self, ErrorKind};
+use std::io;
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
+use co_core::IfThere as _;
 use jiff::Timestamp;
-use serde::de::IgnoredAny;
 use serde::{Deserialize, Serialize};
 
-use crate::backwards::Backwards;
-use crate::dates::Dates;
 use crate::place::{Forward, Place};
 use crate::prompt::{Prompted, Said, Unparsed};
 use crate::session::SessionId;
-
-/// The text a line marking a compaction holds: the context after it starts there.
-const COMPACTED: [&[u8]; 1] = [br#""subtype":"compact_boundary""#];
 
 /// What a read of a transcript's prompts found, in its order, its unfinished last line read too.
 #[derive(Clone, Default, Serialize, Deserialize)]
@@ -78,9 +73,8 @@ impl Transcript {
     /// A session's transcript under Claude Code's projects folder, `<projects>/<project>/<id>.jsonl`; none when no
     /// project holds one.
     pub fn of_session(projects: &Path, id: &SessionId) -> io::Result<Option<Self>> {
-        let folders = match fs::read_dir(projects) {
-            Err(error) if error.kind() == ErrorKind::NotFound => return Ok(None),
-            folders => folders?,
+        let Some(folders) = fs::read_dir(projects).if_there()? else {
+            return Ok(None);
         };
         let name = id.file_name();
         for folder in folders {
@@ -107,15 +101,6 @@ impl Transcript {
         &self.path
     }
 
-    /// Where the context that holds `since` starts: the last compaction before the first line dated at or after
-    /// `since`, else the transcript's start. With no line dated so late, the context the transcript ends in.
-    pub fn context(&self, since: Timestamp) -> io::Result<u64> {
-        let file = File::open(&self.path)?;
-        let first = Dates::of(file.try_clone()?)?.first_from(since)?;
-        let compacted = Backwards::<IgnoredAny>::before(file, first, &COMPACTED)?.start()?;
-        Ok(compacted.unwrap_or(0))
-    }
-
     /// The markers and prompts past `after`, or all of them when `after` is none or no longer holds: the file was
     /// replaced, cut shorter or written anew before it. `co` is the path of the `co` command a summons names. A
     /// transcript removed before the read holds none.
@@ -137,17 +122,14 @@ impl Transcript {
     /// holds; none of a transcript removed before the read, which keeps the kept place.
     pub(crate) fn heard(&self, co: &str, kept: Option<Heard>) -> io::Result<Heard> {
         let kept = kept.unwrap_or_default();
-        let file = match File::open(&self.path) {
-            Err(error) if error.kind() == ErrorKind::NotFound => {
-                return Ok(Heard {
-                    whole: Prompts {
-                        place: kept.whole.place,
-                        ..Prompts::default()
-                    },
-                    tail: Prompts::default(),
-                });
-            }
-            file => file?,
+        let Some(file) = File::open(&self.path).if_there()? else {
+            return Ok(Heard {
+                whole: Prompts {
+                    place: kept.whole.place,
+                    ..Prompts::default()
+                },
+                tail: Prompts::default(),
+            });
         };
         // Unparsed lines are dated through the same open file, so one removed during the read still dates.
         let dating = file.try_clone()?;

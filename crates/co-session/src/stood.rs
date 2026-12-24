@@ -3,20 +3,21 @@
 //! model only as a line of the transcript, so a delivery is known to have reached the session once that line is there.
 
 use std::fs::File;
-use std::io::{self, ErrorKind};
+use std::io;
 use std::path::{Path, PathBuf};
 
+use co_core::IfThere as _;
 use memchr::memmem;
 use serde::de::IgnoredAny;
 use serde::{Deserialize, Serialize};
 
 use crate::backwards::Backwards;
+use crate::content::Content;
 use crate::loose::JsonLine;
 use crate::place::{Forward, Place};
+use crate::refusal::ANSWER;
 use crate::transcript::Transcript;
 
-/// The text an assistant's line holds.
-const ASSISTANT: &[u8] = br#""type":"assistant""#;
 /// The texts a line that brings the session a text, or a request to answer, holds.
 const BROUGHT: [&[u8]; 2] = [br#""type":"user""#, br#""hook_additional_context""#];
 
@@ -76,7 +77,7 @@ struct Entry {
 #[derive(Deserialize)]
 struct Message {
     id: Option<String>,
-    content: Option<Content>,
+    content: Option<Content<Block>>,
 }
 
 /// An entry's attachment: a text a hook added, or another kind.
@@ -84,18 +85,10 @@ struct Message {
 #[serde(tag = "type", rename_all = "snake_case")]
 enum Attachment {
     HookAdditionalContext {
-        content: Content,
+        content: Content<Block>,
     },
     #[serde(other)]
     Other,
-}
-
-/// A text, or a list of texts and other blocks.
-#[derive(Deserialize)]
-#[serde(untagged)]
-enum Content {
-    Text(String),
-    List(Vec<Block>),
 }
 
 /// One block of a list: a plain text, a text block, or another kind.
@@ -107,12 +100,12 @@ enum Block {
     Other(IgnoredAny),
 }
 
-impl Content {
+impl Content<Block> {
     /// Its texts.
     fn texts(self) -> Vec<String> {
         match self {
             Content::Text(text) => vec![text],
-            Content::List(blocks) => blocks
+            Content::Blocks(blocks) => blocks
                 .into_iter()
                 .filter_map(|block| match block {
                     Block::Plain(text) | Block::Text { text } => Some(text),
@@ -156,7 +149,7 @@ impl Transcript {
         let file = File::open(self.path())?;
         let place = Place::end(&file)?;
         let mut said = None;
-        for entry in Backwards::<Entry>::before(file, place.offset, &[ASSISTANT])? {
+        for entry in Backwards::<Entry>::before(file, place.offset, &[ANSWER])? {
             said = entry?.answer().map(str::to_owned);
             if said.is_some() {
                 break;
@@ -188,14 +181,11 @@ impl Stood {
     /// What the transcript took since. One written anew is read whole, and one that is gone takes no text any more, so
     /// it reads as over.
     pub fn since(&self) -> io::Result<Since> {
-        let file = match File::open(&self.path) {
-            Err(error) if error.kind() == ErrorKind::NotFound => {
-                return Ok(Since {
-                    over: true,
-                    ..Since::default()
-                });
-            }
-            file => file?,
+        let Some(file) = File::open(&self.path).if_there()? else {
+            return Ok(Since {
+                over: true,
+                ..Since::default()
+            });
         };
         let mut lines = Forward::open(file, Some(&self.place))?;
         let mut since = Since::default();
@@ -205,7 +195,7 @@ impl Stood {
         let mut brought = false;
         while let Some(read) = lines.line()? {
             let holds = |kind: &[u8]| memmem::find(read.line, kind).is_some();
-            if !read.whole || !(holds(ASSISTANT) || BROUGHT.iter().any(|kind| holds(kind))) {
+            if !read.whole || !(holds(ANSWER) || BROUGHT.iter().any(|kind| holds(kind))) {
                 continue;
             }
             let Ok(entry) = JsonLine(read.line).parse::<Entry>() else {

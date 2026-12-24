@@ -23,6 +23,10 @@ static RUN_URL: LazyLock<Regex> =
 static RELEASE: LazyLock<Regex> = pattern!(r"^release:([\w.-]+/[\w.-]+)@(\S+)$");
 static PUSH: LazyLock<Regex> = pattern!(r"^push:([\w.-]+/[\w.-]+)@(\S+)$");
 static REPO: LazyLock<Regex> = pattern!(r"^[\w.-]+/[\w.-]+$");
+/// A git remote's address of a repository on GitHub, in each form git takes.
+static REMOTE: LazyLock<Regex> = pattern!(
+    r"^(?i:(?:https?|git)://(?:[^/?#@]*@)?github\.com/|ssh://(?:[^/?#@]*@)?github\.com(?::22)?/|(?:[^/:@]*@)?github\.com:)([\w.-]+/[\w.-]+?)(?:\.git)?/?$"
+);
 
 /// Branches a reviewed push never lands on; the repository's own default branch is refused at the push.
 const UNPUSHED_BRANCHES: [&str; 3] = ["main", "master", "tasks"];
@@ -52,6 +56,11 @@ impl From<RepoError> for Refusal {
 }
 
 impl Repo {
+    /// The repository a git remote's `url` names; none on another host, or for a folder.
+    pub fn of_remote(url: &str) -> Option<Repo> {
+        REMOTE.captures(url.trim())?[1].parse().ok()
+    }
+
     /// `owner/name`, lowercase.
     pub fn as_str(&self) -> &str {
         &self.text
@@ -64,8 +73,8 @@ impl Repo {
 
     /// Whether the company's owner or one of its accounts holds it.
     pub fn ours(&self) -> bool {
-        iter::once(&OWNER_LOGIN)
-            .chain(BOARD_ACCOUNTS)
+        iter::once(&*OWNER_LOGIN)
+            .chain(BOARD_ACCOUNTS.iter().copied())
             .any(|account| self.owner().eq_ignore_ascii_case(account))
     }
 
@@ -89,19 +98,7 @@ impl Repo {
     }
 }
 
-impl TryFrom<String> for Repo {
-    type Error = RepoError;
-
-    fn try_from(text: String) -> Result<Self, Self::Error> {
-        text.parse()
-    }
-}
-
-impl From<Repo> for String {
-    fn from(repo: Repo) -> String {
-        repo.text
-    }
-}
+crate::as_text!(Repo);
 
 impl FromStr for Repo {
     type Err = RepoError;
@@ -186,19 +183,7 @@ impl FromStr for PullRequestRef {
     }
 }
 
-impl TryFrom<String> for PullRequestRef {
-    type Error = SubjectError;
-
-    fn try_from(text: String) -> Result<Self, Self::Error> {
-        text.parse()
-    }
-}
-
-impl From<PullRequestRef> for String {
-    fn from(pr: PullRequestRef) -> String {
-        pr.to_string()
-    }
-}
+crate::as_text!(PullRequestRef);
 
 impl fmt::Display for PullRequestRef {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -229,19 +214,7 @@ impl FromStr for RunRef {
     }
 }
 
-impl TryFrom<String> for RunRef {
-    type Error = SubjectError;
-
-    fn try_from(text: String) -> Result<Self, Self::Error> {
-        text.parse()
-    }
-}
-
-impl From<RunRef> for String {
-    fn from(run: RunRef) -> String {
-        run.to_string()
-    }
-}
+crate::as_text!(RunRef);
 
 impl fmt::Display for RunRef {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {

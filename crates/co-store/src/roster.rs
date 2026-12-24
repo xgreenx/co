@@ -3,34 +3,35 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
-use std::fs;
-use std::io;
 use std::mem;
-use std::path::{Path, PathBuf};
 use std::str::FromStr;
 use std::time::SystemTime;
 
 use co_core::company::OWNER;
 use co_core::{
-    At, Build, ConfigError, DEVELOPER, Home, MANAGER, REVIEWER, Refusal, Replace as _, StaffLimits, StoreJson,
-    TEAM_LEAD, json_lines,
+    At, Build, ConfigError, DEVELOPER, MANAGER, Minute, REVIEWER, Refusal, StaffLimits, StoreJson, TEAM_LEAD, WordId,
+    json_lines,
 };
-use co_session::place::Place;
 use co_session::prompt::Prompted;
 use jiff::Timestamp;
+use serde::de::Error as SerdeError;
 use serde::{Deserialize, Deserializer, Serialize};
 use thiserror::Error;
 
+use crate::raised::TaskQuestions;
 use crate::store::{Store, StoreError};
 use crate::task::{Staffing, Task};
+use proof::{Proven, Unlifted};
 
 mod directory;
 mod hire;
+mod proof;
 mod seating;
 mod session;
 
 pub use directory::{Directory, DirectoryError};
 pub use hire::Hire;
+pub use proof::Proof;
 pub use seating::{Seating, Sitter};
 pub use session::{Session, SessionError};
 
@@ -40,9 +41,6 @@ pub const FOLDER: &str = "staff";
 pub const VERSION: u32 = 1;
 /// The harness of a member in Claude Code; a member in any other runs under `co harness run`.
 pub const CLAUDE: &str = "claude";
-/// The watcher's revoke mark in its folder.
-const REVOKES_READ: &str = "revokes-read";
-
 /// One change to the roster: a line of its log.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "lowercase")]
@@ -85,7 +83,7 @@ pub enum Change {
     Held {
         /// When.
         at: At,
-        /// The prompt that says it.
+        /// The prompt that says it, or the number of the owner's word.
         entry: String,
         /// Its words.
         words: String,
@@ -111,9 +109,25 @@ pub enum Change {
         #[serde(flatten, deserialize_with = "Stops::of_line")]
         stops: Option<Stops>,
     },
+    /// This machine's builds were made slow, or fast again.
+    Quiet(Quieted),
     /// A kind this version does not know.
     #[serde(other)]
     Other,
+}
+
+/// How this machine's builds go since a moment: slowly, one at a time, or at full speed.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Quieted {
+    /// When it was said.
+    pub at: At,
+    /// Whether they go slowly.
+    pub on: bool,
+    /// Who said it: the owner, or a manager's name.
+    pub by: String,
+    /// The owner's word that says so; none from a command.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub word: Option<WordId>,
 }
 
 /// The members a prompt of the owner's lifted the stops of, and when it was typed.
@@ -140,7 +154,7 @@ impl Stops {
         match (line.members, line.said) {
             (None, _) => Ok(None),
             (Some(members), Some(said)) => Ok(Some(Stops { said, members })),
-            (Some(_), None) => Err(serde::de::Error::missing_field("said")),
+            (Some(_), None) => Err(SerdeError::missing_field("said")),
         }
     }
 
@@ -203,7 +217,7 @@ pub struct Member {
 pub struct Hold {
     /// When it was recorded.
     pub at: At,
-    /// The prompt.
+    /// The prompt, or the number of the owner's word.
     pub entry: String,
     /// Its words.
     pub words: String,
@@ -223,11 +237,7 @@ impl From<Hold> for Change {
 impl fmt::Display for Hold {
     /// What everybody reads first while it stands.
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(
-            f,
-            "held by {OWNER} since {} UTC: wait",
-            Timestamp::from(self.at).strftime("%Y-%m-%d %H:%M")
-        )
+        write!(f, "held by {OWNER} since {} UTC: wait", Minute::from(self.at))
     }
 }
 
@@ -285,10 +295,9 @@ impl fmt::Display for Left<'_> {
 }
 
 /// Who is on the staff now: each hire, less each fire, in the order hired; the sessions that left it and were not hired
-/// again; the name each session was last hired under; the hold that stands; the prompts
-/// that lifted a hold or a stop; by
-/// session, when the owner last said that its stop is lifted; when the latest hold began, lifted or not; and each
-/// revoke the watcher read in a member's conversation.
+/// again; the name each session was last hired under; the hold that stands; the prompts that lifted a hold or a stop; by
+/// session, when the owner last said that its stop is lifted; when the latest hold began, lifted or not, and what each
+/// was said with; how this machine's builds go; and each revoke the watcher read in a member's conversation.
 #[derive(Clone, Default, PartialEq)]
 pub struct Roster {
     members: Vec<Member>,
@@ -296,8 +305,12 @@ pub struct Roster {
     names: BTreeMap<String, String>,
     /// The sessions fired, or replaced by the hire of another under their name, that hold no other place on the staff.
     pub fired: BTreeSet<String>,
-    /// The hold that stands.
+    /// The hold that stands, as the owner said it last.
     pub hold: Option<Hold>,
+    /// The newest holds that no lift has ended.
+    unlifted: Unlifted,
+    /// Each word on how this machine's builds go, the last one the one that stands; empty before the first.
+    pub quiet: Vec<Quieted>,
     /// The prompts that lifted a hold or a stop.
     pub lifts: BTreeSet<String>,
     /// By session, when the owner last said that its stop is lifted.
@@ -306,6 +319,8 @@ pub struct Roster {
     pub revokes: Vec<Prompted>,
     /// When the owner's latest hold began, lifted or not.
     last_held: Option<At>,
+    /// The prompts and the words that said a hold, lifted or not.
+    holds: BTreeSet<String>,
 }
 
 impl FromStr for Roster {
@@ -373,9 +388,15 @@ impl Roster {
                 }
             }
             Change::Held { at, entry, words } => {
-                self.hold = Some(Hold { at, entry, words });
-                self.last_held = Some(at);
+                self.holds.insert(entry.clone());
+                if self.hold.is_none() {
+                    self.last_held = Some(at);
+                }
+                let hold = Hold { at, entry, words };
+                self.unlifted.add(&hold);
+                self.hold = Some(hold);
             }
+            Change::Quiet(quieted) => self.quiet.push(quieted),
             Change::Revoked { at, entry, words } => {
                 let revoke = Prompted {
                     uuid: entry,
@@ -393,7 +414,10 @@ impl Roster {
                 self.lifts.insert(entry);
                 match stops {
                     Some(Stops { said, members }) => self.lifted.extend(members.into_iter().map(|m| (m, said))),
-                    None => self.hold = None,
+                    None => {
+                        self.hold = None;
+                        self.unlifted = Unlifted::default();
+                    }
                 }
             }
             Change::Other => {}
@@ -462,42 +486,39 @@ impl Roster {
         self.members.iter().find(|m| m.session == session)
     }
 
-    /// The owner's hold of all work at `now`, on `words`: the whole of a prompt among `typed`, what a person typed into
-    /// the manager's own session. A hold that stands refuses a second with its own line.
-    pub fn hold(&self, words: &str, typed: &[Prompted], now: Timestamp) -> Result<Hold, Refusal> {
-        if let Some(stands) = &self.hold {
+    /// The owner's hold of all work at `now`, on `proof`, also while one stands, so that nothing the owner said before
+    /// lifts it. A hold that stands refuses, with its own line, words that said a hold already.
+    pub fn hold(&self, proof: &Proof<'_>, now: Timestamp) -> Result<Hold, Refusal> {
+        let Proven { entry, words, .. } = proof.any()?;
+        if let Some(stands) = self.hold.as_ref().filter(|_| self.held_by(&entry)) {
             return Err(Refusal::new(stands.to_string()));
         }
-        let said = Roster::said(words, typed.iter(), "")?;
         Ok(Hold {
             at: At::exact(now),
-            entry: said.uuid.clone(),
-            words: said.words.clone(),
+            entry,
+            words,
         })
     }
 
-    /// The hold's end at `now`, on `words`: the whole of a prompt typed after the hold began; each prompt lifts once.
-    pub fn lift(&self, words: &str, typed: &[Prompted], now: Timestamp) -> Result<Change, Refusal> {
+    /// The hold's end at `now`, on `proof`, said after the hold; each prompt or word lifts once.
+    pub fn lift(&self, proof: &Proof<'_>, now: Timestamp) -> Result<Change, Refusal> {
         let Some(hold) = &self.hold else {
             return Err(Refusal::new("no hold stands"));
         };
-        let since = Timestamp::from(hold.at);
-        let which = format!(" after {} UTC that lifted no hold", since.strftime("%Y-%m-%d %H:%M:%S"));
-        let said = Roster::said(words, self.unlifted(typed, since), &which)?;
+        let Proven { entry, words, .. } = proof.after_hold(hold, self.unlifted, &self.lifts)?;
         Ok(Change::Lifted {
             at: At::exact(now),
-            entry: said.uuid.clone(),
-            words: said.words.clone(),
+            entry,
+            words,
             stops: None,
         })
     }
 
-    /// The end at `now` of the stops of members, each by its session with when it began, on `words`: the whole of a
-    /// prompt typed after the newest; each prompt lifts once.
+    /// The end at `now` of the stops of members, each by its session with when it began, on `proof`, said after the
+    /// newest; each prompt or word lifts once.
     pub fn lift_stops(
         &self,
-        words: &str,
-        typed: &[Prompted],
+        proof: &Proof<'_>,
         stops: &BTreeMap<String, Timestamp>,
         now: Timestamp,
     ) -> Result<Change, Refusal> {
@@ -506,48 +527,26 @@ impl Roster {
             .max()
             .copied()
             .ok_or_else(|| Refusal::new("no stop to lift"))?;
-        let which = format!(
-            " after {} UTC that lifted no hold or stop",
-            since.strftime("%Y-%m-%d %H:%M:%S")
-        );
-        let said = Roster::said(words, self.unlifted(typed, since), &which)?;
+        let Proven { entry, words, at } = proof.after(since, "hold or stop", &self.lifts)?;
         Ok(Change::Lifted {
             at: At::exact(now),
-            entry: said.uuid.clone(),
-            words: said.words.clone(),
+            entry,
+            words,
             stops: Some(Stops {
-                said: At::exact(Timestamp::try_from(said.at).map_err(|e| Refusal::new(e.to_string()))?),
+                said: at,
                 members: stops.keys().cloned().collect(),
             }),
         })
     }
 
-    /// The newest prompt of `typed`, oldest first, whose words are `words` whole; `which` narrows the refusal's "your
-    /// session".
-    fn said<'t>(
-        words: &str,
-        typed: impl DoubleEndedIterator<Item = &'t Prompted>,
-        which: &str,
-    ) -> Result<&'t Prompted, Refusal> {
-        typed.rev().find(|prompt| prompt.says(words)).ok_or_else(|| {
-            Refusal::new(format!(
-                "no prompt a person typed into your session{which} holds exactly these words: give the whole of \
-                 {OWNER}'s message, without what the app put around it"
-            ))
-        })
-    }
-
-    /// The prompts of `typed` after `since` that lifted nothing yet.
-    fn unlifted<'t>(&self, typed: &'t [Prompted], since: Timestamp) -> impl DoubleEndedIterator<Item = &'t Prompted> {
-        let since = SystemTime::from(since);
-        typed
-            .iter()
-            .filter(move |prompt| prompt.at > since && !self.lifts.contains(&prompt.uuid))
-    }
-
-    /// When the owner's latest hold began, lifted or not.
+    /// When the owner's latest hold began, lifted or not, however often it was said again since.
     pub fn last_held(&self) -> Option<At> {
         self.last_held
+    }
+
+    /// Whether the prompt or the word `entry` said a hold, lifted or not.
+    pub fn held_by(&self, entry: &str) -> bool {
+        self.holds.contains(entry)
     }
 
     /// The sessions no work or notice goes to: the fired, and the members `limits` keep off.
@@ -573,8 +572,13 @@ impl Roster {
     /// The task's members who owe no answer on what they learned: everybody but its manager when it is quiet; else
     /// its standing team leads, assigned to run the rounds and merge, a member on a company brief (the red team, which
     /// gets its messages alone), and whoever was fired since. `build` says which roles are briefed.
-    pub fn owe_none<'t>(&self, task: &'t Task, build: &Build) -> Result<BTreeSet<&'t str>, ConfigError> {
-        if task.quiet() {
+    pub fn owe_none<'t>(
+        &self,
+        task: &'t Task,
+        questions: &TaskQuestions,
+        build: &Build,
+    ) -> Result<BTreeSet<&'t str>, ConfigError> {
+        if questions.quiet(task) {
             let members = task.members.iter().filter(|(_, role)| *role != MANAGER);
             return Ok(members.map(|(member, _)| member.as_str()).collect());
         }
@@ -592,103 +596,5 @@ impl Roster {
             }
         }
         Ok(none)
-    }
-}
-
-/// When the watcher's last revoke pass began, and where it stopped reading each member's conversation: every revoke
-/// before those places is in the roster log, and a conversation with none is read whole. A mark with no places has its
-/// reader take each conversation whole.
-#[derive(Clone, PartialEq)]
-pub struct Mark {
-    /// When the pass began.
-    pub at: At,
-    /// Where it stopped in each conversation, by its transcript's path.
-    pub places: Option<BTreeMap<PathBuf, Place>>,
-}
-
-/// The mark file as JSON.
-#[derive(Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-struct Marked {
-    at: At,
-    places: Vec<Placed>,
-}
-
-/// A place as the mark file holds it, its seal in hex.
-#[derive(Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-struct Placed {
-    path: PathBuf,
-    ino: u64,
-    offset: u64,
-    seal: String,
-}
-
-/// The file holding when the watcher last read the members' conversations for revokes, and how far.
-pub struct RevokesMark(PathBuf);
-
-impl RevokesMark {
-    /// The watcher's mark under `home`.
-    pub fn of(home: &Home) -> RevokesMark {
-        RevokesMark(home.watcher().join(REVOKES_READ))
-    }
-
-    /// The file.
-    pub fn path(&self) -> &Path {
-        &self.0
-    }
-
-    /// The last pass's mark; none before the first, or when the file reads as no mark.
-    pub fn load(&self) -> Option<Mark> {
-        let text = fs::read_to_string(&self.0).ok()?;
-        let text = text.trim();
-        if !text.starts_with('{') {
-            return Some(Mark {
-                at: text.parse().ok()?,
-                places: None,
-            });
-        }
-        let marked: Marked = serde_json::from_str(text).ok()?;
-        let mut places = BTreeMap::new();
-        for placed in marked.places {
-            let seal = hex::decode(&placed.seal).ok()?;
-            let place = Place {
-                ino: placed.ino,
-                offset: placed.offset,
-                seal,
-            };
-            places.insert(placed.path, place);
-        }
-        Some(Mark {
-            at: marked.at,
-            places: Some(places),
-        })
-    }
-
-    /// Records that every revoke typed before the mark's time, or before its place in a conversation it names, is in
-    /// the roster log; replaced whole, so a reader never sees half.
-    pub fn mark(&self, mark: &Mark) -> io::Result<()> {
-        let text = match &mark.places {
-            None => mark.at.to_string(),
-            Some(places) => {
-                let placed = places
-                    .iter()
-                    .map(|(path, place)| Placed {
-                        path: path.clone(),
-                        ino: place.ino,
-                        offset: place.offset,
-                        seal: hex::encode(&place.seal),
-                    })
-                    .collect();
-                StoreJson { ascii: true }.write(&Marked {
-                    at: mark.at,
-                    places: placed,
-                })?
-            }
-        };
-        if let Some(folder) = self.0.parent() {
-            fs::create_dir_all(folder)?;
-        }
-        self.0.replace_with(text.as_bytes())
     }
 }

@@ -2,13 +2,11 @@
 //! no git process.
 
 use std::fs;
-use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
-use std::sync::LazyLock;
+use std::time::Duration;
 
-use regex::Regex;
-
-use crate::{Repo, Sha, pattern};
+use crate::process::{Command, CommandRunner, Env, RunError};
+use crate::{IfThere as _, Repo, Sha};
 
 /// A checkout's git entry: the git folder in the main checkout, a file naming it in a linked work tree.
 const DOT_GIT: &str = ".git";
@@ -20,8 +18,9 @@ const COMMONDIR: &str = "commondir";
 const PACKED_REFS: &str = "packed-refs";
 /// The section of a git folder's `config` that says where `origin` is.
 const ORIGIN: &str = r#"[remote "origin"]"#;
-/// A GitHub address of a repository, as a remote's `url` writes it.
-static GITHUB: LazyLock<Regex> = pattern!(r"github\.com[:/]([\w.-]+)/([\w.-]+?)(?:\.git)?/?$");
+
+/// How long git may take to say where a checkout's shared folder is.
+const DEADLINE: Duration = Duration::from_secs(60);
 
 /// A checkout's own folder and the git folder its work trees share, as the checkout's own files name them.
 pub struct GitDir {
@@ -49,15 +48,28 @@ impl GitDir {
         if !git.join("HEAD").is_file() {
             return None;
         }
-        let common = match fs::read_to_string(git.join(COMMONDIR)) {
-            Ok(text) => fs::canonicalize(git.join(text.trim_end())).ok()?,
-            Err(e) if e.kind() == ErrorKind::NotFound => git,
-            Err(_) => return None,
+        let common = match fs::read_to_string(git.join(COMMONDIR)).if_there().ok()? {
+            Some(text) => fs::canonicalize(git.join(text.trim_end())).ok()?,
+            None => git,
         };
         Some(GitDir {
             top: top.to_path_buf(),
             common,
         })
+    }
+
+    /// The git folder the work trees of the checkout holding `path` share: from the checkout's files, and asked of git
+    /// only in a layout they do not answer.
+    pub fn shared(path: &Path, runner: &(impl CommandRunner + ?Sized)) -> Result<PathBuf, RunError> {
+        if let Some(git) = GitDir::of(path) {
+            return Ok(git.common);
+        }
+        let argv = ["git", "rev-parse", "--path-format=absolute", "--git-common-dir"].map(String::from);
+        let command = Command::new(argv, DEADLINE)
+            .cwd(path)
+            .env(Env::current().real().for_repo());
+        let done = runner.run(&command)?.checked()?;
+        Ok(PathBuf::from(String::from_utf8_lossy(&done.stdout).trim()))
     }
 
     /// The checkout itself, a linked work tree or a main one: the folder that holds its `.git`.
@@ -70,13 +82,6 @@ impl GitDir {
         self.common == other.common || self.origin().is_some_and(|origin| other.origin() == Some(origin))
     }
 
-    /// The main checkout: the folder that holds the shared git folder.
-    pub fn main_checkout(&self) -> PathBuf {
-        self.common
-            .parent()
-            .map_or_else(|| self.common.clone(), Path::to_path_buf)
-    }
-
     /// The GitHub repository the remote `origin` names in the shared `config`; none without one, or of another host.
     pub fn origin(&self) -> Option<Repo> {
         let config = fs::read_to_string(self.common.join("config")).ok()?;
@@ -85,18 +90,15 @@ impl GitDir {
             .by_ref()
             .take_while(|line| !line.starts_with('['))
             .find_map(|line| line.strip_prefix("url")?.trim_start().strip_prefix('='))?;
-        let found = GITHUB.captures(url.trim())?;
-        format!("{}/{}", &found[1], &found[2]).parse().ok()
+        Repo::of_remote(url)
     }
 
     /// The commit a ref every work tree shares names, such as `refs/remotes/origin/main`, from its own file or else
     /// `packed-refs`. None where neither holds a commit id for it: a symbolic ref, an unreadable file, or a ref git
     /// keeps elsewhere.
     pub fn commit(&self, reference: &str) -> Option<Sha> {
-        match fs::read_to_string(self.common.join(reference)) {
-            Ok(text) => return text.trim_end().parse().ok(),
-            Err(e) if e.kind() != ErrorKind::NotFound => return None,
-            Err(_) => {}
+        if let Some(text) = fs::read_to_string(self.common.join(reference)).if_there().ok()? {
+            return text.trim_end().parse().ok();
         }
         let packed = fs::read_to_string(self.common.join(PACKED_REFS)).ok()?;
         packed.lines().find_map(|line| {

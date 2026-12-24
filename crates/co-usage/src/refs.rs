@@ -1,12 +1,11 @@
 //! What a text names: task ids and pull requests, and the company commands a transcript's tool calls run.
 
-use std::collections::BTreeSet;
-use std::sync::LazyLock;
+use std::collections::{BTreeSet, HashSet};
+use std::sync::{Arc, LazyLock};
 
-use co_core::pattern;
+use co_core::{TaskId, pattern};
 use regex::Regex;
 
-static TASK_ID: LazyLock<Regex> = pattern!(r"\bT-\d{4,}\b");
 /// A PR's link: its `owner/repo` and number.
 pub(crate) static PR_URL: LazyLock<Regex> = pattern!(r"github\.com/([\w.-]+/[\w.-]+)/pull/(\d+)");
 static PR_NUMBER: LazyLock<Regex> = pattern!(r"\bPR[ #]+(\d+)\b");
@@ -39,7 +38,7 @@ pub(crate) static REVIEW: LazyLock<Regex> = pattern!(r"(?i)\breview|\bre-?check|
 
 /// Task ids, PR links as `owner/repo#n` and bare PR numbers as `#n`, sorted.
 pub fn refs(text: &str) -> Vec<String> {
-    let mut found: BTreeSet<String> = TASK_ID.find_iter(text).map(|m| m.as_str().to_owned()).collect();
+    let mut found: BTreeSet<String> = TaskId::named_in(text).map(|id| id.to_string()).collect();
     found.extend(PR_URL.captures_iter(text).map(|c| format!("{}#{}", &c[1], &c[2])));
     found.extend(PR_NUMBER.captures_iter(text).map(|c| format!("#{}", &c[1])));
     found.into_iter().collect()
@@ -78,11 +77,28 @@ pub(crate) trait Sorted {
     fn merge(&mut self, found: impl IntoIterator<Item = String>);
 }
 
-impl Sorted for Vec<String> {
+impl<T: From<String> + Ord> Sorted for Vec<T> {
     fn merge(&mut self, found: impl IntoIterator<Item = String>) {
-        let mut all: BTreeSet<String> = self.drain(..).collect();
-        all.extend(found);
+        let mut all: BTreeSet<T> = self.drain(..).collect();
+        all.extend(found.into_iter().map(T::from));
         self.extend(all);
+    }
+}
+
+/// The refs that turns name, each text held once: most turns name the refs that others name too.
+#[derive(Debug, Default)]
+pub struct Words(HashSet<Arc<str>>);
+
+impl Words {
+    /// Puts the held text in place of each of `refs` that equals one, and holds the others.
+    pub(crate) fn share(&mut self, refs: &mut [Arc<str>]) {
+        for text in refs {
+            if let Some(held) = self.0.get(text) {
+                *text = Arc::clone(held);
+            } else {
+                self.0.insert(Arc::clone(text));
+            }
+        }
     }
 }
 

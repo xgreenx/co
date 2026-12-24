@@ -1,7 +1,7 @@
 //! Every message's moment and id, by the member who sent it and by each member it was sent to, folded with the log, so
 //! an answer about a member's past messages reads memory, not the log.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 
 use co_core::At;
 use jiff::Timestamp;
@@ -49,6 +49,21 @@ impl Traffic {
         self.sent.get(member).map_or_else(Vec::new, |sent| {
             sent.iter().filter(|(at, _)| *at >= since).map(|(_, id)| *id).collect()
         })
+    }
+
+    /// Whether `member` sent any message.
+    pub fn wrote(&self, member: &str) -> bool {
+        self.sent.contains_key(member)
+    }
+
+    /// The messages `member` sent, in the order logged.
+    pub fn sent(&self, member: &str) -> impl Iterator<Item = MessageId> {
+        self.sent.get(member).into_iter().flatten().map(|&(_, id)| id)
+    }
+
+    /// The messages sent to `member`, by their ids' order.
+    pub fn reached(&self, member: &str) -> BTreeSet<MessageId> {
+        self.received.get(member).into_iter().flatten().copied().collect()
     }
 
     /// Whether `id` is a message sent to `member`.

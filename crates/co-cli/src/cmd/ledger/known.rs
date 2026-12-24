@@ -5,7 +5,7 @@ use std::fmt;
 
 use co_core::{Home, HookRoom, Repo};
 use co_ledger::notes::{LOG, Notes, Source, Standing};
-use co_memory::{Backend, Passage, Search, SearchError, SearchFiles, Searcher as _};
+use co_memory::{Backend, Passage, Search, SearchError, SearchFiles};
 use co_store::roster::{Directory, Roster, Session};
 use co_store::store::Store;
 
@@ -15,6 +15,9 @@ use crate::cmd::ledger::LedgerError;
 const VECTORS: &str = ".cache/co/notes";
 /// What a member does next where no note shares enough words with a question.
 const AGAIN: &str = "Ask it in other words, or see `co recall --topics`.";
+/// How a member sends back a note of the answer, once below them all.
+const WRONG: &str = "A note here is wrong or out of date? `co note recheck <its id> --because \"<what is wrong>\"`: nobody \
+                     is shown it until it is judged again.";
 /// What stands before the topics a session starts with.
 const TOPICS: &str = "Members before you left notes: how things here behave, what was decided, what went wrong. Ask \
                       them with `co recall \"<one question, a full sentence>\"` before a step where you would guess a \
@@ -27,7 +30,8 @@ const TOPICS: &str = "Members before you left notes: how things here behave, wha
 pub struct Answered {
     /// The nearest note, with an empty line after it; empty where none answers.
     pub nearest: String,
-    /// The other notes, or that none answers, after an empty line; empty where there is nothing to say.
+    /// The other notes and how to send one back, or that none answers, after an empty line; empty where there is nothing
+    /// to say.
     pub rest: String,
 }
 
@@ -84,6 +88,7 @@ impl<'k> Known<'k> {
                     let more: String = more.iter().map(|standing| Entry(standing).to_string()).collect();
                     answered.rest = format!("\nmore notes of members, nearest first:\n{more}");
                 }
+                answered.rest.push_str(&format!("\n{WRONG}\n"));
             }
             None if self.notes.live().next().is_some() => {
                 let on = repo.map_or_else(String::new, |repo| format!(" about {repo}"));

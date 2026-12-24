@@ -13,9 +13,9 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use co_cli::cmd::msg::ring::{Company, Machine};
-use co_core::{CompanySession, Home, Limit, Never, SessionRecord, StaffLimits, SystemClock};
+use co_core::{Home, Limit, Never, SessionRecord, StaffLimits, SystemClock};
 use co_fixtures::store::GitStore;
-use co_fixtures::{Suite, member_name};
+use co_fixtures::{Suite, company_session, member_name};
 use co_messages::members::KeptStaff;
 use co_session::session::SessionId;
 use co_store::roster::{Directory, FOLDER, Roster};
@@ -51,16 +51,12 @@ fn limited(lines: &[&str], limits: StaffLimits) -> (GitStore, Company) {
     (git, Company::of(store, kept, limits))
 }
 
-fn session(id: &str) -> CompanySession {
-    id.parse().expect("a session id")
-}
-
 /// A standing member's session is a member; a session the tasks and the roster never named is none.
 #[test]
 fn a_standing_members_session_is_a_member_and_an_unknown_one_is_not() {
     let (_git, company) = company(&[HIRED]);
-    assert!(company.read().is_member(&session("local_peer")));
-    assert!(!company.read().is_member(&session("local_other")));
+    assert!(company.read().is_member(&company_session("local_peer")));
+    assert!(!company.read().is_member(&company_session("local_other")));
 }
 
 /// A member is off by its name in the limits, whatever session it has.
@@ -74,9 +70,9 @@ fn a_member_the_limits_keep_off_reads_as_off() {
         }],
     };
     let (_git, off) = limited(&[HIRED], limits);
-    assert!(off.read().off(&session("local_peer")));
+    assert!(off.read().off(&company_session("local_peer")));
     let (_git, on) = company(&[HIRED]);
-    assert!(!on.read().off(&session("local_peer")));
+    assert!(!on.read().off(&company_session("local_peer")));
 }
 
 /// A read answers every question from one look at the store, so a tick over every member reads
@@ -91,7 +87,7 @@ fn one_read_answers_from_one_look_at_the_store() {
         .expect("the staff log");
     writeln!(log, "{HELD}").expect("the hold appended");
     assert_eq!(read.held(), Some(false));
-    assert!(read.is_member(&session("local_peer")));
+    assert!(read.is_member(&company_session("local_peer")));
     assert_eq!(company.read().held(), Some(true));
 }
 
@@ -107,7 +103,7 @@ fn tasks_that_do_not_read_still_tell_the_owners_hold() {
     fs::set_permissions(&log, fs::Permissions::from_mode(0o000)).expect("the log shut");
     let read = company.read();
     fs::set_permissions(&log, fs::Permissions::from_mode(0o600)).expect("the log open again");
-    assert!(!read.is_member(&session("local_peer")));
+    assert!(!read.is_member(&company_session("local_peer")));
     assert_eq!(read.held(), Some(true));
 }
 
@@ -116,9 +112,12 @@ fn tasks_that_do_not_read_still_tell_the_owners_hold() {
 fn a_roster_that_does_not_read_tells_no_hold() {
     let (_git, torn) = company(&[HIRED, r#"{"v": 1, "kind": "held", "at": "2026-12-17T10:40"#]);
     assert_eq!(torn.read().held(), None);
-    assert!(!torn.read().is_claude(&session("local_peer")), "no Claude wake picked");
+    assert!(
+        !torn.read().is_claude(&company_session("local_peer")),
+        "no Claude wake picked"
+    );
     let (_git, read) = company(&[HIRED]);
-    assert!(read.read().is_claude(&session("local_peer")));
+    assert!(read.read().is_claude(&company_session("local_peer")));
 }
 
 /// A machine whose home is a folder of its own, over an empty store.
@@ -140,7 +139,7 @@ fn cuts_that_do_not_read_count_every_member_cut() {
         Arc::new(KeptStaff::of(Arc::new(store))),
         Arc::new(SystemClock),
     );
-    assert!(machine.cuts().cut(&session("local_peer")));
+    assert!(machine.cuts().cut(&company_session("local_peer")));
 }
 
 fn machine() -> (Suite, GitStore, Machine) {
@@ -332,6 +331,36 @@ fn a_second_ringer_in_one_home_is_refused() {
     let refused = refused.expect("the second ringer runs beside the first");
     assert!(!status.success());
     assert!(refused.contains("another `co msg ring` holds it"), "{refused}");
+}
+
+/// `co msg ring` follows the staff log, where the owner's hold is appended: one written after its start is followed
+/// from then on. Break: leave the log out of the files it follows.
+#[test]
+fn a_ringer_follows_the_staff_log() {
+    let dir = tempfile::Builder::new()
+        .prefix("ring")
+        .tempdir_in("/tmp")
+        .expect("a temporary folder");
+    let staff = dir.path().join("tasks").join(FOLDER);
+    fs::create_dir_all(&staff).expect("the staff folder");
+    let mut ringer = Command::new(env!("CARGO_BIN_EXE_co"))
+        .args(["msg", "ring", "--tasks"])
+        .arg(dir.path().join("tasks"))
+        .env("HOME", dir.path())
+        .env("RUST_LOG", "info")
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("the ringer");
+    let said = Said::of(ringer.stderr.take().expect("its errors"));
+    let rings = said.until(RINGING, STARTS_WITHIN);
+    fs::write(staff.join("events.jsonl"), "").expect("the staff log");
+    let follows = said.until("followed again", STARTS_WITHIN);
+    ringer.kill().expect("the ringer stops");
+    ringer.wait().expect("its status");
+    rings.expect("the ringer rings");
+    follows.expect("it follows the staff log");
 }
 
 /// A child's output, line by line as it writes it, until the last process holding the pipe ends.

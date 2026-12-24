@@ -136,6 +136,7 @@ impl Log {
                 answer: rng.random_bool(0.1),
                 reply: (last > 1 && rng.random_bool(0.15)).then(|| id(rng.random_range(1..=last + 1))),
                 asks_back: false,
+                moved_from: None,
                 follows: None,
                 offer: rng.random_bool(0.1),
                 wake: [None, Some(Wake::Now), Some(Wake::Ride)][rng.random_range(0..3)],
@@ -341,15 +342,32 @@ impl Queues {
                 | Record::Merged(_)
                 | Record::Meeting(_)
                 | Record::Decided(_)
+                | Record::DecisionsShown(_)
                 | Record::Genesis(_)
                 | Record::Imported(_)
                 | Record::Unknown
                 | Record::Gated(_)
                 | Record::Ungated(_)
+                | Record::SelfMergeOn(_)
+                | Record::SelfMergeOff(_)
                 | Record::Awaited(_)
+                | Record::AwaitedChoice(_)
+                | Record::AwaitedEdited(_)
+                | Record::AwaitedLater(_)
                 | Record::AwaitedDone(_)
                 | Record::AwaitedRunDone(_)
-                | Record::RunEnded(_) => {}
+                | Record::Pressed(_)
+                | Record::PressSeen(_)
+                | Record::PressedList(_)
+                | Record::RunEnded(_)
+                | Record::Taken(_)
+                | Record::PrHeld(_)
+                | Record::PrUnheld(_)
+                | Record::QuestionAsked(_)
+                | Record::QuestionPassed(_)
+                | Record::QuestionPutToOwner(_)
+                | Record::QuestionDecided(_)
+                | Record::QuestionEnded(_) => {}
             }
         }
         queues

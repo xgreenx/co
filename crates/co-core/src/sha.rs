@@ -1,9 +1,12 @@
-//! The name git gives a commit or a tree.
+//! The name git gives a commit or a tree, and the one of origin's main.
 
 use std::fmt;
 use std::str::FromStr;
 
 use serde::{Deserialize, Serialize};
+
+/// origin's main as last fetched, by its full name: git reads `origin/main` as a tag or a local branch first.
+pub const ORIGIN_MAIN: &str = "refs/remotes/origin/main";
 
 /// The full sha of a commit or a tree: 40 hex digits. Any case reads, and it is kept in lowercase, as git prints it.
 #[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
@@ -19,6 +22,18 @@ impl Sha {
     /// Its 40 digits.
     pub fn as_str(&self) -> &str {
         &self.0
+    }
+}
+
+/// A commit's name as a message shows it.
+pub trait ShortSha {
+    /// Its first seven characters, or all of a shorter text.
+    fn short_sha(&self) -> &str;
+}
+
+impl ShortSha for str {
+    fn short_sha(&self) -> &str {
+        self.get(..7).unwrap_or(self)
     }
 }
 
@@ -40,16 +55,4 @@ impl fmt::Display for Sha {
     }
 }
 
-impl TryFrom<String> for Sha {
-    type Error = NotASha;
-
-    fn try_from(sha: String) -> Result<Sha, NotASha> {
-        sha.parse()
-    }
-}
-
-impl From<Sha> for String {
-    fn from(sha: Sha) -> String {
-        sha.0
-    }
-}
+crate::as_text!(Sha);

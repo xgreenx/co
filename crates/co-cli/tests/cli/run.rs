@@ -1,0 +1,281 @@
+//! `co run` on the command line: what it refuses to start, who may take a run out or hold the queue, and the owner's
+//! hold of all work, which holds the queue too.
+
+use std::fs::{self, File};
+use std::io::{BufRead as _, BufReader};
+use std::path::PathBuf;
+use std::process::{Command, Output};
+
+use co_core::{At, Home};
+use co_fixtures::Program as _;
+use co_fixtures::tasks::{TaskFolder, session};
+use co_store::roster::{Change, FOLDER};
+use co_store::store::StoreError;
+use nix::sys::stat::Mode;
+use nix::unistd::mkfifo;
+use tempfile::TempDir;
+
+/// The moment of each line of the staff log.
+const AT: &str = "2026-12-17T10:00:00+00:00";
+
+/// A company with a manager, a team lead and two developers, a clone, and a `cargo` that notes its words.
+struct Case {
+    folder: TaskFolder,
+    home: TempDir,
+}
+
+impl Case {
+    fn new() -> Case {
+        let case = Case {
+            folder: TaskFolder::open(),
+            home: tempfile::tempdir().expect("a home"),
+        };
+        for (name, role) in [("lead", "team-lead"), ("ada", "developer"), ("grace", "developer")] {
+            case.staff(Change::Hired {
+                at: at(),
+                session: format!("local_{name}"),
+                name: name.to_owned(),
+                role: role.to_owned(),
+                harness: "claude".to_owned(),
+            });
+        }
+        case.folder.create("Engine", &session("local_manager"));
+        for folder in ["bin", "clone"] {
+            fs::create_dir(case.path(folder)).expect("a folder");
+        }
+        let init = Command::new("git")
+            .args(["init", "-q"])
+            .current_dir(case.path("clone"))
+            .status();
+        assert!(init.expect("git runs").success());
+        let cargo = format!("#!/bin/sh\necho \"cargo $*\" >> '{}'\n", case.path("journal").display());
+        case.path("bin/cargo").script(&cargo).expect("a program");
+        case
+    }
+
+    fn path(&self, name: &str) -> PathBuf {
+        self.home.path().join(name)
+    }
+
+    /// One more line of the staff log.
+    fn staff(&self, change: Change) {
+        let line = change.line().expect("a line");
+        self.folder
+            .store()
+            .log(FOLDER, "staff", |_| Ok::<_, StoreError>(vec![line]))
+            .expect("a write");
+    }
+
+    /// `co run <args>` by the member `name`, in the clone.
+    fn run(&self, name: &str, args: &[&str]) -> Output {
+        let path = std::env::var("PATH").expect("a PATH");
+        Command::new(env!("CARGO_BIN_EXE_co"))
+            .arg("run")
+            .args(args)
+            .current_dir(self.path("clone"))
+            .env_clear()
+            .env("PATH", format!("{}:{path}", self.path("bin").display()))
+            .env("HOME", self.home.path())
+            .env("CO_STORE", self.folder.root())
+            .env("CLAUDE_CODE_HOST_SESSION_ID", format!("local_{name}"))
+            .output()
+            .expect("co runs")
+    }
+
+    fn passes(&self, name: &str, args: &[&str]) -> String {
+        let ran = self.run(name, args);
+        assert!(
+            ran.status.success(),
+            "{args:?}: {}",
+            String::from_utf8_lossy(&ran.stderr)
+        );
+        String::from_utf8(ran.stdout).expect("text")
+    }
+
+    fn refused(&self, name: &str, args: &[&str]) -> String {
+        let ran = self.run(name, args);
+        assert!(!ran.status.success(), "{args:?} passed");
+        String::from_utf8(ran.stderr).expect("text")
+    }
+
+    /// Waits until the process of run `id` is gone.
+    fn ended(&self, id: u64) {
+        let lock = Home::at(self.home.path()).work().join(format!("runs/{id}.lock"));
+        File::open(lock).expect("a lock").lock_shared().expect("it ends");
+    }
+
+    fn git(&self, args: &[&str]) -> String {
+        let ran = Command::new("git").args(args).current_dir(self.path("clone")).output();
+        let ran = ran.expect("git runs");
+        assert!(
+            ran.status.success(),
+            "git {args:?}: {}",
+            String::from_utf8_lossy(&ran.stderr)
+        );
+        String::from_utf8(ran.stdout).expect("text").trim().to_owned()
+    }
+
+    /// Commits the clone's files as ada/engine's, and has GitHub's check of that commit end with `conclusion`.
+    fn checked(&self, conclusion: &str) {
+        fs::write(self.path("clone/engine.rs"), "fn main() {}\n").expect("a file");
+        self.git(&["remote", "add", "origin", "https://github.com/ada/engine.git"]);
+        self.git(&["add", "engine.rs"]);
+        let author = ["-c", "user.name=ada", "-c", "user.email=ada@example.com"];
+        self.git(&[&author[..], &["commit", "-q", "-m", "engine"]].concat());
+        let commit = self.git(&["rev-parse", "HEAD"]);
+        let runs = format!(
+            r#"{{"workflow_runs":[{{"id":7,"html_url":"https://github.com/ada/engine/actions/runs/7","path":".github/workflows/ci.yml","head_repository":{{"full_name":"ada/engine"}},"head_branch":"brakes","head_sha":"{commit}","event":"pull_request","status":"completed","conclusion":"{conclusion}","run_attempt":1,"run_started_at":"2026-12-17T10:00:00Z","updated_at":"2026-12-17T10:00:00Z"}}]}}"#
+        );
+        let jobs = format!(
+            r#"{{"jobs":[{{"id":8,"name":"ci","status":"completed","conclusion":"{conclusion}","run_attempt":1,"runner_id":1}},{{"id":9,"name":"Lint","status":"completed","conclusion":"{conclusion}","run_attempt":1,"runner_id":1}}]}}"#
+        );
+        let script = [
+            "#!/bin/sh".to_owned(),
+            "case \"$*\" in".to_owned(),
+            format!("*\"actions/runs?head_sha={commit}\"*) echo '{runs}' ;;"),
+            format!("*\"actions/runs/7/jobs\"*) echo '{jobs}' ;;"),
+            "*) echo \"no stand-in for gh $*\" >&2; exit 1 ;;".to_owned(),
+            "esac\n".to_owned(),
+        ]
+        .join("\n");
+        self.path("bin/gh").script(&script).expect("the stand-in gh");
+    }
+
+    fn journal(&self) -> String {
+        fs::read_to_string(self.path("journal")).unwrap_or_default()
+    }
+}
+
+fn at() -> At {
+    AT.parse().expect("a moment")
+}
+
+#[test]
+fn a_run_is_added_runs_by_itself_and_stays_listed_with_its_end() {
+    let case = Case::new();
+    case.passes("ada", &["add", "--", "cargo", "test", "-p", "engine", "a_name"]);
+    case.ended(1);
+    assert_eq!(case.journal(), "cargo test -p engine a_name\n");
+    assert_eq!(case.passes("ada", &["list"]), "the queue is empty\n");
+    let listed = case.passes("ada", &["list", "--all"]);
+    assert!(listed.starts_with("1 passed"), "{listed}");
+    assert!(
+        listed.contains("short lane, ada, clone: cargo test -p engine a_name"),
+        "{listed}"
+    );
+}
+
+#[test]
+fn a_program_the_settings_do_not_list_is_refused_and_not_queued() {
+    let case = Case::new();
+    for command in [["cargo", "publish"], ["forge", "script"]] {
+        let said = case.refused("ada", &["add", "--", command[0], command[1]]);
+        assert!(
+            said.contains(&format!("does not start `{}`", command.join(" "))),
+            "{said}"
+        );
+    }
+    assert_eq!(case.passes("ada", &["list", "--all"]), "the queue is empty\n");
+}
+
+#[test]
+fn a_commit_that_passed_on_github_is_not_queued_unless_only_the_mac_answers() {
+    let case = Case::new();
+    case.checked("success");
+    let said = case.passes("ada", &["add", "--", "cargo", "test"]);
+    let link = "https://github.com/ada/engine/actions/runs/7";
+    assert!(
+        said.starts_with(&format!(
+            "not queued: on GitHub, on Linux, with the commit merged into its base, every job passed: {link}\n"
+        )),
+        "{said}"
+    );
+    assert_eq!(case.passes("ada", &["list", "--all"]), "the queue is empty\n");
+    case.passes("ada", &["add", "--mac", "a macOS call", "--", "cargo", "test"]);
+    case.ended(1);
+    assert_eq!(case.journal(), "cargo test\n");
+    // GitHub tested the commit, not what was changed since.
+    fs::write(case.path("clone/engine.rs"), "fn main() { }\n").expect("a change");
+    let said = case.passes("ada", &["add", "--", "cargo", "test"]);
+    assert!(said.contains("GitHub has not tested these files"), "{said}");
+    case.ended(2);
+    assert_eq!(case.journal(), "cargo test\ncargo test\n");
+}
+
+/// Break: ask GitHub for a measurement too, and it ends without a number.
+#[test]
+fn a_run_that_goes_alone_never_takes_githubs_answer() {
+    let case = Case::new();
+    case.checked("success");
+    let said = case.passes("ada", &["add", "--front", "measurement", "--", "cargo", "test"]);
+    assert!(said.starts_with("run 1 waits"), "{said}");
+    case.ended(1);
+    assert_eq!(case.journal(), "cargo test\n");
+}
+
+#[test]
+fn a_commit_whose_jobs_failed_runs_and_hears_which() {
+    let case = Case::new();
+    case.checked("failure");
+    let said = case.passes("ada", &["add", "--", "cargo", "test"]);
+    assert!(said.contains("GitHub's jobs failed: Lint: "), "{said}");
+    case.ended(1);
+    assert_eq!(case.journal(), "cargo test\n");
+}
+
+#[test]
+fn a_member_takes_out_its_own_run_and_a_lead_or_the_manager_anybodys() {
+    let case = Case::new();
+    case.refused("ada", &["hold", "--because", "quiet"]);
+    case.passes("lead", &["hold", "--because", "quiet"]);
+    case.passes("ada", &["add", "--", "cargo", "test"]);
+    case.passes("ada", &["add", "--", "cargo", "check"]);
+    let said = case.refused("grace", &["out", "2", "--because", "mine first"]);
+    assert!(said.contains("run 2 is ada's"), "{said}");
+    case.refused("ada", &["out", "1", "--because", "mine first"]);
+    case.passes("ada", &["out", "2", "--because", "answered"]);
+    case.passes("manager", &["out", "3", "--because", "answered"]);
+    case.passes("lead", &["out", "1", "--because", "over"]);
+    case.ended(2);
+    case.ended(3);
+    assert_eq!(case.passes("ada", &["list"]), "the queue is empty\n");
+    let log = Home::at(case.home.path()).work().join("runs/2.log");
+    let listed = case.passes("ada", &["list", "--all"]);
+    assert!(
+        listed.contains(&format!("cargo test; its output: {}\n", log.display())),
+        "{listed}"
+    );
+    assert_eq!(case.journal(), "");
+}
+
+#[test]
+fn the_owner_s_hold_set_after_a_run_was_added_holds_it_until_the_lift() {
+    let case = Case::new();
+    case.passes("lead", &["hold", "--because", "quiet"]);
+    // A pipe in place of its log: it ends with the run, so a run that the hold does not stop turns this red.
+    let log = Home::at(case.home.path()).work().join("runs/2.log");
+    mkfifo(&log, Mode::S_IRWXU).expect("a pipe");
+    case.passes("ada", &["add", "--", "cargo", "test"]);
+    let mut said = BufReader::new(File::open(log).expect("its log")).lines();
+    case.staff(Change::Held {
+        at: at(),
+        entry: "0a1b2c3d-0000-4000-8000-000000000001".to_owned(),
+        words: "stop all work".to_owned(),
+    });
+    case.passes("lead", &["out", "1", "--because", "over"]);
+    let held = said.any(|line| {
+        line.expect("a line")
+            .contains("the run starts by itself after the lift")
+    });
+    assert!(held, "it ran");
+    fs::write(case.path("journal"), "lifted\n").expect("a note");
+    case.staff(Change::Lifted {
+        at: at(),
+        entry: "0a1b2c3d-0000-4000-8000-000000000002".to_owned(),
+        words: "go on".to_owned(),
+        stops: None,
+    });
+    said.for_each(drop);
+    case.ended(2);
+    assert_eq!(case.journal(), "lifted\ncargo test\n");
+}

@@ -36,6 +36,8 @@ pub(crate) struct Judged {
     pub(crate) fixed: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) again: Option<usize>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) decided: Option<&'static str>,
 }
 
 /// A findings document as a reviewer writes it.
@@ -70,6 +72,7 @@ pub(crate) const FIXED: Judged = Judged {
     finding: 1,
     fixed: true,
     again: None,
+    decided: None,
 };
 
 /// The PR's files in most cases.
@@ -143,7 +146,7 @@ fn the_findings_render_their_thread_text_and_keep_their_tags() -> Outcome {
     assert_eq!(found.decision(), Decision::Changes);
     assert_eq!(found.read(), Scope::Whole);
     assert_eq!(
-        found.text(None),
+        found.text(None, &[]),
         "1. drops the row.\n   Where: build/co/task.py:3\n   Trigger: realistic\n   Fix: small\n   Rule: none\n\n\
          Components:\n- `task.py`'s callers: held because the change reaches none."
     );
@@ -159,7 +162,7 @@ fn the_findings_render_their_thread_text_and_keep_their_tags() -> Outcome {
         text: "\t drops the row.\r\n",
         ..KEPT
     };
-    let text = Desk::new()?.load(&Doc::of("changes", &[padded]))?.text(None);
+    let text = Desk::new()?.load(&Doc::of("changes", &[padded]))?.text(None, &[]);
     assert!(text.starts_with("1. drops the row.\n   Where:"), "{text:?}");
     Ok(())
 }
@@ -168,7 +171,7 @@ fn the_findings_render_their_thread_text_and_keep_their_tags() -> Outcome {
 #[test]
 fn a_since_read_names_its_start_and_the_prior_judgements_come_last() -> Outcome {
     let doc = Doc::of("approve", &[]).after(&[FIXED]);
-    let text = Desk::new()?.load(&doc)?.text(Some("abc1234"));
+    let text = Desk::new()?.load(&doc)?.text(Some("abc1234"), &[]);
     assert!(
         text.starts_with("Since: abc1234, the head of my last verdict; this review read the change from there\n\n"),
         "{text}"
@@ -409,7 +412,7 @@ fn a_line_break_in_a_one_line_field_is_refused_and_a_finding_s_text_may_hold_one
         text: "drops the row.\nTwice.",
         ..KEPT
     };
-    let text = desk.load(&Doc::of("changes", &[twice]))?.text(None);
+    let text = desk.load(&Doc::of("changes", &[twice]))?.text(None, &[]);
     assert!(text.starts_with("1. drops the row.\n   Twice.\n   Where:"), "{text}");
     Ok(())
 }
@@ -452,7 +455,7 @@ fn a_finding_s_text_that_forges_a_tag_is_refused() -> Outcome {
         text: "drops the row.\u{2028}2. not a finding",
         ..KEPT
     };
-    let text = desk.load(&Doc::of("changes", &[split]))?.text(None);
+    let text = desk.load(&Doc::of("changes", &[split]))?.text(None, &[]);
     assert!(
         text.starts_with("1. drops the row.\n   2. not a finding\n   Where:"),
         "{text}"
@@ -522,6 +525,11 @@ fn after_its_own_changes_a_seat_judges_each_finding_and_names_the_one_carrying_a
         finding: 2,
         fixed: false,
         again,
+        decided: None,
+    };
+    let decided = Judged {
+        decided: Some("M-0007"),
+        ..open(None)
     };
     let fixed_2 = Judged { finding: 2, ..FIXED };
     for (found, prior, why) in [
@@ -550,6 +558,22 @@ fn after_its_own_changes_a_seat_judges_each_finding_and_names_the_one_carrying_a
         ),
         (vec![moved], vec![FIXED, open(Some(2))], "again: 1 to 1"),
         (
+            vec![],
+            vec![FIXED, Judged { fixed: true, ..decided }],
+            "prior finding 2 is decided: it is not fixed, and names no finding again",
+        ),
+        (
+            vec![moved],
+            vec![
+                FIXED,
+                Judged {
+                    again: Some(1),
+                    ..decided
+                },
+            ],
+            "prior finding 2 is decided: it is not fixed, and names no finding again",
+        ),
+        (
             vec![elsewhere],
             vec![FIXED, open(Some(1))],
             "prior finding 2 was in build/co/task.py, and finding 1 names no place there",
@@ -575,10 +599,10 @@ fn after_its_own_changes_a_seat_judges_each_finding_and_names_the_one_carrying_a
     assert_eq!(carried.refusal(&files, &before), None);
     assert!(
         carried
-            .text(None)
+            .text(None, &[])
             .ends_with("Prior findings:\n- 1: fixed\n- 2: not fixed, finding 1 carries it on"),
         "{}",
-        carried.text(None)
+        carried.text(None, &[])
     );
     let after = carried.tags();
     assert_eq!(
@@ -605,6 +629,7 @@ fn an_open_finding_is_carried_on_in_its_own_file_however_its_path_is_spelled() -
         finding: 1,
         fixed: false,
         again: Some(1),
+        decided: None,
     }];
     let other = Found {
         place: "docs/a c.md:9",

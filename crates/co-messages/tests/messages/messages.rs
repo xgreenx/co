@@ -54,6 +54,7 @@ fn sent(n: u32, s: u32, sender: &str, to: &[&str]) -> Sent {
         answer: false,
         reply: None,
         asks_back: false,
+        moved_from: None,
         follows: None,
         offer: false,
         wake: None,
@@ -72,7 +73,7 @@ fn a_line_of_each_kind_comes_out_byte_equal() {
         assert_eq!(record.line().unwrap(), line);
         kinds.insert(mem::discriminant(&record));
     }
-    assert_eq!(kinds.len(), 14, "a line of each kind");
+    assert_eq!(kinds.len(), 17, "a line of each kind");
 }
 
 #[test]
@@ -98,6 +99,7 @@ fn a_sent_line_keeps_python_spacing_and_its_characters_past_ascii() {
             answer: false,
             reply: None,
             asks_back: false,
+            moved_from: None,
             follows: None,
             offer: false,
             wake: Some(Wake::Ride),
@@ -285,65 +287,6 @@ fn the_same_text_resent_unanswered_within_its_window_is_the_earlier_message() {
     );
     let answered = [first.clone(), sent(2, 30, "local_b", &["local_a"])];
     assert_eq!(again(60).repeats(&answered), None, "a recipient wrote back since");
-}
-
-/// The three messages T16's Python printed the expected text of: a notice, the watcher's offer, a meeting's message.
-fn shown() -> [Sent; 3] {
-    let notice = Sent {
-        id: id("M-0007"),
-        at: "2026-12-17T10:35:20+00:00".parse().unwrap(),
-        name: "dev-8".into(),
-        address: "developer".into(),
-        text: "Which base?  \n\n".into(),
-        notice: true,
-        ..sent(7, 0, "local_a", &["local_b", "local_c"])
-    };
-    let offer = Sent {
-        id: id("M-0008"),
-        at: "2026-12-17T10:36:00+00:00".parse().unwrap(),
-        name: String::new(),
-        text: "Offer: row M.".into(),
-        offer: true,
-        ..sent(8, 0, WATCHER, &["local_b"])
-    };
-    let said = Sent {
-        id: id("M-0009"),
-        at: "2026-12-17T10:37:00+00:00".parse().unwrap(),
-        name: "dev-5".into(),
-        address: "G-0002".into(),
-        text: "I agree.".into(),
-        meeting: Some("G-0002".parse().unwrap()),
-        ..sent(9, 0, "local_c", &["local_b"])
-    };
-    [notice, offer, said]
-}
-
-fn label(member: &str) -> String {
-    match member {
-        "local_b" => "dev-1".into(),
-        "local_c" => "dev-5".into(),
-        other => other.into(),
-    }
-}
-
-#[test]
-fn a_message_shows_its_head_its_trimmed_text_and_a_meeting_s_reply_command() {
-    let [notice, offer, said] = shown();
-    assert_eq!(
-        notice.show(label, "/x/co"),
-        "M-0007 from dev-8 to developer (dev-1, dev-5) at 2026-12-17T10:35:20+00:00 (notice: no answer needed)\n\
-         Which base?\n"
-    );
-    assert_eq!(
-        offer.show(label, "/x/co"),
-        "M-0008 from co-watch to local_b (dev-1) at 2026-12-17T10:36:00+00:00 (offer: take it or leave it, no answer \
-         needed)\nOffer: row M.\n"
-    );
-    assert_eq!(
-        said.show(label, "/x/co"),
-        "M-0009 from dev-5 to G-0002 (dev-1) at 2026-12-17T10:37:00+00:00\nI agree.\nreply to its sender: /x/co msg \
-         send dev-5 --body-file -\n"
-    );
 }
 
 #[test]

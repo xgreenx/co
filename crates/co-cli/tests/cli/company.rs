@@ -15,16 +15,24 @@ use co_cli::cmd::company::{CompanyArgs, VerdictReads};
 use co_cli::{Command as _, Context};
 use co_core::company::{CHECKOUT, OWNER};
 use co_core::daemon::{Request, Route as _};
-use co_core::{At, Body, Build, Env, PrLinked, PrSettled, PrState, Refusal, SessionRecord, SystemClock};
+use co_core::{
+    At, Blocker, Body, Build, Env, PrLinked, PrSettled, PrState, Refusal, SessionRecord, SystemClock, TaskId,
+};
 use co_fixtures::github::FakeGitHub;
 use co_fixtures::member_name;
 use co_fixtures::name;
 use co_fixtures::tasks::{HEAD, REPO, TaskFolder, URL, session};
 use co_fixtures::transcript::StopMark;
 use co_github::{Carry, Known};
-use co_messages::envelope::{Kind, MessageId, Outgoing, Recipient, SendRoute, SentTo, StandsRoute};
+use co_messages::envelope::{
+    Envelope, Kind, Message, MessageId, Outgoing, ReadRoute, Received, Recipient, SendRoute, Sender, SentTo, ShowRoute,
+    StandsRoute,
+};
 use co_messages::messages::record::Wake;
+use co_messages::msg::decisions::{DecisionsAsk, DecisionsRoute};
+use co_messages::question::{self, AskRoute, Asking, Placed};
 use co_messages::queue::{Item, QueueCheck, Resolve, ResolveRoute, Resolved, ReviewAsk, Stop};
+use co_store::raised::TaskQuestions;
 use co_store::roster::{Change, FOLDER};
 use co_store::store::{Store, StoreError};
 use co_store::task::{Step, TaskFile, Tasks};
@@ -79,14 +87,20 @@ struct Queue {
     open: Vec<Item>,
     /// Each resolution the daemon took.
     resolved: Vec<Resolve>,
+    /// Whether the caller asked for the owner's decisions new to it.
+    decided: bool,
 }
 
-/// What a route that writes is asked: a message, or a resolution of an ask.
+/// What a route is asked: a message, a resolution of an ask, the id of a message to show, or a task.
 #[derive(Deserialize)]
 #[serde(untagged)]
 enum Written {
+    Decisions(DecisionsAsk),
     Message(Outgoing),
     Resolution(Resolve),
+    Shown(MessageId),
+    Read(Vec<MessageId>),
+    Tasks(Vec<TaskId>),
 }
 
 impl Post {
@@ -122,6 +136,8 @@ impl Post {
             to: vec![recipient],
             unopened: Vec::new(),
             passed_over: Vec::new(),
+            question: None,
+            line: None,
         }
     }
 
@@ -145,6 +161,30 @@ impl Post {
     /// How many notices wait unread.
     fn waiting(&self) -> usize {
         self.0.lock().expect("the notices").len()
+    }
+}
+
+/// Message `id` from the member `sender`, as the daemon shows it to a caller.
+fn word(id: MessageId, sender: &str) -> Received {
+    Received {
+        at: "2026-12-17T16:26:38+00:00".parse().expect("a moment"),
+        message: Message {
+            envelope: Envelope {
+                id,
+                sender: Sender::Member(sender.parse().expect("a session")),
+                name: member_name("lead-1"),
+                to: vec!["local_peer".parse().expect("a session")],
+                address: "local_peer".to_owned(),
+                kind: Kind::Notice,
+                no_deadline: false,
+                re: None,
+                answer: false,
+                meeting: None,
+            },
+            text: "Finding 1 stays open.".to_owned(),
+        },
+        labels: vec!["dry-peer".to_owned()],
+        moved_from: None,
     }
 }
 
@@ -182,13 +222,30 @@ impl Case {
         };
         let post = Post::default();
         let (taken, stands, refusal) = (post.clone(), stands.map(str::to_owned), refusal.map(str::to_owned));
-        // A notice's ask is the message and a resolution's the resolution; every other route asks nothing.
+        let tasks = self.folder.root().to_owned();
+        // A notice's ask is the message, a resolution's the resolution and a shown message's its id, a read mark's the
+        // ids, the questions' the tasks; every other route asks nothing.
         stand_in.serve(
             move |asked: Request<Option<Written>>| match (asked.route.as_str(), asked.ask, &refusal) {
                 (StandsRoute::NAME, _, _) => Answer::of(&stands),
                 (SendRoute::NAME, Some(_), Some(refusal)) => Answer::refused(refusal),
                 (SendRoute::NAME, Some(Written::Message(outgoing)), None) => Answer::of(&taken.take(outgoing)),
                 (ResolveRoute::NAME, Some(Written::Resolution(resolve)), None) => Answer::of(&taken.resolve(resolve)),
+                (question::RaisedRoute::NAME, Some(Written::Tasks(asked)), _)
+                    if asked.iter().all(|task| tasks.join(task.as_str()).is_dir()) =>
+                {
+                    Answer::of(&TaskQuestions::default())
+                }
+                (DecisionsRoute::NAME, Some(Written::Decisions(DecisionsAsk::New)), _) => {
+                    taken.1.lock().expect("the queue").decided = true;
+                    Answer::of(&None::<String>)
+                }
+                (ShowRoute::NAME, Some(Written::Shown(id)), _) => Answer::of(&word(id, "local_team-lead")),
+                (ReadRoute::NAME, Some(Written::Read(ids)), _) => {
+                    let read = |item: &Item| matches!(item, Item::Unread { id, .. } if ids.contains(id));
+                    taken.1.lock().expect("the queue").open.retain(|item| !read(item));
+                    Answer::of(&ids)
+                }
                 _ => Answer::of(&taken.1.lock().expect("the queue").open),
             },
         );
@@ -304,7 +361,7 @@ impl Case {
 
     /// The offer of row `id`, written `line`, `ask` its opening.
     fn offer(&self, ask: &str, id: &str, line: &str) -> String {
-        let co = self.home.path().join(CHECKOUT).join("bin/co");
+        let co = self.home.path().join(&*CHECKOUT).join("bin/co");
         format!(
             "{ask}{task} row {id} is free for a developer: run `{} take {task} {id}`.\n{line}",
             co.display(),
@@ -338,27 +395,17 @@ impl Case {
 }
 
 /// Breaks: print nothing on a take, and the taker reads neither its row nor who agrees the route; write no name in the
-/// owner cell, and the row stays free; print no open question, and the taker codes past what waits on the owner; tell
+/// owner cell, and the row stays free; print no open question, and the taker codes past what waits on the owner; ask for
+/// no decision, and it codes past what holds for the row; tell
 /// nobody, and the team lead does not learn who took the row; hold the take on an ask its taker has not answered, and
-/// the free row waits; let a step or an unread message past too, and the taker goes on without reading what may stop it.
+/// the free row waits; let an unread message past too, and the taker goes on without reading what may stop it.
 #[test]
 fn a_take_names_its_taker_in_the_row_prints_what_to_read_before_code_and_tells_the_lead() {
     let case = Case::new();
     let post = case.daemon();
     case.hire("dev-9", "developer");
     fs::write(case.path("plan.md"), PLAN).expect("a plan");
-    fs::write(case.path("questions.md"), QUESTIONS.replace("OWNER", OWNER)).expect("questions");
-    let held = |args: &[&str], open: Item| {
-        post.1.lock().expect("the queue").open = vec![open];
-        let ran = case.co("dev-9", args, "");
-        assert_eq!(ran.code, Some(1), "{args:?}");
-        assert!(
-            ran.err.starts_with("co: your queue has 1 open item(s);"),
-            "{args:?}: {}",
-            ran.err
-        );
-        assert_eq!(case.file("plan.md"), PLAN);
-    };
+    fs::write(case.path("questions.md"), QUESTIONS.replace("OWNER", &OWNER)).expect("questions");
     let unread = Item::Unread {
         id: "M-0012".parse::<MessageId>().expect("an id"),
         from: member_name("manager"),
@@ -367,8 +414,18 @@ fn a_take_names_its_taker_in_the_row_prints_what_to_read_before_code_and_tells_t
         quiet: false,
         landed: None,
     };
-    held(&["take", &case.task, "A"], unread);
-    held(&["step", &case.task, "planning"], review_ask("M-0011", "manager", URL));
+    post.1.lock().expect("the queue").open = vec![unread, review_ask("M-0011", "manager", URL)];
+    let held = case.co("dev-9", &["take", &case.task, "A"], "");
+    assert_eq!(
+        (held.code, held.err.as_str()),
+        (
+            Some(1),
+            "co: you had 1 unread message(s), printed with this refusal and now read: act on them, then run this again\n\
+             - M-0012 from manager at 2026-12-17T11:00:00+00:00: co msg show M-0012 prints it again\n"
+        )
+    );
+    assert!(held.out.ends_with("\nFinding 1 stays open.\n"), "{}", held.out);
+    assert_eq!(case.file("plan.md"), PLAN);
     let ran = case.co("dev-9", &["take", &case.task, "A"], "");
     assert_eq!(ran.code, Some(0), "{}", ran.err);
     let taken = concat!(
@@ -392,6 +449,10 @@ fn a_take_names_its_taker_in_the_row_prints_what_to_read_before_code_and_tells_t
     assert!(case.file("plan.md").contains(taken));
     assert_eq!(post.inbox("team-lead"), [format!("{}: dev-9 took row A.", case.task)]);
     assert_eq!(post.waiting(), 0, "only the team lead hears");
+    assert!(
+        post.1.lock().expect("the queue").decided,
+        "it asks for the row's decisions"
+    );
     assert!(
         post.1.lock().expect("the queue").resolved.is_empty(),
         "the ask stays open"
@@ -843,29 +904,61 @@ fn a_brief_that_fails_is_said_and_the_plan_stays() {
     assert_eq!(case.file("plan.md"), OWNED);
 }
 
-/// Breaks: print `B1` with no addressee, and the member does not learn who answers; check the queue for a blocker or
-/// its answer, and neither runs while the daemon is down.
+/// Breaks: ask the question without `blocks`; take an `--option` as an answer; write the blocker where no daemon runs.
 #[test]
-fn a_blocker_names_its_addressee_and_it_and_its_answer_run_with_no_daemon() {
+fn a_blocker_is_a_question_that_holds_its_task() {
     let case = Case::new();
-    let args = [
-        "block",
-        &case.task,
-        "stuck",
-        "--option",
-        "wait",
-        "--option",
-        "go",
-        "--recommend",
-        "go",
-    ];
-    let ran = case.co("developer", &args, "");
-    assert_eq!(
-        (ran.code, ran.out.as_str()),
-        (Some(0), "B1 to team-lead\n"),
+    let args = ["block", &case.task, "stuck", "--why", "The oven is cold."];
+    let ran = case.co("developer", &[&args[..], &["--option", "wait"]].concat(), "");
+    assert_eq!(ran.code, Some(2));
+    assert!(
+        ran.err.contains("--choice \"yes: ") && ran.err.contains("--why"),
         "{}",
         ran.err
     );
+    let ran = case.co("developer", &args, "");
+    assert_eq!((ran.code, ran.out.as_str()), (Some(1), ""), "{}", ran.err);
+
+    let placed = Placed {
+        id: "Q-0001".parse().expect("a question"),
+        to: "team-lead".to_owned(),
+        members: vec!["dry-team-lead".parse().expect("a name")],
+        item: None,
+    };
+    let stand_in = StandIn {
+        home: case.home.path(),
+        tasks: case.folder.root(),
+    };
+    stand_in.serve(move |asked: Request<Asking>| {
+        let ask = asked.ask;
+        match asked.route == AskRoute::NAME && ask.blocks && ask.what == "stuck" {
+            true => Answer::of(&placed),
+            false => Answer::refused("no blocker"),
+        }
+    });
+    let ran = case.co("developer", &args, "");
+    assert_eq!((ran.code, ran.err.as_str()), (Some(0), ""));
+    assert!(ran.out.starts_with("Q-0001 "), "{}", ran.out);
+    let task = case.folder.store().load(&case.task).expect("the task");
+    assert!(task.blockers.is_empty());
+}
+
+/// Break: check the queue for the answer to a blocker, and it does not run while the daemon is down.
+#[test]
+fn the_answer_to_a_blocker_runs_with_no_daemon() {
+    let case = Case::new();
+    let blocker = Blocker {
+        id: "B1".to_owned(),
+        role: "developer".to_owned(),
+        what: "stuck".to_owned(),
+        to: "team-lead".to_owned(),
+        options: Vec::new(),
+        recommend: "go".to_owned(),
+        details: None,
+    };
+    case.folder
+        .append(&case.task, &session("local_developer"), blocker.into(), None)
+        .expect("a blocker");
     let ran = case.co("team-lead", &["resolve", &case.task, "B1", "go"], "");
     assert_eq!((ran.code, ran.out.as_str(), ran.err.as_str()), (Some(0), "", ""));
     let task = case.folder.store().load(&case.task).expect("the task");
@@ -1230,7 +1323,7 @@ fn a_subagents_changes_is_one_event_that_tells_the_developer_and_wakes_no_one_el
     assert!(
         thread.contains(&format!(
             "· team-lead (arch-58) at {} · changes\n\n## Finding\nThe lock leaks.\n",
-            &HEAD[..12]
+            &HEAD[..7]
         )),
         "{thread}"
     );
@@ -1496,11 +1589,8 @@ fn a_message_that_fails_leaves_the_verdict_and_names_whom_to_wake() {
         "{out}"
     );
     let task = desk.case.folder.store().load(&desk.case.task).expect("the task");
-    let last = task.verdicts.last().expect("a verdict");
-    assert_eq!(
-        (last.session.as_str(), last.body.role.as_str()),
-        ("local_peer", "developer")
-    );
+    let last = task.verdicts().next_back().expect("a verdict");
+    assert_eq!((last.session, last.body.role.as_str()), ("local_peer", "developer"));
 }
 
 /// A verdict whose PR's carry GitHub does not tell is recorded and exits well, naming nobody's turn; a `changes` says
@@ -1525,7 +1615,7 @@ fn a_carry_github_does_not_tell_leaves_the_verdict() {
                   local_developer --body-file -`\n";
     assert_eq!(recorded(&out, "changes").as_deref(), Some(untold), "{out}");
     let task = desk.case.folder.store().load(&desk.case.task).expect("the task");
-    let last = task.verdicts.last().expect("a verdict");
+    let last = task.verdicts().next_back().expect("a verdict");
     assert_eq!(last.session, "local_peer");
 }
 
@@ -1595,6 +1685,43 @@ fn a_verdict_prints_its_checks_its_thread_and_whom_it_wakes() {
             &HEAD[..7],
             path = desk.thread().display()
         )
+    );
+}
+
+/// A typed approve over a finding the team lead leaves open asks the daemon for the message it names, and prints what
+/// that says. Breaks: take the id without asking, and the review is refused as naming a message nobody read; print
+/// nothing of it, and a wrong number passes unseen.
+#[test]
+fn an_approve_over_a_decided_finding_reads_the_lead_s_message() {
+    let desk = Desk::new();
+    let part = r#""components": [{"name": "callers", "held": true, "why": "none changed"}]"#;
+    let review = |file: &str, rest: &str| {
+        let typed = desk
+            .case
+            .saved(file, &format!(r#"{{"read": "whole", {part}, {rest}}}"#));
+        desk.verdict("peer", &[URL, "--sha", HEAD, "--findings", &typed])
+    };
+    let found = r#""decision": "changes", "findings": [{"where": "build/approvals.toml:1", "text": "t", "trigger": "realistic", "fix": "small", "rule": "none"}]"#;
+    review("changes.json", found).expect("recorded");
+    let left = |id: &str| {
+        format!(
+            r#""decision": "approve", "findings": [], "prior": [{{"finding": 1, "fixed": false, "decided": "{id}"}}]"#
+        )
+    };
+    let refusal = review("unread.json", &left("the lead")).expect_err("no id").to_string();
+    assert!(refusal.starts_with("--findings: decided: "), "{refusal}");
+    let out = review("approve.json", &left("M-0007")).expect("recorded");
+    assert!(
+        out.contains(
+            "\nleft open by M-0007, sent 2026-12-17T16:26:38+00:00: \"Finding 1 stays open.\"\n  Warning: it is older \
+             than the finding, made at "
+        ),
+        "{out}"
+    );
+    let thread = fs::read_to_string(desk.thread()).expect("the thread");
+    assert!(
+        thread.contains("- 1: not fixed, the team lead leaves it open in M-0007"),
+        "{thread}"
     );
 }
 
@@ -1788,7 +1915,7 @@ fn a_plan_s_save_asks_what_an_opened_row_waits_for_where_the_routing_table_says_
     let routing = desk.build.join("routing.toml");
     let shipped = fs::read_to_string(&routing).expect("the shipped table");
     fs::remove_file(&routing).expect("the link to it");
-    fs::write(&routing, format!("ask_waits = true\n{shipped}")).expect("a table that asks");
+    fs::write(&routing, shipped.replacen("ask_waits = false", "ask_waits = true", 1)).expect("a table that asks");
     let out = saves("| C. page | dry-developer | `c.rs` | A |\n");
 
     let question = "`C` waits for `A`. What does it need from it: a type, a trait, an endpoint?";

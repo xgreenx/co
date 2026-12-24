@@ -5,16 +5,21 @@ use std::error::Error;
 use std::fs;
 use std::sync::{Arc, LazyLock, Mutex, PoisonError};
 
-use co_core::company::{APP_LOGIN, BLOCKING_LABEL, BOARD_FIXTURES, OWNER, OWNER_LOGIN, OWNER_NAME_WORD, OWNER_WORD};
+use co_core::company::{
+    APP_LOGIN, BLOCKING_LABEL, BOARD_ACCOUNTS, BOARD_FIXTURES, OWNER, OWNER_LOGIN, OWNER_NAME_WORD, OWNER_WORD, Setting,
+};
+use co_core::details::Details;
 use co_core::{At, Blocker, Body, Clock, Decision, Message, PrLinked, PrState, PullRequestRef, Resolved, Verdict};
 use co_fixtures::github::{ALL_METHODS, Batch, FakeGitHub, Read, Together};
 use co_fixtures::tasks::{AT as STOPPED, TaskFolder, URL, session, step, verdict_of};
 use co_github::github::pull_request::{Account, Label};
-use co_github::{Activity, Association, Login, MergeState, MergeStatus, Note, ReviewDecision, SearchHit, SearchKind};
-use co_ledger::needs::{Blocked, Item, Needs, OWNERS, Project, Question, Reads, Title};
+use co_github::{
+    Activity, Association, GitHubError, Login, MergeState, MergeStatus, Note, ReviewDecision, SearchHit, SearchKind,
+};
+use co_ledger::needs::{Blocked, Item, Needs, Project, Question, Reads, Title};
 use co_ledger::reminders::{LOG, Reminders};
 use co_store::store::{Store, Writer};
-use co_store::task::{LoadError, NoCarry, Step, Task, Tasks as _};
+use co_store::task::{LoadError, NoCarry, Said, Step, Task, Tasks as _};
 use jiff::{SignedDuration, Timestamp};
 
 type Outcome = Result<(), Box<dyn Error>>;
@@ -32,7 +37,7 @@ const REVIEW_OLD: &str = "https://github.com/acme/app/pull/85";
 const BLOCKING_P0: &str = "https://github.com/acme/infra/issues/8";
 const BLOCKING_OLD: &str = "https://github.com/acme/infra/issues/7";
 static FIXTURE: LazyLock<String> = LazyLock::new(|| format!("https://github.com/{}/pull/3", BOARD_FIXTURES[0]));
-const APP: &str = APP_LOGIN;
+static APP: &Setting = &APP_LOGIN;
 const STACKED: &str = "https://github.com/ada/company/pull/10";
 
 /// A clock a test sets.
@@ -55,8 +60,8 @@ enum Table {
 }
 
 impl Table {
-    fn owner_merges(self) -> impl Fn(&PullRequestRef) -> bool {
-        move |pr| matches!(self, Table::OwnerMerges) && pr.repo.as_str().to_lowercase().ends_with("company")
+    fn owner_merges(self) -> impl Fn(&PullRequestRef, &Said) -> Result<bool, GitHubError> {
+        move |pr, _| Ok(matches!(self, Table::OwnerMerges) && pr.repo.as_str().to_lowercase().ends_with("company"))
     }
 }
 
@@ -170,6 +175,7 @@ impl Case {
             to: to.into(),
             options: Vec::new(),
             recommend: recommend.into(),
+            details: (to == OWNER_WORD).then(details),
         };
         self.by(key, blocker, None)
     }
@@ -201,8 +207,27 @@ impl Case {
             stacked_on: stacked_on.map(|base| base.parse().expect("a PR link")),
             into_default: stacked_on.is_none(),
             methods: ALL_METHODS,
+            by_itself: false,
         };
         self.github.merge_state.insert(url.to_owned(), state);
+    }
+}
+
+/// What the owner needs to decide on a blocker.
+fn details() -> Details {
+    let choices = ["yes: a new key", "no: the old one"].map(|choice| choice.parse().expect("a choice"));
+    Details {
+        task: None,
+        step: "The key is cut.".into(),
+        why: "The shed is locked.".into(),
+        act: vec!["Say yes.".into()],
+        because: "The old key is lost.".into(),
+        choices: choices.into(),
+        takes: "one press".into(),
+        by: None,
+        undo: "Cut the old key again.".into(),
+        holds: Vec::new(),
+        his: None,
     }
 }
 
@@ -222,7 +247,7 @@ fn hit(url: &str, created: f64, updated: f64) -> Hit {
         url: url.into(),
         title: format!("title of {}", url.rsplit('/').nth(2).unwrap_or_default()),
         author: Account {
-            login: Login::from(OWNER_LOGIN),
+            login: Login::from(&*OWNER_LOGIN),
         },
         author_association: Association::Member,
         created_at: ago(created),
@@ -275,6 +300,7 @@ fn note(author: &str, days: f64) -> Note {
     Note {
         author: Login::from(author),
         at: ago(days),
+        edited: None,
         url: format!("https://github.com/acme-labs/Engine/pull/14#{author}-{days}"),
         bot: false,
         says: true,
@@ -289,7 +315,7 @@ fn activity(notes: &[Note]) -> Activity {
     Activity {
         pushed: Some(ago(28.0)),
         notes: notes.to_vec(),
-        opener: Login::from(APP),
+        opener: Login::from(&**APP),
     }
 }
 
@@ -328,8 +354,8 @@ fn each_search_lands_in_its_section_p0_first_then_oldest() -> Outcome {
         hits([hit(URL, 1.0, 0.2)]),
     );
     let blocking = hits([
-        hit(BLOCKING_OLD, 33.0, 33.0).labelled(&[BLOCKING_LABEL]),
-        hit(BLOCKING_P0, 30.0, 30.0).labelled(&[BLOCKING_LABEL, "P0"]),
+        hit(BLOCKING_OLD, 33.0, 33.0).labelled(&[&BLOCKING_LABEL]),
+        hit(BLOCKING_P0, 30.0, 30.0).labelled(&[&BLOCKING_LABEL, "P0"]),
     ]);
     case.found(SearchKind::Issues, &format!("--label={BLOCKING_LABEL}"), blocking);
 
@@ -643,7 +669,7 @@ mod waits_on_the_owner {
             github: &case.github,
             accounts: &ACCOUNTS,
         };
-        let needs = Needs::of(&reads, at(NOW), |pr| owners.contains(&pr.to_string().as_str()))?;
+        let needs = Needs::of(&reads, at(NOW), |pr, _| Ok(owners.contains(&pr.to_string().as_str())))?;
         Ok(needs.merge.iter().map(|i| (i.url.clone(), i.blocker())).collect())
     }
 
@@ -853,7 +879,7 @@ fn our_prs_waiting_on_an_answer_show_with_their_owner_and_leave_stale() -> Outco
         &format!("--author={APP_LOGIN}"),
         hits([hit(URL, 30.0, 20.0).by(APP)]),
     );
-    let (asked, own) = (note("bo", 20.0), note(OWNER_LOGIN, 0.5));
+    let (asked, own) = (note("bo", 20.0), note(&OWNER_LOGIN, 0.5));
     for (url, notes) in [
         (STALE_PR, vec![asked.clone()]),
         (OTHER_PR, Vec::new()),
@@ -885,7 +911,7 @@ fn our_prs_waiting_on_an_answer_show_with_their_owner_and_leave_stale() -> Outco
         answer,
         [
             (STALE_PR, "", "bo", asked.url.as_str()),
-            (URL, case.task.as_str(), OWNER_LOGIN, own.url.as_str())
+            (URL, case.task.as_str(), &OWNER_LOGIN, own.url.as_str())
         ]
     );
     let stale: Vec<(&str, &str)> = needs.stale.iter().map(|i| (i.url.as_str(), owning_task(i))).collect();
@@ -911,13 +937,13 @@ fn open_questions_and_blockers_addressed_to_the_owner_show_answered_ones_do_not(
     case.block("manager", "Shed door key", OWNER_WORD, "rotate it")?;
     case.block("manager", "Old question", OWNER_WORD, "drop it")?;
     case.resolve(2)?;
-    case.block("manager", "Which lamp", OWNER_NAME_WORD, "the small one")?;
+    case.block("manager", "Which lamp", &OWNER_NAME_WORD, "the small one")?;
     case.block("developer", "Which crate", "team-lead", "serde")?;
 
     let questions = case.needs()?.questions;
 
     // A question reads as its title, with its situation, choice and example behind it; a blocker as its id and what
-    // it asks, its options and recommendation as the choice.
+    // it asks, the situation its details give, its options and recommendation as the choice.
     let read: Vec<(String, &str, &str, &str, &str)> = questions
         .iter()
         .map(|q| {
@@ -945,7 +971,7 @@ fn open_questions_and_blockers_addressed_to_the_owner_show_answered_ones_do_not(
                 "company".to_owned(),
                 task,
                 "B1: Shed door key",
-                "",
+                "The shed is locked.",
                 "recommended: rotate it"
             ),
             (
@@ -1011,9 +1037,12 @@ fn a_question_the_owner_answered_on_a_later_answer_line_leaves() -> Outcome {
 fn a_task_belongs_to_the_project_of_its_first_repo() -> Outcome {
     let case = Case::new();
     let mut task = case.load()?;
-    task.repos = vec![format!("{}/core", OWNERS[1]), format!("{}/site", OWNERS[0])];
-    assert_eq!(Project::of(&task), Project::Account(OWNERS[1]));
-    assert_eq!(Project::of(&task).to_string(), OWNERS[1]);
+    task.repos = vec![
+        format!("{}/core", BOARD_ACCOUNTS[1]),
+        format!("{}/site", BOARD_ACCOUNTS[0]),
+    ];
+    assert_eq!(Project::of(&task), Project::Account(BOARD_ACCOUNTS[1]));
+    assert_eq!(Project::of(&task).to_string(), BOARD_ACCOUNTS[1]);
     task.repos = vec!["ada/company".into()];
     assert_eq!(Project::of(&task).to_string(), "company");
     task.repos = Vec::new();
@@ -1047,7 +1076,7 @@ fn a_title_from_outside_is_named_as_one_and_every_other_stands() -> Outcome {
         hit(REVIEW_OLD, 208.0, 100.0).by("someone").outside(),
         hit(STALE_PR, 1.0, 1.0).by("cy"),
         hit(OTHER_PR, 1.0, 1.0).by(APP).outside(),
-        hit(STACKED, 1.0, 1.0).by(OWNER_LOGIN).outside(),
+        hit(STACKED, 1.0, 1.0).by(&OWNER_LOGIN).outside(),
     ];
     case.found(
         SearchKind::Prs,

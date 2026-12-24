@@ -2,15 +2,19 @@
 //! a seat's review is typed fields (`co verdict --findings`), with a read since its own last one measured and capped.
 
 use std::collections::BTreeSet;
+use std::fmt;
 use std::path::Path;
 
-use co_core::{DEVELOPER, Decision, Plan, PushRef, Refusal, Scope, Sha, Subject, SubjectError, System, Tags, Verdict};
+use co_core::{
+    At, CompanySession, DEVELOPER, Decision, Plan, PullRequestRef, PushRef, Refusal, SECURITY_AUDITOR, Scope, Sha,
+    Subject, SubjectError, System, TEAM_LEAD, Tags, TaskId, Verdict,
+};
 use co_store::roster::Roster;
 use co_store::store::Write;
 use co_store::task::{SinceSize, Task, TaskFile, Tasks};
 use thiserror::Error;
 
-use crate::change::{Checkout, SinceError, SinceRead};
+use crate::change::{Checkout, SinceError, SinceRead, Step};
 use crate::company::{Company, CompanyError};
 use crate::findings::Findings;
 use crate::live::{Live, OnPr};
@@ -41,8 +45,92 @@ pub struct Judgment<'a> {
     pub live: Option<&'a Live>,
     /// A review as typed fields.
     pub typed: Option<&'a Findings>,
+    /// The messages the typed review names as the team lead's word on a finding, with the member that sent each.
+    pub words: &'a [Word],
     /// The clone a typed read since the reviewer's own last verdict is measured in.
     pub clone: Option<&'a Path>,
+}
+
+/// A message a typed review names, as the messages log holds it.
+#[derive(Clone, Debug)]
+pub struct Word {
+    /// Its id, as the review writes it.
+    pub id: String,
+    /// The member that sent it.
+    pub from: CompanySession,
+    /// When it was sent.
+    pub at: At,
+    /// What it says.
+    pub text: String,
+}
+
+/// A team lead's word beside the finding it leaves open: its id, when it was sent and its first line, then a warning for
+/// each sign that it speaks of something else.
+#[derive(Clone, Debug)]
+pub struct Said<'w> {
+    word: &'w Word,
+    doubts: Vec<String>,
+}
+
+impl Said<'_> {
+    /// The most characters of the first line that are shown.
+    const SHOWN: usize = 200;
+
+    /// The message's id, as the review writes it.
+    pub(crate) fn id(&self) -> &str {
+        &self.word.id
+    }
+}
+
+impl fmt::Display for Said<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let Word { id, at, text, .. } = self.word;
+        let line = text
+            .lines()
+            .map(str::trim)
+            .find(|line| !line.is_empty())
+            .unwrap_or_default();
+        let shown: String = line.chars().take(Said::SHOWN).collect();
+        let more = if shown.len() < line.len() { "…" } else { "" };
+        write!(f, "{id}, sent {at}: {shown:?}{more}")?;
+        self.doubts
+            .iter()
+            .try_for_each(|doubt| write!(f, "\n  Warning: {doubt}"))
+    }
+}
+
+impl Word {
+    /// The word as it stands beside a finding on the PR at `url`, made at `found`.
+    pub fn said(&self, task: &Task, url: &str, found: At) -> Said<'_> {
+        let named = PullRequestRef::linked(&self.text).any(|pr| pr.to_string() == url)
+            || TaskId::named_in(&self.text).any(|id| id.to_string() == task.id);
+        let mut doubts = Vec::new();
+        if self.at < found {
+            doubts.push(format!("it is older than the finding, made at {found}"));
+        }
+        if !named {
+            doubts.push(format!("it names neither {url} nor {}", task.id));
+        }
+        Said { word: self, doubts }
+    }
+
+    /// Why the word is no decision of `task`'s team lead on a finding of the PR at `url`, or none. A lead that wrote
+    /// the change decides none of its findings.
+    fn refusal(&self, task: &Task, url: &str) -> Option<Refusal> {
+        let from = task.member_id(self.from.as_str());
+        if task.members.get(from).map(String::as_str) != Some(TEAM_LEAD) {
+            return Some(Refusal::new(format!(
+                "{} is no word of the team lead of {}: only the lead leaves a finding open",
+                self.id, task.id
+            )));
+        }
+        (task.self_reviewer(url) == Some(from)).then(|| {
+            Refusal::new(format!(
+                "{} is from the author of {url}, who decides no finding on it",
+                self.id
+            ))
+        })
+    }
 }
 
 /// The task, position and name a record on one of a task's PRs or pushes is written as.
@@ -110,19 +198,19 @@ impl From<Unmeasured> for Refusal {
     }
 }
 
-/// Where a since-read starts and how many bytes of tree diff it reads from there.
+/// Where a since-read starts and the change it reads from there.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SinceBase {
     /// The head of the reviewer's own last typed verdict.
     pub sha: String,
-    /// The size of the tree diff from it to the PR's head.
-    pub bytes: u64,
+    /// The change since, without what the PR only merged from its base.
+    pub step: Step,
 }
 
 impl Since<'_> {
-    /// The head of the reviewer's own last typed verdict and the size of the tree diff from it to `head`, as `clone`'s
+    /// The head of the reviewer's own last typed verdict and the change from it to `head`, as `clone`'s
     /// git objects give them; refused where the clone lacks a commit, that head is no ancestor of `head`,
-    /// or the read passes the cap [`Task::since_refusal`] counts.
+    /// the base does not hold the one that verdict was given on, or the read passes the cap [`Task::since_refusal`] counts.
     pub fn measure(&self, task: &Task, clone: &Checkout) -> Result<SinceBase, Unmeasured> {
         let mine = task.verdicts_of(self.url, self.member, self.role);
         let Some(last) = mine.into_iter().rev().find(|v| v.read.is_some()) else {
@@ -137,13 +225,14 @@ impl Since<'_> {
             since: &since,
             head: self.head,
             base_sha: self.base_sha,
+            read_on: last.base_sha.as_deref(),
         };
         let measured = clone.measure(&read)?;
         let size = SinceSize {
             url: self.url,
             member: self.member,
             role: self.role,
-            diff_bytes: measured.size as u64,
+            diff_bytes: measured.step.diff.len() as u64,
             patch_bytes: measured.whole as u64,
         };
         if let Some(why) = task.since_refusal(&size) {
@@ -151,7 +240,7 @@ impl Since<'_> {
         }
         Ok(SinceBase {
             sha: since,
-            bytes: size.diff_bytes,
+            step: measured.step,
         })
     }
 }
@@ -363,6 +452,23 @@ impl Company<'_> {
             if let Some(why) = typed.refusal(&head.files, task.prior(&key, &member, &role)) {
                 return Err(why.into());
             }
+            let found = task.verdict_times(&key, &member, &role).last().copied();
+            let mut said = Vec::new();
+            for id in typed.decided() {
+                if role == SECURITY_AUDITOR {
+                    return Err(Refusal::new(format!(
+                        "{id} leaves a finding of the {role} open: it is fixed, or carried on"
+                    ))
+                    .into());
+                }
+                let Some(word) = asked.words.iter().find(|word| word.id == id) else {
+                    return Err(Refusal::new(format!("{id} was not read: name a message you sent or received")).into());
+                };
+                if let Some(why) = word.refusal(&task, &key) {
+                    return Err(why.into());
+                }
+                said.extend(found.map(|found| word.said(&task, &key, found)));
+            }
             if typed.read() == Scope::Since {
                 let Some(clone) = asked.clone else {
                     return Err(Refusal::new(
@@ -388,7 +494,7 @@ impl Company<'_> {
             }
             tags = typed.tags();
             read = Some(typed.read());
-            let rendered = typed.text(since.as_ref().map(|base| base.sha.as_str()));
+            let rendered = typed.text(since.as_ref().map(|base| base.sha.as_str()), &said);
             self.clean(&rendered)?;
             text = Some(rendered);
         }
@@ -402,7 +508,7 @@ impl Company<'_> {
             // The base a verdict at the live head was given on; GitHub's answer for another commit does not say.
             base_sha = on_pr.base_at(sha).map(str::to_owned);
         }
-        let (since_base, since_bytes) = since.map_or((None, 0), |base| (Some(base.sha), base.bytes));
+        let (since_base, since_bytes) = since.map_or((None, 0), |base| (Some(base.sha), base.step.diff.len() as u64));
         let body = Verdict {
             subject: key,
             sha: sha.map(str::to_owned),

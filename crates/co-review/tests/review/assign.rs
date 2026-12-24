@@ -1,10 +1,11 @@
 //! `co assign`: the manager gives a session a role on a task, and a refusal writes nothing.
 
-use co_core::{ARCHITECT, CODE_OWNER, DEVELOPER, TEAM_LEAD};
-use co_fixtures::tasks::REPO;
+use co_core::{ARCHITECT, CODE_OWNER, DEVELOPER, Paused, PrSettled, PrState, TEAM_LEAD};
+use co_fixtures::tasks::{REPO, URL};
 use co_review::company::Assignment;
 use co_review::plan::HandFile;
 use co_store::task::Tasks;
+use tempfile::TempDir;
 
 use crate::fixture::{Desk, Outcome, Refused, SECOND_REPO};
 
@@ -34,6 +35,31 @@ fn the_manager_assigns_a_team_lead_whose_plan_write_lands() -> Outcome {
     let plan = "# plan\n\n| a |\n";
     desk.co("lead").plan(&desk.rewrite(HandFile::Plan, plan, Some(&base)))?;
     assert_eq!(desk.file("plan.md"), plan);
+    Ok(())
+}
+
+/// A company assigns by what it calls a role and frees a plan's row for it so; the task and the plan hold its key, and
+/// only a free cell names a role. Break: write either down as it was typed.
+#[test]
+fn a_role_called_otherwise_is_assigned_and_planned_under_its_key() -> Outcome {
+    let build = TempDir::new()?;
+    let desk = Desk::open()?.calling(build.path(), TEAM_LEAD, "captain")?;
+    let task = desk
+        .co("manager")
+        .assign(&assignment(&desk, "captain", "local_lead", "lead-x"))?;
+    assert_eq!(task.members.get("local_lead").map(String::as_str), Some(TEAM_LEAD));
+    let plan = |owner: &str| {
+        format!("| task | owner | state |\n|---|---|---|\n| A free (captain) in {REPO} | {owner} | open |\n")
+    };
+    for (typed, kept) in [
+        ("free (captain)", "free (team-lead)"),
+        ("lead-x, captain", "lead-x, captain"),
+    ] {
+        let base = desk.held("plan.md")?;
+        desk.co("lead")
+            .plan(&desk.rewrite(HandFile::Plan, &plan(typed), Some(&base)))?;
+        assert_eq!(desk.file("plan.md"), plan(kept));
+    }
     Ok(())
 }
 
@@ -143,5 +169,25 @@ fn a_peer_developer_is_bound_to_an_author_by_name() -> Outcome {
         task.binds.get("local_peer2").map(String::as_str),
         Some("local_developer")
     );
+    Ok(())
+}
+
+/// A pull request open when the pause began gets its reviews. Breaks: drop the check, and a paused task gets a new
+/// developer; ask for no open pull request, and it gets a reviewer with nothing to read.
+#[test]
+fn a_paused_task_takes_a_reviewer_alone_while_a_pull_request_is_open() -> Outcome {
+    let desk = Desk::open()?;
+    let word = "W-0001".parse()?;
+    desk.write_as("manager", Paused { word })?;
+    let assign = |role, member, name| desk.co("manager").assign(&assignment(&desk, role, member, name));
+    let refused = assign(DEVELOPER, "local_writer", "writer-x").refused();
+    assert!(refused.contains("W-0001"), "{refused}");
+    let task = assign(ARCHITECT, "local_reader", "reader-x")?;
+    assert!(task.members.contains_key("local_reader") && !task.members.contains_key("local_writer"));
+
+    let (url, state) = (URL.to_owned(), PrState::Merged);
+    desk.write_as("developer", PrSettled { url, state })?;
+    let refused = assign(ARCHITECT, "local_late", "late-x").refused();
+    assert!(refused.contains("W-0001"), "{refused}");
     Ok(())
 }

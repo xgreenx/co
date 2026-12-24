@@ -1,23 +1,24 @@
 //! `co msg send`, `inbox`, `read` and `wait` against a scripted daemon: the route and ask each sends, and what it
-//! prints from the answer; a wait, a whoami and an inbox across a daemon's restart, on a real socket; and the co binary's
+//! prints from the answer; a wait and an inbox across a daemon's restart, on a real socket; and the co binary's
 //! wait, refused as the build before the last `co update`, running the binary that update built.
 
 use clap::Parser;
 use co_cli::NO;
 use co_cli::cmd::msg::{
-    BodyFile, Inbox, Mail, MarkRead, Msg, Opener, Prompt, Send, Show, Since, Timeout, Unread, Wait,
+    BodyFile, EmptyPlaces, Inbox, Mail, MarkRead, Msg, Opener, Prompt, Send, Show, Since, Take, Timeout, Unread, Wait,
 };
 use co_core::company::OWNER;
 use co_core::daemon::{Daemon, Reply, Request, Route, Socket, Stamp, StoreId, Unanswered};
-use co_core::{Build, CompanySession, Config, Home, MergeTable, PullRequestRef, Refusal};
+use co_core::{Build, CompanySession, Config, Group, Home, MergeTable, PullRequestRef, Refusal};
 use co_fixtures::github::{Batch, FakeGitHub, REPO, Repo as _, ci_at};
 use co_fixtures::store::GitStore;
-use co_fixtures::{Program, member_name};
+use co_fixtures::{Program, company_session, member_name};
 use co_github::{Ci, GitHub, RollupState};
 use co_messages::envelope::{
-    Arrived, Delivery, Envelope, InboxAsk, InboxRoute, Kind, MergeAsk, Message, MessageId, Outgoing, ReadRoute,
-    Received, Recipient, SendRoute, Sender, SentTo, ShowRoute, WaitAsk, WaitRoute,
+    Arrived, ByItself, Delivery, Envelope, InboxAsk, InboxRoute, Kind, MergeAsk, Message, MessageId, Outgoing,
+    ReadRoute, Received, Recipient, SendRoute, Sender, SentTo, ShowRoute, WaitAsk, WaitRoute,
 };
+use co_messages::msg::taken::Marked;
 use co_messages::queue::{Resolve, ResolveRoute, Resolved};
 use co_sys::Process;
 use serde::Serialize;
@@ -118,6 +119,7 @@ struct Member {
     home: Home,
     session: CompanySession,
     github: Box<Opener<'static>>,
+    places: Box<EmptyPlaces<'static>>,
     /// Whether its command's output runs through a filter.
     filtered: bool,
 }
@@ -139,11 +141,23 @@ impl Member {
         Member {
             daemon,
             home: Home::at(home),
-            session: session(&format!("local_member-{n}")),
+            session: company_session(&format!("local_member-{n}")),
             github: Box::new(|| -> Result<Box<dyn GitHub>, Refusal> {
                 Err(Refusal::new("this member reads no GitHub"))
             }),
+            places: Box::new(|_, _| Ok(Some(Vec::new()))),
             filtered: false,
+        }
+    }
+
+    /// The member, with `places` telling what each pull request lacks at a head.
+    fn lacking(
+        self,
+        places: impl Fn(&PullRequestRef, &str) -> Result<Option<Vec<Group>>, Refusal> + 'static,
+    ) -> Member {
+        Member {
+            places: Box::new(places),
+            ..self
         }
     }
 
@@ -175,6 +189,7 @@ impl Member {
             daemon,
             github: &*self.github,
             merges: &merges,
+            places: &*self.places,
             home: &self.home,
             session: &self.session,
             filtered: self.filtered,
@@ -203,14 +218,10 @@ fn id(text: &str) -> MessageId {
     text.parse().expect("a message id")
 }
 
-fn session(text: &str) -> CompanySession {
-    text.parse().expect("a company session")
-}
-
 fn recipient(name: &str, rang: bool) -> Recipient {
     Recipient {
         name: member_name(name),
-        session: session(&format!("local_{name}")),
+        session: company_session(&format!("local_{name}")),
         rang,
         due: None,
         deaf: None,
@@ -223,9 +234,9 @@ fn received(number: &str, kind: Kind, text: &str) -> Received {
         message: Message {
             envelope: Envelope {
                 id: id(number),
-                sender: Sender::Member(session("local_arch")),
+                sender: Sender::Member(company_session("local_arch")),
                 name: member_name("arch-1"),
-                to: vec![session("local_dev")],
+                to: vec![company_session("local_dev")],
                 address: "dev-2".to_owned(),
                 kind,
                 no_deadline: false,
@@ -236,6 +247,7 @@ fn received(number: &str, kind: Kind, text: &str) -> Received {
             text: text.to_owned(),
         },
         labels: vec!["dev-2".to_owned()],
+        moved_from: None,
     }
 }
 
@@ -250,6 +262,8 @@ fn a_send_asks_with_the_body_file_s_text_and_prints_who_got_it_whose_session_ran
         to: vec![recipient("dev-3", true), later],
         unopened: Vec::new(),
         passed_over: Vec::new(),
+        question: None,
+        line: None,
     };
     let member = Member::with(Scripted::new().then(&sent));
     let send = Send {
@@ -262,6 +276,8 @@ fn a_send_asks_with_the_body_file_s_text_and_prints_who_got_it_whose_session_ran
         merge: None,
         sha: None,
         joint: false,
+        by_itself: false,
+        after: Vec::new(),
     };
     let ran = member.run(Msg::Send(send)).expect("the send answers");
     assert_eq!(
@@ -289,6 +305,8 @@ fn a_send_citing_messages_a_recipient_cannot_open_names_them() {
         to: vec![recipient("dev-3", false)],
         unopened: vec![id("M-74001"), id("M-74002")],
         passed_over: Vec::new(),
+        question: None,
+        line: None,
     };
     let member = Member::with(Scripted::new().then(&sent));
     let send = Send {
@@ -301,6 +319,8 @@ fn a_send_citing_messages_a_recipient_cannot_open_names_them() {
         merge: None,
         sha: None,
         joint: false,
+        by_itself: false,
+        after: Vec::new(),
     };
     let ran = member.run(Msg::Send(send)).expect("the send answers");
     assert_eq!(
@@ -346,6 +366,8 @@ fn a_merge_line_names_the_main_its_head_merged_in_after_main_moved_past_it() {
         to: vec![recipient("manager", true)],
         unopened: Vec::new(),
         passed_over: Vec::new(),
+        question: None,
+        line: None,
     };
     let clone = repo.path().to_owned();
     let checked = head.clone();
@@ -369,6 +391,8 @@ fn a_merge_line_names_the_main_its_head_merged_in_after_main_moved_past_it() {
         merge: Some(pr.clone()),
         sha: Some(head.clone()),
         joint: false,
+        by_itself: false,
+        after: Vec::new(),
     };
     let ran = member.run(Msg::Send(send)).expect("the send answers");
     assert_eq!(ran.code, ExitCode::SUCCESS);
@@ -389,20 +413,48 @@ fn a_merge_line_names_the_main_its_head_merged_in_after_main_moved_past_it() {
             sha: head,
             tested_on: x,
             joint: false,
+            unnamed: Some(Vec::new()),
+            by_itself: None,
         }),
     };
     assert_eq!(outgoing, want);
 }
 
 /// Sends a merge line of [`REPO`]'s pull request 7 whose text is `text`, with `fill` giving GitHub what it shows of the
-/// link at the head; answers what the manager and the author read after `merges by`.
+/// link at the head; answers what the manager and the author read after `merges by`. The line keeps each run it
+/// says it does not name. Break: send it without them.
 fn line_told(name: &str, text: &str, fill: impl Fn(&mut FakeGitHub, &str, &str) + 'static) -> (String, String) {
+    let (outgoing, out) = line_sent(name, text, None, fill);
+    let line = outgoing.merge.expect("a merge line");
+    let says = |run: &String| outgoing.text.contains(&format!("does not hold the words `{run}`"));
+    assert_eq!(
+        line.unnamed.iter().flatten().count(),
+        outgoing.text.matches("does not hold the words").count()
+    );
+    assert!(line.unnamed.iter().flatten().all(says), "{:?}", line.unnamed);
+    let after = |all: &str| {
+        let (_, rest) = all.split_once("merges by squash\n").expect("the merge method");
+        rest.to_owned()
+    };
+    (after(&outgoing.text), after(&out))
+}
+
+/// Sends that merge line, `by_itself` its author's word on it; answers the message the daemon gets and what the author
+/// reads.
+fn line_sent(
+    name: &str,
+    text: &str,
+    by_itself: Option<Vec<PullRequestRef>>,
+    fill: impl Fn(&mut FakeGitHub, &str, &str) + 'static,
+) -> (Outgoing, String) {
     let (repo, head, _) = merged_main_then_main_moved();
     let sent = SentTo {
         id: id("M-74012"),
         to: vec![recipient("manager", false)],
         unopened: Vec::new(),
         passed_over: Vec::new(),
+        question: None,
+        line: None,
     };
     let clone = repo.path().to_owned();
     let url = format!("https://github.com/{REPO}/pull/7");
@@ -423,14 +475,181 @@ fn line_told(name: &str, text: &str, fill: impl Fn(&mut FakeGitHub, &str, &str) 
         merge: Some(pr),
         sha: Some(head),
         joint: false,
+        by_itself: by_itself.is_some(),
+        after: by_itself.unwrap_or_default(),
     };
     let ran = member.run(Msg::Send(send)).expect("the send answers");
     let (outgoing, _) = member.daemon.asked::<SendRoute>(0);
-    let after = |all: &str| {
-        let (_, rest) = all.split_once("merges by squash\n").expect("the merge method");
-        rest.to_owned()
+    (outgoing, ran.out)
+}
+
+/// Break: leave `by_itself` out of the ask, and the log keeps no word of it; leave it out of the text, and the manager
+/// reads no order; or name only the first `--after`.
+#[test]
+fn a_line_that_merges_by_itself_says_so_and_names_what_merges_first() {
+    let others = [part(8), part(9)];
+    let cases = [
+        (Vec::new(), "by itself: nothing else has to happen first\n".to_owned()),
+        (
+            others[..1].to_vec(),
+            format!("by itself, after {}: nothing else has to happen first\n", others[0]),
+        ),
+        (
+            others.to_vec(),
+            format!(
+                "by itself, after {} and {}: nothing else has to happen first\n",
+                others[0], others[1]
+            ),
+        ),
+    ];
+    for (after, says) in cases {
+        let (outgoing, out) = line_sent("by-itself", "Reviewed.\n", Some(after.clone()), |_, _, _| {});
+        let line = outgoing.merge.expect("a merge line");
+        assert_eq!(line.by_itself, Some(ByItself { after }));
+        for read in [&outgoing.text, &out] {
+            assert!(read.contains(&format!("merges by squash\n{says}checks: ")), "{read}");
+        }
+    }
+}
+
+/// Break: take the pull request itself for one that merges first, and its line waits for ever.
+#[test]
+fn a_line_that_waits_for_its_own_merge_is_not_sent() {
+    let member = Member::with(Scripted::new());
+    let send = Send {
+        to: "manager".to_owned(),
+        body_file: body("own-merge", "Reviewed.\n"),
+        notice: false,
+        no_deadline: false,
+        re: None,
+        ask: false,
+        merge: Some(part(7)),
+        sha: Some("1".repeat(40)),
+        joint: false,
+        by_itself: true,
+        after: vec![part(8), part(7)],
     };
-    (after(&outgoing.text), after(&ran.out))
+    let refused = member.run(Msg::Send(send)).err().expect("a refusal");
+    assert!(
+        refused.to_string().contains("cannot wait for its own merge"),
+        "{refused}"
+    );
+    assert_eq!(member.daemon.requests(), 0);
+}
+
+/// The review groups named, each of one role.
+fn groups(roles: &[&str]) -> Vec<Group> {
+    roles.iter().map(|role| vec![(*role).to_owned()]).collect()
+}
+
+/// Sends a merge line of [`REPO`]'s pull request 7, with 3 at a commit it holds and 4 at one it doesn't, whose text is
+/// `text` and whose missing reviews are what `places` tells: what the manager reads, and what the author reads after the
+/// checks.
+fn places_told(
+    name: &str,
+    text: &str,
+    joint: bool,
+    places: impl Fn(&PullRequestRef, &str) -> Result<Option<Vec<Group>>, Refusal> + 'static,
+) -> (String, String) {
+    let (repo, head, held) = merged_main_then_main_moved();
+    let later = repo.path().run(&["rev-parse", "refs/heads/main"]);
+    let sent = SentTo {
+        id: id(&format!("M-{}", 74013)),
+        to: vec![recipient("manager", false)],
+        unopened: Vec::new(),
+        passed_over: Vec::new(),
+        question: None,
+        line: None,
+    };
+    let clone = repo.path().to_owned();
+    let shown = head.clone();
+    let member = Member::with(Scripted::new().then(&sent))
+        .reading(move || {
+            let mut github = FakeGitHub::cloned(&clone);
+            for (number, head) in [(7, &shown), (3, &held), (4, &later)] {
+                let ci = ci_at(head, Some(RollupState::Success), "feature", "main");
+                github.ci.insert(part(number).to_string(), ci);
+            }
+            github.add(&part(7).to_string(), "", &[]);
+            github
+        })
+        .lacking(places);
+    let send = Send {
+        to: "manager".to_owned(),
+        body_file: body(name, text),
+        notice: false,
+        no_deadline: false,
+        re: None,
+        ask: false,
+        merge: Some(part(7)),
+        sha: Some(head[..12].to_owned()),
+        joint,
+        by_itself: false,
+        after: Vec::new(),
+    };
+    let ran = member.run(Msg::Send(send)).expect("the send answers");
+    assert_eq!(ran.code, ExitCode::SUCCESS);
+    let (outgoing, _) = member.daemon.asked::<SendRoute>(0);
+    let (_, author) = ran.out.split_once("checks: passed\n").expect("the checks");
+    (outgoing.text, author.to_owned())
+}
+
+/// The pull request `number` of [`REPO`].
+fn part(number: u64) -> PullRequestRef {
+    format!("https://github.com/{REPO}/pull/{number}")
+        .parse()
+        .expect("a PR")
+}
+
+/// Break: leave out the read of the places, refuse the line where one is empty or doesn't read, or ask with the
+/// shortened head as it was typed.
+#[test]
+fn a_merge_line_goes_out_and_tells_its_author_alone_which_reviews_are_missing() {
+    type Read = fn() -> Result<Option<Vec<Group>>, Refusal>;
+    let cases: [(&str, Read, &str); 4] = [
+        (
+            "places-empty",
+            || Ok(Some(groups(&["developer", "security-auditor"]))),
+            "still empty: developer, security-auditor; ask one\n",
+        ),
+        ("places-full", || Ok(Some(Vec::new())), ""),
+        (
+            "places-none",
+            || Ok(None),
+            "still empty: no approve counts at the head\n",
+        ),
+        (
+            "places-unread",
+            || Err(Refusal::new("GitHub did not answer")),
+            "cannot tell which reviews are missing: GitHub did not answer\n",
+        ),
+    ];
+    for (name, read, told) in cases {
+        let (manager, author) = places_told(name, "Reviewed.\n", false, move |pr, head| {
+            assert_eq!(*pr, part(7));
+            assert_eq!(head.len(), 40, "{head}");
+            read()
+        });
+        assert_eq!(author, told, "{name}");
+        assert!(manager.ends_with("checks: passed\nReviewed.\n"), "{manager}");
+    }
+}
+
+/// Break: ask the joint request itself, name a linked pull request whose head it doesn't hold, or name one twice.
+#[test]
+fn a_joint_line_names_what_each_request_it_holds_lacks() {
+    let text = format!("Joins {}, {} and {0}; {} waits.\n", part(3), part(7), part(4));
+    let (_, author) = places_told("places-joint", &text, true, |_, _| Ok(Some(groups(&["developer"]))));
+    assert_eq!(author, format!("still empty on {}: developer; ask one\n", part(3)));
+}
+
+/// Break: print nothing for no part, which reads as each place taken.
+#[test]
+fn a_joint_line_that_links_no_request_it_holds_says_so() {
+    let text = format!("Joins {} and {}.\n", part(7), part(4));
+    let (_, author) = places_told("places-unlinked", &text, true, |_, _| Ok(Some(Vec::new())));
+    let told = "cannot tell which reviews are missing: the text links no request this head holds\n";
+    assert_eq!(author, told);
 }
 
 /// What the manager and the author read after the checks, which passed, with GitHub listing `files` as what the pull
@@ -508,7 +727,7 @@ fn a_merge_line_says_how_the_required_checks_stand() {
 #[test]
 fn a_merge_line_that_names_no_asked_run_is_sent_and_says_so() {
     let (manager, author) = runs_told("merge-no-run", Some(&["build/roles.toml"]), "Checks pass.\n");
-    let told = format!("names no run of `{RUN}`, which approvals.toml asks for the files it changes\n");
+    let told = format!("does not hold the words `{RUN}`, the run approvals.toml asks for the files it changes\n");
     assert_eq!(author, told);
     assert_eq!(manager, format!("{told}Checks pass.\n"));
 }
@@ -524,7 +743,9 @@ fn a_merge_line_names_the_run_a_moved_files_old_path_asks() {
         let ci = ci_at(head, Some(RollupState::Success), "feature", "main");
         github.ci.insert(url.to_owned(), ci);
     });
-    let told = format!("checks: passed\nnames no run of `{RUN}`, which approvals.toml asks for the files it changes\n");
+    let told = format!(
+        "checks: passed\ndoes not hold the words `{RUN}`, the run approvals.toml asks for the files it changes\n"
+    );
     assert_eq!(author, told);
     assert_eq!(manager, format!("{told}Checks pass.\n"));
 }
@@ -563,6 +784,8 @@ fn a_merge_line_whose_head_github_does_not_hold_is_refused_unsent() {
         merge: Some(format!("https://github.com/{REPO}/pull/7").parse().expect("a PR")),
         sha: Some("1234567890123456789012345678901234567890".to_owned()),
         joint: false,
+        by_itself: false,
+        after: Vec::new(),
     };
     let refused = member.run(Msg::Send(send)).err().expect("the send refuses");
     assert!(
@@ -591,6 +814,8 @@ fn a_send_names_each_recipient_that_cannot_hear_it_after_the_rang_session() {
         to: vec![stopped, recipient("dev-4", true), left],
         unopened: Vec::new(),
         passed_over: Vec::new(),
+        question: None,
+        line: None,
     };
     let member = Member::with(Scripted::new().then(&sent));
     let send = Send {
@@ -603,6 +828,8 @@ fn a_send_names_each_recipient_that_cannot_hear_it_after_the_rang_session() {
         merge: None,
         sha: None,
         joint: false,
+        by_itself: false,
+        after: Vec::new(),
     };
     let ran = member.run(Msg::Send(send)).expect("the send answers");
     assert_eq!(
@@ -629,6 +856,8 @@ fn a_send_whose_body_file_is_missing_refuses_before_asking() {
         merge: None,
         sha: None,
         joint: false,
+        by_itself: false,
+        after: Vec::new(),
     };
     let refused = member.run(Msg::Send(send)).err().expect("a missing body refuses");
     assert!(refused.to_string().starts_with("cannot read --body-file "), "{refused}");
@@ -1152,6 +1381,8 @@ fn a_refusal_of_the_daemon_is_the_command_s() {
         merge: None,
         sha: None,
         joint: false,
+        by_itself: false,
+        after: Vec::new(),
     };
     let refused = member.run(Msg::Send(send)).err().expect("the daemon refuses");
     assert_eq!(refused.to_string(), "no member, session name or role 'dev-99'");
@@ -1164,6 +1395,8 @@ fn a_send_with_no_deadline_asks_with_it() {
         to: vec![recipient("perf-1", false)],
         unopened: Vec::new(),
         passed_over: Vec::new(),
+        question: None,
+        line: None,
     };
     let member = Member::with(Scripted::new().then(&sent));
     let send = Send {
@@ -1176,6 +1409,8 @@ fn a_send_with_no_deadline_asks_with_it() {
         merge: None,
         sha: None,
         joint: false,
+        by_itself: false,
+        after: Vec::new(),
     };
     member.run(Msg::Send(send)).expect("the send answers");
     let (outgoing, _) = member.daemon.asked::<SendRoute>(0);
@@ -1189,6 +1424,8 @@ fn an_answer_that_asks_without_the_flag_is_told_to_its_writer() {
         to: vec![recipient("lead-1", false)],
         unopened: Vec::new(),
         passed_over: Vec::new(),
+        question: None,
+        line: None,
     };
     let answer = |resolved: Resolved, text: &str, ask: bool, notice: bool| {
         let member = Member::with(Scripted::new().then(&resolved));
@@ -1202,6 +1439,8 @@ fn an_answer_that_asks_without_the_flag_is_told_to_its_writer() {
             merge: None,
             sha: None,
             joint: false,
+            by_itself: false,
+            after: Vec::new(),
         };
         let ran = member.run(Msg::Send(send)).expect("the answer goes out");
         let (asked, _) = member.daemon.asked::<ResolveRoute>(0);
@@ -1241,6 +1480,82 @@ fn an_answer_that_asks_without_the_flag_is_told_to_its_writer() {
         answer(Resolved::Plain(sent()), "Who takes it?", false, false),
         ["M-0001 is no message of lead-1's to you, so it went as a new message"]
     );
+    let line = SentTo {
+        line: Some(id("M-0001")),
+        ..sent()
+    };
+    assert_eq!(
+        answer(Resolved::Sent(line), "I have it.", false, true),
+        ["M-0001 is a merge line, so it stays open until its pull request merges; an answer without --notice ends it."]
+    );
+}
+
+/// Break: print nothing of the question that an answer or a mark leaves open.
+#[test]
+fn an_answer_or_a_mark_that_ends_no_question_names_the_command_that_does() {
+    let question = Some("Q-0071".parse().expect("a question"));
+    let stays = "Q-0071 stays open: `co answer Q-0071` ends it";
+    let sent = SentTo {
+        id: id("M-0002"),
+        to: vec![recipient("dev-1", false)],
+        unopened: Vec::new(),
+        passed_over: Vec::new(),
+        question,
+        line: None,
+    };
+    let send = Send {
+        to: "dev-1".to_owned(),
+        body_file: body("question", "Yes."),
+        notice: false,
+        no_deadline: false,
+        re: Some(id("M-0001")),
+        ask: false,
+        merge: None,
+        sha: None,
+        joint: false,
+        by_itself: false,
+        after: Vec::new(),
+    };
+    let member = Member::with(Scripted::new().then(&Resolved::Sent(sent)));
+    let ran = member.run(Msg::Send(send)).expect("the answer goes out");
+    assert_eq!(ran.out.lines().last(), Some(stays));
+
+    let marked = Marked {
+        sender: "dev-1".to_owned(),
+        question,
+    };
+    let member = Member::with(Scripted::new().then(&marked));
+    let ran = member.run(Msg::Taken(Take { item: id("M-0001") })).expect("the mark");
+    assert_eq!(ran.out.lines().last(), Some(stays));
+}
+
+/// Break: tell its writer of `--ask`, which an answer to the owner cannot take.
+#[test]
+fn an_answer_to_the_owner_names_no_member_and_no_flag() {
+    let sent = SentTo {
+        id: id("M-0002"),
+        to: Vec::new(),
+        unopened: Vec::new(),
+        passed_over: Vec::new(),
+        question: None,
+        line: None,
+    };
+    let member = Member::with(Scripted::new().then(&Resolved::Sent(sent)));
+    let send = Send {
+        to: "owner".to_owned(),
+        body_file: body("answer", "It is. Shall I clean it?"),
+        notice: false,
+        no_deadline: false,
+        re: Some(id("M-0001")),
+        ask: false,
+        merge: None,
+        sha: None,
+        joint: false,
+        by_itself: false,
+        after: Vec::new(),
+    };
+    let ran = member.run(Msg::Send(send)).expect("the answer goes out");
+    assert_eq!(ran.out, "sent M-0002 to owner\n");
 }
 
 #[test]

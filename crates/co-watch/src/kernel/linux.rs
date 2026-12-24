@@ -1,5 +1,5 @@
 //! The listener on Linux: `poll` waits on the wake pipe, one inotify descriptor for the followed files and folders,
-//! and a pidfd for each awaited process.
+//! a pidfd for each awaited process, and a timerfd for the time asked for.
 
 use std::collections::BTreeMap;
 use std::io;
@@ -8,10 +8,14 @@ use std::os::fd::OwnedFd;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::Sender;
 
+use jiff::Timestamp;
 use rustix::event::{PollFd, PollFlags, poll};
 use rustix::fs::inotify::{self, CreateFlags, ReadFlags, WatchFlags};
-use rustix::io::{Errno, ioctl_fionread};
+use rustix::io::{Errno, ioctl_fionread, read};
 use rustix::process::{Pid, PidfdFlags, pidfd_open};
+use rustix::time::{
+    Itimerspec, TimerfdClockId, TimerfdFlags, TimerfdTimerFlags, Timespec, timerfd_create, timerfd_settime,
+};
 
 use super::{Asked, Follow, FollowError, Requests};
 use crate::plain::Plain;
@@ -43,6 +47,7 @@ enum Woke {
     Request,
     Change,
     Exit(u32),
+    Alarm,
 }
 
 /// The inotify descriptor and the pidfds, and the loop's channel that what they hear goes to.
@@ -52,6 +57,8 @@ struct Notify {
     paths: BTreeMap<i32, PathBuf>,
     /// Each awaited process's pidfd, by its pid.
     exits: BTreeMap<u32, OwnedFd>,
+    /// Readable once the time asked for has come, by the wall clock.
+    alarm: OwnedFd,
     inputs: Sender<Input>,
 }
 
@@ -65,6 +72,7 @@ impl Listener {
                 inotify,
                 paths: BTreeMap::new(),
                 exits: BTreeMap::new(),
+                alarm: timerfd_create(TimerfdClockId::Realtime, TimerfdFlags::CLOEXEC | TimerfdFlags::NONBLOCK)?,
                 inputs,
             },
         })
@@ -82,10 +90,11 @@ impl Listener {
 
     /// One `poll`, and what it woke for answered or posted.
     fn wait(&mut self) -> io::Result<Asked> {
-        let mut woke = vec![Woke::Request, Woke::Change];
+        let mut woke = vec![Woke::Request, Woke::Change, Woke::Alarm];
         let mut fds = vec![
             PollFd::new(&self.requests.woken, PollFlags::IN),
             PollFd::new(&self.notify.inotify, PollFlags::IN),
+            PollFd::new(&self.notify.alarm, PollFlags::IN),
         ];
         for (pid, fd) in &self.notify.exits {
             woke.push(Woke::Exit(*pid));
@@ -113,6 +122,7 @@ impl Listener {
                 }
                 Woke::Change => self.notify.changed()?,
                 Woke::Exit(pid) => vec![self.notify.exited(pid)],
+                Woke::Alarm => self.notify.rang()?,
             };
             for input in heard {
                 if self.notify.inputs.send(input).is_err() {
@@ -147,9 +157,34 @@ impl Follow for Notify {
             Err(error) => Err(error.into()),
         }
     }
+
+    fn wake_at(&mut self, at: Option<Timestamp>) -> io::Result<()> {
+        let never = Timespec { tv_sec: 0, tv_nsec: 0 };
+        // Rounded up, so that the time has come when it is heard.
+        let at = at.map_or(never, |at| Timespec {
+            tv_sec: at.as_millisecond().div_euclid(1000) + 1,
+            tv_nsec: 0,
+        });
+        let once = Itimerspec {
+            it_interval: never,
+            it_value: at,
+        };
+        timerfd_settime(&self.alarm, TimerfdTimerFlags::ABSTIME, &once)?;
+        Ok(())
+    }
 }
 
 impl Notify {
+    /// The time asked for, once it has come; a time set anew since the wake has not.
+    fn rang(&self) -> io::Result<Vec<Input>> {
+        let mut times = [0; size_of::<u64>()];
+        match read(&self.alarm, &mut times) {
+            Ok(_) => Ok(vec![Input::Due]),
+            Err(Errno::AGAIN | Errno::INTR) => Ok(Vec::new()),
+            Err(error) => Err(error.into()),
+        }
+    }
+
     /// The followed paths that changed, from every inotify event waiting. A file moved away, removed, or whose link
     /// count changed may no longer have its path, so the path is followed again, as kqueue's is: a file renamed over it
     /// is followed from now on, a path left empty waits for its folder's change, and a path that is now a link or does
@@ -181,14 +216,20 @@ impl Notify {
         Ok(heard)
     }
 
-    /// Every inotify event waiting, by watch.
+    /// Every inotify event waiting, by watch. A write to an entry of a followed folder, or a change of its attributes,
+    /// is none of the folder's, as kqueue has it.
     fn events(&self) -> io::Result<Vec<(i32, ReadFlags)>> {
         let mut buffer = [MaybeUninit::uninit(); EVENTS_READ];
         let mut events = inotify::Reader::new(&self.inotify, &mut buffer);
         let mut read = Vec::new();
         loop {
             match events.next() {
-                Ok(event) => read.push((event.wd(), event.events())),
+                Ok(event) => {
+                    let of_an_entry = event.file_name().is_some();
+                    if !(of_an_entry && event.events().intersects(ReadFlags::MODIFY | ReadFlags::ATTRIB)) {
+                        read.push((event.wd(), event.events()));
+                    }
+                }
                 Err(Errno::AGAIN) => return Ok(read),
                 Err(Errno::INTR) => {}
                 Err(error) => return Err(error.into()),

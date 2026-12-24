@@ -8,8 +8,11 @@ use std::iter;
 use std::path::PathBuf;
 use std::time::Duration;
 
-use co_core::company::REPOSITORY;
-use co_core::{Approvals, Command, CommandRunner, DecisionId, Env, PullRequestRef, RunError};
+use co_core::company::{OWNER, REPOSITORY};
+use co_core::{
+    Approvals, Beginning as _, ClosedTasks, Command, CommandRunner, DecisionId, Env, ORIGIN_MAIN, OneLine as _,
+    PullRequestRef, RunError,
+};
 use co_github::{GitHub, GitHubError, Head, SearchHit, SearchKind};
 use co_ledger::LogError;
 use co_ledger::decisions::{Decision, Ledger};
@@ -17,18 +20,20 @@ use co_store::store::Store;
 use serde::Deserialize;
 use thiserror::Error;
 
+use crate::server::Looks;
+
+/// Each look-up's name, description and arguments, as a tool list holds them, the owner's name written `{owner}`.
+const LOOKS: &str = include_str!("looks.json");
 /// How long one git command or one command's help may take.
 const DEADLINE: Duration = Duration::from_secs(60);
-/// The branch every repository is read at.
-const MAIN: &str = "refs/remotes/origin/main";
 /// The most characters one answer holds, a search's, which only points at the lines to read, and one line of either.
-const ANSWER: usize = 5_000;
-const FOUND: usize = 2_000;
+pub(crate) const ANSWER: usize = 5_000;
+pub(crate) const FOUND: usize = 2_000;
 const LINE: usize = 300;
 /// The most decisions, commits and lines of a file one answer holds.
 const DECISIONS: usize = 25;
 const COMMITS: &str = "-30";
-const LINES: usize = 400;
+pub(crate) const LINES: usize = 400;
 /// The programs whose help is read. A program that starts what stands behind its own words, such as
 /// `docker run alpine reboot --help`, is asked by its `help` command, or for one command alone.
 const PROGRAMS: [Program; 9] = [
@@ -205,8 +210,18 @@ pub enum LookError {
 }
 
 impl LookError {
-    fn refused(why: impl Into<String>) -> LookError {
+    pub(crate) fn refused(why: impl Into<String>) -> LookError {
         LookError::Refused(why.into())
+    }
+
+    /// A look-up's answer `text`, refused where it holds a credential.
+    pub(crate) fn unless_secret(text: String, approvals: &Approvals) -> Result<String, LookError> {
+        match approvals.note_secret(&text) {
+            Some(_) => Err(LookError::refused(
+                "the answer holds a credential: ask for another part",
+            )),
+            None => Ok(text),
+        }
     }
 }
 
@@ -220,12 +235,25 @@ pub struct World<'w> {
     pub github: &'w dyn GitHub,
     /// The patterns of a credential: an answer that holds one is refused.
     pub approvals: &'w Approvals,
+    /// The tasks whose decisions stay with their members.
+    pub closed: ClosedTasks,
     /// What runs git and the commands.
     pub runner: &'w dyn CommandRunner,
     /// The co whose help is read.
     pub co: PathBuf,
     /// The caller's environment, in which git and the commands run past the company's shims.
     pub env: Env,
+}
+
+impl Looks for World<'_> {
+    fn list(&self) -> String {
+        LOOKS.replace("{owner}", &OWNER)
+    }
+
+    fn called(&self, params: &str) -> Result<String, LookError> {
+        let call = serde_json::from_str(params).map_err(|e| LookError::refused(e.to_string()))?;
+        self.answer(&call)
+    }
 }
 
 /// A repository's clone.
@@ -235,20 +263,16 @@ struct Place<'p> {
 }
 
 /// The lines of an answer, cut where it is full.
-struct Lines<I>(I);
+pub(crate) struct Lines<I>(pub(crate) I);
 
 impl<I: Iterator<Item = S>, S: AsRef<str>> Lines<I> {
     /// The first lines that fit in `most` characters, each cut at [`LINE`]; the last
     /// says how many `what` are left, and none says so.
-    fn cut(self, what: &str, most: usize) -> String {
+    pub(crate) fn cut(self, what: &str, most: usize) -> String {
         let mut text = String::new();
         let mut lines = self.0;
         while let Some(line) = lines.next() {
-            let line = line.as_ref();
-            let mut kept: String = line.chars().take(LINE).collect();
-            if kept.len() < line.len() {
-                kept.push_str(" …");
-            }
+            let kept = line.as_ref().beginning(LINE);
             if text.len() + kept.len() > most {
                 text.push_str(&format!("… {} more {what}: ask more narrowly", lines.count() + 1));
                 return text;
@@ -288,12 +312,7 @@ impl World<'_> {
             Call::Pull(pull) => self.pull(pull),
             Call::Pulls(pulls) => self.pulls(pulls),
         }?;
-        match self.approvals.note_secret(&text) {
-            Some(_) => Err(LookError::refused(
-                "the answer holds a credential: ask for another part",
-            )),
-            None => Ok(text),
-        }
+        LookError::unless_secret(text, self.approvals)
     }
 
     fn place(&self, repository: &str) -> Result<Place<'_>, LookError> {
@@ -311,7 +330,7 @@ impl World<'_> {
     }
 
     /// A path inside a repository, as git takes it; none is the whole repository.
-    fn inside(path: Option<&str>) -> Result<Option<String>, LookError> {
+    pub(crate) fn inside(path: Option<&str>) -> Result<Option<String>, LookError> {
         let path = path.unwrap_or_default().trim_start_matches("./").trim_matches('/');
         if path.starts_with([':', '-']) || path.split('/').any(|part| part == "..") || path.contains(char::is_control) {
             return Err(LookError::refused(format!("{path:?} is no path in a repository")));
@@ -354,12 +373,12 @@ impl World<'_> {
             if search.any_case {
                 args.push("-i");
             }
-            args.extend(["-e", &search.text, MAIN, "--"]);
+            args.extend(["-e", &search.text, ORIGIN_MAIN, "--"]);
             args.extend(path.as_deref());
             let hits = self.git(&place, &args, &[0, 1])?;
             found.extend(hits.lines().map(|line| {
                 let line = line
-                    .strip_prefix(MAIN)
+                    .strip_prefix(ORIGIN_MAIN)
                     .map_or(line, |rest| rest.trim_start_matches(':'));
                 format!("{}:{}", place.name, search.around(line))
             }));
@@ -370,7 +389,7 @@ impl World<'_> {
     fn read(&self, read: &Read) -> Result<String, LookError> {
         let place = self.place(&read.repository)?;
         let path = Self::inside(Some(&read.path))?.unwrap_or_default();
-        let object = format!("{MAIN}:{path}");
+        let object = format!("{ORIGIN_MAIN}:{path}");
         let known = self.git(&place, &["cat-file", "-t", &object], &[0, 128])?;
         match known.trim() {
             "tree" => {
@@ -404,7 +423,7 @@ impl World<'_> {
         let mut args = vec!["log", COMMITS, "--no-color", "--format=%h %cs %s", "-i", "-F"];
         args.extend(changed.as_deref());
         args.extend(message.as_deref());
-        args.extend([MAIN, "--"]);
+        args.extend([ORIGIN_MAIN, "--"]);
         args.extend(path.as_deref());
         Ok(Lines(self.git(&place, &args, &[0])?.lines()).cut("commits", ANSWER))
     }
@@ -422,11 +441,11 @@ impl World<'_> {
             for decision in &newest {
                 let older = ledger.replaced(decision.id);
                 if decision.id == wanted {
-                    lines.push(Self::said(decision, "holds"));
+                    lines.push(self.said(decision, "holds"));
                 } else if older.iter().any(|one| one.id == wanted) {
-                    lines.push(Self::said(decision, &format!("holds, in place of {wanted}")));
+                    lines.push(self.said(decision, &format!("holds, in place of {wanted}")));
                 } else if decision.settles.contains(id.as_str()) {
-                    lines.push(Self::said(decision, &format!("names {wanted}")));
+                    lines.push(self.said(decision, &format!("names {wanted}")));
                 }
             }
         }
@@ -438,12 +457,13 @@ impl World<'_> {
             lines.extend(
                 newest
                     .iter()
+                    .filter(|decision| decision.kept_by(&self.closed).is_none())
                     .filter(|decision| {
                         let text = format!("{} {}", decision.words, decision.settles).to_lowercase();
                         words.iter().all(|word| text.contains(word.as_str()))
                     })
                     .take(DECISIONS)
-                    .map(|decision| Self::said(decision, "holds")),
+                    .map(|decision| self.said(decision, "holds")),
             );
         }
         match asked.id.is_none() && asked.words.is_none() {
@@ -452,15 +472,21 @@ impl World<'_> {
         }
     }
 
-    /// A decision whole: the owner's words, and what they settle.
-    fn said(decision: &Decision, state: &str) -> String {
-        let folded = |text: &str| text.split_whitespace().collect::<Vec<_>>().join(" ");
+    /// A decision whole: the owner's words, and what they settle. One that stays with a task's members gives its id and
+    /// `state` alone.
+    fn said(&self, decision: &Decision, state: &str) -> String {
+        if let Some(task) = decision.kept_by(&self.closed) {
+            return format!(
+                "{} ({state}; left out: it stays with the members of {task})",
+                decision.id
+            );
+        }
         format!(
             "{} ({state}), said {}: \"{}\" Settles: {}",
             decision.id,
             decision.said,
-            folded(&decision.words),
-            folded(&decision.settles)
+            decision.words.one_line(),
+            decision.settles.one_line()
         )
     }
 

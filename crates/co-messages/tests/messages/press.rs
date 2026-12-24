@@ -1,0 +1,756 @@
+//! A press on a button of the owner's list: what it checks, what stands in the log before its act starts, and what is
+//! told of its end.
+
+use std::collections::BTreeMap;
+use std::sync::{Arc, Mutex, mpsc};
+use std::thread;
+use std::time::Duration;
+
+use co_core::details::Details;
+use co_core::{Acts, Clock, Doer, Refusal, TaskId};
+use co_github::{Act, ActError, Acting, Before, MergeMethod, Seen};
+use co_messages::awaited::Item;
+use co_messages::button::fixed::Look;
+use co_messages::button::{Grade, LastFailure, Press, Ready, Shown, Stand};
+use co_messages::members::{Reach, Staff};
+use co_messages::messages::ended::EndedBy;
+use co_messages::messages::mailroom::{History, Mailroom};
+use co_messages::messages::record::{
+    Awaited, AwaitedDone, AwaitedEdited, AwaitedRunDone, Ending, PrHold, PrUnhold, PressSeen, Record, RunEnding,
+};
+use co_messages::messages::room::{Mending, Room};
+use co_messages::msg::press::{Busy, Looks, NotPressed, Pressing};
+use co_messages::queue::HeldPr;
+use co_messages::send::Secrets;
+use co_store::roster::Directory;
+use co_store::store::Store;
+use jiff::Timestamp;
+use tempfile::TempDir;
+
+pub(crate) const HEAD: &str = "5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c";
+const LATER: &str = "5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d";
+pub(crate) const PR: &str = "https://github.com/acme/site/pull/12";
+pub(crate) const PART: &str = "https://github.com/acme/site/pull/11";
+const RUN: &str = "https://github.com/acme/site/actions/runs/7";
+const BROWSER: &str = "the laptop";
+const BOSS: &str = "local_boss";
+
+/// The merge of the pull request, with the owner's approval first or without.
+pub(crate) fn merge(approves: bool) -> Act {
+    merge_at(HEAD, approves)
+}
+
+/// [`merge`] at the commit `head`.
+fn merge_at(head: &str, approves: bool) -> Act {
+    Act::Merge {
+        pr: PR.parse().expect("a pull request"),
+        head: head.parse().expect("a commit"),
+        base: "main".to_owned(),
+        how: MergeMethod::Squash,
+        approves,
+    }
+}
+
+/// Its approval alone.
+fn approval() -> Act {
+    merge(true).steps().remove(0)
+}
+
+fn done() -> Seen {
+    Seen::Done { link: None, by: None }
+}
+
+pub(crate) fn runs() -> Seen {
+    Seen::Runs {
+        link: RUN.to_owned(),
+        waits: false,
+    }
+}
+
+pub(crate) fn not_done(why: &str) -> Seen {
+    Seen::NotDone { why: why.to_owned() }
+}
+
+/// The details of an item whose manager advises against it.
+pub fn warned() -> Details {
+    Details {
+        task: None,
+        step: "waits".to_owned(),
+        why: "A problem was found.".to_owned(),
+        act: vec!["Answer.".to_owned()],
+        because: "It breaks the shop.".to_owned(),
+        choices: Vec::new(),
+        takes: "a minute".to_owned(),
+        by: None,
+        undo: "Merge it later.".to_owned(),
+        holds: Vec::new(),
+        his: None,
+    }
+}
+
+/// The hold of `pr` by the member the staff calls `lead-1`.
+pub fn hold(pr: &str) -> Record {
+    Record::PrHeld(PrHold {
+        pr: pr.parse().expect("a pull request"),
+        by: "local_lead".to_owned(),
+        at: Noon.now().into(),
+        reason: "The index is missing.".to_owned(),
+    })
+}
+
+/// The end of [`hold`] on `pr`.
+pub fn lifted(pr: &str) -> Record {
+    Record::PrUnheld(PrUnhold {
+        pr: pr.parse().expect("a pull request"),
+        holder: "local_lead".to_owned(),
+        by: "local_lead".to_owned(),
+        at: Noon.now().into(),
+    })
+}
+
+/// A company of one team lead beside the manager.
+pub struct Crew;
+
+impl Staff for Crew {
+    fn reach(&self) -> Result<Reach, Refusal> {
+        let directory = Directory {
+            names: BTreeMap::from([("local_lead".to_owned(), "lead-1".to_owned())]),
+            ..Directory::default()
+        };
+        Ok(Reach {
+            directory: Arc::new(directory),
+        })
+    }
+}
+
+/// A clock that stands still.
+pub struct Noon;
+
+impl Clock for Noon {
+    fn now(&self) -> Timestamp {
+        "2026-05-04T12:00:00Z".parse().expect("a time")
+    }
+}
+
+/// A text with the word `password` holds a credential.
+pub struct Password;
+
+impl Secrets for Password {
+    fn secret(&self, text: &str) -> Option<String> {
+        text.contains("password").then(|| "pass…".to_owned())
+    }
+}
+
+/// GitHub and the doers: what stops an act, what each start and each later read shows, and what was asked of them.
+#[derive(Default)]
+pub(crate) struct World {
+    /// How often GitHub was asked how an act stands.
+    pub(crate) looked: Mutex<usize>,
+    /// What happens while it is asked.
+    pub(crate) meanwhile: Mutex<Option<Box<dyn FnOnce() + Send>>>,
+    /// Whether it gives no answer.
+    pub(crate) silent: Mutex<bool>,
+    pub(crate) stops: Mutex<Vec<String>>,
+    /// The holds on requests that the merge joins.
+    joined: Mutex<Vec<HeldPr>>,
+    stops_next: Mutex<Vec<String>>,
+    notes: Mutex<Vec<String>>,
+    starts: Mutex<Vec<Seen>>,
+    reads: Mutex<Vec<Seen>>,
+    started: Mutex<Vec<(Act, bool)>>,
+    room: Mutex<Option<Arc<Room>>>,
+}
+
+impl World {
+    fn shown(&self, act: &Act, stops: &Mutex<Vec<String>>) -> Look {
+        let stops = stops.lock().expect("the stops").clone();
+        let by = self.joined.lock().expect("the holds").clone();
+        if !by.is_empty() {
+            return Look::Held { by, why: stops };
+        }
+        match stops.is_empty() {
+            true => {
+                let notes = self.notes.lock().expect("the notes").clone();
+                Look::Ready(Box::new(Shown::of(act.clone(), Vec::new(), None, notes)))
+            }
+            false => Look::Stopped(stops),
+        }
+    }
+}
+
+impl Looks for World {
+    fn look(&self, act: &Act) -> Result<Look, Refusal> {
+        *self.looked.lock().expect("the count") += 1;
+        let meanwhile = self.meanwhile.lock().expect("what happens").take();
+        meanwhile.into_iter().for_each(|happens| happens());
+        if *self.silent.lock().expect("the silence") {
+            return Err(Refusal::new("GitHub gave no answer"));
+        }
+        Ok(self.shown(act, &self.stops))
+    }
+
+    fn after_a_step(&self, act: &Act) -> Result<Look, Refusal> {
+        Ok(self.shown(act, &self.stops_next))
+    }
+}
+
+impl Acting for World {
+    fn before(&self, _: &Act, _: &Doer) -> Result<Before, ActError> {
+        Ok(Before {
+            at: Noon.now().into(),
+            by: None,
+            program: false,
+            newest: None,
+            approvals: Vec::new(),
+            base: None,
+            draft: false,
+        })
+    }
+
+    fn start(&self, act: &Act, _: &Doer, _: &Before) -> Seen {
+        let room = self.room.lock().expect("the room").clone().expect("the room");
+        let written = room.read(|mailroom| mailroom.open_presses().any(|press| press.act().as_ref() == Some(act)));
+        self.started.lock().expect("the starts").push((act.clone(), written));
+        self.starts.lock().expect("the answers").remove(0)
+    }
+
+    fn seen(&self, _: &Act, _: &Before, _: Option<&str>) -> Seen {
+        self.reads.lock().expect("the answers").remove(0)
+    }
+}
+
+/// A company whose owner's list holds item 1 with a button.
+pub(crate) struct Page {
+    pub(crate) world: Arc<World>,
+    pub(crate) pressing: Pressing,
+    _folder: TempDir,
+}
+
+impl Page {
+    /// The page whose button does `act`; each start shows the next of `starts`.
+    pub(crate) fn with(act: Act, starts: Vec<Seen>) -> Page {
+        let folder = tempfile::tempdir().expect("a folder");
+        let history = History {
+            tasks: "9a8b7c".into(),
+            log: Vec::new(),
+        };
+        let at = Noon.now().into();
+        let mailroom = Mailroom::start(&folder.path().join("messages"), &history, at).expect("a start");
+        let room = Arc::new(Room::of(mailroom));
+        let item = Awaited {
+            n: 1,
+            by: BOSS.to_owned(),
+            at,
+            what: "Merge the new shop".to_owned(),
+            recommend: "yes".parse().expect("an answer"),
+            link: Some(PR.parse().expect("a pull request")),
+            run: None,
+            details: None,
+            button: Some(act),
+        };
+        room.add(vec![Record::from(item)]).expect("the item");
+        let world = Arc::new(World {
+            starts: Mutex::new(starts),
+            room: Mutex::new(Some(room.clone())),
+            ..World::default()
+        });
+        let acts = Acts::read(&folder.path().join("none"), false).expect("the owner does each");
+        let pressing = Pressing {
+            room,
+            staff: Arc::new(Crew),
+            store: Arc::new(Store::folder(folder.path().join("store"))),
+            clock: Arc::new(Noon),
+            acts: Arc::new(acts),
+            looks: world.clone(),
+            acting: world.clone(),
+            secrets: Arc::new(Password),
+            busy: Busy::default(),
+        };
+        Page {
+            world,
+            pressing,
+            _folder: folder,
+        }
+    }
+
+    pub(crate) fn item(&self) -> Option<Item> {
+        self.pressing
+            .room
+            .read(|mailroom| mailroom.awaited_items().next().map(Item::from))
+    }
+
+    fn stand(&self) -> Stand {
+        let item = self.item().expect("the item is on the list");
+        let stand = self.pressing.stand(&item).expect("GitHub answers");
+        stand.expect("it has a button")
+    }
+
+    /// The press on what the owner reads now.
+    fn read(&self) -> Press {
+        match self.stand() {
+            Stand::Ready(Ready { mark, .. })
+            | Stand::Failed {
+                next: Some(Ready { mark, .. }),
+                ..
+            } => Press {
+                item: 1,
+                mark,
+                again: false,
+            },
+            stand => panic!("it can't be pressed: {stand:?}"),
+        }
+    }
+
+    /// The manager writes the item anew, with a button that does `act`.
+    fn is_edited(&self, act: Act) {
+        self.is_edited_as(act, warned());
+    }
+
+    /// The same with `details`.
+    fn is_edited_as(&self, act: Act, details: Details) {
+        let edited = AwaitedEdited {
+            n: 1,
+            by: BOSS.to_owned(),
+            at: Noon.now().into(),
+            what: "Don't merge: a problem was found".to_owned(),
+            recommend: "no".parse().expect("an answer"),
+            details,
+            button: Some(act),
+        };
+        let records = vec![Record::AwaitedEdited(edited)];
+        self.pressing.room.add(records).expect("the edit");
+    }
+
+    /// A member holds the pull request.
+    fn is_held(&self) {
+        self.pressing.room.add(vec![hold(PR)]).expect("the hold");
+    }
+
+    /// A member holds a request it joins from now on.
+    fn joins_a_held_one(&self) {
+        *self.world.joined.lock().expect("the holds") = vec![HeldPr {
+            pr: PART.parse().expect("a pull request"),
+            by: "dev-1".to_owned(),
+            at: Noon.now().into(),
+            reason: "It drops the old column.".to_owned(),
+        }];
+    }
+
+    /// What the owner reads from now on, besides the act.
+    fn reads(&self, notes: &[&str]) {
+        *self.world.notes.lock().expect("the notes") = notes.iter().map(|note| (*note).to_owned()).collect();
+    }
+
+    /// The approval is given, and the merge was not started for `why`; the button takes another press.
+    fn stops_at_the_merge(&self, why: &str) {
+        assert_eq!(self.started(), [(approval(), true)]);
+        let stand = self.stand();
+        let Stand::Failed {
+            why: said,
+            next: Some(_),
+            ..
+        } = &stand
+        else {
+            panic!("{stand:?}");
+        };
+        assert!(said.contains("The approval is given") && said.contains(why), "{said}");
+    }
+
+    /// Why `press` starts nothing.
+    fn refused(&self, press: &Press) -> NotPressed {
+        match self.pressing.press(press, BROWSER, Grade::Full) {
+            Err(why) => why,
+            Ok(_) => panic!("the press was taken"),
+        }
+    }
+
+    /// Presses what the owner reads now, and lets the act run to its answer.
+    pub(crate) fn press(&self) {
+        self.pressing
+            .press(&self.read(), BROWSER, Grade::Full)
+            .expect("a press")
+            .finish();
+    }
+
+    /// What was started, each with whether it stood in the log by then.
+    fn started(&self) -> Vec<(Act, bool)> {
+        self.world.started.lock().expect("the starts").clone()
+    }
+
+    /// What the manager was told, oldest first.
+    fn told(&self) -> Vec<String> {
+        let written = self.pressing.room.read(Mailroom::written);
+        let messages = written.messages(BOSS).expect("the log reads");
+        messages.into_iter().map(|message| message.text).collect()
+    }
+}
+
+/// Break: write the press down after the start, and a stop of the daemon in between leaves no trace of an act that ran.
+#[test]
+fn a_press_stands_in_the_log_before_its_act_starts() {
+    let page = Page::with(merge(false), vec![done()]);
+    page.press();
+    assert_eq!(page.started(), [(merge(false), true)]);
+    assert_eq!(page.item(), None);
+    let told = page.told();
+    assert_eq!(told.len(), 2, "{told:?}");
+    assert!(
+        told[0].contains("pressed the button of item 1 in the laptop: Merge the new shop"),
+        "{told:?}"
+    );
+    assert!(
+        told[1].contains(&format!("Done by the owner's press: {PR}")),
+        "{told:?}"
+    );
+}
+
+/// Break: compare no mark, and a press on the old page merges a commit the owner never read.
+#[test]
+fn a_press_on_a_button_that_does_something_else_starts_nothing() {
+    let page = Page::with(merge(false), Vec::new());
+    let old = page.read();
+    page.is_edited(merge_at(LATER, false));
+    assert!(matches!(page.refused(&old), NotPressed::Changed(1)));
+    *page.world.stops.lock().expect("the stops") = vec!["It is closed.".to_owned()];
+    assert!(matches!(page.refused(&old), NotPressed::Stopped(1, why) if why == "It is closed."));
+    assert_eq!((page.started(), page.told()), (Vec::new(), Vec::new()));
+}
+
+/// Break: let the mark cover a note or the item's words, and the owner's press on a page a minute old is refused.
+#[test]
+fn news_beside_the_act_refuses_no_press() {
+    let page = Page::with(merge(false), vec![done()]);
+    let old = page.read();
+    page.is_edited(merge(false));
+    page.reads(&["The check `test` failed."]);
+    page.pressing
+        .press(&old, BROWSER, Grade::Full)
+        .expect("a press")
+        .finish();
+    assert_eq!(page.started(), [(merge(false), true)]);
+}
+
+/// Break: leave the failure out of the mark, and the press that failed, sent twice, starts the act again.
+#[test]
+fn a_press_that_failed_is_not_taken_twice() {
+    let page = Page::with(merge(false), vec![not_done("A rule holds it back."), done()]);
+    let first = page.read();
+    page.pressing
+        .press(&first, BROWSER, Grade::Full)
+        .expect("a press")
+        .finish();
+    assert!(matches!(page.refused(&first), NotPressed::Changed(1)));
+    page.press();
+    assert_eq!(page.started().len(), 2);
+}
+
+/// Break: leave the hold of the request, or that of one it joins, out of where the button stands or of the press, and the
+/// owner merges what a member holds.
+#[test]
+fn a_held_merge_says_who_holds_it_and_takes_no_press() {
+    let page = Page::with(merge(false), vec![done()]);
+    let press = page.read();
+    page.is_held();
+    let line = format!("On hold: lead-1 holds {PR} since 2026-05-04T12:00:00+00:00: The index is missing.");
+    assert!(
+        matches!(page.stand(), Stand::Held { by, why, failed: None } if HeldPr::closes(&by) == [line.as_str()] && why.is_empty()),
+        "{:?}",
+        page.stand()
+    );
+    assert!(matches!(page.refused(&press), NotPressed::OnHold(1, why) if why == [line.as_str()]));
+    assert_eq!((page.started(), page.told()), (Vec::new(), Vec::new()));
+
+    page.joins_a_held_one();
+    assert!(matches!(page.stand(), Stand::Held { by, .. } if by.len() == 2));
+    page.pressing.room.add(vec![lifted(PR)]).expect("the lift");
+    let line = format!("On hold: dev-1 holds {PART} since 2026-05-04T12:00:00+00:00: It drops the old column.");
+    assert!(matches!(page.stand(), Stand::Held { by, .. } if HeldPr::closes(&by) == [line.as_str()]));
+    assert!(matches!(page.refused(&press), NotPressed::OnHold(1, why) if why == [line.as_str()]));
+    page.world.joined.lock().expect("the holds").clear();
+    page.pressing
+        .press(&press, BROWSER, Grade::Full)
+        .expect("a press")
+        .finish();
+    assert_eq!(page.started(), [(merge(false), true)]);
+}
+
+/// Break: tell of a hold, that of a request it joins too, or of a conflict alone, and the owner never learns that his
+/// last press failed, when, nor where to look.
+#[test]
+fn a_merge_that_waits_for_a_member_keeps_how_its_last_press_failed() {
+    let page = Page::with(merge(false), vec![not_done("A rule holds it back.")]);
+    page.press();
+    let Stand::Failed { at, why, link, .. } = page.stand() else {
+        panic!("it failed: {:?}", page.stand());
+    };
+    let last = Some(LastFailure { at, why, link });
+    let Act::Merge { pr, head, .. } = merge(false) else {
+        panic!("a merge");
+    };
+    let by = "dev-2".to_owned();
+    page.pressing.room.conflicts([(pr, Mending { head, by })].into());
+    let Stand::Conflict { why, failed, .. } = page.stand() else {
+        panic!("it conflicts: {:?}", page.stand());
+    };
+    assert_eq!((why, failed), (Vec::new(), last.clone()));
+    page.pressing.room.conflicts(BTreeMap::new());
+    page.is_held();
+    let Stand::Held { why: more, failed, .. } = page.stand() else {
+        panic!("it is held: {:?}", page.stand());
+    };
+    assert_eq!((more, failed), (Vec::new(), last.clone()));
+    page.pressing.room.add(vec![lifted(PR)]).expect("the lift");
+    page.joins_a_held_one();
+    let Stand::Held { failed, .. } = page.stand() else {
+        panic!("a request it joins is held: {:?}", page.stand());
+    };
+    assert_eq!(failed, last);
+}
+
+/// Names that read only while another thread can read the log.
+struct Unlocked(Arc<Room>);
+
+impl Staff for Unlocked {
+    fn reach(&self) -> Result<Reach, Refusal> {
+        let (free, is_free) = mpsc::channel();
+        let room = Arc::clone(&self.0);
+        thread::spawn(move || {
+            room.read(|_| ());
+            free.send(())
+        });
+        let waited = is_free.recv_timeout(Duration::from_secs(5));
+        waited.map_err(|_| Refusal::new("the log is locked while the names are read"))?;
+        Crew.reach()
+    }
+}
+
+/// Break: read the names in the write of the press, and every message waits while they come from their files.
+#[test]
+fn the_names_of_those_who_hold_are_read_while_the_log_is_free() {
+    let mut page = Page::with(merge(false), vec![done()]);
+    page.pressing.staff = Arc::new(Unlocked(Arc::clone(&page.pressing.room)));
+    let press = page.read();
+    page.is_held();
+    assert!(matches!(page.stand(), Stand::Held { by, .. } if by.len() == 1));
+    assert!(matches!(page.refused(&press), NotPressed::OnHold(1, _)));
+}
+
+/// Break: look for a hold again before a step of the press, and the owner's press is taken back.
+#[test]
+fn a_hold_that_comes_after_the_press_stops_nothing_of_it() {
+    let page = Page::with(merge(true), vec![done(), done()]);
+    let begun = page
+        .pressing
+        .press(&page.read(), BROWSER, Grade::Full)
+        .expect("a press");
+    page.is_held();
+    begun.finish();
+    assert_eq!(page.started(), [(approval(), true), (merge(false), true)]);
+}
+
+/// The second press carries another mark, as one of a page whose button did something else. Break: judge a press by its
+/// mark before asking whether the act runs, and the page says that it changed.
+#[test]
+fn two_presses_start_an_act_once() {
+    let page = Page::with(merge(false), vec![runs()]);
+    let press = page.read();
+    let other = Press {
+        mark: Shown::of(merge(true), Vec::new(), None, Vec::new())
+            .mark()
+            .expect("a mark"),
+        ..press.clone()
+    };
+    let begun = page.pressing.press(&press, BROWSER, Grade::Full).expect("a press");
+    for second in [&press, &other] {
+        assert!(matches!(page.refused(second), NotPressed::Already(1)));
+    }
+    begun.finish();
+    for second in [&press, &other] {
+        assert!(matches!(page.refused(second), NotPressed::Already(1)));
+    }
+    assert!(matches!(page.stand(), Stand::Pressed { link: Some(link), .. } if link == RUN));
+    assert_eq!(page.started().len(), 1);
+}
+
+/// The daemon stops between the log and the start's answer. Break: start again what stands in the log without an end.
+#[test]
+fn after_a_stop_the_act_is_read_and_never_started_again() {
+    let page = Page::with(merge(false), Vec::new());
+    drop(
+        page.pressing
+            .press(&page.read(), BROWSER, Grade::Full)
+            .expect("a press"),
+    );
+    *page.world.reads.lock().expect("the answers") = vec![runs(), not_done("It was closed.")];
+    page.pressing.read_again();
+    assert!(matches!(page.stand(), Stand::Pressed { link: Some(link), .. } if link == RUN));
+    page.pressing.read_again();
+    assert!(matches!(page.stand(), Stand::Failed { why, next: Some(_), .. } if why == "It was closed."));
+    page.pressing.read_again();
+    assert_eq!(page.started(), []);
+    assert!(page.told()[1].contains("press on item 1 failed: It was closed."));
+}
+
+/// Break: leave the press open once the approval is read as done, and its item takes no press until more news comes.
+#[test]
+fn a_stop_after_the_approval_leaves_the_merge_to_the_next_press() {
+    let page = Page::with(merge(true), Vec::new());
+    drop(
+        page.pressing
+            .press(&page.read(), BROWSER, Grade::Full)
+            .expect("a press"),
+    );
+    *page.world.reads.lock().expect("the answers") = vec![done()];
+    page.pressing.read_again();
+    assert!(matches!(page.stand(), Stand::Failed { why, next: Some(_), .. } if why.contains("The approval is given")));
+    assert_eq!(page.started(), []);
+}
+
+/// Break: read nothing again between the two, and a merge goes out past what stops it by then.
+#[test]
+fn a_merge_after_an_approval_is_a_step_of_its_own() {
+    let page = Page::with(merge(true), vec![done(), done()]);
+    page.reads(&["A check runs."]);
+    page.press();
+    assert_eq!(page.started(), [(approval(), true), (merge(false), true)]);
+    assert_eq!(page.item(), None);
+
+    let page = Page::with(merge(true), vec![done()]);
+    *page.world.stops_next.lock().expect("the stops") = vec!["It was closed.".to_owned()];
+    page.press();
+    page.stops_at_the_merge("It was closed.");
+}
+
+/// Break: compare what the owner read with what stands there after the approval, and a check that failed in between
+/// stops the merge they pressed.
+#[test]
+fn what_the_owner_has_not_read_stops_no_merge_after_an_approval() {
+    let page = Page::with(merge(true), vec![done(), done()]);
+    let begun = page
+        .pressing
+        .press(&page.read(), BROWSER, Grade::Full)
+        .expect("a press");
+    page.reads(&["The check `test` failed."]);
+    begun.finish();
+    assert_eq!(page.started(), [(approval(), true), (merge(false), true)]);
+}
+
+/// Break: compare the button before the first step alone, and the merge of another commit goes out; or look for
+/// whom to tell on the list alone, and nobody hears why it did not start.
+#[test]
+fn a_button_changed_or_taken_off_after_the_approval_stops_the_merge() {
+    let page = Page::with(merge(true), vec![done()]);
+    let begun = page
+        .pressing
+        .press(&page.read(), BROWSER, Grade::Full)
+        .expect("a press");
+    page.is_edited(merge_at(LATER, true));
+    begun.finish();
+    page.stops_at_the_merge("item 1 has changed");
+    assert!(page.told()[1].contains("item 1 has changed"), "{:?}", page.told());
+
+    let page = Page::with(merge(true), vec![done()]);
+    let begun = page
+        .pressing
+        .press(&page.read(), BROWSER, Grade::Full)
+        .expect("a press");
+    let done = AwaitedDone {
+        n: 1,
+        at: Noon.now().into(),
+        ending: Ending::Removed(BOSS.to_owned()),
+    };
+    page.pressing.room.add(vec![Record::AwaitedDone(done)]).expect("a log");
+    begun.finish();
+    assert_eq!(page.started(), [(approval(), true)]);
+    assert!(page.told()[1].contains("The approval is given"), "{:?}", page.told());
+    assert_eq!(page.pressing.room.read(|mailroom| mailroom.open_presses().count()), 0);
+}
+
+/// GitHub tells of the approval while the merge is still to come. Break: take the item off then, and nobody hears that
+/// the merge failed.
+#[test]
+fn an_approval_leaves_the_item_whose_button_merges() {
+    let approved = |button: Act| {
+        let page = Page::with(button, Vec::new());
+        let pr = PR.parse().expect("a pull request");
+        let ending = Ending::Approved("ada".to_owned());
+        let room = &page.pressing.room;
+        room.end_items(&pr, &ending, Noon.now().into()).expect("a log");
+        page.item().is_some()
+    };
+    assert!(approved(merge(true)));
+    assert!(!approved(approval()));
+}
+
+/// Break: take an item off by hand in one of the three ways one ends, and its task forgets that the owner was asked.
+#[test]
+fn a_task_keeps_each_item_that_ended_with_what_ended_it() {
+    let task: TaskId = "T-0007".parse().expect("a task");
+    let ended = |of: Option<&TaskId>, end: &dyn Fn(&Page)| {
+        let page = Page::with(approval(), vec![done()]);
+        let details = Details {
+            task: of.cloned(),
+            ..warned()
+        };
+        page.is_edited_as(approval(), details);
+        let kept = || {
+            page.pressing.room.read(|mailroom| {
+                let ended = mailroom.ended_items(&task);
+                ended.map(|ended| (ended.item.n, ended.by.clone())).collect::<Vec<_>>()
+            })
+        };
+        assert_eq!(kept(), [], "it is on the list");
+        end(&page);
+        assert!(page.item().is_none(), "it left the list");
+        kept()
+    };
+    let at = || Noon.now().into();
+    let logs = |page: &Page, record: Record| page.pressing.room.add(vec![record]).expect("a log");
+    let closed = |page: &Page| {
+        let ending = Ending::Closed;
+        logs(page, Record::AwaitedDone(AwaitedDone { n: 1, at: at(), ending }));
+    };
+    let rejected = || RunEnding::Rejected("ada".to_owned());
+    let run = |page: &Page| {
+        let ending = rejected();
+        logs(page, Record::AwaitedRunDone(AwaitedRunDone { n: 1, at: at(), ending }));
+    };
+    assert_eq!(ended(Some(&task), &closed), [(1, EndedBy::Item(Ending::Closed))]);
+    assert_eq!(ended(Some(&task), &run), [(1, EndedBy::Run(rejected()))]);
+    assert_eq!(ended(Some(&task), &Page::press), [(1, EndedBy::Press(approval()))]);
+    assert_eq!(ended(None, &closed), [], "one of the whole company belongs to no task");
+}
+
+/// Break: press again what nobody can tell the end of, or forget it once the item is written anew, and it may be done
+/// twice.
+#[test]
+fn an_act_nobody_can_tell_the_end_of_takes_no_press() {
+    let lost = Seen::Unknown {
+        why: "GitHub did not answer; password=abc".to_owned(),
+        until: None,
+    };
+    let page = Page::with(merge(false), vec![lost]);
+    let press = page.read();
+    page.press();
+    assert!(matches!(page.stand(), Stand::Unanswered { link, .. } if link == PR));
+    assert!(matches!(page.refused(&press), NotPressed::Already(1)));
+    page.is_edited(merge_at(LATER, false));
+    assert!(matches!(page.stand(), Stand::Unanswered { .. }));
+    let told = page.told();
+    assert!(told[1].contains("Nobody can tell"), "{told:?}");
+    assert!(!told[1].contains("password=abc"), "{told:?}");
+}
+
+/// Break: refuse the line, and the log of a later version does not start here.
+#[test]
+fn an_end_of_an_unknown_kind_reads_as_one_nobody_can_tell() {
+    let read = |seen: &str| -> Seen {
+        let line = format!(r#"{{"n": 1, "at": "2026-05-04T12:00:00+00:00", "seen": {seen}}}"#);
+        serde_json::from_str::<PressSeen>(&line).expect("the line reads").seen
+    };
+    assert_eq!(read(&serde_json::to_string(&runs()).expect("its JSON")), runs());
+    assert!(matches!(
+        read(r#"{"is": "queued", "place": 3}"#),
+        Seen::Unknown { until: None, .. }
+    ));
+}

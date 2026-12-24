@@ -2,7 +2,7 @@
 
 use crate::cmd::update::{Failed, FailedRoute, Told};
 use co_core::daemon::Serves;
-use co_core::{At, Clock, Home, MANAGER, Refusal, Replace as _, WATCHER};
+use co_core::{At, Clock, Home, IfThere as _, MANAGER, Refusal, Replace as _, WATCHER};
 use co_messages::members::Staff;
 use co_messages::messages::mailroom::Mailroom;
 use co_messages::messages::record::{Record, Sent, Wake};
@@ -75,6 +75,7 @@ impl Managers {
                 answer: false,
                 reply: None,
                 asks_back: false,
+                moved_from: None,
                 follows: None,
                 offer: false,
                 wake: Some(Wake::Now),
@@ -107,9 +108,9 @@ impl Managers {
             log.read_to_end(&mut bytes)?;
             Ok(String::from_utf8_lossy(&bytes).into_owned())
         };
-        let text = match read() {
-            Ok(text) => text,
-            Err(e) if e.kind() == io::ErrorKind::NotFound => return String::new(),
+        let text = match read().if_there() {
+            Ok(Some(text)) => text,
+            Ok(None) => return String::new(),
             Err(e) => {
                 tracing::warn!(path = %self.log.display(), error = %e, "co daemon: update.failed: the log was not read");
                 return String::new();

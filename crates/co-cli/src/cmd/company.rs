@@ -1,6 +1,7 @@
 //! `take`, `unassign`, `handover`, `plan`, `route`, `step`, `verdict`, `pr`, `block` and `resolve`: task
 //! actions on a task's members, plan rows, route, steps, verdicts, PRs and blockers.
 
+use std::cell::RefCell;
 use std::collections::BTreeSet;
 use std::convert::Infallible;
 use std::fmt;
@@ -15,37 +16,48 @@ use clap::{Args, Subcommand};
 use co_core::company::OWNER;
 use co_core::daemon::ask;
 use co_core::{
-    Body, CompanySession, Decision, DecisionId, MANAGER, PullRequestRef, Refusal, Routing, Row, SessionRecords, Sha,
-    Subject, System, TEAM_LEAD, TaskId, Verdict,
+    Acts, ActsError, At, Body, CompanySession, Config, Decision, DecisionId, MANAGER, PullRequestRef, Refusal, Routing,
+    Row, Sha, ShortSha as _, Subject, TEAM_LEAD, TaskId, Verdict,
 };
-use co_github::{Carry, Gh, Git, GitHub, GitReads, Known, Merger};
+use co_github::{AskAgain, Carry, Gh, Git, GitHub, GitReads, Known};
 use co_ledger::decisions::Ledger;
 use co_ledger::needs::Question;
-use co_messages::envelope::{Kind, MessageId, Outgoing, SendRoute, SentTo, StandsRoute};
+use co_messages::envelope::{Kind, MessageId, Outgoing, Received, SendRoute, Sender, SentTo, ShowRoute, StandsRoute};
 use co_messages::members::KeptStaff;
 use co_messages::messages::record::MergeLine;
-use co_messages::queue::{Item, MergeLinesRoute, QueueCheck, Resolve, ResolveRoute, ReviewAsk, Stop};
-use co_review::block::Block;
+use co_messages::msg::decisions::{DecisionsAsk, DecisionsRoute};
+use co_messages::question;
+use co_messages::queue::{
+    HeldPr, HoldPr, HoldRoute, HoldsRoute, Item, MergeLinesRoute, QueueCheck, Resolve, ResolveRoute, ReviewAsk, Stop,
+    UnholdRoute,
+};
 use co_review::change::Checkout;
 use co_review::company::{Assignment, Company};
 use co_review::diff::DiffAsk;
 use co_review::findings::Findings;
+use co_review::holds::Holds;
 use co_review::link::{Link, LinkedFrom, Linking};
 use co_review::live::Live;
-use co_review::merge::{AskAgain, Attempt, MergeRequest};
+use co_review::merge::{Attempt, MergeRequest, Merged, Merging};
 use co_review::plan::{Freed, HandFile, Planned, Rewrite};
-use co_review::verdict::Judgment;
+use co_review::verdict::{Judgment, Word};
 use co_staff::card::RECENT_ASK;
+use co_store::raised::{TaskQuestions, TellsQuestions};
 use co_store::roster::{Directory, Member, Roster};
 use co_store::store::Store;
 use co_store::task::{Carries, CarryError, Entry, Step, Task, Tasks};
+use co_watch::conflicts::given::{GivenRoute, Landed};
 use co_watch::event::{GitHubEvent, GitHubRoute};
 use co_watch::ring::Processes;
 use jiff::tz::TimeZone;
 use jiff::{SignedDuration, Timestamp};
 
+use crate::cmd::doers::CompanyDoers;
 use crate::cmd::msg::ring::Machine;
 use crate::cmd::msg::{ANSWER, BodyFile, Print, Sent};
+use crate::cmd::question::BlockArgs;
+use crate::cmd::reading::AppReads;
+use crate::main_head::MainHead;
 use crate::{Checked, Command, Context};
 
 /// `assign`, `take`, `unassign`, `handover`, `plan`, `route`, `step`, `verdict`, `pr`, `block` and `resolve`:
@@ -60,9 +72,9 @@ pub enum CompanyArgs {
     /// A PR of a task.
     #[command(subcommand)]
     Pr(PrArgs),
-    /// Record a blocker; co addresses it by the escalation chain.
+    /// Ask a question that holds its task: until the answer the task has no other move. For the rest it is `co ask`.
     Block(BlockArgs),
-    /// Record the decision on a blocker.
+    /// Record the decision on a blocker `B1`; a question, `Q-0001`, takes `co answer`.
     Resolve(ResolveArgs),
 }
 
@@ -87,7 +99,7 @@ pub enum ForwardArgs {
         #[arg(long)]
         reviews: Option<String>,
     },
-    /// Take an open plan row whose owner cell reads `free (<your role>)`. Your open asks never hold it.
+    /// Take an open plan row whose owner cell reads `free (<your role>)`.
     Take {
         /// The task.
         id: TaskId,
@@ -144,25 +156,7 @@ pub enum ForwardArgs {
     },
 }
 
-/// `co block`: a blocker of a task.
-#[derive(Debug, Args)]
-pub struct BlockArgs {
-    /// The task.
-    id: TaskId,
-    /// What blocks.
-    what: String,
-    /// An option to choose from; once per option.
-    #[arg(long = "option")]
-    options: Vec<String>,
-    /// The option this session recommends.
-    #[arg(long)]
-    recommend: String,
-    /// The escalation topic whose owner it goes to, instead of the role's chain.
-    #[arg(long)]
-    topic: Option<String>,
-}
-
-/// `co resolve`: the decision on a blocker.
+/// `co resolve`: the decision on a blocker of the task's own log; a question takes `co answer`.
 #[derive(Debug, Args)]
 pub struct ResolveArgs {
     /// The task.
@@ -184,13 +178,13 @@ impl Command for CompanyArgs {
         }
     }
 
-    fn passes(&self, item: &Item, company: &crate::Company<'_>) -> bool {
+    fn passes(&self, item: &Item) -> bool {
         match self {
-            CompanyArgs::Forward(args) => args.passes(item, company),
-            CompanyArgs::Verdict(args) => args.passes(item, company),
-            CompanyArgs::Pr(args) => args.passes(item, company),
-            CompanyArgs::Block(args) => args.passes(item, company),
-            CompanyArgs::Resolve(args) => args.passes(item, company),
+            CompanyArgs::Forward(args) => args.passes(item),
+            CompanyArgs::Verdict(args) => args.passes(item),
+            CompanyArgs::Pr(args) => args.passes(item),
+            CompanyArgs::Block(args) => args.passes(item),
+            CompanyArgs::Resolve(args) => args.passes(item),
         }
     }
 
@@ -208,12 +202,6 @@ impl Command for CompanyArgs {
 impl Command for ForwardArgs {
     fn queue(&self) -> QueueCheck {
         QueueCheck::Forward
-    }
-
-    /// An unanswered ask, to `take`: a free row waits for no answer its taker owes. What the taker has not read still
-    /// holds it, since that may be about the row.
-    fn passes(&self, item: &Item, _company: &crate::Company<'_>) -> bool {
-        matches!((self, item), (ForwardArgs::Take { .. }, Item::Ask { .. }))
     }
 
     fn run(self, ctx: &mut Context<'_>, checked: Checked<Self>) -> Result<ExitCode, Refusal> {
@@ -257,6 +245,14 @@ impl Command for ForwardArgs {
                     routing: &co.config.routing,
                     questions: &questions,
                 })?;
+                // They come as a message.
+                if let Err(why) = ask::<DecisionsRoute>(place.daemon()?, &DecisionsAsk::New, ANSWER) {
+                    out.print(format_args!(
+                        "{OWNER}'s decisions were not read ({why}): `co decision list {} --row {}`\n",
+                        task.id,
+                        row.id()
+                    ))?;
+                }
                 let what = format!("the message that {} row {} is taken", task.id, row.id());
                 Post::landed(Post { place, out }.taken(&co, &task, &row, taker), what);
             }
@@ -276,8 +272,7 @@ impl Command for ForwardArgs {
             ForwardArgs::Handover { old, new } => {
                 // The user database's home, where `co` reads its own session: `HOME` points at no records of a
                 // command's choosing.
-                let user = crate::Company::user_home()?;
-                let moved = co.handover(&old, &new, &SessionRecords(user.claude_sessions()))?;
+                let moved = co.handover(&old, &new, &crate::Company::user_records()?)?;
                 match moved.is_empty() {
                     true => out.print(format_args!("{old} manages no open task\n"))?,
                     false => out.print(moved.iter().map(|line| format!("{line}\n")).collect::<String>())?,
@@ -354,41 +349,6 @@ impl Command for ForwardArgs {
     }
 }
 
-impl Command for BlockArgs {
-    fn queue(&self) -> QueueCheck {
-        QueueCheck::Stop(Stop::Block)
-    }
-
-    fn run(self, ctx: &mut Context<'_>, checked: Checked<Self>) -> Result<ExitCode, Refusal> {
-        let place = &ctx.company;
-        let mut co = place.acting(place.store(&checked)?)?;
-        let BlockArgs {
-            id,
-            what,
-            options,
-            recommend,
-            topic,
-        } = self;
-        let task = co.block(
-            id.as_str(),
-            &Block {
-                what: &what,
-                options: &options,
-                recommend: &recommend,
-                topic: topic.as_deref(),
-            },
-        )?;
-        let blocker = task
-            .blockers
-            .values()
-            .last()
-            .ok_or_else(|| Refusal::new(format!("{id} holds no blocker")))?;
-        ctx.out
-            .print(format_args!("{} to {}\n", blocker.body.id, blocker.body.to))?;
-        Ok(ExitCode::SUCCESS)
-    }
-}
-
 impl Command for ResolveArgs {
     fn queue(&self) -> QueueCheck {
         QueueCheck::Resolve
@@ -415,30 +375,9 @@ impl Command for VerdictArgs {
         }
     }
 
-    /// The author's ask for this review, which the verdict answers once recorded at the PR's live head. One that cannot
-    /// be told stays open.
-    fn passes(&self, item: &Item, company: &crate::Company<'_>) -> bool {
-        let Item::Ask { review: Some(ask), .. } = item else {
-            return false;
-        };
-        if !matches!(&self.subject, Subject::PullRequest(pr) if *pr == ask.pr) {
-            return false;
-        }
-        let Ok(store) = company.reader() else {
-            return false;
-        };
-        store.load(self.id.as_str()).is_ok_and(|task| {
-            let asked = Asked {
-                task: &task,
-                pr: &ask.pr,
-            };
-            asked.holds(ask)
-        })
-    }
-
     fn run(self, ctx: &mut Context<'_>, checked: Checked<Self>) -> Result<ExitCode, Refusal> {
         let place = &ctx.company;
-        let github = place.github()?;
+        let github = place.github()?.with_reserve();
         let reads = VerdictReads {
             github: &github,
             carry: place.carry(&github)?,
@@ -631,6 +570,24 @@ impl VerdictArgs {
             Subject::PullRequest(pr) => Some(pr),
             Subject::Release(_) | Subject::Push(_) | Subject::Route => None,
         };
+        let mut words = Vec::new();
+        for id in typed.iter().flat_map(Findings::decided) {
+            let named = id
+                .parse::<MessageId>()
+                .map_err(|e| Refusal::new(format!("--findings: decided: {e}")))?;
+            let Received { at, message, .. } = ask::<ShowRoute>(place.daemon()?, &named, ANSWER)?;
+            let Sender::Member(from) = message.envelope.sender else {
+                return Err(Refusal::new(format!(
+                    "{id} is from no member: name the team lead's message"
+                )));
+            };
+            words.push(Word {
+                id: id.to_owned(),
+                from,
+                at,
+                text: message.text,
+            });
+        }
         let subject = self.subject.to_string();
         let config = place.config()?;
         let live = match (pr, &self.sha) {
@@ -653,13 +610,20 @@ impl VerdictArgs {
             text: text.as_deref(),
             live: live.as_ref(),
             typed: typed.as_ref(),
+            words: &words,
             clone: self.clone.as_deref(),
         })?;
         let recorded = task
-            .verdicts
-            .last()
+            .verdicts()
+            .next_back()
             .ok_or_else(|| Refusal::new(format!("{} holds no verdict", task.id)))?;
-        out.print(Recorded(&recorded.body))?;
+        out.print(Recorded(recorded.body))?;
+        let times = task.verdict_times(&subject, task.member_id(recorded.session), &recorded.body.role);
+        if let [.., found, _] = times.as_slice() {
+            for word in &words {
+                out.print(format_args!("left open by {}\n", word.said(&task, &subject, *found)))?;
+            }
+        }
         if !task.prs.contains_key(&subject) {
             return Ok(());
         }
@@ -680,7 +644,7 @@ impl VerdictArgs {
         if let Some(pr) = pr.as_ref().filter(|_| at_head) {
             let asked = Asked { task: &task, pr };
             Post::landed(
-                post.answer(&asked, task.member_id(&recorded.session), &recorded.body),
+                post.answer(&asked, task.member_id(recorded.session), recorded.body),
                 format!("the answer to the ask for a review of {pr}"),
             );
         }
@@ -704,12 +668,16 @@ pub enum PrArgs {
         /// https://github.com/<owner>/<repo>/pull/<n>
         url: PullRequestRef,
     },
-    /// Merge PRs of a task (an owner of the merge gate): those the merge lines you name ask for, each on its own, or one
-    /// at the head you name. Each merges by its repo's method in build/approvals.toml, a joint request by a merge
-    /// commit, and its merge answers its line. It stops until --read on what the repo's people wrote since the last
-    /// approval, a reviewer's changes, a failed or running check and a change of .github/ or CODEOWNERS; and always at
-    /// a moved head, a conflict, a person's changes request, a base that is not the default branch, or in a repo the
-    /// owner merges. Your open asks never hold it, nor does an unread notice; any other unread message does.
+    /// Merge PRs of a task (an owner of the merge gate): those the merge lines you name ask for, each on its own, or
+    /// one at the head you name. Each merges by its repo's method in build/approvals.toml as origin/main has it now, a
+    /// joint request by a merge commit, and its merge answers its line. It stops on what the repo's people wrote since
+    /// the last approval, a reviewer's changes and a failed or running check, until --read names the moment it printed:
+    /// what came since stops it again. It stops always at a moved head, a conflict, a person's changes request, a base
+    /// that is not the default branch, while that file or build/routing.toml does not read there, or for a change it
+    /// leaves to the owner, while a member holds it or a request that its description links and its head joins, and for
+    /// every PR while the owner's stop of all work stands. It names the reviews the change needs and lacks, and each test
+    /// run build/approvals.toml asks for its files whose words no merge line given holds, and merges. An unread message
+    /// holds it, unless it is a notice.
     Merge(MergeArgs),
     /// Link a PR to a task as its author, from the checkout of its branch; on the task that links it already, in the
     /// place of a member who linked it wrongly. An outside author's PR links from a detached checkout at its head too.
@@ -737,6 +705,20 @@ pub enum PrArgs {
         #[arg(long)]
         off: bool,
     },
+    /// Keep a PR from merging, at this head and every later one, until you or the manager let it go: for a finding that
+    /// comes after its approvals. A second hold of yours takes the first one's place.
+    Hold {
+        /// https://github.com/<owner>/<repo>/pull/<n>
+        url: PullRequestRef,
+        /// Why it must not merge, for whoever is refused the merge.
+        #[arg(long)]
+        reason: String,
+    },
+    /// Let a PR go that you hold; the manager ends every hold on it.
+    Unhold {
+        /// https://github.com/<owner>/<repo>/pull/<n>
+        url: PullRequestRef,
+    },
 }
 
 /// `co pr diff`: the PR and the clone it reads.
@@ -762,23 +744,37 @@ pub struct DiffArgs {
 #[derive(Debug, Args)]
 pub struct MergeArgs {
     /// https://github.com/<owner>/<repo>/pull/<n>, for a PR without a merge line.
-    #[arg(required_unless_present = "re", requires = "at")]
+    #[arg(required_unless_present = "re")]
     url: Option<PullRequestRef>,
     /// With a link: the head to merge, in full.
-    #[arg(long, requires = "url")]
+    #[arg(long, required_unless_present = "re")]
     at: Option<Sha>,
     /// With a link: it is a joint request, which merges by a merge commit. A merge line says so itself.
     #[arg(long)]
     joint: bool,
     /// The merge lines, `M-…`, whose PRs merge at the heads they name.
-    #[arg(long, num_args = 1.., conflicts_with_all = ["url", "at"])]
+    #[arg(long, num_args = 1.., value_parser = MergeArgs::line)]
     re: Vec<MessageId>,
-    /// You read what a call without it stopped on: for one PR a call.
-    #[arg(long)]
-    read: bool,
+    /// You read what an earlier call stopped on: the moment that call printed, for one PR a call. What came since stops
+    /// the merge again.
+    #[arg(long, value_name = "MOMENT")]
+    read: Option<At>,
 }
 
 impl MergeArgs {
+    /// Which of a merge line and a link to leave out.
+    const EITHER: &str = "a merge line names its pull request and head itself. Leave out the link and --at, or leave out \
+                          --re and merge `co pr merge <PR link> --at <head>`";
+
+    /// The merge line `word` names; a link is refused with what to leave out.
+    fn line(word: &str) -> Result<MessageId, String> {
+        word.parse::<MessageId>()
+            .map_err(|why| match word.parse::<PullRequestRef>() {
+                Ok(_) => MergeArgs::EITHER.to_owned(),
+                Err(_) => why.to_string(),
+            })
+    }
+
     /// The merges asked, each once, `lines` holding the merge lines of the ids named; and why an id gives none.
     pub fn requests(&self, lines: &[MergeLine]) -> (Vec<MergeRequest>, Vec<Refusal>) {
         let MergeArgs {
@@ -788,6 +784,9 @@ impl MergeArgs {
             re,
             read,
         } = self;
+        if !re.is_empty() && (url.is_some() || at.is_some()) {
+            return (Vec::new(), vec![Refusal::new(format!("{}.", MergeArgs::EITHER))]);
+        }
         if *joint && !re.is_empty() {
             let refusal = Refusal::new(
                 "--joint goes with a PR link: a merge line carries the mark itself, sent as `co msg send <manager> \
@@ -800,6 +799,7 @@ impl MergeArgs {
             pr,
             sha,
             joint: *joint,
+            unnamed: None,
             read: *read,
         });
         let mut requests: Vec<MergeRequest> = named.into_iter().collect();
@@ -822,10 +822,12 @@ impl MergeArgs {
                 pr: line.pr.clone(),
                 sha,
                 joint: line.joint,
+                unnamed: line.unnamed.clone(),
                 read: *read,
             };
-            if !requests.contains(&request) {
-                requests.push(request);
+            match requests.iter_mut().find(|same| same.is(&request)) {
+                Some(same) => same.joined(request.unnamed),
+                None => requests.push(request),
             }
         }
         (requests, refused)
@@ -833,8 +835,8 @@ impl MergeArgs {
 
     /// Merges each PR asked in `co`, printing where each stood and the merges through `post`; refused with why each of
     /// the others did not merge. The daemon hears of each merge at once and answers its line.
-    fn act(self, co: &Company<'_>, post: Post<'_, '_>, github: &(impl GitHub + Merger)) -> Result<(), Refusal> {
-        if self.read && self.re.len() > 1 {
+    fn act(self, co: &mut Company<'_>, post: Post<'_, '_>, github: &Arc<Gh>) -> Result<(), Refusal> {
+        if self.read.is_some() && self.re.len() > 1 {
             return Err(Refusal::new(
                 "--read is for what one PR stopped on: name its merge line alone.",
             ));
@@ -844,21 +846,56 @@ impl MergeArgs {
             false => ask::<MergeLinesRoute>(post.place.daemon()?, &self.re, ANSWER)?,
         };
         let (requests, mut refused) = self.requests(&lines);
-        for Attempt { request, state, merged } in co.merge(github, &requests, AskAgain::default()) {
+        let Post { place, out } = post;
+        let approvals = &co.config.approvals;
+        let unread = |error: ActsError| Refusal::new(error.to_string());
+        let doers = CompanyDoers::installed(github, co.build, approvals, &place.records_home()?, &place.state_dir()?)
+            .map_err(unread)?;
+        let by = Merging {
+            github: &**github,
+            acting: &doers,
+            acts: Acts::installed(co.build).map_err(unread)?,
+            again: AskAgain::default(),
+        };
+        let out = RefCell::new(out);
+        // What it says stops no merge, nor does a line that can't be written.
+        let before = |request: &MergeRequest, how| {
+            let landed = Landed {
+                pr: request.pr.clone(),
+                head: request.sha.clone(),
+                how,
+            };
+            let given = place
+                .daemon()
+                .and_then(|daemon| Ok(ask::<GivenRoute>(daemon, &landed, ANSWER)?));
+            let said = given.map_or_else(
+                |why| format!("which open requests this merge gives a conflict is not known: {why}\n"),
+                |given| given.to_string(),
+            );
+            let _ = out.borrow_mut().print(said);
+        };
+        for Attempt { request, state, merged } in co.merge(by, &requests, before) {
+            let mut out = out.borrow_mut();
             if let Some(state) = state {
-                post.out.print(state)?;
+                out.print(state)?;
             }
             let MergeRequest { pr, sha, .. } = request;
             match merged {
-                Ok(method) => post.out.print(format_args!("merged {pr} at {sha} by {method}\n"))?,
+                Ok(Merged { method, by, unnamed }) => {
+                    for line in unnamed {
+                        out.print(format_args!("{line}\n"))?;
+                    }
+                    let login = by.map(|login| format!(", as {login}")).unwrap_or_default();
+                    out.print(format_args!("merged {pr} at {sha} by {method}{login}\n"))?;
+                }
                 Err(why) => {
                     refused.push(why);
                     continue;
                 }
             }
             let news = GitHubEvent::merged(pr, sha);
-            if let Err(e) = ask::<GitHubRoute>(post.place.daemon()?, &news, ANSWER) {
-                post.out.print(format_args!(
+            if let Err(e) = ask::<GitHubRoute>(place.daemon()?, &news, ANSWER) {
+                out.print(format_args!(
                     "its merge line is answered once GitHub reports the merge: {e}\n"
                 ))?;
             }
@@ -874,17 +911,17 @@ impl MergeArgs {
 }
 
 impl Command for PrArgs {
-    /// `diff` and `state` read; merging, linking, holding and tagging a PR step forward.
+    /// `diff` and `state` read; merging, linking, tagging a PR and letting it go step forward; holding it is a stop.
     fn queue(&self) -> QueueCheck {
         match self {
             PrArgs::Diff(_) | PrArgs::State { .. } => QueueCheck::Read,
-            PrArgs::Merge(_) | PrArgs::Link { .. } | PrArgs::Tag { .. } => QueueCheck::Forward,
+            PrArgs::Merge(_) | PrArgs::Link { .. } | PrArgs::Tag { .. } | PrArgs::Unhold { .. } => QueueCheck::Forward,
+            PrArgs::Hold { .. } => QueueCheck::Stop(Stop::Hold),
         }
     }
 
-    /// A merge waits on no ask of its merger's: its merge line is one, and the merge answers it. A message they have not
-    /// read may say that the PR must not merge.
-    fn passes(&self, item: &Item, _company: &crate::Company<'_>) -> bool {
+    /// A merge waits only on a message its merger has not read, which may say that the PR must not merge.
+    fn passes(&self, item: &Item) -> bool {
         matches!(self, PrArgs::Merge(_)) && !matches!(item, Item::Unread { .. })
     }
 
@@ -895,10 +932,19 @@ impl Command for PrArgs {
                 "a merge reads the company's own store, never a CO_STORE folder.",
             ));
         }
-        let github = place.github()?;
+        let github = Arc::new(place.github()?.with_reserve());
         let cwd = std::env::current_dir().map_err(|e| Refusal::new(format!("no working folder: {e}")))?;
+        let merged = match self {
+            PrArgs::Merge(_) => Some(place.gated()?),
+            _ => None,
+        };
+        let config = match &merged {
+            Some(config) => config,
+            None => place.config()?,
+        };
         let mut co = Company {
-            carry: Box::new(place.carry(&github)?),
+            config,
+            carry: Box::new(place.carry(github.as_ref())?),
             ..place.acting(place.store(&checked)?)?
         };
         let out = &mut *ctx.out;
@@ -910,16 +956,10 @@ impl Command for PrArgs {
 impl PrArgs {
     /// Runs it in `co`, reading the PR through `github` from the checkout in the folder `cwd`, and sending its messages
     /// through `post`, which prints too.
-    fn act(
-        self,
-        co: &mut Company<'_>,
-        mut post: Post<'_, '_>,
-        github: &(impl GitHub + Merger),
-        cwd: &Path,
-    ) -> Result<(), Refusal> {
+    fn act(self, co: &mut Company<'_>, mut post: Post<'_, '_>, github: &Arc<Gh>, cwd: &Path) -> Result<(), Refusal> {
         match self {
-            PrArgs::Diff(diff) => post.out.print(diff.diff(co, github, cwd)?)?,
-            PrArgs::State { url } => post.out.print(co.state(github, &url)?)?,
+            PrArgs::Diff(diff) => post.out.print(diff.diff(co, github.as_ref(), cwd)?)?,
+            PrArgs::State { url } => post.out.print(co.state(github.as_ref(), &url)?)?,
             PrArgs::Merge(merge) => merge.act(co, post, github)?,
             PrArgs::Link { id, url, head, branch } => {
                 let linking = co.may_link(id.as_str(), &url)?;
@@ -980,6 +1020,19 @@ impl PrArgs {
                     );
                 }
             }
+            PrArgs::Hold { url, reason } => {
+                let hold = HoldPr { pr: url, reason };
+                ask::<HoldRoute>(post.place.daemon()?, &hold, ANSWER)?;
+                let pr = &hold.pr;
+                post.out.print(format_args!(
+                    "held {pr}, at every head, until you or the manager run co pr unhold {pr}\n"
+                ))?;
+            }
+            PrArgs::Unhold { url } => {
+                for hold in ask::<UnholdRoute>(post.place.daemon()?, &url, ANSWER)? {
+                    post.out.print(format_args!("let go: {hold}\n"))?;
+                }
+            }
             PrArgs::Tag { url, importance, off } => {
                 let task = match off {
                     true => co.untag(&url, &importance)?,
@@ -1030,6 +1083,23 @@ impl fmt::Display for Tagged<'_> {
     }
 }
 
+/// The holds as the daemon tells them.
+struct Told<'c, 'a>(&'c crate::Company<'a>);
+
+impl Holds for Told<'_, '_> {
+    fn on(&self, pr: &PullRequestRef) -> Result<Vec<HeldPr>, Refusal> {
+        let asked = ask::<HoldsRoute>(self.0.daemon()?, &vec![pr.clone()], ANSWER);
+        asked.map_err(|e| Refusal::new(format!("cannot tell whether {pr} is held: {e}")))
+    }
+}
+
+impl TellsQuestions for crate::Company<'_> {
+    fn of(&self, tasks: &[TaskId]) -> Result<TaskQuestions, Refusal> {
+        let asked = ask::<question::RaisedRoute>(self.daemon()?, &tasks.to_vec(), ANSWER);
+        asked.map_err(|e| Refusal::new(format!("cannot tell the open questions: {e}")))
+    }
+}
+
 impl crate::Company<'_> {
     /// The company co-review acts on: this call's config, build and session over `store`. It carries no earlier
     /// verdicts, which only a verdict and a PR's commands read; the status.md each other write leaves asks the carry
@@ -1041,12 +1111,19 @@ impl crate::Company<'_> {
             store,
             session: self.session()?.clone(),
             carry: Box::new(None::<Carry<'_>>),
+            holds: Box::new(Told(self)),
+            questions: Box::new(self),
         })
     }
 
-    /// GitHub through the main checkout's own `gh`, never a member's shim.
+    /// This call's config with the merge gate as origin/main holds it: what decides a merge.
+    pub(crate) fn gated(&self) -> Result<Config, Refusal> {
+        MainHead::of(self.env(), &self.main_checkout()?).gated(self.config()?)
+    }
+
+    /// GitHub through the main checkout's own `gh`, never a member's shim, read as the App where it is installed.
     pub(crate) fn github(&self) -> Result<Gh, Refusal> {
-        Ok(Gh::new(self.real_tool("gh")?))
+        Ok(AppReads(self.build().clone()).github(self.real_tool("gh")?))
     }
 
     /// A checkout through the main checkout's own `git`, never a member's shim.
@@ -1056,12 +1133,7 @@ impl crate::Company<'_> {
 
     /// The program `name` the main checkout finds past the company's shims.
     fn real_tool(&self, name: &str) -> Result<PathBuf, Refusal> {
-        let main = self
-            .build()
-            .main_checkout(&System::default())
-            .map_err(|e| Refusal::new(format!("no main checkout: {e}")))?;
-        let real = self.env().clone().real();
-        Ok(real.which_real(name, &main).unwrap_or_else(|| PathBuf::from(name)))
+        Ok(self.env().real_tool(name, &self.main_checkout()?))
     }
 
     /// The GitHub a read of PR states asks: none on a `CO_STORE` folder, whose PRs GitHub does not hold.
@@ -1318,10 +1390,7 @@ impl Post<'_, '_> {
                     .brief(id, &changed.member, Some(&changed.rows))
                     .map_err(Refusal::from)
                     .and_then(|text| self.tell(&changed.member, text, Kind::Ask)),
-                false => co
-                    .rows_changed(&task, &changed.rows)
-                    .map_err(Refusal::from)
-                    .and_then(|text| self.tell(&changed.member, text, Kind::Notice)),
+                false => self.tell(&changed.member, co.rows_changed(&task, &changed.rows), Kind::Notice),
             };
             Post::landed(sent, format!("the brief to {} on {id}", changed.member));
         }
@@ -1529,10 +1598,10 @@ impl Written<'_> {
     /// Says that the PR's developer did not hear of the `changes` just recorded, and how the writer tells it; nothing
     /// after another verdict, or the developer's own.
     fn untold(&self, out: &mut dyn Write) -> Result<(), Refusal> {
-        let Some(verdict) = self.task.verdicts.last() else {
+        let Some(verdict) = self.task.verdicts().next_back() else {
             return Ok(());
         };
-        let writer = self.task.member_id(&verdict.session);
+        let writer = self.task.member_id(verdict.session);
         let developer = self.task.developer(self.url, &self.roster.fired);
         if let Some(to) = developer.filter(|to| *to != writer && verdict.body.decision == Decision::Changes) {
             let label = self.label(to);
@@ -1660,7 +1729,7 @@ impl Written<'_> {
         }
         let mut turns = task.turns(carry);
         let sha = turns.turn(url)?.and_then(|turn| turn.sha).unwrap_or_default();
-        let short: String = sha.chars().take(7).collect();
+        let short = sha.short_sha();
         let writer = task.member_id(&last.event.session);
         let mut told = Vec::new();
         let leads = turns.leads(url)?.into_iter();
@@ -1721,7 +1790,7 @@ impl Written<'_> {
         if settled {
             out.print(format_args!("{}: no one to wake\n", turn.who))?;
         }
-        let short: String = turn.sha.as_deref().unwrap_or_default().chars().take(7).collect();
+        let short = turn.sha.as_deref().unwrap_or_default().short_sha();
         for member in wake.into_iter().filter(|member| !told.iter().any(|t| t == member)) {
             let label = self.label(member);
             out.print(format_args!(
