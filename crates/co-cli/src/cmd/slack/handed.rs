@@ -6,10 +6,9 @@ use std::sync::{Mutex, PoisonError};
 use std::{fs, mem};
 
 use co_core::{
-    At, ChatMessage, ChatPerson, ChatTaskId, ChatWords, Chatted, Refusal, Replace as _, SlackGrant, SlackRight,
-    SlackSettings, TaskId,
+    At, ChatMessage, ChatPerson, ChatTaskId, ChatWords, Chatted, Refusal, Replace as _, SlackSettings, TaskId,
 };
-use co_slack::{Cancelled, Cancels, ChatAsker, ChatTask, Handover};
+use co_slack::{Cancelled, Cancels, ChatTask, Handover};
 use jiff::{SignedDuration, Timestamp};
 use serde::{Deserialize, Serialize};
 
@@ -89,15 +88,6 @@ impl Default for Handed {
     }
 }
 
-/// Whether `asker` may give tasks where they wrote.
-fn gives_tasks(settings: &SlackSettings, asker: &ChatAsker) -> bool {
-    let ChatPerson::Slack { person } = &asker.person;
-    matches!(
-        settings.grant(person, asker.standing, &asker.place),
-        SlackRight::May(SlackGrant { tasks: true, .. })
-    )
-}
-
 impl Handed {
     /// Each message that came, in its order.
     pub fn given(&self) -> &[Given] {
@@ -156,7 +146,7 @@ impl Handed {
     }
 
     fn judge(&self, task: &ChatTask, settings: &SlackSettings, opened: &[Opened], now: At) -> Handover {
-        if !gives_tasks(settings, &task.by) {
+        if !task.by.gives_tasks(settings) {
             return Handover::NoRight;
         }
         let most = settings.limits.task_characters.get();
@@ -211,7 +201,7 @@ impl Handed {
             (None, Some(given)) => (given.message.clone(), &given.from),
             (None, None) => return Cancelled::Unknown,
         };
-        if cancels.by.person != *from && !gives_tasks(settings, &cancels.by) {
+        if cancels.by.person != *from && !cancels.by.gives_tasks(settings) {
             return Cancelled::NotTheirs;
         }
         if let Some(cancel) = self.cancelled.iter().find(|cancel| cancel.task == task) {

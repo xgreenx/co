@@ -3,7 +3,10 @@
 use std::fmt;
 use std::sync::Arc;
 
-use co_core::{ChatMessage, ChatPerson, ChatWords, PullRequestRef, SlackPlace, SlackSettings, SlackStanding, TaskId};
+use co_core::{
+    ChatMessage, ChatPerson, ChatWords, PullRequestRef, SlackGrant, SlackPlace, SlackRight, SlackSettings,
+    SlackStanding, TaskId,
+};
 use co_reader::Shelf;
 use serde::{Deserialize, Serialize};
 
@@ -17,6 +20,17 @@ pub struct ChatAsker {
     pub place: SlackPlace,
     /// How Slack lists them.
     pub standing: SlackStanding,
+}
+
+impl ChatAsker {
+    /// Whether they may give tasks where they wrote.
+    pub fn gives_tasks(&self, settings: &SlackSettings) -> bool {
+        let ChatPerson::Slack { person } = &self.person;
+        matches!(
+            settings.grant(person, self.standing, &self.place),
+            SlackRight::May(SlackGrant { tasks: true, .. })
+        )
+    }
 }
 
 /// Somebody's words for the team.

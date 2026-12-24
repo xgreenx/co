@@ -110,8 +110,12 @@ impl Office {
 
 /// The message written `n` seconds after the first.
 fn message(n: u32) -> ChatMessage {
-    let text = format!(r#"{{"chat":"slack","conversation":"T0EXAMPLE/C0TEAM","time":"17660000{n:02}.000100"}}"#);
-    serde_json::from_str(&text).unwrap_or_else(|e| panic!("{e}: {text}"))
+    ChatMessage::Slack {
+        conversation: "T0EXAMPLE/C0TEAM".parse().unwrap_or_else(|e| panic!("{e}")),
+        time: format!("17660000{n:02}.000100")
+            .parse()
+            .unwrap_or_else(|e| panic!("{e}")),
+    }
 }
 
 fn asker(user: &str) -> ChatAsker {
