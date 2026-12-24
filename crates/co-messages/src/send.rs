@@ -123,11 +123,13 @@ impl Sending {
         let reach = self.staff.reach()?;
         let answers = resolves.as_ref().and_then(|resolves| resolves.answers.clone());
         let answer = answers.is_some();
-        let to = match answers {
-            Some(session) => vec![session],
-            None => reach.directory.resolve(&ask.address)?,
+        let (address, to) = match answers {
+            Some(session) => (ask.address, vec![session]),
+            None => {
+                let to = reach.directory.resolve(&ask.address)?;
+                (reach.directory.address(&ask.address).to_owned(), to)
+            }
         };
-        let address = reach.directory.address(&ask.address).to_owned();
         let wake = match ask.kind {
             Kind::Prompt => Some(Wake::Now),
             // An answer sent as a notice is an acknowledgement: it rides, where any other answer prompts its asker.

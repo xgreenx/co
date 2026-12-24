@@ -187,8 +187,8 @@ fn the_table_prints_a_member_a_line() -> Outcome {
     Ok(())
 }
 
-/// A member that had its name before a role was called so says that it gets the role's messages; no other line does.
-/// Break: leave the clash out of the line, and nobody learns why the role is silent.
+/// A member that had its name before a role was called so says why no message to that name arrives; no other line does.
+/// Break: leave the clash out of the line.
 #[test]
 fn a_member_named_as_a_role_is_called_says_so() -> Outcome {
     let staff = Staff::open()?;
@@ -202,8 +202,8 @@ fn a_member_named_as_a_role_is_called_says_so() -> Outcome {
     assert_eq!(
         lines,
         [
-            "kimi-1               developer              down     0 unread, gets what is sent to role.architect, called \
-          the same: call that role otherwise in roles.toml"
+            "kimi-1               developer              down     0 unread, role.architect is called the same, so its \
+             name reaches nobody: call the role otherwise"
         ]
     );
     Ok(())
