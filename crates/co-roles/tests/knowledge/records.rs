@@ -68,7 +68,7 @@ fn a_duplicate_of_product_docs_is_found() -> Outcome {
     let restated = "All report books open by a red ribbon and refuse numbers with a 400.";
     w.put("repos/acme/station/ribbon", &record(restated).key("api/ribbon"))?;
     let all = w.check(Opts {
-        outside: outside(&[], &[])?.sentences(&w.checkouts(None)),
+        outside: outside(&[], &[])?.sentences(&w.checkouts(None))?,
         ..Opts::default()
     })?;
     let found = all.errors(Check::Duplicate);
@@ -93,7 +93,7 @@ fn a_duplicate_of_a_company_rule_is_found() -> Outcome {
     fs::write(&rules, serde_json::to_string(&line)? + "\n")?;
     w.put("repos/acme/station/ribbon", &record(PAGES).key("api/ribbon"))?;
     let all = w.check(Opts {
-        outside: outside(&[&rules], &[])?.sentences(&Checkouts::new()),
+        outside: outside(&[&rules], &[])?.sentences(&Checkouts::new())?,
         ..Opts::default()
     })?;
     let found = all.errors(Check::Duplicate);
@@ -114,7 +114,7 @@ fn a_record_quoting_a_short_command_is_not_a_restatement() -> Outcome {
                      blue-<name> and red-<number>; the wall keeps the old one until the new year.";
     w.put("repos/acme/station/posters", &record(statement).key("ci/town-posters"))?;
     let all = w.check(Opts {
-        outside: outside(&[], &[&texts])?.sentences(&Checkouts::new()),
+        outside: outside(&[], &[&texts])?.sentences(&Checkouts::new())?,
         ..Opts::default()
     })?;
     assert_eq!(all.errors(Check::Duplicate), Vec::<&Finding>::new());
@@ -552,7 +552,7 @@ fn a_rule_holding_a_line_separator_reads_whole() -> Outcome {
         statement: &statement,
     };
     fs::write(&rules, serde_json::to_string(&line)? + "\n")?;
-    let told = outside(&[&rules], &[])?.sentences(&Checkouts::new());
+    let told = outside(&[&rules], &[])?.sentences(&Checkouts::new())?;
     assert!(told.iter().any(|s| s.source == "rule LT-68"), "{told:?}");
     Ok(())
 }
@@ -750,4 +750,62 @@ fn sentences_skip_short_lines() {
         .map(|s| s.text)
         .collect();
     assert_eq!(found, ["Every report book opens by a red ribbon over its page."]);
+}
+
+/// The base commit reads, the files it held do not. Break: take a git that failed for one that found no change.
+#[test]
+fn changes_since_a_base_git_cannot_read_are_refused() -> Outcome {
+    let w = World::new()?;
+    w.put("repos/acme/station/heat-source", &record(READS))?;
+    Repo(&w.root()).commit_all("add record")?;
+    w.put("repos/acme/station/heat-source", &record(LISTENS))?;
+    let tree = Repo(&w.root()).git(&["rev-parse", "HEAD^{tree}"])?;
+    fs::remove_file(w.root().join(".git/objects").join(&tree[..2]).join(&tree[2..]))?;
+    let knowledge = w.load()?;
+    for refused in [knowledge.edits("HEAD").err(), knowledge.added("HEAD").err()] {
+        let refused = refused.map(|e| e.to_string());
+        assert!(
+            refused.as_ref().is_some_and(|why| why.contains("git diff: ")),
+            "{refused:?}"
+        );
+    }
+    Ok(())
+}
+
+/// Break: skip the folder or the record, and the check passes without them.
+#[test]
+fn a_root_with_a_part_it_cannot_read_is_refused() -> Outcome {
+    let w = World::new()?;
+    w.put("repos/acme/station/heat-source", &record(READS))?;
+    for (part, mode) in [
+        ("repos/acme/station", 0o700),
+        ("repos/acme/station/heat-source.json", 0o600),
+    ] {
+        let part = w.root().join(part);
+        fs::set_permissions(&part, fs::Permissions::from_mode(0o000))?;
+        let refused = w.load().err().map(|e| e.to_string());
+        fs::set_permissions(&part, fs::Permissions::from_mode(mode))?;
+        let said = format!("{} cannot be read: ", part.display());
+        assert!(
+            refused.as_ref().is_some_and(|why| why.starts_with(&said)),
+            "{refused:?}"
+        );
+    }
+    Ok(())
+}
+
+/// Break: call a file or a commit gone when nothing could look for it.
+#[test]
+fn a_citation_it_cannot_read_is_unverified() -> Outcome {
+    let w = World::new()?;
+    w.put("repos/acme/station/heat-source", &record(READS))?;
+    let cited = w.product().join("src/lib.rs");
+    fs::set_permissions(&cited, fs::Permissions::from_mode(0o000))?;
+    let read = w.status("repos/acme/station/heat-source");
+    fs::set_permissions(&cited, fs::Permissions::from_mode(0o600))?;
+    let missing = Checkout::on_disk(w.product().join("no-such-clone"));
+    for verdict in [read?.1[0].clone(), missing.has(&w.first)] {
+        assert!(matches!(verdict, Verdict::Unverified(_)), "{verdict:?}");
+    }
+    Ok(())
 }

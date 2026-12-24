@@ -19,6 +19,8 @@ pub enum Input {
     Exited(u32),
     /// A source of a duty's own told of a change.
     News,
+    /// The time asked of the kernel has come.
+    Due,
     /// The named source's thread ended on an error or a panic its log names: nothing it hears reaches the loop any
     /// more, so the watcher stops rather than run deaf.
     Stopped(&'static str),

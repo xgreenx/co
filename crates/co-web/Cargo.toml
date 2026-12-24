@@ -30,6 +30,10 @@ thiserror.workspace = true
 tracing.workspace = true
 
 [dev-dependencies]
+co-ledger.workspace = true
+co-messages = { workspace = true, features = ["test-helpers"] }
+co-store.workspace = true
+jiff.workspace = true
 regex.workspace = true
 tempfile.workspace = true
 

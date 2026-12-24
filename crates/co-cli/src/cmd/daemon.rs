@@ -61,6 +61,7 @@ use co_watch::checks::{Check, Checks};
 use co_watch::conflicts::{ConflictNews, Conflicts, ConflictsHeard};
 use co_watch::deploys::{DeployRow, Deploys, Heard, RunNews};
 use co_watch::diskspace::{DiskOf, DiskSpace};
+use co_watch::dockerkeep::{self, DockerKeep, Keeping};
 use co_watch::drillwatch::DrillWatch;
 use co_watch::duerows::DueRows;
 use co_watch::duty::{Duties, Records, Running};
@@ -208,6 +209,8 @@ pub struct Started {
     writer: Writer,
     /// The watcher's timed duties, the company's daemon's alone.
     duties: Option<Running>,
+    /// The keeper of Docker's machine, the company's daemon's alone.
+    docker: Option<DockerKeep>,
     /// What counts the changes no message tells of.
     moves: Moves,
     /// The judgements of members' stops, whose transcript reads it saves to `reads` as it ends.
@@ -234,6 +237,7 @@ impl Started {
             socket,
             writer,
             duties,
+            docker,
             moves,
             hearing,
             reads,
@@ -303,6 +307,7 @@ impl Started {
             );
         }
         drop(duties);
+        drop(docker);
         drop(moves);
         drop(writer);
         served
@@ -424,10 +429,12 @@ impl Daemon {
         let underway = Arc::new(Underway::of(Arc::clone(&room)));
         let (news, runs) = RunNews::of(&deploys, Arc::clone(&underway));
         let (conflicts, conflicts_heard) = ConflictNews::of();
+        let docker = self.docker(&room, &kept)?;
         let followed = Followed {
             runs: Arc::new(news),
             underway: Arc::clone(&underway),
             conflicts: Arc::new(conflicts),
+            docker: docker.as_ref().map(DockerKeep::desk),
         };
         let staff = Arc::clone(&kept);
         let routes = Routes::of(self, Arc::clone(&room), staff, Arc::clone(&screens), followed)?;
@@ -463,6 +470,7 @@ impl Daemon {
             socket: self.socket(),
             writer,
             duties,
+            docker,
             moves,
             hearing: routes.hearing(),
             reads: self.reads(),
@@ -627,6 +635,36 @@ impl Daemon {
             sends,
             clock,
         }))
+    }
+
+    /// The keeper of the machine Docker runs in, for the company's daemon alone: a test's copy of a store must stop
+    /// nobody's. None without `docker.toml`, and none, with an error in the log, where it does not read.
+    fn docker(&self, room: &Arc<Room>, staff: &Arc<KeptStaff>) -> Result<Option<DockerKeep>, Refusal> {
+        if !self.company {
+            return Ok(None);
+        }
+        let rules = match Build::at(self.main.join(BUILD)).docker() {
+            Ok(Some(rules)) => rules,
+            Ok(None) => return Ok(None),
+            Err(error) => {
+                tracing::error!(%error, "co daemon: nobody can hold Docker's machine, and nothing stops it");
+                return Ok(None);
+            }
+        };
+        let clock = Arc::new(SystemClock);
+        let keeping = Keeping {
+            rules,
+            runner: Arc::new(System::default()),
+            home: self.home.clone(),
+            file: self.home.state_dir(&self.id).join(dockerkeep::FILE),
+            store: self.store.clone(),
+            sends: self.sends(room, staff, clock.clone())?,
+            secrets: Arc::new(self.config.approvals.clone()),
+            clock,
+        };
+        let keep = DockerKeep::start(keeping);
+        keep.map(Some)
+            .map_err(|e| Refusal::new(format!("co daemon: the keeper of Docker's machine: {e}")))
     }
 
     /// The watcher's own messages to an address, logged in `room` and resolved by `staff`, the copy every route reads.
