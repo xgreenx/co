@@ -3,7 +3,8 @@
 use std::sync::Arc;
 
 use co_core::{PullRequestRef, Repo, WATCHER};
-use co_github::{Before, MergeMethod, Seen};
+use co_fixtures::github::nothing_before;
+use co_github::{MergeMethod, Seen};
 use co_messages::button::Act;
 use co_messages::envelope::{Kind, MergeAsk, MessageId, Outgoing, SendRoute};
 use co_messages::members::Reach;
@@ -77,15 +78,7 @@ impl Desk {
                 approves: false,
             },
             approved: vec!["developer ann".to_owned(), "team-lead bo".to_owned()],
-            before: Before {
-                at: self.at(),
-                by: None,
-                program: false,
-                newest: None,
-                approvals: Vec::new(),
-                base: None,
-                draft: false,
-            },
+            before: nothing_before(self.at()),
         };
         self.room.add(vec![Record::SelfMergeStarted(start)]).expect("a start");
     }

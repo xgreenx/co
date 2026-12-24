@@ -8,14 +8,15 @@ use co_core::daemon::Serves as _;
 use co_core::details::Details;
 use co_core::{
     At, Blocker, Body, Build, Config, Created, Decision, Event, Fix, Moved, Orbit, PrSettled, PrState, Refusal,
-    ReposAdded, Resolved, StepTaken, Tags, Taken, TaskId, Trigger, Verdict,
+    ReposAdded, Resolved, Tags, Taken, TaskId, Trigger, Verdict,
 };
-use co_fixtures::tasks::{assigned, linked, pull, subject};
+use co_fixtures::tasks::{assigned, linked, pull, step, subject};
 use co_messages::members::KeptStaff;
 use co_page::day::{Ask, Day, DayRoute, Days, Did, Happened};
 use co_shown::{Line, PageList, PageScreen, Screens, Stored};
 use co_store::raised::{Raised, TaskQuestions, TellsQuestions};
 use co_store::store::{CURRENT, Store};
+use co_store::task::Step;
 use tempfile::TempDir;
 
 /// A pull request the page may show, and one a listed task links.
@@ -159,14 +160,6 @@ pub(crate) fn settled(url: &str, state: PrState) -> Body {
     PrSettled { url: pull(url), state }.into()
 }
 
-pub(crate) fn step(step: &str, note: &str) -> Body {
-    StepTaken {
-        step: step.into(),
-        note: note.into(),
-    }
-    .into()
-}
-
 pub(crate) fn taken(row: &str) -> Body {
     Taken {
         role: "developer".into(),
@@ -246,7 +239,7 @@ fn each_event_comes_once_oldest_first_with_its_member_s_name() {
         .into(),
     );
     page.log("T-0002", 0, "local_manager", created());
-    page.log("T-0002", 2, "local_manager", step("execution", ""));
+    page.log("T-0002", 2, "local_manager", step(Step::Execution, ""));
 
     let day = page.ask(since(1));
 
@@ -366,7 +359,7 @@ fn no_event_names_what_the_page_never_shows() {
     };
     page.log("T-0004", 0, "local_manager", created());
     let hidden = [
-        ("T-0008", step("execution", "")),
+        ("T-0008", step(Step::Execution, "")),
         ("T-0001", linked(HIDDEN)),
         (
             "T-0001",
@@ -377,8 +370,8 @@ fn no_event_names_what_the_page_never_shows() {
         ("T-0001", blocker("Which?", &["as T-0008 does", "none"]).into()),
         ("T-0001", detailed.into()),
         ("T-0001", resolved("by P-0012")),
-        ("T-0001", step("execution", "after #70")),
-        ("T-0001", step("execution", "T\u{200b}-0008 waits")),
+        ("T-0001", step(Step::Execution, "after #70")),
+        ("T-0001", step(Step::Execution, "T\u{200b}-0008 waits")),
         ("T-0004", taken("Prices")),
     ];
     for (task, body) in hidden {
@@ -488,7 +481,7 @@ fn a_member_named_after_a_listed_task_shows_nowhere() {
         "local_manager",
         assigned("developer", "local_fix", "t8-fix"),
     );
-    page.log("T-0001", 2, "local_fix", step("execution", ""));
+    page.log("T-0001", 2, "local_fix", step(Step::Execution, ""));
     page.log("T-0002", 0, "local_manager", created());
     page.log("T-0002", 3, "local_manager", assigned("developer", "local_fix", ""));
     page.log("T-0001", 4, "local_dev", linked(OPEN));

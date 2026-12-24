@@ -7,8 +7,9 @@ use std::sync::{Arc, Mutex};
 use co_core::company::OWNER_WORD;
 use co_core::daemon::Serves as _;
 use co_core::{PrState, PullRequestRef, Refusal, Repo, WATCHER};
+use co_fixtures::github::nothing_before;
 use co_fixtures::tasks::{AT, HEAD, Stopped};
-use co_github::{Act, Before, MergeMethod, Seen};
+use co_github::{Act, MergeMethod, Seen};
 use co_messages::messages::record::{Merged, PrHold, Record, SelfMergeEnded, SelfMergeOff, SelfMergeStarted, Switch};
 use co_messages::queue::SelfMergeSwitch;
 use co_page::link::PrLink;
@@ -156,15 +157,7 @@ fn alone(url: &str, moment: &str, seen: Seen) -> [Record; 2] {
             approves: false,
         },
         approved: vec!["ann".to_owned()],
-        before: Before {
-            at,
-            by: None,
-            program: false,
-            newest: None,
-            approvals: Vec::new(),
-            base: None,
-            draft: false,
-        },
+        before: nothing_before(at),
     };
     [
         Record::SelfMergeStarted(start),
