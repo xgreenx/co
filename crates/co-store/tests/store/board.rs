@@ -761,24 +761,26 @@ fn the_table_asks_github_only_for_prs_the_store_does_not_hold_as_merged() -> Out
     Ok(())
 }
 
-/// A link the store spells in capitals shows the state GitHub tells of its PR. Break: look the state up by the link as
-/// the store spells it.
+/// A link the store spells in capitals is shown in its one spelling, with the state GitHub tells of its PR. Break: keep
+/// the capitals of a stored link.
 #[test]
 fn a_link_spelt_in_capitals_shows_its_pr_s_state() -> Outcome {
     let folder = Folder::open()?;
     let task = folder.create("Gate dry run")?;
     let spelt = "https://github.com/Ada/Company/pull/9";
     let linked = PrLinked {
-        url: pull(spelt),
+        url: pull(URL),
         author: String::new(),
     };
     folder.append(&task, "manager", linked, None)?;
+    let log = folder.store.root().join(&task).join("events.jsonl");
+    fs::write(&log, fs::read_to_string(&log)?.replace(URL, spelt))?;
     let mut github = FakeGitHub::new();
     github.states.insert(URL.into(), PrState::Closed);
 
     let table = Table::of(&folder.store, &github, Path::new(LOG), &BTreeMap::new())?.to_string();
 
-    assert_eq!(table.lines().nth(1), Some(format!("  {spelt}  closed").as_str()));
+    assert_eq!(table.lines().nth(1), Some(format!("  {URL}  closed").as_str()));
     Ok(())
 }
 
