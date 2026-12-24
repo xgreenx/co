@@ -1,6 +1,6 @@
 // The orbits as thin lines, and fine dust round the viewer at every depth, by which he sees that he moves.
 
-import { BufferAttribute, BufferGeometry, Group, Mesh, PlaneGeometry, Points, ShaderMaterial, Vector3, Vector4 } from '../three/three.js'
+import { BufferAttribute, BufferGeometry, DoubleSide, Group, Mesh, PlaneGeometry, Points, ShaderMaterial, Vector3, Vector4 } from '../three/three.js'
 import { numbers } from './numbers.js'
 import { colour, MIXED } from './look/square.js'
 
@@ -52,6 +52,7 @@ export function ground() {
     new PlaneGeometry(2, 2).rotateX(-Math.PI / 2),
     new ShaderMaterial({
       ...MIXED,
+      side: DoubleSide,
       depthTest: false,
       uniforms: { rings, hole, tone: { value: colour('#7fb4cc') } },
       vertexShader: `varying vec2 at; void main() { vec4 world = modelMatrix * vec4(position, 1.); at = world.xz; gl_Position = projectionMatrix * viewMatrix * world; }`,
@@ -70,13 +71,13 @@ export function ground() {
       orbits.scale.setScalar(Math.max(...radii) * 1.02)
     },
     /**
-     * @param {{ x: number, z: number, far: number }} at
+     * @param {{ x: number, y: number, z: number, far: number }} at
      * @param {number} dots of the screen in a px
      * @param {{ x: number, z: number, wide: number } | undefined} ring of the planet he is near: the orbit's line ends there
      */
-    frame({ x, z, far }, dots, ring) {
+    frame({ x, y, z, far }, dots, ring) {
       hole.value.set(ring?.x ?? 0, ring?.z ?? 0, ring?.wide ?? 0)
-      uniforms.middle.value.set(x, 0, z)
+      uniforms.middle.value.set(x, y, z)
       uniforms.far.value = far
       uniforms.dots.value = dots
     },

@@ -20,6 +20,7 @@ const draw = () => Array.from(crypto.getRandomValues(new Uint8Array(16)), (byte)
  * @property {() => Word | null} make the word of the fields as they stand; null while something is missing
  * @property {boolean} [waits] it is about something that waits on the owner
  * @property {() => void} [said] runs once it is written down
+ * @property {boolean} [brief] closes once it is written down: the place it was opened from says so
  */
 
 /**
@@ -44,7 +45,7 @@ export function form(ask, send) {
   return open
 
   /** Opens a form with fields; one without them goes out at once. @param {Form} asked */
-  function open({ title, note, fields = [], make, waits = false, said }) {
+  function open({ title, note, fields = [], make, waits = false, said, brief = false }) {
     dialog.classList.toggle('calm', !waits)
     const head = el('h2', '', title)
     head.id = 'say-title'
@@ -118,7 +119,10 @@ export function form(ask, send) {
         return tell('No answer came. Sent again, it still counts once.', button('Close', close), again)
       }
       if ('refused' in answer) return stays(answer.refused)
+      // Another form may stand there by now.
+      if (brief && head.isConnected) dialog.close()
       said?.()
+      if (brief) return
       const end = button('Close', close)
       const { id: word, sentence, undoable } = answer.said
       const undo = () => open({ title: 'Take it back', make: () => ({ says: 'undo', word }) })

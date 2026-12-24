@@ -3,6 +3,7 @@
 use std::process::{Command, ExitCode, Stdio};
 
 use co_cli::cmd::page::{PageAdd, PageCommand};
+use co_core::Way;
 use co_messages::door::{Browser, BrowserHere, Closed, EnrollRoute, Enrolled, Knock, Listed, ProofKind, SignedIn};
 use serde::Serialize;
 
@@ -43,13 +44,19 @@ fn the_list_names_each_proof_and_browser_and_how_a_closed_page_opens() {
             since: AT.parse().expect("a moment"),
         },
         knock: knock(),
+        way: Way::Inside,
         showed: [mail.clone(), ProofKind::Passkey].into(),
         used: AT.parse().expect("a moment"),
         is_in: false,
     };
+    let away = BrowserHere {
+        way: Way::Internet,
+        is_in: true,
+        ..known.clone()
+    };
     let list = SignedIn {
         proofs: vec![listed(1, mail), listed(2, ProofKind::Passkey)],
-        browsers: vec![known],
+        browsers: vec![known, away],
         closed: Some(Closed {
             since: AT.parse().expect("a moment"),
             code: "K7P4-Q2MX".parse().expect("a code"),
@@ -61,7 +68,8 @@ fn the_list_names_each_proof_and_browser_and_how_a_closed_page_opens() {
         format!(
             "closed to the internet since {AT}: it opens once the owner types K7P4-Q2MX\n- the account at mail (1), since \
              {AT}\n- a passkey (2), since {AT}\n- known: {browser}, since {AT}, last used {AT}, with the account at mail \
-             and a passkey\n"
+             and a passkey\n- Over the internet: signed in: {browser}, since {AT}, last used {AT}, with the account at \
+             mail and a passkey\n"
         )
     );
 }

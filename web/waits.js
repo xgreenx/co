@@ -1,7 +1,7 @@
 // The page of all that waits on the owner: each opens where it stands.
 
-import { called, el, moment, once, redraw } from './dom.js'
-import { listed, whole } from './waiting.js'
+import { called, el, moment, once, swap } from './dom.js'
+import { answer, listed, whole } from './waiting.js'
 
 /** @import { Parts } from './answers.js' */
 /** @import { buttons } from './press.js' */
@@ -74,11 +74,8 @@ export function waits(view, acts, above, says) {
         const its = parts.tasks?.tasks.find((one) => one.id === wait.task)
         task.textContent = [...(its ? [called(its)] : []), ...(wait.answered ? ['answered'] : [])].join(' · ')
         item.classList.toggle('answered', !!wait.answered)
-        const fresh = el('div', '', ...(wait.answered ? [el('p', '', `You answered at ${moment(wait.answered.at)}${wait.answered.words ? `: “${wait.answered.words}”` : '.'}`)] : []), ...whole(wait, parts, wait.n === undefined ? undefined : acts.of(wait.n, item.open)), ...says.wait(wait))
-        // The same words stay as they are. The press button keeps the keyboard when its words change: it takes no held key.
-        if (!fresh.isEqualNode(body)) {
-          redraw(body, () => body.replaceChildren(...fresh.childNodes), (had) => (had.matches('.press') ? body.querySelector('button.press') : null) ?? item.querySelector('summary'))
-        }
+        const fresh = el('div', '', ...answer(wait), ...whole(wait, parts, wait.n === undefined ? undefined : acts.of(wait.n, item.open)), ...says.wait(wait))
+        swap(body, fresh, item.querySelector('summary'))
         if (place.children[i] !== item) place.insertBefore(item, place.children[i] ?? null)
         if (first && (named && keys.has(named) ? wait.key === named : i === 0)) item.open = true
       })
