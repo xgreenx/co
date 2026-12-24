@@ -193,6 +193,10 @@ impl Settles for NoParks {
         false
     }
 
+    fn asked(&self, _: &str, _: &PullRequestRef) -> bool {
+        false
+    }
+
     fn waited(&self) -> Vec<PullRequestRef> {
         Vec::new()
     }
@@ -1422,8 +1426,11 @@ fn a_linker_told_of_the_merge_before_its_freed_prs_were_read_is_asked_the_clean_
     assert_eq!(watched.next(), watched.reviewed());
 }
 
-/// Break: key what was told by the PR and the head alone, and the second reviewer hears nothing; drop the look at the
-/// log, and the next daemon tells both again; tell the PR's author, and its notice comes between them.
+/// The word that CI passed at the head rides to the author and to each reviewer it left behind, and wakes the one with
+/// an open ask for the PR's review; an ask for another PR's wakes nobody. Break: wake at any open ask, or at none; key
+/// what was told by the PR and the head alone, and the second reviewer hears nothing; drop the look at the log, and the
+/// next daemon tells both again; tell the PR's author, and its notice comes between them; tell the author alone that
+/// CI passed, and no reviewer hears it.
 #[test]
 fn a_push_tells_each_reviewer_it_left_behind_how_to_read_what_changed_once() {
     let judged = |folder: &TaskFolder, task: &Task| {
@@ -1435,7 +1442,16 @@ fn a_push_tells_each_reviewer_it_left_behind_how_to_read_what_changed_once() {
         ci: [(URL.to_owned(), ci(RollupState::Success, &[]))].into(),
         ..open_at(HEAD)
     };
-    let watched = Watched::with(github, false, judged);
+    let folder = tempfile::tempdir().expect("a folder");
+    let asks = [
+        review_asked("M-200000", "local_architect", URL),
+        review_asked("M-200001", "local_peer", &pr(12)),
+    ];
+    let settles: Arc<dyn Settles> = Arc::new(RoomNotices {
+        room: folder.room(&asks),
+        clock: Arc::new(Stopped),
+    });
+    let watched = Watched::settling(github, false, judged, Arc::clone(&settles));
 
     watched.event(Kind::PullRequest, Some(9));
     assert_eq!(watched.next(), watched.past("local_architect"));
@@ -1444,11 +1460,49 @@ fn a_push_tells_each_reviewer_it_left_behind_how_to_read_what_changed_once() {
     watched.event(Kind::PullRequestReview, Some(9));
     assert_eq!(watched.next(), watched.reviewed());
 
-    let again = watched.again();
+    let again = Worker::start(&watched.ground, watched.folder.routing(), false, settles);
     again.event(Kind::PullRequest, Some(9));
     again.event(Kind::CheckSuite, Some(9));
-    let (_, passed, _) = again.next();
-    assert_eq!(passed, format!("{}: {URL}: CI passed at 0123456", watched.task));
+    let passed = format!("{}: {URL}: CI passed at 0123456", watched.task);
+    assert_eq!(again.next(), ("local_developer".to_owned(), passed.clone(), Wake::Ride));
+    for (reviewer, wake) in [("local_architect", Wake::Now), ("local_peer", Wake::Ride)] {
+        let waited = format!("{passed}, past your verdict");
+        assert_eq!(again.next(), (reviewer.to_owned(), waited, wake));
+    }
+}
+
+/// Break: tell the reviewers of a draft, or of a PR its task records as merged, that CI passed.
+#[test]
+fn passed_ci_of_a_draft_or_a_merged_pr_is_told_to_no_reviewer() {
+    for (draft, state) in [(true, PrState::Open), (false, PrState::Merged)] {
+        let github = FakeGitHub {
+            ci: [(
+                URL.to_owned(),
+                Ci {
+                    draft,
+                    ..ci(RollupState::Success, &[])
+                },
+            )]
+            .into(),
+            ..open_at(HEAD)
+        };
+        let judged = |folder: &TaskFolder, task: &Task| {
+            folder.approve(&task.id, "local_peer", BEFORE);
+            let settled = PrSettled {
+                url: URL.to_owned(),
+                state,
+            };
+            let settled = folder.append(&task.id, &session("co-watch"), settled.into(), None);
+            settled.expect("a settle");
+        };
+        let watched = Watched::with(github, false, judged);
+
+        watched.event(Kind::CheckSuite, Some(9));
+        watched.event(Kind::PullRequestReview, Some(9));
+
+        assert_eq!(watched.next().0, "local_developer");
+        assert_eq!(watched.next(), watched.reviewed());
+    }
 }
 
 /// Break: take a label, or a push of a PR nobody judged, for news of any kind, and GitHub is asked for its state.
@@ -3129,17 +3183,21 @@ impl MailroomFolder for TempDir {
     }
 }
 
-/// An ask from the team lead to the developer, which the developer parked until `pr` settles.
-fn parked_until(pr: &str) -> [Record; 2] {
-    let at: At = AT.parse().expect("a moment");
-    let ask = Sent {
-        id: "M-200000".parse().expect("an id"),
-        at,
+/// The team lead's ask `id` to `member` for the review of `pr`.
+fn review_asked(id: &str, member: &str, pr: &str) -> Record {
+    Record::Sent(asked(id, member, format!("Please read {pr}.")))
+}
+
+/// The team lead's ask `id` to `member`.
+fn asked(id: &str, member: &str, text: String) -> Sent {
+    Sent {
+        id: id.parse().expect("an id"),
+        at: AT.parse().expect("a moment"),
         sender: "local_lead".into(),
         name: "lead-1".into(),
-        to: vec!["local_developer".into()],
-        address: "local_developer".into(),
-        text: "Which base?".into(),
+        to: vec![member.to_owned()],
+        address: member.to_owned(),
+        text,
         meeting: None,
         notice: false,
         no_deadline: false,
@@ -3150,11 +3208,16 @@ fn parked_until(pr: &str) -> [Record; 2] {
         follows: None,
         offer: false,
         wake: None,
-    };
+    }
+}
+
+/// An ask from the team lead to the developer, which the developer parked until `pr` settles.
+fn parked_until(pr: &str) -> [Record; 2] {
+    let ask = asked("M-200000", "local_developer", "Which base?".into());
     let park = Parked {
         id: ask.id,
         by: "local_developer".into(),
-        at,
+        at: ask.at,
         until: Until::Settled(pr.parse().expect("a PR")),
         reason: "Waits on 12.".into(),
     };
