@@ -141,8 +141,8 @@ impl Desk {
             browser: label(name),
             ..safari()
         };
-        let sign_in = |holds, shown| self.page.sign_in(knock.clone(), holds, shown);
-        let first = sign_in(&Holds::default(), self.mail()).expect("it is on the list");
+        let sign_in = |holds: Holds, shown| self.page.sign_in(knock.clone(), &holds, shown);
+        let first = sign_in(Holds::default(), self.mail()).expect("it is on the list");
         let Stood::OneMore { halfway, .. } = first else {
             panic!("one kind is not enough");
         };
@@ -150,7 +150,7 @@ impl Desk {
             halfway: Some(halfway),
             known: None,
         };
-        let Stood::In { passes, .. } = sign_in(&holds, self.passkey()).expect("it is on the list") else {
+        let Stood::In { passes, .. } = sign_in(holds, self.passkey()).expect("it is on the list") else {
             panic!("two kinds are enough");
         };
         passes
