@@ -90,8 +90,8 @@ impl<D: Daemon + Sync> Server<D> {
         }
     }
 
-    /// Serves `listener`, to which the proxy brings what comes by `way`, until the listener fails: each connection on its own
-    /// thread, at most [`CONNECTIONS`] at once.
+    /// Serves `listener`, to which the proxy brings what comes by `way`, until the listener fails: each connection on its
+    /// own thread, at most [`CONNECTIONS`] at once.
     pub fn serve(&self, way: Way, listener: &UnixListener) -> io::Error {
         let doorway = &Doorway {
             server: self,
