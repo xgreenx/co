@@ -3,7 +3,7 @@
 
 use std::path::Path;
 
-use co_core::{Sha, Subject};
+use co_core::{Sha, Subject, Verdict};
 use co_fixtures::Suite;
 use co_fixtures::github::FakeGitHub;
 use co_fixtures::tasks::{HEAD, REPO, URL, commit_id, pull, subject};
@@ -182,8 +182,7 @@ impl Case {
             pr: &pull(URL),
             sha: &self.head,
         };
-        let asked = self.desk.co(key).ask_author(&self.github, at, given.as_ref())?;
-        Ok(asked.map(|asked| asked.to_string()).unwrap_or_default())
+        Ok(self.desk.co(key).ask_author(&self.github, at, given.as_ref())?)
     }
 
     /// An approve of `key` with `findings` and `answers`, weighed.
@@ -194,10 +193,11 @@ impl Case {
         };
         let path = self.suite.root().join("review.json");
         std::fs::write(&path, serde_json::to_string(&review)?)?;
-        self.weighed(key, &path)
+        self.weighed(key, &path, &[])
     }
 
-    fn weighed(&self, key: &str, review: &Path) -> Outcome<Weighed> {
+    /// The verdict of `review` weighed, and recorded where it judges an answer and nothing refuses it.
+    fn weighed(&self, key: &str, review: &Path, checks: &[String]) -> Outcome<Weighed> {
         let typed = Findings::load(review)?;
         let live = Live::read(&self.github, self.desk.config(), &pull(URL), Some(&self.head));
         let judgment = Judgment {
@@ -205,7 +205,7 @@ impl Case {
             subject: &self.nine,
             decision: None,
             sha: Some(&self.head),
-            checks: &[],
+            checks,
             note: "",
             on_behalf: None,
             name: "",
@@ -213,9 +213,17 @@ impl Case {
             live: live.as_ref(),
             typed: Some(&typed),
             words: &[],
+            judged: &[],
             clone: None,
         };
-        Ok(self.desk.co(key).weigh(&self.github, &judgment)?)
+        let weighed = self.desk.co(key).weigh(&self.github, &judgment)?;
+        if weighed.refused.is_none() && !weighed.judged.is_empty() {
+            self.desk.co(key).verdict(&Judgment {
+                judged: &weighed.judged,
+                ..judgment
+            })?;
+        }
+        Ok(weighed)
     }
 
     /// Why the peer's approve with `answers` is refused; empty where it goes through.
@@ -295,7 +303,11 @@ fn a_judgement_ends_with_its_answer_and_a_finding_with_its_head() -> Outcome {
         },
         HELD[1],
     ];
-    let weighed = case.weigh("peer", &[DROPPED], &found)?;
+    let dropped = Found {
+        place: "src/net.rs:1",
+        ..DROPPED
+    };
+    let weighed = case.weigh("peer", &[dropped], &found)?;
     assert!(weighed.refused.is_none(), "{weighed:?}");
     case.push(&"b".repeat(40), ONE);
     let why = case.refused(&[])?;
@@ -323,6 +335,61 @@ fn a_mode_that_tells_refuses_nothing_and_off_asks_nothing() -> Outcome {
     let off = Case::open("off")?;
     assert_eq!(off.link("developer", None)?, "");
     assert_eq!(off.weigh("peer", &[], &[])?.said, "");
+    Ok(())
+}
+
+/// Break: record the judgements before the verdict.
+#[test]
+fn a_refused_verdict_leaves_no_judgement() -> Outcome {
+    let case = Case::open("held")?;
+    case.link("developer", Some(&ANSWERS))?;
+    let review = Review {
+        doc: Doc::of("approve", &[]),
+        answers: &HELD,
+    };
+    let path = case.suite.root().join("review.json");
+    std::fs::write(&path, serde_json::to_string(&review)?)?;
+    let misnamed = [format!("{}none", Verdict::COVERS)];
+    let refused = case.weighed("peer", &path, &misnamed).err().map(|e| e.to_string());
+    assert!(refused.is_some_and(|why| why.contains("--checks")));
+    assert!(case.refused(&[])?.contains("silent of calls"));
+    assert_eq!(case.refused(&HELD)?, "");
+    Ok(())
+}
+
+/// GitHub or the record that doesn't answer holds up nothing in `told`, and is an error in `held`.
+///
+/// Break: pass the error on in `told`.
+#[test]
+fn a_mode_that_tells_goes_on_where_nobody_answers() -> Outcome {
+    for mode in ["told", "held"] {
+        let mut case = Case::open(mode)?;
+        case.github.files.clear();
+        let linked = case.link("developer", None).map_err(|e| e.to_string());
+        let answered = case.link("developer", Some(&ANSWERS));
+        assert!(answered.is_err(), "answers are lost in silence");
+
+        let mut case = Case::open(mode)?;
+        case.link("developer", None)?;
+        let record = case
+            .desk
+            .store()
+            .root()
+            .join(&case.desk.task)
+            .join(TaskFile::Answers.name());
+        std::fs::write(record, "{\n")?;
+        case.push(HEAD, ONE);
+        let weighed = case.weigh("peer", &[], &[]).map_err(|e| e.to_string());
+        if mode == "held" {
+            assert!(linked.is_err() && weighed.is_err(), "{linked:?} {weighed:?}");
+            continue;
+        }
+        let weighed = weighed?;
+        assert!(weighed.refused.is_none(), "{weighed:?}");
+        for said in [linked?, weighed.said] {
+            assert!(said.starts_with("not asked about its calls"), "{said}");
+        }
+    }
     Ok(())
 }
 

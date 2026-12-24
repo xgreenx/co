@@ -16,6 +16,7 @@ use co_store::store::{ReadStore, Write};
 use co_store::task::{SinceSize, Task, TaskFile, Tasks};
 use thiserror::Error;
 
+use crate::answers::AnswerRow;
 use crate::change::{Checkout, SinceError, SinceRead, Step};
 use crate::company::{Company, CompanyError};
 use crate::findings::Findings;
@@ -49,6 +50,8 @@ pub struct Judgment<'a> {
     pub typed: Option<&'a Findings>,
     /// The messages the typed review names as the team lead's word on a finding, with the member that sent each.
     pub words: &'a [Word],
+    /// The judgements of the author's answers that go into the record with the verdict ([`Company::weigh`]).
+    pub judged: &'a [AnswerRow],
     /// The clone a typed read since the reviewer's own last verdict is measured in.
     pub clone: Option<&'a Path>,
 }
@@ -320,6 +323,7 @@ impl Company<'_> {
         self.carried(|company| {
             store.write(|write| {
                 let task = company.judge(write, asked, subject, decision)?;
+                write.add_task_rows(asked.task_id, asked.judged, "judged")?;
                 let settled = subject
                     .pull_request()
                     .zip(asked.live)

@@ -15,7 +15,7 @@ use crate::outside::{CallId, CallKind, OutsideCall, QuestionName};
 mod asking;
 mod given;
 
-pub use asking::{AskedAt, AskedOfAuthor, Ring, Weighed};
+pub use asking::{AskedAt, Ring, Weighed};
 pub(crate) use given::Entry;
 pub use given::{Given, GivenAnswers, GivenAnswersError, GivenGrounds};
 
