@@ -6,10 +6,10 @@ use std::str::FromStr;
 
 use co_core::company::OWNER;
 use co_core::{
-    Assigned, At, Body, Build, CODE_OWNER, CompanyRoles, Config, ConfigError, DEVELOPER, DecisionId, Event, GateName,
-    Joined, KeptBack, LearnedOwed, MANAGER, MergesWithoutOwner, Moved, Orbit, Pinned, PullRequestRef, REVIEWER,
-    Refusal, Released, Repo, ReposAdded, ReposRemoved, SECURITY_AUDITOR, SessionRecords, Sha, TEAM_LEAD, Taken, TaskId,
-    Unassigned,
+    Assigned, At, Body, Build, CODE_OWNER, Chatted, CompanyRoles, Config, ConfigError, DEVELOPER, DecisionId, Event,
+    GateName, Joined, KeptBack, LearnedOwed, MANAGER, MergesWithoutOwner, Moved, Orbit, Pinned, PullRequestRef,
+    REVIEWER, Refusal, Released, Repo, ReposAdded, ReposRemoved, SECURITY_AUDITOR, SessionRecords, Sha, TEAM_LEAD,
+    Taken, TaskId, Unassigned,
 };
 use co_github::{GitHubError, GitReads, PinState};
 use co_ledger::LogError;
@@ -112,6 +112,8 @@ pub struct NewTask<'a> {
     pub repos: &'a [String],
     /// The commit of the company's checkout its prompts come from.
     pub pin: &'a Pin,
+    /// The message of a chat that gave it, if one did.
+    pub chatted: Option<&'a Chatted>,
 }
 
 impl Pin {
@@ -544,10 +546,15 @@ impl Company<'_> {
     }
 
     /// Opens the task `new`, which this session manages. Only the manager of an open task opens one; an empty store takes
-    /// its first from any session. Refuses a title that holds a credential, and a pin that `checkout` does not find on
-    /// origin's main in the `main` checkout, since only main's commits passed review.
+    /// its first from any session. One message of a chat gives one task. Refuses a title that holds a credential, and a
+    /// pin that `checkout` does not find on origin's main in the `main` checkout, since only main's commits passed review.
     pub fn new_task(&mut self, new: &NewTask<'_>, checkout: &impl GitReads, main: &Path) -> Result<Task, CompanyError> {
-        let NewTask { title, repos, pin } = *new;
+        let NewTask {
+            title,
+            repos,
+            pin,
+            chatted,
+        } = *new;
         self.clean(title)?;
         let names = named_repos(repos)?;
         let Pin(commit) = pin;
@@ -586,8 +593,20 @@ impl Company<'_> {
                 ))
                 .into());
             }
+            let given = |task: &Task| {
+                task.chatted
+                    .as_ref()
+                    .is_some_and(|of| Some(&of.message) == chatted.map(|of| &of.message))
+            };
+            if let Some(task) = listing.tasks.iter().find(|task| given(task)) {
+                return Err(Refusal::new(format!("{} is open for that message already.", task.id)).into());
+            }
             let build = self.build;
             let task = write.create(title, &names, self.writer(), build)?;
+            // In the write that opens it: a task without it would never be told of in its thread.
+            if let Some(chatted) = chatted {
+                self.append(write, &task.id, chatted.clone().into(), None)?;
+            }
             let pinned = Pinned { commit: commit.clone() };
             self.append(write, &task.id, pinned.into(), None)
         })

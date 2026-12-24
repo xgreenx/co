@@ -164,6 +164,7 @@ impl Board {
             going: false,
             change: None,
             branch: None,
+            workflow: None,
         }
     }
 

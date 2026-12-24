@@ -10,7 +10,7 @@ use std::process::ExitCode;
 use clap::{Args, Subcommand};
 use co_adapters::config::HarnessToml;
 use co_command::ghapp::AppConfig;
-use co_core::{Acts, Build, Config, MainRow, Refusal};
+use co_core::{Acts, Build, Config, MainRow, Refusal, SlackSettings};
 use co_disk::DiskRules;
 use co_docker::DockerRules;
 use co_github::Runnable as _;
@@ -179,6 +179,8 @@ pub enum Setting {
     Scopes,
     /// The members whose Bash lines are put right where zsh would misread them.
     Shell,
+    /// Who may ask and give tasks through the application in Slack, and what an answer may draw on and cost.
+    Slack,
     /// The hints a session gets at a certain command or output.
     Triggers,
     /// The tool servers of a woken member.
@@ -187,7 +189,7 @@ pub enum Setting {
 
 impl Setting {
     /// Every one of them.
-    pub const ALL: [Setting; 29] = [
+    pub const ALL: [Setting; 30] = [
         Setting::Acts,
         Setting::Alerts,
         Setting::App,
@@ -215,6 +217,7 @@ impl Setting {
         Setting::Runs,
         Setting::Scopes,
         Setting::Shell,
+        Setting::Slack,
         Setting::Triggers,
         Setting::Wake,
     ];
@@ -249,6 +252,7 @@ impl Setting {
             Setting::Runs => "runs.toml",
             Setting::Scopes => "scopes.toml",
             Setting::Shell => "shell.toml",
+            Setting::Slack => "slack.toml",
             Setting::Triggers => "triggers.toml",
             Setting::Wake => "wake.toml",
         }
@@ -270,6 +274,7 @@ impl Setting {
                 | Setting::Recall
                 | Setting::Scopes
                 | Setting::Shell
+                | Setting::Slack
                 | Setting::Triggers
         )
     }
@@ -345,6 +350,7 @@ impl Setting {
             Setting::Roles => drop(WeeklyRuns::schedules(build)?),
             Setting::Runs => drop((Watched::all(build)?, MainRow::all(build)?)),
             Setting::Shell => drop(ShellToml::of(build)?),
+            Setting::Slack => drop(build.read::<SlackSettings>(self.file())?),
             Setting::Triggers => drop(Table::of(build)?),
             Setting::Wake => drop(WakeServers::of(build)?),
         }

@@ -145,6 +145,12 @@ impl Inbox {
             .for_each(|a| a.parked = Some(instead.clone()));
     }
 
+    /// Its asks parked until `event`, in the order logged.
+    pub(crate) fn until<'i>(&'i self, event: &'i Until) -> impl Iterator<Item = MessageId> + 'i {
+        let parked = self.asks.iter().filter(|a| a.parked.as_ref() == Some(event));
+        parked.map(|a| a.sent.id)
+    }
+
     /// Returns each ask parked until `event` to the queue: the event came.
     pub(crate) fn returned(&mut self, event: &Until) {
         self.asks

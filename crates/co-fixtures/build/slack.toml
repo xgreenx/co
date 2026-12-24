@@ -1,0 +1,35 @@
+# Who may ask and who may give tasks through the company's application in Slack: `none`, `read` or `write`, which gives
+# tasks too. Without this file the company has no application there.
+[default]
+company = "read"
+outside = "none"
+channels = "write"
+
+[[workspace]]
+id = "T0EXAMPLE"
+
+[[group]]
+name = "leads"
+may = "write"
+people = [{ id = "T0EXAMPLE/U0ADA", name = "Ada" }]
+
+# What an answer may draw on, `.` for the whole repository; `work` is for the direct messages of those who give tasks.
+[[source]]
+repository = "acme/site"
+paths = ["docs"]
+at = "main"
+level = "company"
+
+# What answering may cost.
+[limits]
+person_an_hour = 10
+day = 60
+kept_for_writers = 20
+tasks_a_day = 20
+task_characters = 4000
+at_once = 3
+dollars_an_answer = 0.05
+answer_within = "3m"
+
+[answers]
+model = "claude-haiku-5-5"
