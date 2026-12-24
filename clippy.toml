@@ -12,3 +12,8 @@ disallowed-types = [
 ]
 # The crates whose items may be named by their path where they are used; another crate's are imported.
 absolute-paths-allowed-crates = ["core", "std", "tracing"]
+allow-unwrap-in-tests = true
+allow-expect-in-tests = true
+allow-print-in-tests = true
+allow-panic-in-tests = true
+allow-indexing-slicing-in-tests = true
