@@ -1161,8 +1161,9 @@ impl Unsettled {
     }
 }
 
-/// Break: judge the second PR by the look before the first merged, and it is refused; look again though nothing merged,
-/// and the one in front is no longer refused.
+/// GitHub works out anew whether the second PR merges once the first did. Break: judge the second PR by the look before
+/// the first merged, or look again without a wait for GitHub, and it is refused; look again though nothing merged, and
+/// the one in front is no longer refused.
 #[test]
 fn a_pr_the_one_before_it_frees_merges_in_the_same_call() -> Outcome {
     for (first, second, refused) in [
@@ -1171,12 +1172,15 @@ fn a_pr_the_one_before_it_frees_merges_in_the_same_call() -> Outcome {
     ] {
         let mut unsettled = Unsettled::open(0)?;
         let clean = unsettled.github.merge_state.clone();
-        let mut before = clean.clone();
-        before
-            .get_mut(Unsettled::OTHER)
-            .ok_or("the second PR's merge state")?
-            .status = MergeStatus::Dirty;
-        unsettled.github.merge_states_first = Mutex::new(vec![before; 2].into());
+        let other = |status| -> Outcome<BTreeMap<String, MergeState>> {
+            let mut states = clean.clone();
+            let state = states.get_mut(Unsettled::OTHER).ok_or("the second PR's merge state")?;
+            state.status = status;
+            Ok(states)
+        };
+        let before = other(MergeStatus::Dirty)?;
+        let firsts = [before.clone(), before, other(MergeStatus::Unknown)?];
+        unsettled.github.merge_states_first = Mutex::new(firsts.into());
         let refusals = unsettled.refusals_of([first, second])?;
         let was: Vec<bool> = refusals.iter().map(Option::is_some).collect();
         assert_eq!(was, refused, "{refusals:?}");

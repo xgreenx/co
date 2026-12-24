@@ -1105,7 +1105,7 @@ struct Index {
     asking: bool,
     /// The messages answered.
     answered: HashSet<MessageId>,
-    /// The messages a notice answered and left open, as it does a merge line.
+    /// The messages a notice answered and left open, as it does a merge line, and the asks they were handed on as.
     noted: HashSet<MessageId>,
     /// The messages that ask one of their recipients for an answer.
     asked: HashSet<MessageId>,
@@ -1217,6 +1217,9 @@ impl Index {
                     // A hand: the handed ask is answered when the ask it logged is, so a park waits for that one.
                     Some(reply) if self.asking => {
                         self.handed.insert(reply, sent.id);
+                        if self.noted.contains(&reply) {
+                            self.noted.insert(sent.id);
+                        }
                         self.passed(&Until::Answer(reply), Until::Answer(sent.id));
                     }
                     Some(_) | None => {}

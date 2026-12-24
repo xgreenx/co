@@ -212,3 +212,57 @@ fn a_notice_leaves_a_merge_line_open_and_an_answer_ends_it() {
     assert_eq!(answer("Its base is red: send it again.", false), None);
     assert_eq!(open(), (false, 0));
 }
+
+/// Break: leave the handed ask out of what a notice answered, and a line its merger wants to look at merges by itself
+/// once it is handed on.
+#[test]
+fn a_line_a_notice_answered_stays_a_person_s_to_merge_before_and_after_a_hand() {
+    for noted_first in [true, false] {
+        let desk = Desk::new();
+        let pr: PullRequestRef = "https://github.com/ada/company/pull/12".parse().expect("a PR");
+        let line = Outgoing {
+            address: "me".to_owned(),
+            text: format!("Merge {pr}."),
+            kind: Kind::Ask,
+            no_deadline: false,
+            merge: Some(MergeAsk {
+                pr: pr.clone(),
+                sha: "1".repeat(40),
+                tested_on: "2".repeat(40),
+                joint: false,
+                unnamed: None,
+                by_itself: Some(ByItself { after: Vec::new() }),
+            }),
+        };
+        let line = Desk::ask::<SendRoute, _>(desk.sending.clone(), LEAD, &line)
+            .expect("a merge line")
+            .id;
+        let note = |who, item, to: &str| {
+            let note = Resolve::Re {
+                item,
+                to: to.to_owned(),
+                text: "Wait, I look at it.".to_owned(),
+                notice: true,
+                ask: false,
+            };
+            desk.resolved(who, note);
+        };
+        let last = || desk.room.read(|mailroom| mailroom.last_merge_lines(&pr).count());
+        assert_eq!(last(), 1);
+        if noted_first {
+            note(ME, line, "lead-1");
+        }
+        let hand = Resolve::Hand {
+            item: line,
+            to: member_name("other"),
+            text: "read it first".to_owned(),
+        };
+        let handed = desk.resolved(ME, hand).id;
+        if !noted_first {
+            assert_eq!(last(), 1, "a hand alone keeps it");
+            note(OTHER, handed, "me");
+        }
+        assert_eq!(last(), 0, "noted first: {noted_first}");
+        assert!(desk.room.read(|mailroom| mailroom.waits_on(&pr)));
+    }
+}
