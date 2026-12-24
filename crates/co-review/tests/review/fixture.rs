@@ -181,6 +181,11 @@ impl Desk {
         }
     }
 
+    /// The config the company reads.
+    pub(crate) fn config(&self) -> &Config {
+        &self.config
+    }
+
     /// A new task `title` on the company's repo, which the manager opens; its id.
     pub(crate) fn open_task(&self, title: &str) -> Outcome<String> {
         let manager = member("manager");
@@ -229,6 +234,15 @@ impl Desk {
         let security = self.config.routing.importance.entry("security".to_owned()).or_default();
         security.push(roles.iter().map(|role| (*role).to_owned()).collect());
         self
+    }
+
+    /// The merge gate with `table` added to its approvals.toml.
+    pub(crate) fn with_merge_table(mut self, table: &str) -> Outcome<Desk> {
+        let approvals = format!("{}\n{table}", self.build.text("approvals.toml")?);
+        self.config = self
+            .config
+            .with_merge_gate(&approvals, &self.build.text("routing.toml")?)?;
+        Ok(self)
     }
 
     /// The staffed task on a second repo, [`SECOND_REPO`].

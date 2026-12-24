@@ -1,13 +1,14 @@
 //! Who does an act: `co` on an account, or a program of the company's own. Whatever a doer says, GitHub is read after it.
 
-use std::fs::{self, File, TryLockError};
+use std::fs;
 use std::io;
-use std::os::fd::{AsFd, BorrowedFd};
+use std::os::fd::{AsFd as _, BorrowedFd};
 use std::path::PathBuf;
 use std::time::Duration;
 
 use co_core::company::{APP_LOGIN, OWNER_LOGIN};
 use co_core::{Account, At, Clock, Doer, Repo, RunError};
+use co_sys::FileLock;
 use jiff::Timestamp;
 
 use crate::act::program::Programs;
@@ -44,25 +45,6 @@ pub struct Doers<'a, S, C> {
     pub clock: C,
 }
 
-/// The lock of an act's page, held until dropped.
-struct PageLock(File);
-
-impl AsFd for PageLock {
-    fn as_fd(&self) -> BorrowedFd<'_> {
-        self.0.as_fd()
-    }
-}
-
-impl Drop for PageLock {
-    /// Closing the file would not do: a child that another thread starts holds a copy of it until it runs its program,
-    /// and the next start would be refused for as long.
-    fn drop(&mut self) {
-        if let Err(error) = self.0.unlock() {
-            tracing::warn!(%error, "co_github::act::doers::PageLock::drop: the lock stays until its file closes");
-        }
-    }
-}
-
 /// One start of an act.
 #[derive(Clone, Copy)]
 struct Start<'s> {
@@ -87,23 +69,14 @@ impl Act {
 
 impl<S: AppSignIn, C: Clock> Doers<'_, S, C> {
     /// The lock of `act`'s page; none while another start holds it.
-    fn lock(&self, act: &Act) -> io::Result<Option<PageLock>> {
+    fn lock(&self, act: &Act) -> io::Result<Option<FileLock>> {
         fs::create_dir_all(&self.locks)?;
         let name: String = act
             .page()
             .chars()
             .map(|c| if c.is_ascii_alphanumeric() { c } else { '-' })
             .collect();
-        let file = File::options()
-            .create(true)
-            .truncate(false)
-            .write(true)
-            .open(self.locks.join(name))?;
-        match file.try_lock() {
-            Ok(()) => Ok(Some(PageLock(file))),
-            Err(TryLockError::WouldBlock) => Ok(None),
-            Err(TryLockError::Error(e)) => Err(e),
-        }
+        FileLock::try_open(&self.locks.join(name))
     }
 
     /// Has the doer of `start` do its act, which is `on`, while `lock` is held.
@@ -229,7 +202,7 @@ impl<S: AppSignIn, C: Clock> Acting for Doers<'_, S, C> {
                 ));
             }
         }
-        let ended = self.run(Start { act, doer, before }, on.as_ref(), lock.as_fd());
+        let ended = self.run(Start { act, doer, before }, on.as_ref(), lock.file().as_fd());
         let link = match &ended {
             Ended::Took { link } => link.clone(),
             _ => None,

@@ -4,7 +4,8 @@ use co_core::company::OWNER_WORD;
 use co_core::{Never, PullRequestRef};
 use co_fixtures::member_name;
 use co_messages::envelope::{Kind, MergeAsk, MessageId, Outgoing, SendRoute};
-use co_messages::messages::record::{Record, Sent, Until};
+use co_messages::messages::mailroom::Mailroom;
+use co_messages::messages::record::{ByItself, Record, Sent, Until};
 use co_messages::msg::taken::{TakenBy, TakenRoute, Takers as _};
 use co_messages::queue::{Gate, Item, Resolve, Resolved};
 use jiff::SignedDuration;
@@ -159,4 +160,46 @@ fn a_mark_alone_ends_the_ask_of_a_chat() {
     assert_eq!(desk.open(ME).len(), 2);
     desk.taken(ME, ask).expect("marked");
     assert_eq!(desk.open(ME).len(), 1);
+}
+
+/// Break: answer the last line that is still open, and the one a later line of its author took back counts again.
+#[test]
+fn the_last_merge_line_of_a_member_takes_the_place_of_those_before_it() {
+    let desk = Desk::new();
+    let pr: PullRequestRef = "https://github.com/ada/company/pull/12".parse().expect("a PR");
+    let send = |by_itself: Option<ByItself>| {
+        let line = Outgoing {
+            address: "me".to_owned(),
+            text: format!("Merge {pr}."),
+            kind: Kind::Ask,
+            no_deadline: false,
+            merge: Some(MergeAsk {
+                pr: pr.clone(),
+                sha: "1".repeat(40),
+                tested_on: "2".repeat(40),
+                joint: false,
+                unnamed: None,
+                by_itself,
+            }),
+        };
+        let sent = Desk::ask::<SendRoute, _>(desk.sending.clone(), LEAD, &line);
+        sent.expect("a merge line").id
+    };
+    let last = || -> Vec<MessageId> {
+        let last = |mailroom: &Mailroom| mailroom.last_merge_lines(&pr).map(|line| line.id).collect();
+        desk.room.read(last)
+    };
+    let first = send(Some(ByItself { after: Vec::new() }));
+    assert_eq!(last(), [first]);
+    let second = send(None);
+    assert_eq!(last(), [second]);
+    let answer = Resolve::Re {
+        item: second,
+        to: "lead-1".to_owned(),
+        text: "not today".to_owned(),
+        notice: true,
+        ask: false,
+    };
+    desk.resolved(ME, answer);
+    assert_eq!(last(), []);
 }

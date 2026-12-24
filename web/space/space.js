@@ -13,8 +13,9 @@ import { crowd, RING } from './crowd.js'
 import { ground } from './ground.js'
 import { hands } from './hands.js'
 import { FULL, GONE } from './look.js'
-import { chipless } from './look/chip.js'
+import { chipless, rested } from './look/chip.js'
 import { plain } from './look/plain.js'
+import { beat, mark, marked, past, spots } from './marks.js'
 import { names } from './names.js'
 import { signs } from './signs.js'
 import { titles } from './titles.js'
@@ -34,7 +35,7 @@ await style('space.css')
 
 /**
  * @typedef {Thing & {
- *   id: string, task: Task, asks: number, share: number, awake: boolean, title: HTMLButtonElement, deep: number,
+ *   id: string, task: Task, asks: number, share: number, awake: boolean, title: HTMLButtonElement, mark: HTMLElement, deep: number,
  *   angle: number, distance: number, orbit: number, goal: { angle: number, distance: number },
  *   planet: Planet, touch: ReturnType<typeof touch>,
  *   painted: boolean,
@@ -253,6 +254,7 @@ export function space(place, open, { bar, over, beside = [] }, lost, look = plai
       clock += dt * calm
       laps.forEach((lap, i) => (turned[i] += ((dt * calm) / lap) * 2 * Math.PI))
       heaven.time(clock)
+      beat(order, clock)
     }
     travel(travels() ? dt : 0)
     const flies = V.step(now, dt)
@@ -329,8 +331,8 @@ export function space(place, open, { bar, over, beside = [] }, lost, look = plai
       const seen = inside(one)
       const spots = [
         { x: one.x, y: one.y + round, up: 0, side: 0 },
-        { x: one.x, y: one.y - round, up: 1, side: 0 },
-        { x: one.x + round, y: one.y, up: 0.5, side: 1 },
+        { x: one.x, y: one.y - Math.max(round, past(one)), up: 1, side: 0 },
+        { x: one.x + Math.max(round, past(one)), y: one.y, up: 0.5, side: 1 },
         { x: one.x - round, y: one.y, up: 0.5, side: -1 },
       ]
       const others = discs.filter((disc) => disc.one !== one)
@@ -345,12 +347,14 @@ export function space(place, open, { bar, over, beside = [] }, lost, look = plai
       { x: sun.x + under, y: sun.y, up: 0.5, side: 1 },
       { x: sun.x - under, y: sun.y, up: 0.5, side: -1 },
     ]
+    const head = covers()
+    const { top } = edges(head)
     const shown = [
+      ...spots(byDepth, inside, { right: w - V.room.right, top }),
       { element: sunTitle, spots: inside(sun) ? sunSpots : [], discs, always: true },
       ...byDepth.toSorted((a, b) => rank(b) - rank(a)).map(title),
       ...named(fliers, V),
     ]
-    const head = covers()
     const covered = [...head, ...covers(beside)]
     const written = setTitles(shown, covered)
     const fastest = signed(fliers, V)
@@ -390,11 +394,12 @@ export function space(place, open, { bar, over, beside = [] }, lost, look = plai
     title.type = 'button'
     title.dataset.task = task.id
     title.addEventListener('click', ({ target }) => open(task.id, target instanceof Element && target.closest('em') ? 'needs' : undefined))
-    layer.append(title)
+    const sign = mark()
+    layer.append(title, sign)
     scene.add(planet.group)
     /** @type {Body} */
     const one = {
-      id: task.id, task, asks: 0, share: 0, awake: false, title, deep: 0, angle: 0, distance: 0, orbit: 0,
+      id: task.id, task, asks: 0, share: 0, awake: false, title, mark: sign, deep: 0, angle: 0, distance: 0, orbit: 0,
       goal: { angle: 0, distance: 0 }, planet, touch: touch({ radius: planet.radius, seed: seed % 97 }),
       at: new Vector3(), seenAt: new Vector3(), radius: planet.radius, reach: Math.max(1.24, planet.reach), px: 0, x: 0, y: 0, seen: false, painted: false,
     }
@@ -407,6 +412,7 @@ export function space(place, open, { bar, over, beside = [] }, lost, look = plai
     hand.drop(one)
     V.follow(company?.at ?? null)
     one.title.remove()
+    one.mark.remove()
     scene.remove(one.planet.group)
     one.planet.close()
     bodies.delete(one.id)
@@ -441,6 +447,7 @@ export function space(place, open, { bar, over, beside = [] }, lost, look = plai
       const waits = one.asks ? [el('em', '', `${one.asks} ${one.asks === 1 ? 'waits' : 'wait'} on you`)] : []
       one.title.replaceChildren(el('strong', '', called(task)), el('span', '', share), ...waits)
       one.title.ariaLabel = spoken(task, one.asks)
+      marked(one)
       return [one]
     })
     spread = shown.length ? now : undefined
@@ -480,24 +487,34 @@ export function space(place, open, { bar, over, beside = [] }, lost, look = plai
     if (signal.aborted) return
     await renderer.compileAsync(scene, V.eye)
     if (signal.aborted) return
-    if (!ready) warm()
+    if (!ready) await warm()
+    if (signal.aborted) return
     ready = true
     ask()
   }
 
-  /** Draws all once in one dot, the hidden too: the first draw with a program holds a picture up. */
-  function warm() {
+  /** Draws each thing once in one dot, the hidden too, one a turn: the first draw with a program keeps the chip busy. */
+  async function warm() {
     /** @type {Object3D[]} */
-    const hidden = []
+    const parts = []
     scene.traverse((one) => {
-      if (!one.visible) hidden.push(one)
-      one.visible = true
+      if ('material' in one) parts.push(one)
     })
-    renderer.setScissor(0, 0, 1, 1)
-    renderer.setScissorTest(true)
-    renderer.render(scene, V.eye)
-    renderer.setScissorTest(false)
-    for (const one of hidden) one.visible = false
+    for (const part of parts) {
+      if (signal.aborted) return
+      /** @type {[Object3D, boolean][]} */
+      const before = []
+      scene.traverse((one) => {
+        before.push([one, one.visible])
+        one.visible = one === part || !('material' in one)
+      })
+      renderer.setScissor(0, 0, 1, 1)
+      renderer.setScissorTest(true)
+      renderer.render(scene, V.eye)
+      renderer.setScissorTest(false)
+      for (const [one, seen] of before) one.visible = seen
+      await rested(renderer)
+    }
   }
 
   function resize() {

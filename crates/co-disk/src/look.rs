@@ -6,7 +6,7 @@ use std::os::unix::fs::MetadataExt as _;
 use std::path::{Component, Path, PathBuf};
 
 use co_core::{At, Cache, CommandRunner, DiskRules, RunError};
-use rustix::fs::statvfs;
+use co_sys::FreeSpace as _;
 use serde::{Deserialize, Serialize};
 
 use crate::builds::{BuildFolder, Found, Held};
@@ -120,12 +120,6 @@ impl Kind {
 }
 
 impl Disk<'_> {
-    /// The free bytes of the disk `folder` stands on.
-    pub fn free(folder: &Path) -> io::Result<u64> {
-        let space = statvfs(folder)?;
-        Ok(space.f_bavail * space.f_frsize)
-    }
-
     /// What would go now. Where nobody knows who uses what, everything stays.
     pub fn look(&self, now: At, users: &Result<Users, UsersError>) -> io::Result<Look> {
         let mut builds = Kind::new(KindName::Builds);
@@ -151,7 +145,7 @@ impl Disk<'_> {
         }
         Ok(Look {
             looked_at: now,
-            free: Disk::free(self.home)?,
+            free: self.home.free_space()?,
             kinds,
         })
     }
