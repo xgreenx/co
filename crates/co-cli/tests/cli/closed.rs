@@ -316,8 +316,9 @@ fn a_line_that_names_a_path_closed_to_reading_is_refused() -> Outcome {
         "find /open -not \\( -path '*/safe/*' -name '*.md' \\) -exec cat {} +",
         // What `find` prints goes on to a command that opens it.
         "find /open -type f | xargs cat",
+        "find /open -not -name '*.png' | xargs cat",
         "find /open -type f | while read a; do cat $a; done",
-        "cat $(find /open -name '*.md')",
+        "cat $(find /open -type f)",
         "find /open -type f -ok cat {} \\;",
         "cd /open; cat $PWD/safe/a",
         "rm -rf /open",
@@ -426,6 +427,10 @@ fn text_for_a_reader_and_a_path_beside_a_closed_one_run() -> Outcome {
         "find /open -not \\( -path '*/notes/*' -o -path '*/safe/*' \\) -exec cat {} +",
         "find /open -not -path '*/safe/*' | xargs cat",
         "find /open -type f | head",
+        "find /open -type d | xargs cat",
+        "find /open -name a.md | xargs cat",
+        "find /open -type f | xargs -n 1 basename",
+        "cd /open; grep -r --exclude-dir=safe key .",
         "cd /; tar czf a.tgz --exclude=open/safe open",
         "rsync -a --exclude=/safe /open/ /tmp/x",
         "rsync -a --exclude=/open/safe /open /tmp/x",
@@ -537,8 +542,8 @@ fn a_line_put_right_and_refused_stays_refused() -> Outcome {
 fn the_member_reads_the_path_its_rule_and_what_to_do_instead() -> Outcome {
     let desk = Desk::open(SETTINGS)?;
     let text = "This command names ~/.vault/a, which `Read(~/.vault/**)` in .claude/settings.json closes to every \
-                session. Run it without that path. In a search, name the folders beside it, or leave it out by its own name. \
-                What you need from there, ask your lead.";
+                session. Run it without that path. In a search, name the folders beside it, or leave out all that is in it: \
+                `--exclude-dir=NAME` in `grep`, `-not -path '*/NAME/*'` in `find`. What you need from there, ask your lead.";
     let refused = |why: String| Decision {
         permission_decision: Some("deny".to_owned()),
         permission_decision_reason: Some(why),

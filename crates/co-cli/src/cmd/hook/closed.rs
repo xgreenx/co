@@ -53,6 +53,8 @@ const WILDCARDS: [char; 3] = ['*', '?', '['];
 const LISTERS: [&str; 8] = ["[", "basename", "dirname", "du", "echo", "ls", "printf", "test"];
 /// The programs that take the names of files from what is written to them.
 const TAKERS: [&str; 3] = ["parallel", "read", "xargs"];
+/// The options of `xargs` that take a value.
+const HANDED: [&str; 8] = ["-E", "-I", "-J", "-L", "-P", "-d", "-n", "-s"];
 /// Those whose print a command around them can take for the names of files.
 const NAMERS: [&str; 4] = ["echo", "find", "ls", "printf"];
 /// The options that keep a search to files of some names.
@@ -288,7 +290,7 @@ impl Look<'_> {
         let started = self.folder.clone();
         let mut before = Then::Other;
         let all = Ran::all(filled);
-        self.hands_on = all.iter().any(|ran| TAKERS.contains(&ran.program.as_str()));
+        self.hands_on = all.iter().any(opens_named);
         let named = all.into_iter().find_map(|ran| {
             self.piped = mem::replace(&mut before, ran.then) == Then::Pipe;
             self.command(ran)
@@ -352,7 +354,7 @@ impl Look<'_> {
     fn command(&mut self, mut ran: Ran) -> Option<Named> {
         let folder = self.folder.to_string_lossy();
         for word in ran.args.iter_mut().chain(&mut ran.from).chain(&mut ran.into) {
-            if CURRENT.is_match(word) {
+            if ["PWD", "pwd"].iter().any(|name| word.contains(name)) {
                 *word = CURRENT.replace_all(word, NoExpand(&folder)).into_owned();
             }
         }
@@ -494,16 +496,26 @@ impl Look<'_> {
             // Its words are a question.
             return Vec::new();
         }
-        if program == "find" && !ran.args.iter().any(|arg| RUNNERS.contains(&arg.as_str())) {
-            return kept_in(args);
+        if program == "find" {
+            let runs = ran.args.iter().any(|arg| RUNNERS.contains(&arg.as_str()));
+            return kept_in(args, runs);
         }
         let speaks = SPEAKERS.contains(&program);
         let digs = program == "git" && matches!(ran.verb(), Some("diff" | "log" | "show"));
-        let text = |option: &str| speaks && SAYS.contains(&option) || digs && SEARCHES.contains(&option);
+        let packs = matches!(program, "bsdtar" | "gtar" | "rsync" | "tar" | "zip");
+        let text = |option: &str| {
+            let left_out = option == "--exclude" || program == "zip" && option == "-x";
+            speaks && SAYS.contains(&option) || digs && SEARCHES.contains(&option) || packs && left_out
+        };
         let mut before = "";
         args.filter(|arg| {
-            let said = text(mem::replace(&mut before, arg));
-            !said && !(digs && arg.starts_with("--grep="))
+            let said = text(before);
+            // `zip -x` takes each name up to the next option.
+            if !(said && program == "zip" && !arg.starts_with('-')) {
+                before = arg;
+            }
+            let joined = digs && arg.starts_with("--grep=") || packs && arg.starts_with("--exclude=");
+            !said && !joined
         })
         .collect()
     }
@@ -683,8 +695,7 @@ impl LeftOut {
 
 impl<'r> Search<'r> {
     /// What `ran` searches or takes along; none where it goes through no folder. `piped` says whether a command before
-    /// it writes to it.
-    /// `goes_on` says whether another command takes what it writes for the names of files.
+    /// it writes to it, `goes_on` whether another takes what it writes for the names of files.
     fn of(ran: &'r Ran, piped: bool, goes_on: bool) -> Option<Search<'r>> {
         let args = || ran.args.iter().map(String::as_str);
         let has = |options: &[&str]| args().any(|arg| options.contains(&arg));
@@ -717,7 +728,10 @@ impl<'r> Search<'r> {
                 (named(valued), true)
             }
             ("find", None) => {
-                if !has(&RUNNERS) && !goes_on {
+                // What it prints is taken for files only where it asks for no name and for no folders.
+                let folders = || args().zip(args().skip(1)).any(|test| test == ("-type", "d"));
+                let limited = || folders() || !Search::found(ran).0.is_empty();
+                if !has(&RUNNERS) && (!goes_on || limited()) {
                     return None;
                 }
                 (args().take_while(|arg| !arg.starts_with('-')).collect(), true)
@@ -896,19 +910,31 @@ impl<'r> Search<'r> {
     }
 }
 
+/// Whether `ran` takes names of files from what is written to it, to open them: not where it hands them to a program
+/// that shows names alone, as `xargs -n 1 basename` does.
+fn opens_named(ran: &Ran) -> bool {
+    let mut before = "";
+    let mut args = ran.args.iter().map(String::as_str).filter(|arg| {
+        let valued = HANDED.contains(&mem::replace(&mut before, arg));
+        !valued && !arg.starts_with('-')
+    });
+    TAKERS.contains(&ran.program.as_str()) && !args.next().is_some_and(|program| LISTERS.contains(&program))
+}
+
 /// Whether the text after `code` goes on a path that `code` holds in a variable, as the one after `root + ` does.
 fn goes_on(code: &str) -> bool {
     let before = code.trim_end().strip_suffix('+').map(str::trim_end);
     before.is_some_and(|before| !before.ends_with(['"', '\'']))
 }
 
-/// The arguments of `find` without the paths it leaves out, as the one after `-not -path`.
-fn kept_in<'r>(args: impl Iterator<Item = &'r str>) -> Vec<&'r str> {
+/// The arguments of `find` without the paths it leaves out, as the one after `-not -path`: where it `runs` a program,
+/// without any path it tests, since `Search` holds those against what it finds.
+fn kept_in<'r>(args: impl Iterator<Item = &'r str>, runs: bool) -> Vec<&'r str> {
     let mut before = ("", "");
     args.filter(|arg| {
         let (not, option) = before;
         before = (option, arg);
-        !(matches!(not, "-not" | "!") && matches!(option, "-ipath" | "-path" | "-wholename"))
+        !((runs || matches!(not, "-not" | "!")) && PATHS.contains(&option))
     })
     .collect()
 }
@@ -946,7 +972,8 @@ fn searched<'r>(mut args: impl Iterator<Item = &'r str> + Clone, valued: &str) -
             value
         };
         pattern |= matches!(letter, 'e' | 'f');
-        if letter != 'e' {
+        // Any other value is a number or a pattern.
+        if letter == 'f' {
             files.push(value);
         }
     }

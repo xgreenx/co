@@ -128,7 +128,10 @@ impl Ran {
                 _ if quote == Some(c) => quote = None,
                 _ => {}
             }
-            let quoted = QUOTED.iter().find(|(sign, _)| text && c == *sign);
+            if !text {
+                return c;
+            }
+            let quoted = QUOTED.iter().find(|(sign, _)| c == *sign);
             quoted.map_or(c, |(_, stands)| *stands)
         };
         line.chars().map(mark).collect()
