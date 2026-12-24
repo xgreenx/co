@@ -2,6 +2,7 @@
 
 mod asking;
 mod asks;
+mod changed;
 mod filtered;
 mod inbox;
 mod list;
@@ -11,6 +12,7 @@ mod taken;
 mod wait;
 
 pub use asks::{GateArg, GateSwitch, Hand, Park};
+pub use changed::MergeFolder;
 pub use inbox::{Inbox, MarkRead, Prompt, Show, Unread};
 pub use list::{List, Since};
 pub(crate) use send::Sent;
@@ -26,6 +28,7 @@ use co_core::{Build, CompanySession, Env, Group, Home, MergeTable, PullRequestRe
 use co_github::GitHub;
 use co_messages::queue::QueueCheck;
 use co_review::company::Company as Reviews;
+use co_roles::knowledge::Checkout;
 use co_staff::wake::CLAUDE_CHILD;
 use co_store::roster::Session;
 use co_store::store::Store;
@@ -91,10 +94,15 @@ impl Command for MsgArgs {
                     Ok(co.empty_places(&github, pr, head)?)
                 };
                 let daemon = desk.daemon()?;
+                let from = MergeFolder {
+                    folder: Checkout::on_disk("."),
+                    company: Checkout::on_disk(company.build().checkout()),
+                };
                 msg.run(&mut Mail {
                     daemon: &daemon,
                     github: &github,
                     merges: &merges,
+                    from: &from,
                     places: &places,
                     home: &desk.home,
                     session: &desk.session,
@@ -244,6 +252,8 @@ pub struct Mail<'a> {
     pub github: &'a Opener<'a>,
     /// Reads the merge method a merge line quotes and the test runs it should name.
     pub merges: &'a Merges<'a>,
+    /// Reads the settings files a merge line's pull request changes.
+    pub from: &'a MergeFolder,
     /// Reads the reviews a merge line's pull request lacks.
     pub places: &'a EmptyPlaces<'a>,
     /// The member's home: its co command and its wait's record.

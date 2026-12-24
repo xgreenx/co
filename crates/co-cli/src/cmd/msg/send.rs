@@ -2,11 +2,12 @@
 
 use super::asking::asks;
 use super::asks::Unexpected;
+use super::changed::UnreadSetting;
 use super::{ANSWER, EmptyPlaces, Mail, Opener, Print as _, StaysOpen};
 use clap::Args;
 use co_core::company::OWNER_WORD;
 use co_core::daemon::ask;
-use co_core::{AskedMethod, Group, MANAGER, MergeTable, PullRequestRef, Refusal, Sha};
+use co_core::{AskedMethod, Group, MANAGER, MergeTable, PullRequestRef, Refusal, Repo, Sha};
 use co_github::{FileDiff, GitHubError, RequiredChecks};
 use co_messages::envelope::{ByItself, Kind, MergeAsk, MessageId, Outgoing, SendRoute, SentTo};
 use co_messages::queue::{QueueCheck, Resolve, ResolveRoute, Resolved};
@@ -97,7 +98,7 @@ pub struct Send {
     /// <method>` and `checks: <how they stand>` above the body: the main commit the head last merged in, read from
     /// GitHub, the method approvals.toml gives the repository or a merge commit with `--joint`, and the head's required
     /// checks. A line more names each test run approvals.toml asks for the files the pull request changes and the body
-    /// does not name. You alone read which reviews it still needs, your own approve left out, and for a joint request
+    /// does not name, and, sent from the branch's folder, each changed settings file of the company that does not read. You alone read which reviews it still needs, your own approve left out, and for a joint request
     /// those of each pull request the body links whose head it holds. Its merge answers it and tells you with a notice
     /// that rides, or prompts when another head was merged.
     #[arg(long, requires = "sha", conflicts_with_all = ["notice", "re", "no_deadline"])]
@@ -136,7 +137,16 @@ impl Send {
         let landing = match &mut merge {
             Some(merge) => {
                 let table = (mail.merges)()?;
-                let unnamed = Unnamed::of(&table, mail.github, &merge.pr, &text)?;
+                let own = mail.from.owns(&merge.pr.repo);
+                let files = match own || table.asks_runs(&merge.pr.repo) {
+                    true => Some((mail.github)()?.pr_files(&merge.pr)),
+                    false => None,
+                };
+                let settings = match &files {
+                    Some(Ok(files)) if own => mail.from.unread(files, &merge.sha),
+                    _ => Vec::new(),
+                };
+                let unnamed = Unnamed::of(&table, &merge.pr.repo, files, &text);
                 merge.unnamed = unnamed.asked().map(<[String]>::to_vec);
                 Some(Landing {
                     tested_on: merge.tested_on.clone(),
@@ -147,6 +157,7 @@ impl Send {
                     by_itself: merge.by_itself.clone(),
                     checks: HeadChecks::of(mail.github, merge)?,
                     unnamed,
+                    settings,
                 })
             }
             None => None,
@@ -271,6 +282,8 @@ struct Landing {
     checks: HeadChecks,
     /// The test runs its author's words leave out.
     unnamed: Unnamed,
+    /// The settings files it changes that do not read.
+    settings: Vec<UnreadSetting>,
 }
 
 impl fmt::Display for Landing {
@@ -280,7 +293,8 @@ impl fmt::Display for Landing {
             writeln!(f, "{by_itself}")?;
         }
         writeln!(f, "checks: {}", self.checks)?;
-        write!(f, "{}", self.unnamed)
+        write!(f, "{}", self.unnamed)?;
+        self.settings.iter().try_for_each(|one| writeln!(f, "{one}"))
     }
 }
 
@@ -346,7 +360,7 @@ impl fmt::Display for HeadChecks {
 
 /// What a merge line's text leaves out of the test runs approvals.toml asks for the files it changes.
 enum Unnamed {
-    /// The table asks none of the repository.
+    /// Nothing asks for the files of the repository.
     Unasked,
     /// The runs it does not name; none where it names each.
     Runs(Vec<String>),
@@ -355,19 +369,16 @@ enum Unnamed {
 }
 
 impl Unnamed {
-    /// What `text` leaves out for the files `pr` changes, which are read only where the table asks a run of its
-    /// repository.
-    fn of(table: &MergeTable, github: &Opener<'_>, pr: &PullRequestRef, text: &str) -> Result<Unnamed, Refusal> {
-        if !table.asks_runs(&pr.repo) {
-            return Ok(Unnamed::Unasked);
-        }
-        Ok(match github()?.pr_files(pr) {
-            Ok(files) => {
+    /// What `text` leaves out for `files`, those a pull request of `repo` changes; none where they were not asked for.
+    fn of(table: &MergeTable, repo: &Repo, files: Option<Result<Vec<FileDiff>, GitHubError>>, text: &str) -> Unnamed {
+        match files {
+            None => Unnamed::Unasked,
+            Some(Ok(files)) => {
                 let paths: Vec<&str> = files.iter().flat_map(FileDiff::paths).collect();
-                Unnamed::Runs(table.unnamed_runs(&pr.repo, &paths, text))
+                Unnamed::Runs(table.unnamed_runs(repo, &paths, text))
             }
-            Err(e) => Unnamed::Unread(e),
-        })
+            Some(Err(e)) => Unnamed::Unread(e),
+        }
     }
 
     /// The runs it does not name, where the table asks some of the repository and the files were read.
