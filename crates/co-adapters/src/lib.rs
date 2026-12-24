@@ -96,13 +96,7 @@ impl FromStr for Vendor {
     }
 }
 
-impl TryFrom<String> for Vendor {
-    type Error = UnknownVendor;
-
-    fn try_from(name: String) -> Result<Vendor, UnknownVendor> {
-        name.parse()
-    }
-}
+co_core::from_text!(Vendor);
 
 /// Where a vendor's CLI sits and what it runs, from `[launcher.adapter.<vendor>]`, and the launcher's own folder.
 #[derive(Clone, Debug, PartialEq, Eq)]

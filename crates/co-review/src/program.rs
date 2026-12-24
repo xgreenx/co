@@ -7,7 +7,7 @@ use std::collections::BTreeSet;
 use std::sync::LazyLock;
 
 use co_core::company::PROGRAM_REPOSITORY;
-use co_core::{NoteId, Plan, Row, pattern};
+use co_core::{NoteId, OneLine as _, Plan, Row, pattern};
 use co_ledger::Signature;
 use co_ledger::notes::{Ending, LOG, Move, Moving, Note, Notes, Program, State, Without};
 use co_store::store::Write;
@@ -97,27 +97,18 @@ impl<'a> SmallTask<'a> {
 
     /// The command as a row holds it: no backtick, one space between words.
     fn command(&self) -> String {
-        self.command
-            .replace('`', "")
-            .split_whitespace()
-            .collect::<Vec<_>>()
-            .join(" ")
+        self.command.replace('`', "").one_line()
     }
 
     /// What the note adds to a row's text.
     fn said(&self) -> String {
-        let without = Self::one_line(&self.without);
+        let without = self.without.one_line();
         format!("{}. Without it: \"{without}\" ({}).", self.does(), self.note)
     }
 
     /// What the program would do, on one line.
     fn does(&self) -> String {
-        Self::one_line(self.does).trim_end_matches('.').to_owned()
-    }
-
-    /// `text` on one line.
-    fn one_line(text: &str) -> String {
-        text.split_whitespace().collect::<Vec<_>>().join(" ")
+        self.does.one_line().trim_end_matches('.').to_owned()
     }
 
     /// `text`, a plan, with this small task in it: as it is where a row already names the note, whatever its state;

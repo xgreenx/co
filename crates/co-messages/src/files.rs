@@ -6,9 +6,9 @@ use std::fs::{self, File, OpenOptions};
 use std::io::{self, Write};
 use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
-use std::str::{self, FromStr};
+use std::str;
 
-use co_core::WrittenOut;
+use co_core::{Hex as _, WrittenOut};
 use co_sys::{Bytes, FreeSpace as _, OwnFolder as _};
 use jiff::{SignedDuration, Timestamp};
 use serde::{Deserialize, Serialize};
@@ -49,37 +49,9 @@ impl Sum {
     const DIGITS: usize = 64;
 }
 
-impl FromStr for Sum {
-    type Err = NotASum;
-
-    fn from_str(text: &str) -> Result<Sum, NotASum> {
-        let hex = |b: u8| matches!(b, b'0'..=b'9' | b'a'..=b'f');
-        match text.len() == Sum::DIGITS && text.bytes().all(hex) {
-            true => Ok(Sum(text.to_owned())),
-            false => Err(NotASum),
-        }
-    }
-}
-
-impl TryFrom<String> for Sum {
-    type Error = NotASum;
-
-    fn try_from(text: String) -> Result<Sum, NotASum> {
-        text.parse()
-    }
-}
-
-impl From<Sum> for String {
-    fn from(sum: Sum) -> String {
-        sum.0
-    }
-}
-
-impl fmt::Display for Sum {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(&self.0)
-    }
-}
+co_core::checked_text!(Sum, |text| text.len() == Sum::DIGITS && text.is_hex(), NotASum, |_| {
+    NotASum
+});
 
 /// What the owner's computer called a file: one line, with each character a reader does not see written out. It names
 /// nothing on this machine.

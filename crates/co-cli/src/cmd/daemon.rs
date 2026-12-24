@@ -32,7 +32,7 @@ use co_core::{
     At, Build, Clock, Command, CommandRunner, Config, Env, Home, PrState, QuestionId, Refusal, SessionRecords,
     StaffLimits, System, SystemClock, TaskId, Unwound, WATCHER, Wakes,
 };
-use co_github::{Carry, Gh, Known, Mirrors, Source};
+use co_github::{Carry, Gh, Known, Mirrors, SignIn, Source};
 use co_messages::members::KeptStaff;
 use co_messages::messages::mailroom::{History, Mailroom, Writer};
 use co_messages::messages::room::Room;
@@ -63,12 +63,14 @@ use co_watch::checks::{Check, Checks};
 use co_watch::conflicts::{ConflictNews, Conflicts, ConflictsHeard};
 use co_watch::deploys::{DeployRow, Deploys, Heard, RunNews};
 use co_watch::diskspace::{DiskOf, DiskSpace};
-use co_watch::dockerkeep::{self, DockerKeep, Keeping};
+use co_watch::dockerkeep::{self, DockerHeard, DockerKeep, Keeping};
 use co_watch::drillwatch::DrillWatch;
 use co_watch::duerows::DueRows;
 use co_watch::duty::{Duties, Records, Running};
 use co_watch::headchecks::HeadChecks;
-use co_watch::hook::{GitHubPorts, Ledgers, Notices, Reports, Reviews, RoomNotices, TaskSettles, Unlinked, Wakeable};
+use co_watch::hook::{
+    GitHubPorts, IssueWatch, Ledgers, Notices, Reports, Reviews, RoomNotices, TaskSettles, Unlinked, Wakeable,
+};
 use co_watch::moves::{Moves, Sources};
 use co_watch::notesources::NoteSources;
 use co_watch::pace::{Budget, Pace};
@@ -376,6 +378,8 @@ struct Shared {
     underway: Arc<Underway>,
     /// What the routes heard of the requests and their bases.
     conflicts: ConflictsHeard,
+    /// What is heard of Docker; none without its keeper.
+    docker: Option<DockerHeard>,
 }
 
 /// A store and the folders its daemon keeps for it. Its state, its socket, and the session records and transcripts it
@@ -496,6 +500,7 @@ impl Daemon {
             runs,
             underway,
             conflicts: conflicts_heard,
+            docker: docker.as_ref().map(DockerKeep::heard),
         };
         let duties = self.duties(&room, shared)?;
         let moves = Moves::start(Arc::clone(&room), self.sources()?)
@@ -710,9 +715,7 @@ impl Daemon {
         if !self.company {
             return Ok(None);
         }
-        let rows = self
-            .build
-            .issue_watch()
+        let rows = IssueWatch::all(&self.build)
             .inspect_err(|error| tracing::error!(%error, "co daemon: no watched issue is told"));
         let Ok(rows) = rows else {
             return Ok(None);
@@ -855,6 +858,7 @@ impl Daemon {
             runs,
             underway,
             conflicts,
+            docker,
         } = shared;
         let runner: Arc<dyn CommandRunner + Send + Sync> = Arc::new(System::default());
         let clock = Arc::new(SystemClock);
@@ -891,6 +895,7 @@ impl Daemon {
         match Check::load(&self.main.join(CHECKS)) {
             Ok(checks) => {
                 let checks = Checks::new(checks, self.main.clone(), System::default(), Env::current());
+                let checks = checks.hearing(docker);
                 running.start(&duties, checks).map_err(started)?;
             }
             Err(error) => tracing::error!(%error, "co daemon: the company's own checks do not run"),
@@ -1010,10 +1015,14 @@ impl Daemon {
 
     /// The copies of the repositories in which git tries merges, signed in as the App where it is installed.
     pub fn mirrors(&self) -> Mirrors {
-        let helper = AppConfig::named(&self.build).then(|| GitValue::AppHelper.to_string());
+        let sign_in = if AppConfig::named(&self.build) {
+            SignIn::Helper(GitValue::AppHelper.to_string())
+        } else {
+            SignIn::Home
+        };
         Mirrors {
             folder: self.home.state_dir(&self.id).join(MIRRORS),
-            source: Source::github(helper),
+            source: Source::github(sign_in),
         }
     }
 

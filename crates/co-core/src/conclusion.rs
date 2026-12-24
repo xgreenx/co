@@ -71,19 +71,7 @@ impl FromStr for Conclusion {
     }
 }
 
-impl TryFrom<String> for Conclusion {
-    type Error = Unconcluded;
-
-    fn try_from(text: String) -> Result<Self, Self::Error> {
-        text.parse()
-    }
-}
-
-impl From<Conclusion> for String {
-    fn from(conclusion: Conclusion) -> String {
-        conclusion.to_string()
-    }
-}
+crate::as_text!(Conclusion);
 
 impl fmt::Display for Conclusion {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {

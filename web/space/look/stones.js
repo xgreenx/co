@@ -144,7 +144,7 @@ void main() {
       fragmentShader: `
 varying vec3 light;
 void main() {
-  gl_FragColor = vec4(light * smoothstep(1., .2, length(gl_PointCoord - .5) * 2.), 1.);
+  gl_FragColor = vec4(light * (1. - smoothstep(.2, 1., length(gl_PointCoord - .5) * 2.)), 1.);
   #include <colorspace_fragment>
 }`,
     }),

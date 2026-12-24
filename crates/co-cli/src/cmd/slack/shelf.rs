@@ -23,7 +23,9 @@ const TOLD: &str = "told/";
 /// The branch of [`SlackRevision::Main`].
 const MAIN: &str = "main";
 /// How old a whole shelf may be.
-const PERIOD: Duration = Duration::from_secs(300);
+pub const PERIOD: Duration = Duration::from_secs(300);
+/// How old a shelf may be that lacks a source.
+pub const LACKING: Duration = Duration::from_secs(60);
 
 /// Who writes pages for the shelf.
 pub trait Pages: Send + Sync {
@@ -180,11 +182,13 @@ pub struct TellsShelf<G> {
     kept: Mutex<Option<Kept>>,
 }
 
-/// The last whole shelf.
+/// The last shelf.
 struct Kept {
     /// The commit of the settings that list its sources.
     commit: String,
     gathered: Timestamp,
+    /// How long it stands.
+    stands: Duration,
     shelf: Shelf,
 }
 
@@ -207,20 +211,23 @@ impl<G> TellsShelf<G> {
 }
 
 impl<G: GitHub + Send + Sync> TellsShelf<G> {
-    /// The last whole shelf while its settings stand and it is younger than [`PERIOD`], else one gathered now.
+    /// The last shelf while its settings stand and it is younger than [`PERIOD`], or than [`LACKING`], else one gathered
+    /// now.
     fn gathered(&self) -> Result<Shelf, Refusal> {
         let settings = self.settings.now()?;
         let mut kept = self.kept.lock().unwrap_or_else(PoisonError::into_inner);
         let now = self.clock.now();
-        let stands =
-            |kept: &&Kept| kept.commit == settings.commit && now.duration_since(kept.gathered).unsigned_abs() < PERIOD;
+        let stands = |kept: &&Kept| {
+            kept.commit == settings.commit && now.duration_since(kept.gathered).unsigned_abs() < kept.stands
+        };
         if let Some(kept) = kept.as_ref().filter(stands) {
             return Ok(kept.shelf.clone());
         }
         let Gathered { shelf, whole } = self.sources.gather(&settings.value.sources);
-        *kept = whole.then(|| Kept {
+        *kept = Some(Kept {
             commit: settings.commit,
             gathered: now,
+            stands: if whole { PERIOD } else { LACKING },
             shelf: shelf.clone(),
         });
         Ok(shelf)

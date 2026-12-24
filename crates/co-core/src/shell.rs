@@ -16,8 +16,14 @@ use crate::shlex::Lexer;
 const BETWEEN: &str = ";|&()\n";
 /// The signs that open a file for a command.
 const OPENERS: [char; 2] = ['<', '>'];
-/// Stand for a `>` and a `<` in quotes while a line is read: they are text, and open no file.
-const QUOTED: [(char, char); 2] = [('>', '\u{F8FF}'), ('<', '\u{F8FE}')];
+/// Stand for these signs in quotes, or behind a backslash, while a line is read: there they are text, and neither open
+/// a file nor end a command.
+const QUOTED: [(char, char); 4] = [
+    ('>', '\u{F8FF}'),
+    ('<', '\u{F8FE}'),
+    ('(', '\u{F8FD}'),
+    (')', '\u{F8FC}'),
+];
 /// The words that can stand before a command's program.
 const BEFORE: [&str; 13] = [
     "{", "!", "if", "then", "else", "elif", "while", "until", "do", "time", "nohup", "command", "exec",
@@ -109,7 +115,7 @@ impl Ran {
         all
     }
 
-    /// `line` with what [`QUOTED`] holds for each `>` and `<` in quotes or after a backslash.
+    /// `line` with what [`QUOTED`] holds for each of its signs in quotes or after a backslash.
     fn with_quoted(line: &str) -> String {
         let mut quote = None;
         let mut escaped = false;
@@ -122,7 +128,10 @@ impl Ran {
                 _ if quote == Some(c) => quote = None,
                 _ => {}
             }
-            let quoted = QUOTED.iter().find(|(sign, _)| text && c == *sign);
+            if !text {
+                return c;
+            }
+            let quoted = QUOTED.iter().find(|(sign, _)| c == *sign);
             quoted.map_or(c, |(_, stands)| *stands)
         };
         line.chars().map(mark).collect()

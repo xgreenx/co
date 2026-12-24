@@ -6,15 +6,17 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::slice;
 use std::sync::{Arc, Mutex, PoisonError};
+use std::time::Duration;
 
 use co_cli::cmd::slack::merged::{Merged, SETTINGS};
-use co_cli::cmd::slack::shelf::{Pages, ShelfSources, TellsShelf, ToldPages};
+use co_cli::cmd::slack::shelf::{LACKING, PERIOD, Pages, ShelfSources, TellsShelf, ToldPages};
 use co_core::daemon::Serves as _;
-use co_core::{At, Env, PrState, Refusal, SlackLevel};
+use co_core::{At, Clock, Env, PrState, Refusal, SlackLevel};
 use co_fixtures::github::{FakeGitHub, Repo as _};
-use co_fixtures::tasks::{AT, Stopped};
-use co_github::{Association, Headline, Login, Mirrors, Source};
+use co_fixtures::tasks::AT;
+use co_github::{Association, Headline, Login, Mirrors, SignIn, Source};
 use co_reader::Page;
+use jiff::Timestamp;
 use tempfile::TempDir;
 
 /// The settings but for their sources.
@@ -41,11 +43,27 @@ answer_within = "3m"
 model = "a-model"
 "#;
 
+/// A clock the test sets.
+struct Hands(Mutex<Timestamp>);
+
+impl Hands {
+    fn on(&self, by: Duration) {
+        *self.0.lock().unwrap_or_else(PoisonError::into_inner) += by;
+    }
+}
+
+impl Clock for Hands {
+    fn now(&self) -> Timestamp {
+        *self.0.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+}
+
 /// A company's checkout, and a GitHub of folders.
 struct Company {
     folder: TempDir,
     shelf: TellsShelf<FakeGitHub>,
     tasks: Arc<Tasks>,
+    clock: Arc<Hands>,
 }
 
 /// Writes the pages it is given last.
@@ -95,7 +113,7 @@ impl Company {
                 source: Source {
                     address: format!("file://{}/", folder.path().join("github").display()),
                     protocol: "file",
-                    helper: None,
+                    sign_in: SignIn::Nobody,
                 },
             },
             github: Arc::new(github),
@@ -106,15 +124,17 @@ impl Company {
         };
         let settings = Arc::new(Merged::of(Env::current(), main, SETTINGS));
         let tasks = Arc::new(Tasks::default());
+        let clock = Arc::new(Hands(Mutex::new(AT.parse()?)));
         let company = Company {
             shelf: TellsShelf::of(
                 settings,
                 sources,
                 Arc::clone(&tasks) as Arc<dyn Pages>,
-                Arc::new(Stopped),
+                Arc::clone(&clock) as Arc<dyn Clock + Send + Sync>,
             ),
             folder,
             tasks,
+            clock,
         };
         company.opens(repositories)?;
         Ok(company)
@@ -189,7 +209,8 @@ fn the_shelf_holds_main_s_files_the_company_s_requests_and_the_pages_for_telling
     Ok(())
 }
 
-/// Break: tell of a source's pull requests though its files can't be read, or keep a shelf that lacks a source.
+/// Breaks, each in turn: tell of a source's pull requests though its files can't be read; gather at each ask what lacks a
+/// source; or keep it as long as a whole one.
 #[test]
 fn a_source_that_can_not_be_read_stays_out_until_it_can() -> Result<(), Box<dyn Error>> {
     let company = Company::that_opens(&["acme/late", "acme/shop"])?;
@@ -199,7 +220,42 @@ fn a_source_that_can_not_be_read_stays_out_until_it_can() -> Result<(), Box<dyn 
     assert_eq!(requests, ["https://github.com/acme/shop/pull/1"]);
 
     let late = format!("acme/late {}", company.hosts("acme/late")?);
+    assert_eq!(company.told()?[0], slice::from_ref(&shop));
+    company.clock.on(LACKING);
     assert_eq!(company.told()?[0], [late, shop]);
+    Ok(())
+}
+
+/// Breaks, each in turn: keep a shelf while the settings stand; or gather one at each ask.
+#[test]
+fn a_merge_in_a_source_is_told_once_the_shelf_is_old() -> Result<(), Box<dyn Error>> {
+    let company = Company::that_opens(&["acme/shop"])?;
+    let before = company.hosts("acme/shop")?;
+    assert_eq!(company.told()?[0], [format!("acme/shop {before}")]);
+    let shop = company.folder.path().join("github/acme/shop.git");
+    commits(&shop, "docs/fees.md", "A fee is paid twice.")?;
+    company.clock.on(LACKING);
+    assert_eq!(company.told()?[0], [format!("acme/shop {before}")]);
+    company.clock.on(PERIOD - LACKING);
+    assert_eq!(
+        company.told()?[0],
+        [format!("acme/shop {}", shop.run(&["rev-parse", "HEAD"]))]
+    );
+    Ok(())
+}
+
+/// Break: read a live source from its main branch.
+#[test]
+fn a_live_source_stays_out() -> Result<(), Box<dyn Error>> {
+    let company = Company::that_opens(&["acme/shop"])?;
+    let shop = format!("acme/shop {}", company.hosts("acme/shop")?);
+    company.hosts("acme/site")?;
+    let source = |repository: &str, at: &str| {
+        format!("[[source]]\nrepository = \"{repository}\"\npaths = [\"docs\"]\nat = \"{at}\"\nlevel = \"company\"\n")
+    };
+    let sources = [source("acme/site", "live"), source("acme/shop", "main")].concat();
+    company.merges(SETTINGS, &format!("{LIMITS}{sources}"))?;
+    assert_eq!(company.told()?[0], [shop]);
     Ok(())
 }
 

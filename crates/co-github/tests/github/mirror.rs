@@ -1,12 +1,13 @@
 //! What git alone says of a merge, and the commits of a base.
 
+use std::env;
 use std::fs::{self, Permissions};
 use std::os::unix::fs::PermissionsExt as _;
 use std::path::Path;
 
 use co_fixtures::Suite;
 use co_fixtures::github::Repo as _;
-use co_github::{Merging, Mirrors, Source};
+use co_github::{Merging, Mirrors, SignIn, Source};
 
 use crate::{repo, sha};
 
@@ -71,7 +72,7 @@ fn the_landings_are_the_base_s_own_commits_with_their_requests() {
         source: Source {
             address: format!("file://{}/", suite.root().display()),
             protocol: "file",
-            helper: None,
+            sign_in: SignIn::Nobody,
         },
     };
     let mirror = mirrors.of(&repo("acme/site"));
@@ -82,9 +83,10 @@ fn the_landings_are_the_base_s_own_commits_with_their_requests() {
     assert_eq!(found, [Some(10), Some(11), None]);
 }
 
-/// git reads the logins of the home folder's `.netrc` by itself. Break: leave a fetch without a helper the user's home.
+/// git reads the logins of the home folder's `.netrc` by itself. Breaks, each in turn: leave a fetch that nobody signs in
+/// for the user's home; or take it from one that signs in with it.
 #[test]
-fn a_fetch_that_nobody_signs_in_for_has_no_home_of_a_person() {
+fn a_fetch_has_the_user_s_home_only_where_that_signs_in() {
     let suite = Suite::open().expect("a folder");
     let origin = suite.root().join("origin");
     origin.init("main");
@@ -97,18 +99,22 @@ fn a_fetch_that_nobody_signs_in_for_has_no_home_of_a_person() {
     );
     fs::write(&serves, script).expect("the server");
     fs::set_permissions(&serves, Permissions::from_mode(0o755)).expect("a program");
-    let mirrors = Mirrors {
-        folder: suite.root().join("mirrors"),
-        source: Source {
-            address: format!("ext::{} ", serves.display()),
-            protocol: "ext",
-            helper: None,
-        },
+    let home_of = |sign_in: SignIn| {
+        let mirrors = Mirrors {
+            folder: suite.root().join("mirrors"),
+            source: Source {
+                address: format!("ext::{} ", serves.display()),
+                protocol: "ext",
+                sign_in,
+            },
+        };
+        let mirror = mirrors.of(&repo("acme/site"));
+        mirror.fetch(&["main".to_owned()].into(), &[].into()).expect("a fetch");
+        let home = fs::read_to_string(&seen).expect("the home");
+        (home, mirror.git_dir().display().to_string())
     };
-    let mirror = mirrors.of(&repo("acme/site"));
-    mirror.fetch(&["main".to_owned()].into(), &[].into()).expect("a fetch");
-    assert_eq!(
-        fs::read_to_string(&seen).expect("the home"),
-        mirror.git_dir().display().to_string()
-    );
+    let (home, copy) = home_of(SignIn::Nobody);
+    assert_eq!(home, copy);
+    let (home, _) = home_of(SignIn::Home);
+    assert_eq!(home, env::var("HOME").expect("the user's home"));
 }

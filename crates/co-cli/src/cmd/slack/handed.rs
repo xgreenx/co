@@ -45,6 +45,9 @@ pub struct Given {
     pub words: Option<ChatWords>,
     /// What it was answered, and is again however often it comes.
     pub answer: Handover,
+    /// Whether the manager hears by it that the day is full: of a day's messages refused as one task too many, the
+    /// first.
+    pub tells_full: bool,
 }
 
 impl Given {
@@ -193,6 +196,7 @@ impl Handed {
         }
         let answer = self.judge(task, terms, opened, now);
         let is_kept = matches!(answer, Handover::Taken | Handover::Added { .. });
+        let tells_full = answer == Handover::TooMany && !self.within_a_day(now).any(|before| before.tells_full);
         let id = self.next();
         self.given.push(Given {
             id,
@@ -202,6 +206,7 @@ impl Handed {
             from: task.by.person.clone(),
             words: is_kept.then(|| task.words.clone()),
             answer: answer.clone(),
+            tells_full,
         });
         answer
     }
@@ -243,14 +248,6 @@ impl Handed {
     fn within_a_day(&self, now: At) -> impl Iterator<Item = &Given> {
         let since = Timestamp::from(now) - DAY;
         self.given.iter().filter(move |given| Timestamp::from(given.at) > since)
-    }
-
-    /// Whether `given` is the first message of its day that was refused as one task too many.
-    pub fn is_first_too_many(&self, given: &Given) -> bool {
-        let mut refused = self
-            .within_a_day(given.at)
-            .filter(|before| before.answer == Handover::TooMany);
-        refused.next().is_some_and(|first| first.id == given.id)
     }
 
     /// Ends the task that `cancels` names by any message of its thread, or says why not. The same wish of the same
@@ -354,8 +351,8 @@ impl Handed {
         })
     }
 
-    /// The news after `after`, once each thing that `happened` within [`KEPT`] of `now` has its number. What is older has
-    /// none, so nothing that was let go is told again. An `after` that was never given here comes from a file that is
+    /// The news after `after`, once each thing that `happened` within [`KEPT`] of `now` has its number. What is older
+    /// has none, so nothing that was let go is told again. An `after` that was never given here comes from a file that is
     /// gone: the count goes on from it, and what that file held is told once more rather than never. In a thread of
     /// `held`, whose tasks are kept back, what waits for the release loses its number, and gets a new one after it.
     pub fn tell(&mut self, happened: &[Happened], held: &[ChatMessage], after: Option<NewsId>, now: At) -> Vec<News> {

@@ -8,7 +8,9 @@ use co_core::daemon::Handler;
 use co_core::{Build, Clock, Env, LauncherRoots, Refusal, SessionRecords, StaffLimits, System, SystemClock};
 use co_disk::RunLog;
 use co_docker::OwnersMachine;
-use co_github::{Gh, KeptCarry, Known, Mirrors, Source};
+use co_github::{Gh, KeptCarry, Known, Mirrors, SignIn, Source};
+use co_ledger::Projects;
+use co_ledger::notes::Showings;
 use co_messages::answer::{Identify, Served};
 use co_messages::awaited;
 use co_messages::door::{Company as SignInCompany, DoorNews, Passkeys, Providers, SignInDesk, SignIns, Turns};
@@ -34,10 +36,11 @@ use co_messages::msg::reads::Reading;
 use co_messages::msg::stands::Standing;
 use co_messages::msg::taken::TakenRoute;
 use co_messages::msg::traffic::Carried;
-use co_messages::msg::wait::Wait;
+use co_messages::msg::wait::{LOOK, Wait};
 use co_messages::question;
 use co_messages::queue::{
-    GateRoute, HoldRoute, HoldsRoute, LastMergeLinesRoute, MergeLinesRoute, OpenRoute, ResolveRoute, UnholdRoute,
+    GateRoute, HoldRoute, HoldsRoute, LastMergeLinesRoute, MergeLinesRoute, OpenRoute, ResolveRoute, SelfMergeRoute,
+    SelfMergeSwitchRoute, UnholdRoute,
 };
 use co_messages::send::Sending;
 use co_messages::server::{Limits, Server};
@@ -79,6 +82,8 @@ use co_watch::next::{NextRoute, Nexts};
 use co_watch::prs::{Hears, Prs};
 use co_watch::unnamed::StoreScreens;
 use co_watch::versions::Versions;
+
+use crate::cmd::page::secret::PageSecretAt;
 
 use super::deciding::LedgerDecides;
 use super::hearing::StoreHearing;
@@ -201,7 +206,7 @@ impl<'d> Routes<'d> {
         ShelfSources {
             copies: Mirrors {
                 folder: self.daemon.home.slack_sources(),
-                source: Source::github(None),
+                source: Source::github(SignIn::Nobody),
             },
             github: self.github.clone(),
             pages: vec![Arc::new(told), self.versions.clone()],
@@ -374,7 +379,7 @@ impl<'d> Routes<'d> {
         let providers = Providers {
             all: sign_in.providers.clone(),
             hosts,
-            secrets: home.provider_secrets(),
+            secrets: PageSecretAt::folder(home),
             runner,
             turns: Turns::default(),
             clock: self.clock.clone(),
@@ -413,6 +418,7 @@ impl<'d> Routes<'d> {
             self.hearing.clone(),
             Arc::clone(&deliveries),
             self.clock.clone(),
+            LOOK,
         );
         let decisions = Arc::new(StoreDecisions::of(
             self.daemon.store.clone(),
@@ -511,6 +517,8 @@ impl<'d> Routes<'d> {
             Arc::new(Served::<ResolveRoute, _>::of(sending.clone(), identify.clone())),
             Arc::new(Served::<TakenRoute, _>::of(sending.clone(), identify.clone())),
             Arc::new(Served::<GateRoute, _>::of(sending.clone(), identify.clone())),
+            Arc::new(Served::<SelfMergeSwitchRoute, _>::of(sending.clone(), identify.clone())),
+            Arc::new(Served::<SelfMergeRoute, _>::of(sending.clone(), identify.clone())),
             Arc::new(Served::<HoldRoute, _>::of(sending.clone(), identify.clone())),
             Arc::new(Served::<UnholdRoute, _>::of(sending.clone(), identify.clone())),
             Arc::new(Served::<HoldsRoute, _>::of(sending.clone(), identify.clone())),
@@ -619,7 +627,7 @@ impl<'d> Routes<'d> {
             publish_log: home.state_dir(id).join(LOG),
             limits: StaffLimits::clone(&self.limits),
             decisions: Box::new(move |store| {
-                let counts = build.projects().map_err(CompanyError::from);
+                let counts = Projects::of(&build).map_err(CompanyError::from);
                 let counts = counts.and_then(|projects| holding_counts(store, &projects));
                 counts.unwrap_or_else(|error| {
                     tracing::warn!(%error, "co daemon: the board shows no count of decisions");
@@ -643,7 +651,7 @@ impl<'d> Routes<'d> {
             store: store.clone(),
             staff: self.staff.clone(),
             screens: self.screens.clone(),
-            shown: self.daemon.home.notes_shown(),
+            shown: Showings::log(&self.daemon.home),
         };
         let decisions = EveryDecision {
             store: store.clone(),

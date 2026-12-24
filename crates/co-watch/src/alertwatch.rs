@@ -15,7 +15,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use co_core::company::{DAILY_ALERT, OWNER};
-use co_core::{Command, CommandRunner, MANAGER};
+use co_core::{Command, CommandRunner, MANAGER, Minute};
 use jiff::civil::{Date, Time};
 use jiff::tz::TimeZone;
 use jiff::{SignedDuration, Timestamp, ToSpan};
@@ -268,11 +268,7 @@ impl AlertSource {
             .iter()
             .map(|cluster| format!("- {}", self.line(kube, cluster, now)))
             .collect();
-        format!(
-            "{DAILY_ALERT}, {} UTC:\n{}",
-            now.to_zoned(TimeZone::UTC).strftime("%Y-%m-%d %H:%M"),
-            lines.join("\n")
-        )
+        format!("{DAILY_ALERT}, {} UTC:\n{}", Minute(now), lines.join("\n"))
     }
 
     /// The path that lists the named alerts firing, unsilenced and uninhibited.
