@@ -244,11 +244,11 @@ impl FreesDisk for DiskLooks {
             return Ok(began);
         }
         let chosen = looks.chosen(marks)?;
-        if looker.stopped() {
+        let began = looker.clock.now().into();
+        if looker.stopped(began) {
             return Err(Refusal::new("all work is stopped, so nothing goes"));
         }
-        self.apart(move |kept| kept.free(&chosen))?;
-        let began = looker.clock.now().into();
+        self.apart(move |kept| kept.free(&chosen, began))?;
         looks.freeing = Some(began);
         drop(looks);
         looker.room.moved(Part::Disk);
@@ -295,9 +295,9 @@ impl Kept {
         self.looks.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// Deletes `chosen`, then takes a look at what is left.
-    fn free(&self, chosen: &[Kind]) {
-        let ran = panic::catch_unwind(AssertUnwindSafe(|| self.looker.free(chosen)))
+    /// Deletes `chosen` for the press of `pressed`, then takes a look at what is left.
+    fn free(&self, chosen: &[Kind], pressed: At) {
+        let ran = panic::catch_unwind(AssertUnwindSafe(|| self.looker.free(chosen, pressed)))
             .unwrap_or_else(|_| Err(Refusal::new("the run panicked")));
         let mut looks = self.looks();
         looks.freeing = None;
@@ -331,14 +331,15 @@ impl Kept {
 }
 
 impl DiskLooker {
-    /// Whether the owner stopped all work; so too where nobody can tell.
-    fn stopped(&self) -> bool {
+    /// Whether the owner stopped all work since the press of `pressed`, his later word than any stop before it; so too
+    /// where nobody can tell.
+    fn stopped(&self, pressed: At) -> bool {
         Roster::of(&self.store)
             .inspect_err(|error| tracing::warn!(%error, "co disk: the staff log did not read, so nothing goes"))
-            .map_or(true, |roster| roster.hold.is_some())
+            .map_or(true, |roster| roster.hold.is_some_and(|hold| hold.at >= pressed))
     }
 
-    fn free(&self, chosen: &[Kind]) -> Result<(), Refusal> {
+    fn free(&self, chosen: &[Kind], pressed: At) -> Result<(), Refusal> {
         let rules = self.build.disk_on_main(&*self.runner)?;
         let run = Run {
             disk: &Disk {
@@ -348,7 +349,7 @@ impl DiskLooker {
             },
             log: &RunLog::at(self.log.clone()),
             users: &|| Users::now(&*self.runner),
-            stopped: &|| self.stopped(),
+            stopped: &|| self.stopped(pressed),
             clock: &*self.clock,
         };
         run.free(chosen).map_err(|error| Refusal::new(error.to_string()))
