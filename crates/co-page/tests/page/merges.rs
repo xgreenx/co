@@ -1,6 +1,8 @@
-//! `page.merges`: who switched merging by itself last, and which holds stand.
+//! `page.merges`: who switched merging by itself last, and which holds stand; and `page.merge_titles`: what the listed
+//! requests are called.
 
-use std::sync::Arc;
+use std::collections::BTreeMap;
+use std::sync::{Arc, Mutex};
 
 use co_core::company::OWNER_WORD;
 use co_core::daemon::Serves as _;
@@ -10,7 +12,11 @@ use co_github::{Act, Before, MergeMethod, Seen};
 use co_messages::messages::record::{Merged, PrHold, Record, SelfMergeEnded, SelfMergeOff, SelfMergeStarted, Switch};
 use co_messages::queue::SelfMergeSwitch;
 use co_page::link::PrLink;
-use co_page::merges::{By, Ended, HeldRequest, MergedRequest, Merges, MergesAlone, RequestMerges, Switched};
+use co_page::merges::{
+    By, Ended, HeldRequest, ListedTitles, MergeTitles, MergedRequest, Merges, MergesAlone, RequestMerges, RequestTitle,
+    Switched, Titles,
+};
+use co_shown::Line;
 
 use crate::day::{HIDDEN, OPEN, Page, at, settled};
 
@@ -25,16 +31,33 @@ impl MergesAlone for Alone {
 }
 
 impl Page {
-    /// What the route answers once the messages' log holds `records`.
-    fn alone_says(&self, records: Vec<Record>, alone: Alone) -> Merges {
-        let route = RequestMerges {
+    /// The route once the messages' log holds `records`.
+    fn merges(&self, records: Vec<Record>, alone: Alone) -> RequestMerges {
+        RequestMerges {
             room: self.room(records),
             staff: Arc::clone(&self.days.staff),
             alone: Arc::new(alone),
             screens: Arc::clone(&self.days.screens),
             clock: Arc::new(Stopped),
-        };
-        route.serve(()).expect("an answer")
+        }
+    }
+
+    /// What the route answers once the messages' log holds `records`.
+    fn alone_says(&self, records: Vec<Record>, alone: Alone) -> Merges {
+        self.merges(records, alone).serve(()).expect("an answer")
+    }
+}
+
+/// GitHub's title of one request, and which requests it was asked about.
+struct Called {
+    title: (PullRequestRef, Line),
+    asked: Mutex<Vec<PullRequestRef>>,
+}
+
+impl Titles for Called {
+    fn titles(&self, prs: &[PullRequestRef]) -> Result<BTreeMap<PullRequestRef, Line>, Refusal> {
+        self.asked.lock().expect("an unpoisoned list").extend_from_slice(prs);
+        Ok([self.title.clone()].into())
     }
 }
 
@@ -235,4 +258,41 @@ fn a_merge_whose_commit_came_late_is_merged() {
         commit: "c".repeat(40),
     }));
     assert_eq!(end(&records), Ended::Merged(None));
+}
+
+/// Breaks: ask for the title of a request that the page never shows; ask twice for one that two members hold; or leave
+/// out those that merged.
+#[test]
+fn titles_are_asked_for_the_listed_requests_alone() {
+    let page = Page::open();
+    let [held, merged] = [40, 41].map(|number| format!("https://github.com/acme/shop/pull/{number}"));
+    let link = |url: &str| url.parse::<PullRequestRef>().expect("a link");
+    let second = PrHold {
+        pr: link(&held),
+        by: "local_somebody".into(),
+        at: at(20),
+        reason: "Wait too.".into(),
+    };
+    let mut records = vec![
+        hold(&held, 10, "Wait."),
+        Record::PrHeld(second),
+        hold(HIDDEN, 30, "Wait."),
+    ];
+    records.extend(alone(&merged, AT, Seen::Done { link: None, by: None }));
+    records.extend(alone(HIDDEN, AT, Seen::Done { link: None, by: None }));
+    let screen = page.days.screens.screen().expect("the judge");
+    let title = Line::of("Show this year's prices", &screen, &[]).expect("a line");
+    let called = Arc::new(Called {
+        title: (link(&held), title.clone()),
+        asked: Mutex::default(),
+    });
+    let route = ListedTitles {
+        merges: Arc::new(page.merges(records, Alone(None))),
+        titles: called.clone(),
+    };
+    let pr = PrLink::from(link(&held));
+    let titles = vec![RequestTitle { pr, title }];
+    assert_eq!(route.serve(()).expect("an answer"), MergeTitles { titles });
+    let asked = called.asked.lock().expect("an unpoisoned list");
+    assert_eq!(*asked, [link(&held), link(&merged)]);
 }

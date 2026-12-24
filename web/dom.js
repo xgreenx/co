@@ -100,10 +100,10 @@ function away(href, words) {
   return link
 }
 
-/** @param {Pick<TaskPr, 'owner' | 'repo' | 'number'>} pr */
-export function prLink({ owner, repo, number }) {
+/** @param {Pick<TaskPr, 'owner' | 'repo' | 'number'>} pr @param {string} [title] what it is called */
+export function prLink({ owner, repo, number }, title) {
   const path = `${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/pull/${number}`
-  return away(GITHUB + path, `Pull request ${number} of ${repo}`)
+  return away(GITHUB + path, title ?? `Pull request ${number} of ${repo}`)
 }
 
 /** @param {Pick<TaskPr, 'owner' | 'repo'>} pr @param {string} commit */

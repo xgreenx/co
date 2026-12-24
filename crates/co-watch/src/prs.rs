@@ -271,6 +271,26 @@ impl<G: GitHub> Prs<G> {
         }
     }
 
+    /// The title of each of `prs` that the owner's page may show, but for those a stranger opened.
+    pub fn own_titles(&self, prs: &[PullRequestRef]) -> Result<BTreeMap<PullRequestRef, Line>, Refusal>
+    where
+        G: Send + Sync,
+    {
+        let mut titles = BTreeMap::new();
+        for prs in prs.chunks(TITLES) {
+            let ask = Ask {
+                prs: prs.to_vec(),
+                titles: true,
+            };
+            let known = self.serve(ask)?.prs.into_iter();
+            titles.extend(known.filter_map(|(pr, standing)| {
+                let title = standing.title.filter(|title| !title.outside)?;
+                Some((pr, title.text?))
+            }));
+        }
+        Ok(titles)
+    }
+
     /// Each PR a task records as merged or closed.
     fn settled(&self) -> Result<HashMap<PullRequestRef, PrState>, Refusal> {
         self.staff.read(|index, _| {

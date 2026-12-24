@@ -1,6 +1,7 @@
-//! `page.merges`: whether complete requests merge by themselves, and the requests a member keeps from merging.
+//! `page.merges`: whether complete requests merge by themselves, and the requests a member keeps from merging; and
+//! `page.merge_titles`: what those requests are called.
 
-use std::collections::HashSet;
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::slice;
 use std::sync::Arc;
 
@@ -188,6 +189,64 @@ impl Serves for RequestMerges {
             merged_more: done.saturating_sub(MergedRequest::LISTED),
             merged,
             merged_days: SelfMergesRoute::DAYS,
+        })
+    }
+}
+
+/// `page.merge_titles`: the titles of the requests that `page.merges` lists. The ask names none, so nobody who opens the
+/// page has GitHub asked about another.
+pub struct MergeTitlesRoute;
+
+impl Route for MergeTitlesRoute {
+    const NAME: &'static str = "page.merge_titles";
+    type Ask = ();
+    type Answer = MergeTitles;
+    const WRITES: bool = false;
+}
+
+/// What the listed requests are called.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MergeTitles {
+    /// Each request whose title is known and may be shown.
+    pub titles: Vec<RequestTitle>,
+}
+
+/// What a request is called.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RequestTitle {
+    /// It.
+    pub pr: PrLink,
+    /// Its title.
+    pub title: Line,
+}
+
+/// What requests are called on GitHub.
+pub trait Titles: Send + Sync {
+    /// The title of each of `prs` that the page may show; one that a stranger opened has none.
+    fn titles(&self, prs: &[PullRequestRef]) -> Result<BTreeMap<PullRequestRef, Line>, Refusal>;
+}
+
+/// The daemon's answer to `page.merge_titles`.
+pub struct ListedTitles {
+    /// What lists the requests.
+    pub merges: Arc<RequestMerges>,
+    /// Their titles.
+    pub titles: Arc<dyn Titles>,
+}
+
+impl Serves for ListedTitles {
+    type Route = MergeTitlesRoute;
+    type Error = Refusal;
+
+    fn serve(&self, (): ()) -> Result<MergeTitles, Refusal> {
+        let Merges { holds, merged, .. } = self.merges.serve(())?;
+        let held = holds.iter().map(|hold| &hold.pr);
+        let listed = held.chain(merged.iter().map(|merge| &merge.pr));
+        let prs: BTreeSet<PullRequestRef> = listed.map(PrLink::request).collect::<Result<_, _>>()?;
+        let titles = self.titles.titles(&Vec::from_iter(prs))?;
+        let titled = |(pr, title): (PullRequestRef, Line)| RequestTitle { pr: pr.into(), title };
+        Ok(MergeTitles {
+            titles: titles.into_iter().map(titled).collect(),
         })
     }
 }

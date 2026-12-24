@@ -408,6 +408,11 @@ export interface Merges {
   merged_hidden: number
 }
 
+/** `page.merge_titles`: the titles of the requests in `page.merges`, each that is known and may be shown. */
+export interface MergeTitles {
+  titles: { pr: HeldRequest['pr']; title: string }[]
+}
+
 /** A request whose merge `co` started by itself. */
 export interface MergedRequest {
   pr: { owner: string; repo: string; number: number }
@@ -642,6 +647,7 @@ export interface Routes {
   'page.follow': Marks
   'disk.look': DiskLook
   'page.merges': Merges
+  'page.merge_titles': MergeTitles
   'page.deploys': Deploys
 }
 
@@ -661,6 +667,7 @@ export interface Parts {
   wishes?: Wishes | null
   disk?: DiskLook | null
   merges?: Merges | null
+  titles?: MergeTitles | null
   look?: PageLook | null
 }
 
