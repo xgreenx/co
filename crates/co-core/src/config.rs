@@ -221,12 +221,20 @@ impl Build {
 
     /// This build with each launcher file and `docs/org.md` kept as it is now: a launcher reads the config its code
     /// was loaded with, whatever a merge writes, until it reloads. A file missing or not parsing refuses, so launchd
-    /// starts the launcher again rather than keep one git was writing.
+    /// starts the launcher again rather than keep one git was writing; `reviews.toml` alone may be missing, and is then
+    /// read as it is at each use.
     pub fn pinned(&self) -> Result<Build, ConfigError> {
         let mut pinned = BTreeMap::new();
         for name in LAUNCHER_FILES {
             let path = self.root.join(name);
-            let text = Build::on_disk(name, &path)?;
+            let text = match Build::on_disk(name, &path) {
+                Err(ConfigError::Read { source, .. })
+                    if name == REVIEWS && source.kind() == io::ErrorKind::NotFound =>
+                {
+                    continue;
+                }
+                text => text?,
+            };
             if name != ORG {
                 Build::parse::<toml::Table>(name, &text)?;
             }
