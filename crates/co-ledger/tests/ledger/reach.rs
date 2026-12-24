@@ -5,11 +5,12 @@ use std::error::Error;
 use std::fs;
 
 use co_core::company::OWNER;
-use co_core::{Approvals, Body, Build, Config, Projects, Refusal};
+use co_core::{Approvals, Body, Build, Config, Plan, Projects, Refusal};
 use co_fixtures::logs::Warnings;
 use co_fixtures::tasks::{AT, REPO, TaskFolder, session, step};
 use co_ledger::decisions::{
-    CheckError, Decision, Draft, Ends, Held, Hold, Ledger, Level, Moment, Over, Reach, ReachError, Sorting,
+    CheckError, Decision, Draft, Ends, Held, Hold, Ledger, Level, Moment, Over, OwnRows, Reach, ReachError, Since,
+    Sorting,
 };
 use co_ledger::{Day, Signature};
 use co_store::store::CURRENT;
@@ -130,6 +131,22 @@ impl Office {
         let ledger = self.ledger()?;
         let decision = ledger.recorded(decision.id).ok_or("no such decision")?;
         Ok(ledger.hold(decision, &Moment::at(self.folder.store(), day.parse()?)))
+    }
+
+    /// The open rows `name` owns in the task's plan.
+    fn own(&self, name: &str) -> Result<OwnRows, Box<dyn Error>> {
+        let mut own = OwnRows::default();
+        let plan = Plan::from(self.folder.file(&self.task.id, "plan.md").as_str());
+        own.add(&self.task.id.parse()?, &plan.rows(), name);
+        Ok(own)
+    }
+
+    /// What each decision settles that the owner of `rows` was not shown by `since`, the log's lines and the rows then.
+    fn unseen(&self, rows: &OwnRows, since: Option<(u64, &OwnRows)>) -> Result<Vec<String>, Box<dyn Error>> {
+        let ledger = self.ledger()?;
+        let since = since.map(|(up_to, rows)| Since { up_to, rows });
+        let held = ledger.unseen(rows, since, &Moment::at(self.folder.store(), TODAY.parse()?));
+        Ok(held.into_iter().map(|held| held.decision.settles.clone()).collect())
     }
 
     fn rows(&self, rows: &[&str]) -> Result<Level, Box<dyn Error>> {
@@ -462,5 +479,62 @@ fn the_page_shows_what_holds_with_the_words_then_the_wider_then_the_over() -> Ou
              Not sorted yet: 1. `co recall` finds them.\n"
         )
     );
+    Ok(())
+}
+
+/// Two members' open rows, and one row done.
+const SHARED: &str = "| row | owner | state |\n|---|---|---|\n\
+    | **A.** the page | dev-1 | open |\n| **B.** the log | dev-1 | done |\n| **C.** the board | dev-3 | open |\n";
+
+/// A member reads what holds for its open rows and their task once: then only what was recorded or sorted since, and
+/// what is over never. Breaks: leave the line out of the comparison, and each decision comes with every look; take a
+/// done row for its own, and it reads the rule of a row nobody works on.
+#[test]
+fn a_decision_is_unseen_until_its_line_was_shown() -> Outcome {
+    let mut office = Office::open()?;
+    office.plan(SHARED)?;
+    office.add("the page is blue", "blue", Some(office.reach(&["A"], Ends::Task)?))?;
+    office.add("the log is short", "short", Some(office.reach(&["B"], Ends::Task)?))?;
+    office.add("the board is round", "round", Some(office.reach(&["C"], Ends::Task)?))?;
+    office.add("all is tested", "tested", Some(office.reach(&[], Ends::Task)?))?;
+    let old = office.add("the page is wide", "wide", None)?;
+    let own = office.own("dev-1")?;
+    assert_eq!(office.unseen(&own, None)?, ["the page is blue", "all is tested"]);
+    let shown = office.ledger()?.lines();
+    assert_eq!(office.unseen(&own, Some((shown, &own)))?, [""; 0]);
+
+    office.sort(&old, office.reach(&["A"], Ends::Task)?, None)?;
+    let blue = office.ledger()?.lines();
+    office.add("the page is fast", "fast", Some(office.reach(&["A"], Ends::Task)?))?;
+    assert_eq!(
+        office.unseen(&own, Some((shown, &own)))?,
+        ["the page is wide", "the page is fast"]
+    );
+    assert_eq!(office.unseen(&own, Some((blue, &own)))?, ["the page is fast"]);
+    office.end(&old, "the page is gone")?;
+    assert_eq!(office.unseen(&own, Some((shown, &own)))?, ["the page is fast"]);
+    Ok(())
+}
+
+/// A row that comes to a member, with a take or by the plan alone, brings what holds for it, however old; what holds
+/// for the whole task comes with the first of its rows. Break: compare the line alone, and the row's new owner never
+/// reads what was decided before.
+#[test]
+fn a_row_brings_its_new_owner_what_holds_for_it() -> Outcome {
+    let mut office = Office::open()?;
+    office.plan(SHARED)?;
+    office.add("all is tested", "tested", Some(office.reach(&[], Ends::Task)?))?;
+    office.add("the board is round", "round", Some(office.reach(&["C"], Ends::Task)?))?;
+    let shown = office.ledger()?.lines();
+    let before = office.own("dev-1")?;
+    office.plan(&SHARED.replace("dev-3", "dev-1"))?;
+    let now = office.own("dev-1")?;
+    assert_eq!(office.unseen(&now, Some((shown, &before)))?, ["the board is round"]);
+    let none = OwnRows::default();
+    assert_eq!(
+        office.unseen(&now, Some((shown, &none)))?,
+        ["all is tested", "the board is round"]
+    );
+    assert_eq!(office.unseen(&none, None)?, [""; 0]);
     Ok(())
 }

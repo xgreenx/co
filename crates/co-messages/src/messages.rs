@@ -1,5 +1,6 @@
 //! Posts and deliveries between members, and what wakes a member's session.
 
+pub mod ended;
 pub mod inbox;
 mod lately;
 pub mod lists;
@@ -8,6 +9,7 @@ pub mod presses;
 pub(crate) mod recent;
 pub mod record;
 pub mod room;
+pub mod shown;
 pub mod taken;
 pub mod traffic;
 
