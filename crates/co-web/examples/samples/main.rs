@@ -142,13 +142,19 @@ fn main() -> Outcome<ExitCode> {
         (FollowRoute::NAME, Answer::of("marks", "Marks", &follow::sample()?)?),
         (StepsRoute::NAME, Answer::unread(&steps::sample()?)?),
     ];
-    let asked: BTreeSet<&str> = samples().map(|(route, _)| route).collect();
+    let carried: BTreeMap<&str, &str> = samples().collect();
+    let asked: BTreeSet<&str> = carried.keys().copied().collect();
     let answered: BTreeSet<&str> = answers.iter().map(|(route, _)| *route).collect();
     for route in asked.symmetric_difference(&answered) {
         stale = true;
         eprintln!("`{route}` stands in one list alone: that of co-web's questions, or that of the samples");
     }
     for (route, sample) in answers {
+        // A run without `--check` was built with the files as they stood before it.
+        if check && carried.get(route).is_some_and(|carried| *carried != sample.json) {
+            stale = true;
+            eprintln!("co-web's question `{route}` carries another file than `answers/{route}.json`, or an old one");
+        }
         let typed = sample.typescript().map(|text| (page.join(format!("{route}.ts")), text));
         let json = (own.join(format!("{route}.json")), sample.json);
         for (file, text) in iter::once(json).chain(typed) {
