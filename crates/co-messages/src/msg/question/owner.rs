@@ -70,34 +70,39 @@ fn on_a_line(text: &str) -> String {
 
 impl Question {
     /// What stands still until its answer: its row or its asker, and who else it holds up.
-    fn holds(&self, scene: &Scene) -> Vec<Hold> {
+    fn holds(&self, scene: &Scene) -> Result<Vec<Hold>, Refusal> {
         let row = |row: &RowName| Hold::Row {
             task: self.about.task.clone(),
             row: row.to_string(),
         };
-        let directory = scene.directory();
-        let first = match &self.about.row {
-            Some(name) => row(name),
-            None => Hold::Member(directory.name_of(directory.heir(&self.asker))),
+        let mut holds = match &self.about.row {
+            Some(name) => vec![row(name)],
+            None => {
+                let asker = scene.directory().heir(&self.asker).to_owned();
+                scene.names(&[asker])?.into_iter().map(Hold::Member).collect()
+            }
         };
         let others = self.needs.iter().filter_map(|whom| match whom {
             Whom::Member(name) => Some(Hold::Member(name.clone())),
             Whom::Row(name) => Some(row(name)),
             Whom::Role(_) => None,
         });
-        let mut holds = vec![first];
         for other in others {
             if !holds.contains(&other) {
                 holds.push(other);
             }
         }
-        holds
+        Ok(holds)
     }
 
     /// `given`, with what the question itself says where it says nothing.
-    fn details(&self, scene: &Scene, given: Draft, advice: &str) -> Draft {
+    fn details(&self, scene: &Scene, given: Draft, advice: &str) -> Result<Draft, Refusal> {
+        let holds = match given.holds {
+            Some(given) => given,
+            None => self.holds(scene)?,
+        };
         let choices = (!self.choices.is_empty()).then(|| self.choices.clone());
-        Draft {
+        Ok(Draft {
             task: given.task.or_else(|| Some(Belongs::Task(self.about.task.clone()))),
             step: given.step,
             why: given.why.or_else(|| Some(on_a_line(&self.why))),
@@ -107,8 +112,8 @@ impl Question {
             takes: given.takes.or_else(|| Some("one press".to_owned())),
             by: given.by,
             undo: given.undo,
-            holds: given.holds.or_else(|| Some(self.holds(scene))),
-        }
+            holds: Some(holds),
+        })
     }
 }
 
@@ -131,7 +136,7 @@ impl Questioning {
         let recommend = recommend
             .or_else(|| question.recommend.clone())
             .ok_or_else(|| Refusal::new("the owner needs the answer you recommend: `--recommend`"))?;
-        let details = question.details(scene, details, &advice);
+        let details = question.details(scene, details, &advice)?;
         self.sending.sentence(&question.what)?;
         self.sending.recordable(&details)?;
         let held: Vec<u32> = details.held_items().collect();
