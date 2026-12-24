@@ -518,6 +518,7 @@ fn line(id: &str, url: &str, sha: &str, joint: bool) -> MergeLine {
         sha: sha.to_owned(),
         tested_on: None,
         joint,
+        unnamed: None,
     }
 }
 
@@ -530,6 +531,7 @@ fn each_merge_line_gives_its_link_its_head_and_whether_it_is_joint() {
         pr: url.parse().expect("a PR"),
         sha: head.parse().expect("a sha"),
         joint,
+        unnamed: None,
         read: None,
     };
     let lines = [
@@ -550,6 +552,28 @@ fn each_merge_line_gives_its_link_its_head_and_whether_it_is_joint() {
 
     let args = Merging::of(&[URL, "--at", &head, "--joint"]).expect("a PR without a line");
     assert_eq!(args.requests(&[]).0, [request(URL, true)]);
+}
+
+/// Break: compare what two lines of one merge leave out, and the pull request merges twice.
+#[test]
+fn two_lines_of_one_merge_leave_out_only_the_run_neither_names() {
+    let head = "a".repeat(40);
+    let leaving = |id: &str, runs: Option<&[&str]>| MergeLine {
+        unnamed: runs.map(|runs| runs.iter().map(|&run| run.to_owned()).collect()),
+        ..line(id, URL, &head, false)
+    };
+    let lines = [
+        leaving("M-0001", None),
+        leaving("M-0002", Some(&["cargo test", "npm test"])),
+        leaving("M-0003", Some(&["npm test"])),
+    ];
+    let args = Merging::of(&["--re", "M-0001", "M-0002", "M-0003"]).expect("merge lines");
+    let (requests, refused) = args.requests(&lines);
+    assert!(refused.is_empty(), "{refused:?}");
+    let [request] = requests.as_slice() else {
+        panic!("{requests:?}");
+    };
+    assert_eq!(request.unnamed, Some(vec!["npm test".to_owned()]));
 }
 
 /// Break: take the flag beside a line, and a line sent without the mark merges by the repository's method.

@@ -1,7 +1,6 @@
 // The page: it holds the answers, reads again what changed, and shows what the address names.
 
-import { fill } from './card.js'
-import { called, clock, el, redraw } from './dom.js'
+import { called, clock, el } from './dom.js'
 import { map } from './map/map.js'
 import { buttons } from './press.js'
 import { forms } from './say/say.js'
@@ -36,7 +35,7 @@ const LONGEST_MS = 24 * 60 * 60_000
 
 /** @param {string} id */
 const byId = (id) => /** @type {HTMLElement} */ (document.getElementById(id))
-const card = /** @type {HTMLDialogElement} */ (byId('card'))
+const dialog = /** @type {HTMLDialogElement} */ (byId('card'))
 let shape = map(byId('shape'), open)
 /** Reads anew what waits. An old list would say that a press did not start, so without an answer none stays. */
 const look = () =>
@@ -72,7 +71,7 @@ const acts = buttons(
 )
 const several = el('div', 'several')
 const lists = together(several, { press: (sent, passkey) => answered(pressList(sent, passkey)), expect: expectPress }, look, draw, sending, acts.stand)
-const says = forms(askWord, (sent) => answered(say(sent)))
+const says = forms(askWord, (sent) => answered(say(sent)), draw)
 byId('say').append(...says.company)
 const list = waitsPage(byId('waits'), acts, several, says)
 
@@ -163,7 +162,7 @@ function draw() {
   for (const one of opened.values()) one?.update(parts, role)
   drawRole()
   drawView()
-  drawCard()
+  void drawCard()
 }
 
 /** The playback that runs on the map. @type {AbortController | undefined} */
@@ -245,47 +244,70 @@ function drawView() {
   if (view === 'missed' && parts.missed) readTo(parts.missed.next ?? parts.missed.until)
 }
 
-function drawCard() {
-  const id = location.hash.match(/^#task\/(.+)$/)?.[1]
-  const task = parts.tasks?.tasks.find((one) => one.id === id)
-  if (!task) {
-    card.close()
-    // No text of a task that may no longer be shown stays in the page.
-    return card.replaceChildren()
+/** The card, whose script loads when it is first opened. @type {typeof import('./card.js').card | undefined} */
+let made
+/** The one that stands open. @type {ReturnType<typeof import('./card.js').card> | undefined} */
+let shown
+
+/** Shows the card of the task that the address names. */
+async function drawCard() {
+  const named = () => {
+    const id = location.hash.match(/^#task\/(.+)$/)?.[1]
+    return parts.tasks?.tasks.find((one) => one.id === id)
   }
-  const draw = () => {
-    fill(card, task, parts, close)
-    card.append(says.task(task, parts))
+  if (named() && !made) {
+    const loaded = await import('./card.js').catch(() => null)
+    if (!loaded && named()) {
+      const again = el('button', 'button', 'Load the page again')
+      again.addEventListener('click', () => location.reload())
+      dialog.replaceChildren(el('div', 'failed', el('p', '', 'The card did not load.'), again))
+      if (!dialog.open) dialog.showModal()
+    }
+    if (!loaded) return
+    made = loaded.card
   }
-  // The card's first button closes it.
-  redraw(card, draw, () => card.querySelector('button'))
-  if (!card.open) card.showModal()
+  const task = named()
+  if (!task || !made) {
+    dialog.close()
+    shown?.clear()
+    shown = undefined
+    return
+  }
+  shown ??= made(dialog, acts, says, close)
+  shown.show(task, parts)
+  if (!dialog.open) dialog.showModal()
 }
 
-/** @param {string} task */
+/** Opens a card over the view. @param {string} task */
 function open(task) {
   history.pushState({ card: true }, '', `#task/${task}`)
-  drawCard()
+  void drawCard()
 }
 
 /** Closes the card as "back" does, or in place when the page was opened at it. */
 function close() {
   if (history.state?.card) return history.back()
   history.replaceState(null, '', location.pathname)
-  drawCard()
+  void drawCard()
 }
 
-card.addEventListener('cancel', (event) => {
-  event.preventDefault()
-  close()
+// A page of the card closes first. The key is taken before it cancels the dialog: a browser lets a page stop only the
+// first `cancel` after a press.
+dialog.addEventListener('keydown', (event) => {
+  if (event.key === 'Escape' && shown?.back()) event.preventDefault()
 })
-card.addEventListener('click', (event) => event.target === card && close())
+dialog.addEventListener('cancel', (event) => {
+  event.preventDefault()
+  // The gesture "back" of a phone comes without a key.
+  if (!event.cancelable || !shown?.back()) close()
+})
+dialog.addEventListener('click', (event) => event.target === dialog && close())
 addEventListener('popstate', () => {
   const before = view
   drawView()
   drawRole()
   readOpened(view !== before)
-  drawCard()
+  void drawCard()
   const key = named()
   if (key) list.show(key)
 })
@@ -446,9 +468,12 @@ function cardOf(task) {
   if (parts.tasks?.tasks.some(({ id }) => id === task)) open(task)
 }
 
-/** Ends once no card is open, however it was opened. @returns {Promise<void>} */
-const cardClosed = () =>
-  new Promise((done) => (card.open ? card.addEventListener('close', () => done(), { once: true }) : done()))
+/** Ends once no card is open, however it was opened. */
+async function cardClosed() {
+  // One that was just named opens once its script is there.
+  await drawCard()
+  if (dialog.open) await new Promise((done) => dialog.addEventListener('close', done, { once: true }))
+}
 
 /** @param {AbortSignal} signal */
 async function live(signal) {
@@ -478,6 +503,7 @@ async function live(signal) {
       if (changed && !late) paced = performance.now()
       const now = PARTS.filter((one) => (changed && one[0] === 'tasks' ? !late : moved.includes(one)))
       readOpened()
+      if (marks?.store !== next.store || marks?.mail !== next.mail) shown?.again()
       await Promise.all([
         ...now.map(([part, route]) => take(part, route, signal)),
         takeDay(signal, marks?.store !== next.store),

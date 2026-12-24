@@ -31,6 +31,9 @@ export async function read(route, signal, fields = {}) {
 /** A moment as the daemon reads it: to the second and with its offset, never with a Z. @param {string | number} at */
 export const moment = (at) => new Date(at).toISOString().replace(/\.\d+Z$/, '+00:00')
 
+/** The plan of a task, its done rows too. @param {string} task @param {AbortSignal} signal */
+export const plan = (task, signal) => read('page.rows', signal, { task })
+
 /** How far back the messages between members are read. */
 const LATELY_MS = 30 * 60_000
 
@@ -43,6 +46,15 @@ export async function lately(signal) {
   const since = moment(Date.now() - LATELY_MS)
   return { ...(await read('msg.traffic', signal, { since })), since }
 }
+
+/**
+ * What was said about a task, the newest first.
+ * @param {string} task
+ * @param {string | undefined} before the place below which the answer starts
+ * @param {AbortSignal} signal
+ */
+export const said = (task, before, signal) =>
+  read('page.talk', signal, { task, ...(before && { before }) })
 
 /**
  * The marks as soon as one differs from those held, or the same ones when the server's wait ends.

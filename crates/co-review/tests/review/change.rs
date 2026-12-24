@@ -388,7 +388,7 @@ fn a_merge_that_conflicts_leaves_the_step_whole() -> Outcome {
     Ok(())
 }
 
-/// A PR's own attributes could settle a conflict without a word. Break: drop `merge` from `ATTRIBUTES`.
+/// A PR's own attributes could settle a conflict without a word. Break: drop `merge` from `Merging::ATTRIBUTES`.
 #[test]
 fn no_attribute_settles_a_conflict() -> Outcome {
     let c = Clone::new()?;
