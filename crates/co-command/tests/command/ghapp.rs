@@ -709,7 +709,7 @@ fn only_the_systems_programs_get_a_token_whatever_the_environment_names() {
     let run = Process::new(std::env::current_exe().expect("this test binary"))
         .args([
             "--exact",
-            "systems_programs_mint_under_a_named_environment",
+            "ghapp::systems_programs_mint_under_a_named_environment",
             "--ignored",
         ])
         .env("GIT_EXEC_PATH", &programs)

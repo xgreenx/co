@@ -6,7 +6,7 @@ use co_github::NoCarry;
 use co_messages::queue::QueueCheck;
 use co_store::task::KeptFiles;
 use co_watch::conflicts::ConflictsTold;
-use co_watch::hook::{Listener, PORT, Secret};
+use co_watch::hook::{Deadlines, Listener, PORT, Secret};
 use co_watch::next::{Next, NextRoute, Reads};
 use std::io::Write;
 use std::process::ExitCode;
@@ -56,7 +56,7 @@ impl Company<'_> {
         let secret = Secret::read(&self.home()?.watcher().join(WEBHOOK_SECRET))
             .map_err(|e| Refusal::new(format!("co webhook: {e}")))?;
         let daemon = self.socket()?.clone();
-        let stopped = Listener::new(secret, daemon).listen();
+        let stopped = Listener::new(secret, daemon, Deadlines::default()).listen();
         Err(Refusal::new(format!("co webhook: 127.0.0.1:{PORT}: {stopped}")))
     }
 

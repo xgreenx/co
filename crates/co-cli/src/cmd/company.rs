@@ -18,7 +18,7 @@ use co_core::daemon::ask;
 use co_core::details::Draft;
 use co_core::{
     Acts, ActsError, At, Body, CompanySession, Config, Decision, DecisionId, MANAGER, PullRequestRef, QuestionId,
-    Refusal, Routing, Row, Sha, Subject, TEAM_LEAD, TaskId, Verdict,
+    Refusal, Routing, Row, Sha, ShortSha as _, Subject, TEAM_LEAD, TaskId, Verdict,
 };
 use co_github::{AskAgain, Carry, Gh, Git, GitHub, GitReads, Known};
 use co_ledger::decisions::Ledger;
@@ -1779,7 +1779,7 @@ impl Written<'_> {
         }
         let mut turns = task.turns(carry);
         let sha = turns.turn(url)?.and_then(|turn| turn.sha).unwrap_or_default();
-        let short: String = sha.chars().take(7).collect();
+        let short = sha.short_sha();
         let writer = task.member_id(&last.event.session);
         let mut told = Vec::new();
         let leads = turns.leads(url)?.into_iter();
@@ -1840,7 +1840,7 @@ impl Written<'_> {
         if settled {
             out.print(format_args!("{}: no one to wake\n", turn.who))?;
         }
-        let short: String = turn.sha.as_deref().unwrap_or_default().chars().take(7).collect();
+        let short = turn.sha.as_deref().unwrap_or_default().short_sha();
         for member in wake.into_iter().filter(|member| !told.iter().any(|t| t == member)) {
             let label = self.label(member);
             out.print(format_args!(

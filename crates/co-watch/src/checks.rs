@@ -1,5 +1,5 @@
 //! The checks duty: runs the company's own programs in `build/checks/`, which `build/checks.toml` names, each at its
-//! pace, and sends what one prints.
+//! pace, and sends what one prints. One that needs Docker also waits until it answers.
 
 use std::collections::{BTreeMap, HashSet};
 use std::convert::Infallible;
@@ -11,8 +11,10 @@ use co_core::{Command, CommandRunner, Env, ProgramFile, RunError};
 use co_messages::messages::record::Wake;
 use jiff::{Span, SpanRelativeTo, Timestamp};
 use serde::{Deserialize, Serialize};
+use toml::de::Error as TomlError;
 
-use crate::duty::{Duty, RETRY, Tell};
+use crate::dockerkeep::DockerHeard;
+use crate::duty::{Duty, News, RETRY, Tell};
 
 /// The folder of the checks' programs, from the main checkout's root.
 const PROGRAMS: &str = "build/checks";
@@ -33,8 +35,18 @@ pub struct Check {
     pub run: ProgramFile,
     /// How long after a run the next one is due.
     pub every: Every,
+    /// What has to answer before it runs; none for one that runs once it is due.
+    pub needs: Option<Needs>,
     /// Who hears what it prints, as `co msg send` addresses them.
     pub to: String,
+}
+
+/// What a check that is due waits for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Needs {
+    /// Docker, from its answer to a member's hold until its machine goes off.
+    Docker,
 }
 
 /// A check's pace: `10m`, `1d`, a day being 24 hours.
@@ -90,7 +102,7 @@ pub enum ChecksFileError {
         /// The file.
         path: PathBuf,
         /// Why.
-        source: toml::de::Error,
+        source: TomlError,
     },
     /// Two checks share a name, and one's run would count as the other's.
     #[error("{path}: two checks are named {name}")]
@@ -134,6 +146,8 @@ pub struct Checks<R> {
     runner: R,
     /// Their environment.
     env: Env,
+    /// What is heard of Docker; none where nobody keeps its machine.
+    docker: Option<DockerHeard>,
     /// How long after the last pass the next check is due.
     next: Duration,
 }
@@ -147,7 +161,22 @@ impl<R> Checks<R> {
             main,
             runner,
             env,
+            docker: None,
             next: RETRY,
+        }
+    }
+
+    /// The duty with `docker` as what is heard of Docker. Without it, a check that needs Docker keeps to its pace alone.
+    pub fn hearing(mut self, docker: Option<DockerHeard>) -> Checks<R> {
+        self.docker = docker;
+        self
+    }
+
+    /// Whether what `check` needs is there.
+    fn met(&self, check: &Check) -> bool {
+        match check.needs {
+            Some(Needs::Docker) => self.docker.as_ref().is_none_or(DockerHeard::answers),
+            None => true,
         }
     }
 }
@@ -207,7 +236,12 @@ impl<R: CommandRunner + Send + 'static> Duty for Checks<R> {
         self.next
     }
 
-    /// A check that fails is logged and stays due.
+    /// Docker's answer to a hold: a check that needs it may be due.
+    fn news(&self) -> io::Result<Option<Box<dyn News>>> {
+        Ok(self.docker.as_ref().and_then(DockerHeard::news))
+    }
+
+    /// A check that fails is logged and stays due, as does one that Docker left while it ran.
     fn pass(&mut self, told: &mut ChecksTold, now: Timestamp) -> Result<Vec<Tell>, Infallible> {
         told.0
             .retain(|name, _| self.checks.iter().any(|check| check.name == *name));
@@ -226,10 +260,17 @@ impl<R: CommandRunner + Send + 'static> Duty for Checks<R> {
                 next = next.min(left);
                 continue;
             }
+            if !self.met(check) {
+                // The news of it brings the next pass.
+                continue;
+            }
             match self.run(check) {
                 Ok(text) => {
-                    told.0.insert(check.name.clone(), now);
-                    next = next.min(every);
+                    // What it needs went while it ran: it stays due.
+                    if self.met(check) {
+                        told.0.insert(check.name.clone(), now);
+                        next = next.min(every);
+                    }
                     if !text.is_empty() {
                         tells.push(Tell::notice(&check.to, text, Wake::Now));
                     }

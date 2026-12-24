@@ -1,11 +1,20 @@
 //! What tells the time: the system's clock, or a test's.
 
+use std::thread;
+use std::time::Duration;
+
 use jiff::Timestamp;
 
 /// A source of the current time.
 pub trait Clock {
     /// Now.
     fn now(&self) -> Timestamp;
+
+    /// Returns once `time` has passed by this clock.
+    #[expect(clippy::disallowed_methods, reason = "the caller waits for the time itself")]
+    fn sleep(&self, time: Duration) {
+        thread::sleep(time);
+    }
 }
 
 /// The system's clock.

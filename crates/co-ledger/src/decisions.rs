@@ -31,7 +31,7 @@ pub use spoken::Spoken;
 pub use unseen::{OwnRows, Since};
 
 use co_core::company::OWNER;
-use co_core::{Approvals, At, ClosedTasks, DecisionId, Refusal, TaskId, WordId};
+use co_core::{Approvals, At, ClosedTasks, DecisionId, OneLine as _, Refusal, TaskId, WordId};
 use co_store::store::StoreError;
 use co_store::task::{Task, Tasks};
 use jiff::Timestamp;
@@ -335,6 +335,11 @@ impl Ledger {
     /// The current decisions, in the order they were added.
     pub(crate) fn current(&self) -> impl Iterator<Item = &Decision> {
         self.current.values()
+    }
+
+    /// Whether `id` is recorded and nothing replaced it.
+    pub fn stands(&self, id: DecisionId) -> bool {
+        self.current.contains_key(&id)
     }
 
     /// The decisions `id` replaced, the one it superseded first, then the one that one superseded, and so on.

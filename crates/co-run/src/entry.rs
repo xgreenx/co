@@ -3,8 +3,10 @@
 use std::fmt;
 use std::path::PathBuf;
 
-use co_core::{At, Lane, ProcessStart, Repo, Sha, TaskId};
+use co_core::{At, ProcessStart, Repo, Sha, TaskId};
 use serde::{Deserialize, Serialize};
+
+use crate::lanes::Lane;
 
 /// The version of the file.
 pub(crate) const VERSION: u32 = 1;

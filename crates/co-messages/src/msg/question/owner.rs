@@ -5,18 +5,19 @@ use std::collections::BTreeSet;
 use std::sync::{Arc, Mutex, PoisonError};
 
 use co_core::company::{OWNER, OWNER_WORD};
-use co_core::details::{Belongs, Draft, Hold, Say};
-use co_core::{DecisionId, MANAGER, QuestionId, Refusal};
-use co_ledger::decisions::{self, Ledger, Moment, Over, RowName};
+use co_core::details::{Belongs, Choice, Details, Draft, Hold, Say};
+use co_core::{At, DecisionId, MANAGER, OneLine as _, QuestionId, Refusal};
+use co_ledger::decisions::{self, Ledger, Level, Moment, Over, Reach, RowName};
 use jiff::tz::TimeZone;
 use jiff::{SignedDuration, Timestamp};
 
 use super::{By, Given, QuestionError, Questioning, Scene, Settled};
 use crate::answer;
 use crate::messages::WatcherNotice;
-use crate::messages::questions::{Decided, How, Open, PutToOwner, Question, Undecided};
-use crate::messages::record::{Awaited, Record, Wake};
-use crate::question::{About, Answered, Placed, Whom};
+use crate::messages::mailroom::Mailroom;
+use crate::messages::questions::{Asked, Decided, How, Open, PutToOwner, Question, Undecided};
+use crate::messages::record::{Awaited, Record, Sent, Wake};
+use crate::question::{About, Answered, Asking, Placed, Whom};
 use crate::word::{Said, Word, Words};
 
 /// How long an answer of the owner's may stay without its decision before the managers hear of it.
@@ -35,6 +36,8 @@ pub struct OwnersAnswer<'a> {
     pub about: &'a About,
     /// The line it settles.
     pub settles: &'a str,
+    /// The decision it replaces, which was in force when the question was asked.
+    pub replaces: Option<DecisionId>,
     /// The word.
     pub said: &'a Said,
 }
@@ -61,11 +64,6 @@ pub(super) struct ToOwner {
     pub(super) advice: String,
     pub(super) details: Draft,
     pub(super) recommend: Option<Say>,
-}
-
-/// `text` on one line.
-fn on_a_line(text: &str) -> String {
-    text.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
 impl Question {
@@ -105,15 +103,69 @@ impl Question {
         Ok(Draft {
             task: given.task.or_else(|| Some(Belongs::Task(self.about.task.clone()))),
             step: given.step,
-            why: given.why.or_else(|| Some(on_a_line(&self.why))),
+            why: given.why.or_else(|| Some(self.why.one_line())),
             act: given.act.or_else(|| Some(vec!["Press your answer".to_owned()])),
-            because: given.because.or_else(|| Some(on_a_line(advice))),
+            because: given.because.or_else(|| Some(advice.one_line())),
             choices: given.choices.or(choices),
             takes: given.takes.or_else(|| Some("one press".to_owned())),
             by: given.by,
             undo: given.undo,
             holds: Some(holds),
         })
+    }
+}
+
+/// What the owner's list needs of a question, whole.
+struct Listing {
+    advice: String,
+    details: Details,
+    recommend: Say,
+    /// The items it holds up.
+    held: Vec<u32>,
+}
+
+impl Listing {
+    /// The records that put `question` on the owner's list, and its item's number.
+    fn records(
+        self,
+        mailroom: &Mailroom,
+        question: &Question,
+        by: &answer::Asking,
+        at: At,
+    ) -> Result<(Vec<Record>, u32), Refusal> {
+        mailroom.listed(self.held)?;
+        let n = mailroom.next_item();
+        let item = Awaited {
+            n,
+            by: by.member.to_string(),
+            at,
+            what: question.what.clone(),
+            recommend: self.recommend,
+            link: None,
+            run: None,
+            details: Some(self.details),
+            button: None,
+        };
+        let put = PutToOwner {
+            id: question.id,
+            by: by.member.to_string(),
+            at,
+            item: n,
+            advice: self.advice,
+        };
+        Ok((vec![Record::from(item), Record::QuestionPutToOwner(put)], n))
+    }
+}
+
+impl Placed {
+    /// Of the question `id`, which `item` of the owner's list asks.
+    fn with_the_owner(id: QuestionId, item: u32) -> Placed {
+        Placed {
+            id,
+            to: OWNER_WORD.to_owned(),
+            members: Vec::new(),
+            item: Some(item),
+        }
     }
 }
 
@@ -126,51 +178,114 @@ impl Questioning {
         open: &Open,
         put: ToOwner,
     ) -> Result<Answered, Refusal> {
+        let at = self.now();
+        let listing = self.listing(scene, &open.question, put)?;
+        let item = self.log(open, scene.directory(), |mailroom| {
+            listing.records(mailroom, &open.question, by, at)
+        })?;
+        Ok(Answered::Passed(Placed::with_the_owner(open.question.id, item)))
+    }
+
+    /// Asks a manager's own question: it goes on the owner's list in the write that asks it, and the other managers read
+    /// so.
+    pub(super) fn managers_own(&self, by: &answer::Asking, scene: &Scene, ask: Asking) -> Result<Placed, Refusal> {
+        let put = ToOwner {
+            advice: ask.because.clone().unwrap_or_default(),
+            details: ask.owner.as_deref().cloned().unwrap_or_default(),
+            recommend: None,
+        };
+        let at = self.now();
+        let me = by.member.as_str();
+        let question = ask.asked(QuestionId::after(0), me, at);
+        let listing = self.listing(scene, &question, put)?;
+        let mut others = scene.holding(MANAGER);
+        others.retain(|manager| manager != me);
+        let others = self.reachable(scene, others);
+        self.append(|mailroom| {
+            let question = Question {
+                id: mailroom.questions().next(),
+                ..question
+            };
+            let Question { id, about, what, .. } = &question;
+            let line = format!("{id}, a question of {about}, is on {OWNER}'s list: {what}");
+            let carrying = Sent {
+                id: mailroom.next_id(),
+                to: others,
+                notice: true,
+                wake: Some(Wake::Ride),
+                ..self.message(by.into(), MANAGER, line, at)
+            };
+            let (listed, item) = listing.records(mailroom, &question, by, at)?;
+            let placed = Placed::with_the_owner(question.id, item);
+            let asked = Asked {
+                question,
+                to: MANAGER.to_owned(),
+                ask: carrying.id,
+            };
+            let asked = [Record::QuestionAsked(asked), Record::Sent(carrying)];
+            Ok((asked.into_iter().chain(listed).collect(), placed))
+        })
+    }
+
+    /// `question` with what `put` gives it, checked as an item of the owner's list.
+    fn listing(&self, scene: &Scene, question: &Question, put: ToOwner) -> Result<Listing, Refusal> {
         let ToOwner {
             advice,
             details,
             recommend,
         } = put;
         self.sending.check(&advice)?;
-        let question = &open.question;
         let recommend = recommend
             .or_else(|| question.recommend.clone())
             .ok_or_else(|| Refusal::new("the owner needs the answer you recommend: `--recommend`"))?;
         let details = question.details(scene, details, &advice)?;
         self.sending.sentence(&question.what)?;
         self.sending.recordable(&details)?;
-        let held: Vec<u32> = details.held_items().collect();
-        let details = details.over(None, &recommend)?;
-        let at = self.now();
-        let item = self.log(open, scene.directory(), |mailroom| {
-            mailroom.listed(held)?;
-            let n = mailroom.next_item();
-            let item = Awaited {
-                n,
-                by: by.member.to_string(),
-                at,
-                what: question.what.clone(),
-                recommend,
-                link: None,
-                run: None,
-                details: Some(details),
-                button: None,
+        self.replaceable(details.choices.iter().flatten(), &question.about)?;
+        let held = details.held_items().collect();
+        Ok(Listing {
+            advice,
+            held,
+            details: details.over(None, &recommend)?,
+            recommend,
+        })
+    }
+
+    /// Refused unless each decision that one of `choices` replaces is in force and reaches no further than the answer
+    /// to a question about `about`: one that did would end for others too.
+    pub(super) fn replaceable<'c>(
+        &self,
+        choices: impl IntoIterator<Item = &'c Choice>,
+        about: &About,
+    ) -> Result<(), Refusal> {
+        let mut replaced = choices.into_iter().filter_map(|choice| choice.replaces).peekable();
+        if replaced.peek().is_none() {
+            return Ok(());
+        }
+        let ledger = Ledger::of(&*self.store).map_err(|e| Refusal::new(e.to_string()))?;
+        let today = self.sending.clock.now().to_zoned(TimeZone::UTC).date();
+        let moment = Moment::at(&*self.store, today);
+        replaced.try_for_each(|id| {
+            let refused = |why: String| Err(QuestionError::NotReplaced { id, why }.into());
+            let Some(older) = ledger.recorded(id) else {
+                return refused("nobody recorded it".to_owned());
             };
-            let put = PutToOwner {
-                id: question.id,
-                by: by.member.to_string(),
-                at,
-                item: n,
-                advice,
+            let rows = match older.reach.as_ref().map(Reach::level) {
+                Some(Level::Task { rows, .. }) => rows.as_slice(),
+                _ => &[],
             };
-            Ok((vec![Record::from(item), Record::QuestionPutToOwner(put)], n))
-        })?;
-        Ok(Answered::Passed(Placed {
-            id: question.id,
-            to: OWNER_WORD.to_owned(),
-            members: Vec::new(),
-            item: Some(item),
-        }))
+            let within = match &about.row {
+                Some(row) => !rows.is_empty() && rows.iter().all(|other| other == row),
+                None => true,
+            };
+            if older.reaches_only() != Some(about.task.as_str()) || !within {
+                return refused(format!("it holds for more than {about}, where the answer holds"));
+            }
+            match ledger.hold(older, &moment) {
+                decisions::Hold::Holds => Ok(()),
+                _ => refused("it does not hold any more".to_owned()),
+            }
+        })
     }
 
     /// Ends the question whose item `said` answers, with the messages that `told` makes of a text; false for a word
@@ -192,7 +307,7 @@ impl Questioning {
         let choices = item.details.map(|details| details.choices).unwrap_or_default();
         let settled = Settled::of(&choices, text);
         let settles = said.typed().map(|typed| match settled.then {
-            _ if !read => on_a_line(&said.sentence),
+            _ if !read => said.sentence.one_line(),
             Some(then) => then.to_owned(),
             None => format!("{} {OWNER}: {}", item.what, typed.lines().next().unwrap_or_default()),
         });
@@ -209,7 +324,11 @@ impl Questioning {
             said: told(&text),
             struck: &[],
             listed: read.then_some(item.what),
-            how: How::Owner { word: said.id, settles },
+            how: How::Owner {
+                word: said.id,
+                settles,
+                replaces: settled.replaces.filter(|_| read && said.typed().is_some()),
+            },
         };
         self.settle(by, &scene, &open, given).map(|_| true)
     }
@@ -301,6 +420,7 @@ impl Questioning {
         let decision = self.deciding.decides.decide(&OwnersAnswer {
             about: &one.about,
             settles: &one.settles,
+            replaces: one.replaces,
             said: &said,
         })?;
         let decided = Decided {
