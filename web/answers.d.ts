@@ -144,16 +144,18 @@ export interface Item {
   mark: string
   /** Where its button stands; none for an item that no press ends. */
   stand: Stand | null
+  /** What the owner answered to it, null for words the page may not show; none while it is open, as it is again once it is written anew. */
+  answered?: { at: string; words: string | null }
 }
 
 /** Where a button stands. */
 export type Stand =
-  /** GitHub has not said yet, or not for long. */
-  | { is: 'unread' }
   | ({ is: 'ready' } & Ready)
   /** Pressed in a list, where it waits for its turn. */
   | { is: 'listed'; list: number }
   | { is: 'stopped'; why: string[] }
+  /** Members hold what it merges, and `why` is what else stops it. A press can be taken once the last hold is lifted. */
+  | { is: 'held'; by: { by: string; since: string; reason: string[] }[]; why: string[] }
   | { is: 'pressed'; at: string; link: string | null }
   | { is: 'done'; at: string; link: string }
   | { is: 'failed'; at: string; why: string; link: string | null; next: Ready | null }

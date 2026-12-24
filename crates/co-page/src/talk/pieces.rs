@@ -8,7 +8,7 @@ use co_ledger::decisions::{Decision, Said as Moment, Saying};
 use co_messages::messages::record::Sent;
 use co_messages::word::Said;
 
-use super::place::{Number, Place};
+use crate::place::{Number, Place};
 
 /// A decision and the one that replaced it.
 pub(super) type Recorded<'p> = (&'p Decision, Option<&'p Decision>);
@@ -84,20 +84,20 @@ impl<'p> Pieces<'p> {
             pieces.insert(of_saying(saying), Piece::Saying { saying, recorded });
         }
         for (decision, by) in self.history.into_iter().rev() {
-            let word = decision.word.as_ref().and_then(|word| words.get(&word.id)).copied();
+            let word = decision.word.as_ref().and_then(|word| words.get(&word.id)).cloned();
             let place = match word {
                 Some(place) => place,
                 None if decision.task.as_deref() != self.task.map(TaskId::as_str) => continue,
                 None => match Saying::of_decision(self.sayings, decision) {
                     Some(at) => of_saying(&self.sayings[at]),
                     None => match own.entry((decision.said, &decision.words)) {
-                        Entry::Occupied(place) => *place.get(),
+                        Entry::Occupied(place) => place.get().clone(),
                         Entry::Vacant(free) => {
                             let place = Place::new(decision.said.civil(), Number::Decision(decision.id));
                             let recorded = Vec::new();
                             let first = decision;
-                            pieces.insert(place, Piece::Decided { first, recorded });
-                            *free.insert(place)
+                            pieces.insert(place.clone(), Piece::Decided { first, recorded });
+                            free.insert(place).clone()
                         }
                     },
                 },

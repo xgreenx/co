@@ -2,18 +2,19 @@
 
 use std::collections::BTreeMap;
 use std::fmt;
-use std::fs::File;
+use std::fs::{DirBuilder, File};
 use std::io::{self, Read as _};
-use std::os::unix::fs::PermissionsExt as _;
-use std::path::PathBuf;
+use std::os::unix::fs::{DirBuilderExt as _, PermissionsExt as _};
+use std::path::{Path, PathBuf};
+use std::str::FromStr;
 use std::sync::Arc;
 use std::time::Duration;
 
 use base64::Engine as _;
 use base64::engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD};
 use co_core::{
-    AccountNumber, Clock, Command, CommandRunner, Env, Identity, Lenient, Line, Provider, ProviderId, RunError,
-    SiteName,
+    AccountNumber, Clock, Command, CommandRunner, Env, Identity, Lenient, Line, Provider, ProviderId, Replace as _,
+    RunError, SiteName,
 };
 use jiff::Timestamp;
 use percent_encoding::{AsciiSet, NON_ALPHANUMERIC, utf8_percent_encode};
@@ -37,7 +38,7 @@ const SLACK: Duration = Duration::from_secs(1);
 const LONGEST: u64 = 64 * 1024;
 
 /// The most bytes of a provider's secret, and of the reason it gives for a refusal.
-const LONGEST_SECRET: u64 = 1024;
+const LONGEST_SECRET: usize = 1024;
 const LONGEST_REASON: usize = 100;
 
 /// Who may read or write a file beside its account.
@@ -190,8 +191,13 @@ pub struct Providers {
     pub clock: Arc<dyn Clock + Send + Sync>,
 }
 
-/// The page's secret at a provider.
-struct Secret(String);
+/// The page's secret at a provider. Nothing prints it.
+pub struct PageSecret(String);
+
+/// A text that is no provider's secret.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Error)]
+#[error("no secret: it is one word of 1 to {LONGEST_SECRET} letters, digits and marks")]
+pub struct NotASecret;
 
 /// The answer to a code, a credential in it that nothing here prints.
 #[derive(Deserialize)]
@@ -230,6 +236,43 @@ impl Code {
 impl fmt::Debug for Code {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str("Code(..)")
+    }
+}
+
+impl FromStr for PageSecret {
+    type Err = NotASecret;
+
+    /// Without the space around it, which a copy often brings.
+    fn from_str(text: &str) -> Result<PageSecret, NotASecret> {
+        let text = text.trim();
+        match (1..=LONGEST_SECRET).contains(&text.len()) && text.bytes().all(|byte| byte.is_ascii_graphic()) {
+            true => Ok(PageSecret(text.to_owned())),
+            false => Err(NotASecret),
+        }
+    }
+}
+
+impl PageSecret {
+    /// Keeps it in `folder` as the page's secret at `provider`, where this account alone reads it.
+    pub fn keep(&self, folder: &Path, provider: &ProviderId) -> io::Result<()> {
+        DirBuilder::new().recursive(true).mode(0o700).create(folder)?;
+        folder.join(provider.as_str()).replace_with(self.0.as_bytes())
+    }
+
+    /// The one that [`PageSecret::keep`] left in `folder`.
+    fn kept(folder: &Path, provider: &ProviderId) -> io::Result<PageSecret> {
+        let refused = |why: String| io::Error::new(io::ErrorKind::InvalidData, why);
+        let file = File::open(folder.join(provider.as_str()))?;
+        let found = file.metadata()?;
+        if !found.is_file() || found.permissions().mode() & OTHERS != 0 {
+            return Err(refused(
+                "its file is not one that this account alone can read".to_owned(),
+            ));
+        }
+        let mut text = String::new();
+        // One byte more, so that a longer text is refused and not cut.
+        file.take(LONGEST_SECRET as u64 + 1).read_to_string(&mut text)?;
+        text.parse().map_err(|error: NotASecret| refused(error.to_string()))
     }
 }
 
@@ -326,7 +369,7 @@ impl Providers {
         if trip.state != *state {
             return Err(ProviderError::State);
         }
-        let secret = self.secret(id).map_err(|source| ProviderError::Secret {
+        let secret = PageSecret::kept(&self.secrets, id).map_err(|source| ProviderError::Secret {
             provider: id.clone(),
             source,
         })?;
@@ -379,27 +422,10 @@ impl Providers {
         })
     }
 
-    /// The page's secret at `provider`, read anew each time.
-    fn secret(&self, provider: &ProviderId) -> io::Result<Secret> {
-        let refused = |why: &str| Err(io::Error::new(io::ErrorKind::InvalidData, why));
-        let file = File::open(self.secrets.join(provider.as_str()))?;
-        let found = file.metadata()?;
-        if !found.is_file() || found.permissions().mode() & OTHERS != 0 {
-            return refused("its file is not one that this account alone can read");
-        }
-        let mut text = String::new();
-        file.take(LONGEST_SECRET).read_to_string(&mut text)?;
-        let text = text.trim_end();
-        match !text.is_empty() && text.bytes().all(|byte| byte.is_ascii_graphic()) {
-            true => Ok(Secret(text.to_owned())),
-            false => refused("its file holds no secret"),
-        }
-    }
-
     /// What `provider` answers to `form`. All of it but fixed words goes over standard input: every account of the
     /// machine reads a program's arguments. Each text in there is of letters, digits and marks that `curl` reads as they
     /// stand.
-    fn asks(&self, provider: &Provider, Secret(secret): &Secret, form: &str) -> Result<Vec<u8>, RunError> {
+    fn asks(&self, provider: &Provider, PageSecret(secret): &PageSecret, form: &str) -> Result<Vec<u8>, RunError> {
         let client = utf8_percent_encode(&provider.client, FORM);
         let login = STANDARD.encode(format!("{client}:{}", utf8_percent_encode(secret, FORM)));
         let input = format!(

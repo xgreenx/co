@@ -128,8 +128,10 @@ for (const [name, file] of [['ring', 'ring/ring.js'], ['notes', 'notes.js']])
   })
 
 test('a card that does not load says so on a ground of its own, and the page can be loaded again', async ({ company, page }, info) => {
+  await company.open()
+  await expect(page.locator('#read')).toContainText('Read at')
   await page.route('**/card.js', (route) => route.abort())
-  await company.open('/#task/T-0001')
+  await page.evaluate(() => { location.hash = 'task/T-0001' })
   const card = page.getByRole('dialog')
   await expect(card).toContainText('The card did not load.')
   await page.screenshot({ path: info.outputPath('failed.png') })
