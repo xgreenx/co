@@ -2,7 +2,9 @@
 
 use std::collections::BTreeMap;
 use std::ffi::OsString;
-use std::path::PathBuf;
+use std::fmt;
+use std::path::{Path, PathBuf};
+use std::str::FromStr;
 use std::time::Duration;
 
 use co_core::company::OWNER;
@@ -45,6 +47,47 @@ pub(crate) fn bare(caller: &Env) -> Env {
         .iter()
         .map(|(name, value)| (OsString::from(name), OsString::from(value)));
     Env(kept.chain(set).collect()).attaching_nothing()
+}
+
+/// The key of an API account, which pays for a session in place of the user's sign-in. It is never printed.
+#[derive(Clone, PartialEq, Eq)]
+pub struct ApiKey(String);
+
+/// A text that is no key: empty, or with a space or a line break in it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Error)]
+#[error("no API key: it is empty, or holds a space or a line break")]
+pub struct NoApiKey;
+
+impl FromStr for ApiKey {
+    type Err = NoApiKey;
+
+    fn from_str(text: &str) -> Result<ApiKey, NoApiKey> {
+        let key = text.trim();
+        match key.is_empty() || !key.chars().all(|c| c.is_ascii_graphic()) {
+            true => Err(NoApiKey),
+            false => Ok(ApiKey(key.to_owned())),
+        }
+    }
+}
+
+impl fmt::Debug for ApiKey {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("ApiKey(..)")
+    }
+}
+
+impl ApiKey {
+    /// The environment of a session this key pays for: [`bare`] of `caller`, at home in `home`, a folder without a
+    /// sign-in, so that a refused key ends the session. It writes nowhere else.
+    pub(crate) fn session(&self, caller: &Env, home: &Path) -> Env {
+        let mut env = bare(caller);
+        env.0.remove(&OsString::from("USER"));
+        for name in ["HOME", "CLAUDE_CONFIG_DIR", "TMPDIR"] {
+            env.0.insert(name.into(), home.into());
+        }
+        env.0.insert("ANTHROPIC_API_KEY".into(), self.0.clone().into());
+        env
+    }
 }
 
 /// `document` as the JSON a session is given, each `@` escaped.
@@ -190,7 +233,7 @@ enum Line {
     User {
         message: Message,
     },
-    Result(Box<Ending>),
+    Result(Box<Ending<Answer>>),
     #[serde(other)]
     Other,
 }
@@ -236,11 +279,12 @@ struct Part {
 
 /// claude's last line.
 #[derive(Deserialize)]
-struct Ending {
+pub(crate) struct Ending<A> {
     #[serde(default)]
     result: Option<String>,
-    #[serde(default)]
-    structured_output: Option<Answer>,
+    /// The answer in its schema.
+    #[serde(default = "Option::default")]
+    pub(crate) structured_output: Option<A>,
     #[serde(default)]
     total_cost_usd: f64,
     #[serde(rename = "modelUsage", default)]
@@ -256,8 +300,9 @@ struct Used {
     cache_creation_input_tokens: u64,
 }
 
-impl Ending {
-    fn spent(&self) -> Tokens {
+impl<A> Ending<A> {
+    /// What the session cost.
+    pub(crate) fn spent(&self) -> Tokens {
         let used = || self.models.values();
         Tokens {
             usd: self.total_cost_usd,

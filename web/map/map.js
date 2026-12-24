@@ -5,6 +5,7 @@ import { waiting } from '../waiting.js'
 import { camera } from './camera.js'
 import { edges } from './edges.js'
 import { hands, zooms } from './hands.js'
+import { labels } from './labels.js'
 import { names } from './names.js'
 import { places, SUN } from './places.js'
 import { body, planet } from './planet.js'
@@ -19,7 +20,10 @@ const HIGH = 0.72
 /** What the first view shows beyond the innermost orbit: its planets and their signs. */
 const ROUND = 150
 const MARGIN = 60
-/** Below these zooms the small print goes, then the names. */
+/** The red sign of a planet, from its middle; in the map's own measure. */
+const SIGN = 48
+/** Below these zooms the names stand under the planets, the signs grow, and the words of the sun go. */
+const SMALL = 0.85
 const FAR = 0.62
 const FARTHEST = 0.35
 /** A focused planet comes into the middle when it stands nearer to the edge. */
@@ -28,9 +32,10 @@ const EDGE = 80
 /**
  * @param {HTMLElement} place
  * @param {(task: string) => void} open
+ * @param {HTMLElement[]} [beside] what stands over the page: the arrows keep clear of it
  * @returns {Shape}
  */
-export function map(place, open) {
+export function map(place, open, beside = []) {
   const off = new AbortController()
   const { signal } = off
   const count = el('b', '')
@@ -46,7 +51,9 @@ export function map(place, open) {
   const orbits = names(view)
   world.prepend(orbits.drawing)
   sky.prepend(orbits.layer)
-  const arrows = edges(sky, view)
+  const under = labels(view, open)
+  sky.append(under.layer)
+  const arrows = edges(sky, view, beside)
   const overview = small(view)
   const corner = el(
     'div',
@@ -79,16 +86,24 @@ export function map(place, open) {
 
   function drawn() {
     const { at, half } = view
+    const small = at.zoom < SMALL
+    place.classList.toggle('map-small', small)
     place.classList.toggle('map-far', at.zoom < FAR)
     place.classList.toggle('map-farthest', at.zoom < FARTHEST)
     arrows.draw(planets)
     overview.frame()
-    const round = [{ x: 0, y: 0, radius: SUN }, ...planets.map((one) => one.place)]
     if (!half.x) return
-    orbits.draw(
-      round.map((one) => ({ ...view.onScreen(one), radius: one.radius * at.zoom })),
-      [covered()],
-    )
+    // The sun, the planets and the red sign at the edge of one.
+    const round = [
+      { x: 0, y: 0, radius: SUN },
+      ...planets.flatMap(({ place: { x, y, radius }, asks }) => [
+        { x, y, radius },
+        ...(asks ? [{ x: x + radius * Math.SQRT1_2, y: y - radius * Math.SQRT1_2, radius: SIGN }] : []),
+      ]),
+    ].map((one) => ({ ...view.onScreen(one), radius: one.radius * at.zoom }))
+    const over = covered()
+    // The name of an orbit goes where no task has its own.
+    orbits.draw(round, small ? [over, ...under.draw(planets, round, over)] : [over])
   }
 
   /** Puts a planet behind another; one that is there already keeps the focus, and its flight where the browser can. */
@@ -156,6 +171,7 @@ export function map(place, open) {
     const reach = { x: outer * now.wide, y: outer }
     view.reaches(reach)
     orbits.update(now)
+    under.update(shown)
     overview.update(planets, reach)
     if ((first || resized) && shown.length) {
       const inner = now.rings.get('now') ?? 0
@@ -223,7 +239,7 @@ export function map(place, open) {
       off.abort()
       sized.disconnect()
       view.close()
-      place.classList.remove('map', 'map-far', 'map-farthest', 'map-telling')
+      place.classList.remove('map', 'map-small', 'map-far', 'map-farthest', 'map-telling')
       place.replaceChildren()
     },
   }

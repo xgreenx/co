@@ -173,6 +173,39 @@ fn a_name_that_no_test_has_never_passed() {
     assert_eq!(case.said(WHOLE), case.passed(10));
 }
 
+/// A job may run the tests of some crates alone. Breaks: let the check answer for a crate that the log does not list; let
+/// a crate pass whose listed tests passed while the job failed.
+#[test]
+fn a_crate_s_tests_are_answered_by_the_log_that_lists_them() {
+    let mut case = Case::new();
+    let passed = Some(Conclusion::Success);
+    let failed = Some(Conclusion::Failure);
+    let log = "        PASS [   0.003s] (1/1) engine::suite turns::first\n";
+    case.run(
+        10,
+        RunEvent::PullRequest,
+        &[("Tests", 1, passed.clone()), ("ci", 1, passed)],
+    );
+    case.log(10, log);
+    assert_eq!(
+        case.said("cargo test -p engine"),
+        case.ended(10, &["engine::suite turns::first"], &[])
+    );
+    assert_eq!(case.said("cargo test -p wheel"), Said::Silent(case.link(10)));
+
+    case.run(
+        20,
+        RunEvent::PullRequest,
+        &[("Tests", 1, failed.clone()), ("ci", 1, failed)],
+    );
+    case.log(20, log);
+    let red = Said::Red {
+        run: case.link(20),
+        jobs: vec!["Tests".to_owned()],
+    };
+    assert_eq!(case.said("cargo test -p engine"), red);
+}
+
 #[test]
 fn a_whole_run_hears_which_jobs_failed() {
     let mut case = Case::new();
