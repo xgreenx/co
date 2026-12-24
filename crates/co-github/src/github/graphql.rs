@@ -531,8 +531,8 @@ impl Context {
         }
     }
 
-    /// Its place among the runs it is told apart from, the newest last: one that waits to start is newer than each that started,
-    /// and of two from one second the one that has not passed counts.
+    /// Its place among the runs it is told apart from, the newest last: one that waits to start is newer than each that
+    /// started, and of two from one second the one that has not passed counts.
     fn age(&self) -> (bool, Option<At>, bool) {
         let began = match self {
             Self::CheckRun {
