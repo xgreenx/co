@@ -47,19 +47,26 @@ void main() {
 
 /** The dust that circles the violet one: ragged at both edges, drawn out along its way, thin in two lanes. */
 const BELT = `
+#define WOUND 90.
 // The dust is read off the ground's own picture: \`along\` sets how fast it changes round the belt, \`away\` outwards.
 float strewn(vec2 along, float away) {
   float a = away + along.y;
   return look(normalize(vec3(cos(a), along.x, sin(a)))).z;
 }
-float dust(vec2 p) {
-  float r = length(p), a = atan(p.y, p.x) + time * .06 / (r * sqrt(r)) - r * 1.1;
+float strands(float r, float a) {
   vec2 c = vec2(cos(a), sin(a));
   float broad = strewn(c * .25, r * .37), drawn = strewn(c * .43, r * 1.5), grain_ = strewn(c * 3., r * 6.7);
   float edge = r + (broad - .5) * .5, s = smoothstep(1.32, 1.66, edge) * smoothstep(2.30, 1.72, edge);
   s *= 1. - .85 * smoothstep(.055, 0., abs(edge - 1.60 - .05 * drawn));
   s *= 1. - .8 * smoothstep(.07, 0., abs(edge - 1.93 + .06 * drawn));
   return clamp(s * smoothstep(.26, .74, drawn * .7 + broad * .3) * (.62 + .55 * grain_), 0., 1.);
+}
+// Its inside turns faster. Two pictures take turns, each wound for 4 to 5 times WOUND seconds and unseen where it
+// starts anew: the strands stay long and never close up.
+float dust(vec2 p) {
+  float r = length(p), a = atan(p.y, p.x) + time * .027 - r * 1.1, faster = (.06 / (r * sqrt(r)) - .027) * WOUND;
+  float one = fract(time / WOUND), two = fract(time / WOUND + .5);
+  return mix(strands(r, a + (one + 4.) * faster), strands(r, a + (two + 4.) * faster), abs(one * 2. - 1.));
 }
 vec4 belt(vec3 o, vec3 d, vec3 l, float t) {
   vec3 p = o + d * t;
