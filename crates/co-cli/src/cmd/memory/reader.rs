@@ -14,7 +14,6 @@ use co_store::store::Store;
 use co_usage::JobSpend;
 
 use crate::Company;
-use crate::cmd::ledger::LedgerError;
 use crate::cmd::msg::Print;
 
 /// Who moves a note the reader read.
@@ -185,7 +184,7 @@ impl<'c, 'a> NoteReader<'c, 'a> {
             let signature = Signature { by: READER, at: now };
             let (_, line) = notes.move_to(id, moving, signature, approvals)?;
             write.add_lines(notes::LOG.folder, &[line], "note read")?;
-            Ok::<_, LedgerError>(())
+            Ok::<_, Refusal>(())
         })?;
         match &judged.verdict {
             Verdict::Live { turned, mended } => {
