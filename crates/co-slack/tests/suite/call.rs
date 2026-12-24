@@ -17,6 +17,7 @@ fn the_application_learns_who_it_is_with_the_token_that_reads() {
     let request = Request {
         line: "POST /api/auth.test".to_owned(),
         bearer: "Bearer xoxb-made-up".to_owned(),
+        body: String::new(),
     };
     assert_eq!(slack.heard(), request);
 }

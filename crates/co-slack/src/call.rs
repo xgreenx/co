@@ -10,8 +10,8 @@ use std::time::Duration;
 use co_command::ghapp::CurlQuoted;
 use co_core::{Command, CommandRunner as _, Env, RunError, SlackIdError, SlackPerson, SlackWorkspace, System};
 use percent_encoding::{NON_ALPHANUMERIC, utf8_percent_encode};
-use serde::Deserialize;
 use serde::de::DeserializeOwned;
+use serde::{Deserialize, Serialize};
 
 /// The file of the token that opens the connection, in the application's folder.
 pub const APP_TOKEN: &str = "app-token";
@@ -127,6 +127,12 @@ pub enum SlackCallError {
         /// Why.
         source: serde_json::Error,
     },
+    /// A list with more pages than anybody has to read.
+    #[error("{method}: the list has no end")]
+    Endless {
+        /// Slack's method.
+        method: &'static str,
+    },
     /// An answer that names nothing Slack's ids can name.
     #[error("{method}: {source}")]
     Id {
@@ -141,8 +147,17 @@ pub enum SlackCallError {
 enum Sent<'a> {
     /// What it asks for, in the address.
     Query(&'a [(&'a str, &'a str)]),
+    /// What it is told, as JSON.
+    Json(String),
     /// Nothing but the token.
     Nothing,
+}
+
+impl SlackSelf {
+    /// How a text names it.
+    pub(crate) fn mention(&self) -> String {
+        format!("<@{}>", self.user.user())
+    }
 }
 
 /// The calls, with the application's tokens.
@@ -223,6 +238,16 @@ impl Slack {
         self.call(&self.bot, method, &Sent::Query(asked))
     }
 
+    /// Has `method` do what `told` says.
+    pub(crate) fn write<T: DeserializeOwned>(
+        &self,
+        method: &'static str,
+        told: &impl Serialize,
+    ) -> Result<T, SlackCallError> {
+        let json = serde_json::to_string(told).map_err(|source| SlackCallError::Answer { method, source })?;
+        self.call(&self.bot, method, &Sent::Json(json))
+    }
+
     fn call<T: DeserializeOwned>(
         &self,
         token: &Token,
@@ -240,9 +265,9 @@ impl Slack {
                 }
                 "GET"
             }
-            Sent::Nothing => "POST",
+            Sent::Json(_) | Sent::Nothing => "POST",
         };
-        let lines = [
+        let mut lines = vec![
             format!("request = {}", CurlQuoted(request)),
             format!("url = {}", CurlQuoted(&url)),
             format!("header = {}", CurlQuoted(&format!("Authorization: Bearer {}", token.0))),
@@ -252,6 +277,11 @@ impl Slack {
             format!("max-filesize = {LONGEST}"),
             format!("write-out = {}", CurlQuoted(ENDING)),
         ];
+        if let Sent::Json(json) = sent {
+            let kind = "Content-Type: application/json; charset=utf-8";
+            lines.push(format!("header = {}", CurlQuoted(kind)));
+            lines.push(format!("data-raw = {}", CurlQuoted(json)));
+        }
         // -q first: no ~/.curlrc, whose `verbose` or `trace` would write the token out.
         let argv = [&*self.curl.to_string_lossy(), "-q", "--config", "-"].map(str::to_owned);
         let command = Command::new(argv, TIMEOUT + Duration::from_secs(5))
