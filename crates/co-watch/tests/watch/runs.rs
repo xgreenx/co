@@ -301,7 +301,7 @@ mod live {
         assert_eq!(row.to, "release-operator");
         assert_eq!(
             row.what,
-            format!("the schedule runs of live.yml, live-production.yml on main in {REPO}")
+            format!("the schedule runs of live.yml, live-production.yml in {REPO}")
         );
         let failed = row.failed.as_deref().unwrap_or_default();
         assert!(failed.starts_with("live.yml: ") && failed.contains("404"), "{failed}");
