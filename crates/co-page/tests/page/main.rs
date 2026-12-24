@@ -5,6 +5,7 @@ mod day;
 mod decisions;
 mod deploys;
 mod follow;
+mod history;
 mod list;
 mod look;
 mod members;
