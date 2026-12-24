@@ -148,6 +148,7 @@ function draw() {
         : []),
     ...(waits?.hidden ? [el('small', 'quiet', `${waits.hidden} of them not shown here`)] : []),
   )
+  byId('count').hidden = !!waits && !all
   needs.hidden = !all
   needs.textContent = `${all}`
   needs.ariaLabel = `${all} ${all === 1 ? 'thing waits' : 'things wait'} for you: open`
@@ -259,7 +260,11 @@ needs.addEventListener('click', () => {
   if (first === undefined) return nothing()
   history.pushState({ card: true, round: true }, '', `#task/${first}`)
   stage.inert = true
-  void drawCard().then(() => settle(++turns))
+  void drawCard().then(() => {
+    // The window gives it to its first open button, the arrow back.
+    if (document.activeElement instanceof HTMLElement) document.activeElement.blur()
+    settle(++turns)
+  })
 })
 
 /** A press meant for what stood there before is not taken by the card that came up as the mineth. @param {number} mine */

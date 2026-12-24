@@ -53,13 +53,14 @@ test('an answer on the card brings the next one, until nothing waits', async ({ 
   await expect(page.getByText('Nothing waits for you.')).toBeHidden()
 })
 
-/** Break: leave out the last stop, or keep the bar for a card that was opened on the map. */
+/** Break: leave out the last stop, keep the bar for a card that was opened on the map, or let the arrow back have the focus first. */
 test('the keys lead to the next and back, and close', async ({ company, page }) => {
   await company.open()
   await expect(edge(page)).toHaveText('5')
   await edge(page).focus()
   await page.keyboard.press('Enter')
   await expect(bar(page)).toContainText('Task 1 of 2')
+  await expect(card(page).getByRole('heading', { name: 'Garden shop' })).toBeFocused()
   await next(page).focus()
   await page.keyboard.press('Enter')
   await expect(bar(page)).toContainText('Task 2 of 2')
@@ -134,7 +135,9 @@ test('the walk shows all answers of a question at once, and its button covers no
       const box = (await page.locator(name).last().boundingBox())!
       return box.y + box.height
     }
-    expect(await end('.map-corner')).toBeLessThanOrEqual(await low())
+    const corner = (await page.locator('.map-corner').boundingBox())!
+    expect(corner.x).toBeGreaterThanOrEqual(0)
+    expect(corner.x + corner.width).toBeLessThanOrEqual((await edge(page).boundingBox())!.x)
     await page.screenshot({ path: info.outputPath(`map-${width}-${height}.png`) })
     await page.getByRole('link', { name: 'Versions' }).click()
     await expect(page.locator('#versions table').first()).toBeVisible()
