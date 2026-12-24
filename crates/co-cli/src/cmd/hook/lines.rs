@@ -10,7 +10,7 @@ use std::io::{self, Write as _};
 use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
 
-use co_core::{Build, Home, HookRoom, MANAGER, Refusal};
+use co_core::{Build, Headed as _, Home, HookRoom, MANAGER, Refusal};
 use co_watch::power::PowerTold;
 use serde::Deserialize;
 use thiserror::Error;
@@ -244,7 +244,7 @@ impl Lines {
             return line.to_owned();
         };
         let whole = match fs::read_to_string(&file) {
-            Ok(text) => format!("{line}\n\n{}", Skill(text).body()),
+            Ok(text) => format!("{line}\n\n{}", text.past_head()),
             Err(error) => {
                 tracing::warn!(file = %file.display(), %error, "co hook: a rule's file did not read");
                 return format!("{line} The file {} did not read.", file.display());
@@ -345,19 +345,5 @@ impl Lines {
     /// The folder of `conversation`.
     fn folder(&self, conversation: &Conversation) -> PathBuf {
         self.told.join(conversation.as_str())
-    }
-}
-
-/// A skill file's text.
-struct Skill(String);
-
-impl Skill {
-    /// The text past its frontmatter, the `---` block that names and describes the skill for a listing.
-    fn body(&self) -> &str {
-        self.0
-            .strip_prefix("---\n")
-            .and_then(|rest| rest.split_once("\n---\n"))
-            .map_or(self.0.as_str(), |(_, body)| body)
-            .trim_start()
     }
 }
