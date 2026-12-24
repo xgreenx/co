@@ -1,5 +1,5 @@
-//! The operating system calls no safe crate offers, each behind a safe function with typed arguments, and the lock of a
-//! file. Each `unsafe` block carries a `// SAFETY:` line, which clippy requires.
+//! The operating system calls no safe crate offers, each behind a safe function with typed arguments, the free space of a
+//! disk and the lock of a file. Each `unsafe` block carries a `// SAFETY:` line, which clippy requires.
 
 #![deny(dead_code)]
 #![deny(missing_docs)]
@@ -24,5 +24,5 @@ pub use lock::FileLock;
 pub use notifications::Notifications;
 pub use process::{Entry, Process};
 pub use session::NewSession;
-pub use space::OwnSpace;
+pub use space::{Bytes, FreeSpace, OwnSpace};
 pub use thread::ThisThread;
