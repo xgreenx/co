@@ -116,7 +116,11 @@ impl Lines {
     /// the one of each call, which waits for a later call when it does not fit the room left. A table that does
     /// not read adds nothing, logged.
     pub fn added(&self, build: &Build, conversation: &Conversation, calls: &[&ToolCall], mac: &Mac<'_>) -> Vec<String> {
-        let mut added: Vec<String> = self.owed(conversation).into_iter().collect();
+        let owed = self.owed(conversation).unwrap_or_else(|error| {
+            tracing::warn!(%error, "co hook: the line the last reply owes was not taken");
+            None
+        });
+        let mut added: Vec<String> = owed.into_iter().collect();
         if calls.is_empty() {
             return added;
         }
@@ -311,11 +315,13 @@ impl Lines {
     }
 
     /// The line the last reply owes `conversation`, taken once.
-    pub fn owed(&self, conversation: &Conversation) -> Option<String> {
+    pub fn owed(&self, conversation: &Conversation) -> Result<Option<String>, LinesError> {
         let owed = self.folder(conversation).join(OWED);
-        let line = fs::read_to_string(&owed).ok()?;
-        fs::remove_file(&owed).ok()?;
-        Some(line)
+        let line = fs::read_to_string(&owed).if_there().map_err(LinesError::at(&owed))?;
+        if line.is_some() {
+            fs::remove_file(&owed).map_err(LinesError::at(&owed))?;
+        }
+        Ok(line)
     }
 
     /// Marks that `conversation` was told `what`: false when it was told before.

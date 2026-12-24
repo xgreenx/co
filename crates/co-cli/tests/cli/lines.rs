@@ -69,7 +69,7 @@ impl Desk {
         self.lines()
             .replied(&self.table, &conversation, reply)
             .expect("the reply reads");
-        self.lines().owed(&conversation)
+        self.lines().owed(&conversation).expect("the line reads")
     }
 
     /// What `co hook <hook>` prints for `input` in this home, whose store is a copy without a daemon.
@@ -694,7 +694,7 @@ fn a_reply_to_the_owner_that_names_a_number_without_its_link_owes_a_line_once() 
         let line = desk.owed(reply).unwrap_or_else(|| panic!("nothing owed for {reply}"));
         assert!(line.ends_with(&format!(" It named: {named}.")), "{line}");
         let conversation: Conversation = CONVERSATION.parse().expect("a conversation");
-        assert_eq!(desk.lines().owed(&conversation), None, "taken once");
+        assert_eq!(desk.lines().owed(&conversation).expect("no line"), None, "taken once");
     }
     for reply in [
         "https://github.com/o/r/pull/70 is merged.",
@@ -913,6 +913,18 @@ fn a_reply_says_when_the_role_does_not_read() -> Result<(), Box<dyn Error>> {
     fs::create_dir(&role)?;
     let refused = desk.lines().replied(&desk.table, &conversation, "Done.");
     assert!(matches!(refused, Err(LinesError::Io { path, .. }) if path == role));
+    Ok(())
+}
+
+/// Break: count a line that did not read as none; what the last reply owes is dropped without a word.
+#[test]
+fn an_owed_line_that_does_not_read_is_told() -> Result<(), Box<dyn Error>> {
+    let desk = Desk::open(Table::of(&Build::compiled())?);
+    let conversation: Conversation = CONVERSATION.parse()?;
+    let owed = desk.mark("owed.line");
+    fs::create_dir_all(&owed)?;
+    let refused = desk.lines().owed(&conversation);
+    assert!(matches!(refused, Err(LinesError::Io { path, .. }) if path == owed));
     Ok(())
 }
 
