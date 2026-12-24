@@ -3,6 +3,7 @@
 
 use std::collections::BTreeMap;
 use std::fmt;
+use std::sync::Arc;
 
 use regex::Regex;
 use serde::Deserialize;
@@ -128,12 +129,12 @@ impl fmt::Display for HeldBy {
 /// What a line holds.
 #[derive(Clone, Debug, Deserialize)]
 #[serde(try_from = "String")]
-struct Part(Regex);
+struct Part(Arc<Regex>);
 
 /// What a line is, from its start to its end.
 #[derive(Clone, Debug, Deserialize)]
 #[serde(try_from = "String")]
-struct Whole(Regex);
+struct Whole(Arc<Regex>);
 
 /// A pattern that does not read, or that says nothing.
 #[derive(Debug, Error)]
@@ -152,7 +153,7 @@ impl TryFrom<String> for Part {
     fn try_from(text: String) -> Result<Part, PatternError> {
         match text.as_str() {
             "" => Err(PatternError::Empty),
-            text => Ok(Part(Regex::new(text)?)),
+            text => Ok(Part(Arc::new(Regex::new(text)?))),
         }
     }
 }
@@ -163,7 +164,7 @@ impl TryFrom<String> for Whole {
     fn try_from(text: String) -> Result<Whole, PatternError> {
         // Read alone first: `a)|(b` would close the group that anchors it.
         Regex::new(&text)?;
-        Ok(Whole(Regex::new(&format!(r"\A(?:{text})\z"))?))
+        Ok(Whole(Arc::new(Regex::new(&format!(r"\A(?:{text})\z"))?)))
     }
 }
 
