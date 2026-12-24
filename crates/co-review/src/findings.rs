@@ -21,7 +21,8 @@ use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 
-use co_core::{Decision, Fix, Refusal, Scope, Tags, Trigger, VerdictText};
+use co_core::{TEAM_LEAD, Decision, Fix, Refusal, Scope, Tags, Trigger, VerdictText};
+use co_store::called::called;
 use serde::de::{DeserializeOwned, IntoDeserializer};
 use serde::{Deserialize, Deserializer};
 use thiserror::Error;
@@ -458,7 +459,11 @@ impl Findings {
                 (false, None, Some(id)) => {
                     let word = said.iter().find(|word| word.id() == id.0);
                     let word = word.map_or_else(|| id.to_string(), Said::to_string);
-                    format!("- {}: not fixed, the team lead leaves it open in {word}", p.finding)
+                    format!(
+                        "- {}: not fixed, the {:#} leaves it open in {word}",
+                        p.finding,
+                        called(TEAM_LEAD)
+                    )
                 }
                 (false, None, None) => format!("- {}: not fixed", p.finding),
             });

@@ -2,11 +2,12 @@
 //! and what stops it.
 
 use co_core::company::OWNER;
-use co_core::{Critical, PullRequestRef, Refusal, Ruling, Sha};
+use co_core::{REVIEWER, Critical, PullRequestRef, Refusal, Ruling, Sha};
 use co_github::{Carry, FileDiff, Gh, GitHub, MergeMethod, MergeStatus};
 use co_messages::button::fixed::{Fixed, Look};
 use co_messages::button::{Act, Buttons, Doing, Shown, ShownPart};
 use co_messages::queue::HeldPr;
+use co_store::called::called;
 use co_store::task::{Task, Tasks as _};
 
 use crate::company::{Company, CompanyError};
@@ -156,7 +157,7 @@ impl<'a> Company<'a> {
         let approvers = &state.approved.by;
         let mut notes = Vec::new();
         if approvers.is_empty() {
-            notes.push("No reviewer approved this commit.".to_owned());
+            notes.push(format!("No {} approved this commit.", called(REVIEWER)));
         }
         let (mut approval, mut blocks) = (Vec::new(), Vec::new());
         for Stop { kind, why } in stops {

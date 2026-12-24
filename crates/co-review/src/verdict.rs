@@ -5,10 +5,11 @@ use std::collections::BTreeSet;
 use std::fmt;
 use std::path::Path;
 
-use co_core::{
+use co_core::{MANAGER, 
     At, CompanySession, DEVELOPER, Decision, Plan, PullRequestRef, PushRef, Refusal, SECURITY_AUDITOR, Scope, Sha,
     Subject, SubjectError, System, TEAM_LEAD, Tags, TaskId, Verdict,
 };
+use co_store::called::called;
 use co_store::roster::Roster;
 use co_store::store::Write;
 use co_store::task::{SinceSize, Task, TaskFile, Tasks};
@@ -120,8 +121,10 @@ impl Word {
         let from = task.member_id(self.from.as_str());
         if task.members.get(from).map(String::as_str) != Some(TEAM_LEAD) {
             return Some(Refusal::new(format!(
-                "{} is no word of the team lead of {}: only the lead leaves a finding open",
-                self.id, task.id
+                "{} is no word of the {:#} of {}: only they leave a finding open",
+                self.id,
+                called(TEAM_LEAD),
+                task.id
             )));
         }
         (task.self_reviewer(url) == Some(from)).then(|| {
@@ -170,7 +173,7 @@ pub struct Since<'a> {
 #[derive(Debug, Error)]
 pub enum Unmeasured {
     /// It has no typed verdict on the PR to read on from.
-    #[error("you have no typed {role} verdict on {url}: read the whole change")]
+    #[error("you have no typed {} verdict on {url}: read the whole change", called(.role))]
     NoVerdict {
         /// Its position.
         role: String,
@@ -404,7 +407,10 @@ impl Company<'_> {
                 }
             }
             Subject::Route if task.route.as_ref().is_none_or(|route| !route.agree.contains(&role)) => {
-                return Err(Refusal::new(format!("the route of {task_id} asks no agreement from {role}.")).into());
+                return Err(Refusal::new(format!(
+                    "the route of {task_id} asks no agreement from {}.",
+                    called(&role)
+                )).into());
             }
             _ => {}
         }
@@ -444,7 +450,8 @@ impl Company<'_> {
             let Some(typed) = asked.typed else {
                 return Err(Refusal::new(format!(
                     "the {role} review is typed fields: write them to a file and record `co verdict {task_id} {key} \
-                     --sha {sha} --findings <file.json>` (`co pr diff {key}` prints the change)"
+                     --sha {sha} --findings <file.json>` (`co pr diff {key}` prints the change)",
+                    role = called(&role)
                 ))
                 .into());
             };
@@ -457,7 +464,8 @@ impl Company<'_> {
             for id in typed.decided() {
                 if role == SECURITY_AUDITOR {
                     return Err(Refusal::new(format!(
-                        "{id} leaves a finding of the {role} open: it is fixed, or carried on"
+                        "{id} leaves a finding of the {} open: it is fixed, or carried on",
+                        called(&role)
                     ))
                     .into());
                 }
@@ -607,8 +615,10 @@ impl Company<'_> {
         if let Some(staff) = standing {
             if self.build.briefed(&staff.role)? {
                 return Err(Refusal::new(format!(
-                    "{} is the {}: it proposes to the manager and records nothing on a PR",
-                    staff.name, staff.role
+                    "{} is the {}: it proposes to the {} and records nothing on a PR",
+                    staff.name,
+                    called(&staff.role),
+                    called(MANAGER)
                 ))
                 .into());
             }

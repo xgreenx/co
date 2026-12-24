@@ -10,6 +10,7 @@ use co_core::{
     Work,
 };
 use co_github::GitHub;
+use co_store::called::called;
 use co_store::roster::{Member, Roster, Session};
 use co_store::store::{Store, StoreError};
 use co_store::task::{Task, TaskFile, Tasks};
@@ -347,15 +348,17 @@ impl<'a> LastPlanned<'a> {
         let changed = Plan::from(held).differing(&Plan::from(self.text.as_str()));
         Some(Refusal::new(match changed.is_empty() {
             false => format!(
-                "rows {} of {}'s plan.md read otherwise than `co plan` last wrote them: ask the team lead to write \
+                "rows {} of {}'s plan.md read otherwise than `co plan` last wrote them: ask the {:#} to write \
                  them with co plan.",
                 changed.join(", "),
-                self.task_id
+                self.task_id,
+                called(TEAM_LEAD)
             ),
             true => format!(
-                "the text of {}'s plan.md reads otherwise than `co plan` last wrote it: ask the team lead to write it \
+                "the text of {}'s plan.md reads otherwise than `co plan` last wrote it: ask the {:#} to write it \
                  with co plan.",
-                self.task_id
+                self.task_id,
+                called(TEAM_LEAD)
             ),
         }))
     }
@@ -677,7 +680,8 @@ impl Company<'_> {
              blocks it.",
             task.title,
             folder.join(TaskFile::Intake.name()).display(),
-            self.wider_decisions(&task)?
+            self.wider_decisions(&task)?,
+            role = called(role)
         ))
     }
 

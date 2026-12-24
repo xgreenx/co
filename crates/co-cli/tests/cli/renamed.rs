@@ -179,7 +179,10 @@ impl Company {
         if !done.status.success() {
             self.faults.push(format!("{command}: refused: {err}"));
         }
-        self.read(&command, &out);
+        // `co plan` quotes the lines it wrote, and the file holds the key.
+        let quoted = |line: &&str| args.first() == Some(&"plan") && line.starts_with(['+', '-', ' ']);
+        let said: Vec<&str> = out.lines().filter(|line| !quoted(line)).collect();
+        self.read(&command, &said.join("\n"));
         self.read(&command, &err);
         out
     }

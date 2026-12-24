@@ -405,11 +405,8 @@ impl Daemon {
             self.folder(),
             &self.home.state_dir(&self.id),
         )));
-        let called = self
-            .build
-            .role_names()
-            .map_err(|e| Refusal::new(format!("co daemon: {e}")))?;
-        let kept = Arc::new(KeptStaff::of(self.store.clone()).calling(called));
+        let called = called::names().map_err(|e| Refusal::new(format!("co daemon: {e}")))?;
+        let kept = Arc::new(KeptStaff::of(self.store.clone()).calling(called.clone()));
         let (arriving, arrived) = mpsc::sync_channel(1);
         let (missing, missed) = mpsc::sync_channel(1);
         let screens = self.screens(Arc::clone(&kept), Arc::clone(&room));

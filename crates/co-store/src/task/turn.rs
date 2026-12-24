@@ -260,9 +260,15 @@ impl Turn {
         }
     }
 
-    /// Review groups as a ring names them: `a/b, c`.
+    /// Review groups as people read them, by what the company calls each role: `a/b, c`.
     pub fn positions(groups: &[Group]) -> String {
-        let named: Vec<String> = groups.iter().map(|g| g.join("/")).collect();
+        let named: Vec<String> = groups
+            .iter()
+            .map(|group| {
+                let called: Vec<String> = group.iter().map(|role| called(role).to_string()).collect();
+                called.join("/")
+            })
+            .collect();
         named.join(", ")
     }
 }
