@@ -2980,8 +2980,18 @@ fn ci_that_goes_on_reads_no_checks() {
     assert_eq!(watched.next(), watched.to_developer(red));
 }
 
+/// Break: take a head on which every check passed for a tested one, though the one that tests it has not started.
 #[test]
-fn ci_still_running_or_on_a_pr_someone_else_opened_is_not_told() {
+fn ci_still_running_not_started_or_on_a_pr_someone_else_opened_is_not_told() {
+    let untested = Ci {
+        passed: vec!["DCO".to_owned()],
+        tests: vec!["ci".to_owned()],
+        ..ci(RollupState::Success, &[])
+    };
+    let untested = FakeGitHub {
+        ci: [(URL.to_owned(), untested)].into(),
+        ..merged()
+    };
     let outside = Ci {
         opener: Login::from("someone"),
         ..ci(RollupState::Failure, &["test"])
@@ -2994,7 +3004,7 @@ fn ci_still_running_or_on_a_pr_someone_else_opened_is_not_told() {
         ci: [(URL.to_owned(), outside)].into(),
         ..merged()
     };
-    for github in [running, opened_outside] {
+    for github in [untested, running, opened_outside] {
         let watched = Watched::of(github);
 
         watched.event(Kind::CheckSuite, Some(9));

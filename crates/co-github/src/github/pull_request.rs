@@ -508,6 +508,9 @@ pub struct Ci {
     pub running: Vec<String>,
     /// The name of each check the base branch's rules require, whether the head runs it or not.
     pub required: Vec<String>,
+    /// The name of each check that tests what goes into the base branch, by the company's settings, whether the head
+    /// runs it or not.
+    pub tests: Vec<String>,
     /// Who opened the PR.
     pub opener: Login,
     /// Its title, its opener's words.
@@ -559,6 +562,8 @@ pub enum RequiredChecks {
     Passed,
     /// These failed.
     Failed(Vec<String>),
+    /// None failed, and these, which test the change, have not started at this head.
+    Untested(Vec<String>),
     /// None failed; these run or have yet to start.
     Running(Vec<String>),
     /// The head runs no check at all, and the base branch's rules require these.
@@ -570,6 +575,7 @@ impl fmt::Display for RequiredChecks {
         match self {
             Self::Passed => f.write_str("passed"),
             Self::Failed(names) => write!(f, "FAILED: {}", names.join(", ")),
+            Self::Untested(names) => write!(f, "not tested yet: {}", names.join(", ")),
             Self::Running(names) => write!(f, "still running: {}", names.join(", ")),
             Self::Absent(_) => f.write_str("none at this head"),
         }
@@ -580,22 +586,36 @@ impl Ci {
     /// The check a head must pass where its base branch's rules require none.
     const USUAL: &'static str = "ci";
 
-    /// How the checks the head must pass stand: those the base branch's rules require; where they require none, `ci`,
-    /// or every check of a head that runs no `ci`.
-    pub fn required_checks(&self) -> RequiredChecks {
-        if self.state.is_none() {
-            return RequiredChecks::Absent(self.required.clone());
-        }
-        let run: IndexSet<&String> = [&self.failing, &self.running, &self.passed]
+    /// The name of each check that has started, or waits to, at the head.
+    fn run(&self) -> IndexSet<&String> {
+        [&self.failing, &self.running, &self.passed]
             .into_iter()
             .flatten()
-            .collect();
-        let must: Vec<&String> = if self.required.is_empty() {
+            .collect()
+    }
+
+    /// The name of each check that tests the change and has not started at the head.
+    pub fn untested(&self) -> Vec<String> {
+        let run = self.run();
+        let missing = self.tests.iter().filter(|name| !run.contains(name));
+        missing.cloned().collect()
+    }
+
+    /// How the checks the head must pass stand: those the base branch's rules require, or where they require none,
+    /// `ci`, or every check of a head that runs no `ci`; and beside them those that test the change.
+    pub fn required_checks(&self) -> RequiredChecks {
+        let untested = self.untested();
+        if self.state.is_none() && untested.is_empty() {
+            return RequiredChecks::Absent(self.required.clone());
+        }
+        let run = self.run();
+        let mut must: IndexSet<&String> = if self.required.is_empty() {
             let usual = run.iter().copied().find(|name| *name == Self::USUAL);
-            usual.map_or_else(|| run.into_iter().collect(), |usual| vec![usual])
+            usual.map_or(run, |usual| IndexSet::from([usual]))
         } else {
             self.required.iter().collect()
         };
+        must.extend(&self.tests);
         let failed = |name: &String| self.failing.contains(name);
         let open = |name: &String| self.running.contains(name) || !self.passed.contains(name);
         let named = |stands: &dyn Fn(&String) -> bool| -> Vec<String> {
@@ -606,6 +626,7 @@ impl Ci {
         };
         match (named(&failed), named(&open)) {
             (failed, _) if !failed.is_empty() => RequiredChecks::Failed(failed),
+            _ if !untested.is_empty() => RequiredChecks::Untested(untested),
             (_, open) if !open.is_empty() => RequiredChecks::Running(open),
             _ => RequiredChecks::Passed,
         }
@@ -616,10 +637,10 @@ impl Ci {
         self.opener.opened_by_us()
     }
 
-    /// Passed or failed; None while checks run or when there are none.
+    /// Passed or failed; None while checks run, when there are none, or before one that tests the change has started.
     pub fn outcome(&self) -> Option<Outcome> {
         match self.state? {
-            RollupState::Success => Some(Outcome::Passed),
+            RollupState::Success => self.untested().is_empty().then_some(Outcome::Passed),
             RollupState::Failure | RollupState::Error => Some(Outcome::Failed),
             RollupState::Pending | RollupState::Expected => None,
         }
