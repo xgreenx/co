@@ -14,6 +14,7 @@ mod notes;
 mod parts;
 mod roles;
 mod rows;
+mod steps;
 mod switches;
 mod talk;
 mod tasks;
