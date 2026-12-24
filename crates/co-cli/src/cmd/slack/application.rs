@@ -28,7 +28,7 @@ const CLAUDE: &str = "CO_CLAUDE";
 const SESSIONS: &str = "claude";
 
 /// The application, ready to run.
-pub(super) struct Application {
+pub(crate) struct Application {
     /// Where it keeps its tokens, its key and its record.
     folder: PathBuf,
     answers: Answers,
@@ -104,13 +104,13 @@ impl Mind for Answers {
 }
 
 /// The refusal of the command, for `why`.
-pub(super) fn refused(why: &dyn Display) -> Refusal {
+pub(crate) fn refused(why: &dyn Display) -> Refusal {
     Refusal::new(format!("co slack: {why}"))
 }
 
 impl Application {
     /// The application whose folder lies in the home that `HOME` names.
-    pub(super) fn of(ctx: &Context<'_>) -> Result<Application, Refusal> {
+    pub(crate) fn of(ctx: &Context<'_>) -> Result<Application, Refusal> {
         let folder = ctx.company.home()?.slack_dir();
         let env = ctx.company.env();
         let program = |name: &str| {
@@ -132,7 +132,7 @@ impl Application {
     }
 
     /// Runs until its record can't be written, or it can't start: why. Whoever started it starts it again.
-    pub(super) fn run(self, door: PathBuf) -> Refusal {
+    pub(crate) fn run(self, door: PathBuf) -> Refusal {
         match self.serve(door) {
             Ok(never) => match never {},
             Err(refusal) => refusal,

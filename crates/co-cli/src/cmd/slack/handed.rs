@@ -6,8 +6,8 @@ use std::sync::Mutex;
 use std::{fs, mem};
 
 use co_core::{
-    Approvals, At, ChatMessage, ChatPerson, ChatTaskId, ChatWords, Chatted, Refusal, Replace as _, SlackSettings,
-    TaskId, Whole as _,
+    Approvals, At, ChatMessage, ChatPerson, ChatTaskId, ChatWords, Chatted, Refusal, Refuses, Replace as _,
+    SlackSettings, TaskId, Whole as _,
 };
 use co_slack::{Cancelled, Cancels, ChatTask, Handover, News, NewsId, NewsKind, TaskNews, TaskNewsKind};
 use jiff::{SignedDuration, Timestamp};
@@ -450,11 +450,7 @@ pub enum HandedError {
     },
 }
 
-impl From<HandedError> for Refusal {
-    fn from(error: HandedError) -> Refusal {
-        Refusal::new(error.to_string())
-    }
-}
+impl Refuses for HandedError {}
 
 impl HandedFile {
     /// The file in the daemon's `folder`.

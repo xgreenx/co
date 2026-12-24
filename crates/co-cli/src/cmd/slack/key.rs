@@ -29,7 +29,7 @@ pub struct SlackKeys {
 
 impl SlackKeys {
     /// Asks for each at the terminal and keeps it in the application's folder, in place of an earlier one.
-    pub(super) fn renew(ctx: &mut Context<'_>) -> Result<ExitCode, Refusal> {
+    pub(crate) fn renew(ctx: &mut Context<'_>) -> Result<ExitCode, Refusal> {
         let folder = ctx.company.home()?.slack_dir();
         ctx.out.print("An empty line keeps the secret that is there.\n")?;
         let keys = SlackKeys::asked(&folder, |what| typed(&what, ctx.out))?;
