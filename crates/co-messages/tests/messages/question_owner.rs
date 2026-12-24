@@ -347,6 +347,15 @@ fn no_member_answers_for_the_owner_and_its_asker_takes_it_back() {
     office.kitchen.act(DEVELOPER, id, Reply::TakeBack).expect("its asker's");
     assert!(office.last(MANAGER).text.contains("is taken back"));
     assert_eq!(office.items(), []);
+    // One that a manager took from the lead at once was never with the managers, and they hear of it all the same.
+    let second = office.kitchen.asked();
+    office.kitchen.act(MANAGER, second, to_owner()).expect("a manager may");
+    office
+        .kitchen
+        .act(DEVELOPER, second, Reply::TakeBack)
+        .expect("its asker's");
+    assert!(office.last(MANAGER).text.starts_with(&second.to_string()));
+    assert_eq!(office.items(), []);
     assert_eq!(office.kitchen.open(), []);
     assert_eq!(office.kept(), []);
 }
