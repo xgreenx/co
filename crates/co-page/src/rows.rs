@@ -156,11 +156,8 @@ impl Reader {
             let label = self.label(row, repos);
             PlanRow {
                 id: self.line(id, repos),
-                label: label
-                    .as_ref()
-                    .and_then(|label| self.line(&label.name.replace("npm_", "npm "), repos)),
-                text: label
-                    .and_then(|label| Passage::of(&label.text.replace("npm_", "npm "), &[], &self.screen, repos).ok()),
+                label: label.as_ref().and_then(|label| self.line(&label.name, repos)),
+                text: label.and_then(|label| Passage::of(&label.text, &[], &self.screen, repos).ok()),
                 owners: self.owners(row),
                 taken: *taken,
                 state: self.row_state(row, &sources.plan.open),

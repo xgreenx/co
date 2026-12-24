@@ -141,7 +141,7 @@ impl Places {
 impl Reader {
     /// The parts of the label of `row`; none where the page may not show all of it.
     pub(crate) fn label(&self, row: &Row, repos: &[Repo]) -> Option<Label> {
-        self.line(&row.label, repos)?;
+        self.line("a row", repos)?;
         Some(Label::from(row.label.as_str()))
     }
 
