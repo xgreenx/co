@@ -141,7 +141,7 @@ function draw() {
   const unread = parts.tasks?.unread ?? 0
   byId('unread').textContent = unread ? `${unread} ${unread === 1 ? 'task' : 'tasks'} not read whole` : ''
   byId('count').replaceChildren(
-    ...(waits
+    ...(all
       ? [el('b', '', `${all}`), all === 1 ? 'thing waits on you' : 'things wait on you']
       : waits === null
         ? ['What waits on you has no answer now']
@@ -258,8 +258,19 @@ needs.addEventListener('click', () => {
   const [first] = waits()
   if (first === undefined) return nothing()
   history.pushState({ card: true, round: true }, '', `#task/${first}`)
-  void drawCard()
+  stage.inert = true
+  void drawCard().then(() => settle(++turns))
 })
+
+/** A press meant for what stood there before is not taken by the card that came up as the mineth. @param {number} mine */
+function settle(mine) {
+  setTimeout(() => {
+    if (mine !== turns) return
+    stage.inert = false
+    // The button that had the focus went with its card.
+    if (dialog.open && !dialog.contains(document.activeElement?.closest('button, a, summary, input, textarea') ?? null)) stage.querySelector('h2')?.focus({ preventScroll: true })
+  }, made?.SETTLES)
+}
 
 /** Says over the view that nothing waits, for a moment or until a touch. */
 function nothing() {
@@ -296,13 +307,7 @@ async function turn(stop) {
     }
   }
   folds?.cancel()
-  // A press meant for the card before is not taken by this one.
-  setTimeout(() => {
-    if (mine !== turns) return
-    stage.inert = false
-    // The button that had the focus went with its card.
-    if (dialog.open && !dialog.contains(document.activeElement?.closest('button, a, summary, input, textarea') ?? null)) stage.querySelector('h2')?.focus({ preventScroll: true })
-  }, made?.SETTLES)
+  settle(mine)
 }
 
 /** The card that stands stays. */

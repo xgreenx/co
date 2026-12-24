@@ -122,7 +122,7 @@ details.ask:is(:not([open]), .answered) { border-color: var(--line); background:
 @media (max-width: 37.5rem) {
   header { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 0 0.5rem; }
   header > :is(.switch, .count) { grid-column: 1 / -1; justify-self: start; }
-  .count { min-height: 3.25rem; margin: 0.5rem 0; }
+  .count:not(:empty) { min-height: 3.25rem; margin: 0.5rem 0; }
   #say { grid-row: 3 / span 2; }
   #say .button { padding: 0 0.85rem; }
   header > .quiet { grid-column: 2; font-size: 0.8125rem; text-align: right; }
@@ -196,6 +196,15 @@ dialog.card::backdrop { background: color-mix(in srgb, var(--ground) 70%, transp
 /* The button at the edge: how many tasks wait for the owner. */
 .needs-me { position: fixed; z-index: 5; top: 50%; right: 0; min-width: 3.25rem; height: 3.75rem; padding: 0 0.6rem 0 0.8rem; border: 0; border-radius: 1.5rem 0 0 1.5rem; background: var(--you); color: var(--on-you); font-size: 1.5rem; font-weight: 800; box-shadow: 0 0 1.6rem var(--you); transform: translateY(-50%); cursor: pointer; }
 .needs-me[hidden] { display: none; }
+/* On a phone it stands under the thumb, and the view ends above it. */
+@media (max-width: 37.5rem) {
+  .needs-me { top: auto; bottom: max(0.75rem, env(safe-area-inset-bottom)); transform: none; }
+  body:has(.needs-me:not([hidden])) main { padding-bottom: calc(5rem + env(safe-area-inset-bottom)); }
+  body:has(.needs-me:not([hidden])) .follows { bottom: calc(5rem + env(safe-area-inset-bottom)); }
+  body:has(.playback) .needs-me { display: none; }
+}
+/* The bar takes its room beside the card's, where the window has it. */
+@media (min-width: 37.5rem) { dialog.card:has(.walk:not([hidden])) { height: min(53.75rem, 100dvh - 2rem); } }
 dialog.card[open] { display: flex; flex-direction: column; }
 .stage { flex: 1; min-height: 0; border-radius: inherit; }
 .walk { display: flex; align-items: center; justify-content: space-between; gap: 1rem; padding: 0.5rem 0.75rem max(0.5rem, env(safe-area-inset-bottom)); background: #03140c; color: #f4fffa; }

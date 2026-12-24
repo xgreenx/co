@@ -169,5 +169,7 @@
   .acts { margin-top: auto; padding-top: 0.6rem; }
   .page .inside > * { width: min(100%, 40rem); margin-inline: auto; }
 }
+/* A low window keeps the four answers in sight. */
+@container deck (min-width: 35rem) and (max-height: 46rem) { .home { grid-template-rows: 3.25rem minmax(0, 1.7fr) minmax(0, 0.5fr) minmax(0, 0.5fr); } }
 @media (prefers-color-scheme: light) { .deck { --veil: 94%; } }
 @media (prefers-reduced-motion: reduce) { .deck .runs { display: none; } }
