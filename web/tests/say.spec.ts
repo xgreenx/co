@@ -48,6 +48,25 @@ test('an answer given on the card stands in the list that is opened after it', a
   await expect(page.locator('#waits details[open]')).toContainText('You answered: yes')
 })
 
+/** Break: leave the mark off the buttons of an answer. */
+test('an answer goes to the question that the card shows, though its buttons have the same words', async ({ company, page }) => {
+  writes(company, 'Item 8: yes')
+  const waits = company.answers['page.waits']!
+  const [first] = waits.items
+  first.recommend = ''
+  const second = { ...structuredClone(first), n: 8, mark: '8'.repeat(64), what: 'Sell bulbs too?' }
+  waits.items = [first, second]
+  await company.open('/#task/T-0001')
+  const tile = page.locator('#card .tile.needs')
+  await expect(tile).toContainText(first.what)
+  waits.items = [second]
+  company.move('waits')
+  await expect(tile).toContainText('Sell bulbs too?')
+  await expect(tile).not.toContainText(first.what)
+  await tile.getByRole('button', { name: /^yes/ }).click()
+  await expect.poll(() => words(company).map(({ word }) => word)).toEqual([{ says: 'answer', item: 8, mark: '8'.repeat(64), text: 'yes' }])
+})
+
 /** Breaks: send it as an answer; show the item as answered; keep what was typed for the next answer. */
 test('a question back goes to who asked, and the item still waits', async ({ company, page }) => {
   writes(company, 'Item 1, asks back: When is it due?')

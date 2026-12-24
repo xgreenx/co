@@ -59,6 +59,23 @@ test('what changed while it was open is marked and takes no press for a moment; 
   expect(company.sent).toEqual([{ send: 'press', item: 2, mark: 'a902' }])
 })
 
+/** Break: leave the mark off the button. */
+test('a press sends the newest mark, though all that he reads stays the same', async ({ company, page }) => {
+  await page.clock.install({ time: new Date(AT) })
+  company.press = () => pressed
+  await company.open('/#waits/2')
+  await expect(button(page)).toHaveText('Merge')
+  await page.clock.pauseAt(new Date('2026-05-04T11:01:00Z'))
+  const told = page.waitForResponse((response) => response.url().includes('/answers/page.waits'))
+  stand(company, { is: 'ready', ...structuredClone(ready(company)), mark: 'a902' })
+  await (await told).finished()
+  await expect(button(page)).toHaveAttribute('data-mark', 'a902')
+  await page.clock.runFor(500)
+  await button(page).click()
+  await expect(open(page)).toContainText('It runs.')
+  expect(company.sent).toEqual([{ send: 'press', item: 2, mark: 'a902' }])
+})
+
 test('what GitHub tells first is no change, and what differs from it later is one', async ({ company, page }) => {
   const whole = ready(company)
   const bare = structuredClone(whole)
