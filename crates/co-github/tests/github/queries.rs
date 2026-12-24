@@ -911,7 +911,7 @@ fn ci_is_red_since_the_first_check_that_ran_and_failed() {
 }
 
 /// A made-up answer for PR 31: one machine's first try was cancelled, `lints` was cancelled once and failed once, `docs`
-/// runs, `tests on windows` waits for a machine, and the base's rules require `ci` and `sign-off`.
+/// runs, `tests on windows` waits for a machine, GitHub gave `nightly` up, and the base's rules require `ci` and `sign-off`.
 const CANCELLED: &str = include_str!("../checks/cancelled-try.json");
 
 /// A cancelled check is told from a failed one, one that runs from both, and the rules' checks are named whether they
@@ -926,7 +926,8 @@ fn a_heads_checks_tell_the_cancelled_the_running_and_the_required() {
     let ci = script.gh().checks(slice::from_ref(&pr)).expect("the checks")[&pr].clone();
     assert_eq!(ci.failing, ["tests on macos", "lints"]);
     assert_eq!(ci.cancelled, ["tests on macos"]);
-    assert_eq!(ci.running, ["tests on windows", "docs"]);
+    // One that GitHub gave up told nothing, so a merge still waits for it.
+    assert_eq!(ci.running, ["nightly", "tests on windows", "docs"]);
     let at = |time: &str| -> Option<At> { Some(time.parse().expect("co's form of a time")) };
     let stands = |name: &str| {
         ci.checks
