@@ -100,6 +100,9 @@ export function hands(sky, V, does, close, signal) {
     return { x: clientX - left, y: clientY - top }
   }
 
+  /** Whether a press there is one on words, which are links and buttons. @param {{ target: EventTarget | null }} event */
+  const onWords = ({ target }) => target instanceof Element && !!target.closest('a, button')
+
   /** The pointer in the plane through a thing's middle that faces the viewer. @param {{ x: number, y: number }} q @param {Thing} thing @param {Vector3} out */
   function beside({ x, y }, thing, out) {
     V.eye.getWorldDirection(toViewer).negate()
@@ -194,7 +197,7 @@ export function hands(sky, V, does, close, signal) {
   sky.addEventListener(
     'pointerdown',
     (event) => {
-      if (event.button === 1 || (event.target instanceof Element && event.target.closest('a, button'))) return
+      if (event.button === 1 || onWords(event)) return
       const q = inSky(event)
       const thing = meant(q)
       V.stop()
@@ -263,7 +266,8 @@ export function hands(sky, V, does, close, signal) {
       feel(q)
       sky.classList.toggle('space-over', !!(held ?? meant(q)))
       if (event.pointerType === 'touch') return
-      if (!down?.moved) does.carry.hover(q)
+      if (onWords(event)) does.carry.leave()
+      else if (!down?.moved) does.carry.hover(q)
     },
     { signal },
   )

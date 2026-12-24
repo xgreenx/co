@@ -900,7 +900,9 @@ test('the words are read over the brightest cloud', async ({ company, page }) =>
 async function take(page: Page) {
   const sky = page.locator('.space-sky')
   await expect(async () => {
-    const box = (await page.locator('.space-sign').first().boundingBox())!
+    // One before no words: a press there goes to them.
+    const box = await page.locator('.space-sign').evaluateAll((all) =>
+      all.map((sign) => sign.getBoundingClientRect().toJSON() as DOMRect).find(({ x, y, width, height }) => !document.elementFromPoint(x + width / 2, y + height / 2)?.closest('a, button'))!)
     await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2)
     await soon(sky).toHaveClass(/space-take/, { timeout: 200 })
     await soon(page.locator('.space-carry')).toBeVisible({ timeout: 200 })
@@ -1013,6 +1015,8 @@ test('a finger takes a member once it rested there, and turns the view when it m
 
 // Break: let a finger that took a member press nothing as it lifts.
 test('a slow tap on a planet opens its task, though a member flies before it', async ({ company, page }) => {
+  // Few enough parts for a planet: a press on a star flies into it.
+  company.answers['page.tasks']!.tasks[0].filled = { done: 6, all: 8 }
   await company.open()
   await enter(page)
   await expect(async () => {
@@ -1023,7 +1027,7 @@ test('a slow tap on a planet opens its task, though a member flies before it', a
   expect(company.sent).toEqual([])
 })
 
-// Breaks: ask who is under the mouse only as it moves; go on asking while a button turns the view.
+// Breaks: ask who is under the mouse only as it moves; go on asking while a button turns the view; or offer one that flies before words.
 test('the name under the mouse goes once its member does, or the view turns', async ({ company, page }) => {
   await company.open()
   await enter(page)
@@ -1046,6 +1050,12 @@ test('the name under the mouse goes once its member does, or the view turns', as
   await page.mouse.move(box.x + 25, box.y + 25, { steps: 3 })
   await expect(carry).toBeHidden()
   await page.mouse.up({ button: 'right' })
+
+  // A press on words goes to them, so nobody is offered there.
+  await over()
+  const { x, y } = (await page.locator('.space-sign').first().boundingBox())!
+  await page.locator('.space-sun').dispatchEvent('pointermove', { bubbles: true, pointerType: 'mouse', clientX: x + 8, clientY: y + 8 })
+  expect(await carry.isVisible()).toBe(false)
 })
 
 // Break: send no word as the hand lets go, or send it wherever it does.
