@@ -119,11 +119,7 @@ impl Sending {
                 "the owner reads only an answer to his word: name that message with --re, or ask the manager.",
             ));
         }
-        if let Ok(task) = ask.address.parse::<ChatTaskId>() {
-            return Err(Refusal::new(format!(
-                "{task} is a task from a chat, and nobody there reads a message: `co msg taken <id>` ends its ask."
-            )));
-        }
+        Reach::reads(&ask.address)?;
         let at: At = self.clock.now().into();
         let reach = self.staff.reach()?;
         let answers = resolves.as_ref().and_then(|resolves| resolves.answers.clone());
@@ -289,6 +285,16 @@ pub(crate) struct Dispatched {
 }
 
 impl Reach {
+    /// Refuses `address` where it is a task from a chat: whoever gave it reads no message.
+    pub(crate) fn reads(address: &str) -> Result<(), Refusal> {
+        match address.parse::<ChatTaskId>() {
+            Ok(task) => Err(Refusal::new(format!(
+                "{task} is a task from a chat, and nobody there reads a message: `co msg taken <id>` ends its ask."
+            ))),
+            Err(_) => Ok(()),
+        }
+    }
+
     /// Each recipient's session id, or a refusal naming the first that has none, such as a task row's member written
     /// by name before members had ids: the daemon's inboxes are keyed by session, so it could never be read. The owner,
     /// whom an answer goes to by the word it answers, has none.

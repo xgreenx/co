@@ -61,6 +61,9 @@ impl Sending {
         let sender = self
             .room
             .read(|mailroom| mailroom.inbox(member).ask(item).map(|ask| ask.sender.clone()));
+        if let Some(sender) = &sender {
+            Reach::reads(sender)?;
+        }
         let reach = self.staff.reach()?;
         let directory = &reach.directory;
         let asker = match sender {
