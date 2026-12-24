@@ -54,7 +54,7 @@ export function changes(events, asks) {
  * @param {boolean} waits
  * @returns {Change}
  */
-function change(task, events, waits) {
+export function change(task, events, waits) {
   let fresh = false
   /** @type {string | undefined} */
   let orbit
@@ -99,8 +99,9 @@ function sum(all) {
  * @param {(task: string) => void} open
  * @param {() => string | undefined} since from when on it tells
  * @param {() => void} again reads it anew, up to now
+ * @param {() => void} play plays it back on the map
  */
-export function missed(place, open, since, again) {
+export function missed(place, open, since, again, play) {
   /** What stands there, so that an answer that changes none of it leaves an opened list open. @type {string | undefined} */
   let says
 
@@ -115,11 +116,13 @@ export function missed(place, open, since, again) {
     return el('li', waits ? 'you' : '', name, el('small', 'quiet', moment(at)), el('small', '', words.join(', ')))
   }
 
-  function anew() {
-    const button = el('button', 'button', 'Read again')
-    button.addEventListener('click', again)
+  /** @param {string} words @param {() => void} press */
+  function button(words, press) {
+    const button = el('button', 'button', words)
+    button.addEventListener('click', press)
     return button
   }
+  const anew = () => button('Read again', again)
 
   return {
     /**
@@ -150,6 +153,7 @@ export function missed(place, open, since, again) {
       place.replaceChildren(
         el('h2', '', all.length ? sum(all) : 'Nothing changed'),
         el('p', 'quiet', `From ${moment(from)} to ${moment(missed.next ?? missed.until)}`),
+        ...(all.length ? [button('Play it back', play)] : []),
         el('ul', '', ...lines.slice(0, SHOWN)),
         ...(more > 0
           ? [el('details', '', el('summary', '', `${some(more, 'more task')}`), el('ul', '', ...lines.slice(SHOWN)))]

@@ -7,10 +7,12 @@ use std::time::Duration;
 use std::{env, fs, io, slice, thread};
 
 use co_command::ghapp::{App, AppConfig, Mint as _};
-use co_core::{Acts, ActsError, Approvals, Build, Config, Doer, PullRequestRef, Refusal, Repo, SystemClock, WATCHER};
+use co_core::{
+    Acts, ActsError, Approvals, Build, Buttons, Config, Doer, PullRequestRef, Refusal, Repo, SystemClock, WATCHER,
+};
 use co_github::{Act, ActError, Acting, AppSignIn, AskAgain, Before, Carry, Doers, Gh, Known, Programs, Seen};
 use co_messages::button::fixed::Look;
-use co_messages::members::Staff as _;
+use co_messages::members::Staff;
 use co_messages::messages::room::Room;
 use co_messages::msg::press::{Busy, Looks, Pressing};
 use co_messages::queue::HeldPr;
@@ -113,7 +115,12 @@ impl Looks for LiveLooks {
             holds: Box::new(RoomHolds(self)),
         };
         let carry = Carry::new(&*self.github, self.known.clone(), Carry::monotonic());
-        Ok(company.look_at(&self.github, Some(carry), &self.build.buttons()?, act)?)
+        // A sentence that can't be read is left out; the act stays what it is.
+        let buttons = self.build.buttons().unwrap_or_else(|error| {
+            tracing::error!(%error, "co daemon: the page's buttons say nothing of what they do");
+            Buttons::default()
+        });
+        Ok(company.look_at(&self.github, Some(carry), &buttons, act)?)
     }
 
     fn after_a_step(&self, act: &Act) -> Result<Look, Refusal> {
@@ -126,16 +133,16 @@ impl Looks for LiveLooks {
 impl Daemon {
     /// What the page's buttons do, for the company's daemon alone: one over a copy of the store must start nothing on
     /// GitHub. None, with an error in the log, where nobody can tell who does an act.
-    pub fn buttons(&self, room: &Arc<Room>, github: &Arc<Gh>) -> Option<Pressing> {
+    pub fn buttons(&self, room: &Arc<Room>, github: &Arc<Gh>, staff: Arc<dyn Staff>) -> Option<Pressing> {
         if !self.company {
             return None;
         }
-        self.pressing(room, github)
+        self.pressing(room, github, &staff)
             .inspect_err(|error| tracing::error!(%error, "co daemon: the page's buttons take no press"))
             .ok()
     }
 
-    fn pressing(&self, room: &Arc<Room>, github: &Arc<Gh>) -> Result<Pressing, ActsError> {
+    fn pressing(&self, room: &Arc<Room>, github: &Arc<Gh>, staff: &Arc<dyn Staff>) -> Result<Pressing, ActsError> {
         let program = env::current_exe()
             .and_then(fs::canonicalize)
             .map_err(ActsError::Program)?;
@@ -157,6 +164,7 @@ impl Daemon {
         };
         Ok(Pressing {
             room: Arc::clone(room),
+            staff: Arc::clone(staff),
             store: Arc::clone(&self.store),
             clock: Arc::new(SystemClock),
             acts: Arc::new(Acts::installed(&self.build)?),
