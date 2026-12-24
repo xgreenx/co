@@ -1,5 +1,6 @@
 import type { Page } from '@playwright/test'
 import type { DiskRun } from '../answers.js'
+import { sample } from './answers.js'
 import { type Company, expect, test } from './open.js'
 
 const view = (page: Page) => page.getByRole('region', { name: 'Disk' })
@@ -39,7 +40,7 @@ test('one press deletes, and only the kinds that are ticked', async ({ company, 
   company.move('disk')
   await expect(view(page)).toContainText('Done, ')
   await page.screenshot({ path: info.outputPath('disk-runs.png') })
-  expect(company.sent).toEqual([{ send: 'free_disk', marks: ['builds-1'] }])
+  expect(company.sent).toEqual([{ send: 'free_disk', marks: [sample()['disk.look']!.kinds[0]!.mark] }])
 })
 
 test('a run that ended says what went, what stayed and how much is free', async ({ company, page }) => {
