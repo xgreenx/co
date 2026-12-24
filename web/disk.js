@@ -1,8 +1,11 @@
 // The disk: what can be deleted because it can be made again, one press that deletes it, and what became of it.
 
-import { el, moment, once } from './dom.js'
+import { el, moment, once, style } from './dom.js'
 
 /** @import { DiskKind, DiskLook, DiskRun, Freeing, Parts, Refused } from './answers.js' */
+
+// The style comes with the script.
+await style('disk.css')
 
 /** Bytes as a disk's maker counts them. @param {number} bytes */
 export function size(bytes) {
