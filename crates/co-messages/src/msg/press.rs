@@ -310,7 +310,10 @@ impl Pressing {
             }
             Look::Stopped(why) => Err(why),
             Look::Held { by, why } => {
-                let failed = press.as_ref().and_then(PressedAct::failed);
+                let failed = press.and_then(|press| match press.stand(None) {
+                    Stand::Failed { at, why, link, .. } => Some(LastFailure { at, why, link }),
+                    _ => None,
+                });
                 return Ok(Some(Stand::Held { by, why, failed }));
             }
         };
