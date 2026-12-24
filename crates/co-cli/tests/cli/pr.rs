@@ -519,6 +519,7 @@ fn line(id: &str, url: &str, sha: &str, joint: bool) -> MergeLine {
         joint,
         unnamed: None,
         by_itself: None,
+        what: None,
     }
 }
 

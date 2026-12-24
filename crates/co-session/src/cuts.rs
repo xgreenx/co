@@ -189,9 +189,10 @@ impl Cuts<'_> {
         for mark in found.iter().rev() {
             // Every unparsed line here was lifted: the unlifted ones returned above.
             let Mark::Cut(cut) = mark else { continue };
-            if lifted.is_some_and(|lifted| lifted > cut.at) || !self.settled(cut) || self.of_staff(cut) {
+            if lifted.is_some_and(|lifted| lifted > cut.at) || !self.settled(cut) {
                 continue;
             }
+            // Asked before the staff: it reads this member alone, and the staff's question may read every other.
             let read = conversations.get_or_insert_with(|| self.conversations(member));
             let spoken = read.as_ref().is_ok_and(|read| {
                 self.prompts_after(read, mark, lifted)
@@ -200,6 +201,9 @@ impl Cuts<'_> {
             // Words after this cut came after every older one too, which they answer as well.
             if spoken {
                 return None;
+            }
+            if self.of_staff(cut) {
+                continue;
             }
             let others = self.together(cut).into_keys().filter(|other| other != member).collect();
             return Some(Stopped::By { at: cut.at, others });

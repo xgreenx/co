@@ -235,6 +235,7 @@ impl Office {
             live: live.as_ref(),
             typed: None,
             words: &[],
+            judged: &[],
             clone: None,
         });
         Ok(judged.map(drop))

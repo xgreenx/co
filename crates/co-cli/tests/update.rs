@@ -1839,6 +1839,7 @@ fn only_the_files_the_services_read_once_restart_them() {
             "lanes.toml",
             "memory.toml",
             "notes.toml",
+            "outside.toml",
             "projects.toml",
             "recall.toml",
             "shell.toml",
