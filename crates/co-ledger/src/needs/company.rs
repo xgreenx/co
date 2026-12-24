@@ -6,7 +6,7 @@ use co_core::company::BOARD_FIXTURES;
 use co_core::{At, PrState, PullRequestRef};
 use co_github::{Activity, ByPr, GitHubError, MergeState};
 use co_store::roster::Roster;
-use co_store::task::{NoCarry, Said, Task, Tasks, Who};
+use co_store::task::{NoCarry, Said, Task, Who};
 use indexmap::IndexMap;
 use jiff::{SignedDuration, Timestamp};
 
