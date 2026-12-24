@@ -13,7 +13,7 @@ import { numbers } from './numbers.js'
 /** @import { view } from './view.js' */
 
 /** @typedef {{ id: string, at: Vector3, px: number, x: number, y: number, seen: boolean, radius: number }} Home */
-/** @typedef {{ said: OwnerSaid, off: Vector3, at: Vector3, bright: number, born: number, first: boolean, come: number, x: number, y: number, seen: boolean }} Star born: when it lands, in the seconds of `frame`; 0 for one that was there; first: seen from afar too; come: how much of it is there, 0 to 1 */
+/** @typedef {{ said: OwnerSaid, homed: boolean, off: Vector3, at: Vector3, bright: number, born: number, first: boolean, come: number, x: number, y: number, seen: boolean }} Star homed: placed round its task's planet; born: when it lands, in the seconds of `frame`; 0 for one that was there; first: seen from afar too; come: how much of it is there, 0 to 1 */
 /** @typedef {{ star: Star, from: Vector3 }} Fall */
 
 const MOST = 500
@@ -125,17 +125,16 @@ void main() {
   words.hidden = true
   layer.append(words)
 
-  /** @param {OwnerSaid} one @returns {Star} */
-  function star(one) {
+  /** Where one stands against its planet, or against the sun. @param {OwnerSaid} one @param {Home | undefined} its */
+  function placed(one, its) {
     const number = numbers(seed(one.id))
     // The first numbers of near seeds are near each other.
     number()
     number()
     const angle = number() * 2 * Math.PI
-    const its = one.task ? home(one.task) : undefined
     const far = its ? its.radius * 1.35 + ROUND * number() ** 1.15 : mix(300, WIDE, Math.sqrt(number()))
     const deep = its ? mix(10, 380, number() ** 1.5) : mix(700, 2600, number())
-    return { said: one, off: new Vector3(Math.cos(angle) * far, -deep, Math.sin(angle) * far), at: new Vector3(), bright: 1, born: 0, first: false, come: 0, x: 0, y: 0, seen: false }
+    return { homed: !!its, off: new Vector3(Math.cos(angle) * far, -deep, Math.sin(angle) * far) }
   }
 
   /** @param {OwnerSaid[]} list the newest first */
@@ -145,11 +144,11 @@ void main() {
     const counts = new Map()
     stars = list.slice(0, MOST).map((one, i) => {
       const before = known.get(one.id)
-      const made = before ?? star(one)
+      const its = one.task && home(one.task) ? one.task : null
+      const made = before ?? { said: one, ...placed(one, its ? home(its) : undefined), at: new Vector3(), bright: 1, born: 0, first: false, come: 0, x: 0, y: 0, seen: false }
       made.said = one
       // The newer, the brighter; one that another replaced only glimmers.
       made.bright = (one.replaced_by ? 0.4 : 1) * mix(1, 0.5, i / list.length)
-      const its = one.task && home(one.task) ? one.task : null
       const count = counts.get(its) ?? 0
       made.first = !one.replaced_by && count < (its ? NEWEST : NEWEST_OF_REST)
       if (!one.replaced_by) counts.set(its, count + 1)
@@ -269,9 +268,14 @@ void main() {
       clock = seconds
       if (!shown) return false
       uniforms.dots.value = dots
-      stars.forEach((one, i) => {
-        const { said, off, at, bright, born } = one
+      let count = 0
+      let comes = false
+      for (const one of stars) {
+        const { said, at, bright, born } = one
         const its = said.task ? home(said.task) : undefined
+        // Its task came onto the map or left it.
+        if (one.homed !== !!its) Object.assign(one, placed(said, its))
+        const { off } = one
         at.copy(off)
         if (its) at.add(spot.set(its.at.x, 0, its.at.z))
         const { x, y, deep, unit } = V.seen(at)
@@ -279,18 +283,19 @@ void main() {
         const chosen = one === over || one === open
         const goal = one.first || born || chosen ? 1 : ease(COMES[0], COMES[1], V.limit.far / Math.max(deep, 1))
         one.come = still.matches ? goal : one.come + Math.max(-dt / COMES_S, Math.min(dt / COMES_S, goal - one.come))
+        if (one.come !== goal) comes = true
         const inside = deep > V.eye.near && x > 0 && y > 0 && x < V.size.w && y < V.size.h
         const free = inside && one.come > 0 ? clear(x, y, its, sun, words) : 0
         Object.assign(one, { x, y, seen: free * one.come > 0.5 })
+        if (!free || (born && seconds < born)) continue
         const near = within((unit - 0.35) / 2, 0, 1)
         const age = seconds - born
-        const flash = born && age >= 0 ? Math.exp((-age * 3) / FLASH) : 0
+        const flash = born ? Math.exp((-age * 3) / FLASH) : 0
         const twinkle = still.matches ? 1 : 1 + 0.14 * Math.sin(seconds * (0.5 + 0.5 * ((off.x * 0.37) % 1)) + off.z)
-        const light_ = chosen ? 1.5 : bright * twinkle + flash * 1.2
-        place.setXYZ(i, at.x, at.y, at.z)
-        light.setXY(i, born && age < 0 ? 0 : free * one.come * light_, (chosen ? 1.5 : 1) * (1 + flash * 1.4) * (one.first ? mix(LARGER, 1, near) : 1))
-      })
-      let count = stars.length
+        const lit = chosen ? 1.5 : bright * twinkle + flash * 1.2
+        place.setXYZ(count, at.x, at.y, at.z)
+        light.setXY(count++, free * one.come * lit, (chosen ? 1.5 : 1) * (1 + flash * 1.4) * (one.first ? mix(LARGER, 1, near) : 1))
+      }
       falls = falls.filter(({ star }) => seconds < star.born)
       for (const { star, from } of falls) {
         const share = Math.min(1, ((seconds - star.born + FALL) / FALL) * 1.12)
@@ -303,7 +308,7 @@ void main() {
       }
       place.needsUpdate = light.needsUpdate = true
       geometry.setDrawRange(0, count)
-      return falls.length > 0 || stars.some(({ born }) => born && seconds - born < FLASH)
+      return falls.length > 0 || comes || stars.some(({ born }) => born && seconds - born < FLASH)
     },
     close() {
       off.abort()
