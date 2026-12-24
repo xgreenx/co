@@ -3,7 +3,7 @@
 use std::collections::{BTreeSet, HashSet};
 use std::sync::{Arc, LazyLock};
 
-use co_core::pattern;
+use co_core::{TaskId, pattern};
 use regex::Regex;
 
 /// A PR's link: its `owner/repo` and number.

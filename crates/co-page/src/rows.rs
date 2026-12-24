@@ -8,7 +8,6 @@ use co_core::{At, MemberName, Refusal, Repo, Row, TaskId};
 use co_messages::members::KeptStaff;
 use co_shown::{Line, Passage, Screens};
 use co_store::store::Store;
-use co_store::task::Task;
 use serde::{Deserialize, Serialize};
 
 use crate::plans::{Places, Planned, Plans, RowState, TaskRow, ids, named, tasks};
