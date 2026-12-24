@@ -4,7 +4,6 @@ use std::collections::{BTreeMap, HashMap};
 use std::ops::Not;
 use std::sync::Arc;
 
-use co_core::company::OWNER_WORD;
 use co_core::daemon::{Route, Serves};
 use co_core::details::{Details, His, Hold};
 use co_core::{At, Blocker, Clock, DecisionId, MemberName, Refusal, Repo, TaskId};
@@ -472,8 +471,7 @@ impl Reader {
             return Vec::new();
         };
         let repos = repos(task);
-        let open = task.open_blockers().into_iter();
-        open.filter(|raised| raised.body.to == OWNER_WORD)
+        task.owners_blockers()
             .map(|raised| self.blocker(&id, raised, &repos))
             .collect()
     }

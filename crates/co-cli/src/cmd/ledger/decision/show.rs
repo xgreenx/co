@@ -57,9 +57,7 @@ impl fmt::Display for Whole<'_> {
             decision.source
         )?;
         writeln!(f, "{OWNER}'s words:")?;
-        for line in decision.words.lines() {
-            writeln!(f, "> {line}")?;
-        }
+        write!(f, "{}", Quoted(&decision.words))?;
         if let Some(word) = &decision.word {
             writeln!(f, "{} from the page, in whole:", word.id)?;
             write!(f, "{}", Quoted(&word.way.tell(&word.sentence)))?;

@@ -279,7 +279,7 @@ impl ReportReader {
             .env(bare(&self.env))
             .cwd(&self.folder)
             .input(input(&told.given())?);
-        let answer = self.runner.run(&command)?.answer();
+        let answer = self.runner.run(&command)?.answer("read a report");
         Summary::of(answer.map_err(ReportError::Unanswered)?, lists, told)
     }
 

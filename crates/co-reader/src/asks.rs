@@ -101,7 +101,7 @@ impl Answerer {
             .env(self.key.session(&self.env, &self.home))
             .cwd(&self.home)
             .input(input(&given)?);
-        let answer = self.runner.run(&command)?.answer();
+        let answer = self.runner.run(&command)?.answer("sort a message");
         let Sorted { kind } = answer.map_err(AskError::Unanswered)?;
         Ok(kind)
     }

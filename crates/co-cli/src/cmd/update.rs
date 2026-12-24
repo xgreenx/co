@@ -77,7 +77,7 @@ impl UpdateArgs {
         let Some(checkout) = missing.parent().and_then(Path::parent) else {
             return refused(&"it has no folder");
         };
-        let show = ["git", "show", &format!("refs/remotes/origin/main:{SETTINGS}")].map(str::to_owned);
+        let show = ["git", "show", &format!("{ORIGIN_MAIN}:{SETTINGS}")].map(str::to_owned);
         let written = System::default()
             .run(&Command::new(show, START).cwd(checkout))
             .and_then(Done::checked);
@@ -876,7 +876,7 @@ impl Update<'_> {
         let fault = match System::default().run(&Command::new(argv, START).env(self.env.clone())) {
             Ok(done) if done.succeeded() => return Ok(done),
             Ok(done) => {
-                let stderr = String::from_utf8_lossy(&done.stderr).trim().to_owned();
+                let stderr = done.said();
                 match (stderr.is_empty(), done.code) {
                     (false, _) => stderr,
                     (true, Some(code)) => format!("exit {code}"),

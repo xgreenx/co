@@ -321,14 +321,15 @@ pub(crate) struct Heard<A> {
 
 /// What a session that looks nothing up answered.
 pub(crate) trait Answered {
-    /// The answer in its schema, else the session's exit code.
-    fn answer<A: DeserializeOwned>(&self) -> Result<A, Option<i32>>;
+    /// The answer in its schema, else the session's exit code. Its price is logged beside `work`, what it was asked to
+    /// do.
+    fn answer<A: DeserializeOwned>(&self, work: &str) -> Result<A, Option<i32>>;
 }
 
 impl Answered for Done {
-    fn answer<A: DeserializeOwned>(&self) -> Result<A, Option<i32>> {
+    fn answer<A: DeserializeOwned>(&self, work: &str) -> Result<A, Option<i32>> {
         let ending: HeadlessEnd<A> = serde_json::from_slice(&self.stdout).map_err(|_| self.code)?;
-        tracing::info!(usd = ending.spent().usd, "co_reader::session: a session answered");
+        tracing::info!(work, usd = ending.spent().usd, "co_reader::session: a session answered");
         ending.structured_output.ok_or(self.code)
     }
 }
