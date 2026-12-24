@@ -64,6 +64,7 @@ impl Page {
         let home = tempfile::tempdir().expect("a folder");
         let build = home.path().join("build");
         fs::create_dir(&build).expect("a build folder");
+        fs::write(build.join("projects.toml"), "shop = [\"acme/shop\"]\n").expect("the projects");
         let store = Arc::new(Store::folder(home.path().join("tasks")));
         let page = Page {
             days: Days {

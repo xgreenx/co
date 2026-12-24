@@ -18,7 +18,7 @@ test('all that waits stands on one page, and the first is open in full', async (
     'The calendar opens Sundays from June.',
     'Sunday stays grey in the calendar.',
     'Close Sundays again; orders already placed are still driven.',
-    'Calendar of Garden shop, dev-1.',
+    'Garden shop, dev-1.',
     'Asked by lead-1 on',
     'An answer helps: before June',
   ])
@@ -151,4 +151,13 @@ test('what is put off lies closed below, in no count, and comes back by itself',
   await expect(page.locator('#count')).toContainText('4things wait on you')
   await expect(later.locator('summary')).toHaveText(/^1 put off/)
   await expect(later).toHaveAttribute('open', '')
+})
+
+// Break: take `scroll-margin-top` away from the views, and the browser goes to the list, past the head of the page.
+test('the view that an address names is opened with the head of the page', async ({ company, page }) => {
+  await company.open('/#waits/1')
+  await expect(page.locator('#waits details').first()).toBeVisible()
+  await page.evaluate(() => { location.hash = 'waits' })
+  await expect.poll(() => page.url()).toMatch(/#waits$/)
+  expect(await page.evaluate(() => scrollY)).toBe(0)
 })

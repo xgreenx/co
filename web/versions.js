@@ -1,6 +1,6 @@
 // The version of each image on testnet and on mainnet, side by side.
 
-import { clock, day, el, linked } from './dom.js'
+import { clock, day, el, linked, moment } from './dom.js'
 
 /** @import { Image, Parts } from './answers.js' */
 
@@ -68,7 +68,8 @@ export function versions(place) {
         return place.replaceChildren(el('p', 'none quiet', words))
       }
       const { report, failed } = versions
-      const late = failed ? [el('p', 'late', `The last look failed${failed.why ? `: ${failed.why}` : '.'}`)] : []
+      const since = report ? ` These are from ${moment(report.at)}.` : ''
+      const late = failed ? [el('p', 'late', `The versions could not be read.${since}`)] : []
       if (!report) return place.replaceChildren(...late, el('p', 'none quiet', 'No report yet.'))
       const head = ['Image', 'Testnet', 'Mainnet'].map((words) => {
         const cell = el('th', 'quiet', words)

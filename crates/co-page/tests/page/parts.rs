@@ -272,6 +272,20 @@ fn a_task_whose_plan_cannot_be_read_comes_without_rows() {
     );
 }
 
+/// The projects say which repositories a decision's texts may name: without them each task lacks its decisions. Break:
+/// refuse the answer.
+#[test]
+fn tasks_come_without_decisions_when_the_projects_cannot_be_read() {
+    let page = Page::open();
+    page.decide("2026-12-17", "The cart is red.", held("T-0001", &[]));
+    fs::remove_file(page.home.path().join("build").join("projects.toml")).expect("the projects");
+
+    let Standing { tasks, unread } = page.whole();
+
+    assert_eq!((tasks.len(), unread), (1, 1));
+    assert_eq!(tasks[0].decisions, []);
+}
+
 /// The same for the decisions: each task then lacks them. Break: count none of them.
 #[test]
 fn tasks_come_without_decisions_when_their_log_cannot_be_read() {
