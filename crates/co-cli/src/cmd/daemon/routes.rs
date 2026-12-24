@@ -70,6 +70,7 @@ use co_usage::Tally;
 use co_watch::conflicts::ConflictNews;
 use co_watch::conflicts::given::{GivenRoute, Givens};
 use co_watch::deploys::RunNews;
+use co_watch::dockerkeep::DockerDesk;
 use co_watch::duty::Records;
 use co_watch::headchecks::HeadChecks;
 use co_watch::hook::{Arrivals, GitHubSettlements, Misses};
@@ -117,6 +118,8 @@ pub struct Followed {
     pub underway: Arc<Underway>,
     /// What hears of a push to a base and of a pull request.
     pub conflicts: Arc<ConflictNews>,
+    /// Where members ask for Docker's machine; none where no settings describe one.
+    pub docker: Option<DockerDesk>,
 }
 
 impl<'d> Routes<'d> {
@@ -459,8 +462,19 @@ impl<'d> Routes<'d> {
             )),
             Arc::new(Served::<question::OpenRoute, _>::of(questioning, identify.clone())),
             Arc::new(Served::<GivenRoute, _>::of(givens, identify.clone())),
-            Arc::new(Served::<NextRoute, _>::of(nexts, identify)),
+            Arc::new(Served::<NextRoute, _>::of(nexts, identify.clone())),
         ];
+        if let Some(docker) = &self.followed.docker {
+            handlers.extend::<Handlers>(vec![
+                Arc::new(Served::<co_docker::HoldRoute, _>::of(docker.clone(), identify.clone())),
+                Arc::new(Served::<co_docker::ExtendRoute, _>::of(
+                    docker.clone(),
+                    identify.clone(),
+                )),
+                Arc::new(Served::<co_docker::DoneRoute, _>::of(docker.clone(), identify.clone())),
+                Arc::new(Served::<co_docker::LookRoute, _>::of(docker.clone(), identify)),
+            ]);
+        }
         handlers.extend(through);
         handlers
     }

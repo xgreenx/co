@@ -8,7 +8,7 @@ use std::io;
 use std::path::PathBuf;
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
-use std::thread::{self, JoinHandle};
+use std::thread;
 use std::time::Duration;
 
 use co_core::{Clock, CommandRunner, DockerRules, Home, MANAGER, MemberName, Refusal, TaskId};
@@ -20,6 +20,7 @@ use co_messages::answer::Answer;
 use co_messages::envelope::Asking;
 use co_messages::messages::record::Wake;
 use co_messages::msg::notices::WatcherSends;
+use co_messages::send::Secrets;
 use co_store::roster::Roster;
 use co_store::store::Store;
 use jiff::{SignedDuration, Timestamp};
@@ -55,6 +56,8 @@ pub struct Keeping {
     pub store: Arc<Store>,
     /// The mailroom the reminders go to.
     pub sends: WatcherSends,
+    /// What a credential looks like, which no reason may hold.
+    pub secrets: Arc<dyn Secrets>,
     /// The wall clock.
     pub clock: Arc<dyn Clock + Send + Sync>,
 }
@@ -93,11 +96,28 @@ impl Desk {
     }
 }
 
+/// An answer of the keeper's on its way.
+pub struct Coming<T>(Receiver<Result<T, NotHeld>>);
+
+impl<T> Coming<T> {
+    /// The answer, once the keeper gives it.
+    pub fn wait(self) -> Result<T, Refusal> {
+        let answer = self.0.recv().map_err(|_| Coming::<T>::gone())?;
+        answer.map_err(|refused| Refusal::new(refused.to_string()))
+    }
+
+    fn gone() -> Refusal {
+        Refusal::new("the keeper of Docker's machine has ended; the daemon's log says why")
+    }
+}
+
 /// Where members ask the keeper.
 #[derive(Clone)]
 pub struct DockerDesk {
     desk: Arc<Desk>,
     bell: Sender<Input>,
+    store: Arc<Store>,
+    secrets: Arc<dyn Secrets>,
 }
 
 impl DockerDesk {
@@ -106,31 +126,51 @@ impl DockerDesk {
         self.desk.stands().clone()
     }
 
-    fn ask<T>(&self, asked: impl FnOnce(Sender<Result<T, NotHeld>>) -> Asked) -> Result<T, Refusal> {
-        let gone = || Refusal::new("the keeper of Docker's machine has ended; the daemon's log says why");
+    /// Refused for a task that is not open, and for a reason that holds a credential: every member reads it.
+    fn check(&self, ask: &AskHold) -> Result<(), Refusal> {
+        let task = self.store.load(ask.task.as_str())?;
+        if !task.open() {
+            return Err(Refusal::new(format!("{} is closed", ask.task)));
+        }
+        match self.secrets.secret(ask.because.as_str()) {
+            Some(found) => Err(Refusal::new(format!(
+                "the reason holds a credential ({found}), and every member reads it"
+            ))),
+            None => Ok(()),
+        }
+    }
+
+    /// Asks the machine for `name`; the answer comes once Docker answers.
+    pub fn hold(&self, name: MemberName, ask: AskHold) -> Result<Coming<Held>, Refusal> {
+        self.check(&ask)?;
+        self.put(|answer| Asked::Hold(name, ask, answer))
+    }
+
+    fn put<T>(&self, asked: impl FnOnce(Sender<Result<T, NotHeld>>) -> Asked) -> Result<Coming<T>, Refusal> {
         let (answer, answered) = mpsc::channel();
         self.desk.asked().push_back(asked(answer));
-        self.bell.send(Input::News).map_err(|_| gone())?;
-        let answer = answered.recv().map_err(|_| gone())?;
-        answer.map_err(|refused| Refusal::new(refused.to_string()))
+        self.bell.send(Input::News).map_err(|_| Coming::<T>::gone())?;
+        Ok(Coming(answered))
     }
 }
 
 impl Answer<HoldRoute> for DockerDesk {
     fn answer(&self, asking: &Asking, ask: AskHold) -> Result<Held, Refusal> {
-        self.ask(|answer| Asked::Hold(asking.name.clone(), ask, answer))
+        self.hold(asking.name.clone(), ask)?.wait()
     }
 }
 
 impl Answer<ExtendRoute> for DockerDesk {
     fn answer(&self, asking: &Asking, ask: AskExtend) -> Result<Timestamp, Refusal> {
-        self.ask(|answer| Asked::Extend(asking.name.clone(), ask, answer))
+        self.put(|answer| Asked::Extend(asking.name.clone(), ask, answer))?
+            .wait()
     }
 }
 
 impl Answer<DoneRoute> for DockerDesk {
     fn answer(&self, asking: &Asking, task: TaskId) -> Result<bool, Refusal> {
-        self.ask(|answer| Asked::Done(asking.name.clone(), task, answer))
+        self.put(|answer| Asked::Done(asking.name.clone(), task, answer))?
+            .wait()
     }
 }
 
@@ -140,10 +180,10 @@ impl Answer<LookRoute> for DockerDesk {
     }
 }
 
-/// The keeper's thread. Dropped, it stops after the call that runs, and leaves the machine as it is.
+/// The keeper's thread. Dropped, it stops after the call that runs, which nobody waits for: a start or a stop takes
+/// minutes. It leaves the machine as it is, and the next daemon reads the holds and goes on.
 pub struct DockerKeep {
     desk: DockerDesk,
-    thread: Option<JoinHandle<()>>,
 }
 
 impl DockerKeep {
@@ -153,16 +193,18 @@ impl DockerKeep {
         let desk = DockerDesk {
             desk: Arc::default(),
             bell: bell.clone(),
+            store: Arc::clone(&keeping.store),
+            secrets: Arc::clone(&keeping.secrets),
         };
         let kernel = Kernel::start(bell)?;
         let shared = Arc::clone(&desk.desk);
-        let thread = thread::Builder::new().name("co docker".to_owned()).spawn(move || {
-            Keeper::of(keeping, shared, kernel).run(&heard);
+        thread::Builder::new().name("co docker".to_owned()).spawn(move || {
+            Keeper::of(keeping, Arc::clone(&shared), kernel).run(&heard);
+            // First no more asks come, then those that wait end: their answers would never come.
+            drop(heard);
+            shared.asked().clear();
         })?;
-        Ok(DockerKeep {
-            desk,
-            thread: Some(thread),
-        })
+        Ok(DockerKeep { desk })
     }
 
     /// Where members ask it.
@@ -175,11 +217,6 @@ impl Drop for DockerKeep {
     fn drop(&mut self) {
         if self.desk.bell.send(STOP).is_err() {
             tracing::debug!("docker: the keeper had ended");
-        }
-        if let Some(thread) = self.thread.take()
-            && thread.join().is_err()
-        {
-            tracing::error!("docker: the keeper panicked");
         }
     }
 }
@@ -371,14 +408,12 @@ impl Keeper {
         })
     }
 
-    /// Answers what was asked meanwhile. While the machine goes off, `ready` is false: a hold given then says that what
-    /// ran in it was stopped. Whether one was given.
+    /// Answers what was asked until now; what comes meanwhile waits for the next look at the holds. While the machine
+    /// goes off, `ready` is false: a hold given then says that what ran in it was stopped. Whether one was given.
     fn serve(&mut self, ready: bool) -> bool {
         let mut given = false;
-        loop {
-            let Some(asked) = self.desk.asked().pop_front() else {
-                return given;
-            };
+        let waiting = std::mem::take(&mut *self.desk.asked());
+        for asked in waiting {
             let answered = match asked {
                 Asked::Hold(name, ask, answer) => {
                     let held = self.hold(name, ask, ready);
@@ -398,6 +433,7 @@ impl Keeper {
                 tracing::debug!("docker: who asked no longer waits");
             }
         }
+        given
     }
 
     /// Refused while the owner's stop of all work stands.
@@ -423,10 +459,9 @@ impl Keeper {
         self.may_run()?;
         let holder = Holder::Member { name, task: ask.task };
         let now = self.now();
-        // A hold that ended is no hold to be made longer.
-        self.kept.holds.due(self.power != Power::Off, now, &self.keeping.rules);
         let rules = &self.keeping.rules;
         let span = ask.span.unwrap_or(rules.longest);
+        let had = self.kept.holds.all().iter().any(|hold| hold.holder == holder);
         let until = self
             .kept
             .holds
@@ -449,7 +484,9 @@ impl Keeper {
                 stopped: !ready,
             }),
             Err(error) => {
-                self.kept.holds.done(&holder);
+                if !had {
+                    self.kept.holds.done(&holder);
+                }
                 Err(NotHeld::Start(error.to_string()))
             }
         }
