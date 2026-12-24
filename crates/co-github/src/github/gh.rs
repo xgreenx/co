@@ -54,7 +54,7 @@ pub struct Gh {
 }
 
 /// An open PR's paths, with the base and head they were read at.
-type KeptFiles = ((String, String), Vec<String>);
+type KeptFiles = ((Sha, Sha), Vec<String>);
 
 /// On whose account a write goes to GitHub, and under which lock.
 #[derive(Clone, Copy, Debug)]
@@ -167,15 +167,19 @@ impl Gh {
     }
 
     /// The head GitHub holds for the PR now.
-    fn pr_head(&self, pr: &PullRequestRef) -> Result<String> {
+    fn pr_head(&self, pr: &PullRequestRef) -> Result<Sha> {
         let route = format!("repos/{}/pulls/{}", pr.repo, pr.number);
-        Ok(self.api.of(&pr.repo).rest::<Pull>(&route)?.head.sha.into())
+        Ok(self.api.of(&pr.repo).rest::<Pull>(&route)?.head.sha)
     }
 
     /// The text of `files` for an open PR: one compare of its base branch with the head, or, where the compare
     /// reaches GitHub's cap, the PR's own list, read while GitHub holds the same head on both sides of it.
     fn open_files(&self, pr: &PullRequest) -> Result<Vec<FileDiff>> {
-        match self.compare(&pr.reference.repo, &format!("refs/heads/{}", pr.base), &pr.head_sha) {
+        match self.compare(
+            &pr.reference.repo,
+            &format!("refs/heads/{}", pr.base),
+            pr.head_sha.as_str(),
+        ) {
             Ok(compare) => Ok(compare.files),
             Err(GitHubError::Capped { .. }) => {
                 let files = self.pr_files(&pr.reference)?;
@@ -328,13 +332,14 @@ impl GitHub for Gh {
     /// own list is final and is read instead: after a merge commit the base holds the head, and that compare lists
     /// nothing; its length must be the count read with the head.
     fn changed_files(&self, pr: &PullRequest) -> Result<Vec<String>> {
-        let heads = (pr.base_sha.clone(), pr.head_sha.clone());
         let url = pr.reference.to_string();
         let open = pr.state != PrState::Merged;
-        if open && !pr.base_sha.is_empty() {
+        let base = pr.base_sha.as_ref().filter(|_| open);
+        let heads = base.map(|base| (base.clone(), pr.head_sha.clone()));
+        if let Some(heads) = &heads {
             let kept = self.files.lock().unwrap_or_else(|p| p.into_inner());
             if let Some((at, paths)) = kept.get(&url)
-                && *at == heads
+                && at == heads
             {
                 return Ok(paths.clone());
             }
@@ -357,7 +362,7 @@ impl GitHub for Gh {
             .into_iter()
             .flat_map(|file| iter::once(file.filename).chain(file.previous_filename))
             .collect();
-        if open && !pr.base_sha.is_empty() {
+        if let Some(heads) = heads {
             self.files
                 .lock()
                 .unwrap_or_else(|p| p.into_inner())

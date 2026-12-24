@@ -112,8 +112,8 @@ pub struct NewTask<'a> {
 
 impl Pin {
     /// The commit.
-    pub fn as_str(&self) -> &str {
-        self.0.as_str()
+    pub fn commit(&self) -> &Sha {
+        &self.0
     }
 }
 
@@ -579,7 +579,7 @@ impl Company<'_> {
             }
             let build = self.build;
             let task = write.create(title, &names, self.writer(), build)?;
-            let pinned = Pinned { commit: pin.to_owned() };
+            let pinned = Pinned { commit: commit.clone() };
             self.append(write, &task.id, pinned.into(), None)
         })
     }

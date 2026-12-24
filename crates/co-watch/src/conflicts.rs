@@ -361,7 +361,7 @@ impl<G: GitHub> Conflicts<G> {
         let mut heads = self.github.heads(&asked)?;
         for pr in asked {
             let read = heads.remove(&pr).filter(Self::ours);
-            let Some((read, head)) = read.and_then(|read| read.sha.parse().ok().map(|head| (read, head))) else {
+            let Some(read) = read else {
                 told.0.remove(&pr);
                 self.aside.insert(pr);
                 continue;
@@ -371,7 +371,7 @@ impl<G: GitHub> Conflicts<G> {
             let (clean, conflict) = before.map_or((None, None), |before| (before.clean, before.conflict));
             let request = Request {
                 base: read.base,
-                head,
+                head: read.sha,
                 draft: read.draft,
                 clean,
                 conflict,

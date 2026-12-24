@@ -1,5 +1,6 @@
 //! The look-ups as the reader's session asks for them: a line in, a line out.
 
+use co_fixtures::tasks::commit_id;
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -20,7 +21,7 @@ const PR: &str = "https://github.com/o/tool/pull/7";
 /// An open pull request by one of the repository's own people, or by somebody else.
 fn opened(member: bool) -> Head {
     Head {
-        sha: "c".repeat(40),
+        sha: commit_id(&"c".repeat(40)),
         additions: 1,
         deletions: 0,
         files: 1,

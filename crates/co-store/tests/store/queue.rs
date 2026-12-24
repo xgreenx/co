@@ -1,14 +1,14 @@
 //! `co queue`'s fold over the task store: each review seat type PRs wait on, the PRs waiting on it oldest first, and
 //! how many no member holds. The command's own cases are co-cli's.
 
-use co_fixtures::tasks::{pull, subject};
+use co_fixtures::tasks::{commit_id, pull, subject};
 use std::convert::Infallible;
 use std::fs;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use co_core::{
-    Assigned, At, Body, Build, Clock, Config, Decision, PrLinked, PrSettled, PrState, PullRequestRef, Routing,
+    Assigned, At, Body, Build, Clock, Config, Decision, PrLinked, PrSettled, PrState, PullRequestRef, Routing, Sha,
     StaffLimits, StepTaken, Verdict,
 };
 use co_fixtures::Suite;
@@ -69,15 +69,15 @@ struct MainMerge;
 impl Carries for MainMerge {
     type Error = Infallible;
 
-    fn heads(&mut self, pr: &PullRequestRef, sha: &str) -> Result<Vec<String>, Infallible> {
-        Ok(if *pr == pull(URL) && sha == MERGED {
-            vec![OLD.to_owned()]
+    fn heads(&mut self, pr: &PullRequestRef, sha: &Sha) -> Result<Vec<Sha>, Infallible> {
+        Ok(if *pr == pull(URL) && sha.as_str() == MERGED {
+            vec![commit_id(OLD)]
         } else {
             Vec::new()
         })
     }
 
-    fn kept(&mut self, _url: &PullRequestRef, _sha: &str, _verdict: &Verdict) -> Result<bool, Infallible> {
+    fn kept(&mut self, _url: &PullRequestRef, _sha: &Sha, _verdict: &Verdict) -> Result<bool, Infallible> {
         Ok(false)
     }
 
@@ -184,7 +184,7 @@ impl Case {
         let role = task.members.get(&id(who)).expect("a member of the task").clone();
         let verdict = Verdict {
             subject: subject(url),
-            sha: Some(sha.into()),
+            sha: Some(commit_id(sha)),
             role,
             decision,
             checks: Vec::new(),

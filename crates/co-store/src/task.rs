@@ -19,7 +19,7 @@ use crate::Row;
 use co_core::company::{OWNER, OWNER_WORD, PROGRAM_REPOSITORY, REPOSITORY};
 use co_core::{
     At, Blocker, Body, Event, Group, MANAGER, Minute, NoteId, Orbit, PrSettled, PrState, PullRequestRef, Refusal,
-    Refuses, Resolved, Route, RouteName, RunRef, Subject, TEAM_LEAD, TaskId, Verdict, WordId,
+    Refuses, Resolved, Route, RouteName, RunRef, Sha, Subject, TEAM_LEAD, TaskId, Verdict, WordId,
 };
 use indexmap::IndexMap;
 use serde::{Deserialize, Serialize};
@@ -269,7 +269,7 @@ pub struct Task {
     /// Each bound peer reviewer, with the author whose PRs it reviews.
     pub binds: IndexMap<String, String>,
     /// The commit of the owner's material it is pinned to.
-    pub pin: Option<String>,
+    pub pin: Option<Sha>,
     /// Closed only by the manager's `co step <id> done --note "finished: …"`; nothing automatic moves it past
     /// execution.
     pub standing: bool,

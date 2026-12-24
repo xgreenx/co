@@ -17,7 +17,7 @@ use co_core::company::CHECKOUT;
 use co_core::{AskedMethod, At, Build, Changed, Config, Env, Ruling};
 use co_fixtures::github::Repo;
 use co_fixtures::roles::{ORG, REVIEWER, ROLES, THINKING};
-use co_fixtures::tasks::{TaskFolder, session};
+use co_fixtures::tasks::{TaskFolder, commit_id, session};
 use co_fixtures::{Prepared, Program};
 use co_roles::roles::{Catalog, Checkout, Compose, EXPORT, PROMPTS, Personality};
 use co_store::roster::{Change, FOLDER};
@@ -570,7 +570,7 @@ fn a_member_moved_to_a_new_pin_drops_its_old_one_unless_another_member_keeps_it(
 #[test]
 fn a_sync_drops_the_keep_lines_no_open_task_or_standing_member_names() -> Outcome {
     let world = World::open()?;
-    Checkout(world.root.clone()).keep(&world.pin, "T-0999")?;
+    Checkout(world.root.clone()).keep(&commit_id(&world.pin), "T-0999")?;
     let ran = world.sync()?;
     assert_eq!(ran.code, Some(0), "{ran}");
     assert!(

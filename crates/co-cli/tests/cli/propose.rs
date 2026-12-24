@@ -280,7 +280,7 @@ fn a_strangers_words_in_a_pull_request_carry_no_note() -> Outcome {
     };
     let sent = |link: &str, note: Note| -> Result<String, Refusal> {
         let mut member = Member::new().expect("a member");
-        let pull = opened(link.parse().expect("a link"), "h1");
+        let pull = opened(link.parse().expect("a link"), "a1");
         member.github.prs.insert(link.to_owned(), pull);
         member.github.say(link, note);
         member.propose(&quoted(link), true)

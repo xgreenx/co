@@ -7,6 +7,7 @@ use std::collections::HashMap;
 use std::fmt;
 use std::fs;
 use std::io;
+use std::iter;
 use std::mem;
 use std::path::{Path, PathBuf};
 use std::sync::LazyLock;
@@ -62,14 +63,18 @@ const LISTERS: [&str; 9] = [
 /// The programs that take the names of files from what is written to them.
 const TAKERS: [&str; 3] = ["parallel", "read", "xargs"];
 /// The programs that start the command among their arguments, each with its short options that take a value.
-const STARTERS: [(&str, &str); 14] = [
+const STARTERS: [(&str, &str); 18] = [
     ("arch", ""),
     ("caffeinate", "tw"),
+    ("command", ""),
     ("env", "CPSu"),
+    ("flock", "Ew"),
     ("gtimeout", "ks"),
     ("nice", "n"),
+    ("noglob", ""),
     ("nohup", ""),
     ("parallel", "Sajn"),
+    ("script", "Tt"),
     ("setsid", ""),
     ("stdbuf", "eio"),
     ("sudo", "CDRTUghprtu"),
@@ -79,7 +84,22 @@ const STARTERS: [(&str, &str); 14] = [
     ("xargs", "EIJLPRSadns"),
 ];
 /// Their long options that take a value; a number after any other is no program either.
-const HANDED: [&str; 6] = ["--arg-file", "--chdir", "--delimiter", "--group", "--signal", "--user"];
+const HANDED: [&str; 10] = [
+    "--arg-file",
+    "--chdir",
+    "--conflict-exit-code",
+    "--delimiter",
+    "--group",
+    "--signal",
+    "--timeout",
+    "--unset",
+    "--user",
+    "--wait",
+];
+/// Those that name a file of their own before the command.
+const FILE_FIRST: [&str; 2] = ["flock", "script"];
+/// Those that set variables for the command.
+const SETTERS: [&str; 2] = ["env", "sudo"];
 /// Those whose print a command around them can take for the names of files.
 const NAMERS: [&str; 5] = ["echo", "find", "ls", "printf", "readlink"];
 /// The options that keep a search to files of some names.
@@ -266,6 +286,7 @@ impl Closed {
             pushed: Vec::new(),
             depth: 0,
             piped: false,
+            counted: false,
             hands_on: false,
             takers: Vec::new(),
             within: false,
@@ -439,6 +460,8 @@ struct Look<'c> {
     depth: usize,
     /// Whether a command writes to the one it reads.
     piped: bool,
+    /// Whether what the command it reads prints is only counted.
+    counted: bool,
     /// Whether a command of the line takes names of files from another.
     hands_on: bool,
     /// The commands that get those names and go through the folders among them.
@@ -494,8 +517,11 @@ impl Look<'_> {
             true => outer.clone(),
             false => takers,
         };
-        let named = all.into_iter().find_map(|ran| {
+        let counted = |(ran, next): (&Ran, &Ran)| ran.then == Then::Pipe && tallies(next);
+        let counted = all.iter().zip(all.iter().skip(1)).map(counted).collect::<Vec<_>>();
+        let named = all.into_iter().enumerate().find_map(|(at, ran)| {
             self.piped = mem::replace(&mut before, ran.then) == Then::Pipe;
+            self.counted = counted.get(at).copied().unwrap_or_default();
             self.command(ran)
         });
         self.takers = outer;
@@ -564,11 +590,17 @@ impl Look<'_> {
             }
         }
         let mut started = handed_on(&ran);
-        if !TAKERS.contains(&ran.program.as_str()) {
-            started.extend(started_by(&ran));
-        }
+        let by = started_by(&ran).filter(|_| !TAKERS.contains(&ran.program.as_str()));
+        let quoted = by.as_ref().and_then(in_quotes);
+        started.extend(by);
         let named = self.alone(ran);
-        named.or_else(|| started.into_iter().find_map(|ran| self.alone(ran)))
+        let named = named.or_else(|| started.into_iter().find_map(|ran| self.alone(ran)));
+        named.or_else(|| {
+            let folder = self.folder.clone();
+            let named = self.line(&quoted?);
+            self.folder = folder;
+            named
+        })
     }
 
     /// The closed path in a command as it stands.
@@ -745,7 +777,8 @@ impl Look<'_> {
 
     /// Whether another command takes what `ran` prints for the names of files.
     fn goes_on(&self, ran: &Ran) -> bool {
-        self.hands_on && ran.then == Then::Pipe || self.within && NAMERS.contains(&ran.program.as_str())
+        let taken = self.hands_on && ran.then == Then::Pipe || self.within && NAMERS.contains(&ran.program.as_str());
+        taken && !self.counted
     }
 
     /// The arguments of `ran` that can be a file it reads: not the text of a message, not a pattern, and not what a
@@ -1220,6 +1253,22 @@ fn opens_named(ran: &Ran) -> bool {
     TAKERS.contains(&ran.program.as_str()) && (ran.program == "read" || !started_by(ran).is_some_and(lists))
 }
 
+/// Whether what is written to `ran` ends there: a `wc` alone behind the pipe, which opens no file.
+fn tallies(ran: &Ran) -> bool {
+    let short = |arg: &String| {
+        let letters = arg.strip_prefix('-');
+        letters.is_some_and(|letters| letters.chars().all(|c| c.is_ascii_alphabetic()))
+    };
+    ran.program == "wc" && ran.leads && ran.from.is_empty() && ran.into.is_empty() && ran.args.iter().all(short)
+}
+
+/// The line that `started` is, where it stands in quotes as one word, as in `watch 'grep x notes'`.
+fn in_quotes(started: &Ran) -> Option<String> {
+    let words = iter::once(&started.spelled).chain(&started.args);
+    let line = || words.map(String::as_str).collect::<Vec<_>>().join(" ");
+    started.spelled.contains(char::is_whitespace).then(line)
+}
+
 /// Whether `text` counts something or says how long, as `5`, `0.5` and `10m`.
 fn counts(text: &str) -> bool {
     let number = text.strip_suffix(['s', 'm', 'h', 'd']).unwrap_or(text);
@@ -1233,6 +1282,7 @@ fn started_by(ran: &Ran) -> Option<Ran> {
     let mut program = ran.program.as_str();
     let mut at = None;
     let mut before = "";
+    let mut file = FILE_FIRST.contains(&program);
     for (place, arg) in ran.args.iter().enumerate() {
         let starter = STARTERS.iter().find(|(name, _)| *name == program);
         let valued = starter.map(|(_, valued)| *valued);
@@ -1241,11 +1291,17 @@ fn started_by(ran: &Ran) -> Option<Ran> {
         };
         let option = mem::replace(&mut before, arg);
         let short = option.len() == 2 && option.starts_with('-') && option.ends_with(|c| valued.contains(c));
-        if short || HANDED.contains(&option) || counts(arg) || arg.starts_with('-') || arg.contains('=') {
+        if short || HANDED.contains(&option) || arg.starts_with('-') || mem::take(&mut file) {
+            continue;
+        }
+        // Any other with a blank in it is a line in quotes.
+        let sets = arg.contains('=') && (SETTERS.contains(&program) || !arg.contains(char::is_whitespace));
+        if sets || counts(arg) {
             continue;
         }
         at = Some(place);
         program = arg.rsplit('/').next().unwrap_or_default();
+        file = FILE_FIRST.contains(&program);
     }
     at.map(|at| Ran {
         then: ran.then,
@@ -1260,7 +1316,7 @@ fn started_on_names(ran: &Ran) -> Vec<Ran> {
     };
     match started.script() {
         Some(script) => Ran::all(&started.args[script]),
-        None => vec![started],
+        None => in_quotes(&started).map_or_else(|| vec![started], |line| Ran::all(&line)),
     }
 }
 
@@ -1351,6 +1407,7 @@ fn started_at(ran: &Ran, at: usize) -> Ran {
         into: Vec::new(),
         from: Vec::new(),
         then: Then::Other,
+        leads: false,
     }
 }
 

@@ -8,7 +8,7 @@ use std::time::Duration;
 use co_core::company::{APP_LOGIN, OWNER};
 use co_core::{Body, PrLinked, PrState, PullRequestRef, Repo, Sha};
 use co_fixtures::github::{Batch, FakeGitHub, Repo as _};
-use co_fixtures::tasks::{HEAD, REPO, TaskFolder, URL, blocker, resolved, session};
+use co_fixtures::tasks::{HEAD, REPO, TaskFolder, URL, blocker, commit_id, resolved, session};
 use co_github::{Act, Head, Login, MergeMethod, Mirrors, Source};
 use co_messages::members::KeptStaff;
 use co_messages::messages::record::{Awaited, Record, Wake};
@@ -55,7 +55,7 @@ impl Desk {
         github.head_states = [(
             URL.to_owned(),
             Head {
-                sha: HEAD.to_owned(),
+                sha: commit_id(HEAD),
                 additions: 1,
                 deletions: 1,
                 files: 1,
@@ -122,7 +122,7 @@ impl Desk {
         self.commit("The request");
         let work = self.work();
         work.run(&["push", "-q", "-f", "origin", "HEAD:refs/pull/9/head"]);
-        self.head().sha = work.run(&["rev-parse", "HEAD"]);
+        self.head().sha = commit_id(&work.run(&["rev-parse", "HEAD"]));
         work.run(&["checkout", "-q", "--detach", "origin/main"]);
         self.news.hear(&event(Kind::PullRequest, Some(9), None));
     }
@@ -240,7 +240,7 @@ fn the_merge_that_breaks_a_request_is_told_to_its_author_once() {
 #[test]
 fn the_author_of_a_request_on_the_owner_s_list_hears_what_its_new_head_needs() {
     let mut desk = Desk::open();
-    let head: Sha = desk.head().sha.parse().expect("a commit");
+    let head: Sha = desk.head().sha.clone();
     let item = |n, button| {
         Record::Awaited(Awaited {
             n,
@@ -448,7 +448,7 @@ fn what_does_not_read_is_tried_again_after_a_longer_wait_each_time() {
 fn the_room_hears_who_mends_a_conflict_and_when_it_is_gone() {
     let mut desk = Desk::open();
     let by = |desk: &mut Desk| {
-        let head = desk.head().sha.parse().expect("a commit");
+        let head = desk.head().sha.clone();
         desk.room.mended_by(&pull(9), &head)
     };
     assert_eq!(by(&mut desk), None);
@@ -472,7 +472,7 @@ fn a_head_nobody_tried_has_no_conflict_yet() {
     desk.put(FILE, "both\ntwo\n");
     desk.commit("Not at the origin yet");
     let head = desk.work().run(&["rev-parse", "HEAD"]);
-    desk.head().sha.clone_from(&head);
+    desk.head().sha.clone_from(&commit_id(&head));
     desk.news.hear(&event(Kind::PullRequest, Some(9), None));
     desk.look();
     assert!(desk.files().is_some(), "the last conflict is kept until the next try");
@@ -496,7 +496,13 @@ fn a_merge_says_which_open_requests_it_gives_a_conflict() {
         desk.commit("Another request");
         work.run(&["push", "-q", "origin", &format!("HEAD:refs/pull/{n}/head")]);
         let sha = work.run(&["rev-parse", "HEAD"]);
-        desk.links(n, Head { sha, ..request.clone() });
+        desk.links(
+            n,
+            Head {
+                sha: commit_id(&sha),
+                ..request.clone()
+            },
+        );
     }
     assert_eq!(desk.look(), []);
     assert_eq!(desk.given(9, MergeMethod::Squash), [10, 11]);

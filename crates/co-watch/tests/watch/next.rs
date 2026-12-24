@@ -9,11 +9,11 @@ use std::time::Duration;
 use co_core::company::OWNER;
 use co_core::{
     At, Body, Clock as _, Config, Decision, MergesWithoutOwner, PrSettled, PrState, PullRequestRef, Refusal, Ruling,
-    StaffLimits, TaskId, Verdict,
+    Sha, StaffLimits, TaskId, Verdict,
 };
 use co_fixtures::github::{ALL_METHODS, Asked, Batch, FakeGitHub, ci_at};
 use co_fixtures::member_name;
-use co_fixtures::tasks::{AT, HEAD, Stopped, TaskFolder, URL, pull, session, verdict_of};
+use co_fixtures::tasks::{AT, HEAD, Stopped, TaskFolder, URL, commit_id, pull, session, verdict_of};
 use co_github::{Carry, Ci, Compare, GitHub, KeptCarry, Known, MergeMethods, MergeState, MergeStatus, RollupState};
 use co_messages::answer::{Answer, Asking};
 use co_messages::envelope::MessageId;
@@ -69,7 +69,7 @@ impl Desk {
     /// The developer's self-review at `sha`, requiring the auditor and the team lead.
     fn self_review(&self, sha: &str) {
         let own = Verdict {
-            sha: Some(sha.into()),
+            sha: Some(commit_id(sha)),
             required: REQUIRED.iter().map(|group| vec![(*group).to_owned()]).collect(),
             ..verdict_of("developer", Decision::Approve)
         };
@@ -166,16 +166,16 @@ struct MainMerged;
 impl Carries for MainMerged {
     type Error = Infallible;
 
-    fn heads(&mut self, _url: &PullRequestRef, sha: &str) -> Result<Vec<String>, Infallible> {
-        Ok(if sha == MERGED {
-            vec![HEAD.to_owned()]
+    fn heads(&mut self, _url: &PullRequestRef, sha: &Sha) -> Result<Vec<Sha>, Infallible> {
+        Ok(if sha.as_str() == MERGED {
+            vec![commit_id(HEAD)]
         } else {
             Vec::new()
         })
     }
 
-    fn kept(&mut self, _url: &PullRequestRef, sha: &str, _verdict: &Verdict) -> Result<bool, Infallible> {
-        Ok(sha == MERGED)
+    fn kept(&mut self, _url: &PullRequestRef, sha: &Sha, _verdict: &Verdict) -> Result<bool, Infallible> {
+        Ok(sha.as_str() == MERGED)
     }
 
     fn on_base(&mut self, _url: &PullRequestRef, _verdict: &Verdict) -> Result<bool, Infallible> {
@@ -679,7 +679,7 @@ fn a_prs_files_are_read_once_for_a_head_and_an_hour() {
             github: &github,
         };
         let now = Stopped.now() + Duration::from_secs(60 * minute);
-        let ruling = kept.ruling(&judge, (&pr, Some(head)), &Said::default(), now);
+        let ruling = kept.ruling(&judge, (&pr, Some(&commit_id(head))), &Said::default(), now);
         ruling.ok().map(|ruling| ruling == Ruling::Company)
     };
     let (ours, owners) = (Some("src/lib.rs"), Some("build/routing.toml"));

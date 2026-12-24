@@ -7,11 +7,13 @@ use std::os::unix::fs::PermissionsExt;
 
 use co_core::{
     Assigned, Body, Build, Config, Decision, Event, Message, Pinned, PrLinked, PullRequestRef, ReposAdded,
-    ReposRemoved, Verdict,
+    ReposRemoved, Sha, Verdict,
 };
 use co_fixtures::github::FakeGitHub;
 use co_fixtures::store::GitStore;
-use co_fixtures::tasks::{AT, HEAD, REPO, Stopped, TaskFolder, URL, pull, session, step, subject, verdict_of};
+use co_fixtures::tasks::{
+    AT, HEAD, REPO, Stopped, TaskFolder, URL, commit_id, pull, session, step, subject, verdict_of,
+};
 use co_github::{Carry, Known};
 use co_store::store::{CURRENT, StoreError, Write, Writer};
 use co_store::task::{Carries, LoadError, NoCarry, Step, Task, TaskFile, Tasks};
@@ -233,7 +235,9 @@ fn an_event_under_a_task_id_spelt_unlike_its_folder_is_refused_before_it_is_stag
                 routing,
                 carry: &mut NoCarry,
             };
-            let pinned = Pinned { commit: "a".repeat(40) };
+            let pinned = Pinned {
+                commit: commit_id(&"a".repeat(40)),
+            };
             let refused = write.append(&task.id.to_lowercase(), pinned.into(), writer, None);
             assert!(matches!(refused, Err(LoadError::NoTask { .. })), "{refused:?}");
             Ok::<_, StoreError>(())
@@ -344,7 +348,7 @@ fn a_verdict_on_a_linked_pr_appends_its_thread() {
         .expect("a self-review");
     let message = Message {
         subject: subject(URL),
-        sha: HEAD.into(),
+        sha: commit_id(HEAD),
         role: "team-lead".into(),
         required: Vec::new(),
         name: "lead-1".into(),
@@ -518,12 +522,12 @@ struct Asked(Vec<PullRequestRef>);
 impl Carries for Asked {
     type Error = Infallible;
 
-    fn heads(&mut self, url: &PullRequestRef, _sha: &str) -> Result<Vec<String>, Infallible> {
+    fn heads(&mut self, url: &PullRequestRef, _sha: &Sha) -> Result<Vec<Sha>, Infallible> {
         self.0.push(url.to_owned());
         Ok(Vec::new())
     }
 
-    fn kept(&mut self, url: &PullRequestRef, _sha: &str, _verdict: &Verdict) -> Result<bool, Infallible> {
+    fn kept(&mut self, url: &PullRequestRef, _sha: &Sha, _verdict: &Verdict) -> Result<bool, Infallible> {
         self.0.push(url.to_owned());
         Ok(false)
     }
@@ -585,7 +589,9 @@ fn a_write_asks_the_carry_only_about_the_pr_it_judges() {
         !asked.is_empty() && asked.iter().all(|pr| *pr == pull(URL)),
         "{asked:?}"
     );
-    let pinned = Pinned { commit: "a".repeat(40) };
+    let pinned = Pinned {
+        commit: commit_id(&"a".repeat(40)),
+    };
     assert_eq!(write(pinned.into()), []);
 }
 
@@ -692,7 +698,7 @@ fn the_status_links_the_thread_and_says_whose_turn() {
     let task = folder.staffed();
     let message = Message {
         subject: subject(URL),
-        sha: HEAD.into(),
+        sha: commit_id(HEAD),
         role: "security-auditor".into(),
         required: Vec::new(),
         name: String::new(),
@@ -733,11 +739,19 @@ fn the_first_pin_counts_for_the_tasks_life_and_its_status_names_it() {
     let task = folder.staffed();
     let manager = session("local_manager");
     for commit in [HEAD, OLD] {
-        let pinned = Pinned { commit: commit.into() };
+        let pinned = Pinned {
+            commit: commit_id(commit),
+        };
         folder.append(&task.id, &manager, pinned.into(), None).expect("a write");
     }
     assert_eq!(
-        folder.store().load(&task.id).expect("the task").pin.as_deref(),
+        folder
+            .store()
+            .load(&task.id)
+            .expect("the task")
+            .pin
+            .as_ref()
+            .map(Sha::as_str),
         Some(HEAD)
     );
     assert!(

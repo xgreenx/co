@@ -189,7 +189,7 @@ impl RoleSetups {
         let commit = git
             .commit(ORIGIN_MAIN)
             .ok_or_else(|| Refusal::new(format!("page.roles: {} has no {ORIGIN_MAIN}", self.main.display())))?;
-        let main = TaskPin::new(&self.main, commit.as_str());
+        let main = TaskPin::new(&self.main, &commit);
         let refused = |e| Refusal::new(format!("page.roles: {e}"));
         let holders = self.staff.read(|_, roster| {
             let holders = roster.members().iter();
@@ -218,7 +218,7 @@ impl RoleSetups {
     /// What `main` commits, and what the pin of each member the checkout keeps one for does.
     fn pinned(&self, main: &TaskPin) -> Result<(Option<Committed>, BTreeMap<String, Committed>), Refusal> {
         let kept = Checkout(self.main.clone()).kept()?;
-        let pins = kept.keys().map(|commit| TaskPin::new(&self.main, commit.as_str()));
+        let pins = kept.keys().map(|commit| TaskPin::new(&self.main, commit));
         let pins: Vec<TaskPin> = [main.clone()].into_iter().chain(pins).collect();
         let mut read = TaskPin::committed(&self.main, &pins)?.into_iter();
         let committed = read.next().and_then(Result::ok);

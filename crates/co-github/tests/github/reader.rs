@@ -169,7 +169,7 @@ fn checks_are_read_on_the_login_gh_holds() {
 #[test]
 fn a_pr_a_part_of_which_github_refuses_is_not_read() {
     let pr = r#"{"pullRequest": {"headRefName": "b", "baseRefName": "main", "baseRef": null, "isCrossRepository": false,
-        "author": null, "isDraft": false, "head": {"nodes": [{"commit": {"oid": "c", "statusCheckRollup": null}}]}}}"#;
+        "author": null, "isDraft": false, "head": {"nodes": [{"commit": {"oid": "cccccccccccccccccccccccccccccccccccccccc", "statusCheckRollup": null}}]}}}"#;
     let answer = |errors: &str| Answer {
         code: 1,
         ..Answer::ok(format!(r#"{{"data": {{"p0": {pr}}}, "errors": [{errors}]}}"#))
@@ -197,7 +197,9 @@ fn what_github_does_not_show_the_app_the_other_login_is_asked_for() {
         batch(&["null".to_owned()]),
         batch(&[settled("a", "MEMBER")]),
         Answer::ok(r#"{"data": {"repository": null}}"#),
-        Answer::ok(r#"{"data": {"repository": {"commit": {"oid": "c"}, "file": {"text": "t"}}}}"#),
+        Answer::ok(
+            r#"{"data": {"repository": {"commit": {"oid": "cccccccccccccccccccccccccccccccccccccccc"}, "file": {"text": "t"}}}}"#,
+        ),
     ]);
     let gh = reads(&script);
     assert_eq!(gh.repo_default_branch(&repo("acme/r")).expect("an answer"), "main");

@@ -14,7 +14,7 @@ mod versions;
 mod waits;
 mod wishes;
 
-use co_fixtures::tasks::{pull, subject};
+use co_fixtures::tasks::{commit_id, pull, subject};
 use std::error::Error;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -467,7 +467,7 @@ impl Company {
         self.log(task, "2026-05-03T09:00:00+00:00", author, link.into())?;
         let verdict = |role: &str| Verdict {
             subject: subject(url),
-            sha: Some(HEAD.into()),
+            sha: Some(commit_id(HEAD)),
             role: role.into(),
             decision: Decision::Approve,
             checks: Vec::new(),

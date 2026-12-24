@@ -361,13 +361,9 @@ impl Company<'_> {
         }
         leaves.extend(self.all_stopped()?);
         let state = self.state(github, pr)?;
-        let head = &state.standing.ci.head;
-        let sha = head
-            .parse()
-            .map_err(|_| Refusal::new(format!("GitHub names no commit as the head of {pr}: {head:?}.")))?;
         let request = MergeRequest {
             pr: pr.clone(),
-            sha,
+            sha: state.standing.ci.head.clone(),
             joint: false,
             unnamed: None,
             read: None,

@@ -7,7 +7,7 @@ use co_core::company::OWNER_LOGIN;
 use co_core::{Conclusion, Decision, MainRow, MergesWithoutOwner, PrState, PrTagged, PullRequestRef, Refusal, Verdict};
 use co_fixtures::github::{FakeGitHub, TRUNK};
 use co_fixtures::pr;
-use co_fixtures::tasks::{HEAD, REPO, URL, pull, verdict_of};
+use co_fixtures::tasks::{HEAD, REPO, URL, commit_id, pull, verdict_of};
 use co_github::{
     Act, Committed, IssueText, JobAttempt, Login, MergeStatus, Note, RollupState, RunStatus, Touched, WorkflowRun,
 };
@@ -167,7 +167,7 @@ impl Complete {
     /// The team lead asks for changes at its head.
     fn ask_changes(&mut self) -> Outcome {
         let changes = Verdict {
-            sha: Some(HEAD.to_owned()),
+            sha: Some(commit_id(HEAD)),
             ..verdict_of("team-lead", Decision::Changes)
         };
         self.desk.write_as("team-lead", changes)

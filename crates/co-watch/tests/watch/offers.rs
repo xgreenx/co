@@ -9,7 +9,7 @@ use co_core::company::APP_LOGIN;
 use co_core::details::{Choice, Details, His};
 use co_core::{Build, Decision, MANAGER, MergesWithoutOwner, PrState, PullRequestRef, Refusal, RunRef};
 use co_fixtures::github::FakeGitHub;
-use co_fixtures::tasks::{HEAD, TaskFolder, URL, session, verdict_of};
+use co_fixtures::tasks::{HEAD, TaskFolder, URL, commit_id, session, verdict_of};
 use co_github::{Act, Before, Head, Login, MergeMethod, Seen};
 use co_messages::members::KeptStaff;
 use co_messages::messages::record::{
@@ -135,7 +135,7 @@ impl Desk {
         tasks.staffed();
         let mut github = FakeGitHub::new();
         let head = Head {
-            sha: HEAD.to_owned(),
+            sha: commit_id(HEAD),
             additions: 1,
             deletions: 1,
             files: 1,
@@ -310,7 +310,7 @@ fn a_commit_is_offered_once_and_a_new_one_anew() {
     );
     assert_eq!(desk.passes(1), (0, vec![]));
 
-    desk.head().sha = LATER.to_owned();
+    desk.head().sha = commit_id(LATER);
     desk.says(Ok(owners(LATER)));
     desk.lines("M-900002", LATER);
     let (_, listed) = desk.passes(1);
@@ -338,7 +338,7 @@ fn a_later_line_of_another_member_does_not_hide_the_authors() {
 fn a_new_commit_takes_the_older_merge_off_the_list() {
     let mut desk = Desk::open(owners(HEAD));
     assert_eq!(desk.passes(0).1.len(), 1);
-    desk.head().sha = LATER.to_owned();
+    desk.head().sha = commit_id(LATER);
     desk.hears();
     assert_eq!(desk.passes(1), (0, vec![]));
 
@@ -346,7 +346,7 @@ fn a_new_commit_takes_the_older_merge_off_the_list() {
     answered.passes(0);
     answered.answers("M-900001");
     assert_eq!(answered.passes(1).1.len(), 1);
-    answered.head().sha = LATER.to_owned();
+    answered.head().sha = commit_id(LATER);
     answered.hears();
     assert_eq!(answered.passes(1), (0, vec![]));
 
@@ -369,7 +369,7 @@ fn a_new_commit_takes_the_older_merge_off_the_list() {
             draft: false,
         },
     }));
-    pressed.head().sha = LATER.to_owned();
+    pressed.head().sha = commit_id(LATER);
     pressed.hears();
     assert_eq!(pressed.passes(1).1.len(), 1);
     pressed.add(Record::PressSeen(PressSeen {

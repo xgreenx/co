@@ -4,7 +4,7 @@
 use co_core::company::OWNER;
 use co_core::{
     Account, CompanyRoles, DEVELOPER, GateName, Group, MANAGER, PrLinked, PrTagged, PrUntagged, PullRequestRef,
-    Refusal, ShortSha as _, TEAM_LEAD,
+    Refusal, Sha, ShortSha as _, TEAM_LEAD,
 };
 use co_github::PullRequest;
 use co_store::called::called;
@@ -56,7 +56,7 @@ pub struct LinkedFrom {
     /// Its branch; none when detached.
     pub branch: Option<String>,
     /// Its head commit; none before the first one.
-    pub head: Option<String>,
+    pub head: Option<Sha>,
 }
 
 impl LinkedFrom {

@@ -95,10 +95,10 @@ pub enum PersonalityError {
     },
     /// A pin this repository does not have, even after a fetch: a typo, or a personality commit.
     #[error("{0} is not a commit of this repository; a task's pin is the company commit in its status.md")]
-    NotACommit(String),
+    NotACommit(Sha),
     /// A commit of this repository that is not on origin's main: a branch head no review approved.
     #[error("{0} is not on origin's main; a task's pin is a merged commit")]
-    NotMerged(String),
+    NotMerged(Sha),
     /// A task pin that cannot be read or serves no prompt for a role.
     #[error("{0}")]
     Pin(String),
@@ -298,7 +298,7 @@ impl Checkout {
     /// Records that `task` reads `commit` here from now: its lines for earlier pins go,
     /// so an earlier pin's export stays
     /// only while another task or member keeps it, and the export of `commit` until the task is released.
-    pub fn keep(&self, commit: &str, task: &str) -> Result<(), PersonalityError> {
+    pub fn keep(&self, commit: &Sha, task: &str) -> Result<(), PersonalityError> {
         if self.keeps_only(commit, task)? {
             return Ok(());
         }
@@ -311,12 +311,12 @@ impl Checkout {
     }
 
     /// Whether `commit` is the one pin `task` keeps here.
-    pub fn keeps_only(&self, commit: &str, task: &str) -> Result<bool, PersonalityError> {
+    pub fn keeps_only(&self, commit: &Sha, task: &str) -> Result<bool, PersonalityError> {
         let kept = self.kept()?;
         let mut pins = kept
             .iter()
             .filter(|(_, tasks)| tasks.iter().any(|t| t == task))
-            .map(|(pin, _)| pin.as_str());
+            .map(|(pin, _)| pin);
         Ok(pins.next() == Some(commit) && pins.next().is_none())
     }
 

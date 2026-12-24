@@ -147,7 +147,7 @@ impl Written {
 pub(crate) struct Review {
     id: u64,
     /// None once GitHub dropped the commit after a force-push.
-    commit_id: Option<String>,
+    commit_id: Option<Sha>,
     state: ReviewState,
     /// None for a pending review.
     submitted_at: Option<Stamp>,
@@ -160,7 +160,7 @@ impl From<Review> for GitHubReview {
         let Written { writer, body } = review.written;
         let bot = writer.bot();
         Self {
-            commit: review.commit_id.unwrap_or_default(),
+            commit: review.commit_id,
             body: body.unwrap_or_default(),
             state: review.state,
             bot,

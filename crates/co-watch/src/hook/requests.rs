@@ -6,7 +6,7 @@
 use crate::hook::logged::Logged;
 use crate::hook::notices::{Linked, Untold, since};
 use co_core::company::OWNER;
-use co_core::{At, PullRequestRef, StaffLimits};
+use co_core::{At, PullRequestRef, Sha, StaffLimits};
 use co_github::{Asked, GitHub, Head, SearchKind};
 use co_ledger::needs::REVIEW_REQUESTED;
 use co_messages::members::KeptStaff;
@@ -31,7 +31,7 @@ impl Reviews {
 
     /// How the notice of the request `asked` of `pr` at `sha` opens, whatever the rest says: one of that opening
     /// told the request.
-    fn opening(&self, pr: &PullRequestRef, sha: &str, asked: &Asked) -> String {
+    fn opening(&self, pr: &PullRequestRef, sha: &Sha, asked: &Asked) -> String {
         let since = since(asked.at);
         format!("{}: {pr} requests {OWNER}'s review at {sha}{since}, ", self.task)
     }
@@ -110,7 +110,7 @@ impl<G: GitHub> Requests<G> {
                 let sha = verdict.body.sha.clone()?;
                 asked.contains(pr).then_some((pr.clone(), sha, verdict.at))
             });
-            let judged: Vec<(PullRequestRef, String, At)> = judged.collect();
+            let judged: Vec<(PullRequestRef, Sha, At)> = judged.collect();
             let review = index.open().find(|open| open.id == *task);
             let lead = review.and_then(|review| review.lead(&roster.gone(&self.limits)));
             (unlinked, judged, lead.map(str::to_owned))
@@ -131,7 +131,7 @@ impl<G: GitHub> Requests<G> {
             Untold
         })?;
         // A request GitHub gives no time for counts as older than any verdict.
-        let reviewed = |pr: &PullRequestRef, sha: &str, asked: &Asked| {
+        let reviewed = |pr: &PullRequestRef, sha: &Sha, asked: &Asked| {
             let mut verdicts = judged.iter().filter(|(judged, _, _)| judged == pr);
             verdicts.any(|(_, head, at)| head == sha && Some(*at) > asked.at)
         };

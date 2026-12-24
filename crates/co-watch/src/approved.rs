@@ -10,7 +10,7 @@ use std::time::Duration;
 use std::{ptr, slice};
 
 use co_core::company::OWNER;
-use co_core::{Config, Decision, Group, MANAGER, MergeTable, PrState, PullRequestRef, Refusal, Ruling};
+use co_core::{Config, Decision, Group, MANAGER, MergeTable, PrState, PullRequestRef, Refusal, Ruling, Sha};
 use co_github::github::GitHub;
 use co_github::{ByPr, Carry, GitHubError, Head, Known, Login, MergeStatus};
 use co_messages::members::{KeptStaff, Staff as _};
@@ -135,7 +135,7 @@ impl Followed {
     /// stands.
     fn approved(
         &self,
-        sha: &str,
+        sha: &Sha,
         carry: &mut Carry<'_>,
         own: &OwnChecks<'_, impl GitHub>,
     ) -> Result<Option<Standing>, MissingError> {

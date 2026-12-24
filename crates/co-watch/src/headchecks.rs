@@ -6,7 +6,7 @@
 use crate::event::{GitHubEvent, PrChange};
 use crate::hook::Kind;
 use crate::prs::Hears;
-use co_core::PullRequestRef;
+use co_core::{PullRequestRef, Sha};
 use co_github::{ByPr, Ci, GitHub, GitHubError, RollupState};
 use jiff::Timestamp;
 use std::collections::HashMap;
@@ -28,7 +28,7 @@ pub struct HeadChecks<G> {
 #[derive(Default)]
 struct Kept {
     /// Its head when it was last read, which a check's event may name alone.
-    head: Option<String>,
+    head: Option<Sha>,
     stands: Stands,
 }
 
@@ -61,7 +61,7 @@ impl Kept {
         let waits = matches!(ci.state, Some(RollupState::Pending | RollupState::Expected));
         match event.kind {
             Kind::PullRequest => event.change != Some(PrChange::Aside),
-            _ if event.head.as_ref().is_some_and(|head| head.to_string() != ci.head) => true,
+            _ if event.head.as_ref().is_some_and(|head| *head != ci.head) => true,
             _ if ci.running.is_empty() && !waits => true,
             Kind::CheckRun => !event.going && !ci.red(),
             _ => !event.going,
@@ -90,14 +90,14 @@ impl<G> HeadChecks<G> {
         if !matches!(event.kind, Kind::PullRequest | Kind::CheckSuite | Kind::CheckRun) {
             return Vec::new();
         }
-        let head = event.head.as_ref().map(ToString::to_string);
+        let head = event.head.as_ref();
         let mut kept = self.kept.lock().unwrap_or_else(PoisonError::into_inner);
         if let Some(number) = event.number {
             let repo = event.repo.clone();
             kept.entry(PullRequestRef { repo, number }).or_default();
         }
         let named = kept.iter_mut().filter(|(pr, one)| {
-            let at_head = head.is_some() && one.head == head;
+            let at_head = head.is_some() && one.head.as_ref() == head;
             pr.repo == event.repo && (event.number == Some(pr.number) || at_head)
         });
         let mut moved = Vec::new();

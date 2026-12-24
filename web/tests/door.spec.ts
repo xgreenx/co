@@ -45,6 +45,64 @@ async function device(page: Page) {
   }, APPLE)
 }
 
+/** Gives the browser a device that refuses, and notes what each new passkey is asked with. */
+async function refuses(page: Page) {
+  await page.addInitScript(() => {
+    const asked: unknown[] = []
+    const get = async () => {
+      throw new DOMException('Nobody touched it.', 'NotAllowedError')
+    }
+    const create = async (options: { publicKey: { authenticatorSelection: unknown } }) => {
+      asked.push(options.publicKey.authenticatorSelection)
+      throw new DOMException('No screen lock.', 'NotSupportedError')
+    }
+    Object.defineProperty(navigator, 'credentials', { value: { get, create } })
+    Object.assign(window, { asked })
+  })
+}
+
+// Break: swallow the browser's reason, or say nothing of a first passkey, and the owner stands there with none.
+test('a passkey not shown says why, and who opens the page for a first one', async ({ company, page }) => {
+  await refuses(page)
+  company.inside = false
+  company.door = () => START
+  await company.open()
+  await expect(shows(page, 'Passkey')).toBeVisible()
+  await expect(page.getByText('No passkey yet?')).toHaveCount(0)
+  await shows(page, 'Passkey').click()
+  await expect(page.getByText('No passkey was shown.')).toBeVisible()
+  await expect(page.locator('.why')).toHaveText('NotAllowedError: Nobody touched it.')
+  await expect(page.getByText('No passkey yet? Your manager opens the page for a first one.')).toBeVisible()
+  await expect(page.getByRole('link')).toHaveCount(0)
+  await expect(shows(page, 'Passkey')).toBeEnabled()
+})
+
+// Break: leave out `platform`, and a browser offers a code to scan or a security key instead of its own passkey.
+test('a new passkey is asked of this device alone, and one not made says why', async ({ company, page }) => {
+  await refuses(page)
+  company.inside = false
+  company.door = () => START
+  await company.open('/door/new')
+  await shows(page, 'Passkey').click()
+  await expect(page.getByText('No passkey was made.')).toBeVisible()
+  await expect(page.locator('.why')).toHaveText('NotSupportedError: No screen lock.')
+  await expect(page.getByText('No passkey yet?')).toHaveCount(0)
+  const asked = await page.evaluate(() => (window as unknown as { asked: unknown[] }).asked)
+  expect(asked).toEqual([{ authenticatorAttachment: 'platform', residentKey: 'required', userVerification: 'required' }])
+})
+
+// Break: ask it for a passkey all the same: that throws, and every button stays dead.
+for (const path of ['/', '/door/new'])
+  test(`a browser without passkeys says so at ${path}, and its buttons live on`, async ({ company, page }) => {
+    await page.addInitScript(() => Object.defineProperty(navigator, 'credentials', { value: undefined }))
+    company.inside = false
+    company.door = () => START
+    await company.open(path)
+    await shows(page, 'Passkey').click()
+    await expect(page.getByText('This browser can’t use passkeys. Open the page in Safari.')).toBeVisible()
+    await expect(shows(page, 'Mail')).toBeEnabled()
+  })
+
 // Break: give the page the kinds that were shown already, and the owner shows one twice and gets no further.
 test('two kinds of proofs sign a new browser in, and the page opens by itself', async ({ company, page }) => {
   await device(page)

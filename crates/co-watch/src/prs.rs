@@ -8,7 +8,7 @@ use crate::event::GitHubEvent;
 use crate::headchecks::{HeadChecks, PERIOD};
 use crate::hook::Kind;
 use co_core::daemon::{Route, Serves};
-use co_core::{At, Clock, PrState, PullRequestRef, Refusal};
+use co_core::{At, Clock, PrState, PullRequestRef, Refusal, Sha};
 use co_github::{ByPr, Ci, GitHub, GitHubError, Outcome, Title};
 use co_messages::members::KeptStaff;
 use co_messages::messages::room::{Part, Room};
@@ -170,7 +170,7 @@ struct Told {
     standing: Standing,
     title: Title,
     /// Its head, which a check's event may name alone.
-    head: String,
+    head: Sha,
     at: Timestamp,
 }
 
@@ -222,7 +222,7 @@ struct Due {
     /// Those read whole.
     whole: Vec<PullRequestRef>,
     /// The open ones whose checks alone are read, with the title and the head they stand at.
-    checks: HashMap<PullRequestRef, (Title, String)>,
+    checks: HashMap<PullRequestRef, (Title, Sha)>,
 }
 
 impl Due {
@@ -338,7 +338,7 @@ impl<G: GitHub> Prs<G> {
         } else {
             self.checks.read(&open, at)?
         };
-        let told = |pr: &PullRequestRef, state: PrState, title: Title, head: String| {
+        let told = |pr: &PullRequestRef, state: PrState, title: Title, head: Sha| {
             let ci = checks.get(pr);
             Told {
                 standing: Standing::of(state, ci),
@@ -437,11 +437,11 @@ impl<G: Send + Sync> Hears for Prs<G> {
     /// or moves its checks, and counts it in the room once.
     fn hear(&self, event: &GitHubEvent) {
         let checks = self.checks.hear(event);
-        let head = event.head.as_ref().map(ToString::to_string);
+        let head = event.head.as_ref();
         let mut kept = self.kept.lock().unwrap_or_else(PoisonError::into_inner);
         let mut named = false;
         for (pr, one) in kept.iter_mut().filter(|(pr, _)| pr.repo == event.repo) {
-            let at_head = one.told.as_ref().is_some_and(|told| Some(&told.head) == head.as_ref());
+            let at_head = one.told.as_ref().is_some_and(|told| Some(&told.head) == head);
             let itself = event.kind == Kind::PullRequest && (event.number == Some(pr.number) || at_head);
             if !itself && !checks.contains(pr) {
                 continue;

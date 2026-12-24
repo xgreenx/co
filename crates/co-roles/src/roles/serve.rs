@@ -63,14 +63,14 @@ impl Roles<'_> {
         let checkout = Checkout(self.root.to_path_buf());
         for (commit, tasks) in checkout.kept()? {
             let tasks = tasks.join(", ");
-            let pin = TaskPin::new(self.root, commit.as_str());
+            let pin = TaskPin::new(self.root, &commit);
             let stamped = match pass {
                 Pass::New => pin.served(),
                 Pass::Verify => None,
             };
             let pin = match stamped.is_none() && (pass == Pass::Verify || !pin.written()) {
                 false => pin,
-                true => match TaskPin::resolve(self.root, commit.as_str(), self.pin_state) {
+                true => match TaskPin::resolve(self.root, &commit, self.pin_state) {
                     Ok(pin) => pin,
                     Err(PersonalityError::NotACommit(_)) => {
                         checkout.forget(commit.as_str())?;
@@ -195,7 +195,7 @@ impl Roles<'_> {
             .kept()?
             .into_iter()
             .map(|(commit, tasks)| {
-                let pin = TaskPin::resolve(self.root, commit.as_str(), self.pin_state);
+                let pin = TaskPin::resolve(self.root, &commit, self.pin_state);
                 (commit, tasks, pin)
             })
             .collect();
@@ -211,7 +211,7 @@ impl Roles<'_> {
             let drift = pin.and_then(|pin| {
                 let files = committed
                     .next()
-                    .unwrap_or_else(|| Err(PersonalityError::NotACommit(commit.to_string())))?;
+                    .unwrap_or_else(|| Err(PersonalityError::NotACommit(commit.clone())))?;
                 let mut found = Vec::new();
                 if exports.insert(files.personality.clone()) {
                     found.extend(self.personality.at(files.personality.clone()).drift()?);

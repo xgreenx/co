@@ -258,7 +258,7 @@ impl<'t, C: Carries + ?Sized> Turns<'t, '_, C> {
         let Some(turn) = self.turn(pr)? else {
             return Ok((found, held));
         };
-        let sha = turn.sha.as_deref().unwrap_or_default();
+        let sha = turn.sha.as_ref();
         let developer: Vec<&str> = task.developer(pr, moves.staffing.gone).into_iter().collect();
         let notify: Vec<&str> = turn.notify.iter().map(String::as_str).collect();
         let outside = task.outside.contains_key(pr);
@@ -296,7 +296,7 @@ impl<'t, C: Carries + ?Sized> Turns<'t, '_, C> {
             }
             _ if !turn.decide.is_empty() => {
                 // The turn wakes the team lead to decide and each objector it approved over, who answers it.
-                let objecting = self.objectors(pr, Some(sha), None)?;
+                let objecting = self.objectors(pr, sha, None)?;
                 let (standing, deciding): (Vec<&str>, Vec<&str>) = notify
                     .iter()
                     .partition(|m| objecting.iter().any(|(member, _)| member == *m));
