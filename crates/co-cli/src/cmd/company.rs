@@ -23,7 +23,7 @@ use co_core::{
 use co_github::{AskAgain, Carry, Gh, Git, GitHub, GitReads, Known, Merger};
 use co_ledger::decisions::Ledger;
 use co_ledger::needs::Question;
-use co_messages::envelope::{Kind, MessageId, Outgoing, SendRoute, Sender, SentTo, ShowRoute, StandsRoute};
+use co_messages::envelope::{Kind, MessageId, Outgoing, Received, SendRoute, Sender, SentTo, ShowRoute, StandsRoute};
 use co_messages::members::KeptStaff;
 use co_messages::messages::record::MergeLine;
 use co_messages::msg::decisions::{DecisionsAsk, DecisionsRoute};
@@ -635,7 +635,7 @@ impl VerdictArgs {
             let named = id
                 .parse::<MessageId>()
                 .map_err(|e| Refusal::new(format!("--findings: decided: {e}")))?;
-            let message = ask::<ShowRoute>(place.daemon()?, &named, ANSWER)?.message;
+            let Received { at, message, .. } = ask::<ShowRoute>(place.daemon()?, &named, ANSWER)?;
             let Sender::Member(from) = message.envelope.sender else {
                 return Err(Refusal::new(format!(
                     "{id} is from no member: name the team lead's message"
@@ -644,6 +644,8 @@ impl VerdictArgs {
             words.push(Word {
                 id: id.to_owned(),
                 from,
+                at,
+                text: message.text,
             });
         }
         let subject = self.subject.to_string();
@@ -676,6 +678,12 @@ impl VerdictArgs {
             .last()
             .ok_or_else(|| Refusal::new(format!("{} holds no verdict", task.id)))?;
         out.print(Recorded(&recorded.body))?;
+        let times = task.verdict_times(&subject, task.member_id(&recorded.session), &recorded.body.role);
+        if let [.., found, _] = times.as_slice() {
+            for word in &words {
+                out.print(format_args!("left open by {}\n", word.said(&task, &subject, *found)))?;
+            }
+        }
         if !task.prs.contains_key(&subject) {
             return Ok(());
         }
