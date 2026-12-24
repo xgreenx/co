@@ -1412,6 +1412,23 @@ fn a_word_is_found_in_any_of_its_forms() -> Outcome {
     Ok(())
 }
 
+/// A code block under a table's row is a record of its own. Break: read it as the row's.
+#[test]
+fn a_code_block_ends_the_table_above_it() -> Outcome {
+    let mut records = Records::new();
+    let plan = "| Ladder | open |\n```sh\nclimb the ladder\n\n# up\n```\n| Rung | open |\n";
+    records.task("T-0006", "Shed", &[("plan.md", plan)]);
+    let printed = records.recalled(&["ladder"])?;
+    assert!(printed.contains("    :1 | Ladder | open |\n"), "{printed}");
+    assert!(
+        printed.contains("    :2 ```sh climb the ladder # up ```\n"),
+        "{printed}"
+    );
+    let printed = records.recalled(&["rung"])?;
+    assert!(printed.contains("    :7 | Rung | open |\n"), "{printed}");
+    Ok(())
+}
+
 /// A long record prints its first 750 characters in lines of 400 at most, and says how to read the rest; a code block
 /// stays in its item, its comment being no heading. Break: print the row as one line, or count the comment as a heading.
 #[test]
