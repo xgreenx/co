@@ -1,7 +1,8 @@
 //! The plans' due rows: who hears of one and on which pass, what a closed task's open rows come to, and a pass that is
 //! late, repeated or failed.
 
-use std::fs;
+use std::fs::{self, Permissions};
+use std::os::unix::fs::PermissionsExt as _;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -80,6 +81,7 @@ impl Desk {
         self.duties.turn(&mut DueRows {
             staff: Arc::new(KeptStaff::of(Arc::clone(self.store.reading()))),
             store: Arc::clone(self.store.reading()),
+            tried: Vec::new(),
         })
     }
 
@@ -236,6 +238,32 @@ fn a_pass_whose_message_fails_tells_the_rest_at_the_next_once() {
     assert_eq!(desk.told("2026-12-18T00:10:00Z"), vec![]);
 }
 
+/// Break: end the pass at the plan that doesn't read, and no task's rows are told; or take the pass that missed it for
+/// one that read it, and its row is never told.
+#[test]
+fn a_plan_that_does_not_read_holds_up_no_other_and_is_told_once_it_reads() {
+    let desk = Desk::planned(&[CHECK]);
+    let other = desk.tasks.create("Another", &session(MANAGER)).id;
+    let plan = desk.store.root().join(&other).join("plan.md");
+    fs::set_permissions(&plan, Permissions::from_mode(0o000)).expect("nobody may read it");
+    assert_eq!(desk.told(EVE), vec![]);
+    let rows = all(
+        &[DEVELOPER, LEAD],
+        "- T-0001, due 2026-12-18, dry-developer, open: A. Check the alert, due 2026-12-18\n",
+    );
+    assert_eq!(desk.told(NEXT), rows);
+    fs::set_permissions(&plan, Permissions::from_mode(0o600)).expect("it reads again");
+    fs::write(
+        &plan,
+        "| task | owner | state |\n|---|---|---|\n| B. Look, due 2026-12-18 | dry-manager | open |\n",
+    )
+    .unwrap();
+    let told = desk.told("2026-12-18T00:05:00Z");
+    assert_eq!(told.len(), 1, "{told:?}");
+    assert!(told[0].1.contains("B. Look"), "{told:?}");
+    assert_eq!(desk.told("2026-12-18T00:10:00Z"), vec![]);
+}
+
 /// Break: a day from the last pass, and each pass after a restart at noon runs at noon.
 #[test]
 fn the_next_pass_is_at_the_start_of_the_next_utc_day() {
@@ -243,6 +271,7 @@ fn the_next_pass_is_at_the_start_of_the_next_utc_day() {
     let duty = DueRows {
         staff: Arc::new(KeptStaff::of(Arc::clone(desk.store.reading()))),
         store: Arc::clone(desk.store.reading()),
+        tried: Vec::new(),
     };
     let every = |now: &str| duty.every(now.parse().unwrap());
     assert_eq!(every("2026-12-18T21:30:00Z"), Duration::from_secs(9_000));

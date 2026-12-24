@@ -12,7 +12,8 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use co_core::{
-    Build, Conclusion, ConfigError, Deployed, MemberName, Refusal, Repo, Routing, RunRef, Sha, WATCHER, Whole as _,
+    Build, Conclusion, ConfigError, Deployed, MemberName, Refusal, Repo, Routing, RunRef, Sha, TEAM_LEAD, WATCHER,
+    Whole as _,
 };
 use co_github::{GitHub, GitHubError, NoCarry, WorkflowRun};
 use co_messages::members::KeptStaff;
@@ -30,6 +31,7 @@ use crate::event::GitHubEvent;
 use crate::hook::Kind;
 use crate::prs::Hears;
 use crate::safeguards::Staffed;
+use crate::tried::{Tried, Tries};
 
 /// The table in the build folder.
 const FILE: &str = "deploys.toml";
@@ -73,6 +75,11 @@ impl DeployRow {
     /// The key of its runs that `event` started in the duty's record.
     fn key(&self, event: &str) -> String {
         format!("{}/{} {event}", self.repo, self.workflow)
+    }
+
+    /// How a message names the runs it follows, whatever its file is called.
+    fn runs(&self, event: &str) -> String {
+        format!("the {event} deployments of {} in {}", self.name, self.repo)
     }
 
     /// Its run `id`.
@@ -177,6 +184,8 @@ pub struct Deploys<G, S> {
     pub heard: Heard,
     /// Where the page reads those that go on.
     pub underway: Arc<Underway>,
+    /// Each workflow's read at the last pass.
+    pub tried: Vec<Tried>,
 }
 
 /// What the deployments duty keeps between passes.
@@ -424,15 +433,23 @@ impl<G: GitHub + Send + Sync + 'static, S: Staffed + Send + 'static> Duty for De
         for (run, member) in heard {
             told.started.entry(run).or_insert(Starter { member, since: now });
         }
+        let mut tried = Tries::default();
         for row in &self.rows {
             for event in &row.events {
-                if let Err(error) = self.look(row, event, told) {
+                let failed = self.look(row, event, told).err().map(|error| {
                     tracing::warn!(%error, runs = %row.key(event), "co daemon: a workflow's deployments did not read");
-                }
+                    format!("{}: {error}", row.workflow)
+                });
+                tried.add(row.runs(event), TEAM_LEAD, failed);
             }
         }
+        self.tried = tried.all();
         told.started
             .retain(|_, starter| now.duration_since(starter.since) < KEPT);
         Ok(Vec::new())
+    }
+
+    fn tried(&self) -> &[Tried] {
+        &self.tried
     }
 }
