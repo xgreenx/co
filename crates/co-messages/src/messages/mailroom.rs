@@ -20,6 +20,7 @@ use co_store::store::CURRENT;
 use sha2::{Digest, Sha256};
 use thiserror::Error;
 
+use super::ended::{EndedBy, EndedItem};
 use super::inbox::{Ask, Inbox};
 use super::lately::Lately;
 use super::lists::KeptList;
@@ -587,6 +588,12 @@ impl Mailroom {
         self.index.item_tasks.get(&n)
     }
 
+    /// The items of `task` that left the owner's list, by their numbers.
+    pub fn ended_items(&self, task: &TaskId) -> impl Iterator<Item = &EndedItem> {
+        let of = move |ended: &&EndedItem| self.task_of_item(ended.item.n) == Some(task);
+        self.index.ended.values().filter(of)
+    }
+
     /// The owner's list as it is read, in the order added.
     pub fn items(&self) -> impl Iterator<Item = Item> {
         self.awaited_items().map(|item| self.item(item))
@@ -1094,6 +1101,8 @@ struct Index {
     gate: Option<AskGate>,
     /// The items on the owner's list, by their numbers.
     items: BTreeMap<u32, Awaited>,
+    /// The items of a task that left it, by their numbers.
+    ended: BTreeMap<u32, EndedItem>,
     /// The task of each item that ever stood on that list, by the item's number.
     item_tasks: BTreeMap<u32, TaskId>,
     /// Each time an item on it was put off or taken back, by its number.
@@ -1242,20 +1251,20 @@ impl Index {
                     self.later.entry(later.n).or_default().push(later.clone());
                 }
             }
-            Record::AwaitedDone(AwaitedDone { n, ending, .. }) => {
+            Record::AwaitedDone(AwaitedDone { n, at, ending }) => {
                 self.list_changes += 1;
                 self.later.remove(n);
-                if let Some(Awaited { by, link: Some(pr), .. }) = self.items.remove(n)
+                if let Some(Awaited { by, link: Some(pr), .. }) = self.ends(*n, *at, EndedBy::Item(ending.clone()))
                     && matches!(ending, Ending::Merged(_))
                 {
                     self.merge_told.entry(pr).or_default().insert(by);
                 }
                 self.presses.left(*n);
             }
-            Record::AwaitedRunDone(AwaitedRunDone { n, ending, .. }) => {
+            Record::AwaitedRunDone(AwaitedRunDone { n, at, ending }) => {
                 self.list_changes += 1;
                 self.later.remove(n);
-                if let Some(Awaited { by, run: Some(run), .. }) = self.items.remove(n)
+                if let Some(Awaited { by, run: Some(run), .. }) = self.ends(*n, *at, EndedBy::Run(ending.clone()))
                     && matches!(ending, RunEnding::Approved(_))
                 {
                     self.approved_runs.entry(run.link).or_default().insert(by);
@@ -1278,7 +1287,7 @@ impl Index {
                     .and_then(PressedAct::act);
                 // A press that is done ends its item, whatever the item waits on, and its manager was told so.
                 if let Some(act) = done
-                    && let Some(Awaited { by, .. }) = self.items.remove(&read.n)
+                    && let Some(Awaited { by, .. }) = self.ends(read.n, read.at, EndedBy::Press(act.clone()))
                 {
                     match act {
                         Act::Merge { pr, .. } => {
@@ -1356,6 +1365,17 @@ impl Index {
             self.inbox(&member).reparked(event, &instead);
             self.waiting.entry(instead.clone()).or_default().push(member);
         }
+    }
+
+    /// Takes the item `n` off the owner's list, which `by` ended at `at`; none where it is off already. One of a task
+    /// is kept for what was done in it.
+    fn ends(&mut self, n: u32, at: At, by: EndedBy) -> Option<Awaited> {
+        let item = self.items.remove(&n)?;
+        if self.item_tasks.contains_key(&n) {
+            let item = item.clone();
+            self.ended.insert(n, EndedItem { item, at, by });
+        }
+        Some(item)
     }
 
     /// Notes the task that `details` puts the item `n` in.
