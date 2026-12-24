@@ -5,13 +5,14 @@ use std::sync::Arc;
 
 use co_core::company::OWNER_WORD;
 use co_core::{
-    Approvals, At, Clock, CompanySession, MANAGER, PERFORMANCE_ENGINEER, PassedOver, PullRequestRef, REVIEWER, Refusal,
-    RunRef, StaffLimits, WordId, Work,
+    Approvals, At, Clock, CompanyRoles, CompanySession, MANAGER, PERFORMANCE_ENGINEER, PassedOver, PullRequestRef,
+    REVIEWER, Refusal, RunRef, Sha, StaffLimits, WordId, Work,
 };
+use co_github::Seen;
 use co_store::called::called;
 
 use crate::answer::{Answer, Asking};
-use crate::envelope::{Kind, Outgoing, Recipient, SendRoute, SentTo};
+use crate::envelope::{Kind, MergeAsk, Outgoing, Recipient, SendRoute, SentTo};
 use crate::members::{Reach, Staff};
 use crate::messages::mailroom::Mailroom;
 use crate::messages::record::{Ending, MergeLine, MessageId, Record, RunNow, Sent, Wake};
@@ -33,6 +34,26 @@ pub trait Settlements: Send + Sync {
 pub trait Secrets: Send + Sync {
     /// The first credential-shaped string in `text`, shortened, or none.
     fn secret(&self, text: &str) -> Option<String>;
+
+    /// `why`, or that its words are left out where they hold a credential.
+    fn clean(&self, why: String) -> String {
+        match self.secret(&why) {
+            Some(_) => "The answer holds a credential, so its words are left out.".to_owned(),
+            None => why,
+        }
+    }
+
+    /// `seen` without the words of an answer that holds a credential.
+    fn without_secrets(&self, seen: Seen) -> Seen {
+        match seen {
+            Seen::NotDone { why } => Seen::NotDone { why: self.clean(why) },
+            Seen::Unknown { why, until } => Seen::Unknown {
+                why: self.clean(why),
+                until,
+            },
+            seen @ (Seen::Done { .. } | Seen::Runs { .. }) => seen,
+        }
+    }
 }
 
 impl Secrets for Approvals {
@@ -58,6 +79,8 @@ pub struct Sending {
     pub clock: Arc<dyn Clock + Send + Sync>,
     /// What the members never take: a message to a role passes over one it keeps.
     pub limits: Arc<StaffLimits>,
+    /// The roles the company has: a message to one of co's own that it lacks goes to the manager.
+    pub roles: Arc<CompanyRoles>,
 }
 
 impl Sending {
@@ -128,8 +151,15 @@ impl Sending {
         let (address, to) = match answers {
             Some(session) => (ask.address, vec![session]),
             None => {
-                let to = reach.directory.resolve(&ask.address)?;
-                (reach.directory.address(&ask.address).to_owned(), to)
+                let directory = &reach.directory;
+                let (address, to) = match directory.resolve(&ask.address) {
+                    Ok(to) => (ask.address.as_str(), to),
+                    Err(refused) => match self.roles.holder(&ask.address) {
+                        holder if holder == ask.address => return Err(refused),
+                        holder => (holder, directory.resolve(holder)?),
+                    },
+                };
+                (directory.address(address).to_owned(), to)
             }
         };
         let wake = match ask.kind {
@@ -171,6 +201,24 @@ impl Sending {
                     follows: None,
                     offer: matches!(ask.kind, Kind::Offer),
                     wake,
+                };
+                // At a head whose merge was started once, a person merges.
+                let is_new = |merge: &MergeAsk| {
+                    let head = merge.sha.parse::<Sha>();
+                    head.is_ok_and(|head| !mailroom.was_self_merged(&merge.pr, &head))
+                };
+                let linked = match merge
+                    .as_ref()
+                    .is_some_and(|merge| merge.by_itself.is_some() && is_new(merge))
+                    && mailroom.self_merge().is_some()
+                    && to.iter().all(|member| reach.directory.is_manager(member))
+                {
+                    // The daemon merges it, and tells the managers what is left to them.
+                    true => Sent {
+                        wake: Some(Wake::Ride),
+                        ..linked
+                    },
+                    false => linked,
                 };
                 let earlier = mailroom.repeated(&linked);
                 let draft = match holds {

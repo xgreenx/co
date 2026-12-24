@@ -48,7 +48,7 @@ static VARIABLE: LazyLock<Regex> = pattern!(r"\$\{?(\w+)\}?");
 const FILLED: usize = 1 << 20;
 
 /// One command of a line.
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Ran {
     /// The variables set for it alone, as in `CI=1 cargo test`, each with its value.
     pub set: Vec<String>,

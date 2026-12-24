@@ -1,20 +1,24 @@
 //! `co queue`'s fold over the task store: each review seat type PRs wait on, the PRs waiting on it oldest first, and
 //! how many no member holds. The command's own cases are co-cli's.
 
+use co_fixtures::tasks::{pull, subject};
 use std::convert::Infallible;
+use std::fs;
 use std::sync::{Arc, Mutex, PoisonError};
+use std::time::Duration;
 
 use co_core::{
-    Assigned, At, Body, Build, Clock, Config, Decision, PrLinked, PrSettled, PrState, Routing, StaffLimits, StepTaken,
-    Verdict,
+    Assigned, At, Body, Build, Clock, Config, Decision, PrLinked, PrSettled, PrState, PullRequestRef, Routing,
+    StaffLimits, StepTaken, Verdict,
 };
 use co_fixtures::Suite;
 use co_fixtures::github::{Asked, FakeGitHub, Read, TRUNK, Together};
+use co_github::carry::FRESH;
 use co_github::{Carry, Compare, KeptCarry, Known};
 use co_store::queue::{Line, Queue, Queues, Wait};
 use co_store::roster::{Seating, Session, Sitter};
 use co_store::store::{Store, Writer};
-use co_store::task::{Carries, LoadError, NoCarry, Tasks as _};
+use co_store::task::{Ahead as _, Carries, LoadError, NoCarry, Tasks as _};
 use jiff::Timestamp;
 
 const REPO: &str = "ada/company";
@@ -65,29 +69,29 @@ struct MainMerge;
 impl Carries for MainMerge {
     type Error = Infallible;
 
-    fn heads(&mut self, url: &str, sha: &str) -> Result<Vec<String>, Infallible> {
-        Ok(if url == URL && sha == MERGED {
+    fn heads(&mut self, pr: &PullRequestRef, sha: &str) -> Result<Vec<String>, Infallible> {
+        Ok(if *pr == pull(URL) && sha == MERGED {
             vec![OLD.to_owned()]
         } else {
             Vec::new()
         })
     }
 
-    fn kept(&mut self, _url: &str, _sha: &str, _verdict: &Verdict) -> Result<bool, Infallible> {
+    fn kept(&mut self, _url: &PullRequestRef, _sha: &str, _verdict: &Verdict) -> Result<bool, Infallible> {
         Ok(false)
     }
 
-    fn on_base(&mut self, _url: &str, _verdict: &Verdict) -> Result<bool, Infallible> {
+    fn on_base(&mut self, _url: &PullRequestRef, _verdict: &Verdict) -> Result<bool, Infallible> {
         Ok(true)
     }
 
-    fn reads_on(&mut self, _url: &str, _before: &Verdict, _after: &Verdict) -> Result<bool, Infallible> {
+    fn reads_on(&mut self, _url: &PullRequestRef, _before: &Verdict, _after: &Verdict) -> Result<bool, Infallible> {
         Ok(true)
     }
 
     fn hold(&mut self, _held: bool) {}
 
-    fn expect(&mut self, _: &[&str]) {}
+    fn expect(&mut self, _: &[&PullRequestRef]) {}
 }
 
 /// A task in a plain folder, written by the company's sessions at the times the test sets.
@@ -167,7 +171,7 @@ impl Case {
     /// The author links `url`.
     fn link(self, url: &str) -> Case {
         let linked = PrLinked {
-            url: url.into(),
+            url: pull(url),
             author: String::new(),
         };
         self.by("developer", linked);
@@ -179,7 +183,7 @@ impl Case {
         let task = self.store.load(&self.task).expect("the task");
         let role = task.members.get(&id(who)).expect("a member of the task").clone();
         let verdict = Verdict {
-            subject: url.into(),
+            subject: subject(url),
             sha: Some(sha.into()),
             role,
             decision,
@@ -196,6 +200,7 @@ impl Case {
             since_base: None,
             since: None,
             since_bytes: 0,
+            unled: false,
         };
         self.by(who, verdict)
     }
@@ -207,7 +212,7 @@ impl Case {
 
     /// GitHub's word that `url` is now `state`.
     fn settled(&self, url: &str, state: PrState) -> &Case {
-        let settled = PrSettled { url: url.into(), state };
+        let settled = PrSettled { url: pull(url), state };
         self.by("manager", settled)
     }
 
@@ -246,7 +251,7 @@ fn line(role: &str, waiting: &[(&str, &str)], unheld: usize) -> Line {
         waiting: waiting
             .iter()
             .map(|(url, time)| Wait {
-                url: (*url).to_owned(),
+                url: pull(url),
                 since: at(time),
             })
             .collect(),
@@ -308,7 +313,7 @@ fn a_pr_whose_carry_github_does_not_tell_is_unread_and_the_others_wait() {
     let mut carry = Carry::new(&github, known, Carry::monotonic());
     let queue = case.queue(&Seating::default(), &mut carry);
     assert_eq!(queue.lines, [line("security-auditor", &[(SECOND, "10:40")], 0)]);
-    assert_eq!(queue.unread, [URL]);
+    assert_eq!(queue.unread, [pull(URL)]);
 }
 
 /// The queue asks GitHub once for the bases of all its PRs. Break: leave `expect` out of `Queue::of`, and each head that
@@ -364,10 +369,31 @@ fn a_queue_reads_several_prs_at_once() {
         limits: StaffLimits::default(),
     };
     let queue = queues.queue().expect("the queue");
-    assert_eq!(queue.unread, Vec::<String>::new());
+    assert_eq!(queue.unread, []);
     assert_eq!(queue.lines.iter().map(|line| line.waiting.len()).sum::<usize>(), 2);
     let compare = Asked::Compare(REPO.to_owned(), base, merges[0].clone());
     assert_eq!(github.count(&compare), 1, "the first PR's head is compared");
+}
+
+/// A read ahead that is not due yet leaves the store alone: here a file stands where the store was, which no read of it
+/// takes. Break: read the tasks before [`KeptCarry::ahead`] says whether it is due.
+#[test]
+fn a_read_ahead_that_is_not_due_reads_no_task() {
+    let case = Case::new();
+    let now = Arc::new(Mutex::new(Duration::ZERO));
+    let time = now.clone();
+    let carry = KeptCarry::new(
+        Arc::new(FakeGitHub::new()),
+        Known::new(case.suite.root().join("known")),
+        Box::new(move || *time.lock().expect("no panic")),
+    );
+    carry.read_ahead(&case.store).expect("the tasks");
+    let folder = case.suite.root().join("tasks");
+    fs::rename(&folder, case.suite.root().join("moved")).expect("the store moves");
+    fs::write(&folder, "").expect("a file");
+    carry.read_ahead(&case.store).expect("nothing is read");
+    *now.lock().expect("no panic") = FRESH;
+    assert!(carry.read_ahead(&case.store).is_err(), "a due one reads the store");
 }
 
 /// A new head after a request for changes carries nothing, so its seats wait again from its own first entry.

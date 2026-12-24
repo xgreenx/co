@@ -7,7 +7,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::LazyLock;
 
-use co_core::{IfThere as _, StoreJson, pattern};
+use co_core::{CompanyRoles, IfThere as _, REVIEWER, StoreJson, pattern};
 use indexmap::IndexMap;
 use regex::Regex;
 
@@ -276,7 +276,7 @@ impl Compose<'_> {
 
     /// The brief for one review of a ready PR; a role other than the reviewer reviews through its own lens.
     pub fn review(&self, role: &Role, reviewer: &Reviewer<'_>) -> Result<String, PersonalityError> {
-        let mut lens = match role.card == "reviewer" {
+        let mut lens = match role.card == REVIEWER || self.catalog.peer() != REVIEWER {
             true => String::new(),
             false => format!(
                 " Then read `{EXPORT}/{}/agents/reviewer.md` from its work loop on: it sets how a review runs and is \
@@ -314,14 +314,15 @@ impl Compose<'_> {
         )
     }
 
-    /// The position's name as the merge gate reads it: the key of the role holding its row's first card.
+    /// The position's name as the merge gate reads it: the key of the role holding its row's first card, a developer for
+    /// a reviewer.
     pub(crate) fn position_name(&self, role: &Role) -> Result<&str, PersonalityError> {
         let first = role.position.cards.first();
         self.catalog
             .roles
             .values()
             .find(|r| Some(&r.card) == first)
-            .map(|r| r.key.as_str())
+            .map(|r| CompanyRoles::position_of(&r.key))
             .ok_or_else(|| PersonalityError::Pin(format!("no role holds {}'s first card", role.position.name)))
     }
 

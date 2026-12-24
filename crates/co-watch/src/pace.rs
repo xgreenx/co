@@ -68,7 +68,7 @@ impl PaceError {
 }
 
 /// `build/budget.toml`: where the accounts' use is read.
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Budget {
     /// The file of the accounts, under the home folder; none for a company without one.
@@ -79,9 +79,9 @@ pub struct Budget {
 }
 
 impl Budget {
-    /// The settings in `build`.
+    /// The settings in `build`; no accounts where there is no such file.
     pub fn of(build: &Build) -> Result<Budget, ConfigError> {
-        build.read(FILE)
+        Ok(build.read_if_there(FILE)?.unwrap_or_default())
     }
 }
 

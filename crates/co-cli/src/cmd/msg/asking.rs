@@ -15,6 +15,6 @@ static ASKS: LazyLock<Regex> = pattern!(
 );
 
 /// Whether `text` asks its reader for something in its writer's own words.
-pub(super) fn asks(text: &str) -> bool {
+pub(crate) fn asks(text: &str) -> bool {
     ASKS.is_match(&BORROWED.replace_all(text, "x"))
 }

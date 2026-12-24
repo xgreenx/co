@@ -1,6 +1,7 @@
 //! The index of every task: folded once, kept current from where each log was last read, and equal to a whole fold
 //! after any appends.
 
+use co_fixtures::tasks::{pull, subject};
 use std::error::Error;
 use std::fs::{self, OpenOptions};
 use std::io::Write as _;
@@ -113,7 +114,7 @@ fn noted(step: &str, note: &str) -> Body {
 
 fn linked(url: &str) -> Body {
     PrLinked {
-        url: url.into(),
+        url: pull(url),
         author: String::new(),
     }
     .into()
@@ -121,7 +122,7 @@ fn linked(url: &str) -> Body {
 
 fn approve(url: &str) -> Body {
     Verdict {
-        subject: url.into(),
+        subject: subject(url),
         sha: Some("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa".into()),
         role: "developer".into(),
         decision: Decision::Approve,
@@ -132,6 +133,7 @@ fn approve(url: &str) -> Body {
         base_sha: None,
         since: None,
         since_bytes: 0,
+        unled: false,
         findings: Vec::new(),
         read: None,
         since_base: None,
@@ -186,7 +188,7 @@ fn ids<'t>(tasks: impl IntoIterator<Item = &'t Task>) -> Vec<&'t str> {
 
 /// The tasks that link the pull request `url`.
 fn linking<'i>(index: &'i Index, url: &str) -> Vec<&'i str> {
-    ids(index.tasks().filter(|task| task.prs.contains_key(url)))
+    ids(index.tasks().filter(|task| task.prs.contains_key(&pull(url))))
 }
 
 /// test_a_task_created_again_after_done_is_open: each `created` starts a new intake, so a log created again after
@@ -229,8 +231,15 @@ fn a_log_that_is_a_link_or_a_named_pipe_is_no_log() -> Outcome {
 fn a_closed_task_is_found_by_the_link_it_holds() -> Outcome {
     let logs = readers()?;
     let index = Index::of(&logs.store)?;
-    assert_eq!(index.task_of(URL)?.map(|task| task.id.as_str()), Some("T-0002"));
-    assert!(index.task_of("https://github.com/ada/company/pull/10")?.is_none());
+    assert_eq!(
+        index.task_of(&subject(URL))?.map(|task| task.id.as_str()),
+        Some("T-0002")
+    );
+    assert!(
+        index
+            .task_of(&subject("https://github.com/ada/company/pull/10"))?
+            .is_none()
+    );
     logs.write(
         "T-0004",
         &[
@@ -241,7 +250,7 @@ fn a_closed_task_is_found_by_the_link_it_holds() -> Outcome {
     )?;
     let index = Index::of(&logs.store)?;
     assert_eq!(
-        index.task_of(URL)?.map(|task| task.id.as_str()),
+        index.task_of(&subject(URL))?.map(|task| task.id.as_str()),
         Some("T-0002"),
         "the first closed one"
     );
@@ -255,9 +264,12 @@ fn an_open_task_linking_the_pr_comes_before_a_closed_one() -> Outcome {
     let logs = readers()?;
     logs.write("T-0004", &[("local_manager", created()), ("local_member", linked(URL))])?;
     let index = Index::of(&logs.store)?;
-    assert_eq!(index.task_of(URL)?.map(|task| task.id.as_str()), Some("T-0004"));
+    assert_eq!(
+        index.task_of(&subject(URL))?.map(|task| task.id.as_str()),
+        Some("T-0004")
+    );
     logs.write("T-0005", &[("local_manager", created()), ("local_member", linked(URL))])?;
-    match Index::of(&logs.store)?.task_of(URL) {
+    match Index::of(&logs.store)?.task_of(&subject(URL)) {
         Err(Shared { tasks, .. }) => assert_eq!(tasks, ["T-0004", "T-0005"]),
         other => panic!("not refused: {other:?}"),
     }

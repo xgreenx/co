@@ -12,12 +12,12 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use co_core::{
-    Assigned, Body, Build, Config, Decision, Event, Fix, GateName, Group, Joined, PrLinked, PrState, PullRequestRef,
-    Scope, Tags, Trigger, Verdict,
+    Assigned, Body, Build, CompanyRoles, Config, Decision, Event, Fix, GateName, Group, Joined, MANAGER, PrLinked,
+    PrState, PullRequestRef, Scope, Subject, Tags, Trigger, Verdict,
 };
 use co_fixtures::github::{FakeGitHub, opened};
 use co_fixtures::store::{command, repository};
-use co_fixtures::tasks::{HEAD, REPO, TaskFolder, URL};
+use co_fixtures::tasks::{HEAD, REPO, TaskFolder, URL, pull, subject};
 use co_fixtures::{Prepared, Suite};
 use co_fixtures::{account, name};
 use co_github::{Carry, CarryError, Known, PullRequest};
@@ -30,7 +30,7 @@ use co_review::live::{AtHead, Live, Read};
 use co_review::verdict::{Judgment, Word};
 use co_store::roster::{CLAUDE, Change, FOLDER, Session};
 use co_store::store::StoreError;
-use co_store::task::{Carries, NoCarry, Task, Tasks};
+use co_store::task::{Carries, Entry, NoCarry, Task, Tasks};
 
 use crate::findings::{Doc, FIXED, Found, Judged, KEPT};
 use crate::fixture::{HOLDS_TOKEN, Outcome, Refused, Tree, member, token};
@@ -48,6 +48,8 @@ struct Bench {
     build: Build,
     config: Config,
     task: String,
+    /// PR 9, as a verdict names it.
+    nine: Subject,
     github: FakeGitHub,
     written: Cell<usize>,
 }
@@ -113,6 +115,7 @@ impl Bench {
             build,
             config,
             task,
+            nine: subject(URL),
             github,
             written: Cell::new(0),
         })
@@ -145,7 +148,7 @@ impl Bench {
     fn ask(&self) -> Judgment<'_> {
         Judgment {
             task_id: &self.task,
-            subject: URL,
+            subject: &self.nine,
             decision: None,
             sha: Some(HEAD),
             checks: &[],
@@ -228,7 +231,7 @@ impl Bench {
         let task = self.load()?;
         let mut carry = NoCarry;
         let mut turns = task.turns(&mut carry);
-        let Ok(reviews) = turns.reviews(URL, Some(sha));
+        let Ok(reviews) = turns.reviews(&pull(URL), Some(sha));
         Ok(reviews.keys().map(|role| (*role).to_owned()).collect())
     }
 
@@ -237,7 +240,7 @@ impl Bench {
         let task = self.load()?;
         let mut carry = NoCarry;
         let mut turns = task.turns(&mut carry);
-        let Ok(ballots) = turns.ballots(URL, Some(sha), None);
+        let Ok(ballots) = turns.ballots(&subject(URL), Some(sha), None);
         Ok(ballots.get(&(member, role)).map(|v| v.decision))
     }
 }
@@ -255,7 +258,7 @@ trait OnPr9 {
 
 impl OnPr9 for Task {
     fn on_pr(&self) -> Vec<Verdict> {
-        self.thread(URL)
+        self.thread(&subject(URL))
             .into_iter()
             .filter_map(|entry| entry.verdict().cloned())
             .collect()
@@ -603,6 +606,60 @@ fn after_its_own_changes_a_seat_judges_each_finding_and_names_the_one_carrying_a
     Ok(())
 }
 
+/// Where the company has no team lead, its manager leaves a finding open, and each verdict says that there is none. Breaks,
+/// each in turn: take the word of the task's team lead there too; write `unled` in no verdict.
+#[test]
+fn the_manager_leaves_a_finding_open_where_the_company_has_no_team_lead() -> Outcome {
+    let mut bench = Bench::shipped()?;
+    let changes = bench.typed(&Doc::of("changes", &[KEPT]))?;
+    let ask = Judgment {
+        typed: Some(&changes),
+        ..bench.ask()
+    };
+    let unled = |task: &Task| {
+        let thread = task.thread(&subject(URL));
+        let last = thread.iter().rev().find_map(Entry::verdict);
+        last.map(|verdict| verdict.unled)
+    };
+    assert_eq!(unled(&bench.verdict("peer", ask)?), Some(false));
+    bench.config.roles = CompanyRoles::of([MANAGER, "developer", "security-auditor"].map(|role| (role, false)));
+    let left = bench.typed(&Doc::of("approve", &[]).after(&[Judged {
+        fixed: false,
+        decided: Some("M-0007"),
+        ..FIXED
+    }]))?;
+    let approve = |key: &str| -> Outcome<Result<Task, CompanyError>> {
+        let words = [Word {
+            id: "M-0007".to_owned(),
+            from: format!("local_{key}").parse()?,
+            at: "2999-01-01T00:00:00+00:00".parse()?,
+            text: format!("Finding 1 of {URL} stays open."),
+        }];
+        Ok(bench.verdict(
+            "peer",
+            Judgment {
+                typed: Some(&left),
+                words: &words,
+                ..bench.ask()
+            },
+        ))
+    };
+    assert_eq!(
+        approve("team-lead")?.refused(),
+        format!(
+            "M-0007 is no word of the manager of {}: only the manager leaves a finding open",
+            bench.task
+        )
+    );
+    assert_eq!(unled(&approve("manager")??), Some(true));
+    let thread = bench.thread();
+    assert!(
+        thread.contains("not fixed, the manager leaves it open in M-0007"),
+        "{thread}"
+    );
+    Ok(())
+}
+
 /// A finding the team lead leaves open is approved over as decided, never as fixed, and the thread shows the lead's
 /// message, with a warning for one that is older than the finding or speaks of something else. Breaks: take a word from
 /// any member; take the PR's author for its lead; let the security auditor's finding be left open; name the message by
@@ -651,7 +708,7 @@ fn a_finding_the_lead_leaves_open_is_approved_over_in_the_lead_s_own_word() -> O
     assert_eq!(
         approve("peer", &word("architect")?).refused(),
         format!(
-            "M-0007 is no word of the team lead of {}: only the lead leaves a finding open",
+            "M-0007 is no word of the team lead of {}: only the team lead leaves a finding open",
             bench.task
         )
     );
@@ -689,7 +746,7 @@ fn a_finding_the_lead_leaves_open_is_approved_over_in_the_lead_s_own_word() -> O
     assert!(warned.trim_end().ends_with(&astray), "{warned}");
     again()?;
     let linked = PrLinked {
-        url: URL.to_owned(),
+        url: pull(URL),
         author: String::new(),
     };
     bench
@@ -966,8 +1023,8 @@ fn a_name_hired_again_self_reviews_the_pr_its_predecessor_linked() -> Outcome {
     let bench = Bench::replaced(&["developer"], "developer")?;
     bench.verdict("new", bench.approve())?;
     let task = bench.load()?;
-    assert_eq!(task.self_reviewer(URL), Some("local_new"));
-    assert!(task.self_reviewed(URL));
+    assert_eq!(task.self_reviewer(&pull(URL)), Some("local_new"));
+    assert!(task.self_reviewed(&pull(URL)));
     Ok(())
 }
 
@@ -989,7 +1046,7 @@ fn a_name_hired_again_over_a_reviewer_reviews_as_a_peer() -> Outcome {
     let bench = Bench::replaced(&[], "peer")?;
     bench.verdict("new", bench.approve())?;
     assert_eq!(bench.reviews(HEAD)?, ["developer"]);
-    assert_eq!(bench.load()?.self_reviewer(URL), Some("local_developer"));
+    assert_eq!(bench.load()?.self_reviewer(&pull(URL)), Some("local_developer"));
     Ok(())
 }
 
@@ -1004,7 +1061,7 @@ fn a_refused_verdict_of_a_name_hired_again_moves_no_link() -> Outcome {
     };
     let refused = bench.verdict("new", short).refused();
     assert!(refused.starts_with("name the judged commit"), "{refused}");
-    assert_eq!(bench.load()?.self_reviewer(URL), Some("local_developer"));
+    assert_eq!(bench.load()?.self_reviewer(&pull(URL)), Some("local_developer"));
     Ok(())
 }
 
@@ -1023,8 +1080,8 @@ fn a_predecessor_s_own_changes_is_no_round_of_its_heir_s_pr() -> Outcome {
     bench.hire("local_new", "dev-1", "developer", CLAUDE)?;
     bench.verdict("new", bench.approve())?;
     let task = bench.load()?;
-    assert_eq!(task.self_reviewer(URL), Some("local_new"));
-    assert!(task.rounds(URL).is_empty(), "{:?}", task.rounds(URL));
+    assert_eq!(task.self_reviewer(&pull(URL)), Some("local_new"));
+    assert!(task.rounds(&pull(URL)).is_empty(), "{:?}", task.rounds(&pull(URL)));
     Ok(())
 }
 
@@ -1036,7 +1093,7 @@ fn a_push_s_self_review_is_the_developer_s_and_not_its_taken_up_conversation_s()
     let push = format!("push:{REPO}@t9");
     let own = |bench: &Bench, session: Session| {
         bench.as_session(session).verdict(&Judgment {
-            subject: &push,
+            subject: &subject(&push),
             decision: Some(Decision::Approve),
             note: "self",
             ..bench.ask()
@@ -1226,14 +1283,14 @@ fn a_commit_the_thread_holds_takes_a_changes_after_a_force_push() -> Outcome {
 fn a_release_and_a_route_verdict_record_without_github() -> Outcome {
     let bench = Bench::seated(&[])?;
     bench.co("security-auditor").verdict(&Judgment {
-        subject: "route",
+        subject: &subject("route"),
         decision: Some(Decision::Approve),
         sha: None,
         ..bench.ask()
     })?;
     let release = format!("release:{REPO}@v1");
     let task = bench.co("manager").verdict(&Judgment {
-        subject: &release,
+        subject: &subject(&release),
         decision: Some(Decision::Approve),
         sha: Some(OLD),
         on_behalf: Some("release-operator"),
@@ -1291,7 +1348,7 @@ fn name_needs_for_and_a_message_needs_a_pr() -> Outcome {
     );
     assert!(done.refused().contains("with --for"));
     let done = bench.co("security-auditor").verdict(&Judgment {
-        subject: "route",
+        subject: &subject("route"),
         sha: None,
         decision: Some(Decision::Approve),
         text: Some("ok"),

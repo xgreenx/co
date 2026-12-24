@@ -2,11 +2,11 @@
 //! as its own events and its PRs' states on GitHub decide them.
 
 use std::collections::{BTreeSet, HashMap};
-use std::str::FromStr;
 
 use co_core::{
-    Body, LearnedOwed, MANAGER, Plan, PrSettled, PrState, Refusal, RouteName, Routed, StepTaken, TEAM_LEAD, TaskId,
+    Body, LearnedOwed, MANAGER, PrSettled, PrState, PullRequestRef, Refusal, RouteName, Routed, StepTaken, TEAM_LEAD,
 };
+use co_store::Plan;
 use co_store::raised::{RaisedId, TaskQuestions};
 use co_store::roster::{FOLDER, Roster};
 use co_store::store::{Write, Writer};
@@ -17,31 +17,31 @@ use crate::company::{Company, CompanyError};
 /// The closing note of a task stopped before its work was done: its close asks nobody what they learned.
 pub const STOPPED: &str = "stopped:";
 
-/// The state of each of a task's linked PRs on GitHub, by link. A PR without one settles nothing and holds its task's
+/// The state of each of a task's linked PRs on GitHub. A PR without one settles nothing and holds its task's
 /// merge step.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct Seen(HashMap<String, PrState>);
+pub struct Seen(HashMap<PullRequestRef, PrState>);
 
 impl Seen {
-    /// GitHub's word on some of `task`'s linked PRs, by the task's spelling of each link, over the settles the task
+    /// GitHub's word on some of `task`'s linked PRs, over the settles the task
     /// records for the others, so a task whose last PR settles moves on although GitHub was read for that one alone.
-    pub fn reported<'a>(task: &Task, states: impl IntoIterator<Item = (&'a str, PrState)>) -> Seen {
+    pub fn reported<'a>(task: &Task, states: impl IntoIterator<Item = (&'a PullRequestRef, PrState)>) -> Seen {
         let recorded = task
             .settled
             .iter()
-            .map(|(url, settled)| (url.clone(), settled.body.state));
-        let read = states.into_iter().map(|(url, state)| (url.to_owned(), state));
+            .map(|(pr, settled)| (pr.clone(), settled.body.state));
+        let read = states.into_iter().map(|(pr, state)| (pr.clone(), state));
         Seen(recorded.chain(read).collect())
     }
 
     /// The PR's state, when GitHub gave one.
-    fn state(&self, url: &str) -> Option<PrState> {
-        self.0.get(url).copied()
+    fn state(&self, pr: &PullRequestRef) -> Option<PrState> {
+        self.0.get(pr).copied()
     }
 
     /// Whether the PR is merged or closed on GitHub.
-    fn settles(&self, url: &str) -> bool {
-        matches!(self.state(url), Some(PrState::Merged | PrState::Closed))
+    fn settles(&self, pr: &PullRequestRef) -> bool {
+        matches!(self.state(pr), Some(PrState::Merged | PrState::Closed))
     }
 }
 
@@ -175,9 +175,7 @@ impl Company<'_> {
 
     /// The questions asked in the task.
     fn asked(&self, task_id: &str) -> Result<TaskQuestions, Refusal> {
-        let task = task_id
-            .parse()
-            .map_err(|e: <TaskId as FromStr>::Err| Refusal::new(e.to_string()))?;
+        let task = task_id.parse()?;
         self.questions.of(&[task])
     }
 
@@ -218,14 +216,18 @@ impl Company<'_> {
     /// with no open blocker and no open question, the task records who has not said yet what they learned
     /// and closes. A standing task stays at execution.
     fn decided(&self, write: &Write<'_>, task: &Task, seen: &Seen) -> Result<Option<Body>, CompanyError> {
-        let prs: Vec<&str> = task.prs.keys().map(String::as_str).collect();
+        let prs: Vec<&PullRequestRef> = task.prs.keys().collect();
+        let named = |prs: &[&PullRequestRef]| {
+            let links: Vec<String> = prs.iter().map(ToString::to_string).collect();
+            links.join(", ")
+        };
         for url in &prs {
             let held = task.settled.contains_key(*url);
             if let Some(state) = seen.state(url)
                 && held == (state == PrState::Open)
             {
                 let settled = PrSettled {
-                    url: (*url).to_owned(),
+                    url: (*url).clone(),
                     state,
                 };
                 return Ok(Some(settled.into()));
@@ -238,8 +240,8 @@ impl Company<'_> {
             };
             Some(Body::from(step))
         };
-        let linked = format!("{} linked", prs.join(", "));
-        let merged: Vec<&str> = prs
+        let linked = format!("{} linked", named(&prs));
+        let merged: Vec<&PullRequestRef> = prs
             .iter()
             .copied()
             .filter(|url| seen.state(url) == Some(PrState::Merged))
@@ -266,7 +268,7 @@ impl Company<'_> {
                 taken(Step::Execution, &linked)
             }
             Step::Knowledge | Step::Learning if !late.is_empty() => {
-                taken(Step::Execution, &format!("{} linked", late.join(", ")))
+                taken(Step::Execution, &format!("{} linked", named(&late)))
             }
             Step::Execution | Step::Knowledge | Step::Learning if task.standing => None,
             Step::Execution | Step::Knowledge
@@ -281,7 +283,7 @@ impl Company<'_> {
                 } else {
                     Step::Learning
                 };
-                taken(next, &format!("{} merged", merged.join(", ")))
+                taken(next, &format!("{} merged", named(&merged)))
             }
             // The one wait for the daemon under the store's lock: only here is it known that the task would close.
             Step::Learning if task.open_blockers().is_empty() => {

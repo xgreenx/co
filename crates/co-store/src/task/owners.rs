@@ -2,8 +2,9 @@
 
 use std::collections::BTreeSet;
 
+use crate::Row;
 use co_core::company::{OWNER, OWNER_WORD};
-use co_core::{MANAGER, PrState, REVIEWER, Row, TEAM_LEAD};
+use co_core::{MANAGER, PrState, PullRequestRef, REVIEWER, TEAM_LEAD};
 use co_github::{MergeStatus, ReviewDecision};
 use indexmap::{IndexMap, IndexSet};
 
@@ -13,33 +14,33 @@ use crate::raised::TaskQuestions;
 
 /// Whose move an open task waits on: each member that owns it, with why. With none, `held` says why the task rests: its
 /// step, a blocker to the owner, or PRs that wait on the owner's merge or an outside author; empty while nobody owns a
-/// move the task still needs. `on` splits each owner's moves by subject: the PR a move is on, or "" for a move on the
-/// task as a whole, with its reason.
+/// move the task still needs. `on` splits each owner's moves by the PR a move is on, none for a move on the task
+/// as a whole, with its reasons.
 #[derive(Clone, Debug, Default)]
 pub struct Owners {
     /// Each owner, with every reason it owns a move, in the order found.
     pub by: IndexMap<String, String>,
     /// Why the task rests, when nobody owns a move.
     pub held: String,
-    /// Each owner's reasons by the PR the move is on, "" for the task as a whole.
-    pub on: IndexMap<String, IndexMap<String, String>>,
+    /// Each owner's reasons by the PR the move is on, none for the task as a whole.
+    pub on: IndexMap<String, IndexMap<Option<PullRequestRef>, IndexSet<String>>>,
     /// The PRs whose turn is not known, as GitHub did not tell which earlier verdicts count.
-    pub unread: Vec<String>,
+    pub unread: Vec<PullRequestRef>,
 }
 
-/// A move some members own: why, and the PR it is on, "" for the task as a whole.
+/// A move some members own: why, and the PR it is on, none for the task as a whole.
 struct Found {
     members: Vec<String>,
     why: String,
-    pr: String,
+    pr: Option<PullRequestRef>,
 }
 
 impl Found {
-    fn new(members: &[&str], why: impl Into<String>, pr: &str) -> Found {
+    fn new(members: &[&str], why: impl Into<String>, pr: Option<&PullRequestRef>) -> Found {
         Found {
             members: members.iter().map(|m| (*m).to_owned()).collect(),
             why: why.into(),
-            pr: pr.to_owned(),
+            pr: pr.cloned(),
         }
     }
 }
@@ -55,7 +56,7 @@ impl Owners {
     /// Each move `found` names, by its members; a move whose members are all gone falls to `managers`, who staff it
     /// again.
     fn of(found: impl IntoIterator<Item = Found>, managers: &[&str]) -> Owners {
-        let mut on: IndexMap<String, IndexMap<String, Vec<String>>> = IndexMap::new();
+        let mut on: IndexMap<String, IndexMap<Option<PullRequestRef>, IndexSet<String>>> = IndexMap::new();
         for Found { members, why, pr } in found {
             let members = if members.is_empty() {
                 managers.iter().map(|m| (*m).to_owned()).collect()
@@ -67,26 +68,28 @@ impl Owners {
                     .or_default()
                     .entry(pr.clone())
                     .or_default()
-                    .push(why.clone());
+                    .insert(why.clone());
             }
         }
-        let join = |whys: &mut dyn Iterator<Item = &String>| {
-            let whys: IndexSet<&str> = whys.map(String::as_str).collect();
+        let told = |subjects: &IndexMap<Option<PullRequestRef>, IndexSet<String>>| {
+            let whys = subjects
+                .iter()
+                .flat_map(|(pr, whys)| whys.iter().map(move |why| (pr, why)));
+            let whys: IndexSet<String> = whys
+                .map(|(pr, why)| match pr {
+                    Some(pr) => format!("{pr}: {why}"),
+                    None => why.clone(),
+                })
+                .collect();
             whys.into_iter().collect::<Vec<_>>().join("; ")
         };
         Owners {
             by: on
                 .iter()
-                .map(|(member, subjects)| (member.clone(), join(&mut subjects.values().flatten())))
+                .map(|(member, subjects)| (member.clone(), told(subjects)))
                 .collect(),
             held: String::new(),
-            on: on
-                .iter()
-                .map(|(member, subjects)| {
-                    let subjects = subjects.iter().map(|(pr, whys)| (pr.clone(), join(&mut whys.iter())));
-                    (member.clone(), subjects.collect())
-                })
-                .collect(),
+            on,
             unread: Vec::new(),
         }
     }
@@ -105,11 +108,11 @@ pub enum Merger {
 
 /// What the gate and GitHub tell a task's owners: who merges an approved PR, and its merge state.
 pub trait Merges {
-    /// Who merges `url` at its merge turn, in GitHub's merge `state`; none where GitHub did not list its files.
-    fn owner(&self, url: &str, state: Option<&MergeState>) -> Option<Merger>;
+    /// Who merges `pr` at its merge turn, in GitHub's merge `state`; none where GitHub did not list its files.
+    fn owner(&self, pr: &PullRequestRef, state: Option<&MergeState>) -> Option<Merger>;
 
-    /// GitHub's merge state of `url`; none where GitHub did not answer.
-    fn state(&self, url: &str) -> Option<MergeState>;
+    /// GitHub's merge state of `pr`; none where GitHub did not answer.
+    fn state(&self, pr: &PullRequestRef) -> Option<MergeState>;
 }
 
 /// The members a task's moves skip: the fired, who own nothing. [`Roster::staffing`](crate::roster::Roster::staffing)
@@ -171,7 +174,7 @@ impl<'t, C: Carries + ?Sized> Turns<'t, '_, C> {
         if !blockers.is_empty() {
             let found = blockers.iter().map(|b| {
                 let holders = task.holding(&[b.to.as_str()], gone);
-                Found::new(&holders, format!("answer {}", b.id.named()), "")
+                Found::new(&holders, format!("answer {}", b.id.named()), None)
             });
             return Owners::of(found, &managers);
         }
@@ -189,28 +192,28 @@ impl<'t, C: Carries + ?Sized> Turns<'t, '_, C> {
                 let roles: IndexSet<&str> = pending.iter().flatten().map(String::as_str).collect();
                 let roles: Vec<&str> = roles.into_iter().collect();
                 Owners::of(
-                    [Found::new(&task.holding(&roles, gone), "agree the route", "")],
+                    [Found::new(&task.holding(&roles, gone), "agree the route", None)],
                     &managers,
                 )
             }
             Step::Triage if task.route.is_some() => {
-                Owners::of([Found::new(&managers, "move triage on", "")], &managers)
+                Owners::of([Found::new(&managers, "move triage on", None)], &managers)
             }
-            Step::Intake | Step::Triage => Owners::of([Found::new(&managers, "route it", "")], &managers),
+            Step::Intake | Step::Triage => Owners::of([Found::new(&managers, "route it", None)], &managers),
             Step::Execution => {
                 let idle = if !moves.rows.is_empty() {
                     let rows: Vec<String> = moves.rows.iter().map(Row::to_string).collect();
                     let why = format!("close or move on plan rows {}", rows.join("; "));
-                    Owners::of([Found::new(&leads, why, "")], &managers)
+                    Owners::of([Found::new(&leads, why, None)], &managers)
                 } else if task.standing {
                     Owners::held("standing: waits on the next alert")
                 } else {
-                    Owners::of([Found::new(&leads, "name the next PR or step on", "")], &managers)
+                    Owners::of([Found::new(&leads, "name the next PR or step on", None)], &managers)
                 };
                 self.pr_owners(&managers, moves, idle)
             }
-            Step::Learning => Owners::of([Found::new(&managers, "close it", "")], &managers),
-            step => Owners::of([Found::new(&leads, format!("move {step} on"), "")], &managers),
+            Step::Learning => Owners::of([Found::new(&managers, "close it", None)], &managers),
+            step => Owners::of([Found::new(&leads, format!("move {step} on"), None)], &managers),
         }
     }
 
@@ -219,16 +222,16 @@ impl<'t, C: Carries + ?Sized> Turns<'t, '_, C> {
         let task = self.task;
         let gone = moves.staffing.gone;
         let (mut found, mut held, mut unread) = (Vec::new(), Vec::new(), Vec::new());
-        for url in task.unsettled() {
-            match self.pr_moves(url, managers, moves) {
+        for pr in task.unsettled() {
+            match self.pr_moves(pr, managers, moves) {
                 Ok((moved, rests)) => {
                     found.extend(moved);
                     held.extend(rests);
                 }
                 Err(error) => {
                     tracing::warn!(%error, "co_store::task::Turns::pr_owners: whose move the PR is is not known");
-                    held.push(format!("{url}: GitHub did not tell which earlier verdicts count"));
-                    unread.push(url.to_owned());
+                    held.push(format!("{pr}: GitHub did not tell which earlier verdicts count"));
+                    unread.push(pr.clone());
                 }
             }
         }
@@ -246,86 +249,82 @@ impl<'t, C: Carries + ?Sized> Turns<'t, '_, C> {
     /// The moves an open PR's turn gives, and why it rests where it gives none.
     fn pr_moves(
         &mut self,
-        url: &str,
+        pr: &PullRequestRef,
         managers: &[&'t str],
         moves: &Moves<'_>,
     ) -> Result<(Vec<Found>, Vec<String>), C::Error> {
         let task = self.task;
         let (mut found, mut held) = (Vec::new(), Vec::new());
-        let Some(turn) = self.turn(url)? else {
+        let Some(turn) = self.turn(pr)? else {
             return Ok((found, held));
         };
         let sha = turn.sha.as_deref().unwrap_or_default();
-        let developer: Vec<&str> = task.developer(url, moves.staffing.gone).into_iter().collect();
+        let developer: Vec<&str> = task.developer(pr, moves.staffing.gone).into_iter().collect();
         let notify: Vec<&str> = turn.notify.iter().map(String::as_str).collect();
-        let outside = task.outside.contains_key(url);
+        let outside = task.outside.contains_key(pr);
         match turn.who {
-            Who::Author if outside && !task.thread(url).is_empty() => {
-                held.push(format!("{url} waits on its outside author"));
+            Who::Author if outside && !task.thread(&pr.into()).is_empty() => {
+                held.push(format!("{pr} waits on its outside author"));
             }
-            Who::Author => found.push(Found::new(&developer, format!("{url}: its author"), url)),
-            Who::Merge if outside => held.push(format!("{url} waits on its outside author's merge")),
+            Who::Author => found.push(Found::new(&developer, "its author", Some(pr))),
+            Who::Merge if outside => held.push(format!("{pr} waits on its outside author's merge")),
             Who::Merge => {
-                let state = moves.merges.state(url);
+                let state = moves.merges.state(pr);
                 match Self::merge_stop(state.as_ref()) {
-                    Some(Stop::Rests(rest)) => held.push(format!("{url} {rest}")),
-                    Some(Stop::Authors(fix)) => found.push(Found::new(&developer, format!("{url}: {fix}"), url)),
-                    None => match moves.merges.owner(url, state.as_ref()) {
-                        None => held.push(format!("{url}: whose merge it is is not read yet")),
-                        Some(Merger::Owner) if self.cover_waits_on_manager(url, sha)? => {
+                    Some(Stop::Rests(rest)) => held.push(format!("{pr} {rest}")),
+                    Some(Stop::Authors(fix)) => found.push(Found::new(&developer, fix, Some(pr))),
+                    None => match moves.merges.owner(pr, state.as_ref()) {
+                        None => held.push(format!("{pr}: whose merge it is is not read yet")),
+                        Some(Merger::Owner) if self.cover_waits_on_manager(pr, sha)? => {
                             let why = format!(
-                                "{url}: your approve with `--checks covers:P-…`, naming the decision the other \
+                                "your approve with `--checks covers:P-…`, naming the decision the other \
                                  covering approves name, or {OWNER} merges it"
                             );
-                            found.push(Found::new(managers, why, url));
+                            found.push(Found::new(managers, why, Some(pr)));
                         }
-                        Some(Merger::Owner) => held.push(format!("{url} waits on {OWNER}'s merge")),
+                        Some(Merger::Owner) => held.push(format!("{pr} waits on {OWNER}'s merge")),
                         Some(Merger::Manager) => {
                             found.push(Found::new(
                                 managers,
-                                format!("{url}: your merge, under {OWNER}'s window"),
-                                url,
+                                format!("your merge, under {OWNER}'s window"),
+                                Some(pr),
                             ));
                         }
-                        Some(Merger::TeamLead) => found.push(Found::new(&notify, format!("{url}: your merge"), url)),
+                        Some(Merger::TeamLead) => found.push(Found::new(&notify, "your merge", Some(pr))),
                     },
                 }
             }
             _ if !turn.decide.is_empty() => {
                 // The turn wakes the team lead to decide and each objector it approved over, who answers it.
-                let objecting = self.objectors(url, Some(sha), None)?;
+                let objecting = self.objectors(pr, Some(sha), None)?;
                 let (standing, deciding): (Vec<&str>, Vec<&str>) = notify
                     .iter()
                     .partition(|m| objecting.iter().any(|(member, _)| member == *m));
                 let decided: Vec<String> = turn.decide.iter().map(|role| called(role).to_string()).collect();
                 let why = format!(
-                    "{url}: decide the round on the {} changes: keep it with `changes`, or approve again to hand it \
+                    "decide the round on the {} changes: keep it with `changes`, or approve again to hand it \
                      back to its objector",
                     decided.join(", ")
                 );
-                found.push(Found::new(&deciding, why, url));
+                found.push(Found::new(&deciding, why, Some(pr)));
                 if !standing.is_empty() {
-                    found.push(Found::new(&standing, format!("{url}: your verdict"), url));
+                    found.push(Found::new(&standing, "your verdict", Some(pr)));
                 }
             }
-            _ if matches!(notify.as_slice(), [only] if task.prs.get(url).is_some_and(|author| author == only)) => {
+            _ if matches!(notify.as_slice(), [only] if task.prs.get(pr).is_some_and(|author| author == only)) => {
                 let positions = Turn::positions(&turn.missing);
                 let asked = match positions.is_empty() {
                     true => format!("its {}s", called(REVIEWER)),
                     false => positions,
                 };
-                let why = format!("{url}: ask {asked} for a verdict");
-                found.push(Found::new(&notify, why, url));
+                let why = format!("ask {asked} for a verdict");
+                found.push(Found::new(&notify, why, Some(pr)));
             }
             _ if !turn.missing.is_empty() => {
                 let named = Turn::positions(&turn.missing);
-                found.push(Found::new(
-                    &notify,
-                    format!("{url}: your verdict ({named} missing)"),
-                    url,
-                ));
+                found.push(Found::new(&notify, format!("your verdict ({named} missing)"), Some(pr)));
             }
-            _ => found.push(Found::new(&notify, format!("{url}: your verdict"), url)),
+            _ => found.push(Found::new(&notify, "your verdict", Some(pr))),
         }
         Ok((found, held))
     }

@@ -6,7 +6,7 @@ use co_core::company::{OWNER, OWNER_LOGIN};
 use co_core::{Build, Decision, MergesWithoutOwner, PrLinked, PrState, PullRequestRef, Verdict};
 use co_fixtures::github::FakeGitHub;
 use co_fixtures::pr;
-use co_fixtures::tasks::{HEAD, URL, verdict_of};
+use co_fixtures::tasks::{HEAD, URL, pull, verdict_of};
 use co_github::{Login, MergeMethod, MergeStatus, ReviewDecision, ReviewState, RollupState};
 use co_messages::button::fixed::Look;
 use co_messages::button::{Act, Buttons, Shown};
@@ -364,7 +364,7 @@ fn a_merge_says_what_it_needs_the_owner_for() -> Outcome {
     let part = pr!(10);
     let another = desk.open_task("Another")?;
     let linked = PrLinked {
-        url: part.to_owned(),
+        url: pull(part),
         author: String::new(),
     };
     desk.write_to(&another, "manager", linked)?;

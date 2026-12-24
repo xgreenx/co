@@ -2,7 +2,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use co_core::{Event, EventError, Refusal, json_lines};
+use co_core::{Event, EventError, Refuses, Subject, json_lines};
 use thiserror::Error;
 
 use super::{Task, TaskError, TaskFile};
@@ -51,11 +51,7 @@ pub enum LoadError {
     Store(#[from] StoreError),
 }
 
-impl From<LoadError> for Refusal {
-    fn from(error: LoadError) -> Refusal {
-        Refusal::new(error.to_string())
-    }
-}
+impl Refuses for LoadError {}
 
 /// Every readable task, by id, and why each unreadable one does not load.
 #[derive(Debug, Default)]
@@ -69,8 +65,8 @@ pub struct Listing {
 impl Listing {
     /// The task that links a PR or holds verdicts on `subject`: the first open one, else the first closed one, since a
     /// PR only closed tasks hold may link to a new task.
-    pub fn task_of(&self, subject: &str) -> Option<&Task> {
-        let mut holding = self.tasks.iter().filter(|task| task.subjects().contains(subject));
+    pub fn task_of(&self, subject: &Subject) -> Option<&Task> {
+        let mut holding = self.tasks.iter().filter(|task| task.holds(subject));
         let first = holding.next()?;
         if first.open() {
             return Some(first);

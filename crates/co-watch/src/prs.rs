@@ -276,7 +276,7 @@ impl<G: GitHub> Prs<G> {
         self.staff.read(|index, _| {
             let settled = index.tasks().flat_map(|task| &task.settled);
             settled
-                .filter_map(|(url, settled)| Some((url.parse().ok()?, settled.body.state)))
+                .map(|(pr, settled)| (pr.clone(), settled.body.state))
                 .filter(|(_, state)| *state != PrState::Open)
                 .collect()
         })

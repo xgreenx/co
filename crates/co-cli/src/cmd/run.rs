@@ -220,7 +220,7 @@ impl<'c, 'e> Queue<'c, 'e> {
             command,
         };
         let said = asked.said(&self.company.github()?);
-        said.map(Some).map_err(|error| Refusal::new(error.to_string()))
+        said.map(Some).map_err(Refusal::from)
     }
 
     /// The script that starts the runs of `repo`, in the company's main checkout.

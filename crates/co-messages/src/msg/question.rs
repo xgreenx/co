@@ -9,10 +9,11 @@ use std::sync::Arc;
 use co_core::company::{OWNER, OWNER_WORD};
 use co_core::details::{Choice, Draft, Say};
 use co_core::{
-    At, Build, DecisionId, EveryLine as _, MANAGER, MemberName, OneLine as _, Plan, QuestionId, Refusal, Routing,
+    At, Build, DecisionId, EveryLine as _, MANAGER, MemberName, OneLine as _, QuestionId, Refusal, Refuses, Routing,
     TEAM_LEAD, TaskId, TooLong,
 };
 use co_ledger::decisions::Settles as _;
+use co_store::Plan;
 use co_store::called::called;
 use co_store::raised::TaskQuestions;
 use co_store::roster::{Directory, Session};
@@ -196,14 +197,10 @@ pub enum QuestionError {
     Reaches(Whom),
 }
 
-impl From<QuestionError> for Refusal {
-    fn from(error: QuestionError) -> Refusal {
-        Refusal::new(error.to_string())
-    }
-}
+impl Refuses for QuestionError {}
 
 /// A task as the daemon finds it, with the members it can reach.
-struct Scene {
+pub(crate) struct Scene {
     task: Task,
     plan: Plan,
     reach: Reach,
@@ -274,7 +271,7 @@ impl Scene {
             routing
                 .escalate(role, topic)
                 .map(|to| if to == OWNER_WORD { MANAGER.to_owned() } else { to })
-                .map_err(|e| Refusal::new(e.to_string()))
+                .map_err(Refusal::from)
         };
         let mut to = escalated(role, topic)?;
         // A chain that runs in a circle ends at the manager too.
@@ -438,7 +435,7 @@ impl Asking {
     /// Refused unless it is one a role can answer from its text alone, its choices fit each other and what follows each
     /// settles something, as a decision's sentence does.
     fn whole(&self) -> Result<(), Refusal> {
-        TooLong::check(&self.what).map_err(|e| Refusal::new(e.to_string()))?;
+        TooLong::check(&self.what)?;
         if self.what.trim().is_empty() || !self.what.trim().is_one_line() {
             return Err(Refusal::new("a question is one line: the situation goes in `--why`"));
         }
@@ -646,7 +643,7 @@ impl Questioning {
         let Question { about, needs, .. } = &open.question;
         let mut needing = needs.clone();
         self.sending.room.read(|mailroom| {
-            let item = mailroom.awaited_items().find(|item| Some(item.n) == open.item);
+            let item = open.item.and_then(|n| mailroom.awaited_item(n));
             let details = item.and_then(|item| item.details.as_ref());
             let holds = details.into_iter().flat_map(|details| &details.holds);
             for whom in holds.filter_map(|hold| Whom::held(hold, &about.task)?.ok()) {
@@ -1075,7 +1072,7 @@ impl Answer<RaisedRoute> for Questioning {
     /// whom, by whom and since when.
     fn answer(&self, by: &answer::Asking, tasks: Vec<TaskId>) -> Result<TaskQuestions, Refusal> {
         let told = self.sending.room.read(|mailroom| mailroom.questions().of(&tasks));
-        let closed = self.build.closed_tasks().map_err(|e| Refusal::new(e.to_string()))?;
+        let closed = self.build.closed_tasks()?;
         let mut kept = tasks
             .iter()
             .filter(|task| closed.named(task.as_str()).is_some())
@@ -1089,7 +1086,7 @@ impl Answer<RaisedRoute> for Questioning {
             claude: None,
         };
         kept.try_fold(told, |told, id| {
-            let task = self.store.load(id.as_str()).map_err(|e| Refusal::new(e.to_string()))?;
+            let task = self.store.load(id.as_str())?;
             Ok(match directory.shows(&task, &caller, &closed) {
                 true => told,
                 false => told.without_texts(id),

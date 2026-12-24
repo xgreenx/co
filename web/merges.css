@@ -1,0 +1,9 @@
+/* The merges: the switch, then each request on hold */
+#merges { max-width: 44rem; margin: 0 auto; }
+#merges h2 { margin: 0; font-size: var(--t-ask); }
+#merges p + h2 { margin-top: 2.4rem; }
+#merges a { color: inherit; }
+#merges p { margin: 0.2rem 0 0; }
+#merges .buttons { margin-top: 1rem; }
+#merges ul { margin: 0.6rem 0 0; padding: 0; list-style: none; }
+#merges li { padding: 0.7rem 0; border-top: 1px solid var(--line); overflow-wrap: anywhere; }

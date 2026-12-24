@@ -4,6 +4,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fmt;
 use std::sync::Arc;
 
+use co_core::PullRequestRef;
 use co_store::board::ListedStep;
 use co_store::task::Step;
 use indexmap::IndexMap;
@@ -12,7 +13,6 @@ use jiff::{SignedDuration, Timestamp};
 
 use crate::document::{Active, Ask, Document, MemberSpend, StepTime, TaskSpend, VERSION};
 use crate::job::JobSpend;
-use crate::refs::PR_URL;
 use crate::stamp::UtcDay;
 use crate::tokens::{Tokens, round4};
 use crate::turn::Turn;
@@ -124,15 +124,9 @@ impl Tasks {
         let mut by_pr: HashMap<String, BTreeSet<String>> = HashMap::new();
         for task in &ask.tasks {
             for pr in &task.prs {
-                if let Some(found) = PR_URL.captures(&pr.url) {
-                    by_pr
-                        .entry(format!("{}#{}", &found[1], &found[2]))
-                        .or_default()
-                        .insert(task.id.clone());
-                    by_pr
-                        .entry(format!("#{}", &found[2]))
-                        .or_default()
-                        .insert(task.id.clone());
+                let PullRequestRef { repo, number } = &pr.url;
+                for named in [format!("{repo}#{number}"), format!("#{number}")] {
+                    by_pr.entry(named).or_default().insert(task.id.clone());
                 }
             }
         }

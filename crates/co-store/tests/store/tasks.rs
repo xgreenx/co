@@ -6,11 +6,12 @@ use std::fs;
 use std::os::unix::fs::PermissionsExt;
 
 use co_core::{
-    Assigned, Body, Build, Config, Decision, Event, Message, Pinned, PrLinked, ReposAdded, ReposRemoved, Verdict,
+    Assigned, Body, Build, Config, Decision, Event, Message, Pinned, PrLinked, PullRequestRef, ReposAdded,
+    ReposRemoved, Verdict,
 };
 use co_fixtures::github::FakeGitHub;
 use co_fixtures::store::GitStore;
-use co_fixtures::tasks::{AT, HEAD, REPO, Stopped, TaskFolder, URL, session, step, verdict_of};
+use co_fixtures::tasks::{AT, HEAD, REPO, Stopped, TaskFolder, URL, pull, session, step, subject, verdict_of};
 use co_github::{Carry, Known};
 use co_store::store::{CURRENT, StoreError, Write, Writer};
 use co_store::task::{Carries, LoadError, NoCarry, Step, Task, TaskFile, Tasks};
@@ -333,7 +334,7 @@ fn a_verdict_on_a_linked_pr_appends_its_thread() {
         .expect("a verdict before the link");
     assert!(!thread.exists());
     let link = PrLinked {
-        url: URL.into(),
+        url: pull(URL),
         author: String::new(),
     };
     folder.append(&task.id, &developer, link.into(), None).expect("a link");
@@ -342,7 +343,7 @@ fn a_verdict_on_a_linked_pr_appends_its_thread() {
         .append(&task.id, &developer, verdict("developer", Decision::Approve), text)
         .expect("a self-review");
     let message = Message {
-        subject: URL.into(),
+        subject: subject(URL),
         sha: HEAD.into(),
         role: "team-lead".into(),
         required: Vec::new(),
@@ -512,32 +513,32 @@ fn an_advance_inside_a_write_lands_in_its_commit() {
 
 /// A carry that answers that nothing carries, and keeps the PR each question named.
 #[derive(Default)]
-struct Asked(Vec<String>);
+struct Asked(Vec<PullRequestRef>);
 
 impl Carries for Asked {
     type Error = Infallible;
 
-    fn heads(&mut self, url: &str, _sha: &str) -> Result<Vec<String>, Infallible> {
+    fn heads(&mut self, url: &PullRequestRef, _sha: &str) -> Result<Vec<String>, Infallible> {
         self.0.push(url.to_owned());
         Ok(Vec::new())
     }
 
-    fn kept(&mut self, url: &str, _sha: &str, _verdict: &Verdict) -> Result<bool, Infallible> {
+    fn kept(&mut self, url: &PullRequestRef, _sha: &str, _verdict: &Verdict) -> Result<bool, Infallible> {
         self.0.push(url.to_owned());
         Ok(false)
     }
 
-    fn on_base(&mut self, _url: &str, _verdict: &Verdict) -> Result<bool, Infallible> {
+    fn on_base(&mut self, _url: &PullRequestRef, _verdict: &Verdict) -> Result<bool, Infallible> {
         Ok(true)
     }
 
-    fn reads_on(&mut self, _url: &str, _before: &Verdict, _after: &Verdict) -> Result<bool, Infallible> {
+    fn reads_on(&mut self, _url: &PullRequestRef, _before: &Verdict, _after: &Verdict) -> Result<bool, Infallible> {
         Ok(true)
     }
 
     fn hold(&mut self, _held: bool) {}
 
-    fn expect(&mut self, _: &[&str]) {}
+    fn expect(&mut self, _: &[&PullRequestRef]) {}
 }
 
 /// A write re-renders `status.md` with the writer's carry for the PR its verdict judges and none for the task's other
@@ -554,12 +555,12 @@ fn a_write_asks_the_carry_only_about_the_pr_it_judges() {
         format!("https://github.com/{REPO}/pull/11"),
     ] {
         let link = PrLinked {
-            url: url.clone(),
+            url: pull(&url),
             author: String::new(),
         };
         folder.append(&task.id, &developer, link.into(), None).expect("a link");
         let review = Verdict {
-            subject: url,
+            subject: subject(&url),
             ..verdict_of("developer", Decision::Approve)
         };
         folder
@@ -580,9 +581,12 @@ fn a_write_asks_the_carry_only_about_the_pr_it_judges() {
         asked.0
     };
     let asked = write(verdict("developer", Decision::Approve));
-    assert!(!asked.is_empty() && asked.iter().all(|url| url == URL), "{asked:?}");
+    assert!(
+        !asked.is_empty() && asked.iter().all(|pr| *pr == pull(URL)),
+        "{asked:?}"
+    );
     let pinned = Pinned { commit: "a".repeat(40) };
-    assert_eq!(write(pinned.into()), Vec::<String>::new());
+    assert_eq!(write(pinned.into()), []);
 }
 
 /// A verdict is written though GitHub does not tell what its PR's head carries, and `status.md` says that whom the PR
@@ -687,7 +691,7 @@ fn the_status_links_the_thread_and_says_whose_turn() {
     let folder = TaskFolder::open();
     let task = folder.staffed();
     let message = Message {
-        subject: URL.into(),
+        subject: subject(URL),
         sha: HEAD.into(),
         role: "security-auditor".into(),
         required: Vec::new(),

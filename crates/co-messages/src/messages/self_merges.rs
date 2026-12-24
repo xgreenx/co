@@ -1,0 +1,105 @@
+//! The merges the daemon started by itself, as the log holds them: what each was started on, and how it ended.
+
+use std::fmt;
+
+use co_core::{PullRequestRef, Repo, Sha};
+use co_github::{Act, Seen};
+use co_store::called::called;
+use serde::{Deserialize, Serialize};
+
+use crate::messages::record::{Merged, SelfMergeEnded, SelfMergeStarted};
+
+/// One merge the daemon started.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct StartedMerge {
+    /// Its start.
+    pub start: SelfMergeStarted,
+    /// How it ended; none while nobody knows, as after a stop of the daemon in the middle.
+    pub ended: Option<SelfMergeEnded>,
+    /// The commit it made on its base; none until the pull request's merge at its head is logged.
+    pub commit: Option<String>,
+}
+
+impl fmt::Display for StartedMerge {
+    /// The pull request, its head, how it ended, the commit it made, whose account GitHub shows and whose approves
+    /// counted.
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let StartedMerge { start, ended, commit } = self;
+        if let Some(pr) = start.pr() {
+            write!(f, "{pr} at {}: ", start.act.head())?;
+        }
+        match ended.as_ref().map(|ended| &ended.seen) {
+            Some(Seen::Done { by, .. }) => {
+                f.write_str("merged")?;
+                if let Some(commit) = commit {
+                    write!(f, " as {commit}")?;
+                }
+                if let Some(by) = by {
+                    write!(f, " by {by}")?;
+                }
+            }
+            Some(Seen::NotDone { why }) => write!(f, "not merged ({})", why.trim_end())?,
+            Some(Seen::Unknown { why, .. }) => write!(f, "nobody can tell ({})", why.trim_end())?,
+            Some(Seen::Runs { .. }) | None => f.write_str("started, its end is not known yet")?,
+        }
+        let approved: Vec<String> = start.approved.iter().map(|name| called(name).to_string()).collect();
+        write!(f, "; approved by {}", approved.join(", "))
+    }
+}
+
+/// Those of the whole log, in the order started.
+#[derive(Debug, Default)]
+pub(crate) struct SelfMerges(Vec<StartedMerge>);
+
+impl SelfMerges {
+    pub(crate) fn started(&mut self, start: &SelfMergeStarted) {
+        self.0.push(StartedMerge {
+            start: start.clone(),
+            ended: None,
+            commit: None,
+        });
+    }
+
+    /// `ended` is of the last one started on its pull request.
+    pub(crate) fn ended(&mut self, ended: &SelfMergeEnded) {
+        let last = self.0.iter_mut().rfind(|merge| merge.start.pr() == Some(&ended.pr));
+        if let Some(last) = last {
+            last.ended = Some(ended.clone());
+        }
+    }
+
+    /// The pull request of `merged` merged, whoever did it.
+    pub(crate) fn merged(&mut self, merged: &Merged) {
+        let last = self.0.iter_mut().rfind(|merge| merge.start.pr() == Some(&merged.pr));
+        if let Some(last) = last.filter(|last| last.start.act.head().as_str() == merged.head) {
+            last.commit = Some(merged.commit.clone());
+        }
+    }
+
+    pub(crate) fn iter(&self) -> impl Iterator<Item = &StartedMerge> {
+        self.0.iter()
+    }
+
+    pub(crate) fn open(&self) -> impl Iterator<Item = &StartedMerge> {
+        self.0.iter().filter(|merge| merge.ended.is_none())
+    }
+
+    /// Whether one was ever started on `pr` at `head`.
+    pub(crate) fn was_started(&self, pr: &PullRequestRef, head: &Sha) -> bool {
+        self.0
+            .iter()
+            .any(|merge| merge.start.pr() == Some(pr) && merge.start.act.head() == head)
+    }
+
+    /// Whether one in `repo` has not ended.
+    pub(crate) fn runs_in(&self, repo: &Repo) -> bool {
+        self.open().any(|merge| merge.start.act.repo() == repo)
+    }
+}
+
+impl SelfMergeStarted {
+    /// The pull request it merges.
+    pub fn pr(&self) -> Option<&PullRequestRef> {
+        Act::pr(&self.act)
+    }
+}

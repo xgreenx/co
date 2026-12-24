@@ -267,11 +267,8 @@ fn a_row_names_a_file_of_the_folder_a_pace_and_a_name_of_its_own() {
     }
     assert!(row("a", "daily").is_err());
 
-    let missing = Check::all(&Checkout::new().build()).expect_err("no file");
-    assert!(
-        missing.to_string().starts_with("checks.toml is unreadable: "),
-        "{missing}"
-    );
+    let missing = Check::all(&Checkout::new().build()).expect("no file is no check");
+    assert_eq!(missing.len(), 0);
     let twice = checkout.load(&format!("{ROWS}{ROWS}")).expect_err("two of a name");
     assert_eq!(twice, "checks.toml: two checks are named disk");
     assert_eq!(checkout.load("# None.\n").map(|checks| checks.len()), Ok(0));

@@ -7,7 +7,9 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use co_core::daemon::{Route, Serves};
-use co_core::{At, Body, Group, Orbit, PrState, PullRequestRef, Refusal, RouteName, StaffLimits, StoreJson, TaskId};
+use co_core::{
+    At, Body, Group, Orbit, PrState, PullRequestRef, Refusal, Refuses, RouteName, StaffLimits, StoreJson, TaskId,
+};
 use co_github::LinkState;
 use co_github::github::{ByPr, GitHub};
 use indexmap::IndexMap;
@@ -109,7 +111,7 @@ pub struct Member {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Pr {
     /// Its link.
-    pub url: String,
+    pub url: PullRequestRef,
     /// The member that linked it.
     pub author: String,
     /// When it was last linked.
@@ -192,7 +194,7 @@ impl Listed {
     /// `task` as the board shows it, its seats held by the standing members in `standing`.
     pub fn of(task: &Task, standing: &Seating) -> Listed {
         let place = task.place();
-        let mut linked: IndexMap<&str, At> = IndexMap::new();
+        let mut linked: IndexMap<&PullRequestRef, At> = IndexMap::new();
         for event in &task.events {
             if let Body::PrLinked(link) = &event.body {
                 linked.insert(&link.url, event.at);
@@ -220,7 +222,7 @@ impl Listed {
                 Some(Pr {
                     url: url.clone(),
                     author: author.clone(),
-                    linked: *linked.get(url.as_str())?,
+                    linked: *linked.get(url)?,
                     turn: turn?,
                     seats: seats.into_iter().map(ListedSeat::from).collect(),
                     rounds: task.rounds(url),
@@ -269,11 +271,7 @@ pub enum BoardError {
     Questions(#[from] Refusal),
 }
 
-impl From<BoardError> for Refusal {
-    fn from(error: BoardError) -> Refusal {
-        Refusal::new(error.to_string())
-    }
-}
+impl Refuses for BoardError {}
 
 /// The store's tasks in the order `co task list` prints them: the open ones by orbit, then the closed ones by id.
 struct Lineup {
@@ -358,8 +356,8 @@ impl Links {
     pub(crate) fn of<'t>(github: &dyn GitHub, tasks: impl IntoIterator<Item = &'t Task>) -> Links {
         let prs: Vec<PullRequestRef> = tasks
             .into_iter()
-            .flat_map(|task| task.prs.keys().filter(|url| !task.merged(url)))
-            .filter_map(|url| url.parse().ok())
+            .flat_map(|task| task.prs.keys().filter(|pr| !task.merged(pr)))
+            .cloned()
             .collect();
         Links(github.links(&prs).unwrap_or_else(|error| {
             tracing::warn!(%error, "co-store: the table shows each PR by its turn, without GitHub's state");
@@ -371,21 +369,17 @@ impl Links {
     pub(crate) fn lines(&self, task: &Task) -> Vec<(bool, String)> {
         let mut carry = NoCarry;
         let mut turns = task.turns(&mut carry);
-        let line = |url: &String| {
-            let state = match task.merged(url) {
+        let line = |pr: &PullRequestRef| {
+            let state = match task.merged(pr) {
                 true => Some(PrState::Merged),
-                false => url
-                    .parse()
-                    .ok()
-                    .and_then(|pr: PullRequestRef| self.0.get(&pr))
-                    .map(|link| link.state),
+                false => self.0.get(pr).map(|link| link.state),
             };
             if let Some(state @ (PrState::Merged | PrState::Closed)) = state {
-                return Some((false, format!("  {url}  {state}\n")));
+                return Some((false, format!("  {pr}  {state}\n")));
             }
-            let Ok(turn) = turns.turn(url);
+            let Ok(turn) = turns.turn(pr);
             let turn = turn?;
-            Some((true, format!("  {url}  waiting on {} since {}\n", turn.who, turn.since)))
+            Some((true, format!("  {pr}  waiting on {} since {}\n", turn.who, turn.since)))
         };
         task.prs.keys().filter_map(line).collect()
     }

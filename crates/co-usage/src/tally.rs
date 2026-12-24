@@ -9,6 +9,7 @@ use std::convert::Infallible;
 use std::fs;
 use std::mem;
 use std::path::{Path, PathBuf};
+#[cfg(feature = "test-helpers")]
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
@@ -120,6 +121,7 @@ pub struct Tally {
     piece: u64,
     inner: Mutex<Inner>,
     reader: Mutex<Reader>,
+    #[cfg(feature = "test-helpers")]
     opened: AtomicUsize,
 }
 
@@ -138,13 +140,21 @@ impl Tally {
             piece,
             inner: Mutex::new(Inner::default()),
             reader: Mutex::new(Reader::default()),
+            #[cfg(feature = "test-helpers")]
             opened: AtomicUsize::new(0),
         }
     }
 
     /// How many reads of a log it has made.
+    #[cfg(feature = "test-helpers")]
     pub fn opened(&self) -> usize {
         self.opened.load(Ordering::Relaxed)
+    }
+
+    /// Counts `_reads` of a log, for the suites that ask how many there were.
+    fn count(&self, _reads: usize) {
+        #[cfg(feature = "test-helpers")]
+        self.opened.fetch_add(_reads, Ordering::Relaxed);
     }
 
     fn lock(&self) -> MutexGuard<'_, Inner> {
@@ -152,6 +162,7 @@ impl Tally {
     }
 
     /// The bytes its read buffer holds: none between answers once the first pass ended.
+    #[cfg(feature = "test-helpers")]
     pub fn buffered(&self) -> usize {
         self.reader().capacity()
     }
@@ -237,7 +248,7 @@ impl Tally {
         let grew = inner.mail.grow(&self.places.messages, &mut reader);
         reader.release();
         drop(reader);
-        self.opened.fetch_add(usize::from(grew), Ordering::Relaxed);
+        self.count(usize::from(grew));
     }
 
     /// Loads the kept reads and lists the logs, once: what grew since is left for the first pass.
@@ -264,7 +275,7 @@ impl Tally {
         let todo = self.look(inner);
         inner.pending = todo.into_iter().collect();
         let grew = inner.mail.grow(&self.places.messages, &mut self.reader());
-        self.opened.fetch_add(usize::from(grew), Ordering::Relaxed);
+        self.count(usize::from(grew));
         inner.phase = Phase::Reading;
     }
 
@@ -322,7 +333,7 @@ impl Tally {
     /// Reads one piece of `path` past `cursor`.
     fn grow(&self, path: &Path, cursor: &Cursor) -> Grown {
         let size = fs::symlink_metadata(path).map_or(0, |meta| meta.len());
-        self.opened.fetch_add(1, Ordering::Relaxed);
+        self.count(1);
         cursor.grow(path, size, self.piece, &mut self.reader())
     }
 

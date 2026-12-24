@@ -9,7 +9,7 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use co_core::daemon::{Caller, Handler, Reply, Route};
-use co_core::{At, Clock, CompanySession, MANAGER, Refusal, StaffLimits, TEAM_LEAD};
+use co_core::{At, Clock, CompanyRoles, CompanySession, MANAGER, Refusal, Refuses, StaffLimits, TEAM_LEAD, WATCHER};
 use co_store::called::called;
 use co_store::publish::{LATE, Stall};
 use co_store::store::{Store, StoreError, Unpublished};
@@ -117,6 +117,8 @@ pub enum NoticeError {
     #[error("the notice did not log: {0}")]
     Log(#[from] MailroomError),
 }
+
+impl Refuses for NoticeError {}
 
 impl WakeNotices {
     /// Tells `ask.member` that its wake for `ask.woken`, started at `ask.since`, has ended, and which messages it sent
@@ -294,9 +296,9 @@ impl Handler for WakeNotices {
     }
 }
 
-/// The watcher's own messages to an address, which its timed duties send, logged as Python's `from_watcher` logs
-/// them: the address resolves as `co msg send` resolves it, so a role with standing members reaches one free member and
-/// `manager` every manager. When every recipient is off it goes to the managers.
+/// The watcher's own messages to an address, which its timed duties send: the address resolves as `co msg send`
+/// resolves it, so a role with standing members reaches one free member and `manager` every manager. When every
+/// recipient is off it goes to the managers.
 #[derive(Clone)]
 pub struct WatcherSends {
     /// The daemon's mailroom.
@@ -316,7 +318,27 @@ impl WatcherSends {
     pub fn send(&self, address: &str, text: &str, notice: bool, wake: Wake) -> Result<MessageId, NoticeError> {
         let at: At = self.clock.now().into();
         let reach = self.staff.reach()?;
-        let to = reach.directory.resolve(address)?;
+        // A duty names a role of co's own, which the company may lack or nobody may have today: the managers hear it, once
+        // where the duty tells them the same by their own role.
+        let (address, to) = match reach.directory.resolve(address) {
+            Err(_) if CompanyRoles::known(address) => {
+                let managers = reach.directory.resolve(MANAGER)?;
+                let told = |mailroom: &Mailroom| {
+                    let ids = managers.iter().map(|manager| {
+                        let mut unread = mailroom.inbox(manager).unread();
+                        unread
+                            .find(|sent| sent.sender == WATCHER && sent.text == text)
+                            .map(|sent| sent.id)
+                    });
+                    ids.collect::<Option<Vec<_>>>()?.into_iter().max()
+                };
+                if let Some(id) = self.room.read(told) {
+                    return Ok(id);
+                }
+                (MANAGER, managers)
+            }
+            to => (address, to?),
+        };
         let (address, to) = match reach.but_off(to, &self.limits) {
             Ok(to) => (address, to),
             Err(_) => (MANAGER, reach.directory.resolve(MANAGER)?),
@@ -344,9 +366,9 @@ impl WatcherSends {
 }
 
 impl WatcherNotice {
-    /// Logs it in `room`'s mailroom, as Python's `notice` and `from_watcher` log one, and says who got it by
-    /// `directory`'s names. A watcher's notice prompts its recipients, so the ringer rings or wakes each as for any
-    /// message due, and a recipient's parked wait counts as rung.
+    /// Logs it in `room`'s mailroom, and says who got it by `directory`'s names. A watcher's notice prompts its
+    /// recipients, so the ringer rings or wakes each as for any message due, and a recipient's parked wait counts as
+    /// rung.
     pub(crate) fn post(self, room: &Room, directory: &Directory) -> Result<SentTo, NoticeError> {
         let sessions: Vec<CompanySession> = self
             .to
@@ -387,7 +409,7 @@ impl WatcherNotice {
     }
 }
 
-/// Python's `HANDOVER`: what the member's session is told once a wake that ran beside it has ended.
+/// What the member's session is told once a wake that ran beside it has ended.
 struct Handover<'a> {
     woken: &'a [MessageId],
     sent: &'a [MessageId],
@@ -410,7 +432,7 @@ impl fmt::Display for Handover<'_> {
     }
 }
 
-/// Python's `sized` text: what the managers are told of a wake that read more context than a compacted one does.
+/// What the managers are told of a wake that read more context than a compacted one does.
 struct Large<'a> {
     name: &'a str,
     member: &'a CompanySession,
@@ -480,7 +502,7 @@ impl fmt::Display for Stalled<'_> {
     }
 }
 
-/// Ids joined by `, `, as Python's `", ".join(ids)` writes them.
+/// Ids joined by `, `.
 struct Ids<'a>(&'a [MessageId]);
 
 impl fmt::Display for Ids<'_> {
@@ -495,7 +517,7 @@ impl fmt::Display for Ids<'_> {
     }
 }
 
-/// A count with commas between groups of three digits, as Python's `{:,}` writes it.
+/// A count with commas between groups of three digits.
 struct Grouped(u64);
 
 impl fmt::Display for Grouped {

@@ -1,7 +1,7 @@
 //! The plan rows of the notes a program could take the place of.
 
+use co_core::NoteId;
 use co_core::company::PROGRAM_REPOSITORY;
-use co_core::{NoteId, Plan};
 use co_fixtures::tasks::AT;
 use co_ledger::Signature;
 use co_ledger::notes::{
@@ -9,6 +9,7 @@ use co_ledger::notes::{
 };
 use co_review::plan::HandFile;
 use co_review::program::{HEADING, SmallTask, built};
+use co_store::Plan;
 use co_store::store::StoreError;
 
 use crate::fixture::{Desk, Outcome};

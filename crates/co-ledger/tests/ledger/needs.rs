@@ -11,7 +11,7 @@ use co_core::company::{
 use co_core::details::Details;
 use co_core::{At, Blocker, Body, Clock, Decision, Message, PrLinked, PrState, PullRequestRef, Resolved, Verdict};
 use co_fixtures::github::{ALL_METHODS, Batch, FakeGitHub, Read, Together};
-use co_fixtures::tasks::{AT as STOPPED, TaskFolder, URL, session, step, verdict_of};
+use co_fixtures::tasks::{AT as STOPPED, TaskFolder, URL, pull, session, step, subject, verdict_of};
 use co_github::github::pull_request::{Account, Label};
 use co_github::{
     Activity, Association, GitHubError, Login, MergeState, MergeStatus, Note, ReviewDecision, SearchHit, SearchKind,
@@ -136,7 +136,7 @@ impl Case {
             .cloned()
             .unwrap_or_else(|| key.to_owned());
         let verdict = Verdict {
-            subject: url.into(),
+            subject: subject(url),
             required: required
                 .iter()
                 .map(|group| group.iter().map(|g| (*g).to_owned()).collect())
@@ -160,7 +160,7 @@ impl Case {
 
     fn link(&self, url: &str) -> Outcome {
         let linked = PrLinked {
-            url: url.into(),
+            url: pull(url),
             author: String::new(),
         };
         self.by("developer", linked, None)
@@ -449,7 +449,7 @@ fn a_done_task_still_names_the_review_requests_it_links_while_they_stay_open() -
     assert_eq!(owning_task(item), case.task);
     let again = case.folder.create("Review again", &session("local_manager")).id;
     let linked = PrLinked {
-        url: URL.into(),
+        url: pull(URL),
         author: String::new(),
     };
     case.on(&again, "developer", linked, None)?;
@@ -497,7 +497,7 @@ mod approved_ours {
     fn after(case: &Case, minutes: i64) -> Result<Needs, Box<dyn Error>> {
         let last = case
             .load()?
-            .thread(URL)
+            .thread(&subject(URL))
             .last()
             .map(|entry| entry.event.at)
             .ok_or("an entry")?;
@@ -508,7 +508,7 @@ mod approved_ours {
     fn after_secs(case: &Case, seconds: i64) -> Result<Needs, Box<dyn Error>> {
         let last = case
             .load()?
-            .thread(URL)
+            .thread(&subject(URL))
             .last()
             .map(|entry| entry.event.at)
             .ok_or("an entry")?;
@@ -565,7 +565,7 @@ mod approved_ours {
         case.github.states.insert(URL.into(), PrState::Open);
         assert_eq!(after(&case, 60)?.approved.len(), 1);
         let pushed = Message {
-            subject: URL.into(),
+            subject: subject(URL),
             sha: "c".repeat(40),
             role: "developer".into(),
             required: vec![vec!["developer".into()], vec!["manager".into()]],
@@ -589,7 +589,7 @@ mod approved_ours {
         );
         let last = case
             .load()?
-            .thread(URL)
+            .thread(&subject(URL))
             .last()
             .map(|entry| entry.event.at)
             .ok_or("an entry")?;

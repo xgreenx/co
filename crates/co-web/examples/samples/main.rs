@@ -6,6 +6,7 @@ mod day;
 mod deploys;
 mod disk;
 mod history;
+mod merges;
 mod roles;
 mod talk;
 mod traffic;
@@ -13,6 +14,7 @@ mod versions;
 mod waits;
 mod wishes;
 
+use co_fixtures::tasks::{pull, subject};
 use std::error::Error;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -40,6 +42,7 @@ use co_page::deploys::DeploysRoute;
 use co_page::disk::DiskRoute;
 use co_page::history::HistoryRoute;
 use co_page::members::{Crew, Crews, MembersRoute};
+use co_page::merges::MergesRoute;
 use co_page::notes::{Learned, LiveNotes, NotesRoute};
 use co_page::roles::RolesRoute;
 use co_page::rows::{Ask, Rows, RowsRoute, TaskPlan};
@@ -88,6 +91,7 @@ fn main() -> Outcome<ExitCode> {
         (MembersRoute::NAME, typescript("members", "Members", &company.crew()?)?),
         (TasksRoute::NAME, typescript("tasks", "Tasks", &company.standing()?)?),
         (RowsRoute::NAME, typescript("rows", "Rows", &company.plan()?)?),
+        (MergesRoute::NAME, typescript("merges", "Merges", &merges::sample()?)?),
         (NotesRoute::NAME, typescript("notes", "Notes", &company.learned()?)?),
         (DayRoute::NAME, typescript("day", "Day", &day::sample()?)?),
         (HistoryRoute::NAME, typescript("past", "Past", &history::sample()?)?),
@@ -457,12 +461,12 @@ impl Company {
     /// Links `url` in `task` as `author` with its own review, and the reviews it needs when it is `approved`.
     fn pull_request(&self, task: &str, url: &str, author: &str, approved: bool) -> Outcome {
         let link = PrLinked {
-            url: url.into(),
+            url: pull(url),
             author: String::new(),
         };
         self.log(task, "2026-05-03T09:00:00+00:00", author, link.into())?;
         let verdict = |role: &str| Verdict {
-            subject: url.into(),
+            subject: subject(url),
             sha: Some(HEAD.into()),
             role: role.into(),
             decision: Decision::Approve,
@@ -476,6 +480,7 @@ impl Company {
             since_base: None,
             since: None,
             since_bytes: 0,
+            unled: false,
         };
         self.log(task, "2026-05-04T09:30:00+00:00", author, verdict("developer").into())?;
         if approved {

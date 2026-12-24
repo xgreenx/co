@@ -20,7 +20,7 @@ use crate::named;
 use crate::orbit::Orbit;
 use crate::pr_state::PrState;
 use crate::row_id::{DecisionId, NoteId, WordId};
-use crate::subject::RunRef;
+use crate::subject::{PullRequestRef, RunRef, Subject};
 
 /// The lines of a JSON lines text. A value may hold a Unicode line break (U+2028) raw, so only `\n` splits.
 pub fn json_lines(text: &str) -> Vec<&str> {
@@ -152,6 +152,10 @@ impl Tags {
 
 fn is_zero(n: &u64) -> bool {
     *n == 0
+}
+
+fn is_false(held: &bool) -> bool {
+    !held
 }
 
 /// A task's creation: its title and the repos it starts in.
@@ -371,7 +375,7 @@ impl fmt::Display for Learned {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PrLinked {
     /// The PR's link.
-    pub url: String,
+    pub url: PullRequestRef,
     /// Its GitHub login when someone outside the company opened it, else empty.
     #[serde(default)]
     pub author: String,
@@ -382,7 +386,7 @@ pub struct PrLinked {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PrOutside {
     /// The PR's link.
-    pub url: String,
+    pub url: PullRequestRef,
     /// The opener's login.
     pub author: String,
 }
@@ -392,7 +396,7 @@ pub struct PrOutside {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PrSettled {
     /// The PR's link.
-    pub url: String,
+    pub url: PullRequestRef,
     /// Merged or closed, or open again.
     pub state: PrState,
 }
@@ -401,9 +405,9 @@ pub struct PrSettled {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PrHeld {
     /// The held PR's link.
-    pub url: String,
+    pub url: PullRequestRef,
     /// The PR it waits on.
-    pub until: String,
+    pub until: PullRequestRef,
 }
 
 /// A linked PR its team lead tagged with an importance of routing.toml: that importance's review groups join the
@@ -411,7 +415,7 @@ pub struct PrHeld {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PrTagged {
     /// The PR's link.
-    pub url: String,
+    pub url: PullRequestRef,
     /// The importance.
     pub importance: String,
     /// The importance's review groups when it was tagged.
@@ -423,7 +427,7 @@ pub struct PrTagged {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PrUntagged {
     /// The PR's link.
-    pub url: String,
+    pub url: PullRequestRef,
     /// The importance.
     pub importance: String,
 }
@@ -432,7 +436,7 @@ pub struct PrUntagged {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Message {
     /// The subject the thread is about.
-    pub subject: String,
+    pub subject: Subject,
     /// The head it was written at.
     pub sha: String,
     /// The writer's role.
@@ -449,7 +453,7 @@ pub struct Message {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Verdict {
     /// The subject: a PR link, a release, a push or `route`.
-    pub subject: String,
+    pub subject: Subject,
     /// The head it judged; none for the route.
     pub sha: Option<String>,
     /// The reviewer's role.
@@ -490,6 +494,9 @@ pub struct Verdict {
     /// The length of the diff since that commit.
     #[serde(default, skip_serializing_if = "is_zero")]
     pub since_bytes: u64,
+    /// Whether the company had no team lead when it was given, so that the manager has the lead's part in the review.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub unled: bool,
 }
 
 impl Verdict {
@@ -618,7 +625,7 @@ pub struct Resolved {
 /// session, by its entry's id, with its words, when it was sent, and the manager's conversation it is in.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Granted {
-    /// The PR's link.
+    /// The PR's link, or the subject of a dispatch or a rerun.
     pub subject: String,
     /// The head.
     pub sha: String,
@@ -637,7 +644,7 @@ pub struct Granted {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ActGranted {
     /// The PR's link.
-    pub subject: String,
+    pub subject: PullRequestRef,
     /// The prompt's entry id.
     pub entry: String,
     /// The prompt's words.
@@ -702,7 +709,7 @@ pub struct Deployed {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Merged {
     /// The PR's link.
-    pub subject: String,
+    pub subject: PullRequestRef,
     /// The head it merges.
     pub sha: String,
     /// The entry of the owner's grant it rests on; empty where none is needed.
@@ -770,6 +777,33 @@ struct Head {
     at: Option<String>,
     #[serde(default)]
     session: Option<String>,
+}
+
+/// What a line is on, as its text.
+#[derive(Deserialize)]
+struct Link {
+    #[serde(default)]
+    url: Option<String>,
+    #[serde(default)]
+    until: Option<String>,
+    #[serde(default)]
+    subject: Option<String>,
+}
+
+impl Link {
+    /// Whether `line` of `kind` is on a text that names no pull request, or no subject.
+    fn misnamed(kind: &str, line: &str) -> bool {
+        fn names_no<T: FromStr>(text: Option<String>) -> bool {
+            text.is_some_and(|text| text.parse::<T>().is_err())
+        }
+        serde_json::from_str(line).is_ok_and(|Link { url, until, subject }| match kind {
+            "pr" | "outside" | "settled" | "tagged" | "untagged" => names_no::<PullRequestRef>(url),
+            "held" => names_no::<PullRequestRef>(url) || names_no::<PullRequestRef>(until),
+            "merged" | "act-granted" => names_no::<PullRequestRef>(subject),
+            "message" | "verdict" => names_no::<Subject>(subject),
+            _ => false,
+        })
+    }
 }
 
 /// A line as written: the head, then the body's own fields.
@@ -893,7 +927,8 @@ impl Event {
     /// needs nothing new.
     pub const VERSION: u32 = 1;
 
-    /// The event on one line; none for a kind this version does not know.
+    /// The event on one line; none for a kind this version does not know, and for a line on a pull request or another
+    /// subject whose link names none: it can be on nothing, and the rest of its log still reads.
     pub fn from_json(line: &str) -> Result<Option<Event>, EventError> {
         let head: Head = serde_json::from_str(line)?;
         match head.v {
@@ -904,8 +939,14 @@ impl Event {
         let Some(kind) = head.kind else {
             return Ok(None);
         };
-        let Some(body) = Body::read(&kind, line)? else {
-            return Ok(None);
+        let body = match Body::read(&kind, line) {
+            Ok(Some(body)) => body,
+            Ok(None) => return Ok(None),
+            Err(error) if Link::misnamed(&kind, line) => {
+                tracing::warn!(%error, kind, "co_core::Event::from_json: a line whose link names nothing is passed over");
+                return Ok(None);
+            }
+            Err(error) => return Err(error.into()),
         };
         let missing = |field| EventError::Envelope {
             kind: kind.clone(),

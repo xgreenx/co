@@ -5,9 +5,7 @@ use co_cli::cmd::ledger::decision::{
     Added, DecisionAdd, DecisionEnd, DecisionFix, DecisionList, DecisionShow, DecisionSort, ReachFlags, Recorded,
     Replaces,
 };
-use co_cli::cmd::ledger::{
-    LedgerError, NeedsArgs, Office, RecallArgs, RemindAdd, RemindCommand, RemindDone, RemindMove,
-};
+use co_cli::cmd::ledger::{NeedsArgs, Office, RecallArgs, RemindAdd, RemindCommand, RemindDone, RemindMove};
 use co_cli::cmd::msg::BodyFile;
 use co_cli::cmd::note::{NoteCommand, NoteEnd, NoteRecheck, Over};
 use co_core::NoteId;
@@ -19,7 +17,7 @@ use co_core::{
 };
 use co_fixtures::github::FakeGitHub;
 use co_fixtures::member_name;
-use co_fixtures::tasks::{TaskFolder, URL, session, verdict_of};
+use co_fixtures::tasks::{TaskFolder, URL, pull, session, subject, verdict_of};
 use co_github::github::pull_request::{Account, Label};
 use co_github::{Association, Login, SearchHit, SearchKind};
 use co_ledger::decisions::{self, Draft, Ends, Ledger, Level, Reach};
@@ -124,7 +122,7 @@ impl Desk {
     }
 
     /// What `run` prints as the member `key` is, or co's refusal.
-    fn by<T>(&self, key: &str, run: impl FnOnce(&Office<'_>) -> Result<T, LedgerError>) -> Result<T, Refusal> {
+    fn by<T>(&self, key: &str, run: impl FnOnce(&Office<'_>) -> Result<T, Refusal>) -> Result<T, Refusal> {
         let session = session(&format!("local_{key}"));
         let office = Office {
             store: self.folder.store(),
@@ -135,7 +133,7 @@ impl Desk {
             decisions_md: self.decisions_md.clone(),
             now: NOW.parse().expect("a moment"),
         };
-        Ok(run(&office)?)
+        run(&office)
     }
 
     /// What `co decision add` recorded for `add` as the member `key`, or co's refusal.
@@ -148,7 +146,7 @@ impl Desk {
         self.by(key, |office| {
             Ok(match add.run(office, daemon)? {
                 Added::Recorded(recorded) => *recorded,
-                Added::Asked(asked) => return Err(Refusal::new(asked.to_string()).into()),
+                Added::Asked(asked) => return Err(Refusal::new(asked.to_string())),
             })
         })
     }
@@ -224,7 +222,7 @@ impl Desk {
     /// `url` linked and approved by every group it requires and by the team lead: its turn is the merge.
     fn to_merge(&self, url: &str) -> Outcome {
         let linked = PrLinked {
-            url: url.into(),
+            url: pull(url),
             author: String::new(),
         };
         self.write("developer", linked, None)?;
@@ -234,7 +232,7 @@ impl Desk {
                 key => key,
             };
             let verdict = Verdict {
-                subject: url.into(),
+                subject: subject(url),
                 required: GROUPS
                     .iter()
                     .map(|group| group.iter().map(|g| (*g).to_owned()).collect())
@@ -1131,37 +1129,34 @@ fn recall_answers_everybody_from_the_live_notes() -> Outcome {
             true,
         ),
     ];
-    desk.folder
-        .store()
-        .write(|write| {
-            for (form, live) in forms {
+    desk.folder.store().write(|write| {
+        for (form, live) in forms {
+            let known = write.read_log(notes::LOG.folder)?.parse::<Notes>()?;
+            let (standing, line) = known.add(form.checked(&desk.config.approvals)?, "dev-1", None, now)?;
+            write.add_lines(notes::LOG.folder, &[line], "note")?;
+            if live {
                 let known = write.read_log(notes::LOG.folder)?.parse::<Notes>()?;
-                let (standing, line) = known.add(form.checked(&desk.config.approvals)?, "dev-1", None, now)?;
+                let (_, line) = known.move_to(
+                    standing.note.id,
+                    Moving {
+                        to: Move::Live {
+                            topic: None,
+                            found: None,
+                            text: None,
+                        },
+                        because: "read",
+                    },
+                    Signature {
+                        by: "reader-1",
+                        at: now,
+                    },
+                    &desk.config.approvals,
+                )?;
                 write.add_lines(notes::LOG.folder, &[line], "note")?;
-                if live {
-                    let known = write.read_log(notes::LOG.folder)?.parse::<Notes>()?;
-                    let (_, line) = known.move_to(
-                        standing.note.id,
-                        Moving {
-                            to: Move::Live {
-                                topic: None,
-                                found: None,
-                                text: None,
-                            },
-                            because: "read",
-                        },
-                        Signature {
-                            by: "reader-1",
-                            at: now,
-                        },
-                        &desk.config.approvals,
-                    )?;
-                    write.add_lines(notes::LOG.folder, &[line], "note")?;
-                }
             }
-            Ok::<_, LedgerError>(())
-        })
-        .map_err(Refusal::from)?;
+        }
+        Ok::<_, Refusal>(())
+    })?;
     let printed = desk.recall(&["what may I clean, the disk is full"], false)?;
     let source = "  source: D-004, docs/decisions.md";
     let nearest = format!("the nearest note of members; it may not answer:\nN-0001 (manager) {disk}\n{source}\n\n");

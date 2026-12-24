@@ -5,7 +5,7 @@ use std::time::Duration;
 use co_core::{Decision, Verdict};
 use co_fixtures::github::{Answer, FakeGitHub, ScriptedGh, opened};
 use co_fixtures::logs::Warnings;
-use co_fixtures::tasks::{HEAD, URL, verdict_of};
+use co_fixtures::tasks::{HEAD, URL, pull, verdict_of};
 use co_github::{Carry, Known};
 use tempfile::TempDir;
 
@@ -27,7 +27,7 @@ fn a_merge_github_has_no_compare_of_carries_nothing_and_warns() {
         .parents_of
         .insert(HEAD.into(), vec!["a".repeat(40), "b".repeat(40)]);
     let mut carry = Carry::new(&github, Known::new(cache.path()), Carry::monotonic());
-    let (heads, said) = Warnings::during(|| carry.heads(URL, HEAD));
+    let (heads, said) = Warnings::during(|| carry.heads(&pull(URL), HEAD));
     assert_eq!(heads.expect("an answer"), Vec::<String>::new());
     assert!(
         said.contains("co_github::Carry::chain") && said.contains(URL) && said.contains(HEAD),
@@ -48,7 +48,7 @@ fn a_pr_github_has_no_compare_of_counts_the_verdict_for_nothing_and_warns() {
         ..verdict_of("reviewer", Decision::Approve)
     };
     let mut carry = Carry::new(&github, Known::new(cache.path()), Carry::monotonic());
-    let (kept, said) = Warnings::during(|| carry.kept(URL, HEAD, &verdict));
+    let (kept, said) = Warnings::during(|| carry.kept(&pull(URL), HEAD, &verdict));
     assert!(!kept.expect("an answer"));
     assert!(
         said.contains("co_github::Carry::kept") && said.contains(URL) && said.contains(HEAD) && said.contains(&given),
@@ -77,7 +77,7 @@ fn an_answer_that_shows_no_lines_is_told_once_for_each_head_and_verdict() {
             (HEAD, "a", "e"),
             (next.as_str(), "a", "c"),
         ] {
-            let kept = carry.kept(URL, head, &verdict(given, base));
+            let kept = carry.kept(&pull(URL), head, &verdict(given, base));
             assert!(!kept.expect("an answer"));
         }
     });
@@ -102,10 +102,10 @@ fn a_base_github_does_not_show_is_told_once_for_each_base() {
     let mut carry = Carry::new(&github, Known::new(cache.path()), Carry::monotonic());
     let (_, said) = Warnings::during(|| {
         for base in ["c", "e", "c"] {
-            assert!(!carry.on_base(URL, &verdict(base)).expect("an answer"));
+            assert!(!carry.on_base(&pull(URL), &verdict(base)).expect("an answer"));
         }
         for before in ["c", "f", "c"] {
-            let holds = carry.reads_on(URL, &verdict(before), &verdict("e"));
+            let holds = carry.reads_on(&pull(URL), &verdict(before), &verdict("e"));
             assert!(!holds.expect("an answer"));
         }
     });
@@ -126,5 +126,5 @@ fn a_gh_that_hangs_does_not_tell_whether_a_verdict_counts() {
         ..verdict_of("reviewer", Decision::Approve)
     };
     let mut carry = Carry::new(&github, Known::new(cache.path()), Carry::monotonic());
-    carry.kept(URL, HEAD, &verdict).expect_err("gh did not answer");
+    carry.kept(&pull(URL), HEAD, &verdict).expect_err("gh did not answer");
 }

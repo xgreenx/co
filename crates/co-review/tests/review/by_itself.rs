@@ -7,12 +7,13 @@ use co_core::company::OWNER_LOGIN;
 use co_core::{Conclusion, Decision, MainRow, MergesWithoutOwner, PrState, PrTagged, PullRequestRef, Refusal, Verdict};
 use co_fixtures::github::{FakeGitHub, TRUNK};
 use co_fixtures::pr;
-use co_fixtures::tasks::{HEAD, REPO, URL, verdict_of};
+use co_fixtures::tasks::{HEAD, REPO, URL, pull, verdict_of};
 use co_github::{
-    Committed, IssueText, JobAttempt, Login, MergeStatus, Note, RollupState, RunStatus, Touched, WorkflowRun,
+    Act, Committed, IssueText, JobAttempt, Login, MergeStatus, Note, RollupState, RunStatus, Touched, WorkflowRun,
 };
 use co_messages::messages::record::{ByItself, MergeLine};
-use co_review::by_itself::{Leaves, MergeLines};
+use co_messages::msg::self_merge::Standing;
+use co_review::by_itself::{Found, Leaves, MergeLines};
 use co_store::roster::Change;
 
 use crate::fixture::{Desk, Outcome, RUN, Told};
@@ -154,18 +155,56 @@ impl Complete {
         Ok(self.github.touched.get_mut(URL).ok_or("who touched PR 9")?)
     }
 
+    /// The owner stops all work.
+    fn stop_all_work(&mut self) -> Outcome {
+        self.desk.staff(Change::Held {
+            at: SINCE.parse()?,
+            entry: "P-1".to_owned(),
+            words: "stop".to_owned(),
+        })
+    }
+
+    /// The team lead asks for changes at its head.
+    fn ask_changes(&mut self) -> Outcome {
+        let changes = Verdict {
+            sha: Some(HEAD.to_owned()),
+            ..verdict_of("team-lead", Decision::Changes)
+        };
+        self.desk.write_as("team-lead", changes)
+    }
+
+    /// A member holds it.
+    fn hold(&mut self) -> Outcome {
+        self.desk.holds.0.replace(Some(vec![Told::hold()?]));
+        Ok(())
+    }
+
     /// What keeps it from merging by itself, each in words.
-    fn leaves(&self) -> Outcome<Vec<String>> {
+    fn found(&self) -> Outcome<Found> {
         let mut co = self.desk.co("manager");
-        let found = co.by_itself(&self.github, &self.lines, &self.mains, &self.pr.parse()?)?;
-        Ok(found.leaves.iter().map(Leaves::to_string).collect())
+        Ok(co.by_itself(&self.github, &self.lines, &self.mains, &self.pr.parse()?)?)
+    }
+
+    fn leaves(&self) -> Outcome<Vec<String>> {
+        Ok(Complete::told(&self.found()?))
+    }
+
+    /// What `co self-merge try` finds.
+    fn tried(&self) -> Outcome<Found> {
+        let mut co = self.desk.co("manager");
+        Ok(co.tried(&self.github, &self.lines, &self.mains, &self.pr.parse()?)?)
+    }
+
+    fn told(found: &Found) -> Vec<String> {
+        found.leaves.iter().map(Leaves::to_string).collect()
     }
 }
 
 /// A change to a complete request.
 type Edit = fn(&mut Complete) -> Outcome;
 
-/// Break: leave out any one reason, and its request merges by itself.
+/// Without a line each reason that is not of the line is told too, and nothing merges. Break: leave out any one reason,
+/// and its request merges by itself; or end `Company::tried` at the missing line.
 #[test]
 fn each_reason_alone_keeps_a_complete_request_from_merging_by_itself() -> Outcome {
     assert_eq!(Complete::open()?.leaves()?, Vec::<String>::new());
@@ -195,13 +234,9 @@ fn each_reason_alone_keeps_a_complete_request_from_merging_by_itself() -> Outcom
             request.github.issue_texts.insert(URL.to_owned(), text);
             Ok(())
         }),
-        ("all work is held by", |request| {
-            request.desk.staff(Change::Held {
-                at: SINCE.parse()?,
-                entry: "P-1".to_owned(),
-                words: "stop".to_owned(),
-            })
-        }),
+    ];
+    let others: &[(&str, Edit)] = &[
+        ("all work is held by", Complete::stop_all_work),
         ("is a draft", |request| {
             request.github.ci.get_mut(URL).ok_or("PR 9's checks")?.draft = true;
             Ok(())
@@ -209,6 +244,16 @@ fn each_reason_alone_keeps_a_complete_request_from_merging_by_itself() -> Outcom
         ("working out whether it merges", |request| {
             let merge = request.github.merge_state.get_mut(URL).ok_or("PR 9's merge state")?;
             merge.status = MergeStatus::Unknown;
+            Ok(())
+        }),
+        ("not the repo's default branch", |request| {
+            let merge = request.github.merge_state.get_mut(URL).ok_or("PR 9's merge state")?;
+            merge.into_default = false;
+            Ok(())
+        }),
+        ("its base", |request| {
+            let merge = request.github.merge_state.get_mut(URL).ok_or("PR 9's merge state")?;
+            merge.stacked_on = Some(SECOND.parse()?);
             Ok(())
         }),
         ("allows no squash", |request| {
@@ -228,17 +273,8 @@ fn each_reason_alone_keeps_a_complete_request_from_merging_by_itself() -> Outcom
             request.github.ci.get_mut(URL).ok_or("PR 9's checks")?.state = None;
             Ok(())
         }),
-        ("asked", |request| {
-            let changes = Verdict {
-                sha: Some(HEAD.to_owned()),
-                ..verdict_of("team-lead", Decision::Changes)
-            };
-            request.desk.write_as("team-lead", changes)
-        }),
-        ("drops the old column", |request| {
-            *request.desk.holds.0.borrow_mut() = Some(vec![Told::hold()?]);
-            Ok(())
-        }),
+        ("asked", Complete::ask_changes),
+        ("drops the old column", Complete::hold),
         ("a fork", |request| {
             request.github.ci.get_mut(URL).ok_or("PR 9's checks")?.cross = true;
             Ok(())
@@ -294,25 +330,40 @@ fn each_reason_alone_keeps_a_complete_request_from_merging_by_itself() -> Outcom
             };
             request.desk.write_as("manager", asks)
         }),
-        ("no task links it", |request| {
-            request.pr = SECOND;
-            Ok(())
-        }),
         ("tagged security", |request| {
             let tag = PrTagged {
-                url: URL.to_owned(),
+                url: pull(URL),
                 importance: "security".to_owned(),
                 groups: Vec::new(),
             };
             request.desk.write_as("team-lead", tag)
         }),
     ];
-    for (why, change) in cases {
+    for (why, change) in cases.iter().chain(others) {
         let mut request = Complete::open()?;
         change(&mut request)?;
         let leaves = request.leaves()?;
         assert!(leaves.iter().any(|told| told.contains(why)), "{why}: {leaves:?}");
+        assert_eq!(Complete::told(&request.tried()?), leaves);
     }
+    let missing = "its author has no merge line open on it";
+    for (why, change) in others {
+        let mut request = Complete::open()?;
+        change(&mut request)?;
+        request.lines = Lines(BTreeMap::new());
+        assert_eq!(request.leaves()?.len(), 1, "{why}");
+        let tried = request.tried()?;
+        assert!(tried.merge.is_none(), "{why}");
+        let told = Complete::told(&tried);
+        assert!(told.iter().any(|told| told.contains(why)), "{why}: {told:?}");
+        assert_eq!(told[0], missing, "{why}");
+    }
+    let mut bare = Complete::open()?;
+    bare.lines = Lines(BTreeMap::new());
+    assert_eq!(Complete::told(&bare.tried()?), [missing]);
+    let mut unlinked = Complete::open()?;
+    unlinked.pr = SECOND;
+    assert_eq!(unlinked.leaves()?, ["no task links it"]);
     let mut old = Complete::open()?;
     let note = comment("eve", false, BEFORE, None)?;
     old.touched()?.notes.push(note);
@@ -514,6 +565,116 @@ fn a_line_waits_until_each_request_it_names_is_merged() -> Outcome {
     assert_eq!(told(PrState::Open, &[(SECOND, &[THIRD]), (THIRD, &[URL])])?, circle);
     let beside = told(PrState::Open, &[(SECOND, &[THIRD]), (THIRD, &[SECOND])])?;
     assert_eq!(beside, [format!("it merges after {SECOND}, which is open")]);
+    Ok(())
+}
+
+/// Breaks: name another head or base than were judged; tell a member of what only takes time; let what takes time hide
+/// for good behind what somebody clears; or take a repository that merges none by itself for one with something to clear.
+#[test]
+fn a_line_merges_waits_for_time_or_for_somebody_or_is_merged_by_hand() -> Outcome {
+    let Standing::Merges(complete) = Complete::open()?.found()?.standing() else {
+        return Err("a complete one merges".into());
+    };
+    assert_eq!(complete.line, line(URL, &[])?);
+    assert!(
+        matches!(&complete.act, Act::Merge { pr, head, base, approves: false, .. }
+            if pr.to_string() == URL && head.as_str() == HEAD && base == "main"),
+        "{:?}",
+        complete.act
+    );
+    assert!(!complete.approved.is_empty());
+
+    let waits: [(Edit, Standing); 3] = [
+        (
+            |request| {
+                request.line()?.by_itself = line(URL, &[SECOND])?.by_itself;
+                request.github.states.insert(SECOND.to_owned(), PrState::Open);
+                Ok(())
+            },
+            Standing::Waits,
+        ),
+        (
+            |request| {
+                request.github.ci.get_mut(URL).ok_or("PR 9's checks")?.state = Some(RollupState::Pending);
+                Ok(())
+            },
+            Standing::Runs,
+        ),
+        (
+            |request| {
+                let merge = request.github.merge_state.get_mut(URL).ok_or("PR 9's merge state")?;
+                merge.status = MergeStatus::Unknown;
+                Ok(())
+            },
+            Standing::Untold,
+        ),
+    ];
+    for (change, standing) in waits {
+        let mut request = Complete::open()?;
+        change(&mut request)?;
+        assert_eq!(request.found()?.standing(), standing);
+    }
+
+    let mut closed = Complete::open()?;
+    closed.line()?.by_itself = line(URL, &[SECOND])?.by_itself;
+    closed.github.states.insert(SECOND.to_owned(), PrState::Closed);
+    let why = format!("it merges after {SECOND}, which was closed unmerged (its author clears it)");
+    let left = Standing::Left {
+        why: vec![why],
+        base: false,
+    };
+    assert_eq!(closed.found()?.standing(), left);
+
+    let mut red = Complete::open()?;
+    red.pushes("ci.yml", vec![pushed(2, "ci.yml", Conclusion::Failure)?]);
+    red.runs_jobs(2, vec![job("ci", true, Conclusion::Failure)]);
+    let standing = red.found()?.standing();
+    assert!(matches!(&standing, Standing::Left { base: true, .. }), "{standing:?}");
+
+    let mut conflict = Complete::open()?;
+    conflict.github.ci.get_mut(URL).ok_or("PR 9's checks")?.state = Some(RollupState::Pending);
+    let merge = conflict.github.merge_state.get_mut(URL).ok_or("PR 9's merge state")?;
+    merge.status = MergeStatus::Dirty;
+    let left = Standing::Left {
+        why: vec![
+            format!("{URL} does not merge: conflicts. (its author clears it)"),
+            "checks still running (read it, then merge by hand or have it cleared)".to_owned(),
+        ],
+        base: false,
+    };
+    assert_eq!(conflict.found()?.standing(), left, "it does not wait for those checks");
+
+    let mut unlisted = Complete::open()?;
+    unlisted.desk = Desk::open()?.approved(URL)?;
+    assert_eq!(unlisted.found()?.standing(), Standing::ByHand);
+    Ok(())
+}
+
+/// Breaks: leave out any one of these reads at the last look.
+#[test]
+fn what_the_store_takes_in_while_github_is_read_stops_a_complete_one() -> Outcome {
+    let words: [(&str, Edit); 3] = [
+        ("all work is held by", Complete::stop_all_work),
+        ("Held while the merges ran", Complete::hold),
+        ("team-lead", Complete::ask_changes),
+    ];
+    for (word, comes) in words {
+        let mut request = Complete::open()?;
+        let Standing::Merges(complete) = request.found()?.standing() else {
+            return Err("a complete one merges".into());
+        };
+        request
+            .desk
+            .co("manager")
+            .unstopped_by_itself(&request.github, &complete)?;
+        comes(&mut request)?;
+        let stopped = request
+            .desk
+            .co("manager")
+            .unstopped_by_itself(&request.github, &complete);
+        let why = stopped.err().ok_or(word)?.to_string();
+        assert!(why.contains(word), "{word}: {why}");
+    }
     Ok(())
 }
 

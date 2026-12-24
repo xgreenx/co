@@ -1,8 +1,7 @@
-//! `msg.wait`: what `co msg wait` polls for. A poll answers the caller's unread messages once one of them is due, by
-//! Python's `Messages.settled`, or none once the poll's time is up. A message unread when the wait starts ends it
-//! [`LOOK`] later, which leaves the hook of the call that started the wait the time to deliver it. A message still
-//! unread once due ends the wait, but one whose text its conversation holds by then ends none: the model read it, or is
-//! about to.
+//! `msg.wait`: what `co msg wait` polls for. A poll answers the caller's unread messages once one of them is due, or
+//! none once the poll's time is up. A message unread when the wait starts ends it [`LOOK`] later, which leaves the hook
+//! of the call that started the wait the time to deliver it. A message still unread once due ends the wait, but one
+//! whose text its conversation holds by then ends none: the model read it, or is about to.
 
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -96,10 +95,10 @@ impl Wait {
         }
     }
 
-    /// One look at the asking member's unread messages at `now`, as Python's `settled`: the heard ones, once one that
-    /// prompts is past the member's quiet window and [`GRACE`], or at once when `all` are due, while neither a stop nor
-    /// a wake keeps the member. A notice that rides never ends a wait alone, and rides with one that does: while no
-    /// message that prompts is unread, nothing of the company is read.
+    /// One look at the asking member's unread messages at `now`: the heard ones, once one that prompts is past the
+    /// member's quiet window and [`GRACE`], or at once when `all` are due, while neither a stop nor a wake keeps the
+    /// member. A notice that rides never ends a wait alone, and rides with one that does: while no message that prompts
+    /// is unread, nothing of the company is read.
     fn look(&self, asking: &Asking, unread: Vec<Sent>, now: Timestamp, all: bool) -> Look {
         if !unread.iter().any(Sent::prompts) {
             return Look::Until(None);

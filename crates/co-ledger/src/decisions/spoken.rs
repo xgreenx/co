@@ -23,7 +23,7 @@ pub struct Spoken {
 impl Spoken {
     /// Refused when one of `decisions` stands on it already, but for those `anew` names, which the new one records
     /// anew, and when one stands on another sentence under its number.
-    pub(super) fn unused<'d>(
+    pub(crate) fn unused<'d>(
         &self,
         decisions: impl Iterator<Item = &'d Decision>,
         anew: &BTreeSet<DecisionId>,

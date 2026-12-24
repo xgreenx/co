@@ -5,13 +5,16 @@ use std::collections::BTreeSet;
 use std::slice;
 
 use co_core::{At, ByHand, Changed, MainRow, PrState, PullRequestRef, Refusal, Repo, RunRef, Sha};
-use co_github::{Committed, Ended, Gate, GitHub, GitHubError, Login, MergeStatus, Note, RequiredChecks, Touched};
+use co_github::{
+    Act, Committed, Ended, Gate, GitHub, GitHubError, Login, MergeStatus, Note, RequiredChecks, RollupState, Touched,
+};
 use co_messages::messages::record::{ByItself, MergeLine};
+use co_messages::msg::self_merge::{Complete, Standing};
 use co_store::task::Tasks as _;
 use thiserror::Error;
 
 use crate::company::{Company, CompanyError};
-use crate::merge::{MergeRequest, Stop};
+use crate::merge::{MergeRequest, Stop, StopKind};
 use crate::state::State;
 
 /// Who tells the merge lines.
@@ -50,6 +53,9 @@ pub enum Leaves {
     /// The owner stopped all work.
     #[error("all work is {0}")]
     Work(String),
+    /// Checks run or have yet to start.
+    #[error("its checks still run")]
+    Running,
     /// GitHub has not worked out whether it merges.
     #[error("GitHub is working out whether it merges")]
     Unsettled,
@@ -122,6 +128,43 @@ pub enum Leaves {
 }
 
 impl Leaves {
+    /// Whether it is of the branch the request goes into, not of the request.
+    fn of_base(&self) -> bool {
+        matches!(self, Leaves::Red { .. } | Leaves::Unwatched(_) | Leaves::Unsaid { .. })
+    }
+
+    /// Who clears it.
+    fn clears(&self) -> &'static str {
+        match self {
+            Leaves::Unlinked
+            | Leaves::NoLine
+            | Leaves::NoWord
+            | Leaves::NoCommit(_)
+            | Leaves::Closed(_)
+            | Leaves::Circle(_)
+            | Leaves::Headless(_) => "its author clears it",
+            Leaves::Stop(stop) => match stop.kind {
+                StopKind::ForGood | StopKind::Draft | StopKind::Run => "its author clears it",
+                StopKind::Held => "who holds it lets it go",
+                StopKind::Review => "a reviewer clears it",
+                StopKind::Company | StopKind::ToRead => "read it, then merge by hand or have it cleared",
+                StopKind::Approval => "the approval clears it",
+            },
+            Leaves::Owner(_) => "the owner merges it",
+            Leaves::Red { .. } | Leaves::Unsaid { .. } => "a run that passes there clears it",
+            Leaves::Unwatched(_) => "a row in runs.toml clears it",
+            Leaves::After(_) | Leaves::Work(_) | Leaves::Unsettled | Leaves::Running => "it passes",
+            Leaves::Joint
+            | Leaves::Method(_)
+            | Leaves::ByHand(_)
+            | Leaves::Fork
+            | Leaves::Commit { .. }
+            | Leaves::Person { .. }
+            | Leaves::Stranger { .. }
+            | Leaves::Unchecked => "it merges by hand",
+        }
+    }
+
     /// What the checks on the default branch of `repo` leave to a person, as `mains` names them: of each workflow, the
     /// last run that says something of its files. One that was cancelled, got no machine or still goes on says nothing.
     /// A job that is `spared` keeps nothing, and hides no older run while another job of its own did not pass.
@@ -210,6 +253,45 @@ pub struct Found {
     pub line: Option<MergeLine>,
     /// All that keeps it from merging by itself; it may where there is nothing.
     pub leaves: Vec<Leaves>,
+    /// The merge that nothing keeps back once `leaves` is empty; none where it was not read as far.
+    pub merge: Option<Complete>,
+}
+
+impl Found {
+    /// One that nothing was read of beyond `leaves`.
+    fn short(line: Option<MergeLine>, leaves: Vec<Leaves>) -> Found {
+        Found {
+            line,
+            leaves,
+            merge: None,
+        }
+    }
+
+    /// What becomes of the line. What passes by itself is told of nobody, and what else there is once it has passed.
+    pub fn standing(self) -> Standing {
+        let Found { leaves, merge, .. } = self;
+        if leaves
+            .iter()
+            .any(|why| matches!(why, Leaves::NoWord | Leaves::ByHand(ByHand::Repo(_))))
+        {
+            return Standing::ByHand;
+        }
+        match merge {
+            Some(complete) if leaves.is_empty() => Standing::Merges(Box::new(complete)),
+            _ if leaves
+                .iter()
+                .any(|why| matches!(why, Leaves::Work(_) | Leaves::Unsettled)) =>
+            {
+                Standing::Untold
+            }
+            _ if leaves.iter().any(|why| matches!(why, Leaves::After(_))) => Standing::Waits,
+            _ if leaves.iter().any(|why| matches!(why, Leaves::Running)) => Standing::Runs,
+            _ => Standing::Left {
+                base: leaves.iter().any(Leaves::of_base),
+                why: leaves.iter().map(|why| format!("{why} ({})", why.clears())).collect(),
+            },
+        }
+    }
 }
 
 impl Company<'_> {
@@ -223,21 +305,14 @@ impl Company<'_> {
         mains: &[MainRow],
         pr: &PullRequestRef,
     ) -> Result<Found, CompanyError> {
-        let url = pr.to_string();
         let listing = self.store.tasks()?;
-        let Some(task) = listing.task_of(&url) else {
-            return Ok(Found {
-                line: None,
-                leaves: vec![Leaves::Unlinked],
-            });
+        let Some(task) = listing.task_of(&pr.into()) else {
+            return Ok(Found::short(None, vec![Leaves::Unlinked]));
         };
-        let author = task.prs.get(&url);
+        let author = task.prs.get(pr);
         let line = lines.last(pr)?.into_iter().rfind(|line| Some(&line.by) == author);
         let Some(line) = line else {
-            return Ok(Found {
-                line: None,
-                leaves: vec![Leaves::NoLine],
-            });
+            return Ok(Found::short(None, vec![Leaves::NoLine]));
         };
         let mut leaves = Vec::new();
         match &line.by_itself {
@@ -247,52 +322,131 @@ impl Company<'_> {
         if line.joint {
             leaves.push(Leaves::Joint);
         }
-        if let Some(hold) = &self.staff()?.hold {
-            leaves.push(Leaves::Work(hold.to_string()));
-        }
-        let tags = task.tags.get(&url).map(Vec::as_slice).unwrap_or_default();
-        leaves.extend(self.judged(github, mains, &line, tags)?);
+        leaves.extend(self.all_stopped()?);
+        let Ok(sha) = line.sha.parse::<Sha>() else {
+            leaves.push(Leaves::NoCommit(line.sha.clone()));
+            return Ok(Found::short(Some(line), leaves));
+        };
+        let state = self.state(github, pr)?;
+        let (judged, act) = self.judged(github, mains, &Self::request(&line, sha), &state)?;
+        leaves.extend(judged);
+        let merge = act.map(|act| Complete {
+            line: line.clone(),
+            act,
+            approved: state.approved.by,
+        });
         Ok(Found {
             line: Some(line),
             leaves,
+            merge,
         })
     }
 
-    /// What `line`'s request leaves to a person at the head it names, tagged with the importances `tags`, where `mains`
-    /// names the checks on each default branch.
-    fn judged(
+    /// As [`Company::by_itself`], and where `pr` has no line to judge, what else keeps it at its head as it stands. Such a
+    /// request never merges by itself: `leaves` holds the missing line, and `merge` is none.
+    pub fn tried(
         &mut self,
         github: &impl GitHub,
+        lines: &impl MergeLines,
         mains: &[MainRow],
-        line: &MergeLine,
-        tags: &[String],
-    ) -> Result<Vec<Leaves>, CompanyError> {
-        let Ok(sha) = line.sha.parse::<Sha>() else {
-            return Ok(vec![Leaves::NoCommit(line.sha.clone())]);
-        };
-        let pr = &line.pr;
+        pr: &PullRequestRef,
+    ) -> Result<Found, CompanyError> {
+        let Found {
+            line,
+            mut leaves,
+            merge,
+        } = self.by_itself(github, lines, mains, pr)?;
+        if line.is_some() {
+            return Ok(Found { line, leaves, merge });
+        }
+        leaves.extend(self.all_stopped()?);
+        let state = self.state(github, pr)?;
+        let head = &state.standing.ci.head;
+        let sha = head
+            .parse()
+            .map_err(|_| Refusal::new(format!("GitHub names no commit as the head of {pr}: {head:?}.")))?;
         let request = MergeRequest {
             pr: pr.clone(),
+            sha,
+            joint: false,
+            unnamed: None,
+            read: None,
+        };
+        leaves.extend(self.judged(github, mains, &request, &state)?.0);
+        Ok(Found::short(None, leaves))
+    }
+
+    /// The owner's stop of all work, while it stands.
+    fn all_stopped(&self) -> Result<Option<Leaves>, CompanyError> {
+        Ok(self.staff()?.hold.as_ref().map(|hold| Leaves::Work(hold.to_string())))
+    }
+
+    /// Refused where the store holds something against `complete` by now: all work was stopped, or its request was held,
+    /// went to the owner or got a `changes` while GitHub was read.
+    pub fn unstopped_by_itself(&self, github: &impl GitHub, complete: &Complete) -> Result<(), CompanyError> {
+        let Complete { line, act, .. } = complete;
+        if let Some(hold) = &self.staff()?.hold {
+            return Err(Refusal::new(format!("{} is not merged, all work is {hold}.", line.pr)).into());
+        }
+        self.unstopped_since(github, &Self::request(line, act.head().clone()))
+    }
+
+    /// The merge at `sha` that `line` asks for.
+    fn request(line: &MergeLine, sha: Sha) -> MergeRequest {
+        MergeRequest {
+            pr: line.pr.clone(),
             sha,
             joint: line.joint,
             unnamed: line.unnamed.clone(),
             read: None,
-        };
-        let state = self.state(github, pr)?;
+        }
+    }
+
+    /// What `request`, which stands as `state` has it, leaves to a person at the head it names, where `mains`
+    /// names the checks on each default branch; and its merge, none where its repository allows none of the kind.
+    fn judged(
+        &self,
+        github: &impl GitHub,
+        mains: &[MainRow],
+        request: &MergeRequest,
+        state: &State,
+    ) -> Result<(Vec<Leaves>, Option<Act>), CompanyError> {
+        let pr = &request.pr;
         state.holds.as_ref().map_err(Refusal::clone)?;
         let mut leaves: Vec<Leaves> = Vec::new();
-        match self.company_merges(github, &request, &state) {
+        match self.company_merges(github, request, state) {
             Ok(()) => {}
             Err(CompanyError::Refused(why)) => leaves.push(Leaves::Owner(why)),
             Err(error) => return Err(error),
         }
-        leaves.extend(self.stops(github, &request, &state)?.into_iter().map(Leaves::Stop));
-        let State { standing, .. } = &state;
+        leaves.extend(self.stops(github, request, state)?.into_iter().map(Leaves::Stop));
+        let State { standing, .. } = state;
         if standing.merge.status == MergeStatus::Unknown {
             leaves.push(Leaves::Unsettled);
         }
-        leaves.extend(self.method(&request, &standing.merge).err().map(Leaves::Method));
         let ci = &standing.ci;
+        let merge = match self.method(request, &standing.merge) {
+            Ok(how) => Some(Act::Merge {
+                pr: pr.clone(),
+                head: request.sha.clone(),
+                base: ci.base.clone(),
+                how,
+                approves: false,
+            }),
+            Err(why) => {
+                leaves.push(Leaves::Method(why));
+                None
+            }
+        };
+        // GitHub starts no run for a head in conflict, so a check that is missing there does not come.
+        let comes = standing.merge.status != MergeStatus::Dirty;
+        if comes
+            && (matches!(ci.required_checks(), RequiredChecks::Running(_))
+                || !ci.running.is_empty()
+                || matches!(ci.state, Some(RollupState::Pending | RollupState::Expected)))
+        {
+            leaves.push(Leaves::Running);
+        }
         if ci.required.is_empty() || matches!(ci.required_checks(), RequiredChecks::Absent(_)) {
             leaves.push(Leaves::Unchecked);
         }
@@ -304,10 +458,13 @@ impl Company<'_> {
         let table = &self.config.approvals.merge;
         let spared = |job: &str| table.spares(&pr.repo, job, &files);
         leaves.extend(Leaves::red(github, &pr.repo, mains, spared)?);
+        let listing = self.store.tasks()?;
+        let tags = listing.task_of(&pr.into()).and_then(|task| task.tags.get(pr));
+        let tags = tags.map(Vec::as_slice).unwrap_or_default();
         let by_hand = table.by_hand(&pr.repo, &files, tags.iter().map(String::as_str));
         leaves.extend(by_hand.map(Leaves::ByHand));
         leaves.extend(Leaves::touched(&github.touched(pr)?, &request.sha));
-        Ok(leaves)
+        Ok((leaves, merge))
     }
 
     /// What the requests `after`, which merge before `pr`, still keep it waiting for.

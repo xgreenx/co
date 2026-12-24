@@ -203,6 +203,7 @@ export type Sent =
   | ListSent
   | ({ send: 'free_disk' } & FreeDisk)
   | ({ send: 'docker' } & DockerWish)
+  | ({ send: 'self_merge' } & Switching)
 
 export type ListSent =
   /** Several at once, in this order, each at the mark of what was read. */
@@ -383,6 +384,41 @@ export interface Switches {
   stopped: string | null
   /** Since when this machine builds one thing at a time; none at all where it can't. */
   quiet: { since: string | null } | null
+}
+
+/** `page.merges`: whether complete requests merge by themselves, and the requests on hold. */
+export interface Merges {
+  /**
+   * The last switch, by whom and when; none before the first, and then it is off. A member without a name is `null`. `co`
+   * is the request whose merge didn't end as it was started; `null` for one the page never shows.
+   */
+  switched: { to: Switching['switch']; by: 'owner' | { co: PrLink | null } | { member: string | null }; at: string } | null
+  /** The repositories it works for; `null` where the settings do not read. */
+  repos: string[] | null
+  /** Each hold of an open request, the oldest first. */
+  holds: HeldRequest[]
+  /** How many more there are, whose requests stay off the page. */
+  hidden: number
+}
+
+/** A member keeps a request from merging. */
+export interface HeldRequest {
+  pr: { owner: string; repo: string; number: number }
+  /** None for a member without a name. */
+  by: string | null
+  since: string
+  /** None where it may not be shown. */
+  reason: string | null
+}
+
+/** Which way the owner turns merging by itself. */
+export interface Switching {
+  switch: 'on' | 'off'
+}
+
+/** It stands so now. */
+export interface Switched {
+  self_merge: Switching['switch']
 }
 
 /** `page.notes`: what the members learned. */
@@ -582,6 +618,7 @@ export interface Routes {
   'page.day': Day
   'page.follow': Marks
   'disk.look': DiskLook
+  'page.merges': Merges
   'page.deploys': Deploys
 }
 
@@ -600,6 +637,7 @@ export interface Parts {
   roles?: Roles | null
   wishes?: Wishes | null
   disk?: DiskLook | null
+  merges?: Merges | null
   look?: PageLook | null
 }
 

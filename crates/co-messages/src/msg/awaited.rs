@@ -40,7 +40,7 @@ impl Sending {
     /// Refused when `what` is empty, too long, of more than one line or holds a credential.
     pub(crate) fn sentence(&self, what: &str) -> Result<(), Refusal> {
         self.check(what)?;
-        TooLong::check(what).map_err(|e| Refusal::new(e.to_string()))?;
+        TooLong::check(what)?;
         match what.is_one_line() {
             true => Ok(()),
             false => Err(Refusal::new(
@@ -182,11 +182,7 @@ impl Answer<EditRoute> for Sending {
             return Err(Refusal::new(format!("item {} can't wait on itself", edit.n)));
         }
         let staged = |mailroom: &Mailroom| {
-            let mut item = mailroom
-                .awaited_items()
-                .find(|item| item.n == edit.n)
-                .cloned()
-                .ok_or(NotListed(edit.n))?;
+            let mut item = mailroom.awaited_item(edit.n).cloned().ok_or(NotListed(edit.n))?;
             mailroom.listed(edit.details.held_items())?;
             edit.details.decides_nothing(item.details.as_ref())?;
             if mailroom.press(edit.n).is_some_and(PressedAct::is_open) {
@@ -236,7 +232,8 @@ impl Answer<DoneRoute> for Sending {
     fn answer(&self, asking: &Asking, n: u32) -> Result<Item, Refusal> {
         self.managers_alone(asking)?;
         let staged = |mailroom: &Mailroom| {
-            let item = mailroom.items().find(|item| item.n == n).ok_or(NotListed(n))?;
+            let item = mailroom.awaited_item(n).ok_or(NotListed(n))?;
+            let item = mailroom.item(item);
             if let Some(open) = mailroom.questions().on_item(n) {
                 return Err(QuestionError::Asks(n, open.question.id).into());
             }

@@ -40,7 +40,7 @@ use co_messages::msg::wait::{LOOK, Wait};
 use co_messages::question;
 use co_messages::queue::{
     GateRoute, HoldRoute, HoldsRoute, LastMergeLinesRoute, MergeLinesRoute, OpenRoute, ResolveRoute, SelfMergeRoute,
-    SelfMergeSwitchRoute, UnholdRoute,
+    SelfMergeSwitchRoute, SelfMergesRoute, UnholdRoute,
 };
 use co_messages::send::Sending;
 use co_messages::server::{Limits, Server};
@@ -54,6 +54,7 @@ use co_page::follow::Follows;
 use co_page::history::TaskHistory;
 use co_page::look::Looks;
 use co_page::members::Crews;
+use co_page::merges::RequestMerges;
 use co_page::notes::LiveNotes;
 use co_page::roles::RoleSetups;
 use co_page::rows::TaskPlan;
@@ -85,6 +86,7 @@ use co_watch::unnamed::StoreScreens;
 use co_watch::versions::Versions;
 
 use crate::cmd::page::secret::PageSecretAt;
+use crate::main_head::MainSettings;
 
 use super::deciding::LedgerDecides;
 use super::hearing::StoreHearing;
@@ -128,6 +130,8 @@ pub struct Followed {
     pub conflicts: Arc<ConflictNews>,
     /// What hears of a pull request with a merge line.
     pub offers: OfferNews,
+    /// The same for the lines that merge by themselves: each duty takes what it hears.
+    pub merges: OfferNews,
     /// Where members ask for Docker's machine; none where no settings describe one.
     pub docker: Option<DockerDesk>,
 }
@@ -213,6 +217,7 @@ impl<'d> Routes<'d> {
             hearing: self.hearing.clone(),
             clock: self.clock.clone(),
             limits: self.limits.clone(),
+            roles: Arc::new(self.daemon.config.roles.clone()),
         }
     }
 
@@ -473,6 +478,7 @@ impl<'d> Routes<'d> {
             Arc::new(Served::<GateRoute, _>::of(sending.clone(), identify.clone())),
             Arc::new(Served::<SelfMergeSwitchRoute, _>::of(sending.clone(), identify.clone())),
             Arc::new(Served::<SelfMergeRoute, _>::of(sending.clone(), identify.clone())),
+            Arc::new(Served::<SelfMergesRoute, _>::of(sending.clone(), identify.clone())),
             Arc::new(Served::<HoldRoute, _>::of(sending.clone(), identify.clone())),
             Arc::new(Served::<UnholdRoute, _>::of(sending.clone(), identify.clone())),
             Arc::new(Served::<HoldsRoute, _>::of(sending.clone(), identify.clone())),
@@ -565,6 +571,7 @@ impl<'d> Routes<'d> {
             self.followed.runs.clone(),
             self.followed.conflicts.clone(),
             Arc::new(self.followed.offers.clone()),
+            Arc::new(self.followed.merges.clone()),
         ];
         hears.extend(buttons.map(|buttons| buttons as Arc<dyn Hears>));
         let arrivals = Arrivals { route, hears, arrived };
@@ -677,6 +684,15 @@ impl<'d> Routes<'d> {
             staff: self.staff.clone(),
             screens: self.screens.clone(),
         };
+        let merges = RequestMerges {
+            room: self.room.clone(),
+            staff: self.staff.clone(),
+            alone: Arc::new(MainSettings {
+                main: self.daemon.main.clone(),
+                config: self.daemon.config.clone(),
+            }),
+            screens: self.screens.clone(),
+        };
         let follows = Follows::of(self.room.clone(), self.clock.now().into());
         let crews = Crews {
             staff: self.daemon.standings(&self.room, StaffLimits::clone(&self.limits)),
@@ -692,6 +708,7 @@ impl<'d> Routes<'d> {
             Arc::new(deploys),
             Arc::new(steps),
             Arc::new(wishes),
+            Arc::new(merges),
             Arc::new(queues),
             Arc::new(standings),
             Arc::new(rows),

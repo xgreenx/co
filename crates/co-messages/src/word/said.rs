@@ -7,7 +7,7 @@ use std::{io, iter};
 
 use co_core::company::OWNER;
 use co_core::daemon::Serves;
-use co_core::{Approvals, At, Clock, MemberName, Refusal, TaskId, Way, WordId};
+use co_core::{Approvals, At, Clock, MemberName, Refusal, Refuses, TaskId, Way, WordId};
 use jiff::{SignedDuration, Timestamp};
 use thiserror::Error;
 
@@ -160,6 +160,8 @@ pub enum NotSaid {
     Log(#[from] LogError),
 }
 
+impl Refuses for NotSaid {}
+
 impl From<Refusal> for NotSaid {
     fn from(refusal: Refusal) -> NotSaid {
         NotSaid::Records(refusal)
@@ -214,6 +216,11 @@ impl Words {
         Ok(self.log()?.said().to_vec())
     }
 
+    /// The number of every word, oldest first.
+    pub fn ids(&self) -> Result<Vec<WordId>, NotSaid> {
+        Ok(self.log()?.said().iter().map(|said| said.id).collect())
+    }
+
     /// The last answer to each item of the owner's list, by the item's number.
     pub fn answers(&self) -> Result<HashMap<u32, Answered>, NotSaid> {
         let log = self.log()?;
@@ -244,7 +251,7 @@ impl Words {
     }
 
     /// The session of the team lead at work on `task`, as [`Company::lead`] finds it.
-    pub(super) fn lead(&self, task: &TaskId) -> Result<Option<String>, Refusal> {
+    pub(crate) fn lead(&self, task: &TaskId) -> Result<Option<String>, Refusal> {
         self.company.lead(task)
     }
 
@@ -315,7 +322,7 @@ impl Words {
     }
 
     /// `text`, which `said` became, as a member gets it: below it each file with the path to read it at.
-    pub(super) fn told(&self, said: &Said, text: &str) -> String {
+    pub(crate) fn told(&self, said: &Said, text: &str) -> String {
         let mut told = said.way.tell(text);
         for file in &said.files {
             let path = self.files.path(&file.sum).unwrap_or_else(|error| {
@@ -412,7 +419,7 @@ impl Words {
 
 impl Answer<ShowRoute> for Arc<Words> {
     fn answer(&self, _: &Asking, id: WordId) -> Result<Said, Refusal> {
-        self.get(id).map_err(|e| Refusal::new(e.to_string()))
+        self.get(id).map_err(Refusal::from)
     }
 }
 
@@ -435,14 +442,16 @@ impl Serves for FileRooms {
         if door.press(way, &pass)?.is_none() {
             return Ok(FileRoom::Stranger);
         }
-        let room = self.words.room().map_err(|e| Refusal::new(e.to_string()))?;
+        let room = self.words.room()?;
         Ok(if room { FileRoom::Free } else { FileRoom::Full })
     }
 }
 
 impl Log {
     fn get(&self, id: WordId) -> Result<&Said, NotSaid> {
-        self.said().iter().find(|said| said.id == id).ok_or(NotSaid::NoWord(id))
+        // The log refuses a line out of order, so the numbers rise.
+        let place = self.said().binary_search_by_key(&id, |said| said.id);
+        place.map(|place| &self.said()[place]).map_err(|_| NotSaid::NoWord(id))
     }
 
     /// How many words `browser` said within the last [`WINDOW`].

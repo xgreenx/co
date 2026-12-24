@@ -16,6 +16,7 @@ use co_page::follow::{FollowRoute, Marks};
 use co_page::history::HistoryRoute;
 use co_page::look::LookRoute;
 use co_page::members::MembersRoute;
+use co_page::merges::MergesRoute;
 use co_page::notes::NotesRoute;
 use co_page::roles::RolesRoute;
 use co_page::rows::RowsRoute;
@@ -91,11 +92,12 @@ pub(crate) struct Question {
 }
 
 /// Every one a page may ask.
-const QUESTIONS: [Question; 19] = [
+const QUESTIONS: [Question; 20] = [
     Question::whole::<TasksRoute>(),
     Question::of::<RowsRoute>(),
     Question::whole::<WaitsRoute>(),
     Question::whole::<MembersRoute>(),
+    Question::whole::<MergesRoute>(),
     Question::of::<DayRoute>(),
     Question::of::<TrafficRoute>(),
     Question::whole::<SwitchesRoute>(),

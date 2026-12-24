@@ -9,7 +9,7 @@ use std::time::SystemTime;
 
 use co_core::company::OWNER;
 use co_core::{
-    At, Build, ConfigError, DEVELOPER, MANAGER, Minute, REVIEWER, Refusal, StaffLimits, StoreJson, TEAM_LEAD, WordId,
+    At, Build, CompanyRoles, ConfigError, MANAGER, Minute, Refusal, Refuses, StaffLimits, StoreJson, TEAM_LEAD, WordId,
     json_lines,
 };
 use co_session::prompt::Prompted;
@@ -183,15 +183,16 @@ fn in_claude(harness: &str) -> bool {
 impl Change {
     /// The change as its line in the staff log's layout, without the line end: the members' changes escape every
     /// character past `~`, the owner's words are written as typed.
-    pub fn line(&self) -> Result<String, serde_json::Error> {
+    pub fn line(&self) -> Result<String, RosterError> {
         let ascii = matches!(
             self,
             Change::Hired { .. } | Change::Persona { .. } | Change::Fired { .. }
         );
-        StoreJson { ascii }.write(&Line {
+        let line = Line {
             v: VERSION,
             change: self,
-        })
+        };
+        StoreJson { ascii }.write(&line).map_err(RosterError::Unwritten)
     }
 }
 
@@ -252,16 +253,15 @@ pub enum RosterError {
         /// Why.
         source: serde_json::Error,
     },
+    /// A change is no line.
+    #[error("a change of the staff is no line of {FOLDER}/events.jsonl: {0}")]
+    Unwritten(#[source] serde_json::Error),
     /// The store could not read the log.
     #[error(transparent)]
     Store(#[from] StoreError),
 }
 
-impl From<RosterError> for Refusal {
-    fn from(error: RosterError) -> Refusal {
-        Refusal::new(error.to_string())
-    }
-}
+impl Refuses for RosterError {}
 
 /// A session that left the staff.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -431,11 +431,6 @@ impl Roster {
         }
     }
 
-    /// The review position a standing member's verdict counts for: the reviewer card reviews as the peer developer.
-    pub fn position_of(role: &str) -> &str {
-        if role == REVIEWER { DEVELOPER } else { role }
-    }
-
     /// The members on the staff, in the order hired.
     pub fn members(&self) -> &[Member] {
         &self.members
@@ -451,7 +446,7 @@ impl Roster {
                 .map(|member| Sitter {
                     session: member.session.clone(),
                     name: member.name.clone(),
-                    position: Roster::position_of(&member.role).to_owned(),
+                    position: CompanyRoles::position_of(&member.role).to_owned(),
                 })
                 .collect(),
             limits: limits.clone(),
@@ -491,7 +486,7 @@ impl Roster {
     pub fn hold(&self, proof: &Proof<'_>, now: Timestamp) -> Result<Hold, Refusal> {
         let Proven { entry, words, .. } = proof.any()?;
         if let Some(stands) = self.hold.as_ref().filter(|_| self.held_by(&entry)) {
-            return Err(Refusal::new(stands.to_string()));
+            return Err(Refusal::of(stands));
         }
         Ok(Hold {
             at: At::exact(now),
@@ -585,7 +580,7 @@ impl Roster {
         let leads: BTreeSet<&str> = self
             .members
             .iter()
-            .filter(|m| Roster::position_of(&m.role) == TEAM_LEAD)
+            .filter(|m| CompanyRoles::position_of(&m.role) == TEAM_LEAD)
             .map(|m| m.session.as_str())
             .collect();
         let mut none = BTreeSet::new();

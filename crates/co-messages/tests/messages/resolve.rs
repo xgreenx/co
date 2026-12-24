@@ -12,7 +12,7 @@ use std::{fs, thread};
 
 use co_core::daemon::{Caller, Handler, Reply, Route};
 use co_core::details::{Details, Draft};
-use co_core::{At, Clock, LONGEST_TEXT, Limit, Never, PullRequestRef, Refusal, RunRef, StaffLimits, TaskId};
+use co_core::{At, Build, Clock, LONGEST_TEXT, Limit, Never, PullRequestRef, Refusal, RunRef, StaffLimits, TaskId};
 use co_fixtures::member_name;
 use co_github::MergeMethod;
 use co_messages::answer::{Answer, Asking, Identify, Served};
@@ -92,7 +92,7 @@ fn directory() -> Directory {
     }
 }
 
-struct Fixed(Reach);
+pub(crate) struct Fixed(pub(crate) Reach);
 
 impl Staff for Fixed {
     fn reach(&self) -> Result<Reach, Refusal> {
@@ -888,6 +888,7 @@ impl Desk {
                 hearing: Arc::new(Unasked),
                 clock: clock.clone(),
                 limits: Arc::new(limits),
+                roles: Arc::new(Build::compiled().roles().expect("the roles")),
             },
             reading: Reading {
                 room: Arc::clone(&room),

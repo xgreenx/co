@@ -33,7 +33,6 @@ mod lenient;
 mod okapi;
 mod orbit;
 mod pattern;
-mod plan;
 mod pr_state;
 mod process;
 mod realpath;
@@ -78,7 +77,6 @@ pub use leaving::{Leaving, Proof, Stays};
 pub use lenient::{Lenient, Object};
 pub use okapi::Okapi;
 pub use orbit::Orbit;
-pub use plan::{Label, Plan, Row, TableLine, unmarked};
 pub use pr_state::{PrState, PrStateError};
 pub use process::{
     Attendance, Callers, Command, CommandRunner, Done, Env, Exited, FormerName, HOST_SESSION, HoldError,
@@ -86,13 +84,13 @@ pub use process::{
     SessionRecord, SessionRecords, Sessions, System, Unwound, Waiting, Wakes,
 };
 pub use realpath::Realpath;
-pub use refusal::Refusal;
+pub use refusal::{Refusal, Refuses};
 #[doc(hidden)]
 pub use regex;
 pub use replace::Replace;
 pub use role::{
-    ARCHITECT, CODE_OWNER, DEVELOPER, MANAGER, PANEL, PERFORMANCE_ENGINEER, RELEASE_OPERATOR, REVIEWER, RoleNames,
-    SECURITY_AUDITOR, TEAM_LEAD, WATCHER,
+    ARCHITECT, CODE_OWNER, CompanyRoles, DEVELOPER, MANAGER, PANEL, PERFORMANCE_ENGINEER, RELEASE_OPERATOR, REVIEWER,
+    RoleNames, SECURITY_AUDITOR, TEAM_LEAD, WATCHER,
 };
 pub use row_id::{ChatTaskId, DecisionId, NoteId, QuestionId, ReminderId, RowId, RowIdError, WordId};
 pub use seen::{AsSeen, WrittenOut};

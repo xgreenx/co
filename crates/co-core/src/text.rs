@@ -1,5 +1,6 @@
 //! Reading text: its every line break, its case folding and its common words.
 
+use crate::Refuses;
 use regex::Regex;
 use std::sync::LazyLock;
 
@@ -31,6 +32,8 @@ pub const LONGEST_TEXT: usize = 400;
 #[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
 #[error("a text of {0} characters: the owner reads at most {LONGEST_TEXT} at once, so say it shorter")]
 pub struct TooLong(usize);
+
+impl Refuses for TooLong {}
 
 impl TooLong {
     /// Refused when `text` is longer than [`LONGEST_TEXT`].
@@ -114,11 +117,6 @@ impl Headed for str {
             .map_or(self, |(_, body)| body)
             .trim_start_matches('\n')
     }
-}
-
-/// A letter, digit or `_`, as a regex's `\w` reads one.
-pub(crate) fn word(c: char) -> bool {
-    c.is_alphanumeric() || c == '_'
 }
 
 /// English words too common to tell two texts apart, lowercase: the knowledge check's restatements and `co recall`'s

@@ -6,13 +6,11 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fmt;
 use std::sync::LazyLock;
 
+use co_core::{Beginning as _, Cell as _, pattern};
 use jiff::civil::Date;
 use regex::{Captures, Regex};
 
 pub use label::{Label, unmarked};
-
-use crate::pattern;
-use crate::text::{Beginning as _, Cell as _, word};
 
 /// The `state` of a plan row whose work is over; any other value, an empty cell included, leaves it open.
 const CLOSED: [&str; 2] = [DONE, DROPPED];
@@ -66,6 +64,11 @@ static LAST: LazyLock<Regex> = pattern!(r"(?i)^\W*(?:release|report)\b");
 /// The state of an open row somebody can work on or has in a pull request: `open`, alone or with the request's link.
 static AT_WORK: LazyLock<Regex> = pattern!(r"(?i)^(?:open(?:\s*\(.*https?://\S+/pull/\d.*)?)?$");
 static ANY_WORD: LazyLock<Regex> = pattern!(r"\w");
+
+/// A letter, digit or `_`, as a regex's `\w` reads one.
+fn word(c: char) -> bool {
+    c.is_alphanumeric() || c == '_'
+}
 
 fn name_char(c: char) -> bool {
     word(c) || c == '-'

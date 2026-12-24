@@ -38,6 +38,8 @@ use std::thread;
 use std::time::Duration;
 use tempfile::TempDir;
 
+use crate::settings::settings;
+
 /// One request the daemon took.
 struct Asked {
     route: String,
@@ -1771,6 +1773,7 @@ impl Updated {
                 .join(name)
                 .copy_of(Path::new(env!("CARGO_BIN_EXE_co")))
                 .expect("the binary is copied");
+            fs::write(bin.path().join(format!("{name}.toml")), settings("company")).expect("its settings");
         }
         let updated = Updated {
             store,

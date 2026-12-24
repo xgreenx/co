@@ -16,6 +16,7 @@ fn each_sentence_names_a_role_as_the_company_does() -> Result<(), Box<dyn Error>
             "duties::an_alert_that_starts_firing_tells_the_team_lead_once",
             "renamed::each_sentence_names_a_role_as_the_company_does",
             "runs::held::a_failed_run_quotes_its_alert_under_the_annotations",
+            "selfmerge::a_line_whose_repository_merges_none_by_itself_is_told_once",
             "trunk::a_red_main_is_told_once_to_who_broke_it_and_the_lead_and_so_is_its_repair",
             "trunk::a_red_run_with_a_flaky_test_asks_its_author_for_the_other_alone",
             "weekly::a_late_run_is_told_once_and_covers_every_week_missed",

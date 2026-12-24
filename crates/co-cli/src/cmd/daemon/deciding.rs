@@ -3,13 +3,14 @@
 use std::sync::Arc;
 
 use co_core::{At, Clock as _};
-use co_core::{Build, Config, DecisionId, Plan, Refusal, SystemClock, WATCHER};
+use co_core::{Build, Config, DecisionId, Refusal, SystemClock, WATCHER};
 use co_github::Carry;
 use co_ledger::decisions::{Draft, Ends, LOG, Ledger, Level, Reach, Spoken};
 use co_messages::msg::question::{Decides, OwnersAnswer};
 use co_messages::question::About;
 use co_review::company::Company;
 use co_review::holds::Untold;
+use co_store::Plan;
 use co_store::roster::Session;
 use co_store::store::{Store, Write};
 use co_store::task::{TaskFile, Tasks as _};
@@ -28,10 +29,7 @@ impl LedgerDecides {
     /// The reach of an answer to a question about `about`: its row, or the whole task where it names none or its row
     /// left the plan. It ends with the task at the latest.
     fn reach(about: &About, write: &Write<'_>) -> Result<Reach, Refusal> {
-        let unread = |e: &dyn ToString| Refusal::new(e.to_string());
-        let plan = write
-            .text(about.task.as_str(), TaskFile::Plan)
-            .map_err(|e| unread(&e))?;
+        let plan = write.text(about.task.as_str(), TaskFile::Plan)?;
         let plan = Plan::from(plan.as_str());
         let named = about
             .row
@@ -41,7 +39,7 @@ impl LedgerDecides {
             task: about.task.clone(),
             rows: named.cloned().collect(),
         };
-        Reach::of(level, Ends::Task).map_err(|e| unread(&e))
+        Reach::of(level, Ends::Task).map_err(Refusal::from)
     }
 }
 
@@ -53,11 +51,10 @@ impl Decides for LedgerDecides {
             replaces,
             said,
         } = *answer;
-        let words = said.quote().map_err(|e| Refusal::new(e.to_string()))?;
-        let refused = |e: &dyn ToString| Refusal::new(e.to_string());
+        let words = said.quote()?;
         self.store.write(|write| {
-            let log = write.read_log(LOG.folder).map_err(|e| refused(&e))?;
-            let ledger: Ledger = log.parse().map_err(|e| refused(&e))?;
+            let log = write.read_log(LOG.folder)?;
+            let ledger: Ledger = log.parse()?;
             if let Some(recorded) = ledger.on_word(said.id) {
                 return Ok(recorded);
             }
@@ -80,9 +77,7 @@ impl Decides for LedgerDecides {
             let checked = draft.checked(&self.config.approvals, &*write)?;
             let now: At = SystemClock.now().into();
             let (decision, line) = ledger.add(checked, now)?;
-            write
-                .add_lines(LOG.folder, &[line], "decision")
-                .map_err(|e| refused(&e))?;
+            write.add_lines(LOG.folder, &[line], "decision")?;
             let company = Company {
                 config: &self.config,
                 build: &self.build,

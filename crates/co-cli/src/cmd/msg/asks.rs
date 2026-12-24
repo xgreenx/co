@@ -4,8 +4,8 @@
 use super::send::{BodyFile, Sent};
 use super::{ANSWER, Mail, Print as _};
 use clap::Args;
-use co_core::Refusal;
 use co_core::daemon::ask;
+use co_core::{Refusal, Refuses};
 use co_messages::envelope::MessageId;
 use co_messages::messages::record::Until;
 use co_messages::queue::{Gate, GateRoute, Gating, QueueCheck, Resolve, ResolveRoute, Resolved, Stop};
@@ -156,8 +156,4 @@ pub(crate) enum Unexpected {
     Parked(Until),
 }
 
-impl From<Unexpected> for Refusal {
-    fn from(unexpected: Unexpected) -> Refusal {
-        Refusal::new(unexpected.to_string())
-    }
-}
+impl Refuses for Unexpected {}

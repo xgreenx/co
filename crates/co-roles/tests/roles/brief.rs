@@ -1,8 +1,10 @@
 //! The session and review briefs, composed from the sample templates.
 
 use std::fs;
+use std::path::Path;
 
-use co_roles::roles::{Member, Reviewer, Templates};
+use co_core::Build;
+use co_roles::roles::{Catalog, Compose, Member, Reviewer, Templates};
 
 use super::fixture::Outcome;
 use super::pinned::Pinned;
@@ -66,6 +68,34 @@ fn a_review_brief_sends_another_card_to_the_reviewers() -> Outcome {
         assert!(!text.contains("Decide the round"), "{text}");
         assert!(!text.contains('$'), "{text}");
     }
+    Ok(())
+}
+
+/// In the small company of `sample` the reviewer has a row of its own, reviews, and records its verdict as a developer,
+/// whose review the routes ask. Break: name the position after the reviewer's own row.
+#[test]
+fn the_sample_s_reviewer_records_as_a_developer() -> Outcome {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../sample");
+    let catalog = Catalog::load(&Build::at(root.join("build")))?;
+    let role = catalog.reviewer("reviewer")?;
+    assert_eq!(
+        (role.position.name.as_str(), role.position.cards.len()),
+        ("Reviewer", 1)
+    );
+    let reviewer = Reviewer {
+        pr: PR,
+        name: "rev-1",
+        manager: "local_abc",
+        runs: 3,
+        pin: PIN,
+        personality: PIN,
+    };
+    let compose = Compose {
+        root: &root,
+        catalog: &catalog,
+    };
+    let text = compose.review(role, &reviewer)?;
+    assert!(text.contains("**Record** your verdict as the developer."), "{text}");
     Ok(())
 }
 

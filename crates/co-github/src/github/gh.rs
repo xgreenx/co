@@ -6,6 +6,7 @@ use std::os::fd::BorrowedFd;
 use std::path::{Path, PathBuf};
 use std::slice;
 use std::sync::Mutex;
+#[cfg(feature = "test-helpers")]
 use std::time::Duration;
 use std::{io, iter};
 
@@ -79,6 +80,7 @@ impl Gh {
     }
 
     /// The same, with each call bounded by `deadline` instead.
+    #[cfg(feature = "test-helpers")]
     pub fn with_deadline(self, deadline: Duration) -> Self {
         Self {
             api: Api {
@@ -90,6 +92,7 @@ impl Gh {
     }
 
     /// The same, asking nothing for `pause` instead of a minute after GitHub refuses a call for a rate limit.
+    #[cfg(feature = "test-helpers")]
     pub fn with_pause(self, pause: Duration) -> Self {
         Self {
             api: Api {

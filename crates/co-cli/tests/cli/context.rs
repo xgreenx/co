@@ -11,6 +11,7 @@ use std::process::{Command, ExitCode, Stdio};
 use co_cli::cmd::daemon::Daemon;
 use co_cli::cmd::hook::settings::SettingsHook;
 use co_cli::cmd::hook::{Hook, HookArgs};
+use co_cli::cmd::msg::Desk;
 use co_cli::cmd::shims::ShimsArgs;
 use co_cli::cmd::task::{NewArgs, TaskArgs, TaskCommand};
 use co_cli::{Checked, Command as CliCommand, Company, Context};
@@ -22,6 +23,8 @@ use co_messages::queue::{QueueCheck, Stop};
 use co_store::roster::FOLDER;
 use co_store::store::{Store, StoreError, Writer};
 use co_store::task::{NoCarry, Tasks as _};
+
+use crate::settings::settings;
 
 /// Where the headless claude writes the session it runs as.
 const ANSWER: &str = "CO_CLI_TEST_ANSWER";
@@ -237,23 +240,28 @@ fn without_a_store_folder_the_variable_names_no_session() {
     }
 }
 
-/// A copy named by `COMPANY_TASKS` alone is read, and `CO_STORE` goes before it. Break: read one of the names.
+/// A copy named by `COMPANY_TASKS` alone is refused, beside `CO_STORE` it counts for nothing. Break: leave the name
+/// unread, and the command goes on to the company's store.
 #[test]
-fn a_copy_goes_by_either_name() {
+fn a_copy_under_the_older_name_alone_is_refused() {
     let suite = Suite::open().expect("a folder");
     let copy = suite.root().join("copy");
     fs::create_dir_all(&copy).expect("a folder");
-    let climbs = suite.root().join("..");
     let read = |vars: &[(&str, &Path)]| {
         let env = env(vars);
         let company = Company::new(&env, Build::compiled(), SystemClock);
         company.reader().map(|_| ()).map_err(|refused| refused.to_string())
     };
     let home = ("HOME", suite.root());
-    assert_eq!(read(&[home, ("COMPANY_TASKS", &copy)]), Ok(()));
-    assert_eq!(read(&[home, ("COMPANY_TASKS", &climbs), ("CO_STORE", &copy)]), Ok(()));
-    let refused = read(&[home, ("COMPANY_TASKS", &climbs)]).expect_err("it climbs");
-    assert!(refused.contains("name the folder without `..`"), "{refused}");
+    assert_eq!(
+        read(&[home, ("COMPANY_TASKS", suite.root()), ("CO_STORE", &copy)]),
+        Ok(())
+    );
+    let renamed = "COMPANY_TASKS is not read: name the copy in CO_STORE";
+    assert_eq!(read(&[home, ("COMPANY_TASKS", &copy)]), Err(renamed.to_owned()));
+    let env = env(&[home, ("COMPANY_TASKS", &copy)]);
+    let tasks = Desk::tasks(&env, &Build::compiled()).map_err(|refused| refused.to_string());
+    assert_eq!(tasks, Err(renamed.to_owned()));
 }
 
 #[test]
@@ -268,6 +276,7 @@ fn a_record_forged_under_the_home_a_command_sets_names_no_session() {
     claude
         .copy_of(&std::env::current_exe().expect("this test binary"))
         .expect("a claude");
+    fs::write(bin.join("claude.toml"), settings("company")).expect("its settings");
     let answer = suite.root().join("answer");
     let mut child = Command::new(&claude)
         .args([

@@ -364,16 +364,15 @@ impl<G: GitHub> Trunk<G> {
     /// Who hears of a red run `pr` brought: by its task, open or closed since; the managers where no task links it.
     fn hearers(&self, pr: Option<&PullRequestRef>) -> Result<Vec<Hearers>, Untold> {
         let reached = self.reach.look();
-        let url = pr.map(PullRequestRef::to_string);
         let read = self.staff.read(|index, roster| {
             let present = Present {
                 roster,
                 limits: &self.limits,
                 reached: &*reached,
             };
-            let linked = url.as_deref().and_then(|url| {
-                Linked::find(index.open(), url)
-                    .or_else(|| Linked::find(index.tasks(), url))
+            let linked = pr.and_then(|pr| {
+                Linked::find(index.open(), pr)
+                    .or_else(|| Linked::find(index.tasks(), pr))
                     .and_then(|(task, by)| Some((Linked::of(task, by, &present)?, Linked::lead(task, &present)?)))
             });
             let Some((author, lead)) = linked else {

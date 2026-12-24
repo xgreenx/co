@@ -1,6 +1,6 @@
-//! `msg.held`: the watcher's word of the owner's hold, and of its lift, to the members, as Python's `co staff hold` and
-//! `co staff lift` post it. The ask carries nothing: the daemon reads the roster for which word is due, and the log for
-//! whether it went out, so each hold and each lift is told once and a caller posts no text of its own as `co-watch`.
+//! `msg.held`: the watcher's word of the owner's hold, and of its lift, to the members. The ask carries nothing: the
+//! daemon reads the roster for which word is due, and the log for whether it went out, so each hold and each lift is
+//! told once and a caller posts no text of its own as `co-watch`.
 
 use std::collections::{BTreeSet, HashSet};
 use std::fmt;
@@ -116,13 +116,11 @@ impl HoldNotices {
             at: now,
             wake: Wake::Now,
         };
-        let sent = notice
-            .post(&self.room, &reach.directory)
-            .map_err(|e| Refusal::new(e.to_string()))?;
+        let sent = notice.post(&self.room, &reach.directory)?;
         drop(turn);
         Ok(Some(Told { address, sent }))
     }
 }
 
-/// The address of a notice to more than one member, as Python's `notice` logs it.
+/// The address of a notice to more than one member.
 const EVERY_LIVE: &str = "every live member";

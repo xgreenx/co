@@ -579,6 +579,7 @@ version = "0.1.0"
 dependencies = [
  "co-core",
  "co-fixtures",
+ "co-github",
  "co-sys",
  "hex",
  "indexmap",
@@ -852,6 +853,7 @@ dependencies = [
  "indexmap",
  "jiff",
  "libc",
+ "regex",
  "serde",
  "serde_json",
  "sha1",
@@ -875,6 +877,7 @@ dependencies = [
  "co-core",
  "co-store",
  "co-sys",
+ "co-usage",
  "hex",
  "indexmap",
  "jiff",

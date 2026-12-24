@@ -97,7 +97,7 @@ pub struct Written {
 
 impl Source {
     /// The file `name`, `-` for standard input.
-    pub(super) fn named(name: String) -> Source {
+    pub(crate) fn named(name: String) -> Source {
         if name == "-" { Source::Input } else { Source::File(name) }
     }
 }
@@ -199,7 +199,7 @@ impl Shim<'_> {
     }
 
     /// All of `input`, and `file` with it, read from its start.
-    pub(super) fn keep(mut file: File, input: &mut impl Read) -> io::Result<(File, Vec<u8>)> {
+    pub(crate) fn keep(mut file: File, input: &mut impl Read) -> io::Result<(File, Vec<u8>)> {
         let mut bytes = Vec::new();
         input.read_to_end(&mut bytes)?;
         file.write_all(&bytes)?;
@@ -209,7 +209,7 @@ impl Shim<'_> {
 
     /// The bytes of the body file `name`: a regular file outside `/dev`, as gh would find any other read to its end.
     /// macOS calls `/dev/stdin` regular when it is a heredoc.
-    pub(super) fn body_file(&self, name: &str) -> Option<Vec<u8>> {
+    pub(crate) fn body_file(&self, name: &str) -> Option<Vec<u8>> {
         fs::read(self.regular(name)?).ok()
     }
 

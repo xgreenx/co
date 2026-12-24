@@ -95,7 +95,7 @@ pub const NO: u8 = 3;
 
 /// The variable naming a plain folder of tasks to run against, for tests and dry runs.
 const CO_STORE: &str = "CO_STORE";
-/// The name it had before, read where `CO_STORE` is unset.
+/// The name it had before, refused where `CO_STORE` is unset.
 const COMPANY_TASKS: &str = "COMPANY_TASKS";
 
 /// The copy of the store `CO_STORE` names, and the company's own store beside it, which the copy's writes keep
@@ -248,7 +248,7 @@ mod gate {
                     open = landing.wait(deadline, look)?;
                 }
                 if !open.is_empty() {
-                    return Err(Refusal::new(self.held(open).to_string()));
+                    return Err(Refusal::of(self.held(open)));
                 }
             }
             command.run(self, Checked::at(level))
@@ -608,6 +608,7 @@ impl<'a> Company<'a> {
     /// has no company store, which a command without the variable refuses.
     fn copy(&self) -> Result<Option<Copied<'_>>, Refusal> {
         let Some(folder) = self.copy_folder().map(Path::new) else {
+            Desk::renamed(self.env)?;
             return Ok(None);
         };
         if folder.components().any(|part| part == Component::ParentDir) {
@@ -718,11 +719,17 @@ impl Cli {
     /// standard error when co refused it.
     pub fn run(self) -> ExitCode {
         if let Err(e) = Settings::check() {
-            let refusal = match (e, &self.command) {
-                (SettingsError::Missing(file), Area::Update(_)) => UpdateArgs::restored(file.clone()),
-                (e, _) => Refusal::new(e.to_string()),
+            let said = match (e, &self.command) {
+                (SettingsError::Missing(file), Area::Update(_)) => {
+                    format!("co: {}", UpdateArgs::restored(file.clone()))
+                }
+                (SettingsError::Missing(_), _) => format!(
+                    "co has {e}\nSet up a company:   https://github.com/xgreenx/co#set-up-a-company\n\
+                     Look around first:  co --help"
+                ),
+                (e, _) => format!("co: {e}"),
             };
-            writeln!(io::stderr(), "co: {refusal}").ok();
+            writeln!(io::stderr(), "{said}").ok();
             return ExitCode::FAILURE;
         }
         let env = Env::current();

@@ -127,6 +127,11 @@ impl AfterMerge {
 }
 
 impl MergeTable {
+    /// The repositories whose complete merge lines may merge by themselves.
+    pub fn by_itself(&self) -> &[Repo] {
+        self.by_itself.as_ref().map_or(&[], |table| &table.repos)
+    }
+
     /// Whether a change of `files` may merge by itself while `job` is red on the default branch of `repo`: the job runs
     /// after a merge alone, and tests none of them.
     pub fn spares(&self, repo: &Repo, job: &str, files: &[Changed<'_>]) -> bool {
@@ -135,7 +140,7 @@ impl MergeTable {
     }
 
     /// Reads the table's importances beside `routing`.
-    pub(super) fn route_by_itself(&mut self, routing: &Routing) -> Result<(), ConfigError> {
+    pub(crate) fn route_by_itself(&mut self, routing: &Routing) -> Result<(), ConfigError> {
         self.by_itself.as_mut().map_or(Ok(()), |table| table.route(routing))
     }
 

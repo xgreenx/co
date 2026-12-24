@@ -35,6 +35,7 @@ mod resolve;
 mod restart;
 mod ringing;
 mod room;
+mod self_merge;
 mod send;
 mod sender;
 mod server;

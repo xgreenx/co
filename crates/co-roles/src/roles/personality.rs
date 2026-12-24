@@ -17,9 +17,13 @@ use std::sync::LazyLock;
 use std::time::Duration;
 
 use co_core::{
-    Command, CommandRunner, Env, GitDir, Globs, IfThere as _, Replace as _, RunError, Sha, StoreJson, System, pattern,
+    Command, CommandRunner, Env, GitDir, Globs, IfThere as _, Refusal, Refuses, Replace as _, RunError, Sha, StoreJson,
+    System, pattern,
 };
 use co_github::{GitObject, GitObjects};
+use co_store::roster::{DirectoryError, RosterError};
+use co_store::store::StoreError;
+use co_store::task::LoadError;
 use co_sys::FileLock;
 use indexmap::IndexMap;
 use regex::Regex;
@@ -104,7 +108,24 @@ pub enum PersonalityError {
     /// The owner's rules in the export cannot be read.
     #[error(transparent)]
     Knowledge(#[from] KnowledgeError),
+    /// The store's tasks cannot be read.
+    #[error(transparent)]
+    Store(#[from] StoreError),
+    /// A task cannot be read.
+    #[error(transparent)]
+    Task(#[from] LoadError),
+    /// The roster cannot be read.
+    #[error(transparent)]
+    Roster(#[from] RosterError),
+    /// The members cannot be read.
+    #[error(transparent)]
+    Directory(#[from] DirectoryError),
+    /// An address that names nobody.
+    #[error(transparent)]
+    Nobody(#[from] Refusal),
 }
+
+impl Refuses for PersonalityError {}
 
 impl PersonalityError {
     /// The error for `path`.
@@ -119,7 +140,7 @@ impl PersonalityError {
 /// git's standard output with `args`, in `cwd`, fed `input`; git never waits for a credential, passphrase or host-key
 /// answer nobody is there to give.
 pub(crate) fn git(args: &[&str], cwd: Option<&Path>, input: Option<&[u8]>) -> Result<Vec<u8>, PersonalityError> {
-    let mut env = Env::current().for_repo();
+    let mut env = Env::current().real().for_repo();
     env.0.insert(OsString::from("GIT_TERMINAL_PROMPT"), OsString::from("0"));
     env.0
         .entry(OsString::from("GIT_SSH_COMMAND"))

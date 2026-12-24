@@ -6,7 +6,7 @@ use std::io::{Read, Seek, SeekFrom};
 use std::os::unix::fs::MetadataExt;
 use std::path::PathBuf;
 
-use co_core::{Event, TaskId, json_lines};
+use co_core::{Event, Subject, TaskId, json_lines};
 use thiserror::Error;
 
 use crate::store::{CURRENT, OnDisk, Store, StoreError};
@@ -17,7 +17,7 @@ use crate::task::{LoadError, Task, TaskError, Tasks};
 #[error("{subject} is held by more than one open task: {}", tasks.join(", "))]
 pub struct Shared {
     /// The PR link or subject.
-    pub subject: String,
+    pub subject: Subject,
     /// The open tasks holding it.
     pub tasks: Vec<String>,
 }
@@ -187,14 +187,14 @@ impl Index {
 
     /// The task that links a PR or holds verdicts on `subject`: the open one, else a closed one, since a PR only
     /// closed tasks hold may link to a new task. Two open tasks holding it refuse.
-    pub fn task_of(&self, subject: &str) -> Result<Option<&Task>, Shared> {
-        let holding: Vec<&Task> = self.tasks().filter(|task| task.subjects().contains(subject)).collect();
+    pub fn task_of(&self, subject: &Subject) -> Result<Option<&Task>, Shared> {
+        let holding: Vec<&Task> = self.tasks().filter(|task| task.holds(subject)).collect();
         let open: Vec<&Task> = holding.iter().copied().filter(|task| task.open()).collect();
         match open.as_slice() {
             [] => Ok(holding.first().copied()),
             [task] => Ok(Some(task)),
             _ => Err(Shared {
-                subject: subject.to_owned(),
+                subject: subject.clone(),
                 tasks: open.iter().map(|task| task.id.clone()).collect(),
             }),
         }

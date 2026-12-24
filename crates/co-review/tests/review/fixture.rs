@@ -10,10 +10,11 @@ use std::path::{Path, PathBuf};
 
 use co_core::company::OWNER_WORD;
 use co_core::{
-    At, Blocker, Body, Build, Clock, Config, Decision, MergeTable, PullRequestRef, Refusal, ReposAdded, TaskId, Verdict,
+    At, Blocker, Body, Build, Clock, CompanyRoles, Config, Decision, MANAGER, MergeTable, PullRequestRef, Refusal,
+    ReposAdded, TaskId, Verdict,
 };
 use co_fixtures::store::Clones;
-use co_fixtures::tasks::{REPO, TaskFolder, URL, verdict_of};
+use co_fixtures::tasks::{REPO, TaskFolder, URL, subject, verdict_of};
 use co_github::Carry;
 use co_messages::queue::HeldPr;
 use co_review::company::{Company, CompanyError};
@@ -262,6 +263,12 @@ impl Desk {
         Ok(self)
     }
 
+    /// The same desk in a company without a team lead.
+    pub(crate) fn without_a_lead(mut self) -> Desk {
+        self.config.roles = CompanyRoles::of([MANAGER, "developer", "security-auditor"].map(|role| (role, false)));
+        self
+    }
+
     /// The same desk where no change asks for a test run.
     pub(crate) fn asking_no_run(mut self) -> Outcome<Desk> {
         self.config.approvals.merge = merges(BTreeMap::new(), Vec::new())?;
@@ -458,7 +465,7 @@ fn merges(own_checks: BTreeMap<&str, Vec<&str>>, tested: Vec<Tested>) -> Outcome
 /// An approve in `role` of the PR `url` at [`HEAD`], which needs one of each of `needs`.
 pub(crate) fn approve(url: &str, role: &str, needs: &[&str]) -> Verdict {
     Verdict {
-        subject: url.to_owned(),
+        subject: subject(url),
         required: needs.iter().map(|role| vec![(*role).to_owned()]).collect(),
         ..verdict_of(role, Decision::Approve)
     }

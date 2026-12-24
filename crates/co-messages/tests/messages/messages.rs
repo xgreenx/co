@@ -39,7 +39,7 @@ fn a_park_s_moment_is_any_full_time() {
 }
 
 /// Message `n`, sent `s` seconds after 10:00 from `sender` to `to`, the first recipient its address.
-fn sent(n: u32, s: u32, sender: &str, to: &[&str]) -> Sent {
+pub(crate) fn sent(n: u32, s: u32, sender: &str, to: &[&str]) -> Sent {
     Sent {
         id: id(&format!("M-{n:04}")),
         at: at(s),
@@ -73,7 +73,7 @@ fn a_line_of_each_kind_comes_out_byte_equal() {
         assert_eq!(record.line().unwrap(), line);
         kinds.insert(mem::discriminant(&record));
     }
-    assert_eq!(kinds.len(), 17, "a line of each kind");
+    assert_eq!(kinds.len(), 21, "a line of each kind");
 }
 
 #[test]

@@ -1,0 +1,64 @@
+//! The daemon's optional parts, each off without its settings file.
+
+use std::error::Error;
+use std::fs;
+use std::path::Path;
+
+use co_cli::cmd::daemon::parts::Parts;
+use co_core::Build;
+use co_fixtures::logs::Warnings;
+
+/// Each file with a thing the log says where it does not read.
+const FILES: [(&str, &str); 6] = [
+    ("alerts.toml", "the site alerts and the daily line do not run"),
+    ("budget.toml", "the weekly budget's pace is not told"),
+    ("checks.toml", "the company's own checks do not run"),
+    ("issues.toml", "no watched issue is told"),
+    ("runs.toml", "no main branch is watched"),
+    ("runs.toml", "the run watch does not run"),
+];
+
+/// The small company leaves out every file of an optional part: its daemon logs no error at its start, and one line
+/// names the parts that stay off with their files. Break: have one reader refuse a file that is not there.
+#[test]
+fn a_company_without_the_optional_files_starts_with_no_error() {
+    let sample = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../sample/build");
+    let (_, log) = Warnings::during(|| Parts::of(&Build::at(sample)));
+    assert!(!log.contains("ERROR"), "{log}");
+    let off: Vec<&str> = log.lines().filter(|line| line.contains("INFO")).collect();
+    assert_eq!(off.len(), 1, "{log}");
+    for (file, _) in FILES {
+        assert!(off[0].contains(file), "{file}: {log}");
+    }
+}
+
+/// A file that stands there and does not read is an error with its name, and is not among those that are missing.
+/// Break: take every file that does not read for a missing one.
+#[test]
+fn an_optional_file_that_does_not_read_is_an_error() -> Result<(), Box<dyn Error>> {
+    for (file, off) in FILES {
+        let folder = tempfile::tempdir()?;
+        fs::write(folder.path().join(file), "no = [toml")?;
+        let (_, log) = Warnings::during(|| Parts::of(&Build::at(folder.path())));
+        let told = |line: &&str| line.contains("ERROR") && line.contains(off) && line.contains(file);
+        assert!(log.lines().any(|line| told(&line)), "{file}: {log}");
+        let missing = log.lines().filter(|line| line.contains("INFO"));
+        assert_eq!(missing.filter(|line| line.contains(file)).count(), 0, "{file}: {log}");
+    }
+    Ok(())
+}
+
+/// Watched issues need the model that sums them up. Break: leave the issues unwatched without a word.
+#[test]
+fn watched_issues_without_a_reader_are_an_error() -> Result<(), Box<dyn Error>> {
+    let folder = tempfile::tempdir()?;
+    fs::copy(
+        Build::compiled().path().join("issues.toml"),
+        folder.path().join("issues.toml"),
+    )?;
+    let (parts, log) = Warnings::during(|| Parts::of(&Build::at(folder.path())));
+    assert!(parts.issues.is_none());
+    let told = |line: &str| line.contains("ERROR") && line.contains("reader.toml");
+    assert!(log.lines().any(told), "{log}");
+    Ok(())
+}

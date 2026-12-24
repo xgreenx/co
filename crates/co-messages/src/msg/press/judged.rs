@@ -77,11 +77,15 @@ impl Judge {
         let shown = match &became {
             Became::One(stand) => self.shows(&stand.texts()),
             Became::List(list) => list.items.iter().all(|item| self.shows(&item.texts())),
-            Became::Word(_) | Became::Freeing { .. } | Became::Docker { .. } => true,
+            Became::Word(_) | Became::Freeing { .. } | Became::Docker { .. } | Became::SelfMerge { .. } => true,
         };
         shown.then(|| match became {
             Became::Word(word) => Became::Word(self.word(word)),
-            Became::One(_) | Became::List(_) | Became::Freeing { .. } | Became::Docker { .. } => became,
+            Became::One(_)
+            | Became::List(_)
+            | Became::Freeing { .. }
+            | Became::Docker { .. }
+            | Became::SelfMerge { .. } => became,
         })
     }
 

@@ -1,6 +1,7 @@
 //! The rows of plans that a wish names in its own words: `T-0001 A, B; its button T-0002 C1 to C3`.
 
-use co_core::{DecisionId, Row, TaskId};
+use co_core::{DecisionId, TaskId};
+use co_store::Row;
 
 /// A row's name in a wish, and the row of that name where the task's plan has one.
 #[derive(Clone, Debug, PartialEq, Eq)]

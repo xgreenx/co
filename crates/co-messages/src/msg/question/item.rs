@@ -19,8 +19,7 @@ impl Add {
         let held = self.details.holds.iter().flatten();
         let needs = held
             .filter_map(|hold| Whom::held(hold, task))
-            .collect::<Result<_, _>>()
-            .map_err(|e| Refusal::new(e.to_string()))?;
+            .collect::<Result<_, _>>()?;
         Ok(Some(Asking {
             about: About {
                 task: task.clone(),
@@ -62,7 +61,7 @@ impl Answer<AddRoute> for Questioning {
         let listed = self
             .sending
             .room
-            .read(|mailroom| mailroom.items().find(|listed| Some(listed.n) == item));
+            .read(|mailroom| Some(mailroom.item(mailroom.awaited_item(item?)?)));
         listed.ok_or_else(|| Refusal::new(format!("{id} is asked, and the owner's list does not show it yet")))
     }
 }

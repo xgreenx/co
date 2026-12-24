@@ -1,5 +1,6 @@
 //! `page.day`: which events it answers, to whom, and what it keeps off the page.
 
+use co_fixtures::tasks::{pull, subject};
 use std::fs::{self, OpenOptions};
 use std::io::Write as _;
 use std::sync::{Arc, Mutex};
@@ -167,14 +168,14 @@ pub(crate) fn assigned(role: &str, member: &str, name: &str) -> Body {
 
 pub(crate) fn linked(url: &str) -> Body {
     PrLinked {
-        url: url.into(),
+        url: pull(url),
         author: String::new(),
     }
     .into()
 }
 
 pub(crate) fn settled(url: &str, state: PrState) -> Body {
-    PrSettled { url: url.into(), state }.into()
+    PrSettled { url: pull(url), state }.into()
 }
 
 pub(crate) fn step(step: &str, note: &str) -> Body {
@@ -216,9 +217,9 @@ pub(crate) fn resolved(decision: &str) -> Body {
     .into()
 }
 
-pub(crate) fn verdict(subject: &str) -> Verdict {
+pub(crate) fn verdict(on: &str) -> Verdict {
     Verdict {
-        subject: subject.into(),
+        subject: subject(on),
         sha: None,
         role: "developer".into(),
         decision: Decision::Changes,
@@ -232,6 +233,7 @@ pub(crate) fn verdict(subject: &str) -> Verdict {
         since_base: None,
         since: None,
         since_bytes: 0,
+        unled: false,
     }
 }
 

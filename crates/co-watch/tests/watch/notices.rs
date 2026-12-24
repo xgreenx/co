@@ -4,13 +4,13 @@ use crate::duties::Moved;
 use co_core::company::{OWNER, OWNER_LOGIN};
 use co_core::daemon::{Caller, Handler, Reply, Route as _};
 use co_core::{
-    Assigned, At, Body, Build, Clock as _, Command, CommandRunner, Config, Decision, Done, Env, Home, Limit, MANAGER,
-    MainRow, MergesWithoutOwner, Never, PrLinked, PrSettled, PrState, PullRequestRef, Refusal, Repo, Routing, RunError,
-    RunRef, StaffLimits, Unassigned, Verdict,
+    Assigned, At, Body, Build, Clock as _, Command, CommandRunner, CompanyRoles, Config, Decision, Done, Env, Home,
+    Limit, MANAGER, MainRow, MergesWithoutOwner, Never, PrLinked, PrSettled, PrState, PullRequestRef, Refusal, Repo,
+    Routing, RunError, RunRef, StaffLimits, Unassigned, Verdict,
 };
 use co_fixtures::github::{Batch, FakeGitHub, ci_at};
 use co_fixtures::member_name;
-use co_fixtures::tasks::{AT, REPO, Stopped, TaskFolder, URL, session, step, verdict_of};
+use co_fixtures::tasks::{AT, REPO, Stopped, TaskFolder, URL, pull, session, step, subject, verdict_of};
 use co_github::github::pull_request::Account;
 use co_github::{
     ActionsRun, Activity, Asked, Association, Ci, Compare, Conclusion, GitHubReview, Head, Issue, IssueText, Login,
@@ -240,12 +240,9 @@ struct Recording {
 }
 
 impl TaskSettles for Recording {
-    fn settled(&self, task: &Task, states: &[(&str, PrState)]) -> Result<(), Refusal> {
-        for &(url, state) in states {
-            let settled = PrSettled {
-                url: url.to_owned(),
-                state,
-            };
+    fn settled(&self, task: &Task, states: &[(&PullRequestRef, PrState)]) -> Result<(), Refusal> {
+        for &(pr, state) in states {
+            let settled = PrSettled { url: pr.clone(), state };
             let writer = Writer {
                 session: &session(WATCHER),
                 routing: &self.routing,
@@ -254,7 +251,7 @@ impl TaskSettles for Recording {
             let body = Body::from(settled);
             let appended = self.store.append(&task.id, |_| Ok::<_, LoadError>(body), writer, None);
             appended.map_err(|e| Refusal::new(e.to_string()))?;
-            let sent = self.recorded.send((task.id.clone(), url.to_owned(), state));
+            let sent = self.recorded.send((task.id.clone(), pr.to_string(), state));
             sent.map_err(|e| Refusal::new(e.to_string()))?;
         }
         Ok(())
@@ -275,6 +272,7 @@ pub(crate) struct Ground {
     limits: StaffLimits,
     claude: Prints,
     pub(crate) mains: Vec<MainRow>,
+    roles: CompanyRoles,
 }
 
 impl Ground {
@@ -291,6 +289,7 @@ impl Ground {
             limits: StaffLimits::default(),
             claude: Prints::default(),
             mains: Vec::new(),
+            roles: Build::compiled().roles().expect("the roles"),
         }
     }
 }
@@ -358,6 +357,7 @@ impl Worker {
                 .expect("the build's tables")
                 .approvals
                 .merge,
+            roles: on.roles.clone(),
             ledgers: Ledgers {
                 notices: notify,
                 settles,
@@ -594,7 +594,7 @@ impl Watched {
         let manager = session("local_manager");
         let closed = folder.create("A review", &manager).id;
         let reviewed = Verdict {
-            subject: pr(12),
+            subject: subject(&pr(12)),
             sha: Some(HEAD.into()),
             ..verdict_of("developer", Decision::Changes)
         };
@@ -1078,7 +1078,7 @@ impl Links for TaskFolder {
 
     fn link_as(&self, member: &str, task: &str, url: &str) {
         let linked = PrLinked {
-            url: url.into(),
+            url: pull(url),
             author: String::new(),
         };
         self.append(task, &session(member), linked.into(), None)
@@ -1108,7 +1108,7 @@ impl Links for TaskFolder {
             .expect("an assignment");
         for role in ["release-operator", "manager"] {
             let verdict = Verdict {
-                subject: release.into(),
+                subject: subject(release),
                 sha: Some(MERGE.into()),
                 ..verdict_of(role, decision)
             };
@@ -1343,7 +1343,7 @@ fn a_merge_told_and_recorded_is_told_at_no_later_event() {
 fn a_merge_a_verdict_recorded_is_told_at_its_event() {
     let recorded = |folder: &TaskFolder, task: &Task| {
         let merged = PrSettled {
-            url: URL.to_owned(),
+            url: pull(URL),
             state: PrState::Merged,
         };
         folder
@@ -1487,10 +1487,7 @@ fn passed_ci_of_a_draft_or_a_merged_pr_is_told_to_no_reviewer() {
         };
         let judged = |folder: &TaskFolder, task: &Task| {
             folder.approve(&task.id, "local_peer", BEFORE);
-            let settled = PrSettled {
-                url: URL.to_owned(),
-                state,
-            };
+            let settled = PrSettled { url: pull(URL), state };
             let settled = folder.append(&task.id, &session("co-watch"), settled.into(), None);
             settled.expect("a settle");
         };
@@ -1587,6 +1584,24 @@ fn a_push_tells_no_member_who_answered_its_head_or_reviews_the_pr_no_more() {
 
     assert_eq!(watched.next(), watched.reviewed());
     assert_eq!(watched.ground.github.reads(), 0, "the head's parents, asked for nobody");
+}
+
+/// The manager who approved a release hears of its run where the company has no release operator. Break: count the release
+/// operator's approve alone, and nobody hears.
+#[test]
+fn a_released_tag_s_run_wakes_the_manager_of_a_company_without_a_release_operator() {
+    let folder = TaskFolder::open();
+    let task = folder.staffed().id;
+    folder.release(&task, &format!("release:{REPO}@v1.2.0"), Decision::Approve);
+    let ground = Ground {
+        roles: CompanyRoles::of([("manager", false), ("developer", false)]),
+        ..Ground::of(&folder, running(vec![run("v1.2.0", "completed", "failure", 1)]))
+    };
+    let watched = Watched::on(ground, folder, task, false, Arc::new(NoParks));
+
+    assert_eq!(watched.ask(&run_ended(MERGE)), Reply::Answer(()));
+    let (told, text, _) = watched.next();
+    assert_eq!(told, "local_manager", "{text}");
 }
 
 /// Break: count a fork's run from a branch of the tag's name, and the release did not build; count any role's approve,
@@ -1794,7 +1809,7 @@ fn a_reopened_pr_is_recorded_open_in_its_task() {
     };
     let closed = |folder: &TaskFolder, task: &Task| {
         let settled = PrSettled {
-            url: URL.to_owned(),
+            url: pull(URL),
             state: PrState::Closed,
         };
         folder
@@ -3856,7 +3871,7 @@ fn manager_hears_after(
         folder.log_staff(&[managing("local_boss")]);
         folder.link(&task.id, url);
         let approve = Verdict {
-            subject: url.to_owned(),
+            subject: subject(url),
             sha: Some(HEAD.into()),
             checks: before.checks.iter().map(|check| (*check).to_owned()).collect(),
             ..verdict_of("security-auditor", Decision::Approve)

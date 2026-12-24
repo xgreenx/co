@@ -16,8 +16,8 @@ use crate::git_dir::GitDir;
 use crate::home::Home;
 use crate::process::{Command, CommandRunner, Done, Env, RunError};
 use crate::realpath::Realpath;
-use crate::refusal::Refusal;
-use crate::role::{MANAGER, RoleNames};
+use crate::refusal::{Refusal, Refuses};
+use crate::role::{CompanyRoles, MANAGER, RoleNames};
 use crate::sha::ORIGIN_MAIN;
 use crate::subject::Repo;
 
@@ -41,8 +41,8 @@ pub use merge::{
 };
 pub use notes::ClosedTasks;
 use notes::NotesFile;
-use roles::Roles;
 pub use roles::{Effort, RoleSettings};
+use roles::{RolePrompt, Roles};
 use routing::RoutingFile;
 pub use routing::{PathRule, Question, Route, Routing};
 pub use runs::MainRow;
@@ -104,6 +104,20 @@ pub enum ConfigError {
         /// The names there are.
         known: Vec<String>,
     },
+    /// A review or an agreement that no role of the company gives, so what needs it would wait for ever.
+    #[error(
+        "{place} asks for {}, which no role of roles.toml gives: add the role there, or take it out here",
+        .group.join(" or ")
+    )]
+    Unseated {
+        /// What asks for it, and the file that says so.
+        place: String,
+        /// The positions, any one of which would do.
+        group: Group,
+    },
+    /// Roles without the one every company has.
+    #[error("roles.toml has no role.manager: every company needs one, who has each duty no other role has")]
+    NoManager,
     /// A setting that holds nothing where the company needs a value.
     #[error("{place} is empty")]
     Empty {
@@ -145,11 +159,7 @@ fn quoted(names: &[String]) -> String {
         .join(", ")
 }
 
-impl From<ConfigError> for Refusal {
-    fn from(error: ConfigError) -> Refusal {
-        Refusal::new(error.to_string())
-    }
-}
+impl Refuses for ConfigError {}
 
 /// The `build/` folder of a company checkout, with the launcher's files as it read them at its start where it
 /// pinned them.
@@ -316,6 +326,14 @@ impl Build {
         Ok(roles)
     }
 
+    /// The roles the company has, the manager's among them; refused without it.
+    pub fn roles(&self) -> Result<CompanyRoles, ConfigError> {
+        let prompts = self.read::<Roles>(ROLES)?.role;
+        let roles = prompts.iter().map(|(role, prompt)| (role.as_str(), prompt.briefed()));
+        let roles = CompanyRoles::of(roles);
+        roles.has(MANAGER).then_some(roles).ok_or(ConfigError::NoManager)
+    }
+
     /// What the company calls its roles.
     pub fn role_names(&self) -> Result<RoleNames, ConfigError> {
         Ok(self.read::<Roles>(ROLES)?.names)
@@ -345,10 +363,7 @@ impl Build {
     /// records nothing on a PR. A role `roles.toml` lacks has none.
     pub fn briefed(&self, role: &str) -> Result<bool, ConfigError> {
         let roles = self.read::<Roles>(ROLES)?.role;
-        Ok(roles
-            .get(role)
-            .and_then(|prompt| prompt.brief.as_deref())
-            .is_some_and(|brief| !brief.is_empty()))
+        Ok(roles.get(role).is_some_and(RolePrompt::briefed))
     }
 
     /// The company's main checkout, shared by every worktree of it: the folder that holds their git folder.
@@ -387,23 +402,31 @@ impl Groups for [Group] {
     }
 }
 
-/// The routing and approvals tables, checked against each other.
+/// The routing and approvals tables and the company's roles, checked against each other.
 #[derive(Clone, Debug)]
 pub struct Config {
     /// routing.toml.
     pub routing: Routing,
     /// approvals.toml.
     pub approvals: Approvals,
+    /// The roles of roles.toml.
+    pub roles: CompanyRoles,
 }
 
 impl Config {
-    /// Loads and checks both tables from `build`.
+    /// Loads and checks the tables from `build`.
     pub fn load(build: &Build) -> Result<Config, ConfigError> {
         let routing = Routing::try_from(build.read::<RoutingFile>(ROUTING)?)?;
         let mut approvals = Approvals::try_from(build.read::<ApprovalsFile>(APPROVALS)?)?;
         approvals.merge.route(&routing)?;
-        let config = Config { routing, approvals };
+        let roles = build.roles()?;
+        let config = Config {
+            routing,
+            approvals,
+            roles,
+        };
         config.check()?;
+        config.seated()?;
         Ok(config)
     }
 
@@ -449,6 +472,37 @@ impl Config {
                 !asked.iter().any(meets)
             })
             .collect()
+    }
+
+    /// Refused where a review or an agreement is one that no role of the company gives.
+    fn seated(&self) -> Result<(), ConfigError> {
+        let refuse = |place: String, groups: &[Group]| match groups.iter().find(|group| !self.roles.gives(group)) {
+            Some(group) => Err(ConfigError::Unseated {
+                place,
+                group: group.clone(),
+            }),
+            None => Ok(()),
+        };
+        let routing = &self.routing;
+        refuse("review.always of routing.toml".to_owned(), &routing.always)?;
+        for (importance, groups) in &routing.importance {
+            let path = routing.paths.iter().find(|rule| rule.importance == *importance);
+            let paths = path.map_or(String::new(), |rule| {
+                format!(", for {} in {}", rule.globs.globs.join(", "), rule.repo)
+            });
+            refuse(format!("review.importance {importance} of routing.toml{paths}"), groups)?;
+        }
+        for question in &routing.questions {
+            let agree = question.agree.iter().filter(|role| !role.is_empty());
+            let groups: Vec<Group> = agree.map(|role| vec![role.clone()]).collect();
+            refuse(format!("triage question {} of routing.toml", question.key), &groups)?;
+        }
+        for gate in self.approvals.gates.values() {
+            for (repo, groups) in &gate.requires {
+                refuse(format!("gate.{} of approvals.toml, for {repo}", gate.name), groups)?;
+            }
+        }
+        Ok(())
     }
 
     fn check(&self) -> Result<(), ConfigError> {

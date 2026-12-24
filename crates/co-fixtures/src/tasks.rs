@@ -6,8 +6,8 @@ use std::path::Path;
 use std::sync::Arc;
 
 use co_core::{
-    Assigned, Blocker, Body, Build, Clock, Config, Decision, PrLinked, Resolved, RouteName, Routed, Routing, StepTaken,
-    Verdict,
+    Assigned, Blocker, Body, Build, Clock, Config, Decision, PrLinked, PullRequestRef, Resolved, RouteName, Routed,
+    Routing, StepTaken, Subject, Verdict,
 };
 use co_store::roster::Session;
 use co_store::store::{Store, Writer};
@@ -169,7 +169,7 @@ impl TaskFolder {
             note: String::new(),
         };
         let route = Verdict {
-            subject: "route".into(),
+            subject: Subject::Route,
             sha: None,
             ..verdict_of("security-auditor", Decision::Approve)
         };
@@ -182,7 +182,7 @@ impl TaskFolder {
             (
                 "local_developer",
                 PrLinked {
-                    url: URL.into(),
+                    url: pull(URL),
                     author: String::new(),
                 }
                 .into(),
@@ -198,6 +198,16 @@ impl TaskFolder {
     pub fn file(&self, task_id: &str, name: &str) -> String {
         fs::read_to_string(self.root().join(task_id).join(name)).expect("the task's file")
     }
+}
+
+/// The pull request at `url`.
+pub fn pull(url: &str) -> PullRequestRef {
+    url.parse().expect("a pull request")
+}
+
+/// The subject `text` names.
+pub fn subject(text: &str) -> Subject {
+    text.parse().expect("a subject")
 }
 
 /// A session named `id`, with no Claude transcript.
@@ -241,7 +251,7 @@ pub fn resolved(id: &str) -> Resolved {
 /// `role`'s `decision` on [`URL`] at [`HEAD`], read on [`BASE_TIP`].
 pub fn verdict_of(role: &str, decision: Decision) -> Verdict {
     Verdict {
-        subject: URL.into(),
+        subject: subject(URL),
         sha: Some(HEAD.into()),
         role: role.into(),
         decision,
@@ -255,5 +265,6 @@ pub fn verdict_of(role: &str, decision: Decision) -> Verdict {
         since_base: None,
         since: None,
         since_bytes: 0,
+        unled: false,
     }
 }
