@@ -13,7 +13,7 @@ use co_fixtures::Program as _;
 use co_fixtures::github::{Answer, ScriptedGh, ci_at, opened};
 use co_github::{
     Asked, Association, Base, ByPr, Ci, Gh, GitHub, GitHubError, GitHubReview, Head, Login, MergeStatus, Merged, Note,
-    Outcome, PostId, PullRequest, RequiredChecks, ReviewDecision, ReviewState, RollupState,
+    Outcome, PostId, PullRequest, RequiredChecks, ReviewDecision, ReviewState, RollupState, Tips,
 };
 use tempfile::TempDir;
 
@@ -253,6 +253,34 @@ echo '{"data": {}}'
         .collect();
     let states = Gh::new(gh).with_deadline(Duration::from_secs(5)).merge_states(&prs);
     assert!(states.expect("both answers").is_empty());
+}
+
+/// One query answers for the merge, the notes, the base's tip and the last commit with its parents; a PR with no commit
+/// shows nothing. Break: read the parents from the commits that tell of a push.
+#[test]
+fn a_look_reads_a_pr_from_one_answer() {
+    let look = |newest: &str| {
+        let raw = format!(
+            r#"{{"data": {{"p0": {{"pullRequest": {{"mergeStateStatus": "CLEAN", "reviewDecision": null, "canBeRebased": true, "state": "OPEN", "baseRefName": "main", "baseRepository": {{"defaultBranchRef": {{"name": "main"}}, "rebaseMergeAllowed": true, "mergeCommitAllowed": true, "squashMergeAllowed": true}}, "author": {{"login": "ada", "__typename": "User"}}, "authorAssociation": "MEMBER", "commits": {{"nodes": [{{"commit": {{"committedDate": "2026-12-03T08:00:00Z", "url": "https://github.com/acme/tools/commit/1", "message": "one", "author": null, "parents": {{"totalCount": 1}}}}}}]}}, "comments": {{"nodes": []}}, "reviews": {{"nodes": []}}, "baseRefOid": "{OLD}", "newest": {{"nodes": [{newest}]}}}}}}}}}}"#
+        );
+        let script = ScriptedGh::new(&[Answer::ok(raw)]);
+        let look = script.gh().look(&reference(READABLE)).expect("the answer");
+        assert_eq!(script.calls().len(), 1);
+        look
+    };
+    let merged = format!(
+        r#"{{"commit": {{"oid": "{HEAD}", "parents": {{"nodes": [{{"oid": "{OLD}"}}, {{"oid": "{HEAD}"}}]}}}}}}"#
+    );
+    let shown = look(&merged).expect("a PR with a commit");
+    assert_eq!(shown.merge.status, MergeStatus::Clean);
+    assert!(shown.activity.pushed.is_some());
+    let base = Base {
+        branch: "main".to_owned(),
+        tip: sha(OLD),
+    };
+    let (head, parents) = (sha(HEAD), vec![sha(OLD), sha(HEAD)]);
+    assert_eq!(shown.tips, Tips { base, head, parents });
+    assert_eq!(look(""), None);
 }
 
 /// Each setting on alone. Break: read one of the three from another's field.

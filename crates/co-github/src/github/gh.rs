@@ -19,15 +19,15 @@ use crate::github::actions::{ActionsRun, Annotation, Issue, IssueText, JobAttemp
 use crate::github::api::Api;
 use crate::github::error::GitHubError;
 use crate::github::graphql::{
-    ActivityRaw, BaseRaw, ChecksRaw, FILE, FileAt, HeadRaw, HistoryAt, MERGED, MergeStateRaw, MergedBelowRaw,
+    ActivityRaw, BaseRaw, ChecksRaw, FILE, FileAt, HeadRaw, HistoryAt, LookRaw, MERGED, MergeStateRaw, MergedBelowRaw,
     SettledRaw, StateRaw,
 };
 use crate::github::listed::ViewedPr;
 use crate::github::pause::{Pauses, Quota};
 use crate::github::process::{Run, Tool};
 use crate::github::pull_request::{
-    Activity, Base, Ci, Compare, FileDiff, GitHubReview, Head, LinkState, MergeState, Merged, Note, PostId, PrText,
-    PullRequest, SearchHit, SearchKind, Settlement, WrittenBy,
+    Activity, Base, Ci, Compare, FileDiff, GitHubReview, Head, LinkState, Look, MergeState, Merged, Note, PostId,
+    PrText, PullRequest, SearchHit, SearchKind, Settlement, WrittenBy,
 };
 use crate::github::reader::ReadTokens;
 use crate::github::rest::{
@@ -257,6 +257,11 @@ impl GitHub for Gh {
 
     fn bases(&self, prs: &[PullRequestRef]) -> Result<ByPr<Base>> {
         self.api.each::<BaseRaw, _>(prs)
+    }
+
+    fn look(&self, pr: &PullRequestRef) -> Result<Option<Look>> {
+        let read = self.api.pull_requests::<LookRaw>(slice::from_ref(pr))?.remove(pr);
+        Ok(read.and_then(Look::of))
     }
 
     fn settlements(&self, prs: &[PullRequestRef]) -> Result<ByPr<Settlement>> {
