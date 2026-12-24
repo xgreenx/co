@@ -12,7 +12,8 @@ use tempfile::TempDir;
 use crate::day::{LIST, Listed};
 
 /// A staff list that stands.
-struct Staff(Vec<StaffRow>);
+#[derive(Clone, Default)]
+pub(crate) struct Staff(pub(crate) Vec<StaffRow>);
 
 impl Serves for Staff {
     type Route = StaffRoute;
@@ -37,7 +38,7 @@ fn page(staff: Vec<StaffRow>) -> (TempDir, Crews<Staff>) {
     (build, crews)
 }
 
-fn row(name: &str, role: &str) -> StaffRow {
+pub(crate) fn row(name: &str, role: &str) -> StaffRow {
     StaffRow {
         session: "local_0c1d".into(),
         name: name.into(),

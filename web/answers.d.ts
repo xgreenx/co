@@ -907,12 +907,23 @@ export interface Talk {
 /** One thing said. `place` is its key in the order; `at` is none where only the day was written down. */
 export type Said = { place: string; day: string; at: string | null } & (
   /** A sentence or a press of the owner's on the page. */
-  | { kind: 'word'; id: string; text: string; files?: Attached[]; task: string | null; readers: WordReader[]; settled: Settled[] }
+  | { kind: 'word'; id: string; text: string; files?: Attached[]; task: string | null; readers: WordReader[]; stands?: Stands; settled: Settled[] }
   /** What the owner said elsewhere. */
   | { kind: 'said'; text: string; settled: Settled[] }
   /** An answer to a word. */
   | { kind: 'answer'; to: string; by: string | null; text: string | null }
 )
+
+/**
+ * How far a word is until its answer: nobody it waits for has read it, a member has it, or that member is still in the
+ * turn in which it read it. The page follows it by the marks `mail` and `staff`.
+ */
+export type Stands =
+  /** `to` is none before it goes out. */
+  | { is: 'sent'; to: string | null; since: string }
+  /** `since` is none for one that the member put aside without an answer. */
+  | { is: 'taken'; by: string | null; role: string | null; since: string | null }
+  | { is: 'writing'; by: string | null; role: string | null; since: string }
 
 /** Who got a word: those `asked` answer it, the others got a copy. */
 export interface WordReader {
