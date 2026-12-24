@@ -33,8 +33,8 @@ use crate::prs::Hears;
 use co_core::company::OWNER_LOGIN;
 use co_core::daemon::Serves;
 use co_core::{
-    At, Clock, Home, MANAGER, MainRow, MergeTable, PrState, PullRequestRef, Refusal, Repo, Ruling, RunRef, Sha,
-    ShortSha as _, StaffLimits, TEAM_LEAD,
+    At, Clock, CompanyRoles, Home, MANAGER, MainRow, MergeTable, PrState, PullRequestRef, Refusal, Repo, Ruling,
+    RunRef, Sha, ShortSha as _, StaffLimits, TEAM_LEAD,
 };
 use co_github::{Activity, Carry, Ci, GitHub, GitHubError, Known, Login, Outcome, ReviewState, RunStand, Settlement};
 use co_messages::members::KeptStaff;
@@ -295,6 +295,8 @@ pub struct GitHubPorts<G> {
     pub checks: Arc<HeadChecks<G>>,
     /// Who merges each repo's PRs: the managers hear of the owner's merges where he alone merges.
     pub merges: MergeTable,
+    /// The roles the company has.
+    pub roles: CompanyRoles,
     /// What it writes to.
     pub ledgers: Ledgers,
     /// What is told of the PRs and the issues no task holds, and of the main branches.
@@ -334,6 +336,7 @@ impl Notices {
             limits,
             checks,
             merges,
+            roles,
             ledgers: Ledgers {
                 notices,
                 settles,
@@ -364,6 +367,7 @@ impl Notices {
             github,
             checks,
             merges,
+            roles,
             log: Logged::of(notices),
             reach,
             known: Known::home(home),
@@ -577,6 +581,7 @@ struct Teller<G> {
     github: Arc<G>,
     checks: Arc<HeadChecks<G>>,
     merges: MergeTable,
+    roles: CompanyRoles,
     reach: Arc<dyn Reach>,
     known: Known,
     co: PathBuf,
@@ -752,7 +757,7 @@ impl<G: GitHub> Teller<G> {
         let reached = self.reach.look();
         let approved = self
             .staff
-            .read(|index, roster| Approved::at(index, sha, &self.present(roster, &*reached)));
+            .read(|index, roster| Approved::at(index, sha, &self.roles, &self.present(roster, &*reached)));
         let Approved(approved) = approved.map_err(|e| {
             tracing::warn!(%repo, %sha, error = %e, "co watch.github: the releases approved were not read");
             Untold

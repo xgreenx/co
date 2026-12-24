@@ -5,8 +5,8 @@ use std::sync::Arc;
 
 use co_core::company::OWNER_WORD;
 use co_core::{
-    Approvals, At, Clock, CompanySession, MANAGER, PERFORMANCE_ENGINEER, PassedOver, PullRequestRef, REVIEWER, Refusal,
-    RunRef, StaffLimits, WordId, Work,
+    Approvals, At, Clock, CompanyRoles, CompanySession, MANAGER, PERFORMANCE_ENGINEER, PassedOver, PullRequestRef,
+    REVIEWER, Refusal, RunRef, StaffLimits, WordId, Work,
 };
 
 use crate::answer::{Answer, Asking};
@@ -57,6 +57,8 @@ pub struct Sending {
     pub clock: Arc<dyn Clock + Send + Sync>,
     /// What the members never take: a message to a role passes over one it keeps.
     pub limits: Arc<StaffLimits>,
+    /// The roles the company has: a message to one of co's own that it lacks goes to the manager.
+    pub roles: Arc<CompanyRoles>,
 }
 
 impl Sending {
@@ -125,7 +127,13 @@ impl Sending {
         let answer = answers.is_some();
         let to = match answers {
             Some(session) => vec![session],
-            None => reach.directory.resolve(&ask.address)?,
+            None => {
+                let named = reach.directory.resolve(&ask.address);
+                named.or_else(|refused| match self.roles.holder(&ask.address) {
+                    holder if holder == ask.address => Err(refused),
+                    holder => reach.directory.resolve(holder),
+                })?
+            }
         };
         let wake = match ask.kind {
             Kind::Prompt => Some(Wake::Now),

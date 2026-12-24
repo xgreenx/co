@@ -7,7 +7,7 @@ use std::time::Duration;
 
 use co_core::company::APP_LOGIN;
 use co_core::details::{Choice, Details, His};
-use co_core::{Decision, MANAGER, MergesWithoutOwner, PrState, PullRequestRef, Refusal, RunRef};
+use co_core::{Build, Decision, MANAGER, MergesWithoutOwner, PrState, PullRequestRef, Refusal, RunRef};
 use co_fixtures::github::FakeGitHub;
 use co_fixtures::tasks::{HEAD, TaskFolder, URL, session, verdict_of};
 use co_github::{Act, Before, Head, Login, MergeMethod, Seen};
@@ -160,6 +160,7 @@ impl Desk {
             hearing: Arc::new(Unasked),
             clock: Arc::new(At(now)),
             limits: Arc::default(),
+            roles: Arc::new(Build::compiled().roles().expect("the roles")),
         };
         let judge = Told(Arc::new(Mutex::new((Ok(whose), 0))));
         let news = OfferNews::of(Arc::clone(&room));

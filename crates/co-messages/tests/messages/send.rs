@@ -12,7 +12,9 @@ use std::time::{Duration, Instant};
 
 use co_core::company::{OWNER, PANEL};
 use co_core::daemon::{Caller, Handler, Reply, Request, Route};
-use co_core::{At, Clock, CompanySession, Limit, Never, PullRequestRef, Refusal, RunRef, StaffLimits};
+use co_core::{
+    At, Build, Clock, CompanyRoles, CompanySession, Limit, Never, PullRequestRef, Refusal, RunRef, StaffLimits,
+};
 use co_fixtures::member_name;
 use co_messages::answer::{Asking, Identify, Served};
 use co_messages::envelope::{Kind, MergeAsk, Outgoing, SendRoute, SentTo};
@@ -196,8 +198,18 @@ impl Desk {
         Desk::limited(StaffLimits::default())
     }
 
+    /// The desk of a company that has `roles` alone.
+    fn with_roles(roles: &[&str]) -> Desk {
+        let roles = CompanyRoles::of(roles.iter().map(|role| (*role, false)));
+        Desk::of(StaffLimits::default(), roles)
+    }
+
     /// The desk whose members never take what `limits` lists.
     fn limited(limits: StaffLimits) -> Desk {
+        Desk::of(limits, Build::compiled().roles().expect("the roles"))
+    }
+
+    fn of(limits: StaffLimits, roles: CompanyRoles) -> Desk {
         let folder = tempfile::tempdir().unwrap_or_else(|e| panic!("{e}"));
         let at: Timestamp = "2026-12-17T20:00:00Z".parse().unwrap_or_else(|e| panic!("{e}"));
         let history = History {
@@ -220,6 +232,7 @@ impl Desk {
             hearing: hearing.clone(),
             clock: clock.clone(),
             limits: Arc::new(limits),
+            roles: Arc::new(roles),
         };
         Desk {
             _folder: folder,
@@ -903,4 +916,24 @@ fn a_message_to_a_member_that_is_off_is_refused_with_the_reason() {
     assert_eq!(desk.room.read(Mailroom::next_id), before, "nothing is logged");
     let (to, _) = dispatched(desk.ask("developer", "please look"));
     assert_eq!(to, ["dev-b"]);
+}
+
+/// A message to a role the company lacks goes to its manager and says so; one to a role it has and nobody fills today is
+/// refused. Breaks: ask the roles before the names, and a member named as a role never hears; answer the manager
+/// for any role nobody fills.
+#[test]
+fn a_message_to_a_role_the_company_lacks_goes_to_its_manager() {
+    let asked = |desk: &Desk| desk.ask("release-operator", "is the release ready?");
+    let desk = Desk::with_roles(&["manager", "developer"]);
+    desk.holds("boss", "manager");
+    let sent = asked(&desk).unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!((sent.sessions(), sent.id), (vec!["boss".to_owned()], MessageId::DAEMON));
+    desk.holds("rel", "release-operator");
+    let sent = asked(&desk).unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(sent.sessions(), ["rel"]);
+
+    let desk = Desk::new();
+    desk.holds("boss", "manager");
+    let refused = asked(&desk).map(|sent| sent.sessions());
+    assert!(refused.is_err(), "{refused:?}");
 }

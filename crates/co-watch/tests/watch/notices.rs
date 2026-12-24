@@ -4,9 +4,9 @@ use crate::duties::Moved;
 use co_core::company::{OWNER, OWNER_LOGIN};
 use co_core::daemon::{Caller, Handler, Reply, Route as _};
 use co_core::{
-    Assigned, At, Body, Build, Clock as _, Command, CommandRunner, Config, Decision, Done, Env, Home, Limit, MANAGER,
-    MainRow, MergesWithoutOwner, Never, PrLinked, PrSettled, PrState, PullRequestRef, Refusal, Repo, Routing, RunError,
-    RunRef, StaffLimits, Unassigned, Verdict,
+    Assigned, At, Body, Build, Clock as _, Command, CommandRunner, CompanyRoles, Config, Decision, Done, Env, Home,
+    Limit, MANAGER, MainRow, MergesWithoutOwner, Never, PrLinked, PrSettled, PrState, PullRequestRef, Refusal, Repo,
+    Routing, RunError, RunRef, StaffLimits, Unassigned, Verdict,
 };
 use co_fixtures::github::{Batch, FakeGitHub, ci_at};
 use co_fixtures::member_name;
@@ -275,6 +275,7 @@ pub(crate) struct Ground {
     limits: StaffLimits,
     claude: Prints,
     pub(crate) mains: Vec<MainRow>,
+    roles: CompanyRoles,
 }
 
 impl Ground {
@@ -291,6 +292,7 @@ impl Ground {
             limits: StaffLimits::default(),
             claude: Prints::default(),
             mains: Vec::new(),
+            roles: Build::compiled().roles().expect("the roles"),
         }
     }
 }
@@ -358,6 +360,7 @@ impl Worker {
                 .expect("the build's tables")
                 .approvals
                 .merge,
+            roles: on.roles.clone(),
             ledgers: Ledgers {
                 notices: notify,
                 settles,
@@ -1587,6 +1590,24 @@ fn a_push_tells_no_member_who_answered_its_head_or_reviews_the_pr_no_more() {
 
     assert_eq!(watched.next(), watched.reviewed());
     assert_eq!(watched.ground.github.reads(), 0, "the head's parents, asked for nobody");
+}
+
+/// The manager who approved a release hears of its run where the company has no release operator. Break: count the release
+/// operator's approve alone, and nobody hears.
+#[test]
+fn a_released_tag_s_run_wakes_the_manager_of_a_company_without_a_release_operator() {
+    let folder = TaskFolder::open();
+    let task = folder.staffed().id;
+    folder.release(&task, &format!("release:{REPO}@v1.2.0"), Decision::Approve);
+    let ground = Ground {
+        roles: CompanyRoles::of([("manager", false), ("developer", false)]),
+        ..Ground::of(&folder, running(vec![run("v1.2.0", "completed", "failure", 1)]))
+    };
+    let watched = Watched::on(ground, folder, task, false, Arc::new(NoParks));
+
+    assert_eq!(watched.ask(&run_ended(MERGE)), Reply::Answer(()));
+    let (told, text, _) = watched.next();
+    assert_eq!(told, "local_manager", "{text}");
 }
 
 /// Break: count a fork's run from a branch of the tag's name, and the release did not build; count any role's approve,

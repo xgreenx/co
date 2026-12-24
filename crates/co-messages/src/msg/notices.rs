@@ -9,7 +9,7 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use co_core::daemon::{Caller, Handler, Reply, Route};
-use co_core::{At, Clock, CompanySession, MANAGER, Refusal, StaffLimits};
+use co_core::{At, Clock, CompanyRoles, CompanySession, MANAGER, Refusal, StaffLimits, WATCHER};
 use co_store::publish::{LATE, Stall};
 use co_store::store::{Store, StoreError, Unpublished};
 use jiff::Timestamp;
@@ -315,7 +315,27 @@ impl WatcherSends {
     pub fn send(&self, address: &str, text: &str, notice: bool, wake: Wake) -> Result<MessageId, NoticeError> {
         let at: At = self.clock.now().into();
         let reach = self.staff.reach()?;
-        let to = reach.directory.resolve(address)?;
+        // A duty names a role of co's own, which the company may lack or nobody may have today: the managers hear it, once
+        // where the duty tells them the same by their own role.
+        let (address, to) = match reach.directory.resolve(address) {
+            Err(_) if CompanyRoles::known(address) => {
+                let managers = reach.directory.resolve(MANAGER)?;
+                let told = |mailroom: &Mailroom| {
+                    let ids = managers.iter().map(|manager| {
+                        let mut unread = mailroom.inbox(manager).unread();
+                        unread
+                            .find(|sent| sent.sender == WATCHER && sent.text == text)
+                            .map(|sent| sent.id)
+                    });
+                    ids.collect::<Option<Vec<_>>>()?.into_iter().max()
+                };
+                if let Some(id) = self.room.read(told) {
+                    return Ok(id);
+                }
+                (MANAGER, managers)
+            }
+            to => (address, to?),
+        };
         let (address, to) = match reach.but_off(to, &self.limits) {
             Ok(to) => (address, to),
             Err(_) => (MANAGER, reach.directory.resolve(MANAGER)?),
