@@ -671,7 +671,8 @@ fn docker_s_machine_is_held_for_the_owner_s_browser_alone() {
 #[test]
 fn merging_by_itself_takes_the_passkey_to_begin_and_a_click_to_end() {
     let office = Office::new();
-    let Let { look, press, .. } = office.desk.inside("Safari");
+    let home = office.desk.inside("Safari");
+    let press = office.desk.lets(Way::Internet, "Safari").press;
     let sent = |switch| Sent::SelfMerge { switch };
     let last = || {
         office
@@ -683,7 +684,7 @@ fn merging_by_itself_takes_the_passkey_to_begin_and_a_click_to_end() {
     let became = |to| Some(Became::SelfMerge { self_merge: to });
     let on = sent(SelfMergeSwitch::On);
 
-    assert_eq!(office.takes(&look, on.clone()), None);
+    assert_eq!(office.takes(&home.look, on.clone()), None);
     let why = office.refuses(&press, on.clone(), None);
     assert_eq!(why, "turning it on takes your passkey");
     assert_eq!(last(), None);
@@ -694,7 +695,7 @@ fn merging_by_itself_takes_the_passkey_to_begin_and_a_click_to_end() {
     );
     let begun = last().expect("a switch");
     assert_eq!((begun.to, begun.switch.by.as_str()), (SelfMergeSwitch::On, OWNER_WORD));
-    assert_eq!(office.takes(&press, on), became(SelfMergeSwitch::On));
+    assert_eq!(office.takes(&home.press, on), became(SelfMergeSwitch::On));
     assert_eq!(last(), Some(begun), "it stands since the first");
 
     let off = sent(SelfMergeSwitch::Off);

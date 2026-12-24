@@ -1,17 +1,16 @@
 //! `page.merges`: who switched merging by itself last, and which holds stand.
 
-use std::fs;
 use std::sync::Arc;
 
 use co_core::company::OWNER_WORD;
 use co_core::daemon::Serves as _;
-use co_core::{Body, PrSettled, PrState, PullRequestRef, Refusal, Repo, WATCHER};
+use co_core::{PrState, PullRequestRef, Refusal, Repo, WATCHER};
 use co_messages::messages::record::{PrHold, Record, Switch};
 use co_messages::queue::SelfMergeSwitch;
 use co_page::link::PrLink;
 use co_page::merges::{By, HeldRequest, Merges, MergesAlone, RequestMerges, Switched};
 
-use crate::day::{HIDDEN, OPEN, Page, at};
+use crate::day::{HIDDEN, OPEN, Page, at, settled};
 
 /// The settings' repositories; none for settings that do not read.
 struct Alone(Option<&'static str>);
@@ -79,16 +78,12 @@ fn the_repositories_are_the_settings_word_or_unknown() {
 /// Break: answer each hold of the log, and a request that merged long ago stays on hold.
 #[test]
 fn a_hold_ends_with_its_request() {
-    let page = Page::open();
-    let holds = |page: &Page| page.alone_says(vec![hold(OPEN, 10, "Wait.")], Alone(None)).holds.len();
-    assert_eq!(holds(&page), 1);
-    let merged = Body::PrSettled(PrSettled {
-        url: OPEN.into(),
-        state: PrState::Merged,
-    });
-    page.log("T-0001", 20, "local_manager", merged);
-    fs::remove_dir_all(page.home.path().join("messages")).expect("the log");
-    assert_eq!(holds(&page), 0);
+    let holds = |page: Page| page.alone_says(vec![hold(OPEN, 10, "Wait.")], Alone(None)).holds.len();
+    assert_eq!(holds(Page::open()), 1);
+
+    let after = Page::open();
+    after.log("T-0001", 20, "local_manager", settled(OPEN, PrState::Merged));
+    assert_eq!(holds(after), 0);
 }
 
 /// Breaks: name a request that the page never shows; or drop it from the count.
