@@ -131,6 +131,10 @@ fn a_task_whose_title_or_decisions_changed_takes_the_last_answer() {
         task.decisions += 2;
     }
 
+    company.transcript("cd").append(&[
+        Line::user("Work on T-0001", "13:00"),
+        Line::assistant("d99", 99, vec![], ""),
+    ]);
     assert_eq!(tally.served(&later, Timestamp::UNIX_EPOCH), before);
     assert_eq!(tally.opened(), read);
 }
