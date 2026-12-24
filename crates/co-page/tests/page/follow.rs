@@ -75,6 +75,8 @@ fn moved(marks: Marks, part: Part) -> Marks {
         Part::Quiet => moved.quiet += 1,
         Part::Disk => moved.disk += 1,
         Part::Deploys => moved.deploys += 1,
+        // The page shows nothing of a chat.
+        Part::Chat => {}
     }
     moved
 }
