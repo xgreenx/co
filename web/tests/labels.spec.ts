@@ -31,13 +31,14 @@ const faults = (page: Page) =>
       return [
         ...labels.slice(i + 1).filter((other) => meet(at, box(other))),
         ...seen('.map-name').filter((other) => meet(at, box(other))),
-        ...seen('.map-planet, .map-sun').filter((other) => round(at, box(other))),
+        ...seen('.map-planet, .map-sun, .map-planet > .sign').filter((other) => round(at, box(other))),
         ...(at.left < sky.left - 1 || at.right > sky.right + 1 || at.top < sky.top - 1 || at.bottom > sky.bottom + 1 ? [one] : []),
       ].map((other) => `${one.textContent} / ${other.textContent}`)
     })
   })
 
-// Breaks: leave out the walls round the sky, the discs or what is covered; or draw no names below a zoom.
+// Breaks: leave out the walls round the sky, the discs, the red signs or what is covered; cut a name inside a word; or
+// draw no names below a zoom.
 for (const [size, width, height] of [['phone', 390, 844], ['laptop', 1280, 800]] as const)
   test(`the first view on a ${size} names the nearest tasks, and no name lies on another`, async ({ company, page }, info) => {
     await page.setViewportSize({ width, height })
@@ -46,6 +47,10 @@ for (const [size, width, height] of [['phone', 390, 844], ['laptop', 1280, 800]]
     await expect.poll(() => names(page).count()).toBeGreaterThan(5)
     expect(await names(page).first().evaluate((one) => one.getBoundingClientRect().height)).toBeGreaterThan(12)
     expect(await faults(page)).toEqual([])
+    // One that is cut ends after a whole word.
+    const cut = (await names(page).allTextContents()).filter((one) => one.endsWith('…')).map((one) => one.slice(0, -1))
+    expect(cut).not.toEqual([])
+    for (const one of cut) expect(TITLES.some((title) => title.startsWith(one) && /^[ ,:]/.test(title.slice(one.length))), one).toBe(true)
     await page.screenshot({ path: info.outputPath('names.png') })
     await page.getByRole('button', { name: 'Whole map' }).click()
     await expect.poll(() => faults(page)).toEqual([])
