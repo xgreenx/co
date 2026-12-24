@@ -5,6 +5,7 @@ use std::path::Path;
 use co_usage::READS;
 use co_usage::lines::Reader;
 use co_usage::log::{Cursor, Entry, Kind, PIECE};
+use co_usage::tokens::PriceList;
 use serde::Serialize;
 
 /// What one log is kept as.
@@ -27,23 +28,21 @@ impl Reads {
     }
 }
 
-/// `data/kept-reads.jsonl` holds the name and, under it, what one log of each kind is read to. When this fails, daemons
-/// hold reads that this build would not make: give `READS` a new name and write the text printed into that file. Break:
-/// count one token more of a line.
+/// `data/kept-reads.txt` holds the name, what one log of each kind is read to, and the prices its tokens are kept at.
+/// When this fails, daemons hold reads that this build would not make: give `READS` a new name and write the text
+/// printed into that file; a price's page or day alone keeps the name. Break: count one token more of a line.
 #[test]
 fn a_log_is_read_to_what_its_name_says() {
-    let mut read = vec![READS.to_owned()];
-    read.extend(
-        [
-            (Kind::Session, "kept-session.jsonl"),
-            (Kind::Agent, "kept-agent.jsonl"),
-            (Kind::Wire, "kimi-turn.jsonl"),
-            (Kind::Spends, "kept-spends.jsonl"),
-            (Kind::Jobs, "kept-jobs.jsonl"),
-        ]
-        .map(|(kind, log)| Reads::of(kind, log)),
-    );
-    let read = read.join("\n") + "\n";
+    let logs = [
+        (Kind::Session, "kept-session.jsonl"),
+        (Kind::Agent, "kept-agent.jsonl"),
+        (Kind::Wire, "kimi-turn.jsonl"),
+        (Kind::Spends, "kept-spends.jsonl"),
+        (Kind::Jobs, "kept-jobs.jsonl"),
+    ]
+    .map(|(kind, log)| Reads::of(kind, log))
+    .join("\n");
+    let read = format!("{READS}\n{logs}\n{PriceList}");
 
-    assert_eq!(read, include_str!("data/kept-reads.jsonl"), "\n{read}");
+    assert_eq!(read, include_str!("data/kept-reads.txt"), "\n{read}");
 }
