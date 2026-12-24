@@ -1,15 +1,16 @@
 //! `co slack key`: the application's three secrets go from the owner's hand into its folder.
 
 use std::fmt::Display;
-use std::fs::{self, DirBuilder, Permissions};
+use std::fs::{self, Permissions};
 use std::io;
-use std::os::unix::fs::{DirBuilderExt as _, PermissionsExt as _};
+use std::os::unix::fs::PermissionsExt as _;
 use std::path::Path;
 use std::process::ExitCode;
 
 use co_core::Refusal;
 use co_reader::{API_KEY, ApiKey};
 use co_slack::{APP_TOKEN, BOT_TOKEN, SlackToken};
+use co_sys::OwnFolder as _;
 
 use super::application::refused;
 use crate::Context;
@@ -61,7 +62,7 @@ impl SlackKeys {
 
     /// Writes them into `folder`, which this account alone may open from then on.
     pub fn write(&self, folder: &Path) -> io::Result<()> {
-        DirBuilder::new().recursive(true).mode(0o700).create(folder)?;
+        folder.make_own()?;
         fs::set_permissions(folder, Permissions::from_mode(0o700))?;
         for token in [&self.app, &self.bot].into_iter().flatten() {
             token.keep(folder)?;

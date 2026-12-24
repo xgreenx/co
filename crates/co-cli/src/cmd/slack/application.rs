@@ -5,9 +5,8 @@ use std::convert::Infallible;
 use std::env;
 use std::ffi::OsStr;
 use std::fmt::Display;
-use std::fs::{self, DirBuilder};
+use std::fs;
 use std::io::{self, ErrorKind};
-use std::os::unix::fs::DirBuilderExt as _;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -15,6 +14,7 @@ use co_core::daemon::Socket;
 use co_core::{Approvals, At, CommandRunner, Env, Refusal, SlackSettings, System};
 use co_reader::{Answerer, ApiKey, Ask, AskError, Asking, Replied, ReplyError};
 use co_slack::{Attendant, Book, ChatQuestion, Door, Mind, Patience, Slack, SlackHost};
+use co_sys::OwnFolder as _;
 use jiff::Timestamp;
 
 use crate::Context;
@@ -73,7 +73,7 @@ impl Answers {
             Err(error) if error.kind() != ErrorKind::NotFound => return Err(error),
             _ => {}
         }
-        DirBuilder::new().recursive(true).mode(0o700).create(&self.home)
+        self.home.make_own()
     }
 
     /// The command line that serves the look-ups of an answer.
