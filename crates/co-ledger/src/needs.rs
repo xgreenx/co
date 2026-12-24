@@ -13,7 +13,7 @@ pub use item::{Asked, Blocked, Item, Owner, Priority, Title};
 pub use store::{Approved, Project, Question};
 
 use co_core::company::{APP_LOGIN, BLOCKING_LABEL, OWNER_LOGIN, Setting};
-use co_core::{At, Joined, PullRequestRef, Refuses, SubjectError, pattern};
+use co_core::{At, PullRequestRef, Refuses, ScopedAnswer, SubjectError, pattern};
 use co_github::{GitHub, GitHubError, SearchKind};
 use co_store::roster::RosterError;
 use co_store::store::{Store, StoreError};
@@ -141,7 +141,7 @@ impl Searches {
             let approved = scope.spawn(|| prs(APPROVED));
             let review = scope.spawn(|| prs(&REVIEW_REQUESTED));
             let blocking = found(SearchKind::Issues, &blocking);
-            let [first, second] = ours.map(Joined::joined);
+            let [first, second] = ours.map(ScopedAnswer::joined);
             Ok(Searches {
                 ours: [first?, second?],
                 approved: approved.joined()?,

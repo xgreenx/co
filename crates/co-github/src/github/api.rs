@@ -3,7 +3,7 @@
 use std::collections::{BTreeMap, HashSet};
 use std::thread;
 
-use co_core::{Joined, PullRequestRef, Repo, UrlPath};
+use co_core::{PullRequestRef, Repo, ScopedAnswer, UrlPath};
 use serde::de::DeserializeOwned;
 
 use crate::github::error::GitHubError;
@@ -159,7 +159,7 @@ impl Api {
                     .iter()
                     .map(|&(batch, app)| scope.spawn(move || self.batch(batch, app)));
                 let asked: Vec<_> = asked.collect();
-                answers.extend(asked.into_iter().map(Joined::joined));
+                answers.extend(asked.into_iter().map(ScopedAnswer::joined));
             });
         }
         answers
