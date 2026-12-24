@@ -7,3 +7,8 @@ disallowed-methods = [
     { path = "std::thread::sleep", reason = "wait on the event that means it happened" },
     { path = "std::thread::yield_now", reason = "wait on the event that means it happened" },
 ]
+disallowed-types = [
+    { path = "serde_json::Value", reason = "a serde type owns each JSON document" },
+]
+# The crates whose items may be named by their path where they are used; another crate's are imported.
+absolute-paths-allowed-crates = ["core", "std", "tracing"]

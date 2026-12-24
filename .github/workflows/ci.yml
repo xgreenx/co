@@ -84,17 +84,26 @@ jobs:
 
       - name: Choose the tests
         # A pull request tests the crates it touches and all that depend on them, on every other change the whole. The
-        # test of the layers reads every crate's manifest, and `co-web` builds `web/` in.
+        # test of the layers reads every crate's manifest, and `co-web` builds `web/` in. No test reads `README.md` or
+        # `CHANGELOG.md`. A `Cargo.lock` where only names in lists of dependencies change follows the manifest of the crate
+        # they belong to; any other line, a name with its version among them, may change every crate.
         if: matrix.nextest
         run: |
           tests='all()'
           if [ "$GITHUB_EVENT_NAME" = pull_request ] && git rev-parse --verify --quiet 'HEAD^2' &&
             files=$(git diff --name-only --no-renames 'HEAD^1' HEAD) && [ -n "$files" ] &&
-            ! grep -qvE '^(crates/[a-z-]+|web)/' <<< "$files"; then
-            tests='package(co-cli) & test(/^layers::/)'
-            while read -r crate; do
-              tests+=" | rdeps($crate)"
-            done < <(sed -E 's|^crates/([^/]+)/.*|\1|; s|^web/.*|co-web|' <<< "$files" | sort -u)
+            lock=$(git diff --unified=0 'HEAD^1' HEAD -- Cargo.lock | sed '1,/^+++ /d'); then
+            aside='README\.md|CHANGELOG\.md'
+            if ! grep -qvE '^(@@ .*|[+-](dependencies = \[|\]| "[^" ]+",))?$' <<< "$lock"; then
+              aside+='|Cargo\.lock'
+            fi
+            files=$(grep -vxE "$aside" <<< "$files" || true)
+            if ! grep -qvE '^((crates/[a-z-]+|web)/.*)?$' <<< "$files"; then
+              tests='package(co-cli) & test(/^layers::/)'
+              while read -r crate; do
+                tests+=" | rdeps($crate)"
+              done < <(sed -nE 's|^crates/([^/]+)/.*|\1|p; s|^web/.*|co-web|p' <<< "$files" | sort -u)
+            fi
           fi
           echo "$tests"
           echo "TESTS=$tests" >> "$GITHUB_ENV"
@@ -166,10 +175,52 @@ jobs:
           echo "$projects"
           [ "$projects" = "android laptop safari" ]
 
-  # They take longer than all the rest, so they run on main and in a run started by hand.
+  # Whether the browsers passed these very files on main before. `page` is the hash of `web`, whose lock file names the
+  # browsers, and of this workflow. No entry in the cache, or a look that failed, names no commit: the browsers run.
+  passed:
+    name: What the browsers passed before
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 5
+    outputs:
+      page: ${{ steps.page.outputs.page }}
+      commit: ${{ steps.commit.outputs.commit }}
+      run: ${{ steps.commit.outputs.run }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Name the page's files
+        id: page
+        run: |
+          trees=$(git rev-parse HEAD:web HEAD:.github/workflows/ci.yml)
+          echo "page=$(sha256sum <<< "$trees" | cut -c1-64)" >> "$GITHUB_OUTPUT"
+
+      - name: Look for them
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: browsers-passed
+          key: browsers-passed-${{ steps.page.outputs.page }}
+
+      - name: Say which commit had them
+        # A run started by hand tests them again.
+        id: commit
+        if: github.event_name == 'push'
+        run: |
+          if [ -f browsers-passed ] && read -r commit run < browsers-passed &&
+            [[ "$commit" =~ ^[0-9a-f]{40}$ && "$run" =~ ^[0-9]+$ ]]; then
+            echo "The browsers passed these files at $commit: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$run"
+            echo "commit=$commit" >> "$GITHUB_OUTPUT"
+            echo "run=$run" >> "$GITHUB_OUTPUT"
+          fi
+
+  # They take longer than all the rest, so they run on main and in a run started by hand, and for files they have not
+  # passed yet.
   browsers:
     name: ${{ matrix.name }}
-    if: github.event_name != 'pull_request'
+    needs: passed
+    if: ${{ !cancelled() && github.event_name != 'pull_request' && needs.passed.outputs.commit == '' }}
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 15
     strategy:
@@ -219,17 +270,32 @@ jobs:
   ci:
     name: ci
     if: always()
-    needs: [check, web, browsers]
+    needs: [check, web, passed, browsers]
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 5
     steps:
+      - name: Write down which files the browsers passed
+        if: github.ref == 'refs/heads/main' && needs.browsers.result == 'success' && needs.passed.outputs.page != ''
+        run: echo "$GITHUB_SHA $GITHUB_RUN_ID" > browsers-passed
+
+      - name: Keep it for the commits after this one
+        if: github.ref == 'refs/heads/main' && needs.browsers.result == 'success' && needs.passed.outputs.page != ''
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: browsers-passed
+          key: browsers-passed-${{ needs.passed.outputs.page }}
+
       - name: Lints and tests passed every step
+        if: always()
         env:
           LINUX: ${{ needs.check.result }} ${{ needs.check.outputs.lints }} ${{ needs.check.outputs.tests }}
           WEB: ${{ needs.web.result }}
-          # A pull request skips them.
+          # A pull request skips them, and so does a page they passed before.
           BROWSERS: ${{ needs.browsers.result }}
-          WANTED: ${{ github.event_name == 'pull_request' && 'skipped' || 'success' }}
+          PASSED: ${{ needs.passed.outputs.commit }}
+          RUN: ${{ needs.passed.outputs.run }}
+          WANTED: ${{ (github.event_name == 'pull_request' || needs.passed.outputs.commit != '') && 'skipped' || 'success' }}
         run: |
           echo "Linux: $LINUX, page: $WEB, browsers: $BROWSERS"
+          [ -z "$PASSED" ] || echo "The browsers passed this page at $PASSED: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$RUN"
           [ "$LINUX" = "success yes yes" ] && [ "$WEB" = success ] && [ "$BROWSERS" = "$WANTED" ]

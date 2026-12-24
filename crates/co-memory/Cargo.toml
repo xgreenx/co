@@ -28,8 +28,6 @@ sha2.workspace = true
 thiserror.workspace = true
 # tokenizers: bge-small's word pieces from its own tokenizer.json.
 tokenizers.workspace = true
-# toml: build/memory.toml.
-toml.workspace = true
 
 [target.'cfg(target_os = "macos")'.dependencies]
 candle-core = { workspace = true, features = ["metal"] }

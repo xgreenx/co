@@ -6,9 +6,9 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::fmt;
-use std::fs::{self, DirBuilder, File, OpenOptions};
+use std::fs::{self, File, OpenOptions};
 use std::io::{self, BufRead, BufReader, Read as _, Write as _};
-use std::os::unix::fs::{DirBuilderExt, FileExt as _};
+use std::os::unix::fs::FileExt as _;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
@@ -17,7 +17,7 @@ use co_core::details::Details;
 use co_core::{At, ChatTaskId, PullRequestRef, QuestionId, RunRef, TaskId, WATCHER, WordId};
 use co_github::Act;
 use co_store::store::CURRENT;
-use co_sys::FileLock;
+use co_sys::{FileLock, OwnFolder as _};
 use sha2::{Digest, Sha256};
 use thiserror::Error;
 
@@ -200,11 +200,7 @@ impl Mailroom {
             path: folder.to_owned(),
             source,
         };
-        DirBuilder::new()
-            .recursive(true)
-            .mode(0o700)
-            .create(folder)
-            .map_err(in_folder)?;
+        folder.make_own().map_err(in_folder)?;
         let turn = FileLock::open(&folder.join(START_LOCK)).map_err(in_folder)?;
         let own = LogFile::of(folder, CURRENT);
         if own.path.exists() {
@@ -914,11 +910,7 @@ impl Writer {
             path: path.clone(),
             source,
         };
-        DirBuilder::new()
-            .recursive(true)
-            .mode(0o700)
-            .create(folder)
-            .map_err(io)?;
+        folder.make_own().map_err(io)?;
         match FileLock::try_open(&path).map_err(io)? {
             Some(lock) => Ok(Writer { _lock: lock }),
             None => Err(MailroomError::Held { path }),

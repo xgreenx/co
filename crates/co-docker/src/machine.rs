@@ -178,9 +178,23 @@ impl Machine<'_> {
         }
     }
 
+    /// What `colima` with `args` did. It tells how far it came first and the cause last, so an error holds its last
+    /// line and the log all of them.
     fn colima(&self, args: impl IntoIterator<Item = String>, deadline: Duration) -> Result<Done, RunError> {
         let argv = ["colima".to_owned()].into_iter().chain(args);
         let command = Command::new(argv, deadline).env(Env::current().real());
-        self.runner.run(&command).and_then(Done::checked)
+        let done = self.runner.run(&command).and_then(Done::checked);
+        done.map_err(|error| match error {
+            RunError::Failed { program, code, stderr } => {
+                tracing::warn!(?code, %stderr, "docker: colima failed");
+                let cause = stderr.lines().rfind(|line| !line.trim().is_empty());
+                RunError::Failed {
+                    program,
+                    code,
+                    stderr: cause.unwrap_or_default().to_owned(),
+                }
+            }
+            other => other,
+        })
     }
 }

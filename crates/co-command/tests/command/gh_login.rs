@@ -5,15 +5,16 @@
 use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::ffi::{OsStr, OsString};
-use std::path::PathBuf;
+use std::fs;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use tempfile::TempDir;
 
 use co_command::ghapp::{Age, AppError, Mint};
 use co_command::shim::{MOST_NESTED, NESTED, Shim, ShimError};
-use co_core::Env;
 use co_core::company::OWNER;
+use co_core::{Acts, ActsError, Env};
 use co_fixtures::Program;
 
 const URL: &str = "https://github.com/ada/company/pull/9";
@@ -85,6 +86,17 @@ impl GhFolder {
 
     /// The environment the real gh gets for `gh args`, the member's own GH_TOKEN and GH_REPO in `given`.
     fn env(&self, args: &[&str], given: &[(&str, &str)], app: &impl Mint) -> Result<Env, ShimError> {
+        self.env_by(&Acts::read(Path::new("no folder"), true), args, given, app)
+    }
+
+    /// [`GhFolder::env`] where `acts` name who does each act.
+    fn env_by(
+        &self,
+        acts: &Result<Acts, ActsError>,
+        args: &[&str],
+        given: &[(&str, &str)],
+        app: &impl Mint,
+    ) -> Result<Env, ShimError> {
         let cwd = self.dir.path().display().to_string();
         let real = self.gh.display().to_string();
         let env = Env(given
@@ -97,6 +109,7 @@ impl GhFolder {
             env: &env,
             cwd: &cwd,
             public: None,
+            acts,
         }
         .gh_env(&args, app)
     }
@@ -124,12 +137,21 @@ fn token(env: &Env) -> Option<&OsStr> {
 fn reads_merges_and_shell_aliases_run_on_the_owners_login() {
     let folder = GhFolder::new(Some("Owner/Folder"));
     let app = App::default();
-    let calls: [&[&str]; 7] = [
+    let calls: [&[&str]; 9] = [
         &["pr", "view", "9"],
         &["v", "9"],
         &["api", "repos/o/r/pulls/9"],
         &["pr", "merge", URL, "--rebase"],
         &["-R", "o/r", "pr", "merge", "9"],
+        &["pr", "merge", "9", "-R", "github.com/o/r"],
+        &[
+            "api",
+            "-X",
+            "PUT",
+            "repos/o/r/pulls/9/merge",
+            "-f",
+            "merge_method=rebase",
+        ],
         &["sh"],
         &["--version"],
     ];
@@ -555,4 +577,189 @@ fn a_flag_before_the_verb_is_refused() {
     for args in runs {
         assert!(folder.env(args, &[], &app).is_ok(), "{args:?} runs");
     }
+}
+
+/// acts.toml as `text` writes it, for a company that has an App or none.
+fn acts(text: &str, app: bool) -> Result<Acts, ActsError> {
+    let folder = tempfile::tempdir().expect("a folder");
+    fs::write(folder.path().join("acts.toml"), text).expect("written");
+    Acts::read(folder.path(), app)
+}
+
+/// Break: leave a kind out of `DOES`, or give one the login of another.
+#[test]
+fn a_write_runs_on_the_login_the_company_names_for_its_act() {
+    let folder = GhFolder::new(Some("Owner/Folder"));
+    let engine = "[act]\nmerge = { '*' = 'owner', 'acme/engine' = 'app' }\napply = { '*' = 'app', 'acme/engine' = 'owner' }\n\
+                  release = { '*' = 'app', 'acme/engine' = 'owner' }\ncomment = { '*' = 'app', 'acme/engine' = 'owner' }\n";
+    let acts = acts(engine, true);
+    let engine_app = Some("app-token-for-acme/engine");
+    let calls: [(&[&str], Option<&str>); 16] = [
+        (&["pr", "merge", "9", "-R", "acme/engine"], engine_app),
+        (
+            &["pr", "merge", "9", "-R", "https://github.com/Acme/Engine"],
+            engine_app,
+        ),
+        (&["api", "-X", "PUT", "repos/acme/engine/pulls/9/merge"], engine_app),
+        (
+            &[
+                "api",
+                "--method=put",
+                "https://api.github.com/repos/Acme/Engine/pulls/9/merge",
+            ],
+            engine_app,
+        ),
+        (&["workflow", "run", "x.yml", "-R", "acme/engine"], None),
+        (&["run", "rerun", "7", "-R", "acme/engine"], None),
+        (&["release", "create", "v1", "-R", "acme/engine"], None),
+        (&["release", "edit", "v1", "-R", "acme/engine"], None),
+        (
+            &["pr", "comment", "https://github.com/acme/engine/pull/9", "-b", "x"],
+            None,
+        ),
+        (&["issue", "comment", "9", "-R", "acme/engine", "-b", "x"], None),
+        (&["pc", "9", "-R", "acme/engine", "-b", "x"], None),
+        (&["pr", "review", "9", "-R", "acme/engine", "--approve"], engine_app),
+        (&["pr", "create", "-R", "acme/engine", "-t", "x", "-b", "x"], engine_app),
+        (&["run", "cancel", "7", "-R", "acme/engine"], engine_app),
+        (
+            &["pr", "comment", "9", "-R", "acme/site", "-b", "x"],
+            Some("app-token-for-acme/site"),
+        ),
+        (&["pr", "merge", "9", "-R", "acme/site"], None),
+    ];
+    for (args, expected) in calls {
+        let env = folder
+            .env_by(&acts, args, &[], &App::default())
+            .expect("an environment");
+        assert_eq!(token(&env), expected.map(OsStr::new), "{args:?}");
+    }
+}
+
+/// Only the whole route with its method merges. Break: look for `/merge` in the route, or leave its method unread.
+#[test]
+fn a_gh_api_call_that_merges_nothing_keeps_the_apps_token() {
+    let folder = GhFolder::new(Some("Owner/Folder"));
+    let calls: [&[&str]; 6] = [
+        &["api", "-X", "POST", "repos/o/r/pulls/9/merge"],
+        &["api", "-X", "PUT", "repos/o/r/pulls/9/merge/x"],
+        &["api", "-X", "PUT", "repos/o/r/pulls/9/update-branch"],
+        &["api", "-X", "PUT", "repos/o/r/contents/pulls/9/merge"],
+        &["api", "repos/o/r/merges", "-f", "base=main", "-f", "head=b"],
+        &[
+            "api",
+            "-X",
+            "PUT",
+            "repos/o/r/topics",
+            "-f",
+            "x=repos/o/r/pulls/9/merge",
+        ],
+    ];
+    for args in calls {
+        let env = folder.env(args, &[], &App::default()).expect("an environment");
+        assert_eq!(token(&env), Some(OsStr::new("app-token-for-o/r")), "{args:?}");
+    }
+}
+
+/// The owner's login reaches every repository. Break: ask the table for one of those a call may name alone.
+#[test]
+fn a_call_that_may_name_another_repository_runs_as_the_app() {
+    let folder = GhFolder::new(Some("acme/site"));
+    let acts = acts(
+        "[act]\ncomment = { '*' = 'app', 'acme/engine' = 'owner' }\nmerge = { '*' = 'app', 'acme/engine' = 'owner' }\n",
+        true,
+    );
+    let site = "https://github.com/acme/site/pull/9";
+    let engine = Some("acme/engine");
+    let calls: [(&[&str], Option<&str>); 11] = [
+        (&["pr", "merge", "https://github.com:443/acme/site/pull/9"], engine),
+        (
+            &["pr", "comment", "HTTPS://x@github.com/acme/site/pull/9", "-b", "x"],
+            engine,
+        ),
+        (
+            &[
+                "pr",
+                "merge",
+                "https://github.com/acme/s%69te/pull/9",
+                "-R",
+                "acme/engine",
+            ],
+            None,
+        ),
+        (&["pr", "comment", site, "-R", "acme/engine", "-b", "x"], None),
+        (&["pr", "comment", site, "-b", "x"], engine),
+        (
+            &["pr", "comment", "http://www.github.com/acme/site/pull/9", "-b", "x"],
+            engine,
+        ),
+        (&["pr", "comment", "9", "--body", "-Racme/engine"], None),
+        (
+            &["pr", "comment", "9", "-R", "acme/engine", "-wR", "acme/site", "-b", "x"],
+            None,
+        ),
+        (&["pr", "merge", "9", "--body", "-Racme/engine"], None),
+        (&["api", "-X", "PUT", "repos/acme/site/pulls/9/merge"], engine),
+        (&["pr", "comment", "9", "-b", "x"], None),
+    ];
+    for (args, gh_repo) in calls {
+        let given: Vec<_> = gh_repo.map(|repo| ("GH_REPO", repo)).into_iter().collect();
+        let env = folder
+            .env_by(&acts, args, &given, &App::default())
+            .expect("an environment");
+        assert!(token(&env).is_some(), "{args:?} runs on the owner's login");
+    }
+}
+
+/// Break: run a merge a program does on an account.
+#[test]
+fn a_merge_a_program_does_is_refused() {
+    let folder = GhFolder::new(Some("acme/infra"));
+    let acts = acts(
+        "[act]\nmerge = { '*' = 'owner', 'acme/infra' = 'program:land' }\n",
+        true,
+    );
+    let calls: [&[&str]; 3] = [
+        &["pr", "merge", "9"],
+        &["pr", "merge", "https://github.com/acme/infra/pull/9", "-R", "acme/site"],
+        &["api", "-X", "PUT", "repos/acme/infra/pulls/9/merge"],
+    ];
+    for args in calls {
+        let refused = folder.env_by(&acts, args, &[], &App::default());
+        let why = refused.expect_err("refused").to_string();
+        assert_eq!(
+            why, "in acme/infra a program of the company's merges: `co pr merge` starts it",
+            "{args:?}"
+        );
+    }
+}
+
+/// Break: let a write fall back to an account where the table can't be read, or let it stop a read.
+#[test]
+fn a_table_that_does_not_read_stops_each_write_and_no_read() {
+    let folder = GhFolder::new(Some("Owner/Folder"));
+    let acts = acts("[act]\nmerge = 'nobody'\n", true);
+    let env = |args: &[&str]| folder.env_by(&acts, args, &[], &App::default());
+    for args in [&["pr", "merge", "9"][..], &["pr", "create", "-t", "x", "-b", "x"]] {
+        assert!(matches!(env(args), Err(ShimError::Acts(_))), "{args:?}");
+    }
+    assert!(env(&["pr", "view", "9"]).is_ok());
+}
+
+/// Break: ask for the App's token where the company has none.
+#[test]
+fn without_an_app_every_write_runs_on_the_login_gh_holds() {
+    let folder = GhFolder::new(Some("Owner/Folder"));
+    let (none, app) = (acts("", false), App::default());
+    let calls: [&[&str]; 4] = [
+        &["pr", "create", "-t", "x", "-b", "x"],
+        &["pr", "comment", "9", "-b", "x"],
+        &["pr", "merge", "9"],
+        &["pr", "review", "9", "--approve"],
+    ];
+    for args in calls {
+        let env = folder.env_by(&none, args, &[], &app).expect("an environment");
+        assert_eq!(token(&env), None, "{args:?}");
+    }
+    assert_eq!(app.asked.borrow().as_slice(), [] as [String; 0]);
 }
