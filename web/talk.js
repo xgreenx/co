@@ -223,7 +223,8 @@ export function talk(send) {
     const [from, to] = [log.scrollTop, log.scrollTop + log.clientHeight]
     if (from !== stood) hand = undefined
     stood = from
-    for (const [key, begins, ends] of tops) if (begins < to && ends > from) unseen.delete(key)
+    // What a jump went past is not below any more.
+    for (const [key, begins] of tops) if (begins < to) unseen.delete(key)
     down = log.scrollHeight - to < 40
     sign.hidden = !unseen.size
     sign.textContent = `${unseen.size} new below`
@@ -312,7 +313,7 @@ export function talk(send) {
         const stood = lines.get(entry.place)
         const one = stood?.from === from ? stood : { from, line: 'since' in entry ? waits(entry) : line(entry) }
         // A question grows, and a picture that does not come leaves its name alone.
-        if (one !== stood) grows.observe(one.line)
+        if (one !== stood) grows.observe(one.line, { box: 'border-box' })
         drawn.set(entry.place, one)
         return one.line
       })

@@ -1,31 +1,37 @@
 /* The look of the page: colours, type, buttons, red sign.
    Dark or light follows the system; data-theme="dark" or "light" on the root forces one. */
-:root {
-  color-scheme: light dark;
+:root { color-scheme: light dark; }
+
+/* Each colour stands twice, for the light look and the dark one: `initial` picks the one behind it, and an empty value
+   drops it. Safari before 17.5 has no light-dark(). The card, the space and the head over it are dark in both looks. */
+:root, .deck, .space, body:has(.space:not([hidden])) header {
+  --lt: ;
+  --dk: initial;
 
   /* What a colour means. Each means one thing on every view. */
-  --work: light-dark(#007a92, #2ee6ff);    /* somebody works on it */
-  --review: light-dark(#6d3fd1, #b78bff);  /* somebody reviews it */
-  --done: light-dark(#0b7a4b, #46f0a0);    /* finished */
-  --you: light-dark(#c81e3a, #ff4f63);     /* waits on the reader, and nothing else */
-  --on-you: light-dark(#fff, #16060a);     /* text on --you */
+  --work: var(--lt, #007a92) var(--dk, #2ee6ff);    /* somebody works on it */
+  --review: var(--lt, #6d3fd1) var(--dk, #b78bff);  /* somebody reviews it */
+  --done: var(--lt, #0b7a4b) var(--dk, #46f0a0);    /* finished */
+  --you: var(--lt, #c81e3a) var(--dk, #ff4f63);     /* waits on the reader, and nothing else */
+  --on-you: var(--lt, #fff) var(--dk, #16060a);     /* text on --you */
 
   /* Ground and text */
-  --ground: light-dark(#eef3f7, #06080c);
-  --ground-lit: light-dark(#fff, #0c1420);
-  --panel: light-dark(#fff, #0b1119);
-  --panel-you: light-dark(#fff3f4, #170d14);
-  --ink: light-dark(#0d1620, #eef3f8);
-  --quiet: light-dark(#4d5c6b, #93a1b1);
-  --line: light-dark(#0d162024, #ffffff1f);
-  --rim: light-dark(#0d162045, #cfe9f670);
-  --soft: light-dark(#0d162012, #ffffff17);
-  --press: light-dark(#0d1620, #eef3f8);    /* the button we advise */
-  --on-press: light-dark(#fff, #0a0f15);
+  --ground: var(--lt, #eef3f7) var(--dk, #06080c);
+  --ground-lit: var(--lt, #fff) var(--dk, #0c1420);
+  --panel: var(--lt, #fff) var(--dk, #0b1119);
+  --panel-you: var(--lt, #fff3f4) var(--dk, #170d14);
+  --ink: var(--lt, #0d1620) var(--dk, #eef3f8);
+  --quiet: var(--lt, #4d5c6b) var(--dk, #93a1b1);
+  --line: var(--lt, #0d162024) var(--dk, #ffffff1f);
+  --rim: var(--lt, #0d162045) var(--dk, #cfe9f670);
+  --soft: var(--lt, #0d162012) var(--dk, #ffffff17);
+  --press: var(--lt, #0d1620) var(--dk, #eef3f8);    /* the button we advise */
+  --on-press: var(--lt, #fff) var(--dk, #0a0f15);
 
-  --hollow: light-dark(#ffffff, #070c13);  /* the part of a task that is still to do */
-  --shade: light-dark(#0d162026, #000c);
-
+  --hollow: var(--lt, #ffffff) var(--dk, #070c13);  /* the part of a task that is still to do */
+  --shade: var(--lt, #0d162026) var(--dk, #000c);
+}
+:root {
   /* Type */
   --font: -apple-system, "SF Pro Display", Inter, system-ui, sans-serif;
   --t-count: 3.625rem;
@@ -43,9 +49,8 @@
 }
 :root[data-theme="dark"] { color-scheme: dark; }
 :root[data-theme="light"] { color-scheme: light; }
-/* A percentage can't go through light-dark(), so the two strengths are set per theme. */
-@media (prefers-color-scheme: light) { :root:not([data-theme="dark"]) { --liquid: 34%; --glow: 14%; } }
-:root[data-theme="light"] { --liquid: 34%; --glow: 14%; }
+@media (prefers-color-scheme: light) { :root:not([data-theme="dark"]) { --lt: initial; --dk: ; --liquid: 34%; --glow: 14%; } }
+:root[data-theme="light"] { --lt: initial; --dk: ; --liquid: 34%; --glow: 14%; }
 
 *, ::before, ::after { box-sizing: border-box; }
 /* A bar that comes only when the page grows would move what the pointer is on. */
@@ -78,9 +83,9 @@ body {
 .glass, body:has(.space:not([hidden])) header > :is(.switch, .count, .rest, .under) { border-radius: 1.25rem; background: linear-gradient(160deg, color-mix(in srgb, var(--glass) 26%, transparent), color-mix(in srgb, var(--glass) 7%, transparent) 42%, color-mix(in srgb, var(--glass) 17%, transparent)), color-mix(in srgb, var(--base) var(--solid), transparent); -webkit-backdrop-filter: blur(var(--blur)) saturate(1.3) brightness(var(--dim, 1)); backdrop-filter: blur(var(--blur)) saturate(1.3) brightness(var(--dim, 1)); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--edge) 55%, transparent), inset 0 1.5px 0 var(--edge), 0 0 1rem color-mix(in srgb, var(--glow) 22%, transparent); }
 
 /* Buttons: .advise is the answer we advise, .later one that can't be pressed yet */
-.button { min-height: var(--touch); padding: 0 1.3rem; border: 0; border-radius: 2rem; background: var(--soft); color: var(--ink); font: inherit; font-weight: 600; cursor: pointer; transition: transform var(--quick); }
+.button { min-height: var(--touch); padding: 0 1.3rem; border: 0; border-radius: 2rem; background: var(--soft); color: var(--ink); font: inherit; font-weight: 600; cursor: pointer; box-shadow: inset 0 0 0 1px var(--rim); transition: transform var(--quick); }
 .button.advise { background: var(--press); color: var(--on-press); }
-.button:hover { box-shadow: 0 0 0 1.5px var(--rim); }
+.button:hover { box-shadow: inset 0 0 0 1px var(--rim), 0 0 0 1px var(--rim); }
 .button:active { transform: scale(0.97); }
 .button.later, .button:disabled { border: 1.3px dashed var(--quiet); background: none; color: var(--quiet); cursor: default; box-shadow: none; transform: none; }
 .buttons { display: flex; flex-wrap: wrap; align-items: center; gap: 0.55rem; }

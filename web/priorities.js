@@ -166,6 +166,8 @@ export function priorities(place, open, send) {
         ? 'The tasks have no answer now.'
         : 'Reading the tasks…'
     follows.hidden = !real.length
+    // Before the first move it only says what one can do here.
+    follows.classList.toggle('calm', !last)
     const words = real.length ? consequences() : []
     // Words that stay the same are not spoken again.
     if (words.map((one) => one.textContent).join() !== [...said.children].map((one) => one.textContent).join())
@@ -173,6 +175,13 @@ export function priorities(place, open, send) {
     undo.hidden = !last?.said && !last?.again
     undo.disabled = last?.is === 'going'
     undo.textContent = last?.again ? 'Send it again' : 'Undo'
+  }
+
+  /** Who has another first task now; folded where the note lies over the list. @param {Move['switches']} switches */
+  function who(switches) {
+    const all = el('details', '', el('summary', '', `Who switches: ${switches.length}`), el('ul', '', ...switches.map(([member, first]) => el('li', '', `${nameOf(member)} to ${called(first)}`))))
+    all.open = !matchMedia('(max-width: 37.5rem)').matches
+    return all
   }
 
   /** What the latest move brings. */
@@ -188,10 +197,7 @@ export function priorities(place, open, send) {
     return [
       el('h3', '', `${name} to ${named(to)}`),
       el('p', 'quiet', { going: 'On its way…', said: 'Moved.', lost: 'No answer came. Sent again, it still counts once.' }[is]),
-      el('h4', '', 'Who switches'),
-      switches.length
-        ? el('ul', '', ...switches.map(([member, first]) => el('li', '', `${nameOf(member)} to ${called(first)}`)))
-        : el('p', '', 'Nobody: everyone keeps their first task.'),
+      ...(switches.length ? [who(switches)] : [el('p', '', 'Nobody switches: everyone keeps their first task.')]),
     ]
   }
 
