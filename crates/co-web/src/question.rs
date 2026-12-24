@@ -10,6 +10,7 @@ use co_messages::envelope::Seq;
 use co_messages::traffic::TrafficRoute;
 use co_page::day::DayRoute;
 use co_page::decisions::DecisionsRoute;
+use co_page::deploys::DeploysRoute;
 use co_page::disk::{AskDisk, DiskRoute};
 use co_page::follow::{FollowRoute, Marks};
 use co_page::look::LookRoute;
@@ -95,6 +96,8 @@ pub(crate) enum Question {
     Versions,
     /// How the page draws and names the company.
     Look,
+    /// The deployments of a task.
+    Deploys,
     /// What the owner wished for.
     Wishes,
     /// Which parts of the page changed.
@@ -116,6 +119,7 @@ impl Question {
             NotesRoute::NAME => Some(Question::Notes),
             DecisionsRoute::NAME => Some(Question::Decisions),
             RolesRoute::NAME => Some(Question::Roles),
+            DeploysRoute::NAME => Some(Question::Deploys),
             VersionsRoute::NAME => Some(Question::Versions),
             LookRoute::NAME => Some(Question::Look),
             WishesRoute::NAME => Some(Question::Wishes),
@@ -156,6 +160,7 @@ impl Question {
             Question::Notes => fields.none().and_then(|ask| answer::<NotesRoute>(&ask, daemon)),
             Question::Decisions => fields.ask().and_then(|ask| answer::<DecisionsRoute>(&ask, daemon)),
             Question::Roles => fields.none().and_then(|ask| answer::<RolesRoute>(&ask, daemon)),
+            Question::Deploys => fields.ask().and_then(|ask| answer::<DeploysRoute>(&ask, daemon)),
             Question::Versions => fields.none().and_then(|ask| answer::<VersionsRoute>(&ask, daemon)),
             Question::Look => fields.none().and_then(|ask| answer::<LookRoute>(&ask, daemon)),
             Question::Wishes => fields.none().and_then(|ask| answer::<WishesRoute>(&ask, daemon)),
@@ -232,6 +237,7 @@ impl Fields {
             unnamed: self.take("unnamed")?,
             quiet: self.take("quiet")?,
             disk: self.take("disk")?,
+            deploys: self.take("deploys")?,
         };
         self.none().map(|()| Some(marks))
     }

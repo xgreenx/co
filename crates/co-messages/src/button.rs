@@ -203,6 +203,17 @@ impl Shown {
         }
     }
 
+    /// `act` in words before GitHub said anything of it. Its mark is the one it has after.
+    pub fn unread(act: Act) -> Shown {
+        Shown {
+            words: act.words().to_owned(),
+            facts: act.facts(),
+            act,
+            notes: vec!["GitHub has not said yet how it stands. A press asks it first.".to_owned()],
+            failed: None,
+        }
+    }
+
     /// Each text of it.
     fn texts(&self) -> impl Iterator<Item = &str> {
         let facts = self.facts.iter().flat_map(|part| [part.name.as_str(), &part.text]);

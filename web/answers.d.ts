@@ -129,8 +129,6 @@ export interface Item {
 
 /** Where a button stands. */
 export type Stand =
-  /** GitHub has not said yet, or not for long. */
-  | { is: 'unread' }
   | ({ is: 'ready' } & Ready)
   /** Pressed in a list, where it waits for its turn. */
   | { is: 'listed'; list: number }
@@ -421,6 +419,52 @@ export type Act = { id: string; at: string } & (
   | { act: 'moon'; task: string; pr: string; what: 'linked' | 'approved' | 'returned' | 'open' | 'merged' | 'closed' }
 )
 
+/** `page.deploys`: a task's deployments that go on, the one that started last first, then the last one that ended. */
+export interface Deploys {
+  deploys: Deploy[]
+}
+
+/** One deployment. */
+export interface Deploy {
+  /** The link of its run. */
+  run: string
+  name: string
+  started: string
+  stands:
+    | { kind: 'goes' }
+    /** For a person's approval. */
+    | { kind: 'waits'; step: string | null }
+    | { kind: 'ended'; how: Conclusion; at: string }
+  /** When it is expected to end; past once it takes longer. Null while it waits, or while too few like it passed. */
+  ends: string | null
+  /** How many steps it is expected to have: `steps` holds a step only once its turn came. */
+  of: number | null
+  /** Empty once it ended. */
+  steps: DeployStep[]
+}
+
+/** One step of a deployment. How long it took: from `started` to `ended`, without a wait for a person. */
+export interface DeployStep {
+  /** Null where the page may not show it. */
+  name: string | null
+  stands: { kind: 'queued' } | { kind: 'goes' } | { kind: 'waits' } | { kind: 'ended'; how: Conclusion }
+  started: string | null
+  ended: string | null
+  /** When it is expected to end, while it goes on; past once it takes longer. */
+  ends: string | null
+}
+
+/** How a run or a step ended, in GitHub's words. */
+export type Conclusion =
+  | 'success'
+  | 'failure'
+  | 'neutral'
+  | 'cancelled'
+  | 'skipped'
+  | 'timed_out'
+  | 'action_required'
+  | (string & {})
+
 /** `page.follow`: a mark for each part, which moves when the part does. */
 export interface Marks {
   started: string
@@ -431,6 +475,7 @@ export interface Marks {
   prs: number
   unnamed: number
   quiet: number
+  deploys: number
 }
 
 /**
@@ -450,6 +495,7 @@ export interface Routes {
   'msg.traffic': Moves
   'page.day': Day
   'page.follow': Marks
+  'page.deploys': Deploys
 }
 
 /** A part of the page: its answer, or none when its route gave none. */

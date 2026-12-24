@@ -20,6 +20,7 @@ const PARTS: [Part; 7] = [
     Part::Unnamed,
     Part::Quiet,
     Part::Disk,
+    Part::Deploys,
 ];
 
 /// The route over a room.
@@ -72,6 +73,7 @@ fn moved(marks: Marks, part: Part) -> Marks {
         Part::Unnamed => moved.unnamed += 1,
         Part::Quiet => moved.quiet += 1,
         Part::Disk => moved.disk += 1,
+        Part::Deploys => moved.deploys += 1,
     }
     moved
 }

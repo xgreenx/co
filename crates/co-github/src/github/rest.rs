@@ -327,7 +327,10 @@ pub(crate) struct Jobs {
 pub(crate) struct RunJob {
     pub(crate) id: u64,
     name: String,
+    status: RunStatus,
     conclusion: Option<Conclusion>,
+    started_at: Option<Stamp>,
+    completed_at: Option<Stamp>,
     run_attempt: u64,
     /// None or 0 until a machine takes it.
     runner_id: Option<u64>,
@@ -340,7 +343,10 @@ impl From<RunJob> for JobAttempt {
             name: job.name,
             attempt: job.run_attempt,
             machine: job.runner_id.is_some_and(|runner| runner != 0),
+            status: job.status,
             conclusion: job.conclusion,
+            started: job.started_at.map(|at| at.0),
+            ended: job.completed_at.map(|at| at.0),
         }
     }
 }

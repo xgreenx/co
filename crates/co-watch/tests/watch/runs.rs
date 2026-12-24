@@ -10,7 +10,7 @@ use std::time::Duration;
 use co_core::company::OWNER;
 use co_core::{At, MANAGER, NamedTests, Repo};
 use co_fixtures::github::{Answer, ScriptedGh};
-use co_github::{Annotation, AnnotationLevel, Conclusion, GitHubError, JobAttempt, WorkflowRun};
+use co_github::{Annotation, AnnotationLevel, Conclusion, GitHubError, JobAttempt, RunStatus, WorkflowRun};
 use co_messages::messages::record::Wake;
 use co_watch::duty::{Duty, Tell};
 use co_watch::runwatch::{
@@ -823,7 +823,10 @@ mod held {
                 name: (*name).into(),
                 attempt: 1,
                 machine: *machine,
+                status: RunStatus::Completed,
                 conclusion: how.parse().ok(),
+                started: None,
+                ended: None,
             });
             watch.actions.attempts.insert(20, attempts.collect());
 

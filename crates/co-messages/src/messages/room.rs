@@ -46,6 +46,8 @@ pub enum Part {
     Quiet,
     /// The last look at the machine's disk.
     Disk,
+    /// The deployments that go on.
+    Deploys,
 }
 
 /// How often each part changed since the daemon started.
@@ -58,6 +60,7 @@ struct Moves {
     unnamed: AtomicU64,
     quiet: AtomicU64,
     disk: AtomicU64,
+    deploys: AtomicU64,
 }
 
 impl Moves {
@@ -70,6 +73,7 @@ impl Moves {
             Part::Unnamed => &self.unnamed,
             Part::Quiet => &self.quiet,
             Part::Disk => &self.disk,
+            Part::Deploys => &self.deploys,
         }
     }
 }

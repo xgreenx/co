@@ -1,10 +1,13 @@
 //! The button of an item on the owner's list: what a manager names of it, the act GitHub gives for that, and how it stands
 //! now.
 
+use std::collections::BTreeMap;
 use std::fmt;
+use std::str::FromStr;
 
 use clap::{Args, ValueEnum};
 use co_core::{PullRequestRef, Refusal, RunRef};
+use co_github::WorkflowRef;
 use co_messages::awaited::Link;
 use co_messages::button::Act;
 use co_messages::button::fixed::{Fixed, Look};
@@ -24,6 +27,48 @@ pub enum Does {
     ApproveRun,
     /// Runs it once more.
     Rerun,
+    /// Starts a workflow with the inputs given.
+    StartWorkflow,
+}
+
+/// An input of a workflow, typed as `name=value`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Input {
+    name: String,
+    value: String,
+}
+
+impl Input {
+    /// The values of `inputs` by name; refused where two have the same one.
+    fn by_name(inputs: Vec<Input>) -> Result<BTreeMap<String, String>, Refusal> {
+        let mut named = BTreeMap::new();
+        for Input { name, value } in inputs {
+            if named.contains_key(&name) {
+                return Err(Refusal::new(format!("--input names `{name}` twice.")));
+            }
+            named.insert(name, value);
+        }
+        Ok(named)
+    }
+}
+
+/// A text that is no input.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
+#[error("an input is `name=value`")]
+pub struct NotAnInput;
+
+impl FromStr for Input {
+    type Err = NotAnInput;
+
+    fn from_str(text: &str) -> Result<Input, NotAnInput> {
+        match text.split_once('=') {
+            Some((name, value)) if !name.is_empty() => Ok(Input {
+                name: name.to_owned(),
+                value: value.to_owned(),
+            }),
+            _ => Err(NotAnInput),
+        }
+    }
 }
 
 /// The button an item gets.
@@ -36,6 +81,16 @@ pub struct ButtonArgs {
     /// With `--button approve-run`: the environment to approve, where the run waits for several.
     #[arg(long, requires = "button")]
     pub environment: Option<String>,
+    /// With `--button start-workflow`: the workflow's link, `https://github.com/<owner>/<repo>/actions/workflows/<file>`.
+    #[arg(long, requires = "button")]
+    pub workflow: Option<WorkflowRef>,
+    /// With `--button start-workflow`: an input as `name=value`, once for each. One left out gets its default, which the
+    /// button names too.
+    #[arg(long = "input", requires = "button")]
+    pub inputs: Vec<Input>,
+    /// With `--button start-workflow`: the branch it starts on; the repository's default branch without it.
+    #[arg(long, requires = "button")]
+    pub branch: Option<String>,
 }
 
 /// An act as a manager names it, whose rest GitHub knows.
@@ -59,17 +114,37 @@ pub enum Wanted {
     },
     /// Another attempt of a run.
     Rerun(RunRef),
+    /// The start of a workflow.
+    StartWorkflow {
+        /// The workflow.
+        workflow: WorkflowRef,
+        /// The branch, where it was named.
+        branch: Option<String>,
+        /// The inputs named, by name.
+        inputs: BTreeMap<String, String>,
+    },
 }
 
 impl ButtonArgs {
     /// The act named for an item about `link`; none where no button is.
     pub fn wanted(self, link: Option<&Link>) -> Result<Option<Wanted>, Refusal> {
-        let ButtonArgs { button, environment } = self;
+        let ButtonArgs {
+            button,
+            environment,
+            workflow,
+            inputs,
+            branch,
+        } = self;
         let Some(does) = button else {
             return Ok(None);
         };
         if environment.is_some() && does != Does::ApproveRun {
             return Err(Refusal::new("--environment goes with `--button approve-run` alone."));
+        }
+        if does != Does::StartWorkflow && (workflow.is_some() || branch.is_some() || !inputs.is_empty()) {
+            return Err(Refusal::new(
+                "--workflow, --input and --branch go with `--button start-workflow` alone.",
+            ));
         }
         let wanted = match (does, link.cloned()) {
             (Does::Merge, Some(Link::PullRequest(pr))) => Wanted::Merge { pr, approves: false },
@@ -77,6 +152,12 @@ impl ButtonArgs {
             (Does::Approve, Some(Link::PullRequest(pr))) => Wanted::Approve(pr),
             (Does::ApproveRun, Some(Link::Run(run))) => Wanted::ApproveRun { run, environment },
             (Does::Rerun, Some(Link::Run(run))) => Wanted::Rerun(run),
+            (Does::StartWorkflow, _) => Wanted::StartWorkflow {
+                workflow: workflow
+                    .ok_or_else(|| Refusal::new("this button starts a workflow: name it with `--workflow <link>`."))?,
+                branch,
+                inputs: Input::by_name(inputs)?,
+            },
             (Does::Merge | Does::ApproveAndMerge | Does::Approve, _) => {
                 return Err(Refusal::new(
                     "this button is about a pull request, and the item is about none: add it with `--pr <link>`.",
@@ -117,6 +198,13 @@ impl Acts for crate::Company<'_> {
                 .approval_of(run, environment.as_deref())
                 .map_err(CompanyError::from),
             Wanted::Rerun(run) => fixed.rerun_of(run).map_err(CompanyError::from),
+            Wanted::StartWorkflow {
+                workflow,
+                branch,
+                inputs,
+            } => fixed
+                .start_of(workflow, branch.as_deref(), inputs.clone())
+                .map_err(CompanyError::from),
         };
         Ok(act?)
     }
