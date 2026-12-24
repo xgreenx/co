@@ -1,11 +1,12 @@
 //! What a member asks of the machine, and how it stands.
 
 use co_core::daemon::Route;
-use co_core::{DockerRules, OneLine as _, Refusal, TaskId};
+use co_core::{OneLine as _, Refusal, TaskId};
 use jiff::{SignedDuration, Timestamp};
 use serde::{Deserialize, Serialize};
 
 use crate::holds::{Hold, HoldError};
+use crate::rules::DockerRules;
 
 /// The most characters a reason has.
 const LONGEST: usize = 200;

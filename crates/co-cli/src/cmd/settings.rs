@@ -11,6 +11,7 @@ use co_adapters::config::HarnessToml;
 use co_command::ghapp::AppConfig;
 use co_core::{Build, Config, Refusal};
 use co_disk::DiskRules;
+use co_docker::DockerRules;
 use co_ledger::{Guide, Projects};
 use co_memory::config::MemoryToml;
 use co_messages::button::Buttons;
@@ -261,7 +262,7 @@ impl Setting {
             Setting::Checks => drop(Check::load(&path)?),
             Setting::Deploys => drop(DeployRow::load(&path)?),
             Setting::Disk => drop(DiskRules::of(build)?),
-            Setting::Docker => drop(build.docker()?),
+            Setting::Docker => drop(DockerRules::of(build)?),
             Setting::Harness => drop(HarnessToml::of(build)?),
             Setting::Issues => drop(IssueWatch::all(build)?),
             Setting::Lanes => drop(Lanes::of(build)?),

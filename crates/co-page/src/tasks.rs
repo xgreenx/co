@@ -12,6 +12,7 @@ use co_ledger::Projects;
 use co_ledger::decisions::{Ledger, Moment};
 use co_messages::members::KeptStaff;
 use co_shown::{Line, Screens};
+use co_store::raised::{TaskQuestions, TellsQuestions};
 use co_store::store::Store;
 use co_store::task::{Place, Step, Task, TaskFile, Tasks as _};
 use jiff::tz::TimeZone;
@@ -112,6 +113,8 @@ pub struct OpenTasks {
     pub store: Arc<Store>,
     /// The tasks and the members.
     pub staff: Arc<KeptStaff>,
+    /// The questions asked in the tasks.
+    pub questions: Arc<dyn TellsQuestions + Send + Sync>,
     /// Where each ask gets the judge of what it answers.
     pub screens: Arc<dyn Screens>,
     /// The company's settings, for the repositories of a project.
@@ -129,10 +132,16 @@ impl Serves for OpenTasks {
         let projects = Projects::of(&self.build)
             .inspect_err(|error| tracing::warn!(%error, "co-page: the page shows no decision"))
             .ok();
+        // The questions have a lock of their own, so they are read before the staff is taken again.
+        let ids = self.staff.read(|index, _| index.ids())?;
+        let questions = self.questions.of(&ids)?;
         let (heads, unread, places) = self.staff.read(|index, _| {
             let mut open: Vec<&Task> = index.tasks().filter(|task| task.open()).collect();
             open.sort_by(|a, b| a.by_orbit(b));
-            let heads: Vec<Head> = open.into_iter().filter_map(|task| Head::of(task, &reader)).collect();
+            let heads: Vec<Head> = open
+                .into_iter()
+                .filter_map(|task| Head::of(task, &questions, &reader))
+                .collect();
             let broken = index.broken().keys();
             let unread = broken.filter(|id| !reader.screen.names([id.as_str()], &[]));
             (
@@ -215,7 +224,7 @@ struct Head {
 }
 
 impl Head {
-    fn of(task: &Task, reader: &Reader) -> Option<Head> {
+    fn of(task: &Task, questions: &TaskQuestions, reader: &Reader) -> Option<Head> {
         let repos = repos(task);
         Some(Head {
             id: task.id.parse().ok()?,
@@ -225,7 +234,7 @@ impl Head {
             paused: task.paused.map(|pause| pause.since),
             merges_without_owner: task.merges_without_owner(),
             prs: reader.prs(task, &repos),
-            blockers: reader.blockers(task, &repos),
+            blockers: reader.blockers(task, questions, &repos),
             last: task.events.last()?.at,
             repos,
         })

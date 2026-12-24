@@ -74,10 +74,10 @@ impl Shim<'_> {
     /// A read the App sees whole gets its reading token, where it is installed on the repository's account. Every other
     /// read runs on the owner's login. A shell alias does too, as its own gh calls meet the shim. Every other call, an
     /// extension's included, writes: it runs on the login acts.toml names for it, and where that is the App's it gets
-    /// the token for the repository it names, else the folder's. A merge a program does is refused. A call that prints, writes or drops the owner's credential is refused:
-    /// a `gh auth` form but `gh auth status` without a token flag, and a `gh config` call but `list` and `get` of a
-    /// key gh documents, which refuses a host's `oauth_token` wherever `-h` stands and every `set`. So is a call with a flag before
-    /// its verb, but for those [`GhCall::of`] takes there.
+    /// the token for the repository it names, else the folder's. A merge a program does is refused. A call that prints,
+    /// writes or drops the owner's credential is refused: a `gh auth` form but `gh auth status` without a token flag,
+    /// and a `gh config` call but `list` and `get` of a key gh documents, which refuses a host's `oauth_token` wherever
+    /// `-h` stands and every `set`. So is a call with a flag before its verb, but for those [`GhCall::of`] takes there.
     pub fn gh_env(&self, args: &[String], mint: &impl Mint) -> Result<Env, ShimError> {
         self.login(args)?.env(self.env, mint)
     }
@@ -106,8 +106,8 @@ impl Shim<'_> {
                 .app_account(call)
                 .map_or(Login::Owner, |account| Login::Read(account, age)));
         }
-        // A `-R` after another flag may be its value, and a merge on the owner's login has no token that holds it to one
-        // repository: then the repository gh takes without a `-R` counts, beside those the call may name.
+        // A `-R` after another flag may be its value, and a merge on the owner's login has no token that holds it to
+        // one repository: then the repository gh takes without a `-R` counts, beside those the call may name.
         let without = (call.merges() && call.doubts_repo())
             .then(|| self.env.set("GH_REPO").or_else(|| self.folder_repo().ok()))
             .flatten();

@@ -205,6 +205,20 @@ fn a_call_that_names_no_repository_is_the_folders() {
 #[test]
 fn an_address_nobody_reads_is_searched_on_the_owners_login() {
     let folder = Folder::new("ada/other");
+    let flag = folder.run_by(
+        false,
+        &[
+            "pr",
+            "merge",
+            "9",
+            "-Rhttps://github.com:443/ada/co",
+            "--subject",
+            "hidden",
+        ],
+        None,
+        "",
+    );
+    assert!(matches!(flag, Err(ShimError::Public { .. })), "{flag:?}");
     for link in [
         "http://www.github.com/ada/co/pull/9",
         "https://github.com:443/ada/co/pull/9",
