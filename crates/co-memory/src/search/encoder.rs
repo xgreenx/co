@@ -3,7 +3,6 @@
 use std::fmt;
 use std::fs;
 use std::path::Path;
-use std::str::FromStr;
 
 use candle_core::{DType, Device, IndexOp, Tensor};
 use candle_nn::VarBuilder;
@@ -25,23 +24,6 @@ pub enum Backend {
     Metal,
     /// The CPU, in f32.
     Cpu,
-}
-
-/// A backend name that is neither `metal` nor `cpu`.
-#[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
-#[error("not a backend, metal or cpu: {0:?}")]
-pub struct BackendError(String);
-
-impl FromStr for Backend {
-    type Err = BackendError;
-
-    fn from_str(text: &str) -> Result<Backend, BackendError> {
-        match text {
-            "metal" => Ok(Backend::Metal),
-            "cpu" => Ok(Backend::Cpu),
-            _ => Err(BackendError(text.to_owned())),
-        }
-    }
 }
 
 impl fmt::Display for Backend {
@@ -90,13 +72,6 @@ impl Encoder {
             device,
             width: config.hidden_size,
         })
-    }
-
-    /// The word pieces with no truncation or padding.
-    pub fn pieces(&self) -> Result<Tokenizer, SearchError> {
-        let mut pieces = self.tokenizer.clone();
-        pieces.with_padding(None).with_truncation(None)?;
-        Ok(pieces)
     }
 
     /// Each vector's length.

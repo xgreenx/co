@@ -637,7 +637,7 @@ impl Daemon {
             .map_err(|e| Refusal::new(format!("co daemon: the watch.github worker did not start: {e}")))
     }
 
-    /// Whether it serves a company that has no GitHub App: its `build` holds no `app.toml`.
+    /// Whether it serves a company that has no GitHub App.
     pub fn lacks_app(&self) -> bool {
         self.company && !AppConfig::named(&self.build)
     }

@@ -8,7 +8,7 @@ use co_messages::messages::record::{Read, Record, Sent, Switch};
 use co_messages::msg::traffic::Carried;
 use co_messages::traffic::{Moves, Start, TrafficRoute};
 
-use crate::{Company, Hand, LEAD, MEMBERS, Mail, Outcome};
+use crate::{Company, Hand, LEAD, MEMBERS, Mail, NOW, Outcome};
 
 const DEV: (&str, &str) = ("local_dev", "dev-1");
 const DEV2: (&str, &str) = ("local_dev2", "dev-2");
@@ -53,7 +53,7 @@ pub(crate) fn sample() -> Outcome<Moves> {
         Record::Sent(question),
         Record::Read(read),
     ])?;
-    let now = Hand::at("2026-05-04T10:20:00Z")?;
+    let now = Hand::at(NOW)?;
     let since = At::from(now.now()) - TrafficRoute::WINDOW;
     let staff = company.staff();
     let route = Carried {

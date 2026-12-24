@@ -671,12 +671,6 @@ impl Task {
         self.members.get_key_value(member).map(|(member, _)| member.as_str())
     }
 
-    /// The task's managers, in the order assigned.
-    pub fn managers(&self) -> Vec<&str> {
-        let managers = self.members.iter().filter(|(_, role)| *role == MANAGER);
-        managers.map(|(member, _)| member.as_str()).collect()
-    }
-
     /// The role `session` holds.
     pub fn role_of(&self, session: &Session) -> Option<&str> {
         self.members.get(self.member_of(session)?).map(String::as_str)

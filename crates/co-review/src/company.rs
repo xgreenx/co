@@ -331,22 +331,6 @@ impl Company<'_> {
         Ok(write.append(task_id, body, writer, text)?)
     }
 
-    /// The task and this session's role in it, its conversation joined as an alias of it first when the task holds
-    /// none for it.
-    pub fn join(&mut self, task_id: &str) -> Result<(Task, String), CompanyError> {
-        let store = self.store;
-        store.write(|write| {
-            let mut task = write.load(task_id)?;
-            let role = self.member(&task, &[])?.to_owned();
-            if let Some(claude) = self.session.claude.clone()
-                && !task.aliases.contains_key(&claude)
-            {
-                task = self.append(write, task_id, Joined { claude_session: claude }.into(), None)?;
-            }
-            Ok((task, role))
-        })
-    }
-
     /// Ends `old`'s place on each open task it manages once `new` manages it too, as
     /// when the owner moves the manager to
     /// another session, and on each closed task whose close left `old` owing its answer

@@ -2,7 +2,7 @@
 //! names is done. It keeps questions and answers for thirty days.
 
 use std::collections::BTreeMap;
-use std::fs::{self, File, OpenOptions, TryLockError};
+use std::fs::{self, File, OpenOptions};
 use std::io::{self, ErrorKind, Write as _};
 use std::os::unix::fs::OpenOptionsExt as _;
 use std::path::{Path, PathBuf};
@@ -10,6 +10,7 @@ use std::path::{Path, PathBuf};
 use co_core::{
     At, ChatMessage, ChatPerson, ChatRecord, ChatRecordError, ChatStep, SlackConversation, SlackPerson, SlackTime,
 };
+use co_sys::FileLock;
 use jiff::{SignedDuration, Timestamp};
 
 use crate::event::Heard;
@@ -25,7 +26,7 @@ pub struct Book {
     path: PathBuf,
     file: File,
     /// The folder, locked as long as the record is open.
-    folder: File,
+    folder: FileLock,
     messages: BTreeMap<ChatMessage, Vec<ChatRecord>>,
 }
 
@@ -81,11 +82,8 @@ impl Book {
             let path = path.to_owned();
             move |source| BookError::Disk { path, source }
         };
-        let held = File::open(folder).map_err(disk(folder))?;
-        held.try_lock().map_err(|error| match error {
-            TryLockError::WouldBlock => BookError::Held(folder.to_owned()),
-            TryLockError::Error(source) => disk(folder)(source),
-        })?;
+        let held = File::open(folder).and_then(FileLock::try_of).map_err(disk(folder))?;
+        let held = held.ok_or_else(|| BookError::Held(folder.to_owned()))?;
         let path = folder.join(FILE);
         let mut written = match fs::read(&path) {
             Err(error) if error.kind() == ErrorKind::NotFound => Vec::new(),
@@ -110,7 +108,7 @@ impl Book {
         Book::cleared(&Book::spare(&path)).map_err(disk(&path))?;
         let file = Book::options().create(true).open(&path).map_err(disk(&path))?;
         file.set_len(whole as u64)
-            .and_then(|()| held.sync_all())
+            .and_then(|()| held.file().sync_all())
             .map_err(disk(&path))?;
         let mut book = Book {
             path,
@@ -356,6 +354,6 @@ impl Book {
         self.file = write().map_err(|source| self.disk(source))?;
         self.messages = messages;
         // Before this the old file can come back after a power cut.
-        self.folder.sync_all().map_err(|source| self.disk(source))
+        self.folder.file().sync_all().map_err(|source| self.disk(source))
     }
 }

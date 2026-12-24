@@ -52,10 +52,11 @@ fn a_wake_keeps_where_it_runs_and_none_of_the_watchers_secrets() {
 
 #[test]
 fn a_wake_is_known_by_the_environment_its_claude_started_with() {
-    let mine: BTreeMap<String, String> = WakeEnv::of("local_peer", [])
-        .vars()
-        .iter()
-        .map(|(k, v)| (k.to_string_lossy().into_owned(), v.to_string_lossy().into_owned()))
+    let mut command = Command::new("/usr/bin/env");
+    WakeEnv::of("local_peer", []).apply(&mut command);
+    let mine: BTreeMap<String, String> = command
+        .get_envs()
+        .filter_map(|(k, v)| Some((k.to_str()?.to_owned(), v?.to_str()?.to_owned())))
         .collect();
     let with = |key: &str, value: &str| {
         let mut env = mine.clone();
