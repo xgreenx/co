@@ -69,6 +69,7 @@ impl Kitchen {
             topic: None,
             needs: Vec::new(),
             told: Vec::new(),
+            owner: None,
         }
     }
 
@@ -412,7 +413,25 @@ fn a_question_that_nobody_could_answer_is_refused_and_leaves_no_line() {
             },
             "no row Dessert",
         ),
-        (MANAGER, whole, "`co wait add`"),
+        (
+            DEVELOPER,
+            Asking {
+                owner: Some(Box::default()),
+                ..whole.clone()
+            },
+            "only a manager's",
+        ),
+        (
+            DEVELOPER,
+            Asking {
+                choices: ["yes (replaces P-0099): The menu goes live.", "no: The menu waits."]
+                    .map(|choice| choice.parse().expect("a choice"))
+                    .to_vec(),
+                ..whole.clone()
+            },
+            "can replace P-0099",
+        ),
+        (MANAGER, whole, "--step, --by, --undo"),
     ];
     for (who, question, said) in refusals {
         let refused = kitchen.ask(who, &question).expect_err(said);

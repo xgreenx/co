@@ -1,6 +1,7 @@
 // The forms at what waits, at a role and at a task, each beside what it is about.
 
 import { called, el } from '../dom.js'
+import { ended } from '../waiting.js'
 
 /** @import { Orbit, Parts, RoleSetup, Task, Word } from '../answers.js' */
 /** @import { forms } from './say.js' */
@@ -89,7 +90,9 @@ export function ways({ send, button, turn }, draw) {
       const all = el('div', 'buttons says', ...choices, own, ...last)
       // An item whose question alone was edited has another mark behind the same buttons.
       all.dataset.mark = mark ?? what
-      return answer === undefined ? [all] : [...said, all]
+      // The list says it beside what follows each answer.
+      const over = brief ? (details?.choices ?? []).flatMap(({ say, ends }) => (ends ? [el('p', 'ends', `“${say}” ends ${ended(ends)}`)] : [])) : []
+      return [...(answer === undefined ? [] : said), ...over, all]
     },
     /** The forms at a role. @param {RoleSetup} role */
     role({ id, title, members }) {

@@ -125,6 +125,9 @@ pub struct Asking {
     pub needs: Vec<Whom>,
     /// Who else hears the answer.
     pub told: Vec<Whom>,
+    /// What the owner needs beside the question; a manager's alone, whose question goes to the owner.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub owner: Option<Box<Draft>>,
 }
 
 /// Where a question is now.

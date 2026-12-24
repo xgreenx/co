@@ -159,6 +159,9 @@ pub enum How {
         /// The line it settles; none for files without a text, which decide nothing by themselves.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         settles: Option<String>,
+        /// The decision that the pressed choice replaces.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        replaces: Option<DecisionId>,
     },
     /// Answered by a decision the owner took elsewhere.
     Decision {
@@ -235,6 +238,8 @@ pub struct Undecided {
     pub word: WordId,
     /// The line it settles.
     pub settles: String,
+    /// The decision it replaces.
+    pub replaces: Option<DecisionId>,
     /// When it was given.
     pub at: At,
 }
@@ -335,6 +340,7 @@ impl Questions {
         if let How::Owner {
             word,
             settles: Some(settles),
+            replaces,
         } = &ended.how
         {
             let undecided = Undecided {
@@ -342,6 +348,7 @@ impl Questions {
                 about: open.question.about,
                 word: *word,
                 settles: settles.clone(),
+                replaces: *replaces,
                 at: ended.at,
             };
             self.undecided.insert(ended.id, undecided);

@@ -2,7 +2,6 @@
 //! each change written down.
 
 use std::collections::BTreeMap;
-use std::io;
 
 use co_core::{At, Build, Clock as _, ConfigError, Refusal, SystemClock, ToolUseId};
 use serde::{Deserialize, Serialize};
@@ -39,16 +38,7 @@ pub struct ShellToml {
 impl ShellToml {
     /// The table in `build`, read live, so a change holds from the next command on.
     pub fn of(build: &Build) -> Result<ShellToml, ConfigError> {
-        let text = match build.text(FILE) {
-            Err(ConfigError::Read { source, .. }) if source.kind() == io::ErrorKind::NotFound => {
-                return Ok(ShellToml::default());
-            }
-            read => read?,
-        };
-        toml::from_str(&text).map_err(|source| ConfigError::Toml {
-            name: FILE.to_owned(),
-            source: Box::new(source),
-        })
+        Ok(build.read_if_there(FILE)?.unwrap_or_default())
     }
 }
 
