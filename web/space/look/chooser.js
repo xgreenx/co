@@ -98,7 +98,8 @@ export function chooser(bar, changed) {
   })
   mark()
   bar.prepend(opener)
-  bar.after(panel)
+  // Within the menu it would hold it open.
+  ;(bar.closest('[popover]') ?? bar).after(panel)
 
   return {
     step(dt, still) {
