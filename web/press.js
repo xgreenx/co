@@ -67,6 +67,7 @@ export function buttons(sends, look, draw, sending) {
     stands(marks, n, mark)
     const button = el('button', 'button advise press', shown.words)
     button.type = 'button'
+    button.dataset.item = `${n}`
     button.dataset.mark = mark
     // The second of two quick presses would fall on whatever stands here by then.
     button.addEventListener('click', ({ detail }) => detail < 2 && takes(marks, n) && void go(n, { shown, mark }))
