@@ -1,7 +1,6 @@
 //! The main branches whose checks are watched: the `[[main]]` rows of `runs.toml`.
 
 use std::collections::BTreeMap;
-use std::path::Path;
 
 use jiff::SignedDuration;
 use serde::Deserialize;
@@ -31,9 +30,9 @@ struct MainRows {
 }
 
 impl MainRow {
-    /// The rows of the runs file at `path`.
-    pub fn load(path: &Path) -> Result<Vec<MainRow>, ConfigError> {
-        MainRow::read(&Build::on_disk(RUNS, path)?)
+    /// The rows of `runs.toml` in `build`.
+    pub fn all(build: &Build) -> Result<Vec<MainRow>, ConfigError> {
+        MainRow::read(&build.text(RUNS)?)
     }
 
     /// The rows in `text`, a runs file's.

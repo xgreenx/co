@@ -18,6 +18,7 @@ use co_messages::button::Buttons;
 use co_messages::queue::QueueCheck;
 use co_reader::ReaderToml;
 use co_run::Lanes;
+use co_shown::{PageList, PageLook};
 use co_staff::servers::WakeServers;
 use co_watch::alertwatch::AlertSource;
 use co_watch::checks::Check;
@@ -248,18 +249,17 @@ impl Setting {
 
     /// Reads the file in `build` as the services do. One that is not there is refused only where they need it.
     pub fn read(self, build: &Build) -> Result<(), Box<dyn Error>> {
-        let path = build.path().join(self.file());
-        if !self.needed() && !path.try_exists()? {
+        if !self.needed() && !build.path().join(self.file()).try_exists()? {
             return Ok(());
         }
         match self {
-            Setting::Alerts => drop(AlertSource::load(&path)?),
+            Setting::Alerts => drop(AlertSource::of(build)?),
             Setting::App => drop(AppConfig::load(build)?),
             Setting::Approvals | Setting::Routing => drop(Config::load(build)?),
-            Setting::Budget => drop(Budget::load(&path)?),
+            Setting::Budget => drop(Budget::of(build)?),
             Setting::Buttons => drop(Buttons::of(build)?),
-            Setting::Checks => drop(Check::load(&path)?),
-            Setting::Deploys => drop(DeployRow::load(&path)?),
+            Setting::Checks => drop(Check::all(build)?),
+            Setting::Deploys => drop(DeployRow::all(build)?),
             Setting::Disk => drop(DiskRules::of(build)?),
             Setting::Docker => drop(DockerRules::of(build)?),
             Setting::Harness => drop(HarnessToml::of(build)?),
@@ -269,15 +269,15 @@ impl Setting {
             Setting::Memory => MemoryToml::of(build).map(|_| ())?,
             Setting::Notes => drop(build.closed_tasks()?),
             Setting::Page => {
-                build.unnamed()?;
-                build.page_look()?;
+                PageList::of(build)?;
+                PageLook::of(build)?;
             }
             Setting::Projects => drop(Projects::of(build)?),
             Setting::Reader => drop(ReaderToml::of(build)?),
             Setting::Recall => drop(Guide::all(build)?),
             Setting::Reviews => drop(build.review_task()?),
             Setting::Roles => drop(WeeklyRuns::schedules(build)?),
-            Setting::Runs => drop((Watched::load(&path)?, MainRow::load(&path)?)),
+            Setting::Runs => drop((Watched::all(build)?, MainRow::all(build)?)),
             Setting::Shell => drop(ShellToml::of(build)?),
             Setting::Triggers => drop(Table::of(build)?),
             Setting::Wake => drop(WakeServers::of(build)?),

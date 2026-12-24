@@ -9,9 +9,10 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use co_core::daemon::{Route, Serves};
-use co_core::{At, Build, Effort, GitDir, Line, MemberName, Refusal, Repo, RoleSettings, Routing, Screens};
+use co_core::{At, Build, Effort, GitDir, MemberName, Refusal, Repo, RoleSettings, Routing};
 use co_messages::members::KeptStaff;
 use co_roles::roles::{Catalog, Change, Checkout, Committed, PersonalityError, Read, Role, TaskPin};
+use co_shown::{Line, Screens};
 use serde::{Deserialize, Serialize};
 
 pub use parts::PromptPart;

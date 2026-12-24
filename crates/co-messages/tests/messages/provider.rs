@@ -10,10 +10,11 @@ use std::time::Duration;
 
 use base64::Engine as _;
 use base64::engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD};
-use co_core::{Command, CommandRunner, Done, EachWay, Env, Identity, Provider, ProviderId, RunError, Way};
+use co_core::{Command, CommandRunner, Done, EachWay, Env, ProviderId, RunError, Way};
 use co_messages::door::{
     BACK, Claim, Errand, NotASecret, PageSecret, Pass, ProviderError, Providers, Returns, Trip, Turns, Vouched,
 };
+use co_shown::{Identity, Provider};
 use serde::Serialize;
 use sha2::{Digest as _, Sha256};
 use tempfile::TempDir;

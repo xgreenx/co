@@ -5,10 +5,11 @@ use std::sync::Arc;
 
 use co_core::daemon::{Route, Serves};
 use co_core::{
-    Assigned, At, Body, Created, Decision, Event, Line, MemberName, Moved, Orbit, PrLinked, PrSettled, PrState,
-    PullRequestRef, Refusal, Repo, Resolved, Screens, StepTaken, Taken, TaskId, Verdict,
+    Assigned, At, Body, Created, Decision, Event, MemberName, Moved, Orbit, PrLinked, PrSettled, PrState,
+    PullRequestRef, Refusal, Repo, Resolved, StepTaken, Taken, TaskId, Verdict,
 };
 use co_messages::members::KeptStaff;
+use co_shown::{Line, Screens};
 use co_store::task::Task;
 use serde::{Deserialize, Serialize};
 

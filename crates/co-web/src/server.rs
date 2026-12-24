@@ -7,10 +7,11 @@ use std::os::unix::net::{UnixListener, UnixStream};
 use std::thread;
 use std::time::{Duration, Instant};
 
+use co_core::Way;
 use co_core::daemon::Daemon;
-use co_core::{Site, Way};
 use co_messages::files::{Files, LARGEST, MOST, Stored};
 use co_messages::word::LONGEST;
+use co_shown::Site;
 use co_watch::request::{Bodies, Connection, RequestError, RequestHead};
 use co_watch::slots::Slots;
 
