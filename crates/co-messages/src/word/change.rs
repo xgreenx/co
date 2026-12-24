@@ -352,8 +352,7 @@ impl Changes<'_> {
         until: impl FnOnce(&[AwaitedLater]) -> Result<Option<At>, NotChanged>,
     ) -> Result<Item, NotChanged> {
         let staged = |mailroom: &Mailroom| {
-            let mut items = mailroom.awaited_items();
-            let item = items.find(|item| item.n == n).ok_or(NotSaid::Gone(NotListed(n)))?;
+            let item = mailroom.awaited_item(n).ok_or(NotSaid::Gone(NotListed(n)))?;
             let before = mailroom.put_off(n);
             if before.iter().any(|later| later.word == said.id) {
                 return Ok((Vec::new(), ()));
@@ -377,7 +376,7 @@ impl Changes<'_> {
                 (),
             ))
         };
-        let stands = |mailroom: &Mailroom, ()| mailroom.items().find(|item| item.n == n);
+        let stands = |mailroom: &Mailroom, ()| mailroom.awaited_item(n).map(|item| mailroom.item(item));
         let item = self.room.append(staged, stands).map_err(|e| match e {
             Unappended::Refused(refused) => refused,
             Unappended::Unlogged(error) => NotChanged::Mailroom(error),
