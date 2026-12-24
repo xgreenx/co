@@ -235,12 +235,16 @@ void main() {
       if (!open) return
       const { x, y } = open
       const { offsetWidth: w, offsetHeight: h } = words
-      const { left, right } = V.room
-      const low = V.size.h - foot - h - 8
-      const beside = Math.max(top + 8, Math.min(y - 20, low))
-      const spots = [[x + BESIDE, beside], [x - BESIDE - w, beside], [x - w / 2, y + BESIDE], [x - w / 2, y - BESIDE - h]]
-      const fits = (/** @type {number[]} */ [a, b]) => a >= left + 8 && a + w <= V.size.w - right - 8 && b >= top && b <= low + 8 && !over.some((box) => a < box.right && a + w > box.x && b < box.bottom && b + h > box.y)
-      const [a, b] = spots.find(fits) ?? [Math.max(left + 8, Math.min(x - w / 2, V.size.w - right - w - 8)), low]
+      const [least, most] = [V.room.left + 8, V.size.w - V.room.right - w - 8]
+      const [high, low] = [top + 8, V.size.h - foot - h - 8]
+      const beside = within(y - 20, high, low)
+      const middle = within(x - w / 2, least, most)
+      /** Whether nothing else stands there. @param {number[]} place */
+      const fits = ([a, b]) => a >= least && a <= most && b >= high && b <= low && over.every((box) => a >= box.right || a + w <= box.x || b >= box.bottom || b + h <= box.y)
+      const spots = [[x + BESIDE, beside], [x - BESIDE - w, beside], [middle, y + BESIDE], [middle, y - BESIDE - h]]
+      // Low on a narrow screen what stands at its edge can reach over all four: then above that.
+      const above = Math.min(low, ...over.filter((box) => box.y > high + h).map((box) => box.y - h - 8))
+      const [a, b] = spots.find(fits) ?? [middle, above]
       words.style.transform = `translate(${Math.round(a)}px, ${Math.round(b)}px)`
       words.style.visibility = x > 0 && y > 0 && x < V.size.w && y < V.size.h ? '' : 'hidden'
     },
