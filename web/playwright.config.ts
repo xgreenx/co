@@ -4,6 +4,8 @@ export default defineConfig({
   testDir: 'tests',
   forbidOnly: true,
   fullyParallel: true,
+  // One for each processor; by itself Playwright takes half of them.
+  workers: '100%',
   reporter: 'list',
   projects: [
     // Desktop Chrome alone tests the space, with 3D drawn by the processor.
