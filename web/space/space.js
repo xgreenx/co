@@ -54,7 +54,7 @@ const LIGHT = 5
 /** Dots a point, each way: at most, and where a processor draws. */
 const SHARPEST = 1.5
 const COARSE = 0.5
-/** Pictures a second while nothing is touched, with a planet close by and without, just after a touch, and once he has been away for a while. */
+/** Pictures a second: at rest from `rest` to `close`, and `close` with a planet close by; `touched` to `most` just after a touch or while a member flies; `away` once he has been away for a while. */
 const PICTURES = { rest: 12, close: 20, touched: 30, away: 5, most: 60 }
 const TOUCHED_MS = 10_000
 const AWAY_MS = 180_000
@@ -287,10 +287,11 @@ export function space(place, open, { bar, over, beside = [] }, lost, look = plai
     if (blunt) resize()
     if (!travels() || alone > GONE_MS) return
     const close = order.some((one) => one.seen && one.px > NEAR)
-    const a = alone < TOUCHED_MS || members.flies ? PICTURES.touched : close ? PICTURES.close : PICTURES.rest
+    const quick = alone < TOUCHED_MS || members.flies
+    const [least, most] = quick ? [PICTURES.touched, PICTURES.most] : [close ? PICTURES.close : PICTURES.rest, PICTURES.close]
     // A member goes about one px from one picture to the next.
-    const goes = dt > 0 ? Math.min(PICTURES.most, fastest / dt) : 0
-    const pictures = calm > 0.4 || alone < TOUCHED_MS ? Math.max(a, goes) : PICTURES.away
+    const goes = dt > 0 ? fastest / dt : 0
+    const pictures = calm > 0.4 || alone < TOUCHED_MS ? within(goes, least, most) : PICTURES.away
     timer = window.setTimeout(ask, Math.max(0, 1000 / pictures - 10))
   }
 
