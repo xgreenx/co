@@ -167,7 +167,7 @@ impl Serves for RequestMerges {
         let all = open.len();
         let holds: Vec<HeldRequest> = open.into_iter().filter_map(|hold| reader.held(hold)).collect();
         let tried = started.len();
-        let mut merged: Vec<MergedRequest> = started.into_iter().filter_map(|merge| reader.merged(merge)).collect();
+        let mut merged: Vec<MergedRequest> = started.iter().filter_map(|merge| reader.merged(merge)).collect();
         let merged_hidden = tried - merged.len();
         let mut done = 0;
         merged.retain(|merge| {
@@ -213,8 +213,8 @@ impl Reader {
     }
 
     /// `merge` as the page shows it; none where it never shows the request.
-    fn merged(&self, merge: StartedMerge) -> Option<MergedRequest> {
-        let StartedMerge { start, ended, commit } = &merge;
+    fn merged(&self, merge: &StartedMerge) -> Option<MergedRequest> {
+        let StartedMerge { start, ended, commit } = merge;
         let pr = start.pr().filter(|pr| self.may_link(pr))?.clone();
         let repos = slice::from_ref(&pr.repo);
         let at = ended.as_ref().map_or(start.at, |ended| ended.at);
