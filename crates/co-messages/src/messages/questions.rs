@@ -101,18 +101,19 @@ pub struct Passed {
     pub advice: String,
 }
 
-/// A question put to the owner by a manager, as an item of the owner's list.
+/// A question put to the owner, as an item of the owner's list: by a manager, or by its asker where it is the owner's
+/// to decide.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PutToOwner {
     /// The question.
     pub id: QuestionId,
-    /// The manager's session.
+    /// Whose session put it there.
     pub by: String,
     /// When.
     pub at: At,
     /// The item that asks it.
     pub item: u32,
-    /// What the manager advises.
+    /// What that session advises.
     pub advice: String,
 }
 
