@@ -47,3 +47,23 @@ fn a_security_auditor_keeps_back_any_task() -> Outcome {
     assert_eq!(refused, format!("{whole} {}.", desk.task));
     Ok(())
 }
+
+/// A lead's own keep-back is the lead's to undo, and hides no auditor's. Break: let the last keep-back alone count.
+#[test]
+fn what_a_security_auditor_kept_back_the_manager_alone_releases() -> Outcome {
+    let desk = Desk::open()?;
+    desk.hire("aud-9", "security-auditor", "claude")?;
+    desk.co("team-lead").tell(&desk.task, Telling::KeptBack)?;
+    desk.co("team-lead").tell(&desk.task, Telling::Released)?;
+    desk.co("aud-9").tell(&desk.task, Telling::KeptBack)?;
+    desk.co("team-lead").tell(&desk.task, Telling::KeptBack)?;
+    let refused = desk.co("team-lead").tell(&desk.task, Telling::Released).refused();
+    let whole = format!(
+        "aud-9, a security auditor, keeps {} back: its manager releases it.",
+        desk.task
+    );
+    assert_eq!(refused, whole);
+    desk.co("manager").tell(&desk.task, Telling::Released)?;
+    desk.co("team-lead").tell(&desk.task, Telling::Released)?;
+    Ok(())
+}

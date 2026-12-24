@@ -306,6 +306,8 @@ pub struct Task {
     pub without_owner: Option<bool>,
     /// Whether it may be told of in a chat, as somebody said last; none before anybody did, and then it may not.
     pub telling: Option<Telling>,
+    /// The security auditor who kept it back since it was released last.
+    pub kept_by: Option<String>,
     /// Every event, in order.
     pub events: Vec<Event>,
     /// Where in `events` the links, messages and verdicts on each PR or other subject stand, in order.
@@ -495,8 +497,14 @@ impl Task {
             }
             Body::Resumed(_) => self.paused = None,
             Body::MergesWithoutOwner(set) => self.without_owner = Some(set.on),
-            Body::Released(_) => self.telling = Some(Telling::Released),
-            Body::KeptBack(_) => self.telling = Some(Telling::KeptBack),
+            Body::Released(_) => {
+                self.telling = Some(Telling::Released);
+                self.kept_by = None;
+            }
+            Body::KeptBack(kept) => {
+                self.telling = Some(Telling::KeptBack);
+                self.kept_by = kept.auditor.clone().or(self.kept_by.take());
+            }
             Body::ReposAdded(added) => self.repos.extend(added.repos.iter().cloned()),
             Body::ReposRemoved(removed) => self.repos.retain(|r| !removed.repos.contains(r)),
             // A grant, a window, what they ran, what its leads heard and an old landing order stay in `events`; the

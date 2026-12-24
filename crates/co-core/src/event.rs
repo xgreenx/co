@@ -292,8 +292,12 @@ pub struct MergesWithoutOwner {
 pub struct Released {}
 
 /// The task is told of in no chat.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub struct KeptBack {}
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct KeptBack {
+    /// The security auditor who says so, by name; none where the task's manager or its team lead does.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub auditor: Option<String>,
+}
 
 /// A Claude session joined the task.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
