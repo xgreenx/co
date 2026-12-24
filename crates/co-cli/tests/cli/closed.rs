@@ -620,7 +620,8 @@ fn a_refused_search_is_shown_with_the_closed_path_left_out() -> Outcome {
 }
 
 /// Breaks: ask the disk for a path whose rest holds another wildcard, a variable, a list, `..` or nothing; take a name
-/// that cannot be read for a missing one; or ask from a folder that the line may have left.
+/// that cannot be read for a missing one; ask from a folder that the line may have left; or let a `find` by name go on
+/// without a look.
 #[test]
 fn a_wildcard_is_refused_where_the_disk_holds_the_closed_path_it_can_stand_for() -> Outcome {
     let desk = Desk::open(r#"{"permissions":{"deny":["Read(~/team/vault/**)","Read(~/team/deep/a/b/**)"]}}"#)?;
@@ -636,6 +637,8 @@ fn a_wildcard_is_refused_where_the_disk_holds_the_closed_path_it_can_stand_for()
     let refused = [
         "cat ~/team/*/app",
         "cat ~/t*/vault/app",
+        "find ~ -name app | xargs cat",
+        "cat $(find ~/team -name app -type f)",
         "for a in ~/team/*/app; do cat $a; done",
         "cat ~/team/*/gone",
         "cat ~/team/*/shut/a",
@@ -660,6 +663,8 @@ fn a_wildcard_is_refused_where_the_disk_holds_the_closed_path_it_can_stand_for()
         "cat ~/team/*/none",
         "cat ${HOME}/team/v*/none",
         "cat ~/team/*/none/at/all",
+        "find ~ -name none | xargs cat",
+        "find ~ -name app",
         "cat ~/team/*/app/none",
         "cd ~/team && cat */none",
         "grep -r key ~/team/*/none",

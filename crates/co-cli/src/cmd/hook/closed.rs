@@ -618,7 +618,11 @@ impl Look<'_> {
                 let name = rule.stem.rsplit('/').next().unwrap_or_default();
                 let names = &search.names;
                 let kept = match rule.folder {
-                    true => !search.by_name,
+                    true => {
+                        let stands =
+                            |name: &String| !name.contains(WILDCARDS) && !self.disk.lacks(rule.path.join(name));
+                        !search.by_name || names.iter().any(stands)
+                    }
                     false => names.is_empty() || names.iter().any(|kept| stands_for(kept, name)),
                 };
                 kept && below.is_some_and(|below| {
@@ -779,7 +783,7 @@ struct Search<'r> {
     hidden: bool,
     /// The names of the files it keeps to, in small letters: every file where it says none.
     names: Vec<String>,
-    /// Whether it prints files of these names alone: that one of them lies in a closed folder is no guess to make.
+    /// Whether it prints files of these names alone: a closed folder counts then where one of them stands right in it.
     by_name: bool,
     /// What it leaves out, and what it takes all the same: the first that matches decides.
     left: Vec<LeftOut>,
