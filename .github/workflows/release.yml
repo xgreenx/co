@@ -266,6 +266,8 @@ jobs:
     steps: *steps
 
   # The one job that may write and sign. It checks nothing out and starts no file of the build.
+  # GitHub answers it 404 where a workflow file changed on main while a version waited for its machine. No second attempt
+  # helps then: the version needs a new number.
   publish:
     name: Publish
     needs: [ci, number, build, build-second, build-third, build-fourth, build-fifth, build-sixth, build-seventh, build-eighth, build-ninth, build-tenth, build-eleventh, build-twelfth]
