@@ -189,6 +189,7 @@ fn only_a_role_that_reviews_in_org_takes_a_lens() -> Outcome {
         refused,
         Some("developer does not review a PR in docs/org.md; --lens takes reviewer, architect".to_owned())
     );
+    company.org(&ORG.replace("`developer`, and `reviewer`", "`developer`, also"))?;
     company.roles(false)?;
     assert_eq!(company.catalog()?.reviewer("developer")?.key, "developer");
     Ok(())

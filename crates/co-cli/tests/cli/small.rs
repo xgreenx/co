@@ -354,8 +354,8 @@ fn a_company_without_a_reviewer_has_a_developer_review() -> Outcome {
     };
     fs::remove_file(root.join("agents/reviewer.md"))?;
     edit("docs/org.md", &|text| {
-        let (before, after) = text.split_once(", and `reviewer` when reading a colleague's")?;
-        Some(format!("{before}{after}"))
+        let row = text.lines().find(|line| line.starts_with("| **Reviewer** |"))?;
+        Some(text.replace(&format!("{row}\n"), ""))
     })?;
     edit("build/company.toml", &|text| Some(text.replace("sample = true\n", "")))?;
     let commit = small.push(&["build", "docs", "agents"], "The company");
