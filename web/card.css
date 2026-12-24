@@ -239,7 +239,7 @@
   .home:has(.needs .says > :nth-child(5), .needs :disabled) .why { display: none; }
 }
 @container deck (max-height: 40rem) {
-  .home:has(.road) { --status: 8rem; }
+  .home:has(.road) { --status: 8.5rem; }
   .home { grid-template-rows: minmax(3.25rem, auto) minmax(var(--status, 4.5rem), 1fr) minmax(0, max-content) minmax(4.2rem, 0.8fr) 4.1rem; }
   .acts .says { gap: 0.35rem; margin-top: 0.3rem; }
   .acts .says .button { min-height: 2.5rem; padding: 0.2rem 0.6rem; font-size: 0.875rem; line-height: 1.2; }
@@ -247,6 +247,7 @@
   .parts .quiet { display: none; }
   .tile { padding: 0.5rem 0.75rem 0.55rem; }
   .aim, .why { display: none; }
+  .top h2 { font-size: 1.05rem; }
   .now { font-size: 1.35rem; }
   .some li > span { -webkit-line-clamp: 1; }
   .say { font-size: 1.0625rem; -webkit-line-clamp: 2; }
