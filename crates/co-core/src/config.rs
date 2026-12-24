@@ -260,15 +260,15 @@ impl Build {
         }
     }
 
-    /// The roles whose review is a `co pr review` run, as `reviews.toml` lists them, developer first.
+    /// The roles whose review is a `co pr review` run, as `reviews.toml` lists them, developer first; none without it.
     pub fn seats(&self) -> Result<Vec<String>, ConfigError> {
-        Ok(self.read::<Reviews>(REVIEWS)?.roles)
+        Ok(self.read_if_there::<Reviews>(REVIEWS)?.unwrap_or_default().roles)
     }
 
     /// The standing task that reviews the PRs requesting the owner's review, as `reviews.toml` names it; none when
-    /// empty.
+    /// empty or without the file.
     pub fn review_task(&self) -> Result<Option<String>, ConfigError> {
-        let task = self.read::<Reviews>(REVIEWS)?.task;
+        let task = self.read_if_there::<Reviews>(REVIEWS)?.unwrap_or_default().task;
         Ok((!task.is_empty()).then_some(task))
     }
 
@@ -495,7 +495,7 @@ impl Config {
 }
 
 /// `reviews.toml`: the roles that review and the standing review task.
-#[derive(Deserialize)]
+#[derive(Deserialize, Default)]
 #[serde(deny_unknown_fields)]
 struct Reviews {
     #[serde(default)]
