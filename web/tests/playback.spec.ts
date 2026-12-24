@@ -118,7 +118,6 @@ test('on a phone each told planet stands inside the map', async ({ company, page
 
 // Break: tell a beat without moving the view.
 test('whoever stands near one planet sees each told one all the same', async ({ company, page }, { project }) => {
-  test.slow()
   test.skip(project.name !== 'laptop', 'A phone plays it on the flat map, and one browser is enough for the space.')
   await page.setViewportSize({ width: 900, height: 600 })
   await away(page, () => company.open())
@@ -127,8 +126,8 @@ test('whoever stands near one planet sees each told one all the same', async ({ 
   await page.clock.runFor(1000)
   await expect(seen).toHaveCount(5)
   const words = page.locator('.space-title[data-task="T-0001"]')
-  // The first picture gives each name its place; a machine without a graphics chip takes long for it.
-  await expect.poll(async () => { await page.clock.runFor(100); return (await words.boundingBox())!.x }, { intervals: [20], timeout: 20_000 }).toBeGreaterThan(0)
+  // The first picture gives each name its place.
+  await expect.poll(async () => { await page.clock.runFor(100); return (await words.boundingBox())!.x }, { intervals: [20] }).toBeGreaterThan(0)
   const { x, y, width, height } = (await words.boundingBox())!
   await page.mouse.move(x + width / 2, y + height / 2)
   for (let i = 0; i < 60; i++) await page.mouse.wheel(0, -60)
