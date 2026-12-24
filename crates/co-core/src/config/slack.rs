@@ -39,6 +39,17 @@ pub struct SlackGrant {
     pub tasks: bool,
 }
 
+/// What somebody gets where they write.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SlackRight {
+    /// Silence: they may nothing, or the place is not the company's.
+    Nothing,
+    /// The word to ask in a channel: they may ask, but not in a direct message.
+    InChannel,
+    /// An answer.
+    May(SlackGrant),
+}
+
 /// What everybody of a kind may do. It names no `write`: who gives tasks is named one by one.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -374,10 +385,10 @@ impl FromStr for SlackSettings {
 }
 
 impl SlackSettings {
-    /// What `person` may do in `place`, none for nothing: their own line, else their group's, else the default. A
+    /// What `person` gets in `place`: their own line, else their group's, else the default. A
     /// channel only lowers it, one of a workspace that is not listed gives nothing, nothing lifts an outsider above
     /// what outsiders may, and a direct message is for those who give tasks.
-    pub fn grant(&self, person: &SlackPerson, standing: SlackStanding, place: &SlackPlace) -> Option<SlackGrant> {
+    pub fn grant(&self, person: &SlackPerson, standing: SlackStanding, place: &SlackPlace) -> SlackRight {
         let member = standing == SlackStanding::Member && self.workspaces.contains(person.workspace());
         let default = Right::from(match member {
             true => self.default.company,
@@ -389,19 +400,25 @@ impl SlackSettings {
             false => named.min(default),
         };
         let (right, level) = match place {
-            SlackPlace::Channel(channel) if !self.workspaces.contains(channel.workspace()) => return None,
+            SlackPlace::Channel(channel) if !self.workspaces.contains(channel.workspace()) => {
+                return SlackRight::Nothing;
+            }
             SlackPlace::Channel(_) if self.channels.is_empty() => (right, SlackLevel::Company),
             SlackPlace::Channel(channel) => {
                 let most = self.channels.get(channel).copied().unwrap_or(Right::None);
                 (right.min(most), SlackLevel::Company)
             }
             SlackPlace::Direct if right == Right::Write => (right, SlackLevel::Work),
-            SlackPlace::Direct => (Right::None, SlackLevel::Work),
+            SlackPlace::Direct if right == Right::Read => return SlackRight::InChannel,
+            SlackPlace::Direct => return SlackRight::Nothing,
         };
-        (right != Right::None).then_some(SlackGrant {
-            level,
-            tasks: right == Right::Write,
-        })
+        match right {
+            Right::None => SlackRight::Nothing,
+            Right::Read | Right::Write => SlackRight::May(SlackGrant {
+                level,
+                tasks: right == Right::Write,
+            }),
+        }
     }
 
     /// The name `person` goes by for the company, which is never the one they give themselves in Slack.

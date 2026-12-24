@@ -4,7 +4,8 @@ use std::path::Path;
 use std::time::Duration;
 
 use co_core::{
-    SlackGrant, SlackLevel, SlackPerson, SlackPlace, SlackRevision, SlackSettings, SlackSource, SlackStanding,
+    SlackGrant, SlackLevel, SlackPerson, SlackPlace, SlackRevision, SlackRight, SlackSettings, SlackSource,
+    SlackStanding,
 };
 
 const SETTINGS: &str = r#"
@@ -69,16 +70,16 @@ fn refused(sample: &str, written: &str) -> String {
 }
 
 /// Somebody who asks in a channel, and somebody who gives tasks there.
-const ASKS: Option<SlackGrant> = Some(SlackGrant {
+const ASKS: SlackRight = SlackRight::May(SlackGrant {
     level: SlackLevel::Company,
     tasks: false,
 });
-const GIVES: Option<SlackGrant> = Some(SlackGrant {
+const GIVES: SlackRight = SlackRight::May(SlackGrant {
     level: SlackLevel::Company,
     tasks: true,
 });
 /// Somebody who gives tasks, in a message to the application alone.
-const ALONE: Option<SlackGrant> = Some(SlackGrant {
+const ALONE: SlackRight = SlackRight::May(SlackGrant {
     level: SlackLevel::Work,
     tasks: true,
 });
@@ -90,7 +91,7 @@ fn a_person_s_own_line_goes_before_their_group_s_and_that_before_the_default() {
     for (id, grant) in [
         ("T0EXAMPLE/U0ADA", GIVES),
         ("T0EXAMPLE/U0BEN", ASKS),
-        ("T0EXAMPLE/U0CLEO", None),
+        ("T0EXAMPLE/U0CLEO", SlackRight::Nothing),
         ("T0EXAMPLE/U0DAN", ASKS),
     ] {
         assert_eq!(settings.grant(&person(id), SlackStanding::Member, &room), grant, "{id}");
@@ -98,13 +99,17 @@ fn a_person_s_own_line_goes_before_their_group_s_and_that_before_the_default() {
 }
 
 #[test]
-fn only_who_gives_tasks_is_answered_in_a_direct_message() {
+fn only_who_gives_tasks_is_answered_in_a_direct_message_and_who_may_ask_is_sent_to_a_channel() {
     let settings = with("");
     let alone = |id| settings.grant(&person(id), SlackStanding::Member, &SlackPlace::Direct);
     assert_eq!(alone("T0EXAMPLE/U0ADA"), ALONE);
-    for id in ["T0EXAMPLE/U0BEN", "T0EXAMPLE/U0CLEO", "T0EXAMPLE/U0DAN"] {
-        assert_eq!(alone(id), None, "{id}");
+    for id in ["T0EXAMPLE/U0BEN", "T0EXAMPLE/U0DAN"] {
+        assert_eq!(alone(id), SlackRight::InChannel, "{id}");
     }
+    // Who may nothing hears nothing, and neither does an outsider.
+    assert_eq!(alone("T0EXAMPLE/U0CLEO"), SlackRight::Nothing);
+    let outsider = settings.grant(&person("T0EXAMPLE/U0DAN"), SlackStanding::Outside, &SlackPlace::Direct);
+    assert_eq!(outsider, SlackRight::Nothing);
 }
 
 #[test]
@@ -114,12 +119,12 @@ fn an_outsider_may_nothing_whatever_their_line_says() {
     for place in [&room, &SlackPlace::Direct] {
         assert_eq!(
             settings.grant(&person("T0EXAMPLE/U0ADA"), SlackStanding::Outside, place),
-            None
+            SlackRight::Nothing
         );
         // The same user id in a workspace no line names is somebody else.
         assert_eq!(
             settings.grant(&person("T0OTHER/U0ADA"), SlackStanding::Member, place),
-            None
+            SlackRight::Nothing
         );
     }
 }
@@ -142,7 +147,7 @@ may = "write"
     assert_eq!(grant(ada, &channel("T0EXAMPLE/C0SHOP")), ASKS);
     assert_eq!(grant(ada, &channel("T0EXAMPLE/C0LEADS")), GIVES);
     assert_eq!(grant(dan, &channel("T0EXAMPLE/C0LEADS")), ASKS);
-    assert_eq!(grant(ada, &channel("T0EXAMPLE/C0YARD")), None);
+    assert_eq!(grant(ada, &channel("T0EXAMPLE/C0YARD")), SlackRight::Nothing);
     assert_eq!(grant(ada, &SlackPlace::Direct), ALONE);
 }
 
@@ -151,8 +156,8 @@ fn a_channel_of_a_workspace_that_is_not_listed_gives_nothing() {
     let listed = "[[channel]]\nid = \"T0EXAMPLE/C0ROOM\"\nmay = \"write\"\n";
     for settings in [with(""), with(listed)] {
         let grant = |place| settings.grant(&person("T0EXAMPLE/U0ADA"), SlackStanding::Member, &channel(place));
-        assert_eq!(grant("T0EXAMPLE/C0ROOM").map(|grant| grant.tasks), Some(true));
-        assert_eq!(grant("T0OTHER/C0ROOM"), None);
+        assert_eq!(grant("T0EXAMPLE/C0ROOM"), GIVES);
+        assert_eq!(grant("T0OTHER/C0ROOM"), SlackRight::Nothing);
     }
 }
 
