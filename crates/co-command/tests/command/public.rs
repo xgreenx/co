@@ -173,7 +173,7 @@ fn a_word_the_search_finds_stops_the_call_wherever_it_stands() {
     ];
     for args in calls {
         match folder.run(args, "") {
-            Err(ShimError::Public { said, .. }) => assert_eq!(said, "text:1: hidden", "{args:?}"),
+            Err(ShimError::Public { said }) => assert_eq!(said, "text:1: hidden", "{args:?}"),
             other => panic!("{args:?}: {other:?}"),
         }
     }
@@ -376,7 +376,7 @@ fn what_cannot_be_searched_is_not_sent() {
         .expect("a failing search");
     let sent = folder.run(&plain, "");
     assert!(
-        matches!(&sent, Err(ShimError::Public { said, .. }) if said == "no words"),
+        matches!(&sent, Err(ShimError::Public { said }) if said == "no words"),
         "{sent:?}"
     );
     fs::remove_file(search).expect("the search gone");

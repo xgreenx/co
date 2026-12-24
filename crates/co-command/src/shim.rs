@@ -77,10 +77,8 @@ pub enum ShimError {
     #[error("in {0} a program of the company's merges: `co pr merge` starts it")]
     Program(Repo),
     /// The search of a text written where strangers read it found something, or did not run.
-    #[error("strangers read {repo}, so its texts are searched first, and this one is not sent: {said}")]
+    #[error("strangers read this repository, so its texts are searched first, and this one is not sent: {said}")]
     Public {
-        /// The repository.
-        repo: Repo,
         /// What the search printed.
         said: String,
     },

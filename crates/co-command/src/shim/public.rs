@@ -150,7 +150,7 @@ impl Shim<'_> {
         })
     }
 
-    /// Refuses `call`, a write to the repository `public`, when the search finds something in what it sends or cannot
+    /// Refuses `call`, a write to a repository of `public`, when the search finds something in what it sends or cannot
     /// run. `input` is the standard input already read, else it is read from `stdin`
     /// where the call takes it; either way
     /// gh reads it from its start.
@@ -200,9 +200,6 @@ impl Shim<'_> {
         if done.succeeded() {
             return Ok(input);
         }
-        Err(ShimError::Public {
-            repo: public.repo.clone(),
-            said: done.said(),
-        })
+        Err(ShimError::Public { said: done.said() })
     }
 }
