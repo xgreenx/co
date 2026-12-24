@@ -9,7 +9,7 @@ use co_review::company::{CompanyError, NewTask, Pin};
 use co_review::plan::{HandFile, Rewrite};
 use co_store::task::{Task, TaskFile, Tasks};
 
-use crate::fixture::{Desk, Outcome, Refused, SECOND_REPO, member};
+use crate::fixture::{Desk, HOLDS_TOKEN, Outcome, Refused, SECOND_REPO, member, token};
 
 /// A commit on origin's main.
 pub(crate) const PIN: &str = "0123456789abcdef0123456789abcdef01234567";
@@ -40,6 +40,21 @@ pub(crate) fn open(desk: &Desk, key: &str, pin: &str) -> Result<Task, CompanyErr
         pin: &pin.parse::<Pin>()?,
     };
     desk.co(key).new_task(&new, &github(), Path::new("main"))
+}
+
+/// A title that holds a credential opens no task. Break: drop the check of the title.
+#[test]
+fn a_title_that_holds_a_credential_opens_no_task() -> Outcome {
+    let desk = Desk::open()?;
+    let new = NewTask {
+        title: &format!("Postcards {}", token()),
+        repos: &repos(&["Acme/Infra"]),
+        pin: &PIN.parse::<Pin>()?,
+    };
+    let opened = desk.co("manager").new_task(&new, &github(), Path::new("main"));
+    assert_eq!(opened.refused(), HOLDS_TOKEN);
+    assert_eq!(count(&desk)?, 1);
+    Ok(())
 }
 
 /// How many tasks the store holds.
