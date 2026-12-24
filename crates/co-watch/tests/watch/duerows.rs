@@ -243,7 +243,7 @@ fn a_pass_whose_message_fails_tells_the_rest_at_the_next_once() {
 fn a_plan_that_does_not_read_holds_up_no_other_and_is_told_once_it_reads() {
     let desk = Desk::planned(&[CHECK]);
     let other = desk.tasks.create("Another", &session(MANAGER)).id;
-    let plan = desk.store.root().join(other.to_string()).join("plan.md");
+    let plan = desk.store.root().join(&other).join("plan.md");
     fs::create_dir(&plan).expect("a folder in the plan's place");
     assert_eq!(desk.told(EVE), vec![]);
     let rows = all(
