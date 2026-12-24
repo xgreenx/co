@@ -151,11 +151,10 @@ impl Lines {
                 files: first_five(missing),
             });
         }
-        let changed = |patch: &str| patch.split('\n').filter(|l| l.starts_with(['+', '-'])).count() as u64;
         let cut: Vec<&str> = compare
             .files
             .iter()
-            .filter(|f| f.patch.as_deref().is_some_and(|p| changed(p) != f.changes))
+            .filter(|f| f.patch.is_some() && f.lines().is_none())
             .map(|f| f.filename.as_str())
             .collect();
         if !cut.is_empty() {

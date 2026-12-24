@@ -302,11 +302,7 @@ impl State {
     /// Whether the manager holds the merge: their last verdict asks for changes at the PR's head.
     fn held(&self) -> bool {
         let mut last = self.reviews.iter().flat_map(|(_, verdicts)| verdicts);
-        last.any(|verdict| {
-            verdict.role == MANAGER
-                && verdict.decision == Decision::Changes
-                && verdict.sha.as_ref() == Some(&self.standing.ci.head)
-        })
+        last.any(|verdict| verdict.holds(&self.standing.ci.head))
     }
 
     /// Why `pr` is no longer open at `head`; none while it is.
@@ -464,9 +460,8 @@ impl Company<'_> {
         }
         let changes = self.reviews(pr)?.into_iter().flat_map(|(_, verdicts)| verdicts);
         let mut stops = changes.filter(|verdict| {
-            let held = verdict.role == MANAGER && verdict.sha.as_ref() == Some(sha);
             let read = look.is_some_and(|look| verdict.at < look);
-            verdict.decision == Decision::Changes && (held || !read)
+            verdict.holds(sha) || (verdict.decision == Decision::Changes && !read)
         });
         match stops.next() {
             Some(LastVerdict { role, by, .. }) => Err(Refusal::new(format!(

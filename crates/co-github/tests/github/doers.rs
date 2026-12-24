@@ -1,6 +1,7 @@
 //! A merge and an approval, each started once by its doer and then read from GitHub.
 
 use std::fs::{self, File, Permissions};
+use std::io;
 use std::os::unix::fs::{PermissionsExt, symlink};
 use std::path::PathBuf;
 use std::process::Command;
@@ -39,8 +40,10 @@ impl Clock for Stopped {
 struct App(Option<&'static str>);
 
 impl AppSignIn for App {
-    fn token(&self, _: &Repo) -> Result<String, String> {
-        self.0.map(str::to_owned).ok_or_else(|| "no key".to_owned())
+    type Error = io::Error;
+
+    fn token(&self, _: &Repo) -> io::Result<String> {
+        self.0.map(str::to_owned).ok_or_else(|| io::Error::other("no key"))
     }
 }
 
