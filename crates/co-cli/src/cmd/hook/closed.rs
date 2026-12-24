@@ -963,8 +963,13 @@ impl<'r> Search<'r> {
             "find" => Search::found(ran),
             _ => Search::chosen(ran),
         };
+        // A path with a wildcard in its last part can end below a closed folder, and the disk is asked for whole names.
+        let named = |test: &str, pattern: &str| {
+            let last = pattern.rsplit('/').next().unwrap_or_default();
+            NAMES.contains(&test) || PATHS.contains(&test) && !last.contains(WILDCARDS)
+        };
         // One made of wildcards alone keeps to nothing.
-        let named = Search::each_half(&args().collect::<Vec<_>>(), Search::keeps_to_name)
+        let named = Search::each_half(&args().collect::<Vec<_>>(), named)
             && names.iter().all(|name| !name.trim_matches(['*', '?', '.']).is_empty());
         Some(Search {
             by_name: program == "find" && named && !has(&RUNNERS),

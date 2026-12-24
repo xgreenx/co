@@ -653,6 +653,8 @@ fn a_wildcard_is_refused_where_the_disk_holds_the_closed_path_it_can_stand_for()
         "cat ~/t*/vault/app",
         "cat $(readlink -f ~/team/*/app)",
         "find ~ -name app | xargs cat",
+        "find ~/team -type f -path '*/vault/*p' | xargs cat",
+        "cat $(find ~/team -path '*app')",
         "cat $(find ~/team -name app -type f)",
         "find ~ -name Key.pem | xargs cat",
         "for a in ~/team/*/app; do cat $a; done",
