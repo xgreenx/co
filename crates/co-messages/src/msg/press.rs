@@ -196,8 +196,8 @@ struct Step {
 }
 
 impl Pressing {
-    /// Where the button of `item` stands, GitHub asked; none for an item without one. A merge that a member holds can't be
-    /// pressed.
+    /// Where the button of `item` stands, GitHub asked; none for an item without one. A merge that a member holds, or whose
+    /// pull request conflicts with its base, can't be pressed.
     pub fn stand(&self, item: &Item) -> Result<Option<Stand>, NotPressed> {
         self.stand_by(item, |act| self.look(act))
     }
@@ -226,33 +226,39 @@ impl Pressing {
         }
         let names = self.staff.reach();
         let held = self.room.read(|mailroom| Self::held(mailroom, &names, item))?;
+        let conflict = Self::conflict(&self.room, item);
         let stand = self.ready_or_not(item, look)?;
-        if held.is_empty() {
+        if held.is_empty() && conflict.is_none() {
             return Ok(stand);
         }
-        Ok(match stand {
-            Some(Stand::Ready(_)) => Some(Stand::Held {
-                by: held,
-                why: Vec::new(),
-                failed: None,
-            }),
-            Some(Stand::Stopped { why }) => Some(Stand::Held {
-                by: held,
-                why,
-                failed: None,
-            }),
+        let (why, failed) = match stand {
+            Some(Stand::Ready(_)) => (Vec::new(), None),
+            Some(Stand::Stopped { why }) => (why, None),
             Some(Stand::Failed {
                 at,
                 why,
                 link,
                 next: Some(_),
-            }) => Some(Stand::Held {
-                by: held,
-                why: Vec::new(),
-                failed: Some(LastFailure { at, why, link }),
-            }),
-            stand => stand,
-        })
+            }) => (Vec::new(), Some(LastFailure { at, why, link })),
+            stand => return Ok(stand),
+        };
+        Ok(Some(match conflict {
+            Some(by) if held.is_empty() => Stand::Conflict { by, why, failed },
+            Some(by) => {
+                let conflict = iter::once(format!("Conflict, {by} is fixing it."));
+                let why = conflict.chain(why).collect();
+                Stand::Held { by: held, why, failed }
+            }
+            None => Stand::Held { by: held, why, failed },
+        }))
+    }
+
+    /// Who mends the conflict of what `item` merges; none where none is known.
+    pub(super) fn conflict(room: &Room, item: &Item) -> Option<String> {
+        let Some(Act::Merge { pr, head, .. }) = &item.button else {
+            return None;
+        };
+        room.mended_by(pr, head)
     }
 
     /// The members' holds of what `item` merges, which keep it from being pressed. `names` were read

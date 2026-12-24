@@ -37,13 +37,15 @@ export function said(stand) {
       return [el('h4', '', 'It can’t be pressed now'), lines(stand.why)]
     case 'held':
       return [
-        onHold(),
+        grey('On hold'),
         ...stand.by.map(({ by, since, reason }) =>
           el('div', '', el('h4', '', `${by} holds it since ${moment(since)}`), ...reason.map((text) => el('p', '', text))),
         ),
         ...(stand.why.length ? [el('h4', '', 'This stops it too'), lines(stand.why)] : []),
         ...(stand.failed ? failure('Its last press failed', stand.failed) : []),
       ]
+    case 'conflict':
+      return [grey(`Conflict, ${stand.by} is fixing it`), ...(stand.why.length ? [lines(stand.why)] : []), ...(stand.failed ? failure('Its last press failed', stand.failed) : [])]
     case 'listed':
       return [el('h4', '', 'Pressed with others'), el('p', '', 'It waits for its turn.')]
     case 'pressed':
@@ -67,9 +69,9 @@ export function said(stand) {
  */
 const failure = (head, { at, why, link: page }) => [el('h4', '', `${head}, ${moment(at)}`), el('p', '', why), ...link(page)]
 
-/** The button of a held merge, in the place of the one that can be pressed. */
-function onHold() {
-  const button = el('button', 'button', 'On hold')
+/** The button of a merge that waits for a member, in the place of the one that can be pressed. @param {string} words */
+function grey(words) {
+  const button = el('button', 'button', words)
   button.type = 'button'
   button.disabled = true
   return el('div', 'buttons', button)
