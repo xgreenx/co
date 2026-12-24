@@ -112,19 +112,20 @@ pub enum AskedPlace {
     Change {
         /// The scopes of the set that it is in; none for a set asked of any change.
         scopes: Vec<ScopeName>,
-        /// The lines it adds that put it there.
+        /// The lines that put it there.
         touched: Vec<TouchedLine>,
     },
 }
 
-/// An added line that puts a change in a scope.
-#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
+/// An added or removed line that puts a change in a scope.
+#[derive(Clone, Debug, Deserialize, Eq, Hash, PartialEq, Serialize)]
 pub struct TouchedLine {
     /// The line, whichever number it has.
     #[serde(flatten)]
     pub id: CallId,
-    /// Its number.
-    pub line: usize,
+    /// Its number; none for a removed line.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub line: Option<usize>,
 }
 
 /// The line a question is asked about, with its number at the head it was asked at.
@@ -176,7 +177,11 @@ impl fmt::Display for AskedPlace {
                 write!(f, " ({}", scopes.join(", "))?;
                 let (shown, more) = touched.split_at(touched.len().min(SHOWN));
                 for (at, TouchedLine { id, line }) in shown.iter().enumerate() {
-                    write!(f, "{} {}:{line}", if at == 0 { ":" } else { "," }, id.file)?;
+                    write!(f, "{} {}", if at == 0 { ":" } else { "," }, id.file)?;
+                    match line {
+                        Some(line) => write!(f, ":{line}")?,
+                        None => write!(f, " without `{}`", id.text)?,
+                    }
                 }
                 match more.len() {
                     0 => f.write_str(")"),

@@ -4,11 +4,12 @@
 use std::collections::HashSet;
 
 use co_core::{Build, ConfigError, Refuses, checked_text};
+use indexmap::IndexSet;
 use serde::Deserialize;
 use thiserror::Error;
 
 use crate::answers::{AskedPlace, AskedPoint, SetName, TouchedLine};
-use crate::outside::{CallId, ChangedFile, Mode, OutsideCalls, OutsideCallsError, QuestionName};
+use crate::outside::{ChangedFile, Mode, OutsideCalls, OutsideCallsError, QuestionName};
 use crate::scope::{ScopeName, Scopes, Touched};
 
 /// The settings' name in the build folder.
@@ -205,7 +206,7 @@ impl Questions {
             Some(AskedPoint {
                 set: set.name.clone(),
                 questions: set.question.iter().map(|question| question.name.clone()).collect(),
-                place: set.fits(&touched, files)?,
+                place: set.fits(&touched)?,
             })
         }));
         points
@@ -247,9 +248,8 @@ impl QuestionSets {
 }
 
 impl QuestionSet {
-    /// The change as this set asks about it, by the lines of `files` that `touched` puts in its scopes; none where it
-    /// doesn't fit.
-    fn fits(&self, touched: &[Touched], files: &[ChangedFile<'_>]) -> Option<AskedPlace> {
+    /// The change as this set asks about it, by the lines of `touched` in its scopes; none where it doesn't fit.
+    fn fits(&self, touched: &[Touched]) -> Option<AskedPlace> {
         let mine: Vec<&Touched> = touched
             .iter()
             .filter(|line| self.scopes.contains(&line.scope))
@@ -261,18 +261,16 @@ impl QuestionSet {
             .scopes
             .iter()
             .filter(|scope| mine.iter().any(|line| line.scope == **scope));
-        let mut seen = HashSet::new();
-        let added = mine
+        let lines: IndexSet<TouchedLine> = mine
             .iter()
-            .filter_map(|touched| Some((touched.file.as_str(), touched.line?)));
-        let lines = added.filter(|line| seen.insert(*line)).filter_map(|(path, line)| {
-            let file = files.iter().find(|file| file.path == path)?;
-            let id = CallId::of(path, file.text, line)?;
-            Some(TouchedLine { id, line })
-        });
+            .map(|touched| TouchedLine {
+                id: touched.id.clone(),
+                line: touched.line,
+            })
+            .collect();
         Some(AskedPlace::Change {
             scopes: scopes.cloned().collect(),
-            touched: lines.collect(),
+            touched: lines.into_iter().collect(),
         })
     }
 }

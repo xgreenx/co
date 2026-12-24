@@ -168,12 +168,12 @@ pub struct ChangedFile<'f> {
     pub text: &'f str,
 }
 
-/// What a call is known by at a later head: its line's number may move.
+/// What a line is known by at a later head: its number may move.
 #[derive(Clone, Debug, Deserialize, Eq, Hash, Ord, PartialEq, PartialOrd, Serialize)]
 pub struct CallId {
     /// The file.
     pub file: String,
-    /// Its first matching line, without the white space around it.
+    /// Its text, without the white space around it; for a call its first matching line.
     pub text: String,
     /// Which of the file's lines with that text it is, from 1.
     pub nth: usize,
@@ -200,6 +200,19 @@ impl CallId {
             text: line.to_owned(),
             nth: before.filter(|other| other.trim() == line).count(),
         })
+    }
+
+    /// The removed `line` of `file`, counted among those of `lines` that the change removes there.
+    pub(crate) fn removed(file: &str, line: &Line<'_>, lines: &[Line<'_>]) -> CallId {
+        let text = line.text.trim();
+        let before = lines
+            .iter()
+            .filter(|other| other.file == line.file && !other.added && other.at <= line.at);
+        CallId {
+            file: file.to_owned(),
+            text: text.to_owned(),
+            nth: before.filter(|other| other.text.trim() == text).count(),
+        }
     }
 
     /// Whether `text`, the content of its file, holds the line still.
