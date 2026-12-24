@@ -20,8 +20,8 @@ pub struct Buttons {
     acts: Vec<Entry>,
 }
 
-/// What one kind of act does, in the sentence `says`. With `passkey`, a press that comes over the internet takes the owner's
-/// passkey.
+/// What one kind of act does, in the sentence `says`. A press that comes over the internet takes the owner's passkey unless
+/// `passkey` is false.
 #[derive(Clone, Debug, Deserialize)]
 #[serde(tag = "does", rename_all = "snake_case", deny_unknown_fields)]
 enum Entry {
@@ -31,7 +31,7 @@ enum Entry {
         branch: String,
         paths: Globs,
         says: String,
-        #[serde(default)]
+        #[serde(default = "Entry::unsaid")]
         passkey: bool,
     },
     /// A workflow's start on `branch`. `inputs` names each input the start gives, with the values it may have.
@@ -42,7 +42,7 @@ enum Entry {
         #[serde(default)]
         inputs: BTreeMap<String, Vec<String>>,
         says: String,
-        #[serde(default)]
+        #[serde(default = "Entry::unsaid")]
         passkey: bool,
     },
     /// Another attempt of a run on `branch`.
@@ -51,7 +51,7 @@ enum Entry {
         workflow: String,
         branch: String,
         says: String,
-        #[serde(default)]
+        #[serde(default = "Entry::unsaid")]
         passkey: bool,
     },
     /// The approval of a run on `branch` that waits for `environment`.
@@ -61,7 +61,7 @@ enum Entry {
         branch: String,
         environment: String,
         says: String,
-        #[serde(default)]
+        #[serde(default = "Entry::unsaid")]
         passkey: bool,
     },
 }
@@ -129,6 +129,11 @@ impl Entry {
             | Entry::Rerun { says, .. }
             | Entry::ApproveRun { says, .. } => says,
         }
+    }
+
+    /// Whether an entry that says nothing of the passkey takes it.
+    fn unsaid() -> bool {
+        true
     }
 
     fn passkey(&self) -> bool {

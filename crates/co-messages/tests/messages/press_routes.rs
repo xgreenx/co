@@ -134,11 +134,12 @@ fn over_the_internet_an_act_that_needs_the_passkey_takes_its_word_for_exactly_it
     assert_eq!(office.refuses(&press, one(1), Some(elsewhere)), unsigned);
     assert_eq!(office.page.started(), pages(&[]));
 
-    let signed = office.signs(&press, &one(1));
-    let became = office.takes_from(Way::Internet, &press, one(1), Some(signed.clone()));
+    let sent = one(1);
+    let signed = office.signs(&press, &sent);
+    let became = office.takes_from(Way::Internet, &press, sent.clone(), Some(signed.clone()));
     assert!(matches!(became, Some(Became::One(Stand::Pressed { .. }))), "{became:?}");
     assert_eq!(office.page.world.await_started(1), pages(&[1]));
-    assert_eq!(office.refuses(&press, one(1), Some(signed)), unsigned);
+    assert_eq!(office.refuses(&press, sent, Some(signed)), unsigned);
 }
 
 /// Breaks, each in turn: ask for the passkey at home, or for an act that the settings leave to a click.
