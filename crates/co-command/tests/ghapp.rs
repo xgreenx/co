@@ -468,9 +468,8 @@ fn no_token_reaches_any_output_but_the_one_it_was_asked_for() {
     let github = FakeGitHub::new().scoped(&[REPO, "ada/personality"]);
     let app = key.app(&github);
     let mut out = Vec::new();
-    let answered = |call: GhApp, input: &str, out: &mut Vec<u8>| {
-        call.answer(&app, &app.cache, &pushes(""), &mut input.as_bytes(), out)
-    };
+    let answered =
+        |call: GhApp, input: &str, out: &mut Vec<u8>| call.answer(&app, &pushes(""), &mut input.as_bytes(), out);
     let refused = answered(GhApp::Token(REPO.to_owned()), "", &mut out).refusal();
     let stored = format!("password={}\n", token(1));
     answered(GhApp::Credential(Operation::Store), &stored, &mut out).expect("store answers");
@@ -636,7 +635,7 @@ fn a_token_github_refused_is_kept_no_longer_and_a_newer_one_stays() {
             "protocol=https\nhost={host}\npath=ada/company.git\nusername=x-access-token\npassword={password}\n"
         );
         GhApp::Credential(Operation::Erase)
-            .answer(&app, &app.cache, &pushes(""), &mut request.as_bytes(), &mut Vec::new())
+            .answer(&app, &pushes(""), &mut request.as_bytes(), &mut Vec::new())
             .expect("erase answers");
     };
     for (host, password) in [("gitlab.com", token(1)), ("github.com", token(9))] {
@@ -893,12 +892,12 @@ fn the_cli_answers_get_and_ignores_store() {
     let mut out = Vec::new();
     let request = "protocol=https\nhost=github.com\npath=ada/company\n";
     GhApp::Credential(Operation::Get)
-        .answer(&app, &app.cache, &pushes(""), &mut request.as_bytes(), &mut out)
+        .answer(&app, &pushes(""), &mut request.as_bytes(), &mut out)
         .expect("get answers");
     assert!(String::from_utf8_lossy(&out).contains(&format!("password={}", token(1))));
     let mut out = Vec::new();
     GhApp::Credential(Operation::Store)
-        .answer(&app, &app.cache, &pushes(""), &mut "password=x\n".as_bytes(), &mut out)
+        .answer(&app, &pushes(""), &mut "password=x\n".as_bytes(), &mut out)
         .expect("store answers");
     assert_eq!(out, b"");
     for (name, operation) in [
@@ -912,7 +911,7 @@ fn the_cli_answers_get_and_ignores_store() {
     assert_eq!(added, Operation::Other("capability".to_owned()));
     let mut out = Vec::new();
     GhApp::Credential(added)
-        .answer(&app, &app.cache, &pushes(""), &mut request.as_bytes(), &mut out)
+        .answer(&app, &pushes(""), &mut request.as_bytes(), &mut out)
         .expect("an operation git adds is ignored, as gitcredentials(7) asks");
     assert_eq!(out, b"");
 }

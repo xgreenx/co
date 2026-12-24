@@ -143,13 +143,7 @@ impl GhAppArgs {
         };
         let answered = AppConfig::load(build).and_then(|config| {
             let app = App::new(config);
-            call.answer(
-                &app,
-                &app.cache,
-                &Acts::installed(build),
-                &mut io::stdin(),
-                &mut io::stdout(),
-            )
+            call.answer(&app, &Acts::installed(build), &mut io::stdin(), &mut io::stdout())
         });
         match answered {
             Ok(()) => ExitCode::SUCCESS,
