@@ -20,6 +20,7 @@ use std::time::Duration;
 use clap::Args;
 use co_command::shim::{Limit, LimitError};
 use co_core::{Build, ConfigError, Refusal, pattern};
+use co_session::Content;
 use co_sys::{Bytes, FreeSpace as _};
 use jiff::Timestamp;
 use regex::Regex;

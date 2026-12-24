@@ -33,7 +33,6 @@ use serde::Serialize;
 use std::collections::{BTreeMap, HashSet};
 use std::error::Error;
 use std::fs;
-use std::io;
 use std::path::PathBuf;
 use std::process::ExitCode;
 

@@ -302,7 +302,7 @@ struct Asked<'a> {
     meta: bool,
     compact: bool,
     origin: Option<&'a str>,
-    content: Option<&'a Content>,
+    content: Option<&'a Content<Block>>,
 }
 
 impl Line {
