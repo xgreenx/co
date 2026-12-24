@@ -65,10 +65,17 @@ for (const id of ['T-0001', 'T-0002', 'T-0003', 'T-0004', 'T-0005']) {
 
 test('no program is new to the browser at the first way to a planet', async ({ company, page }) => {
   await page.addInitScript(() => {
+    // What is painted once, into a picture of its own, uses programs too: only those that draw on the screen count.
+    let screen = true
+    const bind = WebGL2RenderingContext.prototype.bindFramebuffer
+    WebGL2RenderingContext.prototype.bindFramebuffer = function (kind, picture) {
+      screen = picture === null
+      bind.call(this, kind, picture)
+    }
     const used = new Set<WebGLProgram>()
     const use = WebGL2RenderingContext.prototype.useProgram
     WebGL2RenderingContext.prototype.useProgram = function (program) {
-      if (program) used.add(program)
+      if (program && screen) used.add(program)
       use.call(this, program)
     }
     Object.assign(window, { programs: () => used.size })
@@ -379,3 +386,33 @@ test('a thin limb far away is as wide as a dot, and as much fainter', async ({ c
   expect(thick.at[1]).toBeCloseTo(0.05)
   expect(thick.near).toBe(1)
 })
+
+/** How red and how blue the middle of the sun is, each against the third colour. */
+async function hue(page: Page) {
+  const box = (await page.locator('.space-sky canvas').boundingBox())!
+  const picture = await page.screenshot({ clip: { x: box.x + box.width / 2 - 60, y: box.y + box.height / 2 - 60, width: 120, height: 120 } })
+  return page.evaluate(async (from) => {
+    const image = await createImageBitmap(new Blob([Uint8Array.from(atob(from), (one) => one.charCodeAt(0))]))
+    const canvas = new OffscreenCanvas(image.width, image.height)
+    const paper = canvas.getContext('2d')!
+    paper.drawImage(image, 0, 0)
+    const { data } = paper.getImageData(0, 0, image.width, image.height)
+    const mean = (at: number) => data.reduce((sum, one, i) => (i % 4 === at ? sum + one : sum), 0) / (data.length / 4)
+    return { red: mean(0) / mean(1), blue: mean(2) / mean(1) }
+  }, picture.toString('base64'))
+}
+
+for (const { kept, gold } of [
+  { kept: { sky: 'amber', sun: 'gold' }, gold: true },
+  { kept: { sun: 'no such sun' }, gold: false },
+]) {
+  test(`the sun for a kept ${kept.sun} is ${gold ? 'gold' : 'the usual blue'}`, async ({ company, page }) => {
+    await page.addInitScript((colours) => localStorage.setItem('space-colours', JSON.stringify(colours)), kept)
+    await company.open()
+    await enter(page)
+    await expect.poll(async () => {
+      const { red, blue } = await hue(page)
+      return gold ? red > 1.1 && blue < 1 : blue > 1.1 && red < 1
+    }).toBe(true)
+  })
+}
