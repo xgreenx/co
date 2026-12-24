@@ -101,7 +101,7 @@ fn run(id: u64, task: &str, state: State, started: Option<At>, ended: Option<At>
 
 impl Page {
     /// The route over what GitHub `told` and the `runs` of the queue.
-    fn tests(&self, told: Vec<ToldChecks>, runs: Vec<(Entry, State)>) -> (RecentRuns, Arc<Queue>) {
+    fn tests(&self, told: Vec<ToldChecks>, runs: Vec<(Entry, State)>) -> Tests {
         let queue = Arc::new(Queue {
             runs,
             read: Mutex::default(),
@@ -113,12 +113,25 @@ impl Page {
             Arc::clone(&self.days.screens),
             Arc::new(Stopped),
         );
-        (route, queue)
+        Tests { route, queue }
     }
 }
 
-fn answer(route: &RecentRuns) -> TestRuns {
-    route.serve(()).expect("an answer")
+/// The route, and the queue it reads.
+struct Tests {
+    route: RecentRuns,
+    queue: Arc<Queue>,
+}
+
+impl Tests {
+    fn answer(&self) -> TestRuns {
+        self.route.serve(()).expect("an answer")
+    }
+
+    /// The queue's runs in the answer.
+    fn here(&self) -> Vec<QueuedRun> {
+        self.answer().here.expect("the queue")
+    }
 }
 
 /// An open request comes with the time of its read and each check that waits, runs or told how it ended. Break: take
@@ -148,7 +161,7 @@ fn an_open_request_shows_its_checks_as_last_read() {
             },
         ),
     ];
-    let (route, _) = page.tests(
+    let tests = page.tests(
         vec![
             told(OPEN, 1, &checks),
             told(HIDDEN, 1, &goes),
@@ -158,7 +171,7 @@ fn an_open_request_shows_its_checks_as_last_read() {
         ],
         Vec::new(),
     );
-    let TestRuns { requests, .. } = answer(&route);
+    let TestRuns { requests, .. } = tests.answer();
     let [request] = requests.as_slice() else {
         panic!("one request: {requests:?}")
     };
@@ -191,8 +204,8 @@ fn a_request_is_through_once_what_its_base_requires_passed() {
         told.ci.required = required.iter().map(ToString::to_string).collect();
         told.ci.passed = passed.iter().map(ToString::to_string).collect();
         told.ci.opener = Login::from("someone");
-        let (route, _) = page.tests(vec![told], Vec::new());
-        let request = answer(&route).requests.remove(0);
+        let tests = page.tests(vec![told], Vec::new());
+        let request = tests.answer().requests.remove(0);
         assert_eq!(request.title, None);
         request.through
     };
@@ -210,8 +223,8 @@ fn a_run_of_a_hidden_task_says_only_that_it_goes() {
         run(4, "T-0001", State::Running, Some(ago(2)), None),
         run(5, "T-0008", State::Waiting, None, None),
     ];
-    let (route, _) = page.tests(Vec::new(), runs);
-    let here = answer(&route).here.expect("the queue");
+    let tests = page.tests(Vec::new(), runs);
+    let here = tests.here();
     let [shown, hidden] = here.as_slice() else {
         panic!("two runs: {here:?}")
     };
@@ -264,8 +277,8 @@ fn a_run_tells_how_it_ended() {
         run(6, "T-0001", out, None, None),
         run(7, "T-0001", State::Died { building: false }, Some(ago(7)), None),
     ];
-    let (route, _) = page.tests(Vec::new(), runs);
-    let here = answer(&route).here.expect("the queue");
+    let tests = page.tests(Vec::new(), runs);
+    let here = tests.here();
     let ends = here.into_iter().map(|run| (run.id, run.ended));
     let end = |id, how, minutes| (id, Some(RunEnd { at: ago(minutes), how }));
     assert_eq!(
@@ -280,6 +293,19 @@ fn a_run_tells_how_it_ended() {
     );
 }
 
+/// Of the many runs that ended the newest are told of, beside each one that waits. Break: cut the list with the open
+/// ones in it, or its newest end.
+#[test]
+fn the_newest_ends_are_told() {
+    let page = Page::open();
+    let over = |id| run(id, "T-0001", State::Ended(End::Passed), Some(ago(3)), Some(ago(2)));
+    let last = u64::try_from(TestRuns::ENDED).expect("a number") + 3;
+    let waits = run(1, "T-0001", State::Waiting, None, None);
+    let runs = [waits].into_iter().chain((2..=last).map(over)).collect();
+    let told: Vec<u64> = page.tests(Vec::new(), runs).here().iter().map(|run| run.id).collect();
+    assert_eq!(told, Vec::from_iter([1].into_iter().chain(4..=last)));
+}
+
 /// The queue keeps every run it ever had: one that ended is read once and told of again. Break: ask the queue for all
 /// of its runs each time.
 #[test]
@@ -289,7 +315,7 @@ fn a_run_that_ended_is_read_once() {
         run(1, "T-0001", State::Ended(End::Passed), Some(ago(3)), Some(ago(2))),
         run(2, "T-0001", State::Waiting, None, None),
     ];
-    let (route, queue) = page.tests(Vec::new(), runs);
-    assert_eq!(answer(&route), answer(&route));
-    assert_eq!(*queue.read.lock().expect("the numbers"), [1, 2, 2]);
+    let tests = page.tests(Vec::new(), runs);
+    assert_eq!(tests.answer(), tests.answer());
+    assert_eq!(*tests.queue.read.lock().expect("the numbers"), [1, 2, 2]);
 }

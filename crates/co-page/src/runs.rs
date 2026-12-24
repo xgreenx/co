@@ -34,13 +34,15 @@ pub struct TestRuns {
     pub since: At,
     /// The checks of each open request, by its link.
     pub requests: Vec<TestedRequest>,
-    /// The runs of this machine's queue, by number; none where the queue does not read.
+    /// The runs of this machine's queue, by number, the newest [`TestRuns::ENDED`] of those that ended; none where the queue does not read.
     pub here: Option<Vec<QueuedRun>>,
 }
 
 impl TestRuns {
     /// How many hours back it goes.
     pub const HOURS: i64 = 3;
+    /// How many of the queue's runs that ended it tells of, the newest.
+    pub const ENDED: usize = 20;
 
     /// The moment it goes back to at `now`.
     fn since(now: Timestamp) -> At {
@@ -234,6 +236,9 @@ impl RecentRuns {
             }
         }
         over.recent.retain(|_, (_, end)| end.at >= since);
+        while over.recent.len() > TestRuns::ENDED {
+            over.recent.pop_first();
+        }
         let ended = over
             .recent
             .values()
