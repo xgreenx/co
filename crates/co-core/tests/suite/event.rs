@@ -41,7 +41,7 @@ fn each_kind_comes_back_as_written() {
 
 /// `fixtures/event/subjects.jsonl`: a verdict and a message on each form a subject has, and a grant on a release.
 ///
-/// Break: write a [`co_core::Subject`] with serde's own form of an enum, and no line comes back.
+/// Break: write a push as `pushed:`, and its lines come back changed.
 #[test]
 fn each_form_of_a_subject_comes_back_as_written() {
     for line in json_lines(include_str!("../fixtures/event/subjects.jsonl")) {
