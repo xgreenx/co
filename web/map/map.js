@@ -92,15 +92,12 @@ export function map(place, open, beside = []) {
     overview.frame()
     const round = [{ x: 0, y: 0, radius: SUN }, ...planets.map((one) => one.place)]
     if (!half.x) return
-    const taken = orbits.draw(
+    // The name of an orbit goes where no task has its own.
+    const over = covered()
+    const taken = small ? under.draw(planets, SUN, [{ x: over.x - over.width, y: over.y - over.height, right: over.x + over.width, bottom: over.y + over.height }]) : []
+    orbits.draw(
       round.map((one) => ({ ...view.onScreen(one), radius: one.radius * at.zoom })),
-      [covered()],
-    )
-    if (!small) return
-    under.draw(
-      planets,
-      SUN,
-      taken.map(({ x, y, width, height }) => ({ x: x - width, y: y - height, right: x + width, bottom: y + height })),
+      [over, ...taken.map(({ x, y, right, bottom }) => ({ x: (x + right) / 2, y: (y + bottom) / 2, width: (right - x) / 2, height: (bottom - y) / 2 }))],
     )
   }
 
