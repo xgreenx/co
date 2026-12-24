@@ -394,11 +394,12 @@ fn own_titles_leave_a_stranger_s_out() {
     let mut prs: Vec<PullRequestRef> = (1000..=1000 + TITLES as u64)
         .map(|number| pr(&format!("https://github.com/ada/company/pull/{number}")))
         .collect();
+    prs.insert(0, pr(URL));
     prs.extend([OPEN, MERGED, CLOSED, HIDDEN].map(pr));
     let titles = board.prs.own_titles(&prs).expect("the store reads");
     assert_eq!(
         titles.into_keys().collect::<BTreeSet<_>>(),
-        [OPEN, MERGED].map(pr).into()
+        [URL, MERGED].map(pr).into()
     );
 }
 
