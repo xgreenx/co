@@ -14,7 +14,6 @@ use co_core::company::{BOARD_ACCOUNTS, OWNER};
 use co_core::daemon::{self, Daemon, ask};
 use co_core::{At, Build, ClosedTasks, Config, Home, MANAGER, Refusal, ReminderId, Repo, Ruling, StoreJson};
 use co_github::GitHub;
-use co_ledger::Day;
 use co_ledger::decisions::{Asker, Ledger, Moment, Recall, Unit};
 use co_ledger::needs::{Needs, Reads};
 use co_ledger::reminders::{self, Reminders};
