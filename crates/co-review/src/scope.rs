@@ -171,7 +171,7 @@ impl Scopes {
     /// reads: what moves in from anywhere else is new to it.
     pub fn scopes(&self, files: &[ChangedFile<'_>]) -> Vec<Touched> {
         let lines = Line::all(files.iter().map(|file| file.patch));
-        let texts: Vec<Sides<'_>> = (0..)
+        let texts: Vec<Sides<Vec<&str>>> = (0..)
             .zip(files)
             .map(|(at, file)| Sides::of(file.text, lines.iter().filter(|line| line.file == at)))
             .collect();
@@ -185,7 +185,7 @@ impl Scopes {
                 .map(|marks| texts.iter().map(|text| text.items(marks)).collect());
             let stands =
                 |items: &[Sides<Items>], line: &Line<'_>| items.get(line.file).is_some_and(|items| items.hold(line));
-            let reads = |line: &&Line<'_>| {
+            let reads = |line: &Line<'_>| {
                 read.get(line.file).is_some_and(|read| *read)
                     && !self.comment.0.is_match(line.text)
                     && !stands(&tests, line)
