@@ -1,6 +1,7 @@
 // Who works with whom: the members in a ring, a line for each ask that waits, a faint one where two wrote.
 
 import { called, el, moment, style } from '../dom.js'
+import { doing } from '../doing.js'
 import { nameOf } from '../named.js'
 import { line, send } from './lines.js'
 import { links, ties } from './links.js'
@@ -102,6 +103,7 @@ export function ring(place, open) {
     const role = members.find((member) => member.name === name)?.role ?? ''
     return [
       el('h3', '', nameOf(name), ...(role ? [el('small', 'quiet', ` ${nameOf(role)}`)] : [])),
+      doing(name, parts),
       all.length ? el('ul', '', ...all) : el('p', 'quiet', 'Nothing with anybody now'),
     ]
   }

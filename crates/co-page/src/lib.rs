@@ -34,3 +34,4 @@ pub mod talk;
 pub mod tasks;
 pub mod waits;
 pub mod wishes;
+pub mod written;

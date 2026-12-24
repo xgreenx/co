@@ -104,3 +104,29 @@ fn a_missing_file_is_an_error_naming_it() -> Outcome {
     assert!(said.contains("T-0001/questions.md"), "{said}");
     Ok(())
 }
+
+/// Each line of a file is as old as the last commit that wrote it; one no commit holds, as the file's last change.
+/// Break: give a line the commit of the one before it, or this moment to one that no commit holds.
+#[test]
+fn a_line_was_written_when_its_last_commit_wrote_it() -> Outcome {
+    let store = GitStore::open();
+    store.ask(&format!("{ASKED}\n{LATER}\n"), "2026-12-01T10:00:00+00:00")?;
+    let changed = format!("{LATER} now");
+    store.ask(&format!("{ASKED}\n  {changed}\n"), "2026-12-05T08:30:00+02:00")?;
+    let new = "- **Which one?**";
+    fs::write(store.root().join(FILE), format!("{ASKED}\n  {changed}\n{new}\n"))?;
+    touch(&store.root().join(FILE), "2026-12-09T12:00:00Z")?;
+
+    let lines = store.store().lines_written("T-0001", TaskFile::Questions)?;
+
+    let written = [
+        (ASKED, "2026-12-01T10:00:00Z"),
+        (&changed, "2026-12-05T06:30:00Z"),
+        (new, "2026-12-09T12:00:00Z"),
+    ];
+    for (line, at) in written {
+        assert_eq!(lines.get(line), Some(&at.parse()?), "{line}");
+    }
+    assert_eq!(lines.len(), 3);
+    Ok(())
+}

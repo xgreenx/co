@@ -1,19 +1,22 @@
 //! `page.tasks`: what it says of each open task, and what it keeps off the page.
 
-use std::fs;
+use std::fs::{self, File};
 use std::sync::Arc;
 
 use co_core::daemon::Serves as _;
 use co_core::{Body, Build, MergesWithoutOwner, Moved, Orbit, Paused, Resumed};
+use co_fixtures::store::{GitStore, command};
 use co_fixtures::tasks::step;
 use co_page::tasks::{Filled, OpenTask, OpenTasks};
+use co_page::written::Written;
 use co_shown::Line;
 use co_store::log::LogRow as _;
 use co_store::roster::{Change, FOLDER as STAFF};
 use co_store::store::{CURRENT, Store};
 use co_store::task::Step;
+use jiff::Timestamp;
 
-use crate::day::{Page, at, created};
+use crate::day::{Page, at, created, taken};
 
 /// A plan of `rows`, each `task | owner | state`.
 pub(crate) fn plan(rows: &[&str]) -> String {
@@ -62,6 +65,7 @@ impl Page {
             staff: Arc::clone(&self.days.staff),
             screens: Arc::clone(&self.days.screens),
             build: Build::at(self.home.path().join("build")),
+            written: Written::default(),
         }
     }
 }
@@ -109,7 +113,7 @@ fn a_piece_has_a_name_and_a_whole_sentence() {
     assert_eq!(texts(task.rows.iter().map(|row| &row.says)), ["Reads cart.md first."]);
 }
 
-/// Break: take the whole goal, count the dropped row, or give the second `Cart` the first one's id; leave
+/// Break: take the whole goal, count the dropped row, give a row its first take, or give the second `Cart` the first one's id; leave
 /// the marks of bold or code in the goal or a state.
 #[test]
 fn a_task_says_what_it_is_for_and_how_full_it_is() {
@@ -123,11 +127,15 @@ fn a_task_says_what_it_is_for_and_how_full_it_is() {
     let rows = [
         "Cart the first | dev-1 | done",
         "**Cart** again | dev-1 (reader: dev-2) | open",
-        "Till | free (developer) | open",
+        "Till | dev-1 (took; was free (developer)) | open",
+        "Shelf | free (developer) | open",
         "Sign | dev-10 | parked (until **spring** and `cart.md`)",
         "Attic | dev-1 | dropped",
     ];
     page.write("T-0001", "plan.md", &plan(&rows));
+    for (hour, row) in [(1, "Cart"), (2, "Till"), (3, "Till")] {
+        page.log("T-0001", hour, "local_dev", taken(row));
+    }
     page.log("T-0001", 9, "local_manager", moved(Orbit::Next));
 
     let tasks = page.standing();
@@ -140,18 +148,23 @@ fn a_task_says_what_it_is_for_and_how_full_it_is() {
         (task.step, task.orbit, task.placed),
         (Step::Intake, Some(Orbit::Next), Some(at(9)))
     );
-    assert_eq!(task.filled, Some(Filled { done: 1, all: 4 }));
-    assert_eq!(texts(task.rows.iter().map(|row| &row.id)), ["Cart~2", "Till", "Sign"]);
+    assert_eq!(task.filled, Some(Filled { done: 1, all: 5 }));
+    assert_eq!(
+        texts(task.rows.iter().map(|row| &row.id)),
+        ["Cart~2", "Till", "Shelf", "Sign"]
+    );
     assert_eq!(
         texts(task.rows.iter().map(|row| &row.free_for)),
-        ["-", "developer", "-"]
+        ["-", "-", "developer", "-"]
     );
     assert_eq!(
         texts(task.rows.iter().map(|row| &row.on_hold)),
-        ["-", "-", "parked (until spring and cart.md)"]
+        ["-", "-", "-", "parked (until spring and cart.md)"]
     );
     let owners: Vec<usize> = task.rows.iter().map(|row| row.owners.len()).collect();
-    assert_eq!(owners, [1, 0, 0]);
+    assert_eq!(owners, [1, 1, 0, 0]);
+    let since: Vec<_> = task.rows.iter().map(|row| row.taken).collect();
+    assert_eq!(since, [None, Some(at(3)), None, None]);
 }
 
 /// The placed tasks come first; a closed one is missing, and one without a plan is neither empty nor full. Break: list
@@ -266,4 +279,44 @@ fn a_goal_is_read_over_all_its_lines() {
         texts(tasks.iter().map(|task| &task.goal)),
         ["The shop gets a second till.", "-", "-"]
     );
+}
+
+/// Once a plan was read, a line that is new in it was written as the file changed, and git is asked no more. Break: keep
+/// the lines of a plan for good, or read a changed plan from the history again.
+#[test]
+fn a_row_says_when_its_line_was_last_written() {
+    let page = Page::open();
+    page.hire("local_dev", "dev-1");
+    page.log("T-0001", 1, "local_manager", created());
+    let git = GitStore::open();
+    let route = OpenTasks {
+        store: Arc::new(git.store()),
+        ..page.tasks()
+    };
+    let file = git.root().join("T-0001/plan.md");
+    let written = || {
+        let tasks = route.serve(()).expect("an answer").tasks;
+        tasks[0].rows.iter().map(|row| row.written).collect::<Vec<_>>()
+    };
+    fs::create_dir_all(git.root().join("T-0001")).expect("the folder");
+    fs::write(&file, plan(&["Cart | dev-1 | open", "Till | dev-1 | open"])).expect("the plan");
+    let days = ["2026-05-01T01:00:00+00:00", "2026-05-02T01:00:00+00:00"];
+    for args in [&["add", "T-0001/plan.md"][..], &["commit", "-q", "-m", "plan"]] {
+        let done = command(git.root())
+            .args(args)
+            .env("GIT_COMMITTER_DATE", days[0])
+            .status();
+        assert!(done.expect("git").success());
+    }
+
+    let first = written();
+    fs::rename(git.root().join(".git"), git.root().join("away")).expect("no history");
+    fs::write(&file, plan(&["Cart | dev-1 | open", "Till | dev-1 | in review"])).expect("the plan");
+    let plan = File::options().write(true).open(&file).expect("the plan");
+    let changed: Timestamp = days[1].parse().expect("a moment");
+    plan.set_modified(changed.into()).expect("its last change");
+
+    let days = days.map(|day| Some(day.parse().expect("a moment")));
+    assert_eq!(first, [days[0], days[0]]);
+    assert_eq!(written(), days);
 }

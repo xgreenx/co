@@ -57,6 +57,10 @@ export interface Row {
   /** The first sentence on it, where that is short. */
   says: string | null
   owners: string[]
+  /** Since when the member that took it holds it; none where the plan names its owner itself. */
+  taken: string | null
+  /** When its line in the plan was last written, a take of it included; none where the store cannot tell. */
+  written: string | null
   /** The role it is free for. */
   free_for: string | null
   /** What it waits for. */
