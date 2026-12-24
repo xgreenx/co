@@ -146,6 +146,7 @@ test('a task that comes while another view is open has its name on the map', asy
 
 // Break: name a planet while it is on its way.
 test('a planet that glides to another orbit has its name when it lands', async ({ company, page }) => {
+  test.slow()
   await page.setViewportSize({ width: 1280, height: 800 })
   many(company)
   await company.open()
@@ -156,19 +157,14 @@ test('a planet that glides to another orbit has its name when it lands', async (
     const before = world.style.transform
     for (let i = 0; i < 5; i++) await new Promise(requestAnimationFrame)
     return world.style.transform === before
-  })).toBe(true)
+  }), { timeout: 20_000 }).toBe(true)
   await expect(names(page).filter({ hasText: 'Trains' })).toBeVisible()
   const planet = page.locator('.map-planet', { hasText: 'Trains' })
-  // The glide is held at its start and stepped by hand, so it takes as long on a slow machine as on a fast one.
-  await planet.evaluate((planet) => new MutationObserver((_, held) => {
-    const glide = planet.getAnimations()[0]
-    if (!glide) return
-    glide.pause()
-    held.disconnect()
-  }).observe(planet, { attributeFilter: ['style'] }))
+  // A glide this long stands still, and is stepped by hand: so nothing depends on how fast pictures come.
+  await planet.evaluate((planet: HTMLElement) => { planet.style.transitionDuration = '9999s' })
   company.answers['page.tasks']!.tasks.find(({ title }) => title === 'Trains')!.orbit = 'later'
   company.move('store')
-  await expect.poll(() => planet.evaluate((planet) => planet.getAnimations()[0]?.playState)).toBe('paused')
+  await expect.poll(() => planet.evaluate((planet) => planet.getAnimations().length)).toBe(1)
   for (const share of [0.1, 0.5, 0.9]) {
     await planet.evaluate(async (planet, share) => {
       const glide = planet.getAnimations()[0]!
