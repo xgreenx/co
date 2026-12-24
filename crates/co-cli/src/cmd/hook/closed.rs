@@ -121,6 +121,11 @@ struct Rule {
     folder: bool,
 }
 
+/// A search in a line: its program, and for `find` the words up to its first test.
+static SEARCH: LazyLock<Regex> = pattern!(r"\b(?:(grep|egrep|fgrep|rg)\b|(find)\b(?:\s+[^\s(!;|&)\\-][^\s;|&)]*)*)");
+/// The longest line a refusal writes anew.
+const SHOWN: usize = 1_000;
+
 /// The closed paths.
 pub struct Closed(Vec<Rule>);
 
@@ -131,17 +136,25 @@ pub struct Named {
     pub path: String,
     /// The rule that closes it, as the settings spell it.
     pub rule: String,
+    /// The same line with what is closed left out of its search, where that alone makes it run.
+    pub mended: Option<String>,
 }
 
 impl fmt::Display for Named {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(
             f,
-            "This command names {}, which `{}` in {SETTINGS} closes to every session. Run it without that path. In a \
-             search, name the folders beside it, or leave out all that is in it: `--exclude-dir=NAME` in `grep`, \
-             `-not -path '*/NAME/*'` in `find`. What you need from there, ask your lead.",
+            "This command names {}, which `{}` in {SETTINGS} closes to every session. ",
             self.path, self.rule
-        )
+        )?;
+        match &self.mended {
+            Some(line) => write!(f, "This line leaves it out and runs:\n{line}\n")?,
+            None => f.write_str(
+                "Run it without that path. In a search, name the folders beside it, or leave out all that is in it: \
+                 `--exclude-dir=NAME` in `grep`, `-not -path '*/NAME/*'` in `find`. ",
+            )?,
+        }
+        f.write_str("What you need from there, ask your lead.")
     }
 }
 
@@ -164,6 +177,46 @@ impl Closed {
 
     /// The first closed path that `line`, run in `folder`, reads or changes.
     pub fn named(&self, line: &str, folder: &Path, home: &Path) -> Option<Named> {
+        let mut named = self.first(line, folder, home)?;
+        named.mended = self.mended(line, &named, folder, home);
+        Some(named)
+    }
+
+    /// `line` with each closed path left out that its one search reaches, `named` first; none where it stays refused.
+    fn mended(&self, line: &str, named: &Named, folder: &Path, home: &Path) -> Option<String> {
+        let mut left = vec![named.rule.clone()];
+        let mut line = self.without(line, named)?;
+        while let Some(named) = self.first(&line, folder, home) {
+            if left.contains(&named.rule) {
+                return None;
+            }
+            line = self.without(&line, &named)?;
+            left.push(named.rule);
+        }
+        Some(line)
+    }
+
+    /// `line` with the path `named` left out of its search, in the form that its program matches; none for a line with
+    /// another number of searches than one.
+    fn without(&self, line: &str, named: &Named) -> Option<String> {
+        let rule = self.0.iter().find(|rule| rule.spelled == named.rule)?;
+        let name = rule.name().filter(|_| line.len() <= SHOWN)?;
+        let mut searches = SEARCH.captures_iter(line);
+        let search = searches.next().filter(|_| searches.next().is_none())?;
+        let (program, all) = (search.get(1).or_else(|| search.get(2))?, search.get(0)?);
+        let (at, left_out) = match (program.as_str(), rule.folder) {
+            ("find", _) if line.contains(" -o ") || line.contains(" -or ") => return None,
+            ("find", true) => (all.end(), format!(" -not -path '*/{name}/*'")),
+            ("find", false) => (all.end(), format!(" -not -path '*/{name}'")),
+            ("rg", _) => (program.end(), format!(" -g '!{name}'")),
+            (_, true) => (program.end(), format!(" --exclude-dir={name}")),
+            (_, false) => (program.end(), format!(" --exclude={name}")),
+        };
+        Some(format!("{}{left_out}{}", &line[..at], &line[at..]))
+    }
+
+    /// The first closed path of `line`, as [`Closed::named`] has it.
+    fn first(&self, line: &str, folder: &Path, home: &Path) -> Option<Named> {
         Look {
             closed: self,
             home,
@@ -212,6 +265,14 @@ impl Rule {
             whole,
             folder: is_folder,
         }))
+    }
+
+    /// The name of the closed file or folder in the settings' own letters, where a shell reads it as it stands.
+    fn name(&self) -> Option<&str> {
+        let path = self.spelled.strip_suffix(')')?.trim_end_matches("/**");
+        let name = path.rsplit(['/', '(']).next()?;
+        let plain = |c: char| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-');
+        (self.whole && !name.starts_with('-') && !name.is_empty() && name.chars().all(plain)).then_some(name)
     }
 
     /// What is left of the closed path below `path`, whose wildcards stand for each name they can: nothing where `path`
@@ -471,6 +532,7 @@ impl Look<'_> {
             Some(Named {
                 path: rule.stem.clone(),
                 rule: rule.spelled.clone(),
+                mended: None,
             })
         })
     }
@@ -562,6 +624,7 @@ impl Look<'_> {
         Some(Named {
             path: path.to_owned(),
             rule: rule.spelled.clone(),
+            mended: None,
         })
     }
 }
