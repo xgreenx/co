@@ -1,7 +1,7 @@
 //! An item a manager adds to the owner's list: a question of its task where only the owner's word ends it.
 
 use co_core::Refusal;
-use co_core::details::{Belongs, Draft, Hold};
+use co_core::details::{Belongs, Draft};
 use co_store::task::Tasks as _;
 
 use super::Questioning;
@@ -17,12 +17,8 @@ impl Add {
             return Ok(None);
         };
         let held = self.details.holds.iter().flatten();
-        let needs = held.filter_map(|hold| match hold {
-            Hold::Member(name) => Some(Ok(Whom::Member(name.clone()))),
-            Hold::Row { task: of, row } if of == task => Some(row.parse().map(Whom::Row)),
-            Hold::Row { .. } | Hold::Wait(_) => None,
-        });
-        let needs = needs
+        let needs = held
+            .filter_map(|hold| Whom::held(hold, task))
             .collect::<Result<_, _>>()
             .map_err(|e| Refusal::new(e.to_string()))?;
         Ok(Some(Asking {

@@ -5,9 +5,9 @@ use std::fmt;
 use std::str::FromStr;
 
 use co_core::daemon::Route;
-use co_core::details::{Choice, Draft, Say};
+use co_core::details::{Choice, Draft, Hold, Say};
 use co_core::{At, DecisionId, MemberName, QuestionId, TaskId};
-use co_ledger::decisions::RowName;
+use co_ledger::decisions::{RowName, RowNameError};
 use co_store::raised::TaskQuestions;
 use serde::{Deserialize, Serialize};
 
@@ -63,6 +63,17 @@ pub enum Whom {
     Row(RowName),
     /// Who has this role in the question's task, or on the staff where nobody has it there.
     Role(String),
+}
+
+impl Whom {
+    /// Whom `hold` names in `task`; none for another task's row and for an item of the owner's list.
+    pub fn held(hold: &Hold, task: &TaskId) -> Option<Result<Whom, RowNameError>> {
+        match hold {
+            Hold::Member(name) => Some(Ok(Whom::Member(name.clone()))),
+            Hold::Row { task: of, row } if of == task => Some(row.parse().map(Whom::Row)),
+            Hold::Row { .. } | Hold::Wait(_) => None,
+        }
+    }
 }
 
 /// A text that names nobody to give an answer to.
