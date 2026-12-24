@@ -181,11 +181,11 @@ impl Case {
     /// `who`'s `decision`, in the role it holds on the task, on `url` at `sha`, requiring `required`.
     fn verdict(&self, who: &str, decision: Decision, (url, sha): (&str, &str), required: &[&[&str]]) -> &Case {
         let task = self.store.load(&self.task).expect("the task");
-        let role = task.members.get(&id(who)).expect("a member of the task").clone();
+        let role = task.members.get(&id(who)).expect("a member of the task");
         let verdict = Verdict {
             subject: subject(url),
             sha: Some(commit_id(sha)),
-            role,
+            role: role.as_str().into(),
             decision,
             checks: Vec::new(),
             note: String::new(),

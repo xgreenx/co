@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use clap::{Args, Subcommand};
-use co_core::{Build, GitDir, HOST_SESSION, MANAGER, PullRequestRef, Refusal, Sha, TaskId};
+use co_core::{Build, GitDir, HOST_SESSION, MANAGER, MemberName, PullRequestRef, Refusal, Sha, TaskId};
 use co_github::{Git, GitReads, PinState};
 use co_messages::queue::QueueCheck;
 use co_review::company::Pin;
@@ -67,7 +67,7 @@ pub enum CatalogAction {
         task: Option<String>,
         /// Remove the work folder of NAME with its worktrees.
         #[arg(long, value_name = "NAME", group = "what")]
-        work: Option<String>,
+        work: Option<MemberName>,
     },
     /// Write .claude/agents/<role>.md from build/roles.toml and its pin, in the company checkout you stand in.
     Gen,
@@ -297,7 +297,7 @@ impl Run<'_, '_> {
                 let folder = self.company.home()?.work();
                 let removed = self
                     .members()?
-                    .release(self.root, task.as_deref(), work.as_deref(), &folder)
+                    .release(self.root, task.as_deref(), work.as_ref(), &folder)
                     .map_err(Run::refuse)?;
                 if let Some(removed) = removed {
                     out.print(format_args!("removed {}\n", removed.display()))?;

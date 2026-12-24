@@ -5,7 +5,7 @@ use std::collections::BTreeSet;
 use std::iter;
 use std::path::{Path, PathBuf};
 
-use co_core::{MANAGER, RoleNames, Sha};
+use co_core::{MANAGER, MemberName, RoleNames, Sha};
 use co_store::roster::{Directory, Roster};
 use co_store::store::Store;
 use co_store::task::Task;
@@ -140,12 +140,12 @@ impl Members<'_> {
         &self,
         root: &Path,
         task: Option<&str>,
-        name: Option<&str>,
+        name: Option<&MemberName>,
         work: &Path,
     ) -> Result<Option<PathBuf>, WorkError> {
         let roster = Roster::of(self.store)?;
         let listing = self.store.tasks()?;
-        let who: BTreeSet<&str> = task.into_iter().chain(name).collect();
+        let who: BTreeSet<&str> = task.into_iter().chain(name.map(MemberName::as_str)).collect();
         for who in who {
             let session = roster.member(who).map(|m| m.session.as_str());
             let others: Vec<&str> = listing

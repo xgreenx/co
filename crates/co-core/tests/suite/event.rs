@@ -51,6 +51,17 @@ fn each_form_of_a_subject_comes_back_as_written() {
     }
 }
 
+/// `fixtures/event/unnamed-roles.jsonl`: a verdict in a role that no settings name, and one in an empty role.
+///
+/// Break: refuse an empty text in `RoleKey`, and the second line does not read.
+#[test]
+fn a_verdict_in_a_role_no_settings_name_comes_back_as_written() {
+    for line in json_lines(include_str!("../fixtures/event/unnamed-roles.jsonl")) {
+        let event = Event::from_json(line).expect("reads").expect("a known kind");
+        assert_eq!(event.to_json().expect("writes"), line);
+    }
+}
+
 /// `fixtures/event/misnamed.jsonl`: a line of each kind that is on a pull request or another subject, with a link that
 /// names none, and one for each commit a kind names, with a text that names none. Each is passed over, so the rest of its
 /// log reads.
