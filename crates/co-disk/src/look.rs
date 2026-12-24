@@ -424,6 +424,6 @@ impl Disk<'_> {
         if let Some(open) = users.process_in(folder) {
             return Some(format!("{} uses it (process {})", open.program, open.pid));
         }
-        users.mounts_near(folder).then(|| "a container mounts it".to_owned())
+        users.container_near(folder).map(str::to_owned)
     }
 }

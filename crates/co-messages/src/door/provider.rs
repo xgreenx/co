@@ -14,9 +14,9 @@ use std::time::Duration;
 use base64::Engine as _;
 use base64::engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD};
 use co_core::{
-    AccountNumber, Clock, Command, CommandRunner, EachWay, Env, Identity, Lenient, Line, Provider, ProviderId,
-    Replace as _, RunError, SiteName, Way,
+    AccountNumber, Clock, Command, CommandRunner, EachWay, Env, Lenient, ProviderId, Replace as _, RunError, Way,
 };
+use co_shown::{Identity, Line, Provider, SiteName};
 use co_sys::OwnFolder as _;
 use jiff::Timestamp;
 use percent_encoding::{AsciiSet, NON_ALPHANUMERIC, utf8_percent_encode};

@@ -6,7 +6,8 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 use base64::Engine as _;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
-use co_core::{Clock, SiteName};
+use co_core::Clock;
+use co_shown::SiteName;
 use hmac::{Hmac, KeyInit as _, Mac as _};
 use jiff::SignedDuration;
 use p256::ecdsa::signature::Verifier as _;

@@ -4,7 +4,8 @@ mod named;
 
 use std::collections::{BTreeMap, HashMap};
 
-use co_core::{Label, Line, MemberName, Plan, Repo, Row, TaskId};
+use co_core::{Label, MemberName, Plan, Repo, Row, TaskId};
+use co_shown::Line;
 use co_store::index::Index;
 use co_store::store::Store;
 use co_store::task::{TaskFile, Tasks as _};

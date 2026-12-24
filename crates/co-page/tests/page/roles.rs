@@ -4,11 +4,12 @@ use std::fs;
 use std::sync::Arc;
 
 use co_core::daemon::Serves as _;
-use co_core::{Build, Config, Effort, Line, MemberName, Passage};
+use co_core::{Build, Config, Effort, MemberName};
 use co_fixtures::github::Repo as _;
 use co_fixtures::roles::{ORG, REVIEWER, ROLES};
 use co_page::link::PrLink;
 use co_page::roles::{ALWAYS, PromptPart, RoleSetup, RoleSetups, Setups};
+use co_shown::{Line, Passage};
 use co_store::roster::{Change, FOLDER as STAFF};
 use co_store::store::CURRENT;
 

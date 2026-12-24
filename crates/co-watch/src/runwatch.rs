@@ -7,15 +7,12 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::convert::Infallible;
 use std::fmt;
-use std::fs;
-use std::io;
-use std::path::{Path, PathBuf};
 use std::str::FromStr;
 use std::sync::{Arc, LazyLock};
 use std::time::Duration;
 
 use co_core::company::OWNER;
-use co_core::{EveryLine, MANAGER, Repo, pattern};
+use co_core::{Build, ConfigError, EveryLine, MANAGER, Repo, pattern};
 use co_github::github::GitHub;
 use co_github::{
     Annotation, AnnotationLevel, Conclusion, Gate, GitHubError, JobAttempt, NO_MACHINE, Tested, WorkflowRun,
@@ -24,12 +21,13 @@ use co_run::NamedTests;
 use jiff::{SignedDuration, Timestamp};
 use regex::Regex;
 use serde::{Deserialize, Serialize};
-use toml::de::Error as TomlError;
 
 use crate::duty::{Duty, Tell};
 use crate::quote::Quote;
 use co_messages::messages::record::Wake;
 
+/// The table in the build folder.
+const FILE: &str = "runs.toml";
 /// How often the runs are read: a refused scheduled run reaches its address well within the hour.
 pub const RUN_WATCH: Duration = Duration::from_secs(900);
 /// The conclusions of a failed run.
@@ -101,9 +99,9 @@ pub struct MainRow {
 }
 
 impl MainRow {
-    /// The `[[main]]` rows of the runs file at `path`.
-    pub fn load(path: &Path) -> Result<Vec<MainRow>, RunsFileError> {
-        RunsFile::read(path).map(|file| file.main)
+    /// The `[[main]]` rows of `runs.toml` in `build`.
+    pub fn all(build: &Build) -> Result<Vec<MainRow>, ConfigError> {
+        Ok(build.read::<RunsFile>(FILE)?.main)
     }
 }
 
@@ -116,66 +114,34 @@ struct RunsFile {
     main: Vec<MainRow>,
 }
 
-impl RunsFile {
-    /// The file at `path`.
-    fn read(path: &Path) -> Result<RunsFile, RunsFileError> {
-        let text = fs::read_to_string(path).map_err(|source| RunsFileError::Unread {
-            path: path.to_owned(),
-            source,
-        })?;
-        toml::from_str(&text).map_err(|source| RunsFileError::Unparsed {
-            path: path.to_owned(),
-            source,
-        })
-    }
-}
-
 /// Why `build/runs.toml` gave no rows.
 #[derive(Debug, thiserror::Error)]
 pub enum RunsFileError {
-    /// The file did not read.
-    #[error("{path}: {source}")]
-    Unread {
-        /// The file.
-        path: PathBuf,
-        /// Why.
-        source: io::Error,
-    },
-    /// The file is no list of rows.
-    #[error("{path}: {source}")]
-    Unparsed {
-        /// The file.
-        path: PathBuf,
-        /// Why.
-        source: TomlError,
-    },
+    /// The file did not read or parse.
+    #[error(transparent)]
+    Config(#[from] ConfigError),
     /// A `workflow_run` row filters by branch or is held. Such a run runs on the default branch, so every run, a
     /// branch's Preview too, reports that branch: a filter keeps everything, and a held row would read a Preview's
     /// success as the branch passing again.
     #[error(
-        "{path}: the workflow_run row of {repo} names a branch or is held, and its runs all report the default branch"
+        "{FILE}: the workflow_run row of {repo} names a branch or is held, and its runs all report the default branch"
     )]
     WorkflowRunFiltered {
-        /// The file.
-        path: PathBuf,
         /// The row's repository.
         repo: Repo,
     },
 }
 
 impl Watched {
-    /// The `[[watch]]` rows of the runs file at `path`.
-    pub fn load(path: &Path) -> Result<Vec<Watched>, RunsFileError> {
-        let file = RunsFile::read(path)?;
+    /// The `[[watch]]` rows of `runs.toml` in `build`.
+    pub fn all(build: &Build) -> Result<Vec<Watched>, RunsFileError> {
+        let file: RunsFile = build.read(FILE)?;
         match file
             .watch
             .iter()
             .find(|row| row.event == "workflow_run" && (!row.branch.is_empty() || row.held))
         {
-            Some(row) => Err(RunsFileError::WorkflowRunFiltered {
-                path: path.to_owned(),
-                repo: row.repo.clone(),
-            }),
+            Some(row) => Err(RunsFileError::WorkflowRunFiltered { repo: row.repo.clone() }),
             None => Ok(file.watch),
         }
     }

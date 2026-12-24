@@ -9,7 +9,9 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 use co_core::company::{OWNER, REPOSITORY};
-use co_core::{Approvals, ClosedTasks, Command, CommandRunner, DecisionId, Env, PullRequestRef, RunError};
+use co_core::{
+    Approvals, ClosedTasks, Command, CommandRunner, DecisionId, Env, OneLine as _, PullRequestRef, RunError,
+};
 use co_github::{GitHub, GitHubError, Head, SearchHit, SearchKind};
 use co_ledger::LogError;
 use co_ledger::decisions::{Decision, Ledger};
@@ -479,13 +481,12 @@ impl World<'_> {
                 decision.id
             );
         }
-        let folded = |text: &str| text.split_whitespace().collect::<Vec<_>>().join(" ");
         format!(
             "{} ({state}), said {}: \"{}\" Settles: {}",
             decision.id,
             decision.said,
-            folded(&decision.words),
-            folded(&decision.settles)
+            decision.words.one_line(),
+            decision.settles.one_line()
         )
     }
 

@@ -4,7 +4,7 @@
 use std::sync::LazyLock;
 
 use co_core::company::OWNER;
-use co_core::pattern;
+use co_core::{OneLine as _, pattern};
 use co_store::task::TaskFile;
 use regex::Regex;
 use serde::Deserialize;

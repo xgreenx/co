@@ -6,12 +6,13 @@ use std::fmt;
 use std::sync::Arc;
 
 use co_core::daemon::Route;
-use co_core::{MergeTable, Plan, PrState, PullRequestRef, Refusal, Row, Ruling, TaskId};
+use co_core::{MergeTable, Minute, Plan, PrState, PullRequestRef, Refusal, Row, Ruling, TaskId};
 use co_github::{ByPr, Gh, GitHub, KeptCarry};
 use co_messages::answer::{Answer, Asking};
 use co_messages::msg::taken::{ByMember, TakenBy, Takers};
-use co_messages::question::{Waiting, Waits};
+use co_messages::question::{RaisedRoute, Waiting, Waits};
 use co_messages::queue::{HeldPr, HoldsRoute, Item, OpenRoute};
+use co_store::raised::TaskQuestions;
 use co_store::roster::{Roster, RosterError};
 use co_store::store::{Snapshot, Store, StoreError};
 use co_store::task::{
@@ -52,6 +53,8 @@ pub struct Nexts {
     pub items: Arc<dyn Answer<OpenRoute>>,
     /// The tasks' questions.
     pub questions: Arc<dyn Waits>,
+    /// Those that hold a task's moves.
+    pub raised: Arc<dyn Answer<RaisedRoute>>,
     /// Who has the caller's messages.
     pub taken: Arc<dyn Takers>,
     /// The duties' records, for the conflicts.
@@ -71,6 +74,7 @@ impl Answer<NextRoute> for Nexts {
             files: &self.files,
             conflicts: conflicts.as_ref().ok(),
             holds: &|prs| self.holds.answer(asking, prs),
+            questions: &|tasks| self.raised.answer(asking, tasks),
         };
         self.carry.read_ahead(&self.store.tasks()?.tasks);
         let next = self
@@ -150,7 +154,7 @@ pub struct Conflicting {
 
 impl fmt::Display for Conflicting {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let since = self.since.strftime("%Y-%m-%d %H:%M");
+        let since = Minute(self.since);
         write!(
             f,
             "{}: {}, {} mends it, since {since} UTC",
@@ -209,6 +213,9 @@ pub enum NextError {
     /// The staff's roster did not read.
     #[error(transparent)]
     Roster(#[from] RosterError),
+    /// Nobody told the questions of the open tasks.
+    #[error(transparent)]
+    Questions(#[from] Refusal),
     /// The session is no member.
     #[error("session {0} is neither on the staff nor a member of an open task, so nothing waits on it")]
     Stranger(String),
@@ -229,6 +236,8 @@ pub struct Reads<'r> {
     pub conflicts: Option<&'r ConflictsTold>,
     /// The holds that stand on the PRs asked, or why nobody tells them.
     pub holds: &'r dyn Fn(Vec<PullRequestRef>) -> Result<Vec<HeldPr>, Refusal>,
+    /// The questions asked in some tasks.
+    pub questions: &'r dyn Fn(Vec<TaskId>) -> Result<TaskQuestions, Refusal>,
 }
 
 impl Reads<'_> {
@@ -290,6 +299,8 @@ impl Next {
             }
         }
         let staffing = around.roster.staffing();
+        let ids: Vec<TaskId> = open.iter().filter_map(|task| task.id.parse().ok()).collect();
+        let questions = (reads.questions)(ids)?;
         let planned = open.iter().filter(|task| task.step() == Step::Execution);
         around
             .snapshot
@@ -300,6 +311,7 @@ impl Next {
                 staffing: &staffing,
                 rows: &rows,
                 merges: &merging,
+                questions: &questions,
             };
             let owners = task.turns(carry).next_owners(&moves);
             let on = owners.on.get(member).into_iter().flatten();

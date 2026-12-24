@@ -22,6 +22,18 @@ impl Sha {
     }
 }
 
+/// A commit's name as a message shows it.
+pub trait ShortSha {
+    /// Its first seven characters, or all of a shorter text.
+    fn short_sha(&self) -> &str;
+}
+
+impl ShortSha for str {
+    fn short_sha(&self) -> &str {
+        self.get(..7).unwrap_or(self)
+    }
+}
+
 impl FromStr for Sha {
     type Err = NotASha;
 

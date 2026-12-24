@@ -3,10 +3,10 @@
 use std::net::{Ipv4Addr, Ipv6Addr};
 use std::sync::LazyLock;
 
+use co_core::pattern;
 use regex::{Error as RegexError, Regex, escape};
 
 use crate::line::Held;
-use crate::pattern;
 
 /// A wallet's address, or anything as long: a transaction's hash, a call's data. Also one cut short by an ellipsis; after
 /// two or three digits its end has to follow, since `0x10..0x20` is a range.

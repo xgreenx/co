@@ -1,11 +1,15 @@
 //! What a member asks of the machine, and how it stands.
 
+use std::path::PathBuf;
+
 use co_core::daemon::Route;
-use co_core::{DockerRules, OneLine as _, Refusal, TaskId};
+use co_core::{OneLine as _, Refusal, TaskId};
 use jiff::{SignedDuration, Timestamp};
 use serde::{Deserialize, Serialize};
 
 use crate::holds::{Hold, HoldError};
+use crate::machine::Machine;
+use crate::rules::{DockerRules, Mount};
 
 /// The most characters a reason has.
 const LONGEST: usize = 200;
@@ -181,10 +185,27 @@ pub struct Given {
     pub cores: u32,
     /// Its memory, in GiB.
     pub memory_gib: u32,
-    /// The folders its containers see, each from the account's home on.
-    pub folders: Vec<String>,
+    /// The folders its containers see.
+    pub mounts: Vec<Mount>,
     /// How long one hold lasts at most.
     pub longest: SignedDuration,
+}
+
+impl Stands {
+    /// The folders of this computer that containers can see once `machine`, off now, starts again, by whoever starts
+    /// it; none unless it is off and its settings say so.
+    pub fn sees_next(&self, machine: &Machine<'_>) -> Option<Vec<PathBuf>> {
+        if self.power != Power::Off {
+            return None;
+        }
+        let mut folders = machine
+            .mounted()
+            .inspect_err(|error| tracing::warn!(%error, "docker: what its containers can see is not known"))
+            .ok()?;
+        let given = self.given.mounts.iter();
+        folders.extend(given.map(|mount| machine.home.path().join(mount.path.as_path())));
+        Some(folders)
+    }
 }
 
 impl From<Given> for Stands {
@@ -206,7 +227,7 @@ impl From<&DockerRules> for Given {
         Given {
             cores: rules.cores.get(),
             memory_gib: rules.memory_gib.get(),
-            folders: rules.mounts.iter().map(ToString::to_string).collect(),
+            mounts: rules.mounts.clone(),
             longest: rules.longest,
         }
     }

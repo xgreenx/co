@@ -22,8 +22,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use co_core::daemon::{Route as _, Serves};
 use co_core::{
     Assigned, At, AtError, Blocker, Body, Build, Clock, Config, Created, Decision, Event, Moved, NoteId, Orbit,
-    PageScreen, PrLinked, Presence, Refusal, Screens, StaffList, StaffRoute, StaffRow, StepTaken, Stored, TaskId,
-    Verdict,
+    PrLinked, Presence, Refusal, StaffList, StaffRoute, StaffRow, StepTaken, TaskId, Verdict,
 };
 use co_ledger::Signature;
 use co_ledger::decisions::{Draft, Ends, LOG, Ledger, Level, Reach};
@@ -49,6 +48,7 @@ use co_page::talk::TalkRoute;
 use co_page::tasks::{OpenTasks, Standing, TasksRoute};
 use co_page::waits::WaitsRoute;
 use co_page::wishes::WishesRoute;
+use co_shown::{PageList, PageScreen, Screens, Stored};
 use co_store::roster::{Change, FOLDER as STAFF};
 use co_store::store::{CURRENT, Store};
 use co_watch::versions::VersionsRoute;
@@ -143,7 +143,7 @@ impl Screens for Open {
             .map_err(|error| Refusal::new(error.to_string()))?
             .approvals;
         let stored = std::collections::BTreeMap::<TaskId, Stored>::new();
-        Ok(Arc::new(self.0.unnamed()?.screen(&stored, approvals)?))
+        Ok(Arc::new(PageList::of(&self.0)?.screen(&stored, approvals)?))
     }
 }
 
@@ -658,6 +658,7 @@ impl Company {
     /// What `page.tasks` answers of it.
     fn standing(&self) -> Outcome<Standing> {
         let route = OpenTasks {
+            questions: self.room(Vec::new())?,
             staff: self.staff(),
             screens: self.screens(),
             build: self.build(),

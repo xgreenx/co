@@ -1,0 +1,29 @@
+[package]
+name = "co-shown"
+description = "What the owner's page may show: the judge of a text on its way there, and the page's settings."
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[package.metadata.co]
+layer = 1
+
+[lib]
+test = false
+
+[dependencies]
+co-core.workspace = true
+regex.workspace = true
+serde.workspace = true
+thiserror.workspace = true
+tracing.workspace = true
+
+[dev-dependencies]
+co-fixtures = { workspace = true, features = ["test-helpers"] }
+serde_json.workspace = true
+tempfile.workspace = true
+
+[lints]
+workspace = true

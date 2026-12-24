@@ -1,15 +1,18 @@
 //! The checks duty: when each check runs, what is told of it, and which rows `checks.toml` may hold.
 
 use std::collections::BTreeMap;
-use std::fs;
 use std::os::unix::fs::symlink;
 use std::path::Path;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
+use std::{fs, slice};
 
-use co_core::{Env, MANAGER, System};
+use co_core::{Build, Command, CommandRunner, Done, Env, MANAGER, RunError, System};
 use co_fixtures::Program as _;
 use co_messages::messages::record::Wake;
 use co_watch::checks::{Check, Checks, ChecksTold};
+use co_watch::dockerkeep::DockerNews;
 use co_watch::duty::{Duty, RETRY, Tell};
 use jiff::Timestamp;
 use tempfile::TempDir;
@@ -45,10 +48,13 @@ impl Checkout {
         path.script(&format!("#!/bin/sh\n{text}\n")).expect("a program");
     }
 
+    fn build(&self) -> Build {
+        Build::at(self.0.path().join("build"))
+    }
+
     fn load(&self, rows: &str) -> Result<Vec<Check>, String> {
-        let path = self.0.path().join("build/checks.toml");
-        fs::write(&path, rows).expect("the rows");
-        Check::load(&path).map_err(|e| e.to_string().replace(&path.display().to_string(), "checks.toml"))
+        fs::write(self.build().path().join("checks.toml"), rows).expect("the rows");
+        Check::all(&self.build()).map_err(|e| e.to_string())
     }
 
     fn duty(&self) -> Checks<System> {
@@ -99,6 +105,87 @@ fn each_check_runs_at_its_pace_across_a_restart_and_what_it_prints_is_told() {
         restarted.pass(&mut told, at("2026-12-09T12:00:00Z")).expect("a pass"),
         first
     );
+}
+
+/// Breaks: run it while Docker is off, and its day is lost; or let a pass without Docker hold up the next check.
+#[test]
+fn a_check_that_needs_docker_waits_until_it_answers() {
+    let checkout = Checkout::new();
+    checkout.program("disk", "echo cleaned");
+    checkout.program("queue", "echo 'Four wait.'");
+    let rows = ROWS.replacen("every = \"1d\"", "every = \"1d\"\nneeds = \"docker\"", 1);
+    let checks = |rows: &str| {
+        let checks = checkout.load(rows).expect("the checks");
+        Checks::new(checks, checkout.root().to_owned(), System::default(), Env::current())
+    };
+    let (docker, heard) = DockerNews::of();
+    let mut duty = checks(&rows).hearing(Some(heard));
+    let mut told = ChecksTold::default();
+    let cleaned = Tell::notice(MANAGER, "cleaned", Wake::Now);
+    let queue = Tell::notice("team-lead", "Four wait.", Wake::Now);
+
+    assert_eq!(duty.pass(&mut told, at(NOON)).expect("a pass"), [queue]);
+    assert_eq!(duty.every(at(NOON)), Duration::from_secs(600));
+
+    let mut news = duty.news().expect("a bell").expect("news of Docker");
+    docker.answered();
+    news.wait().expect("its ring");
+    let later = at("2026-12-08T12:05:00Z");
+    assert_eq!(duty.pass(&mut told, later).expect("a pass"), slice::from_ref(&cleaned));
+    assert!(duty.pass(&mut told, later).expect("a pass").is_empty(), "a day apart");
+
+    docker.off();
+    let next_day = at("2026-12-09T12:05:00Z");
+    assert!(!duty.pass(&mut told, next_day).expect("a pass").contains(&cleaned));
+
+    // No keeper of the machine, so nobody would tell of it.
+    let mut alone = checks(&rows);
+    assert!(alone.pass(&mut told, next_day).expect("a pass").contains(&cleaned));
+}
+
+/// Docker's machine, which goes off while the first program runs.
+#[derive(Clone)]
+struct GoesOff {
+    docker: Arc<DockerNews>,
+    gone: Arc<AtomicBool>,
+}
+
+impl CommandRunner for GoesOff {
+    fn run(&self, command: &Command) -> Result<Done, RunError> {
+        let done = System::default().run(command);
+        if !self.gone.swap(true, Ordering::Relaxed) {
+            self.docker.off();
+        }
+        done
+    }
+}
+
+/// Break: record the run whatever became of Docker, and the check's day is lost.
+#[test]
+fn a_check_that_docker_left_while_it_ran_stays_due() {
+    let checkout = Checkout::new();
+    checkout.program("disk", "echo ran >> disk.log");
+    let row = "[[check]]\nname = \"disk\"\nrun = \"disk\"\nevery = \"1d\"\nneeds = \"docker\"\nto = \"manager\"\n";
+    let (docker, heard) = DockerNews::of();
+    docker.answered();
+    let mac = GoesOff {
+        docker: Arc::new(docker),
+        gone: Arc::default(),
+    };
+    let checks = checkout.load(row).expect("the check");
+    let mut duty = Checks::new(checks, checkout.root().to_owned(), mac.clone(), Env::current()).hearing(Some(heard));
+    let mut told = ChecksTold::default();
+    let mut runs_after = |now| {
+        duty.pass(&mut told, at(now)).expect("a pass");
+        let log = fs::read_to_string(checkout.root().join("disk.log")).expect("a log");
+        log.lines().count()
+    };
+
+    assert_eq!(runs_after(NOON), 1);
+    assert_eq!(runs_after("2026-12-08T12:10:00Z"), 1, "Docker is off");
+    mac.docker.answered();
+    assert_eq!(runs_after("2026-12-08T12:20:00Z"), 2, "at the next hold");
+    assert_eq!(runs_after("2026-12-08T12:30:00Z"), 2, "its day has run");
 }
 
 /// Break: record a failed run, and the check is quiet for a day; or let it end the pass, and the next check waits.
@@ -180,6 +267,11 @@ fn a_row_names_a_file_of_the_folder_a_pace_and_a_name_of_its_own() {
     }
     assert!(row("a", "daily").is_err());
 
+    let missing = Check::all(&Checkout::new().build()).expect_err("no file");
+    assert!(
+        missing.to_string().starts_with("checks.toml is unreadable: "),
+        "{missing}"
+    );
     let twice = checkout.load(&format!("{ROWS}{ROWS}")).expect_err("two of a name");
     assert_eq!(twice, "checks.toml: two checks are named disk");
     assert_eq!(checkout.load("# None.\n").map(|checks| checks.len()), Ok(0));

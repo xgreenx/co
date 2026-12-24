@@ -658,6 +658,8 @@ export interface DiskLook {
   run?: DiskRun | null
   /** Why the last run came to nothing. */
   run_failed?: string | null
+  /** Whether Docker is off, and its machine's settings said what its containers can see. */
+  by_settings?: boolean
   /** Missing from a daemon that knows no such machine. */
   docker?: DockerMachine | null
 }

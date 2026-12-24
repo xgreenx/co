@@ -1,11 +1,14 @@
 //! `page.steps`: the steps of the flow that one task went through, each with its time.
 
+use std::slice;
 use std::sync::Arc;
 
 use co_core::company::OWNER_WORD;
 use co_core::daemon::{Route, Serves};
-use co_core::{At, Refusal, Screens, TaskId};
+use co_core::{At, Refusal, TaskId};
 use co_messages::members::KeptStaff;
+use co_shown::Screens;
+use co_store::raised::{Stands, TaskQuestions, TellsQuestions};
 use co_store::task::{Step, Stepped, Task};
 use serde::{Deserialize, Serialize};
 
@@ -76,6 +79,8 @@ impl Span {
 pub struct TaskSteps {
     /// The tasks.
     pub staff: Arc<KeptStaff>,
+    /// The questions asked in them.
+    pub questions: Arc<dyn TellsQuestions + Send + Sync>,
     /// Where each ask gets the judge of what it answers.
     pub screens: Arc<dyn Screens>,
 }
@@ -87,10 +92,11 @@ impl Serves for TaskSteps {
     /// The steps. A task the page never shows is refused in the words of one that does not exist.
     fn serve(&self, Ask { task }: Ask) -> Result<Walked, Refusal> {
         let reader = Reader::of(&self.staff, &*self.screens)?;
+        let questions = self.questions.of(slice::from_ref(&task))?;
         let known = self.staff.read(|index, _| {
             let known = index.tasks().find(|known| known.id == task.as_str())?;
             let walked = Walked {
-                steps: walks(known),
+                steps: walks(known, &questions),
                 ahead: ahead(known),
             };
             Some((known.title.clone(), repos(known), walked))
@@ -103,8 +109,8 @@ impl Serves for TaskSteps {
 }
 
 /// Each stay of `task` at a step. A step logged again with another note goes on.
-fn walks(task: &Task) -> Vec<Walk> {
-    let waits = waits(task);
+fn walks(task: &Task, questions: &TaskQuestions) -> Vec<Walk> {
+    let waits = waits(task, questions);
     let mut stays: Vec<&Stepped> = task.steps.iter().collect();
     stays.dedup_by_key(|stay| stay.step);
     let ends = stays.iter().skip(1).map(|next| Some(next.at)).chain([None]);
@@ -130,13 +136,17 @@ fn ahead(task: &Task) -> Vec<Step> {
     after.filter(|step| *step != Step::Done).collect()
 }
 
-/// When a blocker of `task` for the owner was open, in order; those that overlap are one.
-fn waits(task: &Task) -> Vec<Span> {
-    let owners = task.blockers.iter().filter(|(_, raised)| raised.body.to == OWNER_WORD);
+/// When a blocker or a blocking question of `task` for the owner was open, in order; those that overlap are one.
+fn waits(task: &Task, questions: &TaskQuestions) -> Vec<Span> {
+    let raised = questions.raised(task).into_iter();
+    let owners = raised.filter(|raised| raised.blocks && raised.to == OWNER_WORD);
     let mut open: Vec<Span> = owners
-        .map(|(id, raised)| Span {
-            started: raised.at,
-            ended: task.resolutions.get(id).map(|resolved| resolved.at),
+        .map(|raised| Span {
+            started: raised.since,
+            ended: match raised.stands {
+                Stands::Open { .. } => None,
+                Stands::Ended(at) => Some(at),
+            },
         })
         .collect();
     open.sort_unstable();

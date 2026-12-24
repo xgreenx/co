@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::at::At;
 use crate::config::{SlackConversation, SlackPerson, SlackTime};
-use crate::line::WrittenOut;
+use crate::seen::WrittenOut;
 use crate::text::EveryLine as _;
 
 /// The version of [`ChatRecord`]'s line that this co writes and reads.

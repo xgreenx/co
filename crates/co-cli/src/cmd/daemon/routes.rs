@@ -36,10 +36,11 @@ use co_messages::msg::reads::Reading;
 use co_messages::msg::stands::Standing;
 use co_messages::msg::taken::TakenRoute;
 use co_messages::msg::traffic::Carried;
-use co_messages::msg::wait::Wait;
+use co_messages::msg::wait::{LOOK, Wait};
 use co_messages::question;
 use co_messages::queue::{
-    GateRoute, HoldRoute, HoldsRoute, LastMergeLinesRoute, MergeLinesRoute, OpenRoute, ResolveRoute, UnholdRoute,
+    GateRoute, HoldRoute, HoldsRoute, LastMergeLinesRoute, MergeLinesRoute, OpenRoute, ResolveRoute, SelfMergeRoute,
+    SelfMergeSwitchRoute, UnholdRoute,
 };
 use co_messages::send::Sending;
 use co_messages::server::{Limits, Server};
@@ -64,6 +65,7 @@ use co_page::waits::OwnerWaits;
 use co_page::wishes::WishList;
 use co_review::company::CompanyError;
 use co_review::decided::holding_counts;
+use co_shown::{PageFile, Site};
 use co_staff::wake::COMPACT_WINDOW;
 use co_store::board::Boards;
 use co_store::publish::LOG;
@@ -308,11 +310,11 @@ impl<'d> Routes<'d> {
 
     fn sign_in_desk(&self) -> Result<Option<SignInDesk>, Refusal> {
         let Daemon { build, home, id, .. } = self.daemon;
-        if !build.page_file().exists() {
+        if !PageFile::path(build).exists() {
             return Ok(None);
         }
         let runner = Arc::new(System::default());
-        let Some(site) = build.site_on_main(&*runner)? else {
+        let Some(site) = Site::on_main(build, &*runner)? else {
             return Ok(None);
         };
         let hosts = site.hosts();
@@ -362,6 +364,7 @@ impl<'d> Routes<'d> {
             self.hearing.clone(),
             Arc::clone(&deliveries),
             self.clock.clone(),
+            LOOK,
         );
         let decisions = Arc::new(StoreDecisions::of(
             self.daemon.store.clone(),
@@ -440,6 +443,7 @@ impl<'d> Routes<'d> {
             holds: Arc::new(sending.clone()),
             items: Arc::new(reading.clone()),
             questions: Arc::new(questioning.clone()),
+            raised: Arc::new(questioning.clone()),
             taken: Arc::new(reading.clone()),
             records: Records::of(home, id),
         };
@@ -460,6 +464,8 @@ impl<'d> Routes<'d> {
             Arc::new(Served::<ResolveRoute, _>::of(sending.clone(), identify.clone())),
             Arc::new(Served::<TakenRoute, _>::of(sending.clone(), identify.clone())),
             Arc::new(Served::<GateRoute, _>::of(sending.clone(), identify.clone())),
+            Arc::new(Served::<SelfMergeSwitchRoute, _>::of(sending.clone(), identify.clone())),
+            Arc::new(Served::<SelfMergeRoute, _>::of(sending.clone(), identify.clone())),
             Arc::new(Served::<HoldRoute, _>::of(sending.clone(), identify.clone())),
             Arc::new(Served::<UnholdRoute, _>::of(sending.clone(), identify.clone())),
             Arc::new(Served::<HoldsRoute, _>::of(sending.clone(), identify.clone())),
@@ -489,7 +495,7 @@ impl<'d> Routes<'d> {
                 questioning.clone(),
                 identify.clone(),
             )),
-            Arc::new(Served::<question::OpenRoute, _>::of(questioning, identify.clone())),
+            Arc::new(Served::<question::RaisedRoute, _>::of(questioning, identify.clone())),
             Arc::new(Served::<GivenRoute, _>::of(givens, identify.clone())),
             Arc::new(Served::<NextRoute, _>::of(nexts, identify.clone())),
         ];
@@ -573,6 +579,7 @@ impl<'d> Routes<'d> {
             github: self.github.clone(),
             publish_log: home.state_dir(id).join(LOG),
             limits: StaffLimits::clone(&self.limits),
+            questions: self.room.clone(),
             decisions: Box::new(move |store| {
                 let counts = Projects::of(&build).map_err(CompanyError::from);
                 let counts = counts.and_then(|projects| holding_counts(store, &projects));
@@ -589,6 +596,7 @@ impl<'d> Routes<'d> {
         };
         let standings = self.daemon.standings(&self.room, StaffLimits::clone(&self.limits));
         let open = OpenTasks {
+            questions: self.room.clone(),
             store: store.clone(),
             staff: self.staff.clone(),
             screens: self.screens.clone(),
@@ -649,6 +657,7 @@ impl<'d> Routes<'d> {
             screens: self.screens.clone(),
         };
         let steps = TaskSteps {
+            questions: self.room.clone(),
             staff: self.staff.clone(),
             screens: self.screens.clone(),
         };

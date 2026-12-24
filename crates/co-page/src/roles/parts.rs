@@ -1,6 +1,7 @@
 //! A prompt cut at its headings, as the page shows it.
 
-use co_core::{Headed as _, Line, PageScreen, Passage, Repo};
+use co_core::{Headed as _, Repo};
+use co_shown::{Line, PageScreen, Passage};
 use serde::{Deserialize, Serialize};
 
 /// One heading of a prompt with the text below it, up to the next heading of any level.
