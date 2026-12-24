@@ -29,12 +29,12 @@ use co_cli::cmd::staff::StartInput;
 use co_core::company::OWNER;
 use co_core::daemon::{Route as _, Socket, StoreId, Unanswered, ask};
 use co_core::{
-    At, Build, CompanySession, Env, Home, HookRoom, Pid, Presence, StaffList, StaffRow, SystemClock, Unwound,
+    At, Build, CompanySession, Env, Home, HookRoom, Pid, Presence, StaffList, StaffRow, SystemClock, Unwound, Way,
 };
 use co_fixtures::member_name;
 use co_fixtures::store::GitStore;
 use co_messages::button::Sent;
-use co_messages::door::{Errand, StartRoute};
+use co_messages::door::{Errand, StartRoute, Through};
 use co_messages::envelope::{
     Asking, DueAsk, DueRoute, Kind, MessageId, Outgoing, PostAsk, PostRoute, SendRoute, SentTo, Seq, StandsRoute,
     Unread, UnreadRoute, WaitAsk, WaitRoute, WhoamiRoute,
@@ -1641,10 +1641,21 @@ fn a_page_without_a_sign_in_takes_no_browser_and_no_press() {
     let lab = Lab::open();
     let serving = lab.serving_by_home();
     let socket = Socket::at(lab.socket.clone()).unwrap_or_else(|e| panic!("{e}"));
-    let start = ask::<StartRoute>(&socket, &Errand::SignIn, DEADLINE).map(|_| ());
-    let press = FromBrowser {
-        pass: "a".repeat(64).try_into().unwrap_or_else(|e| panic!("{e}")),
-        sent: Sent::End { list: 1 },
+    let start = ask::<StartRoute>(
+        &socket,
+        &Through {
+            way: Way::Inside,
+            ask: Errand::SignIn,
+        },
+        DEADLINE,
+    )
+    .map(|_| ());
+    let press = Through {
+        way: Way::Inside,
+        ask: FromBrowser {
+            pass: "a".repeat(64).try_into().unwrap_or_else(|e| panic!("{e}")),
+            sent: Sent::End { list: 1 },
+        },
     };
     let pressed = ask::<PressRoute>(&socket, &press, DEADLINE).map(|_| ());
     serving.crash();

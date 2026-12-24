@@ -70,7 +70,8 @@ use cmd::{
 };
 use co_core::company::{Settings, SettingsError};
 use co_core::daemon::{self, Daemon, NoSocket, Socket, StoreId, StoreKind};
-use co_core::{Build, Clock, Config, Env, Home, Pid, Refusal, SessionRecords, System, SystemClock};
+use co_core::{Build, Clock, Config, EachWay, Env, Home, Pid, Refusal, SessionRecords, System, SystemClock};
+use co_messages::files::Files;
 use co_messages::members::KeptStaff;
 use co_messages::queue::{Item, OpenRoute, QueueCheck};
 use co_store::publish::{LOG, Spawn};
@@ -640,11 +641,21 @@ impl<'a> Company<'a> {
         Ok((id, kind))
     }
 
-    /// The socket of the owner's page, under the same home as the daemon's.
-    pub(crate) fn page_socket(&self) -> Result<PathBuf, Refusal> {
+    /// The sockets of the owner's page, under the same home as the daemon's.
+    pub(crate) fn page_sockets(&self) -> Result<EachWay<PathBuf>, Refusal> {
         let (id, kind) = self.served()?;
         let home = kind.home().map_err(NoSocket::NoHome)?;
-        Ok(home.page_socket(&id))
+        Ok(EachWay {
+            inside: home.page_socket(&id),
+            internet: Some(home.page_internet_socket(&id)),
+        })
+    }
+
+    /// The files the owner sent on the page of this store.
+    pub(crate) fn owners_files(&self) -> Result<Files, Refusal> {
+        let (id, kind) = self.served()?;
+        let home = kind.home().map_err(NoSocket::NoHome)?;
+        Ok(Files::beside(&home.words_dir(&id)))
     }
 
     /// The caller's open items, as the daemon names them.
@@ -773,7 +784,7 @@ pub enum Area {
     /// answer GitHub did not renew is.
     Prs(PrsArgs),
     /// What could go from this machine's disk because it can be built or fetched again: old build folders and caches.
-    /// It only looks.
+    /// It deletes nothing.
     Disk(DiskArgs),
     /// The machine's one queue of builds and tests.
     #[command(subcommand)]

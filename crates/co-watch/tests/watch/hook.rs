@@ -306,6 +306,23 @@ fn ci_goes_on_until_a_suite_or_a_run_ends_or_a_check_fails() {
     }
 }
 
+/// Break: name a tag as a branch, or hand on the ref as it stands.
+#[test]
+fn a_push_names_the_branch_it_moved() {
+    for (moved, branch) in [
+        ("refs/heads/main", Some("main")),
+        ("refs/heads/a/b", Some("a/b")),
+        ("refs/tags/v1", None),
+    ] {
+        let after = "a".repeat(40);
+        let body = format!(r#"{{"ref": "{moved}", "after": "{after}", "repository": {{"full_name": "ada/company"}}}}"#);
+        let hook = Hook::start();
+        assert_eq!(hook.deliver("push", &body), Status::Accepted.answer());
+        let taken: Vec<_> = hook.taken().into_iter().map(|event| event.branch).collect();
+        assert_eq!(taken, [branch.map(str::to_owned)], "{moved}");
+    }
+}
+
 /// Break: read a push as any other change, and the daemon asks GitHub for the state of the pull request at each.
 #[test]
 fn a_pull_request_s_event_says_what_it_did() {
@@ -789,6 +806,7 @@ fn events_are_announced_as_one_until_heard_and_each_still_reaches_its_route() {
         outside: None,
         going: false,
         change: None,
+        branch: None,
     };
     hand(to_raw_value(&event).expect("an event's JSON"));
     for one in [prs, buttons] {

@@ -4,16 +4,16 @@
 use std::sync::Arc;
 use std::thread;
 
-use co_core::Way;
 use co_core::daemon::{Route, Serves};
+use co_core::{At, Refusal, Way};
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
 use super::judged::Judges;
 use super::{Begun, NotPressed, Pressing};
 use crate::button::list::{NotNow, PressedList};
-use crate::button::{Sent, Stand};
-use crate::door::{Browser, Pass, SignInError, SignIns};
+use crate::button::{Mark, Sent, Stand};
+use crate::door::{Browser, Pass, SignInError, SignIns, Through};
 use crate::msg::buttons::KeptButtons;
 use crate::word::{Came, WordMail, Worded};
 
@@ -37,6 +37,11 @@ pub enum Became {
     List(PressedList),
     /// What the owner's word became. A press that is not taken is [`Worded::Refused`] too.
     Word(Worded),
+    /// Things go from the disk.
+    Freeing {
+        /// When that began.
+        freeing: At,
+    },
 }
 
 /// The owner presses a button or several, says how a list goes on, or says a word; none for a pass that no browser holds.
@@ -44,8 +49,15 @@ pub struct PressRoute;
 
 impl Route for PressRoute {
     const NAME: &'static str = "press.send";
-    type Ask = FromBrowser;
+    type Ask = Through<FromBrowser>;
     type Answer = Option<Became>;
+}
+
+/// What deletes from the machine's disk.
+pub trait FreesDisk: Send + Sync {
+    /// Begins to delete what the owner read under `marks`, and answers when it began. While one run goes on, that one
+    /// answers.
+    fn free(&self, marks: &[Mark]) -> Result<At, Refusal>;
 }
 
 /// The presses of the browsers that signed in.
@@ -59,6 +71,8 @@ pub struct Presses {
     pub buttons: Arc<KeptButtons>,
     /// Where the owner's words go.
     pub words: Arc<WordMail>,
+    /// What deletes from the disk.
+    pub disk: Arc<dyn FreesDisk>,
     /// What judges each answer before it leaves.
     pub judges: Judges,
 }
@@ -87,7 +101,7 @@ impl Presses {
         }
     }
 
-    /// Whether the next item of list `list` may start: its browser is signed in. Where that ended since it pressed, its lists
+    /// Whether an item of list `list` may start: its browser is signed in. Where that ended since it pressed, its lists
     /// end.
     fn may_run(&self, list: u32) -> bool {
         let (Some(kept), Some(door)) = (self.pressing.list(list), &self.door) else {
@@ -106,16 +120,22 @@ impl Presses {
         }
     }
 
-    /// Writes down what `sent` of `browser` asks for and starts it.
-    fn take(&self, browser: &Browser, sent: &Sent) -> Result<Became, NotPressed> {
+    /// Writes down what `sent` of `browser`, which came by `way`, asks for and starts it.
+    fn take(&self, way: Way, browser: &Browser, sent: &Sent) -> Result<Became, NotPressed> {
         let (begun, list) = match sent {
-            Sent::Ask { word } => return Ok(Became::Word(self.words.ask(word))),
+            Sent::Ask { word, files } => return Ok(Became::Word(self.words.ask(word, files))),
             Sent::Word(form) => {
                 let came = Came {
                     browser: &browser.name.to_string(),
-                    way: Way::Inside,
+                    way,
                 };
                 return Ok(Became::Word(self.words.say(came, form)));
+            }
+            Sent::FreeDisk { marks } => {
+                return Ok(match self.disk.free(marks) {
+                    Ok(freeing) => Became::Freeing { freeing },
+                    Err(why) => Became::Word(Worded::Refused(why.to_string())),
+                });
             }
             Sent::Press(press) => {
                 let begun = self.pressing.press(press, &browser.name.to_string())?;
@@ -162,12 +182,13 @@ impl Serves for Presses {
     type Route = PressRoute;
     type Error = Unanswered;
 
-    fn serve(&self, FromBrowser { pass, sent }: FromBrowser) -> Result<Option<Became>, Unanswered> {
+    fn serve(&self, Through { way, ask }: Through<FromBrowser>) -> Result<Option<Became>, Unanswered> {
+        let FromBrowser { pass, sent } = ask;
         let Some(door) = &self.door else { return Ok(None) };
-        let Some(browser) = door.press(&pass)? else {
+        let Some(browser) = door.press(way, &pass)? else {
             return Ok(None);
         };
-        let became = self.take(&browser, &sent).unwrap_or_else(|why| {
+        let became = self.take(way, &browser, &sent).unwrap_or_else(|why| {
             self.buttons.refused(&sent.items());
             Became::Word(Worded::Refused(self.pressing.told(&why)))
         });

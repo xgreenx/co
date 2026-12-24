@@ -100,9 +100,19 @@ impl Home {
         self.0.join(".cache").join("co").join(id.as_str()).join("page.sock")
     }
 
+    /// The socket of the owner's page for whoever comes over the internet.
+    pub fn page_internet_socket(&self, id: &StoreId) -> PathBuf {
+        self.page_socket(id).with_file_name("page-internet.sock")
+    }
+
     /// The co daemon's own folder for the store `id`: its message log and what it keeps between runs.
     pub fn state_dir(&self, id: &StoreId) -> PathBuf {
         self.0.join(".local").join("state").join("co").join(id.as_str())
+    }
+
+    /// The folder of the owner's words for the store `id`, with the files that came with them.
+    pub fn words_dir(&self, id: &StoreId) -> PathBuf {
+        self.state_dir(id).join("words")
     }
 
     /// The page's secret at each provider that vouches for the owner's accounts, in a file of the provider's name.
