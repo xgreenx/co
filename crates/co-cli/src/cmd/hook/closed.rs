@@ -1253,13 +1253,13 @@ fn opens_named(ran: &Ran) -> bool {
     TAKERS.contains(&ran.program.as_str()) && (ran.program == "read" || !started_by(ran).is_some_and(lists))
 }
 
-/// Whether `ran` counts all that is written to it: a `wc` that reads nothing else.
+/// Whether what is written to `ran` ends there: a `wc` alone behind the pipe, which opens no file.
 fn tallies(ran: &Ran) -> bool {
     let short = |arg: &String| {
         let letters = arg.strip_prefix('-');
         letters.is_some_and(|letters| letters.chars().all(|c| c.is_ascii_alphabetic()))
     };
-    ran.program == "wc" && ran.from.is_empty() && ran.args.iter().all(short)
+    ran.program == "wc" && ran.leads && ran.from.is_empty() && ran.into.is_empty() && ran.args.iter().all(short)
 }
 
 /// The line that `started` is, where it stands in quotes as one word, as in `watch 'grep x notes'`.
@@ -1407,6 +1407,7 @@ fn started_at(ran: &Ran, at: usize) -> Ran {
         into: Vec::new(),
         from: Vec::new(),
         then: Then::Other,
+        leads: false,
     }
 }
 

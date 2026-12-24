@@ -21,9 +21,29 @@ fn a_line_reads_as_the_commands_it_runs() {
         ["cat <<-EOF > x", "ls", "pwd"]
     );
     assert_eq!(
-        ran("nice -n 15 cargo test 2>&1 \\\n  --quiet; env -i -u B --unset C A=1 ls -a"),
+        ran("nice -n 15 cargo test 2>&1 \\\n  --quiet; env -i -u B --unset C -P /bin -C /tmp A=1 ls -a"),
         ["cargo test --quiet", "ls -a"]
     );
+}
+
+/// Break: take the program for the first word whatever stands before it, or pass over a `(`.
+#[test]
+fn a_command_knows_whether_anything_stands_before_its_program() {
+    let leads = |line: &str| Ran::all(line).into_iter().last().map(|ran| ran.leads);
+    for line in ["a | b", "a | b<notes", "$(a) | b", "a | (b); c"] {
+        assert_eq!(leads(line), Some(true), "{line}");
+    }
+    for line in [
+        "a | (b",
+        "a | (\n b",
+        "a | { b",
+        "a | if b",
+        "a | env b",
+        "a | C=1 b",
+        "a | >notes b",
+    ] {
+        assert_eq!(leads(line), Some(false), "{line}");
+    }
 }
 
 /// Break: read the operators with their parentheses; the first pipe's end reads as another end.
