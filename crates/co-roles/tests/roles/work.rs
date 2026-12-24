@@ -30,7 +30,8 @@ trait Tree {
 
 impl Tree for Path {
     fn git(&self, args: &[&str]) -> Outcome<String> {
-        Ok(co_fixtures::github::Repo::git(self, args)?.trim().to_owned())
+        use co_fixtures::github::Repo;
+        Ok(Repo::git(self, args)?.trim().to_owned())
     }
 
     fn commit(&self, text: &str) -> Outcome<String> {

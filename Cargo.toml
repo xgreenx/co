@@ -92,6 +92,7 @@ yaml-rust2 = { version = "0.13.2", default-features = false }
 unused_dependencies = "allow"
 
 [workspace.lints.clippy]
+absolute_paths = "deny"
 allow_attributes = "deny"
 allow_attributes_without_reason = "deny"
 dbg_macro = "deny"

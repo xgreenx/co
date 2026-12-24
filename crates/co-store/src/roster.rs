@@ -18,6 +18,7 @@ use co_core::{
 use co_session::place::Place;
 use co_session::prompt::Prompted;
 use jiff::Timestamp;
+use serde::de::Error as SerdeError;
 use serde::{Deserialize, Deserializer, Serialize};
 use thiserror::Error;
 
@@ -159,7 +160,7 @@ impl Stops {
         match (line.members, line.said) {
             (None, _) => Ok(None),
             (Some(members), Some(said)) => Ok(Some(Stops { said, members })),
-            (Some(_), None) => Err(serde::de::Error::missing_field("said")),
+            (Some(_), None) => Err(SerdeError::missing_field("said")),
         }
     }
 

@@ -7,6 +7,7 @@ use co_core::{Assigned, PrLinked, PrSettled, PrState, StepTaken};
 use co_fixtures::store::git;
 use co_fixtures::tasks::URL;
 use co_fixtures::{account, name, pr};
+use co_review::plan::HandFile;
 use co_store::index::Index;
 use co_store::task::{Step, Tasks};
 
@@ -308,7 +309,7 @@ const COMMITTED: &str = concat!(
 fn committed() -> Outcome<Desk> {
     let desk = Desk::committed()?;
     desk.co("manager")
-        .plan(&desk.rewrite(co_review::plan::HandFile::Plan, COMMITTED, None))?;
+        .plan(&desk.rewrite(HandFile::Plan, COMMITTED, None))?;
     desk.hire("dev-9", "developer", "claude")?;
     desk.co("dev-9").take(&desk.task, "A")?;
     Ok(desk)

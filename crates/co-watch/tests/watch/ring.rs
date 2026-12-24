@@ -4,7 +4,7 @@ use co_core::{At, CompanySession, Home};
 use co_messages::envelope::MessageId;
 use co_session::session::SessionId;
 use co_watch::ring::{RingState, Rung, Step, Waking};
-use co_watch::state::{StateError, StateFile};
+use co_watch::state::{StateError, StateFile, WatchState};
 
 fn conversation(id: &str) -> SessionId {
     id.parse().unwrap()
@@ -74,7 +74,7 @@ fn a_ringer_reads_back_the_wakes_and_rings_it_saved() {
 fn the_ringer_s_state_is_its_own_file_beside_the_python_watcher_s() {
     let home = Home::at("/home/co");
     assert_eq!(RingState::file(&home), home.watcher().join("ring.json"));
-    assert_ne!(RingState::file(&home), co_watch::state::WatchState::file(&home));
+    assert_ne!(RingState::file(&home), WatchState::file(&home));
 }
 
 /// The wake's process is spelled as Python's watcher spells it, `pid` and `procStart`, and a wake that has not
