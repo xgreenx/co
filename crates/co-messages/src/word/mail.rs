@@ -10,7 +10,7 @@ use crate::members::Staff;
 use crate::messages::WatcherNotice;
 use crate::messages::mailroom::Mailroom;
 use crate::messages::record::{MessageId, Record, Sent, Wake};
-use crate::messages::room::Room;
+use crate::messages::room::{Part, Room};
 
 /// Carries out the owner's words and sends them to who reads them. A word that has its message is done, or was refused
 /// for good.
@@ -53,6 +53,9 @@ impl WordMail {
             Ok(said) => said,
             Err(why) => return Worded::Refused(why.to_string()),
         };
+        if let Word::Answer { .. } = word {
+            self.room.moved(Part::Answers);
+        }
         let done = self.changes().apply(&said);
         let answer = match &done {
             Ok(_) => Worded::Said {
