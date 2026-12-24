@@ -20,31 +20,47 @@ function lasted(ms) {
   return `${Math.floor(minutes / 60)} h${minutes % 60 ? ` ${minutes % 60} min` : ''}`
 }
 
+/** What is said of one that ended, and its sign. @param {string} how */
+function end(how) {
+  switch (how) {
+    case 'success':
+    case 'neutral':
+      return { word: 'Done', sign: 'done' }
+    case 'skipped':
+      return { word: 'Left out', sign: 'next' }
+    case 'cancelled':
+      return { word: 'Stopped', sign: 'broke' }
+    default:
+      return { word: 'Failed', sign: 'broke' }
+  }
+}
+
 /** What a step says of its time; nothing where nobody can tell. @param {DeployStep} step */
 function time({ stands, started, ended, ends }) {
   if (stands.kind === 'waits') return 'waits for a yes'
   if (stands.kind === 'ended') {
-    if (stands.how === 'skipped') return 'left out'
+    const { word, sign } = end(stands.how)
+    if (sign === 'next') return word.toLowerCase()
     const took = started && ended ? lasted(Date.parse(ended) - Date.parse(started)) : ''
-    return stands.how === 'success' ? took : ['failed', took && `after ${took}`].filter(Boolean).join(' ')
+    return sign === 'done' ? took : [word.toLowerCase(), took && `after ${took}`].filter(Boolean).join(' ')
   }
   const left = ends ? Date.parse(ends) - Date.now() : 0
   return left > 0 ? `about ${lasted(Math.max(left, MINUTE))} left` : ''
 }
 
-/** Its sign: `done`, `failed`, `goes` or `next`. @param {DeployStep | undefined} step */
+/** Its sign: `done`, `broke`, `goes` or `next`. @param {DeployStep | undefined} step */
 const sign = (step) => {
   const { stands } = step ?? {}
-  if (stands?.kind === 'ended') return stands.how === 'success' ? 'done' : stands.how === 'skipped' ? 'next' : 'failed'
+  if (stands?.kind === 'ended') return end(stands.how).sign
   return stands?.kind === 'goes' || stands?.kind === 'waits' ? 'goes' : 'next'
 }
 
-const DRAWN = { done: 'M5 12.500l4.500 4.500L19 7.500', failed: 'M7 7l10 10M17 7L7 17' }
+const DRAWN = { done: 'M5 12.500l4.500 4.500L19 7.500', broke: 'M7 7l10 10M17 7L7 17' }
 
 /** @param {DeployStep | undefined} step one whose turn has not come has no name yet */
 function entry(step) {
   const how = sign(step)
-  const drawn = how === 'done' || how === 'failed' ? [svg('svg', { viewBox: '0 0 24 24', 'aria-hidden': 'true' }, svg('path', { d: DRAWN[how] }))] : []
+  const drawn = how === 'done' || how === 'broke' ? [svg('svg', { viewBox: '0 0 24 24', 'aria-hidden': 'true' }, svg('path', { d: DRAWN[how] }))] : []
   return el('li', how, el('i', '', ...drawn), el('b', '', step ? (step.name ?? 'Not shown here') : ''), el('small', '', step ? time(step) : ''))
 }
 
@@ -70,7 +86,7 @@ function place({ steps, of, ends }) {
 function whole(deploy) {
   const { name, run, started, stands } = deploy
   const said = stands.kind === 'ended'
-    ? `${stands.how === 'success' ? 'Done' : stands.how === 'cancelled' ? 'Stopped' : 'Failed'}, ${moment(stands.at)}`
+    ? `${end(stands.how).word}, ${moment(stands.at)}`
     : [`Started ${moment(started)}`, place(deploy)].filter(Boolean).join('. ')
   return el('section', 'deploy', el('h4', '', name), el('p', 'quiet', said), ...(goes(deploy) ? [road(deploy)] : []), ...onGitHub(run))
 }
