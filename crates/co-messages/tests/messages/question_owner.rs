@@ -22,7 +22,7 @@ use co_store::task::{Step, Tasks as _};
 use jiff::SignedDuration;
 use tempfile::TempDir;
 
-use crate::question::{ARCHITECT, DEVELOPER, Kitchen, LEAD, MANAGER, PEER, answer, whom};
+use crate::question::{ARCHITECT, DEVELOPER, Kitchen, LEAD, MANAGER, PEER, answer, up, whom};
 use crate::resolve::Desk;
 use crate::word::Press as _;
 
@@ -252,14 +252,6 @@ fn level(task: &TaskId, row: Option<&str>) -> Level {
     Level::Task {
         task: task.clone(),
         rows: row.map(|row| row.parse().expect("a row")).into_iter().collect(),
-    }
-}
-
-fn up(advice: &str) -> Reply {
-    Reply::Up {
-        advice: advice.to_owned(),
-        details: Box::default(),
-        recommend: None,
     }
 }
 

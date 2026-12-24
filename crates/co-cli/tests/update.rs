@@ -11,6 +11,7 @@ use std::net::TcpListener;
 use std::os::unix::fs::{PermissionsExt as _, symlink};
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode};
+use std::sync::LazyLock;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc::{self, Sender};
 use std::sync::{Arc, Mutex, MutexGuard};
@@ -28,20 +29,18 @@ use co_cli::cmd::update::{
 use co_cli::{Cli, Company, Context};
 use co_core::company::PROGRAM_REPOSITORY;
 use co_core::daemon::{Route, Socket, Unanswered, ask};
-use co_core::{
-    Acts, At, Build, Env, Home, IfThere as _, PullRequestRef, Refusal, RunRef, Sha, SystemClock, Unwound, WATCHER,
-    Whole as _,
-};
+use co_core::{Acts, At, Build, Env, Home, IfThere as _, Refusal, Sha, SystemClock, Unwound, WATCHER, Whole as _};
 use co_fixtures::github::{FakeGitHub, Repo};
+use co_fixtures::staff::hired;
 use co_fixtures::store::GitStore;
 use co_fixtures::tasks::{AT, Stopped};
 use co_fixtures::{Prepared, Program};
 use co_github::{ActionsRun, Conclusion, JobAttempt, RunEvent, RunStatus};
+use co_messages::doubles::{OpenPrs, Planted, Unasked};
 use co_messages::messages::mailroom::{History, Mailroom};
-use co_messages::messages::record::{Ending, RunNow, Sent};
+use co_messages::messages::record::Sent;
 use co_messages::messages::room::Room;
-use co_messages::msg::wait::{Heard as Hears, Hearing};
-use co_messages::send::{Secrets, Sending, Settlements};
+use co_messages::send::{Secrets, Sending};
 use co_store::store::Store;
 use rustix::process::getuid;
 use serde::{Deserialize, Serialize};
@@ -2303,15 +2302,6 @@ fn every_job_keeps_a_marker_until_it_restarted() {
     );
 }
 
-/// What finds a credential: a planted token.
-struct Planted;
-
-impl Secrets for Planted {
-    fn secret(&self, text: &str) -> Option<String> {
-        text.contains("ghp_planted").then(|| "ghp_…".to_owned())
-    }
-}
-
 /// Secrets that holds none and counts the texts it checks: one per log tail read.
 #[derive(Default)]
 struct Counted(AtomicUsize);
@@ -2320,28 +2310,6 @@ impl Secrets for Counted {
     fn secret(&self, _: &str) -> Option<String> {
         self.0.fetch_add(1, Ordering::Relaxed);
         None
-    }
-}
-
-/// GitHub where every pull request is open.
-struct OpenPrs;
-
-impl Settlements for OpenPrs {
-    fn settled(&self, _: &PullRequestRef) -> Result<Option<Ending>, Refusal> {
-        Ok(None)
-    }
-
-    fn run(&self, _: &RunRef) -> Result<RunNow, Refusal> {
-        Ok(RunNow::default())
-    }
-}
-
-/// No test here parks a wait, so no send asks what keeps one.
-struct Unasked;
-
-impl Hearing for Unasked {
-    fn look(&self) -> Box<dyn Hears + '_> {
-        panic!("a send asked for a look with no wait parked")
     }
 }
 
@@ -2356,17 +2324,22 @@ struct Office {
 }
 
 /// Two managers and a developer.
-const STAFF: &str = r#"{"v": 1, "kind": "hired", "at": "2026-12-17T10:00:00+00:00", "session": "local_m1", "name": "manager-1", "role": "manager"}
-{"v": 1, "kind": "hired", "at": "2026-12-17T10:00:00+00:00", "session": "local_m2", "name": "manager-2", "role": "manager"}
-{"v": 1, "kind": "hired", "at": "2026-12-17T10:00:00+00:00", "session": "local_dev", "name": "dev-1", "role": "developer"}
-"#;
+static STAFF: LazyLock<String> = LazyLock::new(|| {
+    [
+        hired("2026-12-17T10:00:00+00:00", "local_m1", "manager-1", "manager"),
+        hired("2026-12-17T10:00:00+00:00", "local_m2", "manager-2", "manager"),
+        hired("2026-12-17T10:00:00+00:00", "local_dev", "dev-1", "developer"),
+    ]
+    .map(|line| line + "\n")
+    .concat()
+});
 
 impl Office {
     fn open() -> Office {
         let folder = tempfile::tempdir().expect("a folder");
         let tasks = folder.path().join("tasks");
         fs::create_dir_all(tasks.join("staff")).expect("the staff folder");
-        fs::write(tasks.join("staff").join("events.jsonl"), STAFF).expect("the staff");
+        fs::write(tasks.join("staff").join("events.jsonl"), &*STAFF).expect("the staff");
         let state = folder.path().join("state");
         let history = History {
             tasks: "9a8b7c".into(),
@@ -2552,7 +2525,7 @@ impl Route for Worded {
 fn the_daemon_serves_update_failed_once_per_failure_and_refuses_a_caller_s_words() {
     let store = GitStore::open();
     fs::create_dir(store.root().join("staff")).expect("the staff folder");
-    fs::write(store.root().join("staff").join("events.jsonl"), STAFF).expect("the staff");
+    fs::write(store.root().join("staff").join("events.jsonl"), &*STAFF).expect("the staff");
     store.git(&["add", "-A"]);
     store.git(&["commit", "-q", "-m", "staff"]);
     let home = tempfile::Builder::new()

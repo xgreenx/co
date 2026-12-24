@@ -204,10 +204,7 @@ fn a_task_with_no_repo_opens_none() {
 fn a_task_that_stays_with_its_members_shows_to_them_alone() {
     let case = Case::new();
     let manager = session("local_manager");
-    let mut last = String::new();
-    while last != "T-0008" {
-        last = case.folder.create("Sealed", &manager).id;
-    }
+    case.folder.create_up_to("T-0008", "Sealed", &manager);
 
     let refused = case.co("developer", &["task", "show"], &["T-0008"]);
     assert_eq!(

@@ -3,11 +3,11 @@
 //! the descriptor limit is the whole process's.
 
 use std::fs::File;
-use std::io::{self, BufRead, BufReader, Write};
+use std::io::{BufRead, BufReader, Write};
 use std::os::fd::AsRawFd;
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::process::Command;
-use std::sync::mpsc::{self, Sender};
+use std::sync::mpsc;
 use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::Duration;
@@ -16,6 +16,8 @@ use co_core::daemon::{Caller, Handler, Reply, Request};
 use co_messages::server::{Limits, Server};
 use nix::sys::socket::{AddressFamily, SockFlag, SockType, UnixAddr, connect, socket};
 use serde_json::value::RawValue;
+
+use crate::server::Logged;
 
 /// Set in the child this test runs itself in, under a soft limit of 64 descriptors.
 const CHILD: &str = "CO_SERVER_FDS_CHILD";
@@ -31,26 +33,6 @@ impl Handler for Echo {
 
     fn handle(&self, _: &Caller, _: &str, ask: &RawValue) -> Reply<Box<RawValue>> {
         Reply::Answer(ask.to_owned())
-    }
-}
-
-/// Sends each line the daemon logs to the test.
-#[derive(Clone)]
-struct Logged(Arc<Mutex<Sender<String>>>);
-
-impl Write for Logged {
-    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
-        let line = String::from_utf8_lossy(bytes).into_owned();
-        self.0
-            .lock()
-            .map_err(|e| io::Error::other(e.to_string()))?
-            .send(line)
-            .map_err(io::Error::other)?;
-        Ok(bytes.len())
-    }
-
-    fn flush(&mut self) -> io::Result<()> {
-        Ok(())
     }
 }
 

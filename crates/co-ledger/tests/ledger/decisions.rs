@@ -34,7 +34,7 @@ const TASK_FILES: [TaskFile; 4] = [
 ];
 
 /// This checkout's approvals, whose credential patterns `co decision add` refuses.
-fn approvals() -> Approvals {
+pub(crate) fn approvals() -> Approvals {
     Config::load(&Build::compiled())
         .expect("this checkout's build files load")
         .approvals

@@ -1,16 +1,16 @@
 //! The index of every task: folded once, kept current from where each log was last read, and equal to a whole fold
 //! after any appends.
 
-use co_fixtures::tasks::{commit_id, pull, subject};
 use std::error::Error;
 use std::fs::{self, OpenOptions};
 use std::io::Write as _;
 use std::path::PathBuf;
+use std::process::Command;
 
-use co_core::{
-    Assigned, Body, Created, Decision, Event, Joined, PrLinked, StepTaken, Unassigned, Verdict, WindowGranted,
-};
+use co_core::{Assigned, Body, Created, Decision, Event, Joined, StepTaken, Unassigned, Verdict, WindowGranted};
 use co_fixtures::Suite;
+use co_fixtures::tasks::linked;
+use co_fixtures::tasks::{commit_id, pull, subject};
 use co_store::index::{Index, Shared};
 use co_store::store::Store;
 use co_store::task::Task;
@@ -112,14 +112,6 @@ fn noted(step: &str, note: &str) -> Body {
     .into()
 }
 
-fn linked(url: &str) -> Body {
-    PrLinked {
-        url: pull(url),
-        author: String::new(),
-    }
-    .into()
-}
-
 fn approve(url: &str) -> Body {
     Verdict {
         subject: subject(url),
@@ -216,9 +208,7 @@ fn a_log_that_is_a_link_or_a_named_pipe_is_no_log() -> Outcome {
         linked.join("events.jsonl"),
     )?;
     fs::create_dir_all(&piped)?;
-    let made = std::process::Command::new("mkfifo")
-        .arg(piped.join("events.jsonl"))
-        .status()?;
+    let made = Command::new("mkfifo").arg(piped.join("events.jsonl")).status()?;
     assert!(made.success(), "mkfifo");
     logs.updated(&mut index, "T-0005")?;
     logs.updated(&mut index, "T-0006")?;

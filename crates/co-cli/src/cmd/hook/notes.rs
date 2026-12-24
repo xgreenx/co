@@ -3,11 +3,11 @@
 //! the roles it names, where the input touches a repository it names. Each note shown is written down, one JSON line
 //! each: the note, the conversation, the call and the time.
 
-use co_store::log::LogRow as _;
 use std::path::Path;
 
 use co_core::{At, Clock as _, CompanyRoles, GitDir, Home, HookRoom, Repo, SystemClock, ToolUseId};
 use co_ledger::notes::{Line, Needed, Note, Notes, Showing, Showings, Standing};
+use co_store::log::LogRow as _;
 
 use crate::Company;
 use crate::cmd::hook::call::ToolCall;

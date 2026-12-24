@@ -12,24 +12,26 @@ use std::time::{Duration, Instant};
 
 use co_core::company::{OWNER, PANEL};
 use co_core::daemon::{Caller, Handler, Reply, Request, Route};
-use co_core::{
-    At, Build, Clock, CompanyRoles, CompanySession, Limit, Never, PullRequestRef, Refusal, RunRef, StaffLimits,
-};
+use co_core::{At, Build, Clock, CompanyRoles, CompanySession, Limit, Never, PullRequestRef, Refusal, StaffLimits};
+use co_fixtures::clock::Hands;
 use co_fixtures::member_name;
-use co_messages::answer::{Asking, Identify, Served};
+use co_messages::answer::{Asking, Served};
+use co_messages::doubles::OpenPrs;
 use co_messages::envelope::{Kind, MergeAsk, Outgoing, SendRoute, SentTo};
 use co_messages::members::{Reach, Staff};
 use co_messages::messages::WatcherNotice;
 use co_messages::messages::mailroom::{History, Mailroom};
-use co_messages::messages::record::{ByItself, Ending, Merge, MergeLine, MessageId, Record, RunNow, Sent, Wake};
+use co_messages::messages::record::{ByItself, Merge, MergeLine, MessageId, Record, Sent, Wake};
 use co_messages::messages::room::Room;
 use co_messages::msg::wait::{Heard, Hearing};
-use co_messages::send::{Secrets, Sending, Settlements};
+use co_messages::send::{Secrets, Sending};
 use co_messages::server::{Limits, Server};
 use co_store::roster::{Directory, Session};
 use jiff::{SignedDuration, Timestamp};
 use serde_json::value::{RawValue, to_raw_value};
 use tempfile::TempDir;
+
+use crate::reads::Me;
 
 const ME: &str = "local_me";
 const DEV_A: &str = "local_dev-a";
@@ -91,47 +93,12 @@ impl Staff for Fixed {
     }
 }
 
-/// Every caller runs as `me`.
-struct Me;
-
-impl Identify for Me {
-    fn asking(&self, _: &Caller) -> Result<Asking, Refusal> {
-        Ok(Asking {
-            name: member_name("me"),
-            member: ME.parse().unwrap_or_else(|e| panic!("{e}")),
-            session: ME.parse().unwrap_or_else(|e| panic!("{e}")),
-        })
-    }
-}
-
 /// A text holding `ghp_` holds a credential.
 struct Tokens;
 
 impl Secrets for Tokens {
     fn secret(&self, text: &str) -> Option<String> {
         text.contains("ghp_").then(|| "ghp_…".to_owned())
-    }
-}
-
-/// GitHub where every pull request is open.
-struct OpenPrs;
-
-impl Settlements for OpenPrs {
-    fn settled(&self, _: &PullRequestRef) -> Result<Option<Ending>, Refusal> {
-        Ok(None)
-    }
-
-    fn run(&self, _: &RunRef) -> Result<RunNow, Refusal> {
-        Ok(RunNow::default())
-    }
-}
-
-/// A clock the test moves.
-struct Hands(Mutex<Timestamp>);
-
-impl Clock for Hands {
-    fn now(&self) -> Timestamp {
-        *self.0.lock().unwrap_or_else(|e| panic!("{e}"))
     }
 }
 
@@ -228,7 +195,7 @@ impl Desk {
         let staff = Arc::new(Fixed(Mutex::new(Reach {
             directory: Arc::new(directory()),
         })));
-        let clock = Arc::new(Hands(Mutex::new(at)));
+        let clock = Arc::new(Hands::at(at));
         let hearing = Arc::new(Ear::default());
         let sending = Sending {
             room: Arc::clone(&room),
@@ -310,10 +277,7 @@ impl Desk {
     }
 
     fn later(&self, seconds: i64) {
-        let mut now = self.clock.0.lock().unwrap_or_else(|e| panic!("{e}"));
-        *now = now
-            .checked_add(SignedDuration::from_secs(seconds))
-            .unwrap_or_else(|e| panic!("{e}"));
+        self.clock.pass(SignedDuration::from_secs(seconds));
     }
 
     /// `member`'s unread messages as logged.

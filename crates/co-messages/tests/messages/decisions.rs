@@ -7,7 +7,8 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use co_core::company::OWNER;
-use co_core::{At, Build, Clock, CompanySession, Config, HookRoom};
+use co_core::{At, Build, CompanySession, Config, HookRoom};
+use co_fixtures::clock::StoppedAt;
 use co_fixtures::tasks::{AT, TaskFolder};
 use co_ledger::decisions::{Draft, Ends, Ledger, Level, Reach};
 use co_messages::members::KeptStaff;
@@ -18,7 +19,6 @@ use co_messages::messages::room::Room;
 use co_messages::msg::decisions::{Decisions as _, StoreDecisions};
 use co_store::store::{CURRENT, StoreError};
 use co_store::task::TaskFile;
-use jiff::Timestamp;
 use tempfile::TempDir;
 
 type Outcome = Result<(), Box<dyn Error>>;
@@ -26,14 +26,6 @@ type Outcome = Result<(), Box<dyn Error>>;
 /// The staffed task's plan: a row of its developer's and one of its architect's.
 const PLAN: &str = "| row | owner | state |\n|---|---|---|\n\
     | **A.** the page | dry-developer | open |\n| **B.** the log | dry-architect | open |\n";
-
-struct Now(Timestamp);
-
-impl Clock for Now {
-    fn now(&self) -> Timestamp {
-        self.0
-    }
-}
 
 /// The staffed task, its decisions and the daemon's message log.
 struct Company {
@@ -117,7 +109,7 @@ impl Company {
         let room = Arc::new(Room::of(mailroom));
         let store = Arc::clone(self.folder.shared());
         let staff = Arc::new(KeptStaff::of(Arc::clone(&store)));
-        let clock = Arc::new(Now(at.into()));
+        let clock = Arc::new(StoppedAt(at.into()));
         let decisions = StoreDecisions::of(store, staff, Arc::clone(&room), clock);
         Ok(Daemon { decisions, room })
     }

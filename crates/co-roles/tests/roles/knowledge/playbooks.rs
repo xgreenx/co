@@ -5,17 +5,16 @@ use std::fs;
 use std::os::unix::fs::symlink;
 use std::path::PathBuf;
 
-use co_fixtures::knowledge::{BOOK, LIB};
+use co_fixtures::github::Repo as _;
+use co_fixtures::knowledge::{BOOK, GATEWAY_BOOK, LIB};
 use co_roles::knowledge::{Check, Finding, Level, Outside, Scope, Sentence, Verdict};
 
-use super::fixture::{
-    GATEWAY_BOOK, LISTENS, OTHER, Opts, Outcome, PAGES, READS, REPO, Repo, RuleLine, World, outside, problems, record,
-};
+use super::fixture::{LISTENS, OTHER, Opts, Outcome, PAGES, READS, REPO, RuleLine, World, outside, problems, record};
 
 #[test]
 fn a_clean_playbook_passes() -> Outcome {
     let w = World::new()?;
-    w.page(BOOK, REPO)?;
+    w.shelf.page(BOOK, REPO)?;
     assert_eq!(problems(BOOK), Vec::<String>::new());
     let found = w.check(Opts {
         ids: &["LT-15", "D-122"],
@@ -157,7 +156,8 @@ fn every_departure_from_the_shape_is_refused() {
 #[test]
 fn a_quote_missing_from_its_file_is_an_error() -> Outcome {
     let w = World::new()?;
-    w.page(&BOOK.replace("there is no broadcast", "there is a broadcast"), REPO)?;
+    w.shelf
+        .page(&BOOK.replace("there is no broadcast", "there is a broadcast"), REPO)?;
     assert_eq!(
         w.book_errors(Opts::default())?,
         ["repos/acme/station/playbook.md:18: stale: src/lib.rs no longer contains \"there is a broadcast\""]
@@ -169,10 +169,10 @@ fn a_quote_missing_from_its_file_is_an_error() -> Outcome {
 fn a_quote_standing_twice_is_found_on_its_cited_line() -> Outcome {
     let w = World::new()?;
     fs::write(
-        w.product().join("src/lib.rs"),
+        w.shelf.product().join("src/lib.rs"),
         format!("// read(weather, READ_INTERVAL);\n{LIB}"),
     )?;
-    Repo(&w.product()).commit_all("header")?;
+    w.shelf.product().commit_all("header");
     w.put(
         "repos/acme/station/interval",
         &record(PAGES).key("station/interval").quote("READ_INTERVAL", 5),
@@ -186,7 +186,7 @@ fn a_quote_standing_twice_is_found_on_its_cited_line() -> Outcome {
 fn quotes_without_a_checkout_fail_a_strict_gate() -> Outcome {
     let w = World::new()?;
     let quiet = "# acme/gateway\n\nServes the gateway.\n\n## Style\n\n- **Quiet:** `no logs` [README.md:1].\n";
-    w.page(quiet, OTHER)?;
+    w.shelf.page(quiet, OTHER)?;
     assert_eq!(w.book_errors(Opts::default())?, Vec::<String>::new());
     let strict = Opts {
         require_checkouts: true,
@@ -215,7 +215,7 @@ fn quotes_without_a_checkout_fail_a_strict_gate() -> Outcome {
 #[test]
 fn a_playbook_without_quotes_needs_no_checkout() -> Outcome {
     let w = World::new()?;
-    w.page(GATEWAY_BOOK, OTHER)?;
+    w.shelf.page(GATEWAY_BOOK, OTHER)?;
     let found = w.check(Opts {
         ids: &["LT-15"],
         require_checkouts: true,
@@ -261,7 +261,7 @@ fn an_unknown_rule_decision_or_record_is_refused() -> Outcome {
         ("repos/acme/station/heat-source-ws", true),
         ("repos/acme/station/heat-source", false),
     ] {
-        w.page(&BOOK.replace("[LT-15]", &format!("[{cited}]")), REPO)?;
+        w.shelf.page(&BOOK.replace("[LT-15]", &format!("[{cited}]")), REPO)?;
         let found = w.book_errors(Opts::default())?;
         assert_eq!(found.len(), usize::from(fails), "{cited}: {found:?}");
     }
@@ -271,7 +271,7 @@ fn an_unknown_rule_decision_or_record_is_refused() -> Outcome {
 #[test]
 fn rule_ids_are_a_warning_when_no_rule_file_was_read() -> Outcome {
     let w = World::new()?;
-    w.page(BOOK, REPO)?;
+    w.shelf.page(BOOK, REPO)?;
     let found = w.check(Opts {
         ids: &["D-122"],
         ..Opts::default()
@@ -291,13 +291,13 @@ fn rule_and_decision_ids_come_from_the_files_that_own_them() -> Outcome {
         id: "LT-15",
         statement: "One behaviour.",
     };
-    fs::write(w.base().join("rules.jsonl"), serde_json::to_string(&line)? + "\n")?;
+    fs::write(w.shelf.base().join("rules.jsonl"), serde_json::to_string(&line)? + "\n")?;
     fs::write(
-        w.base().join("decisions.md"),
+        w.shelf.base().join("decisions.md"),
         "## Log\n\n- **D-122 Findings (the owner, 2026-11-03).** See D-002.\n",
     )?;
-    let rules = [w.base().join("*.jsonl").to_string_lossy().into_owned()];
-    let texts = [w.base().join("decisions.md").to_string_lossy().into_owned()];
+    let rules = [w.shelf.base().join("*.jsonl").to_string_lossy().into_owned()];
+    let texts = [w.shelf.base().join("decisions.md").to_string_lossy().into_owned()];
     let citable = Outside::load(&rules, &texts)?.citable();
     assert_eq!(citable, BTreeSet::from(["LT-15".to_owned(), "D-122".to_owned()]));
     Ok(())
@@ -307,13 +307,13 @@ fn rule_and_decision_ids_come_from_the_files_that_own_them() -> Outcome {
 fn an_item_saying_what_a_record_or_the_company_says_is_refused() -> Outcome {
     let w = World::new()?;
     w.put("repos/acme/station/ribbon", &record(PAGES).key("api/ribbon"))?;
-    w.page(
+    w.shelf.page(
         &BOOK.replace("1. Edit `READ_INTERVAL`", &format!("1. {PAGES} `READ_INTERVAL`")),
         REPO,
     )?;
     let found = w.book_errors(Opts::default())?.join(" ");
     assert!(found.contains("says what repos/acme/station/ribbon says"), "{found}");
-    fs::remove_file(w.root().join("repos/acme/station/ribbon.json"))?;
+    fs::remove_file(w.shelf.root().join("repos/acme/station/ribbon.json"))?;
     let told = Sentence::split("rule LT-68", &Scope::Company, PAGES);
     let found = w.book_errors(Opts {
         outside: told,
@@ -327,7 +327,7 @@ fn an_item_saying_what_a_record_or_the_company_says_is_refused() -> Outcome {
 fn an_item_may_quote_its_repos_own_docs() -> Outcome {
     let w = World::new()?;
     let said = "All report books open by a red ribbon; numbers are refused with a 400.";
-    w.page(
+    w.shelf.page(
         &BOOK.replace(
             "1. Edit `READ_INTERVAL` [src/lib.rs:4].",
             &format!("1. `{said}` [README.md:3]."),
@@ -349,7 +349,7 @@ fn an_item_may_quote_its_repos_own_docs() -> Outcome {
 #[test]
 fn a_credential_in_a_playbook_is_refused() -> Outcome {
     let w = World::new()?;
-    w.page(
+    w.shelf.page(
         &BOOK.replace("1. Edit", &format!("1. Edit ghp_{}", "a".repeat(36))),
         REPO,
     )?;
@@ -368,12 +368,12 @@ fn a_page_where_no_playbook_is_read_is_refused() -> Outcome {
         "repos/acme/station/sub/playbook.md",
         "repos/Acme/gateway/playbook.md",
     ] {
-        let file = w.root().join(rel);
+        let file = w.shelf.root().join(rel);
         fs::create_dir_all(file.parent().ok_or("a page has a folder")?)?;
         fs::write(file, BOOK)?;
     }
-    fs::create_dir(w.root().join("roles"))?;
-    fs::write(w.root().join("roles/developer.md"), "- A lesson.\n")?;
+    fs::create_dir(w.shelf.root().join("roles"))?;
+    fs::write(w.shelf.root().join("roles/developer.md"), "- A lesson.\n")?;
     let found = w.book_errors(Opts::default())?;
     assert_eq!(found.len(), 5, "{found:?}");
     Ok(())
@@ -382,7 +382,7 @@ fn a_page_where_no_playbook_is_read_is_refused() -> Outcome {
 #[test]
 fn a_link_is_refused_and_never_read() -> Outcome {
     let w = World::new()?;
-    let outside = w.base().join("outside.md");
+    let outside = w.shelf.base().join("outside.md");
     fs::write(&outside, BOOK)?;
     let links = [
         "projects/acme/project.json",
@@ -392,7 +392,7 @@ fn a_link_is_refused_and_never_read() -> Outcome {
         "roles/developer.md",
     ];
     for rel in links {
-        let file = w.root().join(rel);
+        let file = w.shelf.root().join(rel);
         fs::create_dir_all(file.parent().ok_or("a link has a folder")?)?;
         let target = if rel.ends_with(".md") {
             outside.clone()

@@ -8,7 +8,7 @@ use co_store::roster::CLAUDE;
 use co_store::task::{Step, Tasks};
 
 use crate::fixture::{Desk, Outcome, Refused, stuck};
-use crate::new::{self, PIN};
+use crate::new::PIN;
 
 /// The staffed task, on which `local_before` holds a role beside `local_<heir>`: both were hired as `name`, and
 /// `local_<heir>` last.
@@ -137,12 +137,12 @@ fn a_manager_that_left_opens_no_task_and_hands_none_over() -> Outcome {
     fs::create_dir_all(&records.0)?;
     let before = "local_before";
 
-    assert_eq!(new::open(desk, "before", PIN).refused(), replaced.refusal());
+    assert_eq!(desk.opens("before", PIN).refused(), replaced.refusal());
     let handed = desk.co("before").handover("local_manager", before, &records);
     assert_eq!(handed.refused(), replaced.refusal());
     assert_eq!(desk.store().tasks()?.tasks.len(), 1);
 
-    new::open(desk, "manager", PIN)?;
+    desk.opens("manager", PIN)?;
     desk.co("manager").handover(before, "local_manager", &records)?;
     assert!(!desk.store().load(&desk.task)?.members.contains_key(before));
     Ok(())

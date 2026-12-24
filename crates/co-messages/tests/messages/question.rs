@@ -110,7 +110,7 @@ impl Kitchen {
             .desk
             .room
             .read(|mailroom| mailroom.inbox(member).unread().map(|sent| sent.id).collect());
-        unread.into_iter().map(|id| self.desk.logged(id)).collect()
+        unread.into_iter().map(|id| self.desk.room.logged(id)).collect()
     }
 
     /// The asks in `member`'s queue.
@@ -129,7 +129,7 @@ pub(crate) fn answer(words: &str) -> Reply {
     }
 }
 
-fn up(advice: &str) -> Reply {
+pub(crate) fn up(advice: &str) -> Reply {
     Reply::Up {
         advice: advice.to_owned(),
         details: Box::default(),

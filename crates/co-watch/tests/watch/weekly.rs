@@ -39,7 +39,7 @@ impl Desk {
             panic!("the turn did not run")
         };
         ids.into_iter()
-            .map(|id| self.logged(id))
+            .map(|id| self.room.logged(id))
             .map(|sent| {
                 assert!(sent.notice, "a run's notice asks no answer");
                 let covers = sent.text.strip_prefix("Weekly run due: cover ").expect("a run");

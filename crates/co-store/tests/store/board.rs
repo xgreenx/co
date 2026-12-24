@@ -1,7 +1,6 @@
 //! The task store as the company board reads it. Each case writes the events the company's commands write; the cases of
 //! `co task list` itself are co-cli's.
 
-use co_fixtures::tasks::{commit_id, pull, subject};
 use std::collections::BTreeMap;
 use std::error::Error;
 use std::fs;
@@ -11,12 +10,12 @@ use std::thread;
 use std::time::Duration;
 
 use co_core::{
-    At, Blocker, Body, Build, Config, Created, Decision, Event, Joined, Limit, Moved, Never, Orbit, PrLinked,
-    PrSettled, PrState, Refusal, Resolved, RouteName, Routed, Routing, StaffLimits, StepTaken, StoreJson, TaskId,
-    Verdict,
+    At, Blocker, Body, Build, Config, Decision, Joined, Limit, Moved, Never, Orbit, PrLinked, PrSettled, PrState,
+    Refusal, Resolved, RouteName, Routing, StaffLimits, StoreJson, TaskId,
 };
 use co_fixtures::github::{Batch, FakeGitHub};
 use co_fixtures::logs::Warnings;
+use co_fixtures::tasks::{commit_id, pull};
 use co_fixtures::{Suite, member_name};
 use co_store::board::{Board, BoardError, Boards, Form, Listed, ListedSeat, Member, OpenBlocker, Pr, Table};
 use co_store::log::LogRow as _;
@@ -25,9 +24,10 @@ use co_store::publish::LOG;
 use co_store::raised::{Raised, RaisedId, Stands, TaskQuestions, TellsQuestions};
 use co_store::roster::{Change, Seating, Session, Sitter};
 use co_store::store::{Store, StoreError, Writer};
-use co_store::task::{LoadError, NoCarry, Round, Seated, Step, Task, Tasks as _, Turn, Who};
-use indexmap::IndexMap;
+use co_store::task::{LoadError, NoCarry, Round, Seated, Step, Tasks as _, Turn, Who};
 use serde::Deserialize;
+
+use crate::turns::{Case, On, id};
 
 type Outcome = Result<(), Box<dyn Error>>;
 
@@ -38,11 +38,6 @@ const FIRST: &str = "https://github.com/ada/company/pull/10";
 const HEAD: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 const OLD: &str = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
 const GROUPS: &[&[&str]] = &[&["developer"], &["security-auditor"]];
-
-/// A session's id: `local_` and the key the tests name it by.
-fn id(who: &str) -> String {
-    format!("local_{who}")
-}
 
 /// The moment `time` on the tests' day.
 fn at(time: &str) -> At {
@@ -68,110 +63,7 @@ fn standing(members: &[(&str, &str)]) -> Seating {
     }
 }
 
-/// What a verdict is on: its subject, the head it read and the review groups it requires.
-#[derive(Clone, Copy)]
-struct On<'o> {
-    subject: &'o str,
-    sha: Option<&'o str>,
-    required: &'o [&'o [&'o str]],
-}
-
-impl On<'_> {
-    /// PR 9 at `sha`, requiring `required`.
-    fn pr<'o>(sha: &'o str, required: &'o [&'o [&'o str]]) -> On<'o> {
-        On {
-            subject: URL,
-            sha: Some(sha),
-            required,
-        }
-    }
-
-    /// A verdict in `role` on this; on a PR it names its pass.
-    fn ballot(self, role: &str, decision: Decision) -> Verdict {
-        Verdict {
-            subject: subject(self.subject),
-            sha: self.sha.map(commit_id),
-            role: role.into(),
-            decision,
-            checks: Vec::new(),
-            note: String::new(),
-            required: self.required.iter().map(|group| strings(group)).collect(),
-            name: String::new(),
-            base_sha: None,
-            since: None,
-            since_bytes: 0,
-            unled: false,
-            findings: Vec::new(),
-            read: None,
-            since_base: None,
-        }
-    }
-}
-
-/// A task's log as the company's commands write it.
-struct Case {
-    events: Vec<Event>,
-    /// When the next event is written.
-    at: At,
-}
-
 impl Case {
-    /// A task's company: the manager, the author, a peer developer bound to it, a team lead, a security auditor who
-    /// agreed the route and an architect; the author linked PR 9 at 10:00.
-    fn new() -> Case {
-        let mut case = Case {
-            events: Vec::new(),
-            at: at("10:00"),
-        };
-        let created = Created {
-            title: "Gate dry run".into(),
-            repos: vec![REPO.into()],
-        };
-        case.by("manager", created).joined("manager");
-        let positions = [
-            ("developer", "developer", ""),
-            ("peer", "developer", "developer"),
-            ("team-lead", "team-lead", ""),
-            ("security-auditor", "security-auditor", ""),
-            ("architect", "architect", ""),
-        ];
-        for (who, role, reviews) in positions {
-            let assigned = co_core::Assigned {
-                role: role.into(),
-                member: id(who),
-                name: format!("dry-{who}"),
-                repo: None,
-                reviews: if reviews.is_empty() { String::new() } else { id(reviews) },
-            };
-            case.by("manager", assigned);
-        }
-        case.step("triage");
-        let routed = Routed {
-            route: RouteName::Direct,
-            answers: IndexMap::from([("security".to_owned(), true)]),
-            agree: vec!["security-auditor".into()],
-            note: String::new(),
-        };
-        case.by("manager", routed);
-        let route = On {
-            subject: "route",
-            sha: None,
-            required: &[],
-        };
-        case.cast("security-auditor", Decision::Approve, route);
-        case.step("execution").link("developer", URL);
-        case
-    }
-
-    fn by(&mut self, who: &str, body: impl Into<Body>) -> &mut Case {
-        self.events.push(Event {
-            at: self.at,
-            session: id(who),
-            body: body.into(),
-        });
-        self
-    }
-
     /// The events after this are written at `time`.
     fn at(&mut self, time: &str) -> &mut Case {
         self.at = at(time);
@@ -183,34 +75,6 @@ impl Case {
             claude_session: format!("claude-{who}"),
         };
         self.by(who, joined)
-    }
-
-    fn step(&mut self, step: &str) -> &mut Case {
-        let taken = StepTaken {
-            step: step.into(),
-            note: String::new(),
-        };
-        self.by("manager", taken)
-    }
-
-    fn link(&mut self, who: &str, url: &str) -> &mut Case {
-        let linked = PrLinked {
-            url: pull(url),
-            author: String::new(),
-        };
-        self.by(who, linked)
-    }
-
-    /// A verdict on PR 9 at `sha` in the role `who` holds on the task, requiring `required`.
-    fn verdict(&mut self, who: &str, decision: Decision, sha: &str, required: &[&[&str]]) -> &mut Case {
-        self.cast(who, decision, On::pr(sha, required))
-    }
-
-    /// A verdict on `on` in the role `who` holds on the task.
-    fn cast(&mut self, who: &str, decision: Decision, on: On<'_>) -> &mut Case {
-        let role = self.task().members.get(&id(who)).cloned().unwrap_or_default();
-        let verdict = on.ballot(&role, decision);
-        self.by(who, verdict)
     }
 
     /// `who` asks its team lead `what`.
@@ -225,10 +89,6 @@ impl Case {
             details: None,
         };
         self.by(who, blocker)
-    }
-
-    fn task(&self) -> Task {
-        Task::fold("T-0001", self.events.clone()).expect("a task")
     }
 
     fn listed(&self, standing: &Seating) -> Listed {
@@ -259,11 +119,13 @@ fn seat(group: &str, state: Seated, holders: &[&str]) -> ListedSeat {
 #[test]
 fn a_pr_shows_its_turn_missing_groups_and_rounds() {
     let mut case = Case::new();
-    case.at("10:01").verdict("peer", Decision::Changes, OLD, GROUPS);
+    case.at("10:01").verdict("peer", Decision::Changes, On::pr(OLD, GROUPS));
     case.at("10:02")
-        .verdict("security-auditor", Decision::Changes, OLD, GROUPS);
-    case.at("10:03").verdict("developer", Decision::Approve, HEAD, GROUPS);
-    case.at("10:04").verdict("peer", Decision::Approve, HEAD, GROUPS);
+        .verdict("security-auditor", Decision::Changes, On::pr(OLD, GROUPS));
+    case.at("10:03")
+        .verdict("developer", Decision::Approve, On::pr(HEAD, GROUPS));
+    case.at("10:04")
+        .verdict("peer", Decision::Approve, On::pr(HEAD, GROUPS));
     let shown = Pr {
         url: pull(URL),
         author: id("developer"),
@@ -308,10 +170,10 @@ fn each_required_group_shows_its_state_at_the_head_and_who_holds_it() {
         &["performance-engineer"],
     ];
     let mut case = Case::new();
-    case.verdict("security-auditor", Decision::Approve, OLD, required);
-    case.verdict("developer", Decision::Approve, HEAD, required);
-    case.verdict("peer", Decision::Approve, HEAD, required);
-    case.verdict("team-lead", Decision::Changes, HEAD, required);
+    case.verdict("security-auditor", Decision::Approve, On::pr(OLD, required));
+    case.verdict("developer", Decision::Approve, On::pr(HEAD, required));
+    case.verdict("peer", Decision::Approve, On::pr(HEAD, required));
+    case.verdict("team-lead", Decision::Changes, On::pr(HEAD, required));
     let perf = standing(&[("perf-1", "performance-engineer")]);
     let seats = vec![
         seat("developer", Seated::Approved, &["peer"]),
@@ -333,7 +195,7 @@ fn its_authors_own_position_is_nobodys_seat_unless_another_member_holds_it() {
             sha: Some(HEAD),
             required: GROUPS,
         };
-        case.cast(who, Decision::Approve, on);
+        case.verdict(who, Decision::Approve, on);
     }
     let peer = seat("developer", Seated::Approved, &["peer"]);
     let alone = standing(&[("security-auditor", "security-auditor")]);
@@ -352,8 +214,9 @@ const WRITTEN: &str = r#"{"id": "T-0001", "title": "Gate dry run", "step": "exec
 #[test]
 fn a_listed_task_writes_as_the_boards_document_and_reads_back() -> Outcome {
     let mut case = Case::new();
-    case.at("10:01").verdict("peer", Decision::Changes, OLD, GROUPS);
-    case.at("10:03").verdict("developer", Decision::Approve, HEAD, GROUPS);
+    case.at("10:01").verdict("peer", Decision::Changes, On::pr(OLD, GROUPS));
+    case.at("10:03")
+        .verdict("developer", Decision::Approve, On::pr(HEAD, GROUPS));
     case.at("10:05").block("developer", 1, "Which lock?");
     case.at("10:06").by(
         "manager",
@@ -936,7 +799,7 @@ fn the_board_reads_while_another_command_holds_the_store_lock() -> Outcome {
 #[test]
 fn the_board_writes_its_document() -> Outcome {
     let mut case = Case::new();
-    case.at("10:01").verdict("peer", Decision::Changes, OLD, GROUPS);
+    case.at("10:01").verdict("peer", Decision::Changes, On::pr(OLD, GROUPS));
     case.at("10:02").block("developer", 1, "Which lock?");
     case.at("10:06").by(
         "manager",

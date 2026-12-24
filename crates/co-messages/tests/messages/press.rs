@@ -12,6 +12,7 @@ use co_github::{Act, ActError, Acting, Before, MergeMethod, Seen};
 use co_messages::awaited::Item;
 use co_messages::button::fixed::Look;
 use co_messages::button::{Grade, LastFailure, Press, Ready, Shown, Stand};
+use co_messages::doubles::Password;
 use co_messages::members::{Reach, Staff};
 use co_messages::messages::ended::EndedBy;
 use co_messages::messages::mailroom::{History, Mailroom};
@@ -21,7 +22,6 @@ use co_messages::messages::record::{
 use co_messages::messages::room::{Mending, Room};
 use co_messages::msg::press::{Busy, Looks, NotPressed, Pressing};
 use co_messages::queue::HeldPr;
-use co_messages::send::Secrets;
 use co_store::roster::Directory;
 use co_store::store::Store;
 use jiff::Timestamp;
@@ -56,7 +56,7 @@ fn approval() -> Act {
     merge(true).steps().remove(0)
 }
 
-fn done() -> Seen {
+pub(crate) fn done() -> Seen {
     Seen::Done { link: None, by: None }
 }
 
@@ -130,15 +130,6 @@ pub struct Noon;
 impl Clock for Noon {
     fn now(&self) -> Timestamp {
         "2026-05-04T12:00:00Z".parse().expect("a time")
-    }
-}
-
-/// A text with the word `password` holds a credential.
-pub struct Password;
-
-impl Secrets for Password {
-    fn secret(&self, text: &str) -> Option<String> {
-        text.contains("password").then(|| "pass…".to_owned())
     }
 }
 
@@ -380,9 +371,7 @@ impl Page {
 
     /// What the manager was told, oldest first.
     fn told(&self) -> Vec<String> {
-        let written = self.pressing.room.read(Mailroom::written);
-        let messages = written.messages(BOSS).expect("the log reads");
-        messages.into_iter().map(|message| message.text).collect()
+        self.pressing.room.texts(BOSS).expect("the log reads")
     }
 }
 

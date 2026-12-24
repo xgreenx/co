@@ -6,6 +6,7 @@ use std::io::{self, Read};
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::sync::LazyLock;
 use std::sync::mpsc;
 use std::thread;
 use std::time::Duration;
@@ -13,6 +14,7 @@ use std::time::Duration;
 use co_core::{Build, Home, Pid, RoleSettings};
 use co_fixtures::Program;
 use co_fixtures::logs::Warnings;
+use co_fixtures::staff::hired;
 use co_fixtures::store::GitStore;
 use co_staff::profile::Profile;
 use co_staff::servers::WakeServers;
@@ -66,7 +68,7 @@ impl Fake {
         };
         let git = GitStore::open();
         let store = git.store();
-        Fake::log(&store, HIRED);
+        Fake::log(&store, &HIRED);
         Fake {
             dir,
             resume,
@@ -131,7 +133,8 @@ fn recording(result: &str) -> String {
     format!("printf '%s\\n' \"$@\" > \"$OUT/argv.$$\"\nenv > \"$OUT/env\"\nprintf '%s' '{result}'")
 }
 
-const HIRED: &str = r#"{"v": 1, "kind": "hired", "at": "2026-12-17T10:33:00+00:00", "session": "local_peer", "name": "dev-2", "role": "developer"}"#;
+static HIRED: LazyLock<String> =
+    LazyLock::new(|| hired("2026-12-17T10:33:00+00:00", "local_peer", "dev-2", "developer"));
 
 const PROMPT: &str = "1 unread company messages (M-0001). Run `co msg inbox`, act on them, and answer with `co msg send \
                       <sender> --body-file -`; a notice needs no answer.";

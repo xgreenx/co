@@ -13,13 +13,14 @@ use std::thread;
 use std::time::Duration;
 
 use co_core::daemon::{Caller, Handler, Reply, Route};
-use co_core::{At, Clock, CompanySession, HookRoom, MemberName, Refusal, RunRef, TaskId};
+use co_core::{At, CompanySession, HookRoom, MemberName, Refusal, RunRef};
+use co_fixtures::clock::StoppedAt;
 use co_fixtures::member_name;
 use co_messages::answer::{Answer, Asking, Identify, Served};
 use co_messages::envelope::{
     Delivery, EndedRoute, MessageId, PostAsk, PostRoute, Posted, PromptRoute, ReadRoute, WaitAsk,
 };
-use co_messages::members::{Reach, Staff};
+use co_messages::members::Reach;
 use co_messages::messages::mailroom::{History, Mailroom};
 use co_messages::messages::record::{Record, Sent, Switch};
 use co_messages::messages::room::Room;
@@ -29,13 +30,16 @@ use co_messages::msg::delivered::{Delivered, Deliveries, Underway};
 use co_messages::msg::prompt::{DELIVERED, Prompting, Starts, WAKE_HOLD};
 use co_messages::msg::reads::Reading;
 use co_messages::msg::wait::{GRACE, Heard, Hearing, LOOK, Wait};
-use co_messages::queue::{Item, OpenRoute, Owing};
+use co_messages::queue::{Item, OpenRoute};
 use co_session::session::SessionId;
 use co_store::roster::Directory;
 use jiff::{SignedDuration, Timestamp};
 use serde::Serialize;
 use serde_json::value::{RawValue, to_raw_value};
 use tempfile::TempDir;
+
+use crate::messages::numbered as id;
+use crate::resolve::{Fixed, OwesNone};
 
 const DEV: &str = "local_dev";
 const LEAD: &str = "local_lead";
@@ -62,10 +66,6 @@ const QUIET: Duration = Duration::from_secs(300);
 /// The moment every answer is asked at.
 fn now() -> Timestamp {
     "2026-12-18T08:00:00Z".parse().unwrap_or_else(|e| panic!("{e}"))
-}
-
-fn id(n: u32) -> MessageId {
-    format!("M-{n:04}").parse().unwrap_or_else(|e| panic!("{e}"))
 }
 
 /// Message `n` to the developer from `sender`, sent `ago` before [`now`].
@@ -115,28 +115,11 @@ fn directory() -> Directory {
     }
 }
 
-struct Fixed(Reach);
-
 /// Hears of no run.
 struct Untold;
 
 impl Starts for Untold {
     fn started(&self, _: &MemberName, _: &BTreeSet<RunRef>) {}
-}
-
-impl Staff for Fixed {
-    fn reach(&self) -> Result<Reach, Refusal> {
-        Ok(self.0.clone())
-    }
-}
-
-/// No member owes an answer on what it learned.
-struct OwesNone;
-
-impl Owing for OwesNone {
-    fn learned(&self, _: &str) -> Result<Vec<TaskId>, Refusal> {
-        Ok(Vec::new())
-    }
 }
 
 /// Counts the looks for new decisions of the developer.
@@ -166,14 +149,6 @@ impl Identify for As {
             member: DEV.parse().unwrap_or_else(|e| panic!("{e}")),
             session: self.0.parse().unwrap_or_else(|e| panic!("{e}")),
         })
-    }
-}
-
-struct Stopped(Timestamp);
-
-impl Clock for Stopped {
-    fn now(&self) -> Timestamp {
-        self.0
     }
 }
 
@@ -355,7 +330,7 @@ impl Desk {
             begun: Arc::clone(&self.begun),
             decisions: Arc::new(self.decisions.clone()),
             starts: Arc::new(Untold),
-            clock: Arc::new(Stopped(at)),
+            clock: Arc::new(StoppedAt(at)),
         }
     }
 
@@ -421,7 +396,7 @@ impl Desk {
             Arc::clone(&self.room),
             Arc::new(self.ear),
             Arc::clone(&self.deliveries),
-            Arc::new(Stopped(at)),
+            Arc::new(StoppedAt(at)),
             LOOK,
         );
         let asking = As(JOINED).asking(&CALLER).unwrap_or_else(|e| panic!("{e}"));
@@ -443,7 +418,7 @@ impl Desk {
             })),
             owing: Arc::new(OwesNone),
             deliveries: Arc::clone(&self.deliveries),
-            clock: Arc::new(Stopped(now())),
+            clock: Arc::new(StoppedAt(now())),
         }
     }
 

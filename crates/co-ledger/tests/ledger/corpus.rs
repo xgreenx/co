@@ -9,12 +9,14 @@ use std::error::Error;
 use std::fs;
 use std::path::PathBuf;
 
-use co_core::{Approvals, At, Build, Config, DecisionId, ReminderId, json_lines};
+use co_core::{Approvals, At, DecisionId, ReminderId, json_lines};
 use co_ledger::decisions::{Draft, Ledger, Reach, Said, Sorting};
 use co_ledger::{Day, Reminders, Signature};
 use co_store::log::LogRow as _;
 use co_store::store::Store;
 use serde::Deserialize;
+
+use crate::decisions::approvals;
 
 /// The store `CO_TASKS` names.
 fn tasks() -> PathBuf {
@@ -85,12 +87,6 @@ impl Replay {
             &self.failed[..self.failed.len().min(20)]
         );
     }
-}
-
-fn approvals() -> Approvals {
-    Config::load(&Build::compiled())
-        .expect("this checkout's build files load")
-        .approvals
 }
 
 /// A decisions log line by its kind: an added decision, which [`Ledger`] reads whole, or what a later line says of one.

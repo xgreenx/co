@@ -1,6 +1,7 @@
 //! What a member is shown of the owner's decisions: in its brief, on the task's page and as the board's count.
 
 use std::collections::BTreeMap;
+use std::error::Error;
 use std::fs;
 
 use co_core::company::OWNER;
@@ -8,8 +9,10 @@ use co_fixtures::logs::Warnings;
 use co_fixtures::tasks::REPO;
 use co_ledger::Projects;
 use co_ledger::decisions::PAGE;
+use co_ledger::decisions::{Decision, Ends, Level, Reach};
 use co_review::decided::Holdings as _;
 use co_review::plan::HandFile;
+use co_store::log::LogRow as _;
 use co_store::task::Step;
 
 use crate::fixture::{Desk, Outcome};
@@ -19,21 +22,40 @@ const PLAN: &str = "| task | owner | state |\n|---|---|---|\n| A. the lock | dry
 const ROW_A: &str = "| A. the lock | dry-developer | open |";
 
 impl Desk {
-    /// Records a decision per `(id, settles, reach)`, a reach as the log writes it and none for one nobody sorted; the
+    /// Records a decision per `(id, settles, reach)`, no reach for one nobody sorted; the
     /// owner's words of each are `words of <id>`.
-    fn decided(&self, decisions: &[(&str, &str, Option<&str>)]) -> Outcome {
+    fn decided(&self, decisions: &[(&str, &str, Option<Reach>)]) -> Outcome {
         let folder = self.store().root().join("decisions");
         fs::create_dir_all(&folder)?;
-        let lines = decisions.iter().map(|(id, settles, reach)| {
-            let reach = reach.map_or_else(String::new, |reach| format!(r#", "reach": {reach}"#));
-            format!(
-                r#"{{"v": 1, "kind": "added", "id": "{id}", "at": "2026-12-01T10:00:00+00:00", "said": "2026-12-01", "words": "words of {id}", "settles": "{settles}", "task": "{task}", "source": ".tasks/{task}/intake.md:1", "supersedes": ""{reach}}}
-"#,
-                task = self.task,
-            )
-        });
-        fs::write(folder.join("events.jsonl"), lines.collect::<String>())?;
+        let mut lines = String::new();
+        for (id, settles, reach) in decisions {
+            let decision = Decision {
+                id: id.parse()?,
+                at: "2026-12-01T10:00:00+00:00".parse()?,
+                said: "2026-12-01".parse()?,
+                words: format!("words of {id}"),
+                settles: (*settles).to_owned(),
+                task: Some(self.task.clone()),
+                source: format!(".tasks/{}/intake.md:1", self.task).parse()?,
+                supersedes: None,
+                reach: reach.clone(),
+                keeps: None,
+                word: None,
+                asked: None,
+            };
+            lines += &(decision.log_line().line()? + "\n");
+        }
+        fs::write(folder.join("events.jsonl"), lines)?;
         Ok(())
+    }
+
+    /// The reach of a decision for `rows` of the task, or all of it for none, until `ends`.
+    fn reach(&self, rows: &[&str], ends: Ends) -> Outcome<Reach> {
+        let level = Level::Task {
+            task: self.task.parse()?,
+            rows: rows.iter().map(|row| row.parse()).collect::<Result<_, _>>()?,
+        };
+        Ok(Reach::of(level, ends)?)
     }
 
     /// The staffed task with its plan of two rows, a decision for each, one for the whole task, one for its
@@ -41,25 +63,19 @@ impl Desk {
     fn with_decisions() -> Outcome<Desk> {
         let desk = Desk::open()?;
         fs::write(desk.path("plan.md"), PLAN)?;
-        let task = &desk.task;
-        let of = |rows: &str, ends: &str| {
-            format!(r#"{{"level": {{"task": {{"task": "{task}", "rows": [{rows}]}}}}, "ends": "{ends}"}}"#)
-        };
         desk.decided(&[
-            ("P-0001", "the lock is brass", Some(&of(r#""A""#, "rows"))),
-            ("P-0002", "the door is open", Some(&of(r#""B""#, "rows"))),
-            ("P-0003", "no key leaves the shop", Some(&of("", "task"))),
+            ("P-0001", "the lock is brass", Some(desk.reach(&["A"], Ends::Rows)?)),
+            ("P-0002", "the door is open", Some(desk.reach(&["B"], Ends::Rows)?)),
+            ("P-0003", "no key leaves the shop", Some(desk.reach(&[], Ends::Task)?)),
             (
                 "P-0004",
                 "a tag before each release",
-                Some(&format!(
-                    r#"{{"level": {{"repository": "{REPO}"}}, "ends": "replaced"}}"#
-                )),
+                Some(Reach::of(Level::Repository(REPO.parse()?), Ends::Replaced)?),
             ),
             (
                 "P-0005",
                 "nobody works on Sunday",
-                Some(r#"{"level": "company", "ends": "replaced"}"#),
+                Some(Reach::of(Level::Company, Ends::Replaced)?),
             ),
             ("P-0006", "the shop is blue", None),
         ])?;
@@ -97,7 +113,7 @@ fn the_page_moves_a_decision_to_over_as_its_row_and_its_task_close() -> Outcome 
     let done = PLAN.replace("| dry-developer | open |", "| dry-developer | done |");
     co.plan(&desk.rewrite(HandFile::Plan, &done, Some(PLAN)))?;
     assert_eq!(over(&desk.file(PAGE.name())), ["P-0001"]);
-    let counts = || Ok::<_, Box<dyn std::error::Error>>(desk.store().holding_counts(&Projects::of(co.build)?)?);
+    let counts = || Ok::<_, Box<dyn Error>>(desk.store().holding_counts(&Projects::of(co.build)?)?);
     assert_eq!(counts()?, BTreeMap::from([(desk.task.clone(), 2)]));
     desk.co("manager").step(&desk.task, Step::Done, "stopped: dry run")?;
     assert_eq!(over(&desk.file(PAGE.name())), ["P-0001", "P-0002", "P-0003"]);
@@ -109,15 +125,10 @@ fn the_page_moves_a_decision_to_over_as_its_row_and_its_task_close() -> Outcome 
 #[test]
 fn a_decision_ends_by_the_day_the_store_tells() -> Outcome {
     let desk = Desk::open()?;
-    let until = |day: &str| {
-        format!(
-            r#"{{"level": {{"task": {{"task": "{}", "rows": []}}}}, "ends": {{"on": "{day}"}}}}"#,
-            desk.task
-        )
-    };
+    let until = |day: &str| desk.reach(&[], Ends::On(day.parse()?));
     desk.decided(&[
-        ("P-0001", "the lock is brass", Some(&until("2026-12-16"))),
-        ("P-0002", "the door is open", Some(&until("2026-12-17"))),
+        ("P-0001", "the lock is brass", Some(until("2026-12-16")?)),
+        ("P-0002", "the door is open", Some(until("2026-12-17")?)),
     ])?;
     let projects = Projects::of(desk.co("manager").build)?;
     assert_eq!(

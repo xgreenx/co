@@ -1,16 +1,15 @@
 //! What a passkey has to say before it counts.
 
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 
 use co_core::Way;
+use co_fixtures::clock::Hands;
 use co_messages::button::Mark;
 use co_messages::door::{Encoded, Made, Passkey, PasskeyError, PasskeyKey, Passkeys, Purpose, Signed, Told};
 use jiff::SignedDuration;
 use p256::ecdsa::signature::Signer as _;
 use p256::ecdsa::{DerSignature, SigningKey};
 use sha2::{Digest as _, Sha256};
-
-use crate::door::Hands;
 
 pub(crate) const PAGE: &str = "mac.example:8443";
 /// The same page for whoever comes over the internet.
@@ -113,7 +112,7 @@ struct Page {
 
 impl Page {
     fn new() -> Page {
-        let clock = Arc::new(Hands(Mutex::new("2026-12-18T12:00:00Z".parse().expect("a moment"))));
+        let clock = Arc::new(Hands::at("2026-12-18T12:00:00Z".parse().expect("a moment")));
         let host = PAGE.parse().expect("a host");
         Page {
             passkeys: Passkeys::new(&host, clock.clone()).expect("random bytes"),
@@ -198,7 +197,7 @@ fn a_challenge_counts_for_what_it_was_given_for_and_for_two_minutes() {
     );
 
     let late = page.asks(&Purpose::SignIn);
-    *page.clock.0.lock().expect("the clock") += SignedDuration::from_mins(2);
+    page.clock.pass(SignedDuration::from_mins(2));
     assert_eq!(show(&late, &Purpose::SignIn), Err(PasskeyError::Over));
 }
 

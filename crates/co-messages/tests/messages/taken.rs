@@ -83,7 +83,7 @@ fn the_owner_s_word_is_answered_and_not_marked() {
     let sent = Sent {
         id: word,
         sender: "W-0001".to_owned(),
-        ..desk.logged(desk.send(LEAD, "me", "which base?"))
+        ..desk.room.logged(desk.send(LEAD, "me", "which base?"))
     };
     desk.room.add(vec![Record::Sent(sent)]).expect("an append");
     let refused = desk.taken(ME, word).expect_err("refused");

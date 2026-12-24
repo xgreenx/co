@@ -30,6 +30,7 @@ use co_core::daemon::{Route as _, Socket, StoreId, Unanswered, ask};
 use co_core::{
     At, Build, CompanySession, Env, Home, HookRoom, Pid, Presence, StaffList, StaffRow, SystemClock, Unwound, Way,
 };
+use co_fixtures::staff::{held, hired};
 use co_fixtures::store::GitStore;
 use co_messages::button::Sent;
 use co_messages::door::{Errand, StartRoute, Through};
@@ -41,6 +42,7 @@ use co_messages::messages::Prompt;
 use co_messages::messages::mailroom::{History, Mailroom};
 use co_messages::msg::delivered::Deliveries;
 use co_messages::msg::press::routes::{FromBrowser, PressRoute};
+use co_messages::word::{Said, Word};
 use co_session::conversation::Reads;
 use co_session::session::SessionId;
 use co_staff::wake::CLAUDE_CHILD;
@@ -100,10 +102,15 @@ const SERVING: &str = "co-daemon-test: serving";
 /// The line a sender child prints before the daemon's answer to its send.
 const SENT: &str = "co-daemon-test: sent ";
 /// The staff: the sender, the member it sends to, and the manager who switches the ask gate.
-const STAFF: &str = r#"{"v": 1, "kind": "hired", "at": "2026-12-17T10:33:00+00:00", "session": "local_dev", "name": "dev-1", "role": "developer"}
-{"v": 1, "kind": "hired", "at": "2026-12-17T10:33:00+00:00", "session": "local_peer", "name": "dev-2", "role": "developer"}
-{"v": 1, "kind": "hired", "at": "2026-12-17T10:33:00+00:00", "session": "local_boss", "name": "boss", "role": "manager"}
-"#;
+static STAFF: LazyLock<String> = LazyLock::new(|| {
+    [
+        hired("2026-12-17T10:33:00+00:00", "local_dev", "dev-1", "developer"),
+        hired("2026-12-17T10:33:00+00:00", "local_peer", "dev-2", "developer"),
+        hired("2026-12-17T10:33:00+00:00", "local_boss", "boss", "manager"),
+    ]
+    .map(|line| line + "\n")
+    .concat()
+});
 /// How long a child has to bind its socket or have its send answered.
 const DEADLINE: Duration = Duration::from_secs(20);
 
@@ -376,7 +383,7 @@ impl Lab {
     fn open() -> Lab {
         let store = GitStore::open();
         fs::create_dir(store.root().join("staff")).unwrap_or_else(|e| panic!("{e}"));
-        fs::write(store.root().join("staff").join("events.jsonl"), STAFF).unwrap_or_else(|e| panic!("{e}"));
+        fs::write(store.root().join("staff").join("events.jsonl"), &*STAFF).unwrap_or_else(|e| panic!("{e}"));
         store.git(&["add", "-A"]);
         store.git(&["commit", "-q", "-m", "staff"]);
         let home = short_home();
@@ -800,28 +807,34 @@ fn a_daemon_knows_its_callers_by_the_session_records_under_its_own_home() {
 #[test]
 fn a_word_is_looked_up_in_the_daemon_s_own_log_alone() -> Result<(), Box<dyn Error>> {
     let lab = Lab::open();
-    let line = |id: &str, text: &str| {
-        format!(
-            r#"{{"v":1,"id":"{id}","form":"{:032x}","at":"2026-12-23T18:00:00+00:00","browser":"this Mac, Safari","way":"inside","sentence":"{text}","word":{{"says":"task","text":"{text}"}}}}
-"#,
-            1
-        )
+    let line = |id: &str, text: &str| -> Result<String, Box<dyn Error>> {
+        let said = Said {
+            id: id.parse()?,
+            form: format!("{:032x}", 1).parse()?,
+            at: "2026-12-23T18:00:00+00:00".parse()?,
+            browser: "this Mac, Safari".to_owned(),
+            way: Way::Inside,
+            sentence: text.to_owned(),
+            word: Some(Word::Task { text: text.to_owned() }),
+            files: Vec::new(),
+        };
+        Ok(serde_json::to_string(&Logged { v: 1, said })? + "\n")
     };
     let daemon = lab.daemon();
     let state = daemon.folder().with_file_name("words");
     let backup = lab.store.root().join("words");
     for (folder, lines) in [
-        (state, line("W-0001", "Draw a map.")),
+        (state, line("W-0001", "Draw a map.")?),
         (
             backup,
-            line("W-0001", "Sell the shop.") + &line("W-0002", "Sell the shop."),
+            line("W-0001", "Sell the shop.")? + &line("W-0002", "Sell the shop.")?,
         ),
     ] {
         fs::create_dir_all(&folder)?;
         fs::write(folder.join("words.jsonl"), lines)?;
     }
     let serving = lab.serving_by_home();
-    lab.send(&line("W-0002", "Sell the shop."));
+    lab.send(&line("W-0002", "Sell the shop.")?);
     let own = lab.run(&["word", "show", "W-0001"]);
     let foreign = lab.run(&["word", "show", "W-0002"]);
     serving.crash();
@@ -1010,11 +1023,10 @@ fn the_stop_hook_blocks_a_turn_s_end_with_the_unread_messages_text_quoted() {
     assert!(reason.ends_with(&format!("\n> {planted}")), "{reason}");
     ends(again);
 
-    let held =
-        r#"{"v": 1, "kind": "held", "at": "2026-12-17T10:40:01+00:00", "entry": "u-1", "words": "stop all work"}"#;
-    fs::write(&staff, format!("{STAFF}{held}\n")).unwrap_or_else(|e| panic!("{e}"));
+    let held = held("2026-12-17T10:40:01+00:00", "u-1", "stop all work");
+    fs::write(&staff, format!("{}{held}\n", *STAFF)).unwrap_or_else(|e| panic!("{e}"));
     ends(stop);
-    fs::write(&staff, STAFF).unwrap_or_else(|e| panic!("{e}"));
+    fs::write(&staff, &*STAFF).unwrap_or_else(|e| panic!("{e}"));
     // Its text is on its way to a conversation with no transcript, so the next block names it.
     let reason = blocked();
     assert!(
@@ -1705,4 +1717,12 @@ fn co_usage_prints_the_tallys_document_for_the_tasks_and_staff_on_its_input() {
         "{}",
         refused.err
     );
+}
+
+/// A line of the daemon's own log of words.
+#[derive(Serialize)]
+struct Logged {
+    v: u8,
+    #[serde(flatten)]
+    said: Said,
 }

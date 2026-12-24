@@ -2,14 +2,28 @@
 //! prints from the answer; a wait and an inbox across a daemon's restart, on a real socket; and the co binary's
 //! wait, refused as the build before the last `co update`, running the binary that update built.
 
+use std::cell::RefCell;
+use std::collections::VecDeque;
+use std::fs;
+use std::io::{self, BufRead, BufReader, Write};
+use std::os::unix::fs::symlink;
+use std::os::unix::net::UnixStream;
+use std::path::{Path, PathBuf};
+use std::process::{Child, Command, ExitCode, Stdio};
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::mpsc;
+use std::thread;
+use std::time::Duration;
+
 use clap::Parser;
 use co_cli::NO;
 use co_cli::cmd::msg::{
     BodyFile, EmptyPlaces, Inbox, Mail, MarkRead, Msg, Opener, Prompt, Send, Show, Since, Take, Timeout, Unread, Wait,
 };
 use co_core::company::OWNER;
-use co_core::daemon::{Daemon, Reply, Request, Route, Socket, Stamp, StoreId, Unanswered};
+use co_core::daemon::{Daemon, Reply, Request, Route, Stamp, StoreId, Unanswered};
 use co_core::{Build, CompanySession, Config, Group, Home, MergeTable, PullRequestRef, Refusal, Sha};
+use co_fixtures::daemon::Played;
 use co_fixtures::github::{Batch, FakeGitHub, REPO, Repo as _, ci_at};
 use co_fixtures::store::GitStore;
 use co_fixtures::tasks::commit_id;
@@ -25,18 +39,6 @@ use co_sys::Process;
 use serde::Serialize;
 use serde::de::IgnoredAny;
 use serde_json::value::{RawValue, to_raw_value};
-use std::cell::RefCell;
-use std::collections::VecDeque;
-use std::fs;
-use std::io::{self, BufRead, BufReader, Write};
-use std::os::unix::fs::symlink;
-use std::os::unix::net::{UnixListener, UnixStream};
-use std::path::{Path, PathBuf};
-use std::process::{Child, Command, ExitCode, Stdio};
-use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::mpsc;
-use std::thread;
-use std::time::Duration;
 use tempfile::TempDir;
 
 use crate::ran::short_home;
@@ -424,68 +426,142 @@ fn a_merge_line_names_the_main_its_head_merged_in_after_main_moved_past_it() {
     assert_eq!(outgoing, want);
 }
 
-/// Sends a merge line of [`REPO`]'s pull request 7 whose text is `text`, with `fill` giving GitHub what it shows of the
-/// link at the head; answers what the manager and the author read after `merges by`. The line keeps each run it
-/// says it does not name. Break: send it without them.
-fn line_told(name: &str, text: &str, fill: impl Fn(&mut FakeGitHub, &str, &str) + 'static) -> (String, String) {
-    let (outgoing, out) = line_sent(name, text, 40, None, fill);
-    let line = outgoing.merge.expect("a merge line");
-    let says = |run: &String| outgoing.text.contains(&format!("does not hold the words `{run}`"));
-    assert_eq!(
-        line.unnamed.iter().flatten().count(),
-        outgoing.text.matches("does not hold the words").count()
-    );
-    assert!(line.unnamed.iter().flatten().all(says), "{:?}", line.unnamed);
-    let after = |all: &str| {
-        let (_, rest) = all.split_once("merges by squash\n").expect("the merge method");
-        rest.to_owned()
-    };
-    (after(&outgoing.text), after(&out))
+/// A merge line of [`REPO`]'s pull request 7.
+#[derive(Clone)]
+struct Merging<'a> {
+    /// The name of its body file.
+    name: &'a str,
+    text: &'a str,
+    /// How many digits of the head it names.
+    digits: usize,
+    joint: bool,
+    /// What merges before it, where its author lets it merge by itself.
+    by_itself: Option<Vec<PullRequestRef>>,
 }
 
-/// Sends that merge line, with the first `digits` of the head and `by_itself` its author's word on it; answers the
-/// message the daemon gets and what the author reads.
-fn line_sent(
-    name: &str,
-    text: &str,
-    digits: usize,
-    by_itself: Option<Vec<PullRequestRef>>,
-    fill: impl Fn(&mut FakeGitHub, &str, &str) + 'static,
-) -> (Outgoing, String) {
-    let (repo, head, _) = merged_main_then_main_moved();
-    let sent = SentTo {
-        id: id("M-74012"),
-        to: vec![recipient("manager", false)],
-        unopened: Vec::new(),
-        passed_over: Vec::new(),
-        question: None,
-        line: None,
-    };
-    let clone = repo.path().to_owned();
-    let url = format!("https://github.com/{REPO}/pull/7");
-    let pr = url.parse().expect("a PR");
-    let shown = head.clone();
-    let member = Member::with(Scripted::new().then(&sent)).reading(move || {
-        let mut github = FakeGitHub::cloned(&clone);
-        fill(&mut github, &url, &shown);
-        github
-    });
-    let send = Send {
-        to: "manager".to_owned(),
-        body_file: body(name, text),
-        notice: false,
-        no_deadline: false,
-        re: None,
-        ask: false,
-        merge: Some(pr),
-        sha: Some(head[..digits].to_owned()),
-        joint: false,
-        by_itself: by_itself.is_some(),
-        after: by_itself.unwrap_or_default(),
-    };
-    let ran = member.run(Msg::Send(send)).expect("the send answers");
-    let (outgoing, _) = member.daemon.asked::<SendRoute>(0);
-    (outgoing, ran.out)
+impl<'a> Merging<'a> {
+    /// The line of one request, which names its whole head.
+    fn of(name: &'a str, text: &'a str) -> Merging<'a> {
+        Merging {
+            name,
+            text,
+            digits: 40,
+            joint: false,
+            by_itself: None,
+        }
+    }
+
+    /// The command that sends it, for `pr` at `head`.
+    fn send(&self, pr: PullRequestRef, head: &str) -> Msg {
+        Msg::Send(Send {
+            to: "manager".to_owned(),
+            body_file: body(self.name, self.text),
+            notice: false,
+            no_deadline: false,
+            re: None,
+            ask: false,
+            merge: Some(pr),
+            sha: Some(head[..self.digits].to_owned()),
+            joint: self.joint,
+            by_itself: self.by_itself.is_some(),
+            after: self.by_itself.clone().unwrap_or_default(),
+        })
+    }
+
+    /// Sends it, with `fill` giving GitHub what it shows of the
+    /// link at the head; answers what the manager and the author read after `merges by`. The line keeps each run it
+    /// says it does not name. Break: send it without them.
+    fn told(&self, fill: impl Fn(&mut FakeGitHub, &str, &str) + 'static) -> (String, String) {
+        let (outgoing, out) = self.sent(fill);
+        let line = outgoing.merge.expect("a merge line");
+        let says = |run: &String| outgoing.text.contains(&format!("does not hold the words `{run}`"));
+        assert_eq!(
+            line.unnamed.iter().flatten().count(),
+            outgoing.text.matches("does not hold the words").count()
+        );
+        assert!(line.unnamed.iter().flatten().all(says), "{:?}", line.unnamed);
+        let after = |all: &str| {
+            let (_, rest) = all.split_once("merges by squash\n").expect("the merge method");
+            rest.to_owned()
+        };
+        (after(&outgoing.text), after(&out))
+    }
+
+    /// Sends it, with `fill` giving GitHub what it shows of the link at the head; answers the message the daemon gets and
+    /// what the author reads.
+    fn sent(&self, fill: impl Fn(&mut FakeGitHub, &str, &str) + 'static) -> (Outgoing, String) {
+        let (repo, head, _) = merged_main_then_main_moved();
+        let sent = SentTo {
+            id: id("M-74012"),
+            to: vec![recipient("manager", false)],
+            unopened: Vec::new(),
+            passed_over: Vec::new(),
+            question: None,
+            line: None,
+        };
+        let clone = repo.path().to_owned();
+        let url = format!("https://github.com/{REPO}/pull/7");
+        let pr = url.parse().expect("a PR");
+        let shown = head.clone();
+        let member = Member::with(Scripted::new().then(&sent)).reading(move || {
+            let mut github = FakeGitHub::cloned(&clone);
+            fill(&mut github, &url, &shown);
+            github
+        });
+        let ran = member.run(self.send(pr, &head)).expect("the send answers");
+        let (outgoing, _) = member.daemon.asked::<SendRoute>(0);
+        (outgoing, ran.out)
+    }
+
+    /// Sends it with 3 at a commit it holds and 4 at one it doesn't, its missing reviews what `places` tells: what the
+    /// manager reads, and what the author reads after the checks.
+    fn places_told(
+        &self,
+        places: impl Fn(&PullRequestRef, &Sha) -> Result<Option<Vec<Group>>, Refusal> + 'static,
+    ) -> (String, String) {
+        let (repo, head, held) = merged_main_then_main_moved();
+        let later = repo.path().run(&["rev-parse", "refs/heads/main"]);
+        let sent = SentTo {
+            id: id(&format!("M-{}", 74013)),
+            to: vec![recipient("manager", false)],
+            unopened: Vec::new(),
+            passed_over: Vec::new(),
+            question: None,
+            line: None,
+        };
+        let clone = repo.path().to_owned();
+        let shown = head.clone();
+        let member = Member::with(Scripted::new().then(&sent))
+            .reading(move || {
+                let mut github = FakeGitHub::cloned(&clone);
+                for (number, head) in [(7, &shown), (3, &held), (4, &later)] {
+                    let ci = ci_at(head, Some(RollupState::Success), "feature", "main");
+                    github.ci.insert(part(number).to_string(), ci);
+                }
+                github.add(&part(7).to_string(), "", &[]);
+                github
+            })
+            .lacking(places);
+        let ran = member.run(self.send(part(7), &head)).expect("the send answers");
+        assert_eq!(ran.code, ExitCode::SUCCESS);
+        let (outgoing, _) = member.daemon.asked::<SendRoute>(0);
+        let (_, author) = ran.out.split_once("checks: passed\n").expect("the checks");
+        (outgoing.text, author.to_owned())
+    }
+
+    /// What the manager and the author read after the checks, which passed, with GitHub listing `files` as what the pull
+    /// request changes, or refusing the list for none.
+    fn runs_told(&self, files: Option<&'static [&'static str]>) -> (String, String) {
+        let (manager, author) = self.told(move |github, url, head| {
+            if let Some(files) = files {
+                github.add(url, "", files);
+            }
+            let ci = ci_at(head, Some(RollupState::Success), "feature", "main");
+            github.ci.insert(url.to_owned(), ci);
+        });
+        let after = |all: String| all.strip_prefix("checks: passed\n").expect("the checks").to_owned();
+        (after(manager), after(author))
+    }
 }
 
 /// Break: leave `by_itself` out of the ask, and the log keeps no word of it; leave it out of the text, and the manager
@@ -508,7 +584,11 @@ fn a_line_that_merges_by_itself_says_so_and_names_what_merges_first() {
         ),
     ];
     for (after, says) in cases {
-        let (outgoing, out) = line_sent("by-itself", "Reviewed.\n", 40, Some(after.clone()), |_, _, _| {});
+        let (outgoing, out) = Merging {
+            by_itself: Some(after.clone()),
+            ..Merging::of("by-itself", "Reviewed.\n")
+        }
+        .sent(|_, _, _| {});
         let line = outgoing.merge.expect("a merge line");
         assert_eq!(line.by_itself, Some(ByItself { after }));
         for read in [&outgoing.text, &out] {
@@ -547,58 +627,6 @@ fn groups(roles: &[&str]) -> Vec<Group> {
     roles.iter().map(|role| vec![(*role).to_owned()]).collect()
 }
 
-/// Sends a merge line of [`REPO`]'s pull request 7, with 3 at a commit it holds and 4 at one it doesn't, whose text is
-/// `text` and whose missing reviews are what `places` tells: what the manager reads, and what the author reads after the
-/// checks.
-fn places_told(
-    name: &str,
-    text: &str,
-    joint: bool,
-    places: impl Fn(&PullRequestRef, &Sha) -> Result<Option<Vec<Group>>, Refusal> + 'static,
-) -> (String, String) {
-    let (repo, head, held) = merged_main_then_main_moved();
-    let later = repo.path().run(&["rev-parse", "refs/heads/main"]);
-    let sent = SentTo {
-        id: id(&format!("M-{}", 74013)),
-        to: vec![recipient("manager", false)],
-        unopened: Vec::new(),
-        passed_over: Vec::new(),
-        question: None,
-        line: None,
-    };
-    let clone = repo.path().to_owned();
-    let shown = head.clone();
-    let member = Member::with(Scripted::new().then(&sent))
-        .reading(move || {
-            let mut github = FakeGitHub::cloned(&clone);
-            for (number, head) in [(7, &shown), (3, &held), (4, &later)] {
-                let ci = ci_at(head, Some(RollupState::Success), "feature", "main");
-                github.ci.insert(part(number).to_string(), ci);
-            }
-            github.add(&part(7).to_string(), "", &[]);
-            github
-        })
-        .lacking(places);
-    let send = Send {
-        to: "manager".to_owned(),
-        body_file: body(name, text),
-        notice: false,
-        no_deadline: false,
-        re: None,
-        ask: false,
-        merge: Some(part(7)),
-        sha: Some(head[..12].to_owned()),
-        joint,
-        by_itself: false,
-        after: Vec::new(),
-    };
-    let ran = member.run(Msg::Send(send)).expect("the send answers");
-    assert_eq!(ran.code, ExitCode::SUCCESS);
-    let (outgoing, _) = member.daemon.asked::<SendRoute>(0);
-    let (_, author) = ran.out.split_once("checks: passed\n").expect("the checks");
-    (outgoing.text, author.to_owned())
-}
-
 /// The pull request `number` of [`REPO`].
 fn part(number: u64) -> PullRequestRef {
     format!("https://github.com/{REPO}/pull/{number}")
@@ -630,7 +658,11 @@ fn a_merge_line_goes_out_and_tells_its_author_alone_which_reviews_are_missing() 
         ),
     ];
     for (name, read, told) in cases {
-        let (manager, author) = places_told(name, "Reviewed.\n", false, move |pr, _| {
+        let (manager, author) = Merging {
+            digits: 12,
+            ..Merging::of(name, "Reviewed.\n")
+        }
+        .places_told(move |pr, _| {
             assert_eq!(*pr, part(7));
             read()
         });
@@ -643,7 +675,12 @@ fn a_merge_line_goes_out_and_tells_its_author_alone_which_reviews_are_missing() 
 #[test]
 fn a_joint_line_names_what_each_request_it_holds_lacks() {
     let text = format!("Joins {}, {} and {0}; {} waits.\n", part(3), part(7), part(4));
-    let (_, author) = places_told("places-joint", &text, true, |_, _| Ok(Some(groups(&["developer"]))));
+    let (_, author) = Merging {
+        digits: 12,
+        joint: true,
+        ..Merging::of("places-joint", &text)
+    }
+    .places_told(|_, _| Ok(Some(groups(&["developer"]))));
     assert_eq!(author, format!("still empty on {}: developer; ask one\n", part(3)));
 }
 
@@ -651,23 +688,14 @@ fn a_joint_line_names_what_each_request_it_holds_lacks() {
 #[test]
 fn a_joint_line_that_links_no_request_it_holds_says_so() {
     let text = format!("Joins {} and {}.\n", part(7), part(4));
-    let (_, author) = places_told("places-unlinked", &text, true, |_, _| Ok(Some(Vec::new())));
+    let (_, author) = Merging {
+        digits: 12,
+        joint: true,
+        ..Merging::of("places-unlinked", &text)
+    }
+    .places_told(|_, _| Ok(Some(Vec::new())));
     let told = "cannot tell which reviews are missing: the text links no request this head holds\n";
     assert_eq!(author, told);
-}
-
-/// What the manager and the author read after the checks, which passed, with GitHub listing `files` as what the pull
-/// request changes, or refusing the list for none.
-fn runs_told(name: &str, files: Option<&'static [&'static str]>, text: &str) -> (String, String) {
-    let (manager, author) = line_told(name, text, move |github, url, head| {
-        if let Some(files) = files {
-            github.add(url, "", files);
-        }
-        let ci = ci_at(head, Some(RollupState::Success), "feature", "main");
-        github.ci.insert(url.to_owned(), ci);
-    });
-    let after = |all: String| all.strip_prefix("checks: passed\n").expect("the checks").to_owned();
-    (after(manager), after(author))
 }
 
 /// A merge line says how the head's required checks stand, to the manager and its author alike, and goes out however
@@ -679,7 +707,7 @@ fn a_merge_line_says_how_the_required_checks_stand() {
     type Change = fn(&mut Ci);
     const HELD: &str = "the manager can't merge this yet\n";
     let told = |name: &str, change: Change| {
-        line_told(name, "Reviewed.\n", move |github, url, head| {
+        Merging::of(name, "Reviewed.\n").told(move |github, url, head| {
             github.add(url, "", &["src/main.rs"]);
             let mut ci = ci_at(head, Some(RollupState::Pending), "feature", "main");
             change(&mut ci);
@@ -718,7 +746,7 @@ fn a_merge_line_says_how_the_required_checks_stand() {
         assert_eq!(manager, format!("checks: {stands}\nReviewed.\n"));
         assert_eq!(author, format!("checks: {stands}\n{held}"));
     }
-    let (manager, author) = line_told("checks-unread", "Reviewed.\n", |github, url, _| {
+    let (manager, author) = Merging::of("checks-unread", "Reviewed.\n").told(|github, url, _| {
         github.add(url, "", &["src/main.rs"]);
         github.failing.insert(Batch::Checks);
     });
@@ -730,7 +758,7 @@ fn a_merge_line_says_how_the_required_checks_stand() {
 /// Break: compare the text with no table, or refuse the send.
 #[test]
 fn a_merge_line_that_names_no_asked_run_is_sent_and_says_so() {
-    let (manager, author) = runs_told("merge-no-run", Some(&["build/roles.toml"]), "Checks pass.\n");
+    let (manager, author) = Merging::of("merge-no-run", "Checks pass.\n").runs_told(Some(&["build/roles.toml"]));
     let told = format!("does not hold the words `{RUN}`, the run approvals.toml asks for the files it changes\n");
     assert_eq!(author, told);
     assert_eq!(manager, format!("{told}Checks pass.\n"));
@@ -740,7 +768,11 @@ fn a_merge_line_that_names_no_asked_run_is_sent_and_says_so() {
 /// Break: look them up at the head the pull request has moved to.
 #[test]
 fn a_short_head_of_a_request_that_moved_on_says_why_no_review_is_named() {
-    let (outgoing, author) = line_sent("short-moved", "Reviewed.\n", 12, None, |github, url, head| {
+    let (outgoing, author) = Merging {
+        digits: 12,
+        ..Merging::of("short-moved", "Reviewed.\n")
+    }
+    .sent(|github, url, head| {
         github.add(url, "", &["src/main.rs"]);
         let mut ci = ci_at(head, Some(RollupState::Success), "feature", "main");
         ci.head = commit_id("77aa");
@@ -756,7 +788,7 @@ fn a_short_head_of_a_request_that_moved_on_says_why_no_review_is_named() {
 /// A file moved out of a path that asks for a run changes that path too. Break: compare the new paths alone.
 #[test]
 fn a_merge_line_names_the_run_a_moved_files_old_path_asks() {
-    let (manager, author) = line_told("merge-moved", "Checks pass.\n", |github, url, head| {
+    let (manager, author) = Merging::of("merge-moved", "Checks pass.\n").told(|github, url, head| {
         github.add(url, "", &["docs/roles.toml"]);
         github
             .renamed
@@ -775,7 +807,7 @@ fn a_merge_line_names_the_run_a_moved_files_old_path_asks() {
 #[test]
 fn a_merge_line_that_names_the_asked_run_says_no_more() {
     let text = format!("`{RUN}`: 45 passed.\n");
-    let (manager, author) = runs_told("merge-run", Some(&["build/roles.toml"]), &text);
+    let (manager, author) = Merging::of("merge-run", &text).runs_told(Some(&["build/roles.toml"]));
     assert_eq!(author, "");
     assert_eq!(manager, text);
 }
@@ -784,7 +816,7 @@ fn a_merge_line_that_names_the_asked_run_says_no_more() {
 /// as a change of no file.
 #[test]
 fn a_merge_line_whose_files_do_not_read_is_sent_and_says_so() {
-    let (manager, author) = runs_told("merge-unread", None, "Checks pass.\n");
+    let (manager, author) = Merging::of("merge-unread", "Checks pass.\n").runs_told(None);
     let start = "may lack a run approvals.toml asks for: cannot read the files it changes: ";
     assert!(author.starts_with(start), "{author}");
     assert_eq!(manager, format!("{author}Checks pass.\n"));
@@ -1639,60 +1671,12 @@ fn inbox() -> Msg {
 /// How long the test's daemon takes from its stop to its bind.
 const START: Duration = Duration::from_millis(200);
 
-/// A daemon the test plays on a real socket, in a folder short enough for a socket's address.
-struct Played {
-    _folder: TempDir,
-    path: PathBuf,
-}
-
-impl Played {
-    fn new() -> Played {
-        let folder = tempfile::Builder::new()
-            .prefix("co-")
-            .tempdir_in("/tmp")
-            .expect("a short folder");
-        let path = folder.path().join("d.sock");
-        Played { _folder: folder, path }
-    }
-
-    fn socket(&self) -> Socket {
-        Socket::at(self.path.clone()).expect("a short path")
-    }
-
-    /// Binds the socket as `co daemon` does, under a name of its own renamed over the socket's, replacing a file a
-    /// stopped daemon left.
-    fn bind(path: &Path) -> UnixListener {
-        let staged = path.with_extension("sock.next");
-        let listener = UnixListener::bind(&staged).expect("the socket binds");
-        fs::rename(&staged, path).expect("the socket takes its name");
-        listener
-    }
-
-    /// Takes one connection on `listener` and the route its request line names.
-    fn take(listener: &UnixListener) -> (UnixStream, String) {
-        let (stream, _) = listener.accept().expect("a connection");
-        let mut line = String::new();
-        BufReader::new(&stream).read_line(&mut line).expect("a request line");
-        let request: Request<IgnoredAny> = serde_json::from_str(&line).expect("a request");
-        (stream, request.route)
-    }
-
-    /// Answers the request `stream` carried.
-    fn answer<A: Serialize>(stream: &UnixStream, answer: &A) {
-        let line = serde_json::to_string(&Reply::Answer(answer)).expect("a reply serializes");
-        let mut stream = stream;
-        stream
-            .write_all(format!("{line}\n").as_bytes())
-            .expect("the reply is written");
-    }
-}
-
 /// Break: `WaitRoute::WRITES` true; the cut wait ends "closed the connection after the ask".
 #[test]
 fn a_wait_a_daemon_restart_cuts_asks_again_and_wakes_for_a_message_after_it() {
     let played = Played::new();
-    let first = Played::bind(&played.path);
-    let path = played.path.clone();
+    let first = Played::bind(&played.path());
+    let path = played.path();
     let daemon = thread::spawn(move || {
         let (cut, one) = Played::take(&first);
         // The daemon's process ends: its socket's file stays until the next one replaces it.
@@ -1733,8 +1717,8 @@ fn a_wait_a_daemon_restart_cuts_asks_again_and_wakes_for_a_message_after_it() {
 #[test]
 fn an_inbox_a_daemon_restart_cuts_after_its_ask_refuses_and_asks_once() {
     let played = Played::new();
-    let first = Played::bind(&played.path);
-    let path = played.path.clone();
+    let first = Played::bind(&played.path());
+    let path = played.path();
     let (rebound, back) = mpsc::channel();
     let daemon = thread::spawn(move || {
         let (cut, route) = Played::take(&first);
