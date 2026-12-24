@@ -6,7 +6,6 @@
 
 mod acts;
 mod at;
-mod buttons;
 mod chat;
 mod config;
 mod corpus;

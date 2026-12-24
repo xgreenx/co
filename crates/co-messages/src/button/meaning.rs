@@ -4,10 +4,11 @@
 use std::collections::BTreeMap;
 use std::slice;
 
+use co_core::{Build, ConfigError, Globs, Repo};
 use serde::Deserialize;
 
-use crate::globs::Globs;
-use crate::subject::Repo;
+/// The file's name in the build folder.
+const FILE: &str = "buttons.toml";
 
 /// An input's value that stands for each value.
 const ANY: &str = "*";
@@ -210,8 +211,19 @@ impl Entry {
 }
 
 impl Buttons {
+    /// What `buttons.toml` in `build` says; without the file, nothing is known of any act.
+    pub fn of(build: &Build) -> Result<Buttons, ConfigError> {
+        let buttons: Buttons = build.read_if_there(FILE)?.unwrap_or_default();
+        match buttons.silent() {
+            true => Err(ConfigError::Empty {
+                place: format!("{FILE}: says"),
+            }),
+            false => Ok(buttons),
+        }
+    }
+
     /// Whether an entry says nothing.
-    pub(crate) fn silent(&self) -> bool {
+    fn silent(&self) -> bool {
         self.acts.iter().any(|entry| entry.says().trim().is_empty())
     }
 

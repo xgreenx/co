@@ -13,6 +13,7 @@ use co_core::{Build, Config, Refusal, System};
 use co_disk::DiskRules;
 use co_ledger::{Guide, Projects};
 use co_memory::config::MemoryToml;
+use co_messages::button::Buttons;
 use co_messages::queue::QueueCheck;
 use co_reader::ReaderToml;
 use co_run::Lanes;
@@ -259,7 +260,7 @@ impl Setting {
             Setting::App => drop(AppConfig::load(build)?),
             Setting::Approvals | Setting::Routing => drop(Config::load(build)?),
             Setting::Budget => drop(Budget::load(&path)?),
-            Setting::Buttons => drop(build.buttons()?),
+            Setting::Buttons => drop(Buttons::of(build)?),
             Setting::Checks => drop(Check::load(&path)?),
             Setting::Deploys => drop(DeployRow::load(&path)?),
             Setting::Disk => drop(DiskRules::of(build)?),

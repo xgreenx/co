@@ -8,7 +8,7 @@ use co_fixtures::github::FakeGitHub;
 use co_fixtures::tasks::{HEAD, URL, verdict_of};
 use co_github::{Login, MergeMethod, MergeStatus, ReviewDecision, ReviewState, RollupState};
 use co_messages::button::fixed::Look;
-use co_messages::button::{Act, Shown};
+use co_messages::button::{Act, Buttons, Shown};
 
 use crate::fixture::{Desk, Outcome, Told, approve};
 use crate::merge::{MainMerge, OLD, github, review, with};
@@ -41,7 +41,7 @@ impl Desk {
     /// `act` as the owner reads it before a press.
     fn before(&self, github: &FakeGitHub, act: &Act) -> Outcome<Look> {
         let mut co = self.co("manager");
-        let buttons = co.build.buttons()?;
+        let buttons = Buttons::of(&co.build)?;
         let look = co.before_press(github, &buttons, act)?;
         look.ok_or_else(|| "an act of no pull request".into())
     }
@@ -112,7 +112,7 @@ fn an_approve_counts_on_its_base_and_past_a_merge_of_main() -> Outcome {
         desk.write_as("team-lead", given)?;
         let mut co = desk.co("manager");
         co.carry = Box::new(MainMerge { on_base });
-        let buttons = co.build.buttons()?;
+        let buttons = Buttons::of(&co.build)?;
         let look = co.before_press(&github(), &buttons, &merge(MergeMethod::Squash, false)?)?;
         let Some(Look::Ready(shown)) = look else {
             return Err(format!("{look:?}").into());
@@ -135,7 +135,7 @@ fn a_merge_is_known_by_the_branch_it_goes_into() -> Outcome {
          says = \"The site gets it.\"\n"
     );
     fs::write(folder.path().join("buttons.toml"), known)?;
-    let buttons = Build::at(folder.path()).buttons()?;
+    let buttons = Buttons::of(&Build::at(folder.path()))?;
     let into = |base: &str| -> Outcome<Shown> {
         let github = with(|ci, _, _| ci.base = base.to_owned())?;
         let act = merge_into(base, MergeMethod::Squash, false)?;

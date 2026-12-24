@@ -22,7 +22,6 @@ use crate::subject::Repo;
 
 mod acts;
 mod approvals;
-mod buttons;
 mod docker;
 mod limits;
 mod merge;
@@ -35,7 +34,6 @@ mod slack;
 pub use acts::{Acts, ActsError, Doer, Kind, NoDoer, NoProgramFile, ProgramFile};
 use approvals::ApprovalsFile;
 pub use approvals::{Approvals, Gate, GateName};
-pub use buttons::{Buttons, Doing, Meaning};
 pub use docker::{DockerRules, Mount, MountError, MountPath};
 use guides::RecallFile;
 pub use limits::{Limit, Never, PassedOver, StaffLimits, Work};
@@ -84,8 +82,6 @@ const LIMITS: &str = "limits.toml";
 const APPROVALS: &str = "approvals.toml";
 /// The table of who reviews which path.
 const ROUTING: &str = "routing.toml";
-/// What the acts behind the buttons of the owner's page do.
-const BUTTONS: &str = "buttons.toml";
 /// The positions roles.toml's roles take, read with it, so the two never pair across a merge.
 const ORG: &str = "../docs/org.md";
 /// How long git has to name the main checkout.
@@ -367,18 +363,6 @@ impl Build {
     /// What the members never take, as `limits.toml` lists it.
     pub fn limits(&self) -> Result<StaffLimits, ConfigError> {
         self.read(LIMITS)
-    }
-
-    /// What the acts behind the buttons of the owner's page do, as `buttons.toml` says; without the file, nothing is
-    /// known of any.
-    pub fn buttons(&self) -> Result<Buttons, ConfigError> {
-        let buttons: Buttons = self.read_if_there(BUTTONS)?.unwrap_or_default();
-        match buttons.silent() {
-            true => Err(ConfigError::Empty {
-                place: format!("{BUTTONS}: says"),
-            }),
-            false => Ok(buttons),
-        }
     }
 
     /// The roles a standing member can hold: every role prompt in `roles.toml` but the manager's.
