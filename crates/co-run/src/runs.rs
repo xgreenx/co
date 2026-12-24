@@ -7,7 +7,7 @@ use std::io::{self, Read as _, Seek as _, Write as _};
 use std::num::NonZeroUsize;
 use std::os::unix::fs::{DirBuilderExt as _, MetadataExt as _, OpenOptionsExt as _};
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::{Child, Command, Stdio};
 use std::sync::mpsc;
 use std::thread;
 use std::time::Duration;
@@ -449,14 +449,14 @@ impl Place {
     }
 
     /// Hands the place to a process of its own that outlives this one, in a session of its own: `command` with the
-    /// place's lock as its standard input and the run's log as its output.
-    pub fn hand_to(self, command: &mut Command) -> io::Result<()> {
+    /// place's lock as its standard input and the run's log as its output. A caller that lives on collects it once dead:
+    /// until then its group still takes a signal.
+    pub fn hand_to(self, command: &mut Command) -> io::Result<Child> {
         command
             .stdin(Stdio::from(self.lock))
             .stdout(Stdio::from(self.log.try_clone()?))
             .stderr(Stdio::from(self.log))
             .new_session()
             .spawn()
-            .map(drop)
     }
 }

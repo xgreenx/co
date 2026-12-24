@@ -192,7 +192,7 @@ impl<'c, 'e> Queue<'c, 'e> {
     fn process(&self, place: Place) -> io::Result<()> {
         let entry = serde_json::to_string(place.entry())?;
         let mut command = Command::new(std::env::current_exe()?);
-        place.hand_to(command.args(["run", TURN]).arg(entry))
+        place.hand_to(command.args(["run", TURN]).arg(entry)).map(drop)
     }
 
     /// What GitHub's jobs say of the run; none where only this machine answers it, as it does a run that goes alone: its
