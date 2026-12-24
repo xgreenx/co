@@ -12,9 +12,9 @@ use rustix::fs::{CWD, RenameFlags, renameat_with};
 use thiserror::Error;
 
 /// The tables and the programs, in the main checkout.
-pub(super) const ACTS: &str = "build/acts";
+pub(crate) const ACTS: &str = "build/acts";
 /// The App's settings there, which the tables are read with.
-pub(super) const APP: &str = "build/app.toml";
+pub(crate) const APP: &str = "build/app.toml";
 /// The folder's permissions, and those of a program in it.
 const RUN: u32 = 0o700;
 /// The permissions of every other file in it.
@@ -22,7 +22,7 @@ const READ: u32 = 0o600;
 
 /// Something in [`ACTS`] that can't stand beside a program.
 #[derive(Debug, Error)]
-pub(super) enum NoFile {
+pub(crate) enum NoFile {
     /// It is a link, a folder or another repository.
     #[error("{0} is no plain file, and {ACTS} holds nothing else")]
     NotPlain(String),
@@ -33,20 +33,20 @@ pub(super) enum NoFile {
 
 /// A file as a commit holds it.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(super) struct Held {
+pub(crate) struct Held {
     /// The git id of its content.
-    pub(super) id: String,
+    pub(crate) id: String,
     /// Whether it is a program.
     runs: bool,
 }
 
 /// What a commit holds of the folder, by each file's name.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub(super) struct Listed(pub(super) BTreeMap<String, Held>);
+pub(crate) struct Listed(pub(crate) BTreeMap<String, Held>);
 
 impl Listed {
     /// Those `git ls-tree -z <commit> -- build/acts/ build/app.toml` printed.
-    pub(super) fn of(printed: &[u8]) -> Result<Listed, NoFile> {
+    pub(crate) fn of(printed: &[u8]) -> Result<Listed, NoFile> {
         let printed = String::from_utf8_lossy(printed);
         let files = printed.split_terminator('\0').map(|line| {
             let unknown = || NoFile::Unknown(line.to_owned());
@@ -65,11 +65,11 @@ impl Listed {
 }
 
 /// The folder's files with their content.
-pub(super) struct Folder(pub(super) BTreeMap<String, (Held, Vec<u8>)>);
+pub(crate) struct Folder(pub(crate) BTreeMap<String, (Held, Vec<u8>)>);
 
 impl Folder {
     /// Whether `folder` holds these files and nothing else; for none, whether it isn't there.
-    pub(super) fn stands(&self, folder: &Path) -> io::Result<bool> {
+    pub(crate) fn stands(&self, folder: &Path) -> io::Result<bool> {
         let Some(entries) = fs::read_dir(folder).if_there()? else {
             return Ok(self.0.is_empty());
         };
@@ -93,7 +93,7 @@ impl Folder {
     }
 
     /// Writes them into the new folder `staged`; what an ended update left there goes first.
-    pub(super) fn stage(&self, staged: &Path) -> io::Result<()> {
+    pub(crate) fn stage(&self, staged: &Path) -> io::Result<()> {
         fs::remove_dir_all(staged).if_there()?;
         DirBuilder::new().mode(RUN).create(staged)?;
         for (name, (held, content)) in &self.0 {
@@ -112,7 +112,7 @@ impl Folder {
 
     /// Puts the `staged` folder at `folder` in one step, so that a reader meets the files of one commit; without a file
     /// neither stays.
-    pub(super) fn put(&self, staged: &Path, folder: &Path) -> io::Result<()> {
+    pub(crate) fn put(&self, staged: &Path, folder: &Path) -> io::Result<()> {
         let stands = fs::symlink_metadata(folder).if_there()?.is_some();
         match (self.0.is_empty(), stands) {
             (true, false) => return Ok(()),
