@@ -5,7 +5,8 @@ use std::os::unix::fs::{MetadataExt as _, symlink};
 use std::path::PathBuf;
 
 use co_core::{Cache, Command, CommandRunner, Done, RunError, System, SystemClock};
-use co_disk::{Disk, DockerDisk, GaveBack, Kind, KindName, Ran, Run, RunLog, Users, UsersError};
+use co_disk::{Disk, Kind, KindName, Ran, Run, RunLog, Users, UsersError};
+use co_docker::{Docker as Dockers, GaveBack, UNHURRIED};
 use rustix::fs::{FlockOperation, flock};
 
 use crate::{Home, TARGET};
@@ -290,7 +291,7 @@ fn packages_that_a_process_reads_through_a_link_stay() {
 /// Break: take an answer without a number for nothing to give back.
 #[test]
 fn a_docker_that_names_no_bytes_gave_nothing_back_and_says_so() {
-    let gave = GaveBack::from(DockerDisk(&Docker("the operation is not supported")).give_back());
+    let gave = GaveBack::from(Dockers::of_account(&Docker("the operation is not supported")).give_back(UNHURRIED));
     let GaveBack::Nothing(why) = gave else {
         panic!("{gave:?}")
     };

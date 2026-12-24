@@ -179,11 +179,11 @@ impl Outside {
     }
 
     /// The sentences of every layer that is not a record: each checkout's docs, the owner's rules, the company's text.
-    pub fn sentences(&self, checkouts: &IndexMap<String, Checkout>) -> Vec<Sentence> {
+    pub fn sentences(&self, checkouts: &IndexMap<String, Checkout>) -> Result<Vec<Sentence>, KnowledgeError> {
         let mut found = Vec::new();
         for (repo, checkout) in checkouts {
             for name in DOCS {
-                if let Some(text) = checkout.read(name).filter(|t| !t.is_empty()) {
+                if let Some(text) = checkout.read(name)?.filter(|t| !t.is_empty()) {
                     found.extend(Sentence::split(
                         &format!("{repo}/{name}"),
                         &Scope::Repo(repo.clone()),
@@ -198,7 +198,7 @@ impl Outside {
         for (file, text) in &self.texts {
             found.extend(Sentence::split(file, &Scope::Company, text));
         }
-        found
+        Ok(found)
     }
 }
 

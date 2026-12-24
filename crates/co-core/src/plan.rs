@@ -9,7 +9,7 @@ use std::sync::LazyLock;
 use jiff::civil::Date;
 use regex::{Captures, Regex};
 
-pub use label::Label;
+pub use label::{Label, unmarked};
 
 use crate::pattern;
 use crate::text::word;

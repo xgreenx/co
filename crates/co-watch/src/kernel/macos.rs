@@ -1,14 +1,17 @@
-//! The listener on macOS: one kqueue holds the wake pipe, each followed file or folder (EVFILT_VNODE) and each
-//! awaited process (EVFILT_PROC).
+//! The listener on macOS: one kqueue holds the wake pipe, each followed file or folder (EVFILT_VNODE), each awaited
+//! process (EVFILT_PROC) and the alarm, a kqueue of its own that holds one timer.
 
 use std::collections::BTreeMap;
 use std::fs::File;
 use std::io;
-use std::os::fd::{AsRawFd, RawFd};
+use std::os::fd::{AsFd as _, AsRawFd, RawFd};
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::Sender;
 
+use jiff::Timestamp;
 use kqueue::{EventData, EventFilter, FilterFlag, Ident, Proc, Vnode, Watcher};
+use nix::errno::Errno;
+use nix::sys::event::{self, EvFlags, KEvent, Kqueue};
 
 use super::{Asked, Follow, FollowError, Requests};
 use crate::plain::{FileId, Plain};
@@ -39,7 +42,51 @@ struct Followed {
 struct Queue {
     watcher: Watcher,
     followed: BTreeMap<RawFd, Followed>,
+    alarm: Alarm,
     inputs: Sender<Input>,
+}
+
+/// One time of the wall clock, on a kqueue of its own: readable once the time has come.
+struct Alarm(Kqueue);
+
+/// The alarm's one timer.
+const TIMER: usize = 0;
+
+impl Alarm {
+    /// Set to `at`, or to no time. By `NOTE_MACH_CONTINUOUS_TIME` it runs on while the machine sleeps.
+    fn set(&self, at: Option<Timestamp>) -> io::Result<()> {
+        let timer = |flags, notes, at| KEvent::new(TIMER, event::EventFilter::EVFILT_TIMER, flags, notes, at, 0);
+        let none = event::FilterFlag::empty();
+        // The timer before goes first: one that has fired and was not read yet would be heard as the new one.
+        match self.0.kevent(&[timer(EvFlags::EV_DELETE, none, 0)], &mut [], None) {
+            Ok(_) | Err(Errno::ENOENT) => {}
+            Err(error) => return Err(error.into()),
+        }
+        let Some(at) = at else { return Ok(()) };
+        // Rounded up, so that the time has come when it is heard.
+        let at = isize::try_from(at.as_millisecond().div_euclid(1000) + 1)
+            .map_err(|error| io::Error::new(io::ErrorKind::InvalidInput, error))?;
+        let wall = event::FilterFlag::from_bits_retain(
+            libc::NOTE_SECONDS | libc::NOTE_ABSOLUTE | libc::NOTE_MACH_CONTINUOUS_TIME,
+        );
+        let flags = EvFlags::EV_ADD | EvFlags::EV_ONESHOT;
+        self.0.kevent(&[timer(flags, wall, at)], &mut [], None)?;
+        Ok(())
+    }
+
+    /// Whether the time has come; heard once.
+    fn rang(&self) -> io::Result<bool> {
+        let empty = KEvent::new(
+            TIMER,
+            event::EventFilter::EVFILT_TIMER,
+            EvFlags::empty(),
+            event::FilterFlag::empty(),
+            0,
+            0,
+        );
+        let at_once = libc::timespec { tv_sec: 0, tv_nsec: 0 };
+        Ok(self.0.kevent(&[], &mut [empty], Some(at_once))? > 0)
+    }
 }
 
 impl Listener {
@@ -51,12 +98,19 @@ impl Listener {
             EventFilter::EVFILT_READ,
             FilterFlag::empty(),
         )?;
+        let alarm = Alarm(Kqueue::new()?);
+        watcher.add_fd(
+            alarm.0.as_fd().as_raw_fd(),
+            EventFilter::EVFILT_READ,
+            FilterFlag::empty(),
+        )?;
         watcher.watch()?;
         Ok(Listener {
             requests,
             queue: Queue {
                 watcher,
                 followed: BTreeMap::new(),
+                alarm,
                 inputs,
             },
         })
@@ -72,6 +126,10 @@ impl Listener {
                 .poll_forever(None)
                 .ok_or_else(|| io::Error::other("kqueue returned no event to a wait with no deadline"))?;
             let heard = match (event.ident, event.data) {
+                (Ident::Fd(fd), EventData::ReadReady(_)) if fd == self.queue.alarm.0.as_fd().as_raw_fd() => {
+                    let rang = self.queue.alarm.rang()?;
+                    rang.then_some(Input::Due).into_iter().collect()
+                }
                 (Ident::Fd(_), EventData::ReadReady(bytes)) => match self.requests.answer(bytes, &mut self.queue)? {
                     Asked::More => continue,
                     Asked::Stop => return Ok(()),
@@ -151,6 +209,10 @@ impl Follow for Queue {
                 Err(error)
             }
         }
+    }
+
+    fn wake_at(&mut self, at: Option<Timestamp>) -> io::Result<()> {
+        self.alarm.set(at)
     }
 }
 

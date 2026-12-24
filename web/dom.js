@@ -133,7 +133,7 @@ export function ending(address) {
   const path = address.slice(GITHUB.length)
   const button = away(address, `${path.split('/')[2] === 'pull' ? 'Merge' : 'Open'} ${path}`)
   button.className = 'button go'
-  return [el('p', '', button, el('span', 'quiet', ' on GitHub'))]
+  return [el('p', '', button, el('span', 'quiet', 'on GitHub'))]
 }
 
 /** Takes the first press of a key that acts and none of its repeats. @param {KeyboardEvent} event */
