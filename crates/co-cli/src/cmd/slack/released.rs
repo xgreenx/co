@@ -7,7 +7,7 @@ use co_core::daemon::Serves as _;
 use co_core::{Refusal, SlackLevel, TaskId};
 use co_page::tasks::{OpenTask, OpenTasks};
 use co_reader::Page;
-use co_store::task::{Tasks as _, Telling};
+use co_store::task::Telling;
 
 use super::shelf::Pages;
 
