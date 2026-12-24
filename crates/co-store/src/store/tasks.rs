@@ -118,11 +118,30 @@ impl Store {
         let mut stamps = BTreeMap::new();
         for id in self.names()?.into_iter().filter(|name| Task::is_id(name)) {
             let path = self.root.join(&id).join(CURRENT);
-            if let Some(stamp) = FileStamp::of(&path).map_err(|source| StoreError::Io { path, source })? {
-                stamps.insert(id, stamp);
+            match fs::metadata(&path) {
+                Ok(file) if file.is_file() => {
+                    let stamp = FileStamp::try_from(&file).map_err(|source| StoreError::Io { path, source })?;
+                    stamps.insert(id, stamp);
+                }
+                Ok(_) => {}
+                // A name that is no folder holds no log.
+                Err(e) if matches!(e.kind(), ErrorKind::NotFound | ErrorKind::NotADirectory) => {}
+                Err(source) => return Err(StoreError::Io { path, source }),
             }
         }
         Ok(stamps)
+    }
+
+    /// The task `task_id` as the index keeps it: a last line without its end counts once it reads as an event, since a
+    /// write still under way leaves half of one.
+    pub(crate) fn kept(&self, task_id: &str) -> Result<Task, LoadError> {
+        let data = self
+            .disk(&format!("{task_id}/{CURRENT}"))?
+            .ok_or_else(|| self.no_task(task_id))?;
+        let ended = data.iter().rposition(|byte| *byte == b'\n').map_or(0, |end| end + 1);
+        let (lines, last) = data.split_at(ended);
+        let whole = Event::from_json(&String::from_utf8_lossy(last)).is_ok();
+        self.fold(task_id, if whole { &data } else { lines })
     }
 
     /// The names the store's folder lists; none while the folder does not exist. Any other failure to list it is an

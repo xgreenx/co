@@ -45,7 +45,7 @@ pub use tasks::Writer;
 pub use write::Write;
 
 use files::Blob;
-pub(crate) use files::OnDisk;
+use files::OnDisk;
 use git::Git;
 use logs::Number;
 

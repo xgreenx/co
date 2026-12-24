@@ -20,7 +20,6 @@ use co_messages::envelope::Asking;
 use co_messages::members::{KeptBlockers, KeptStaff, Staff};
 use co_messages::msg::awaited::Blockers as _;
 use co_messages::queue::Owing;
-use co_store::index::Index;
 use co_store::roster::{Roster, Session};
 use co_store::store::{Store, StoreError};
 use co_store::task::Task;
@@ -140,7 +139,7 @@ impl Logs {
 
     /// The same, read from the whole store.
     fn whole(&self) -> (Vec<Task>, BTreeSet<String>) {
-        let index = Index::of(&self.store).unwrap_or_else(|e| panic!("{e}"));
+        let index = Store::folder(&self.root).index().unwrap_or_else(|e| panic!("{e}"));
         let roster = Roster::of(&*self.store).unwrap_or_else(|e| panic!("{e}"));
         (index.tasks().cloned().collect(), roster.fired)
     }

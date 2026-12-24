@@ -112,7 +112,12 @@ pub trait Tasks {
     fn events(&self, task_id: &str) -> Result<Vec<Event>, LoadError> {
         let path = format!("{}/{CURRENT}", self.spelt(task_id)?);
         let data = self.read(&path)?.unwrap_or_default();
-        let text = String::from_utf8_lossy(&data);
+        self.events_in(path, &data)
+    }
+
+    /// The events `data`, the log at `path`, holds.
+    fn events_in(&self, path: String, data: &[u8]) -> Result<Vec<Event>, LoadError> {
+        let text = String::from_utf8_lossy(data);
         let mut events = Vec::new();
         for (line, text) in (1..).zip(json_lines(&text)) {
             match Event::from_json(text) {
@@ -134,10 +139,14 @@ pub trait Tasks {
     /// The task its log folds to.
     fn load(&self, task_id: &str) -> Result<Task, LoadError> {
         let path = format!("{}/{CURRENT}", self.spelt(task_id)?);
-        let events = self.events(task_id)?;
-        if events.is_empty() && self.read(&path)?.is_none() {
-            return Err(self.no_task(task_id));
-        }
+        let data = self.read(&path)?.ok_or_else(|| self.no_task(task_id))?;
+        self.fold(task_id, &data)
+    }
+
+    /// The task `data`, the log of `task_id`, folds to.
+    fn fold(&self, task_id: &str, data: &[u8]) -> Result<Task, LoadError> {
+        let path = format!("{task_id}/{CURRENT}");
+        let events = self.events_in(path.clone(), data)?;
         Task::fold(task_id, events).map_err(|source| LoadError::Fold {
             place: self.place(),
             path,
