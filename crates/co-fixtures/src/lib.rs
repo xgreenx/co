@@ -7,6 +7,8 @@
 #[cfg(feature = "test-helpers")]
 pub mod clock;
 #[cfg(feature = "test-helpers")]
+pub mod crowded;
+#[cfg(feature = "test-helpers")]
 pub mod daemon;
 #[cfg(feature = "test-helpers")]
 mod exits;

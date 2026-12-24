@@ -14,6 +14,7 @@ use std::time::{Duration, Instant};
 
 use co_core::Way;
 use co_core::daemon::{Daemon, Reply, Route, Unanswered};
+use co_fixtures::crowded::{At, Crowded};
 use co_messages::button::{Sent, Stand};
 use co_messages::door::{
     AnswersRoute, BringRoute, Brings, Brought, BroughtBy, Encoded, Errand, Holds, Joined, Joins, JoinsRoute, Knock,
@@ -1829,4 +1830,19 @@ fn each_ask_for_a_new_look_at_the_disk_reaches_the_daemon() {
     }
     page.get("/answers/disk.look");
     assert_eq!(company.asked::<DiskRoute>(), [AskDisk { again: false }]);
+}
+
+/// Break: end the server at the first accept that fails for want of a descriptor.
+#[test]
+fn a_server_out_of_descriptors_serves_again_once_some_close() {
+    let Some(process) = Crowded::child("a_server_out_of_descriptors_serves_again_once_some_close") else {
+        return;
+    };
+    let page = Page::of(Company::default());
+
+    let knock = process.knock(&At::Unix(&page.socket));
+    process.turned_away();
+    drop(knock);
+
+    assert_eq!(page.get("/").status, "HTTP/1.1 200 OK");
 }
