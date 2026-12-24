@@ -20,7 +20,8 @@ main:has(> .space:not([hidden])) { display: grid; grid-template-rows: minmax(0, 
 .space-name { position: absolute; top: 0; left: 0; width: max-content; padding: 0.1rem 0.35rem; border-radius: 0.5rem; background: var(--ground); box-shadow: 0 0 0.3rem var(--ground); color: #b4c0cd; font-size: 0.8125rem; line-height: 1.2; text-shadow: 0 0 0.35rem #05070c, 0 0 0.1rem #05070c; }
 .space-unseen { opacity: 0; pointer-events: none; }
 
-.space-arrow { position: absolute; top: 0; left: 0; display: flex; align-items: center; gap: 0.45rem; height: 2.75rem; padding: 0 0.8rem; border: 0; border-radius: 0.6rem; background: linear-gradient(var(--ground), var(--ground)) center / 100% 1.7rem no-repeat; color: #b4c0cd; font: inherit; font-size: 0.875rem; font-weight: 500; white-space: nowrap; text-shadow: 0 0 0.35rem #05070c; cursor: pointer; }
+.space-arrow { position: absolute; top: 0; left: 0; display: flex; align-items: center; gap: 0.45rem; height: 2.75rem; padding: 0 0.8rem; border: 0; background: none; color: #b4c0cd; font: inherit; font-size: 0.875rem; font-weight: 500; white-space: nowrap; text-shadow: 0 0 0.35rem #05070c; cursor: pointer; }
+.space-arrow::before { content: ''; position: absolute; z-index: -1; inset: 0.5rem 0; border-radius: 0.6rem; background: var(--ground); box-shadow: 0 0 0.3rem var(--ground); }
 .space-arrow span { max-width: 14rem; overflow: hidden; text-overflow: ellipsis; }
 .space-arrow:hover { color: #fff; }
 .space-arrow.space-asks { color: #ff7585; font-weight: 700; }

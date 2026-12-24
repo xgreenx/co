@@ -70,7 +70,7 @@
 /** From this radius on the screen a planet is drawn itself; at `GONE` its light from far has given way to it. */
 export const FULL = 3
 export const GONE = 6
-/** Half of a member's length; the smallest planet's radius is 24. */
-export const MEMBER = 1.2
+/** Half of a member's length; the smallest planet's radius is 32. */
+export const MEMBER = 3.6
 /** Half of a pod's length. */
-export const POD = 0.55
+export const POD = 1.8

@@ -1,0 +1,60 @@
+// The planets alone, each before a dark ground with the sun to its left.
+
+import type { Page } from '@playwright/test'
+import { kind } from '../planets.js'
+import { expect, test } from './open.js'
+
+const KINDS = ['cracked', 'ocean', 'violet', 'gas', 'ice', 'swirl'] as const
+
+/** An id whose planet is of this kind. */
+const one = (wanted: string) => Array.from({ length: 99 }, (_, i) => `T-${i}`).find((id) => kind(id) === wanted)!
+
+/** How bright the picture of a planet is left and right of its middle, 0 to 255, and how many of its dots are lit. */
+const seen = (page: Page, id: string, share: number) =>
+  page.evaluate(async ({ id, share }) => {
+    const files = ['/space/look/worlds.js', '/three/three.js']
+    const [{ worlds }, T] = await Promise.all(files.map((file) => import(file)))
+    const renderer = new T.WebGLRenderer({ preserveDrawingBuffer: true })
+    renderer.setSize(120, 120)
+    const planet = worlds({ id, seed: 7 })
+    planet.part(share)
+    await planet.paint(renderer)
+    planet.group.position.set(1000, 0, 0)
+    const scene = new T.Scene().add(planet.group)
+    const eye = new T.PerspectiveCamera(32, 1, 1, 40_000)
+    eye.position.set(1000, 0, planet.radius * 5)
+    eye.updateMatrixWorld()
+    scene.updateMatrixWorld()
+    planet.move({ time: 0, turn: new T.Quaternion(), lean: new T.Vector3(), pull: new T.Vector3(), stir: 0 })
+    renderer.render(scene, eye)
+    const paper = new OffscreenCanvas(120, 120).getContext('2d')!
+    paper.drawImage(renderer.domElement, 0, 0)
+    const { data } = paper.getImageData(0, 0, 120, 120)
+    const sides = [0, 0]
+    let lit = 0
+    for (let i = 0; i < 120 * 120; i++) {
+      const light = Math.max(data[i * 4]!, data[i * 4 + 1]!, data[i * 4 + 2]!)
+      sides[i % 120 < 60 ? 0 : 1]! += light / (60 * 120)
+      if (light > 12) lit++
+    }
+    planet.close()
+    renderer.dispose()
+    return { left: sides[0]!, right: sides[1]!, lit }
+  }, { id, share })
+
+// The cracked planet and the swirl shine by themselves. Break: light a planet from the other side.
+for (const lit of ['ocean', 'violet', 'gas', 'ice']) {
+  test(`the ${lit} planet is bright towards the sun and dark behind`, async ({ company, page }) => {
+    await company.open()
+    const { left, right } = await seen(page, one(lit), 1)
+    expect(left).toBeGreaterThan(right * 1.8)
+  })
+}
+
+// Break: leave the ground of a planet out.
+test('a planet of each kind is seen, whether its task is begun or done', async ({ company, page }) => {
+  await company.open()
+  for (const kind of KINDS) {
+    for (const share of [0, 1]) expect((await seen(page, one(kind), share)).lit, `${kind} at ${share}`).toBeGreaterThan(400)
+  }
+})

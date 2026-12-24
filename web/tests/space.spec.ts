@@ -512,8 +512,8 @@ test('the words are read over the brightest cloud', async ({ company, page }) =>
     }
     const words = document.querySelectorAll('.space-title :is(strong, span, em, b), .space-name, .space-arrow')
     return [...words].flatMap((one) => {
-      const under = getComputedStyle(one.closest('.space-title, .space-name, .space-arrow')!)
-      const [r = 0, g = 0, b = 0, much = 1] = parts(under.backgroundImage === 'none' ? under.backgroundColor : under.backgroundImage.match(/rgba?\([^)]*\)/)![0])
+      const under = one.matches('.space-arrow') ? getComputedStyle(one, '::before') : getComputedStyle(one.closest('.space-title, .space-name')!)
+      const [r = 0, g = 0, b = 0, much = 1] = parts(under.backgroundColor)
       const ground = [r, g, b].map((one, i) => one * much + cloud[i]! * (1 - much))
       const { color, fontSize } = getComputedStyle(one)
       const apart = light(parts(color)) / light(ground)
