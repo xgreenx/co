@@ -510,6 +510,25 @@ mod told {
         assert!(holds(None, FRESH));
     }
 
+    /// A PR moved to another branch within the minute is judged by that one. Break: keep a fresh base whatever its
+    /// branch, and a verdict on the old one still counts.
+    #[test]
+    fn a_told_branch_replaces_a_fresh_one_of_another_name() {
+        let mut case = Case::new("a_told_branch_replaces_a_fresh_one_of_another_name");
+        let head = case.change(GATE_PY, 9, "x = 1", "the PR's line");
+        let old = case.fork.clone();
+        let tip = case.main_moves("main moved");
+        case.based(&head, &tip);
+        let mut carry = Carry::new(&case.github, case.known(), Carry::monotonic());
+        let first = tips(&head, &case.fork, &tip);
+        carry.told(&pull(URL), &first, Duration::ZERO);
+        let mut moved = tips(&head, &case.fork, &old);
+        moved.base.branch = "release".to_owned();
+        carry.told(&pull(URL), &moved, Duration::ZERO);
+        let on_tip = verdict(&head, Some(&tip));
+        assert!(!carry.on_base(&pull(URL), &on_tip).expect("GitHub answers"));
+    }
+
     fn tips(head: &str, parent: &str, tip: &str) -> Tips {
         Tips {
             base: Base {

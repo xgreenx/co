@@ -220,7 +220,7 @@ type Answers<Q, A> = Mutex<HashMap<Q, (Duration, A)>>;
 struct Read {
     /// The look at each PR that is under way, one at a time: the next finds what it read, a failure too.
     looks: Mutex<HashMap<PullRequestRef, Arc<Mutex<()>>>>,
-    /// Each PR's base branch and that branch's tip, from one read, or why that read did not tell them. Its lock is held
+    /// Each PR's base branch and the tip GitHub holds for it, from one read, or why that read did not tell them. Its lock is held
     /// through the read, which is one for all the PRs a caller expects.
     bases: Answers<PullRequestRef, Result<Base, Arc<GitHubError>>>,
     heads: Answers<(PullRequestRef, Sha), Vec<Sha>>,
@@ -373,14 +373,20 @@ impl<'a> Carry<'a> {
     }
 
     /// Keeps what an answer asked for `age` ago tells of `pr`: the parents of its head, and its base where none is kept
-    /// that is still reused, so that every comparison of a pass uses one tip.
+    /// that is still reused, so that every comparison of a pass uses one tip. A PR moved to another branch gets that one
+    /// at once.
     pub fn told(&mut self, pr: &PullRequestRef, tips: &Tips, age: Duration) {
         if self.known.parents(&pr.repo, &tips.head).is_none() {
             self.known.keep_parents(&pr.repo, &tips.head, &tips.parents);
         }
         let now = (self.clock)();
         let mut bases = self.read.bases.enter();
-        if !bases.get(pr).is_some_and(|(at, _)| self.fresh(*at, now)) {
+        let moved =
+            |kept: &Result<Base, Arc<GitHubError>>| kept.as_ref().is_ok_and(|kept| kept.branch != tips.base.branch);
+        if !bases
+            .get(pr)
+            .is_some_and(|(at, kept)| self.fresh(*at, now) && !moved(kept))
+        {
             bases.insert(pr.clone(), (now.saturating_sub(age), Ok(tips.base.clone())));
         }
         drop(bases);
@@ -720,7 +726,7 @@ impl<'a> Carry<'a> {
         Ok(parents)
     }
 
-    /// The PR's base branch and its tip, read once per `FRESH` unless held, so every comparison of a pass uses one tip.
+    /// The PR's [`Base`], read once per `FRESH` unless held, so every comparison of a pass uses one tip.
     /// The read takes the bases of the expected PRs along, and one that fails or leaves a PR out is kept as an answer is,
     /// so a pass asks a GitHub that refuses once and not for each PR.
     fn base(&mut self, pr: &PullRequestRef) -> Result<Base> {

@@ -660,19 +660,20 @@ impl Head {
     }
 }
 
-/// The branch a PR merges into, and the commit at its tip.
+/// The branch a PR merges into, and the tip GitHub holds for the PR.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Base {
     /// The branch.
     pub branch: String,
-    /// Its tip.
+    /// The commit it had at its tip at the PR's last push, or when the PR's base was last changed. The branch can have
+    /// moved on since.
     pub tip: Sha,
 }
 
 /// Where a PR's two ends stood in one answer of GitHub.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Tips {
-    /// The branch it merges into, with its tip.
+    /// The branch it merges into, with the tip GitHub holds for it.
     pub base: Base,
     /// Its head commit.
     pub head: Sha,
