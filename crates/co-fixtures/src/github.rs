@@ -8,7 +8,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Condvar, Mutex};
 use std::time::Duration;
 
-use co_core::{Doer, PrState, PullRequestRef, Repo as RepoName, RunRef, Sha, Whole as _};
+use co_core::{At, Doer, PrState, PullRequestRef, Repo as RepoName, RunRef, Sha, Whole as _};
 use co_github::github::Result;
 use co_github::{
     Act, ActError, Acting, ActionsRun, Activity, Annotation, Base, Before, ByPr, COMPARE_FILES, Ci, Compare, FileDiff,
@@ -581,18 +581,23 @@ impl GitReads for FakeGitHub {
     }
 }
 
+/// What an act starts on where GitHub shows nothing of it at `at`.
+pub fn nothing_before(at: At) -> Before {
+    Before {
+        at,
+        by: None,
+        program: false,
+        newest: None,
+        approvals: Vec::new(),
+        base: None,
+        draft: false,
+    }
+}
+
 /// Each start of a merge is kept in [`FakeGitHub::merged`] and done; no other act is.
 impl Acting for FakeGitHub {
     fn before(&self, _: &Act, _: &Doer) -> std::result::Result<Before, ActError> {
-        Ok(Before {
-            at: tasks::AT.parse().expect("the fixtures' time"),
-            by: None,
-            program: false,
-            newest: None,
-            approvals: Vec::new(),
-            base: None,
-            draft: false,
-        })
+        Ok(nothing_before(tasks::AT.parse().expect("the fixtures' time")))
     }
 
     fn start(&self, act: &Act, _: &Doer, before: &Before) -> Seen {
