@@ -1,0 +1,23 @@
+# What is asked of a new task, the review every pull request needs, and who is asked next.
+ask_waits = false
+
+[[triage.question]]
+key = "unknown"
+ask = "Is there something to find out before anyone can start?"
+discovery = true
+
+[review]
+always = [["developer"]]
+
+# Further reviews by the kind of a change; `[[review.path]]` says which paths are of which kind.
+[review.importance]
+
+[escalation]
+rounds = 3
+
+[escalation.next]
+developer = "manager"
+manager = "owner"
+
+[escalation.topic]
+product = "owner"

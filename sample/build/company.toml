@@ -1,0 +1,38 @@
+# The company this folder becomes. `your-login` and `your-company` stand for your GitHub login and your repository's name.
+
+[company]
+# The repository that holds this file and the company's records.
+repository = "your-login/your-company"
+# The repository that holds co's own code.
+program = "xgreenx/co"
+
+[owner]
+# What co calls you, and your GitHub login.
+name = "Owner"
+login = "your-login"
+
+# The members' own GitHub App. Without one, any name stands here.
+[app]
+login = "no-app"
+since = 2026-01-01T00:00:00Z
+
+# Under your home folder: where this repository stands, and where the members' clones go.
+[folders]
+checkout = "your-company"
+work = "your-company-work"
+
+[claude]
+program = "claude"
+
+[launchd]
+prefix = "co.your-company"
+
+[board]
+accounts = ["your-login"]
+fixtures = []
+
+[alerts]
+daily = "daily"
+
+[usage]
+history_task = "T-0001"

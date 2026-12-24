@@ -1,0 +1,31 @@
+# The roles. Each prompt is made from `build/templates`, the role's row in `docs/org.md`, `agents/CORE.md` and its card.
+[personality]
+repo = "your-login/your-company"
+# The full id of a pushed commit of this repository that holds `agents`.
+commit = "0000000000000000000000000000000000000000"
+paths = ["agents"]
+
+[common]
+read = []
+
+[role.manager]
+card = "manager"
+model = "opus"
+tools = ["Read", "Grep", "Glob", "Bash", "Edit", "Write"]
+description = "Takes a task in, gives it to a member and merges."
+read = []
+
+[role.developer]
+card = "developer"
+model = "opus"
+tools = ["Read", "Grep", "Glob", "Bash", "Edit", "Write"]
+description = "Writes code and opens pull requests."
+read = []
+
+[role.reviewer]
+title = "Reviewer"
+card = "reviewer"
+model = "opus"
+tools = ["Read", "Grep", "Glob", "Bash"]
+description = "Reads a pull request in a fresh context."
+read = []
