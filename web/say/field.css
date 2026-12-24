@@ -33,7 +33,7 @@
 .field .name { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; unicode-bidi: isolate; }
 .say .field small { margin: 0; color: var(--quiet); font-weight: 400; }
 .say .field .stuck small { color: var(--you); }
-.field li .button { min-height: 0; padding: 0; background: none; font-size: var(--t-small); text-decoration: underline; }
+.field li .button { min-height: 0; padding: 0; background: none; box-shadow: none; font-size: var(--t-small); text-decoration: underline; }
 .field li .gone { position: absolute; top: 0.25rem; right: 0.25rem; width: 1.6rem; height: 1.6rem; background: var(--panel); font-size: 1rem; line-height: 1; text-decoration: none; }
 .field li .gone::after { content: ""; position: absolute; inset: -0.3rem -0.3rem -0.8rem -0.8rem; }
 .field > p { margin: 0; }

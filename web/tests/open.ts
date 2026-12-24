@@ -16,6 +16,8 @@ export class Company {
   marks = { ...marks }
   /** The bytes of the page's own files that the browser asked for. */
   bytes = 0
+  /** What the browser gets in place of a style. */
+  styled = (css: string) => css
   /** A route here answers only once its promise has resolved. */
   held: Partial<Record<keyof Answers, Promise<void>>> = {}
   /** The query of the last ask for each route. */
@@ -114,7 +116,8 @@ export class Company {
       }
       const start = this.inside ? '/index.html' : '/door.html'
       const file = url.pathname === '/' ? start : url.pathname.startsWith('/door/') ? '/door.html' : url.pathname
-      const body = await readFile(new URL(`..${file}`, import.meta.url))
+      const read = await readFile(new URL(`..${file}`, import.meta.url))
+      const body = extname(file) === '.css' ? Buffer.from(this.styled(read.toString())) : read
       this.bytes += body.length
       return route.fulfill({ body, contentType: TYPES[extname(file)] })
     })
