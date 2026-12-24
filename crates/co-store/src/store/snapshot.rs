@@ -120,6 +120,24 @@ impl Commit {
 }
 
 impl Snapshot<'_> {
+    /// Reads `file` of each task of `task_ids` in one git, so [`Tasks::text`] of any of them starts none.
+    pub fn read_ahead<'t>(
+        &self,
+        task_ids: impl IntoIterator<Item = &'t str>,
+        file: TaskFile,
+    ) -> Result<(), StoreError> {
+        let Record::Commit(commit) = &self.record else {
+            return Ok(());
+        };
+        let paths: Vec<String> = task_ids.into_iter().map(|id| format!("{id}/{file}")).collect();
+        let unread: Vec<&str> = {
+            let read = commit.read.borrow();
+            let paths = paths.iter().map(String::as_str);
+            paths.filter(|path| !read.contains_key(*path)).collect()
+        };
+        commit.fetch(self.store, &self.place(), &unread)
+    }
+
     /// The task's `plan.md` as `co plan` last wrote it: at the branch's last commit whose subject names
     /// `<task>: plan.md`, so a hand edit committed since, which any member can make, decides nothing that rests on the
     /// plan. Empty when `co plan` wrote none; a plain folder has only the file.
