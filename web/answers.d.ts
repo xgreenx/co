@@ -386,6 +386,29 @@ export interface Switches {
   quiet: { since: string | null } | null
 }
 
+/** `page.runs`: the test runs that go, those that wait in the order of their turns, and the last that ended. */
+export interface TestRuns {
+  runs: TestRun[]
+}
+
+export interface TestRun {
+  id: number
+  /** The member who asked for it. */
+  owner: string
+  task: string | null
+  repo: string | null
+  command: string
+  added: string
+  /** When its turn came. */
+  started: string | null
+  ended: string | null
+  end: 'passed' | 'failed' | 'answered' | 'not_run' | null
+  /** What GitHub answered, or why it did not run. */
+  why: string | null
+  /** Why it goes before the others that wait. */
+  front: string | null
+}
+
 /** `page.merges`: whether complete requests merge by themselves, and the requests on hold. */
 export interface Merges {
   /**
@@ -647,6 +670,7 @@ export interface Routes {
   'page.follow': Marks
   'disk.look': DiskLook
   'page.merges': Merges
+  'page.runs': TestRuns
   'page.merge_titles': MergeTitles
   'page.deploys': Deploys
 }
@@ -667,6 +691,7 @@ export interface Parts {
   wishes?: Wishes | null
   disk?: DiskLook | null
   merges?: Merges | null
+  runs?: TestRuns | null
   titles?: MergeTitles | null
   look?: PageLook | null
 }
