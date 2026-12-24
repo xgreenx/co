@@ -152,8 +152,7 @@ fn each_file_is_served_whole_and_as_what_it_is() {
     }
 }
 
-/// Breaks, each in turn: answer the door for a path that names nothing, and a browser shows an empty document as the
-/// page; or refuse the routes too, and a company without a page has no answers.
+/// Break: look for the page before the route, and a company without a page gets no answers.
 #[test]
 fn without_a_page_the_routes_and_the_sign_in_answer_alone() {
     let standing = Standing {
