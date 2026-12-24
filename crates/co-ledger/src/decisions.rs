@@ -31,7 +31,7 @@ pub use spoken::Spoken;
 pub use unseen::{OwnRows, Since};
 
 use co_core::company::OWNER;
-use co_core::{Approvals, At, ClosedTasks, DecisionId, Refusal, TaskId, WordId};
+use co_core::{Approvals, At, ClosedTasks, DecisionId, OneLine as _, Refusal, TaskId, WordId};
 use co_store::store::StoreError;
 use co_store::task::{Task, Tasks};
 use jiff::Timestamp;

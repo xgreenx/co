@@ -3,7 +3,11 @@
 use std::collections::BTreeMap;
 use std::fmt;
 
+use co_core::{Build, ConfigError};
 use serde::{Deserialize, Serialize};
+
+/// The file's name in the build folder.
+const FILE: &str = "wake.toml";
 
 /// `wake.toml`: the tool servers a wake hands to claude, by name. Every process of the Mac's user can read a claude's
 /// arguments, so a server's token comes from its `headers_helper` and never stands here, in a `url` neither.
@@ -42,6 +46,11 @@ enum Entry<'s> {
 }
 
 impl WakeServers {
+    /// The servers in `build`; none without the file.
+    pub fn of(build: &Build) -> Result<WakeServers, ConfigError> {
+        Ok(build.read_if_there(FILE)?.unwrap_or_default())
+    }
+
     /// Whether a wake is handed no server.
     pub fn is_empty(&self) -> bool {
         self.servers.is_empty()

@@ -17,14 +17,14 @@ void main() {
   vec4 at = viewMatrix * vec4(middle + from, 1.);
   gl_Position = projectionMatrix * at;
   a = ${size ? 'part' : '1. - part'};
-  a *= smoothstep(1., .6, max(abs(from.x), abs(from.z)) / wide * 2.) * smoothstep(.1, .35, -at.z / far) * (.25 + .75 * position.x);
+  a *= (1. - smoothstep(.6, 1., max(abs(from.x), abs(from.z)) / wide * 2.)) * smoothstep(.1, .35, -at.z / far) * (.25 + .75 * position.x);
   gl_PointSize = dots * (1.3 + 1.1 * position.y);
 }`
 
 const SPECK = `
 varying float a;
 void main() {
-  gl_FragColor = vec4(vec3(.62, .74, .86) * a * .42 * smoothstep(1., .2, length(gl_PointCoord - .5) * 2.), 0.);
+  gl_FragColor = vec4(vec3(.62, .74, .86) * a * .42 * (1. - smoothstep(.2, 1., length(gl_PointCoord - .5) * 2.)), 0.);
 }`
 
 const LINES = `
@@ -33,7 +33,7 @@ uniform vec4 rings;
 uniform vec3 tone, hole;
 void main() {
   float r = length(at), px = max(fwidth(r), 1e-4);
-  vec4 near = smoothstep(vec4(px * 1.3), vec4(px * .2), abs(vec4(r) - rings));
+  vec4 near = 1. - smoothstep(vec4(px * .2), vec4(px * 1.3), abs(vec4(r) - rings));
   gl_FragColor = vec4(tone * (near.x + near.y + near.z + near.w * .5) * .3 * smoothstep(hole.z * .97, hole.z + .001, distance(at, hole.xy)), 0.);
 }`
 

@@ -98,19 +98,7 @@ impl Repo {
     }
 }
 
-impl TryFrom<String> for Repo {
-    type Error = RepoError;
-
-    fn try_from(text: String) -> Result<Self, Self::Error> {
-        text.parse()
-    }
-}
-
-impl From<Repo> for String {
-    fn from(repo: Repo) -> String {
-        repo.text
-    }
-}
+crate::as_text!(Repo);
 
 impl FromStr for Repo {
     type Err = RepoError;
@@ -195,19 +183,7 @@ impl FromStr for PullRequestRef {
     }
 }
 
-impl TryFrom<String> for PullRequestRef {
-    type Error = SubjectError;
-
-    fn try_from(text: String) -> Result<Self, Self::Error> {
-        text.parse()
-    }
-}
-
-impl From<PullRequestRef> for String {
-    fn from(pr: PullRequestRef) -> String {
-        pr.to_string()
-    }
-}
+crate::as_text!(PullRequestRef);
 
 impl fmt::Display for PullRequestRef {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -238,19 +214,7 @@ impl FromStr for RunRef {
     }
 }
 
-impl TryFrom<String> for RunRef {
-    type Error = SubjectError;
-
-    fn try_from(text: String) -> Result<Self, Self::Error> {
-        text.parse()
-    }
-}
-
-impl From<RunRef> for String {
-    fn from(run: RunRef) -> String {
-        run.to_string()
-    }
-}
+crate::as_text!(RunRef);
 
 impl fmt::Display for RunRef {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {

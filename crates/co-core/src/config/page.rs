@@ -174,13 +174,7 @@ impl FromStr for Unnamed {
     }
 }
 
-impl TryFrom<String> for Unnamed {
-    type Error = UnnamedError;
-
-    fn try_from(text: String) -> Result<Unnamed, UnnamedError> {
-        text.parse()
-    }
-}
+crate::from_text!(Unnamed);
 
 impl fmt::Display for Unnamed {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {

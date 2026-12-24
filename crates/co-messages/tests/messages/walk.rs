@@ -1,6 +1,5 @@
 //! The walk from a daemon's caller to its member over real processes: a copy of this test binary named `claude`,
 //! recorded as Claude Code records its session's process, is the caller its audit token names.
-#![cfg(target_os = "macos")]
 
 use std::collections::BTreeSet;
 use std::env;
@@ -24,7 +23,7 @@ const CHILD_HOME: &str = "CO_WALK_TEST_CHILD_HOME";
 /// The line the claude child prints once its record is written.
 const RECORDED: &str = "co-walk-test: recorded";
 /// The test the claude child runs, in its child part.
-const TEST: &str = "a_caller_whose_pid_version_changed_since_its_connect_is_refused";
+const TEST: &str = "walk::a_caller_whose_pid_version_changed_since_its_connect_is_refused";
 
 /// The staff: one member, `me`, in its own session.
 struct Me;

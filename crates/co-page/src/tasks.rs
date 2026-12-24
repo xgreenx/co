@@ -8,6 +8,7 @@ use std::sync::Arc;
 
 use co_core::daemon::{Route, Serves};
 use co_core::{At, Build, Line, MemberName, Orbit, Plan, Refusal, Repo, Row, Screens, TaskId, unmarked};
+use co_ledger::Projects;
 use co_ledger::decisions::{Ledger, Moment};
 use co_messages::members::KeptStaff;
 use co_store::store::Store;
@@ -124,9 +125,7 @@ impl Serves for OpenTasks {
     fn serve(&self, (): ()) -> Result<Standing, Refusal> {
         let reader = Reader::of(&self.staff, &*self.screens)?;
         // Without the projects no decision can be judged; the tasks still can.
-        let projects = self
-            .build
-            .projects()
+        let projects = Projects::of(&self.build)
             .inspect_err(|error| tracing::warn!(%error, "co-page: the page shows no decision"))
             .ok();
         let (heads, unread, places) = self.staff.read(|index, _| {

@@ -9,8 +9,8 @@ use clap::{Args, ValueEnum};
 use co_core::{PullRequestRef, Refusal, RunRef};
 use co_github::WorkflowRef;
 use co_messages::awaited::Link;
-use co_messages::button::Act;
 use co_messages::button::fixed::{Fixed, Look};
+use co_messages::button::{Act, Buttons};
 use co_messages::queue::HeldPr;
 use co_review::company::CompanyError;
 
@@ -186,7 +186,7 @@ impl Acts for crate::Company<'_> {
     fn act(&self, wanted: &Wanted) -> Result<Act, Refusal> {
         let github = self.github()?;
         let mut co = self.acting(self.reader()?)?;
-        let buttons = &self.build().buttons()?;
+        let buttons = &Buttons::of(self.build())?;
         let fixed = Fixed {
             github: &github,
             buttons,
@@ -218,7 +218,7 @@ impl Acts for crate::Company<'_> {
                 return Ok(Look::Stopped(HeldPr::closes(&holds)));
             }
         }
-        Ok(co.look_at(&github, self.carry(&github)?, &self.build().buttons()?, act)?)
+        Ok(co.look_at(&github, self.carry(&github)?, &Buttons::of(self.build())?, act)?)
     }
 }
 
