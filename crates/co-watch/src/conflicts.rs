@@ -15,7 +15,7 @@ use std::time::Duration;
 
 use co_core::company::OWNER;
 use co_core::{MANAGER, PrState, PullRequestRef, Refusal, Repo, Sha, WrittenOut};
-use co_github::{Act, GitHub, GitHubError, Head, Landing, Merging, Mirror, Mirrors};
+use co_github::{Act, GitHub, GitHubError, Head, Landed, Merging, Mirror, Mirrors};
 use co_messages::members::{KeptStaff, Staff as _};
 use co_messages::messages::record::Wake;
 use co_messages::messages::room::{Mending, Room};
@@ -553,7 +553,7 @@ impl Request {
                 None => return Ok(None),
             },
         };
-        for Landing { commit, pr } in mirror.landings(&since, base)?.into_iter().take(TRIED) {
+        for Landed { commit, pr } in mirror.landings(&since, base)?.into_iter().take(TRIED) {
             if conflicts(&commit)? {
                 return Ok(Some(Cause::Landed { commit, pr }));
             }
