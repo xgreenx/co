@@ -27,7 +27,7 @@ async function writing(company: Company, page: Page) {
   await dialog(page).getByRole('textbox').fill('yes, from July')
 }
 
-// Breaks: keep the buttons in one row at their full width, or let them scroll away with the text.
+// Break: let the buttons scroll away with the text.
 test('every button of an answer can be pressed on a phone, with its keyboard too', async ({ company, page }, info) => {
   await writing(company, page)
   const buttons = dialog(page).getByRole('button')
