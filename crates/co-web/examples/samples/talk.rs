@@ -110,12 +110,13 @@ impl Desk {
                 limits: Arc::clone(&limits),
                 roles: Arc::new(roles),
             },
-            store: company.store(),
+            store: Arc::clone(company.store().reading()),
             routing: routing.clone(),
             deciding: Arc::new(Deciding::by(Arc::new(Unasked))),
             build: company.build(),
         };
         let mail = WordMail {
+            store: company.store(),
             words: Arc::new(words),
             room: Arc::clone(&room),
             staff: company.staff(),
@@ -123,7 +124,7 @@ impl Desk {
             pause: PauseNotices {
                 room,
                 staff: company.staff(),
-                store: company.store(),
+                store: Arc::clone(company.store().reading()),
                 clock: clock.clone(),
                 turn: Mutex::default(),
             },
@@ -218,7 +219,7 @@ pub(crate) fn sample() -> Outcome<Talk> {
     desk.write("2026-05-04T09:20:00Z", "T-0001", "Print the day on the bill too.")?;
 
     let route = TaskTalk {
-        store: company.store(),
+        store: Arc::clone(company.store().reading()),
         words: desk.mail.words,
         room: desk.mail.room,
         staff: company.staff(),

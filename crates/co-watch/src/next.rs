@@ -14,7 +14,7 @@ use co_messages::question::{RaisedRoute, Waiting, Waits};
 use co_messages::queue::{HeldPr, HoldsRoute, Item, OpenRoute};
 use co_store::raised::TaskQuestions;
 use co_store::roster::{Roster, RosterError};
-use co_store::store::{Snapshot, Store, StoreError};
+use co_store::store::{ReadStore, Snapshot, StoreError};
 use co_store::task::{
     Ahead as _, Carries, Judge, KeptFiles, Listing, MergeState, Merger, Merges, Moves, Step, Task, TaskFile,
     Tasks as _, Who,
@@ -40,7 +40,7 @@ impl Route for NextRoute {
 /// The daemon's answer to [`NextRoute`]: its store folded at each ask, with the daemon's one carry.
 pub struct Nexts {
     /// The store.
-    pub store: Arc<Store>,
+    pub store: Arc<ReadStore>,
     /// Who merges each repo's PRs.
     pub merge: MergeTable,
     /// Where the merge states and CI of the caller's PRs are read.
@@ -272,7 +272,7 @@ impl Refuses for NextError {}
 /// none for a store whose PRs GitHub does not hold.
 pub struct Reads<'r> {
     /// The company's store.
-    pub store: &'r Store,
+    pub store: &'r ReadStore,
     /// Who merges each repo's PRs.
     pub merge: &'r MergeTable,
     /// GitHub.

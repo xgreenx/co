@@ -14,7 +14,7 @@ use co_core::{
 };
 use co_store::called::called;
 use co_store::publish::{LATE, Stall};
-use co_store::store::{Store, StoreError, Unpublished};
+use co_store::store::{ReadStore, StoreError, Unpublished};
 use jiff::Timestamp;
 use serde_json::value::RawValue;
 use thiserror::Error;
@@ -42,7 +42,7 @@ pub struct WakeNotices {
     /// The daemon's clock, which a wake's start is read against.
     pub clock: Arc<dyn Clock + Send + Sync>,
     /// The task store, whose unpublished commits the publisher's notice names.
-    pub store: Arc<Store>,
+    pub store: Arc<ReadStore>,
     /// The log the publisher's output goes to, which a failing publish's notice names.
     pub publish_log: PathBuf,
     /// Each stall told, by the oldest unpublished commit's time: a backlog's stall is told once.

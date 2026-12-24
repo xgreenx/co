@@ -5,6 +5,7 @@ use co_core::{Learned, NoteId, Refusal};
 use co_ledger::notes::Notes;
 use co_store::raised::TaskQuestions;
 use co_store::roster::{Directory, Roster};
+use co_store::store::ReadStore;
 use co_store::task::{Task, Tasks};
 
 use crate::company::{Company, CompanyError};
@@ -34,10 +35,12 @@ impl Company<'_> {
             }
         })
     }
+}
 
+impl<S: AsRef<ReadStore>> Company<'_, S> {
     /// Refuses a note that is not in `notes` or that another member wrote.
     fn wrote(&self, notes: &Notes, id: NoteId) -> Result<(), CompanyError> {
-        let directory = Directory::load(self.store)?;
+        let directory = Directory::load(self.store.as_ref())?;
         let member = directory.member(&self.session).unwrap_or(&self.session.id);
         let by = &notes.note(id)?.note.by;
         if by != directory.label(member) {

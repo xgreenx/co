@@ -5,7 +5,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
-use co_store::store::{Store, StoreError};
+use co_store::store::{ReadStore, StoreError};
 use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 
@@ -17,7 +17,7 @@ const EVERY: Duration = Duration::from_secs(300);
 /// The store link duty over `store`.
 pub struct StoreLink {
     /// The company's store.
-    pub store: Arc<Store>,
+    pub store: Arc<ReadStore>,
 }
 
 /// What the store link duty keeps between passes.

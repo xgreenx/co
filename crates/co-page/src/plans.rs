@@ -7,7 +7,7 @@ use std::collections::{BTreeMap, HashMap};
 use co_core::{MemberName, Repo, TaskId};
 use co_shown::Line;
 use co_store::index::Index;
-use co_store::store::Store;
+use co_store::store::ReadStore;
 use co_store::task::{TaskFile, Tasks as _};
 use co_store::{Label, Plan, Row};
 use serde::{Deserialize, Serialize};
@@ -57,7 +57,7 @@ pub(crate) struct Planned {
 
 impl Plans {
     /// The plans of `tasks`, each read once.
-    pub(crate) fn of(store: &Store, tasks: impl Iterator<Item = TaskId>) -> Plans {
+    pub(crate) fn of(store: &ReadStore, tasks: impl Iterator<Item = TaskId>) -> Plans {
         let mut plans = BTreeMap::new();
         for task in tasks {
             plans.entry(task).or_insert_with_key(|task| {

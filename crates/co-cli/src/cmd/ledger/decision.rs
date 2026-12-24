@@ -36,7 +36,7 @@ pub use sort::DecisionSort;
 
 use show::Whole;
 
-use super::{Office, RECORDS};
+use super::{Office, Pen, RECORDS};
 use crate::cmd::msg::{ANSWER, BodyFile};
 
 /// `co decision`'s subcommands.
@@ -204,7 +204,7 @@ impl DecisionAdd {
     /// that rests on the decision it replaces back to its reader; the others nearest to it are named. A line of the
     /// notes log that does not read is logged and keeps no decision out. While an answer is missing it records nothing
     /// and asks.
-    pub fn run(self, office: &Office<'_>, daemon: &dyn Daemon) -> Result<Added, Refusal> {
+    pub fn run(self, office: &Pen<'_>, daemon: &dyn Daemon) -> Result<Added, Refusal> {
         let given = self.given(daemon)?;
         self.settles.as_str().decided()?;
         let reach = self.reach.reach(self.task.as_ref())?;
@@ -282,7 +282,7 @@ impl DecisionAdd {
 impl DecisionFix {
     /// Records the corrected time under the store lock, the caller checked as the manager first; prints the
     /// decision's line as every read now prints it.
-    pub fn run(self, office: &Office<'_>) -> Result<String, Refusal> {
+    pub fn run(self, office: &Pen<'_>) -> Result<String, Refusal> {
         office.store.write(|write| {
             office.managers("the decision ledger belongs")?;
             let ledger = Ledger::of(write)?;
@@ -296,7 +296,7 @@ impl DecisionFix {
 
 impl DecisionEnd {
     /// Ends the decision under the store lock, the caller checked as the manager first; prints that it is over.
-    pub fn run(self, office: &Office<'_>) -> Result<String, Refusal> {
+    pub fn run(self, office: &Pen<'_>) -> Result<String, Refusal> {
         office.store.write(|write| {
             office.managers("the decision ledger belongs")?;
             let ledger = Ledger::of(write)?;
@@ -320,7 +320,7 @@ impl DecisionEnd {
     }
 }
 
-impl Office<'_> {
+impl Pen<'_> {
     /// Prints the page of each task that recorded one of `decisions` or that one is for, as `write` leaves the ledger.
     fn print_pages<'d>(
         &self,
@@ -330,7 +330,7 @@ impl Office<'_> {
         let company = Company {
             config: self.config,
             build: self.build,
-            store: self.store,
+            store: self.office.store,
             session: self.session.clone(),
             carry: Box::new(None::<Carry<'_>>),
             holds: Box::new(Untold),
@@ -348,7 +348,9 @@ impl Office<'_> {
         }
         Ok(())
     }
+}
 
+impl Office<'_> {
     /// The members with an open row under `decision`, but the caller. A decision wider than a task has none.
     fn owners_under(&self, decision: &Decision) -> Result<Vec<String>, Refusal> {
         let Some(Level::Task { task, rows }) = decision.reach.as_ref().map(|reach| reach.level()) else {

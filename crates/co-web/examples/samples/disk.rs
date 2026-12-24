@@ -102,7 +102,7 @@ pub(crate) fn sample() -> Outcome<DiskStands> {
         runner: Arc::new(Quiet),
         clock: Arc::new(Hand::at(NOW)?),
         room: Arc::clone(&room),
-        store: company.store(),
+        store: Arc::clone(company.store().reading()),
         log: home.join("runs"),
         screens: company.screens(),
         docker: None,

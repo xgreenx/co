@@ -1,5 +1,6 @@
 //! Whether a merge line merges by itself: the judge of `co pr merge`, and what leaves a request to a person.
 
+use co_store::store::ReadStore;
 use std::cmp::Reverse;
 use std::collections::BTreeSet;
 use std::slice;
@@ -294,7 +295,7 @@ impl Found {
     }
 }
 
-impl Company<'_> {
+impl<S: AsRef<ReadStore>> Company<'_, S> {
     /// Whether `pr` merges by itself now, by the last line of its author that `lines` tells and everything `github` and
     /// the store hold against it, `mains` naming the checks on each default branch. An error is a read that failed, and
     /// then it does not.
@@ -305,7 +306,7 @@ impl Company<'_> {
         mains: &[MainRow],
         pr: &PullRequestRef,
     ) -> Result<Found, CompanyError> {
-        let listing = self.store.tasks()?;
+        let listing = self.store.as_ref().tasks()?;
         let Some(task) = listing.task_of(&pr.into()) else {
             return Ok(Found::short(None, vec![Leaves::Unlinked]));
         };
@@ -437,8 +438,10 @@ impl Company<'_> {
         // GitHub starts no run for a head in conflict, so a check that is missing there does not come.
         let comes = standing.merge.status != MergeStatus::Dirty;
         if comes
-            && (matches!(ci.required_checks(), RequiredChecks::Running(_))
-                || !ci.running.is_empty()
+            && (matches!(
+                ci.required_checks(),
+                RequiredChecks::Untested(_) | RequiredChecks::Running(_)
+            ) || !ci.running.is_empty()
                 || matches!(ci.state, Some(RollupState::Pending | RollupState::Expected)))
         {
             leaves.push(Leaves::Running);
@@ -454,7 +457,7 @@ impl Company<'_> {
         let table = &self.config.approvals.merge;
         let spared = |job: &str| table.spares(&pr.repo, job, &files);
         leaves.extend(Leaves::red(github, &pr.repo, mains, spared)?);
-        let listing = self.store.tasks()?;
+        let listing = self.store.as_ref().tasks()?;
         let tags = listing.task_of(&pr.into()).and_then(|task| task.tags.get(pr));
         let tags = tags.map(Vec::as_slice).unwrap_or_default();
         let by_hand = table.by_hand(&pr.repo, &files, tags.iter().map(String::as_str));

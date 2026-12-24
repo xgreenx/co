@@ -714,7 +714,7 @@ fn a_merge_line_says_how_the_required_checks_stand() {
             github.ci.insert(url.to_owned(), ci);
         })
     };
-    let cases: [(&str, Change, &str, &str); 5] = [
+    let cases: [(&str, Change, &str, &str); 6] = [
         (
             "checks-red",
             |ci| ci.failing = vec!["ci".to_owned()],
@@ -731,6 +731,15 @@ fn a_merge_line_says_how_the_required_checks_stand() {
             "checks-absent",
             |ci| (ci.state, ci.required) = (None, vec!["ci".to_owned()]),
             "none at this head",
+            HELD,
+        ),
+        (
+            "checks-untested",
+            |ci| {
+                ci.state = Some(RollupState::Success);
+                (ci.passed, ci.tests) = (vec!["DCO".to_owned()], vec!["ci".to_owned()]);
+            },
+            "not tested yet: ci",
             HELD,
         ),
         ("checks-unasked", |ci| ci.state = None, "none at this head", ""),

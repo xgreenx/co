@@ -4,6 +4,7 @@
 use co_core::{Refusal, Tags};
 use co_github::PullRequest;
 use co_store::called::called;
+use co_store::store::ReadStore;
 
 use crate::change::{ChangeError, Checkout};
 use crate::company::{Company, CompanyError};
@@ -22,7 +23,7 @@ pub struct DiffAsk<'a> {
     pub on_behalf: Option<&'a str>,
 }
 
-impl Company<'_> {
+impl<S: AsRef<ReadStore>> Company<'_, S> {
     /// The change of a PR from a clone, as `co pr diff` prints it: its base, head, merge base, files and the tree diff,
     /// or with `since` only the change since the head of this member's own last typed verdict in its position there
     /// (with `on_behalf`, the manager's subagent's), or the whole change under a line that says why where

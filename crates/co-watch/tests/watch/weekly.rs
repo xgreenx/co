@@ -28,7 +28,7 @@ impl Desk {
         fs::write(build.path().join("roles.toml"), roles).unwrap();
         WeeklyRuns::of(
             &Build::at(build.path()),
-            Arc::new(KeptStaff::of(Arc::clone(&self.store))),
+            Arc::new(KeptStaff::of(Arc::clone(self.store.reading()))),
         )
     }
 

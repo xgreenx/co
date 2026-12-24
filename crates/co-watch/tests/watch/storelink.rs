@@ -46,7 +46,7 @@ impl Linked {
 
     fn duty(&self) -> StoreLink {
         StoreLink {
-            store: Arc::clone(&self.store),
+            store: Arc::clone(self.store.reading()),
         }
     }
 

@@ -7,7 +7,7 @@ use std::time::Duration;
 use co_core::MANAGER;
 use co_ledger::{LogError, Reminder, Reminders};
 use co_messages::messages::record::Wake;
-use co_store::store::Store;
+use co_store::store::ReadStore;
 use co_usage::stamp::UtcDay as _;
 use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
@@ -19,7 +19,7 @@ use crate::duty::{Duty, Tell};
 /// not told: the manager wrote it that day.
 pub struct DueReminders {
     /// The store, whose reminders log it reads.
-    pub store: Arc<Store>,
+    pub store: Arc<ReadStore>,
 }
 
 /// What the due reminders duty keeps between passes.
