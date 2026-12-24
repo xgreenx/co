@@ -84,8 +84,8 @@ for (const still of [false, true])
     await expect(parts(page)).toHaveCount(0)
   })
 
-// Break: let `fly` leave out `task.leave()`.
-test('the arrow at the edge leads out of a task to what waits', async ({ company, page }) => {
+// Break: let the arrow `fly(sun)` from inside too: it ends close to the sun, and the tasks lie outside.
+test('the arrow at the edge leads out of a task to the whole space', async ({ company, page }) => {
   large(company)
   await company.open()
   await enter(page)
@@ -94,6 +94,20 @@ test('the arrow at the edge leads out of a task to what waits', async ({ company
   await page.locator('.space-arrow:visible').click()
   await expect(parts(page)).toHaveCount(0)
   await expect(page.locator('.space-sun:not(.space-unseen)')).toBeVisible()
+  await expect(name(page, 'Bus times')).toBeVisible()
+  await expect(page.locator('.space-arrow:visible')).toHaveCount(0)
+})
+
+// Break: let `fly` leave out `task.leave()`.
+test('the card of another task leads out of a task to that one', async ({ company, page }) => {
+  large(company)
+  await company.open()
+  await enter(page)
+  await name(page, 'Garden shop').click()
+  await expect(name(page, 'Photos')).toBeVisible()
+  await page.evaluate(() => { location.hash = '#task/T-0003' })
+  await expect(page.locator('.space-title[data-task="T-0003"]:not(.space-unseen)')).toBeVisible()
+  await expect(parts(page)).toHaveCount(0)
 })
 
 test('inside, a press on the star opens the card of the task', async ({ company, page }) => {
