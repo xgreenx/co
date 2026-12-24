@@ -589,12 +589,12 @@ impl Company<'_> {
                 ))
                 .into());
             }
-            let given = |task: &&Task| {
+            let given = |task: &Task| {
                 task.chatted
                     .as_ref()
                     .is_some_and(|of| Some(&of.message) == chatted.map(|of| &of.message))
             };
-            if let Some(task) = listing.tasks.iter().find(given) {
+            if let Some(task) = listing.tasks.iter().find(|task| given(task)) {
                 return Err(Refusal::new(format!("{} is open for that message already.", task.id)).into());
             }
             let build = self.build;
