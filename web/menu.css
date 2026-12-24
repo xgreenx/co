@@ -1,0 +1,17 @@
+/* The views under "More", and the choice of those in the menu */
+.views { display: grid; gap: 0.4rem; }
+.views h2 { margin: 0.2rem 0 0; color: var(--quiet); font-size: var(--t-small); font-weight: 600; }
+.views :is(ol, ul) { margin: 0; padding: 0; list-style: none; }
+.views :is(li, .top) { display: flex; align-items: center; gap: 0.4rem; }
+.views .top { justify-content: space-between; gap: 1.5rem; }
+.views li + li { border-top: 1px solid var(--line); }
+.views li > :first-child { flex: 1; min-width: 7rem; font-weight: 600; }
+.views a { display: grid; align-content: center; min-height: var(--touch); color: inherit; text-decoration: none; }
+.views a:hover { text-decoration: underline; }
+.views li > .button { min-width: var(--touch); padding: 0 0.8rem; background: none; color: var(--quiet); }
+.views li > .button:disabled { border: 0; opacity: 0.3; }
+.views > .button { justify-self: start; padding: 0; background: none; color: var(--quiet); text-decoration: underline; }
+/* With a mouse the lines may stand closer, so that the whole choice fits a laptop. */
+@media (pointer: fine) {
+  .views li :is(a, .button) { min-height: 2.25rem; }
+}

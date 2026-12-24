@@ -139,7 +139,7 @@ test('the walk shows all answers of a question at once, and its button covers no
     expect(corner.x).toBeGreaterThanOrEqual(0)
     expect(corner.x + corner.width).toBeLessThanOrEqual((await edge(page).boundingBox())!.x)
     await page.screenshot({ path: info.outputPath(`map-${width}-${height}.png`) })
-    await page.getByRole('link', { name: 'Versions' }).click()
+    await company.see('Versions')
     await expect(page.locator('#versions table').first()).toBeVisible()
     expect(await end('#versions table')).toBeLessThanOrEqual(await low())
   }
