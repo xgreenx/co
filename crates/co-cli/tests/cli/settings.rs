@@ -261,7 +261,7 @@ fn a_program_names_its_build_to_the_daemon() -> Outcome {
     Ok(())
 }
 
-/// A company whose `approvals.toml` does not read, and the session of one member there.
+/// A company whose `approvals.toml` is empty, and the session of one member there.
 struct Unread {
     installed: Installed,
     home: TempDir,
@@ -283,7 +283,7 @@ impl Unread {
                 fs::copy(table.path(), build.join(table.file_name()))?;
             }
         }
-        fs::write(build.join("approvals.toml"), "not a table")?;
+        fs::write(build.join("approvals.toml"), "")?;
         let hired = Change::Hired {
             at: "2026-12-22T08:00:00+00:00".parse()?,
             session: "local_developer".to_owned(),
