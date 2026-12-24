@@ -38,7 +38,7 @@ const MAKERS = new Map([
 /** Said where the browser has no passkeys at all, as one inside another app. */
 const NONE_HERE = 'This browser can’t use passkeys. Open the page in Safari.'
 /** Said at `/`, where only a passkey made before gets anybody in. */
-const FIRST = 'No passkey yet? Have the page opened for a first one in your chat.'
+const FIRST = 'No passkey yet? Ask in your chat to have the page opened for a first one.'
 /** Where that number stands in what a device says of itself. */
 const MAKER = [37, 53]
 
@@ -220,10 +220,10 @@ async function wait({ code, brought, until }) {
   const from = await start()
   if (mine !== turn) return
   place.replaceChildren(
-    el('h1', '', 'Type this code in your chat'),
+    el('h1', '', 'Type this code where you had the page opened'),
     el('p', 'code', code),
     el('ul', '', ...brought.map((one) => el('li', '', named(one, from)))),
-    el('p', 'quiet', `It stands for exactly these: type it only if each is yours. By hand, where you had the page opened, until ${clock(new Date(until))}; a pasted code does not count. This page then opens by itself.`),
+    el('p', 'quiet', `It stands for exactly these: type it only if each is yours. By hand, until ${clock(new Date(until))}; a pasted code does not count. This page then opens by itself.`),
     ...(from ? [el('p', 'quiet', 'Or bring one more first, which gives a new code:'), kinds(from, brought.map(({ kind }) => kind))] : []),
   )
   for (;;) {

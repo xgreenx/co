@@ -52,7 +52,7 @@ function ended({ pr, at, end, commit }) {
   const when = moment(at)
   if (end === 'started') return [`Started ${when}; its end isn’t known yet.`]
   if ('merged' in end) {
-    const by = end.merged ? ` by ${nameOf(end.merged)}` : ''
+    const by = end.merged ? ` by ${end.merged}` : ''
     return [`Merged ${when}${by}`, ...(commit ? [' as ', commitLink(pr, commit)] : []), '.']
   }
   const [said, why] = 'not_merged' in end ? ['Didn’t merge', end.not_merged] : ['Nobody can tell whether it merged', end.untold]
