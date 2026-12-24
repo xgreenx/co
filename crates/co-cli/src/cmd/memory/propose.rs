@@ -282,7 +282,6 @@ impl Proposal<'_> {
         let transcript = Transcript::of_session(&transcripts.projects, &id)
             .map_err(|e| refused("your transcript", &e))?
             .ok_or_else(|| Refusal::new("your session has no transcript yet"))?;
-        let main = company.main_checkout()?;
         let github = company.github()?;
         let docs = company.build().decisions_md();
         let rulings = fs::read_to_string(&docs).map_err(|e| refused("docs/decisions.md", &e))?;

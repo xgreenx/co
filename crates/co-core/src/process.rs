@@ -411,8 +411,8 @@ impl Env {
             })
     }
 
-    /// The program `tool` past the company's shims, a relative entry of PATH read from `cwd`; its bare name where PATH
-    /// has none.
+    /// The program `tool` that [`Env::which_real`] finds from `cwd` on the PATH of [`Env::real`]; its bare name where
+    /// that has none.
     pub fn real_tool(&self, tool: &str, cwd: &Path) -> PathBuf {
         let real = self.clone().real();
         real.which_real(tool, cwd).unwrap_or_else(|| PathBuf::from(tool))

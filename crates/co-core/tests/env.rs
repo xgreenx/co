@@ -75,7 +75,8 @@ fn a_path_stays_as_it_is_where_no_tools_git_or_no_system_folder_stands() {
 }
 
 /// A company shim is no gh: its folder leaves the PATH of the gh co runs itself, and the search goes on to the program
-/// behind it, or its bare name. Breaks: take any program of that name; look on the PATH as it is.
+/// behind it, or its bare name. Breaks: take any program of that name; answer the
+/// bare name always.
 #[test]
 fn a_company_shim_is_never_the_real_tool() {
     let dir = tempfile::tempdir().expect("a folder");
