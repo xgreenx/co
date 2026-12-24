@@ -5,7 +5,7 @@
 //! and `whitespace_split = True`; an error
 //! row is the `ValueError` Python raises. Regenerate by running those calls on each input.
 
-use co_core::shlex::{LexError, Lexer};
+use co_shlex::{LexError, Lexer};
 
 const SPLIT: &[(&str, Result<&[&str], LexError>)] = &[
     ("a b c", Ok(&["a", "b", "c"])),

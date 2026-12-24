@@ -19,6 +19,7 @@ use co_messages::messages::mailroom::{History, Mailroom};
 use co_messages::messages::record::Sent;
 use co_messages::messages::room::Room;
 use co_slack::{Cancelled, Cancels, ChatAsker, ChatTask, Handover};
+use co_store::log::LogRow as _;
 use co_store::roster::{Change, FOLDER};
 use co_store::store::StoreError;
 use co_store::task::{Step, Tasks as _};
@@ -84,7 +85,7 @@ impl Office {
             approvals: Config::load(&Build::compiled())?.approvals,
             now: Now {
                 room: Arc::new(Room::of(mailroom)),
-                staff: Arc::new(KeptStaff::of(Arc::clone(company.shared()))),
+                staff: Arc::new(KeptStaff::of(Arc::clone(company.shared().reading()))),
                 limits: Arc::new(StaffLimits::default()),
                 build: Build::compiled(),
             },

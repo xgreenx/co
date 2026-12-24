@@ -8,6 +8,7 @@ use jiff::{SignedDuration, Timestamp};
 use serde::{Deserialize, Serialize};
 
 use crate::holds::{Hold, HoldError};
+use crate::kernel::KernelSeen;
 use crate::machine::Machine;
 use crate::rules::{DockerRules, Mount};
 
@@ -178,6 +179,8 @@ pub struct Stands {
     pub refused: Option<String>,
     /// What it is given.
     pub given: Given,
+    /// Its kernel, as Docker named it last; none before it has.
+    pub kernel: Option<KernelSeen>,
 }
 
 /// What the settings give the machine.
@@ -220,6 +223,7 @@ impl From<Given> for Stands {
             off_at: None,
             refused: None,
             given,
+            kernel: None,
         }
     }
 }

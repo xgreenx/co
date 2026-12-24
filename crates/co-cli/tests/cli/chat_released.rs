@@ -8,6 +8,7 @@ use co_cli::cmd::slack::shelf::Pages as _;
 use co_core::{Build, Config, KeptBack, PrLinked, Released, SlackLevel};
 use co_fixtures::tasks::{URL, session};
 use co_page::tasks::OpenTasks;
+use co_page::written::Written;
 use co_watch::unnamed::StoreScreens;
 
 use crate::chat_tasks::{ADA, Office, Outcome, message, words};
@@ -19,14 +20,16 @@ impl Office {
             build.clone(),
             Config::load(&build)?.approvals,
             Arc::clone(&now.staff),
-            Arc::clone(self.company.shared()),
+            Arc::clone(self.company.shared().reading()),
             Arc::clone(&now.room),
         );
         Ok(ReleasedTasks(OpenTasks {
-            store: Arc::clone(self.company.shared()),
+            store: Arc::clone(self.company.shared().reading()),
             staff: Arc::clone(&now.staff),
+            questions: Arc::clone(&now.room),
             screens: Arc::new(screens),
             build,
+            written: Written::default(),
         }))
     }
 }
@@ -46,7 +49,7 @@ fn a_task_is_told_of_while_it_is_released() -> Outcome {
     office.writes(
         &id.to_string(),
         PrLinked {
-            url: URL.to_owned(),
+            url: URL.parse()?,
             author: String::new(),
         },
     )?;

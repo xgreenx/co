@@ -21,6 +21,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::duty::{Duty, ON_CALL, Tell};
 use crate::quote::Quote;
+use crate::tried::Tried;
 use co_messages::messages::record::Wake;
 
 /// The table in the build folder.
@@ -178,9 +179,16 @@ impl AlertSource {
         };
         let mut due = Vec::new();
         let mut firing = kept.clone();
+        let mut tried = Vec::with_capacity(self.clusters.len());
         let none = BTreeMap::new();
         for cluster in &self.clusters {
-            let now = match self.firing(kube, cluster) {
+            let read = self.firing(kube, cluster);
+            tried.push(Tried {
+                what: format!("the alerts of {}", cluster.deployment),
+                to: self.to.clone(),
+                failed: read.as_ref().err().map(ToString::to_string),
+            });
+            let now = match read {
                 Ok(now) => now,
                 Err(error) => {
                     tracing::warn!(%error, "alert watch: a cluster did not read; it keeps its record");
@@ -217,7 +225,7 @@ impl AlertSource {
             firing.insert(cluster.deployment.clone(), record);
         }
         firing.retain(|deployment, _| self.clusters.iter().any(|cluster| cluster.deployment == *deployment));
-        AlertPass { due, firing }
+        AlertPass { due, firing, tried }
     }
 
     /// Whether today's line is not sent yet, by the day `last` recorded, and its time has come; with no cluster there
@@ -343,6 +351,8 @@ pub struct AlertPass {
     pub due: Vec<String>,
     /// The record for the next pass.
     pub firing: Kept,
+    /// Each cluster's read.
+    pub tried: Vec<Tried>,
 }
 
 /// The watcher's `firing` state: each deployment's told alerts, by fingerprint.
@@ -634,6 +644,8 @@ pub struct SiteAlerts<K> {
     pub source: Arc<AlertSource>,
     /// How the clusters are read.
     pub kube: K,
+    /// Each cluster's read at the last pass.
+    pub tried: Vec<Tried>,
 }
 
 /// What the site alerts duty keeps between passes.
@@ -656,11 +668,16 @@ impl<K: Kube + Send + 'static> Duty for SiteAlerts<K> {
     fn pass(&mut self, told: &mut AlertsTold, _: Timestamp) -> Result<Vec<Tell>, Infallible> {
         let read = self.source.due(&self.kube, &told.firing);
         told.firing = read.firing;
+        self.tried = read.tried;
         Ok(read
             .due
             .into_iter()
             .map(|text| Tell::notice(self.source.to(), text, Wake::Now))
             .collect())
+    }
+
+    fn tried(&self) -> &[Tried] {
+        &self.tried
     }
 }
 

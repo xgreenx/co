@@ -36,7 +36,7 @@ export function edges(sky, view, beside) {
   })
 
   /**
-   * The nearest height at which a button of this size lies under nothing.
+   * The nearest height at which a button of this size lies under nothing and stands whole on the page.
    * @param {number} x @param {number} y @param {number} width @param {number} height
    */
   function clear(x, y, width, height) {
@@ -46,7 +46,8 @@ export function edges(sky, view, beside) {
       const box = one.getBoundingClientRect()
       const [left, right, top, bottom] = [box.left - from.left - GAP, box.right - from.left + GAP, box.top - from.top - GAP, box.bottom - from.top + GAP]
       if (!box.width || x > right || x + width < left || y > bottom || y + height < top) continue
-      y = y + height / 2 < (top + bottom) / 2 ? top - height : bottom
+      const above = y + height / 2 < (top + bottom) / 2 ? top >= height : bottom + height > from.height
+      y = above ? top - height : bottom
     }
     return y
   }

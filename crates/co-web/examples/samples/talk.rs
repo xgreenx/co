@@ -18,7 +18,7 @@ use co_messages::send::{Sending, Settlements};
 use co_messages::word::{Came, Company as WordCompany, Form, PauseNotices, Word, WordMail, Worded, Words};
 use co_page::talk::{Ask, Talk, TaskTalk};
 
-use crate::{Build, Company, Hand, LEAD, Mail, Member, Outcome, TASKS};
+use crate::{Build, Company, Hand, LEAD, Mail, Member, Outcome, Present, TASKS};
 
 const MANAGER: &str = "local_manager";
 const MEMBERS: [Member; 2] = [("manager", MANAGER, "manager"), ("team-lead", LEAD, "lead-1")];
@@ -223,6 +223,7 @@ pub(crate) fn sample() -> Outcome<Talk> {
         words: desk.mail.words,
         room: desk.mail.room,
         staff: company.staff(),
+        at_work: Present,
         screens: company.screens(),
         build: company.build(),
         clock: desk.clock,

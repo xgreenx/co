@@ -1,10 +1,11 @@
-//! The logs outside every task, `<folder>/events.jsonl` on the tasks branch: each a table of rows of one type.
+//! The logs beside the tasks' own: `<folder>/events.jsonl` outside every task, and a file of rows in a task's folder. Each
+//! is a table of rows of one type.
 
 use co_core::StoreJson;
 use serde::Serialize;
 
 use crate::store::{CURRENT, StoreError};
-use crate::task::Tasks;
+use crate::task::{TaskFile, Tasks};
 
 /// A row of a log outside every task. The type names its log, so [`Write::add_rows`] takes no folder and a row can't go
 /// into another log.
@@ -32,4 +33,12 @@ pub trait LogRow: Serialize {
     fn log_text(tasks: &(impl Tasks + ?Sized)) -> Result<String, StoreError> {
         tasks.text_at(&format!("{}/{CURRENT}", Self::FOLDER))
     }
+}
+
+/// A row of a file in a task's folder. The type names its file, so [`Write::add_task_rows`] puts it in no other.
+///
+/// [`Write::add_task_rows`]: crate::store::Write::add_task_rows
+pub trait TaskRow: Serialize {
+    /// Its file.
+    const FILE: TaskFile;
 }

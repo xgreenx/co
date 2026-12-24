@@ -2,6 +2,7 @@
 //! before, and names the messages to send. Each runs on a thread of its own, so a slow or failing one holds up no
 //! other.
 
+use std::collections::BTreeSet;
 use std::error::Error;
 use std::fs;
 use std::io;
@@ -17,8 +18,8 @@ use co_core::daemon::StoreId;
 use co_core::{Clock, Home, MANAGER, TEAM_LEAD};
 use co_messages::envelope::MessageId;
 use co_messages::messages::record::Wake;
-use co_messages::msg::notices::WatcherSends;
-use co_store::roster::Roster;
+use co_messages::msg::notices::{NoticeError, WatcherSends};
+use co_store::roster::{Roster, RosterError};
 use co_store::store::ReadStore;
 #[cfg(target_os = "macos")]
 use co_sys::Notifications;
@@ -28,6 +29,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::kernel::Kernel;
 use crate::state::{StateError, StateFile};
+use crate::tried::{Failing, Tried};
 use crate::watcher::Input;
 
 /// How soon a duty looks again while the owner's hold stands.
@@ -117,6 +119,12 @@ pub trait Duty: Send + 'static {
 
     /// One pass at `now`: the messages to send, with `told` moved on past them.
     fn pass(&mut self, told: &mut Self::Told, now: Timestamp) -> Result<Vec<Tell>, Self::Error>;
+
+    /// What the last pass tried of its own, each with whether it failed though the pass went on; nothing for a duty
+    /// that works or fails as a whole.
+    fn tried(&self) -> &[Tried] {
+        &[]
+    }
 }
 
 /// A source that tells a duty of a change no file shows.
@@ -208,6 +216,11 @@ impl Records {
         StateFile::open(self.folder.join(format!("{}.json", D::NAME)))
     }
 
+    /// What duty `D` can't do, beside its record.
+    fn failing<D: Duty>(&self) -> Result<StateFile<Failing>, StateError> {
+        StateFile::open(self.folder.join(format!("{}.failing.json", D::NAME)))
+    }
+
     /// Duty `D`'s record as a pass starts from it: its own once a pass saved one, else the default.
     fn open<D: Duty>(&self) -> Result<Record<D::Told>, StateError> {
         fs::create_dir_all(&self.folder).map_err(|error| StateError::Save {
@@ -245,6 +258,32 @@ impl Passed {
     }
 }
 
+/// Why a turn failed.
+#[derive(Debug, thiserror::Error)]
+enum TurnError {
+    /// The roster holds the owner's hold.
+    #[error("the roster did not read, so the hold is unknown: {0}")]
+    Roster(#[from] RosterError),
+    /// Its record did not read.
+    #[error("the record did not read: {0}")]
+    Record(#[source] StateError),
+    /// The duty's own pass.
+    #[error("the pass failed: {0}")]
+    Pass(String),
+    /// A message; the next pass tells the rest.
+    #[error("a message did not go out: {0}")]
+    Send(#[from] NoticeError),
+    /// The next pass may tell a posted message again.
+    #[error("a posted message did not save: {0}")]
+    Posted(#[source] StateError),
+    /// The next pass skips what went out.
+    #[error("the record did not save: {0}")]
+    Saved(#[source] StateError),
+    /// The log says where.
+    #[error("the turn panicked")]
+    Panicked,
+}
+
 /// What each duty's turn reads and writes: the owner's hold in the store, the mailroom the messages go to, the records
 /// and the clock.
 pub struct Duties {
@@ -259,40 +298,79 @@ pub struct Duties {
 }
 
 impl Duties {
-    /// One turn of `duty`: a pass, unless the owner's hold stands. A panic anywhere in it is logged as a failed turn,
-    /// and the duty's thread goes on.
+    /// One turn of `duty`: a pass, unless the owner's hold stands. A panic anywhere in it is a failed turn, and the
+    /// duty's thread goes on. A failed turn is logged; one that has failed for an hour is told to a team lead, and what
+    /// the pass tried of its own to that thing's address.
     pub fn turn<D: Duty>(&self, duty: &mut D) -> Passed {
-        panic::catch_unwind(AssertUnwindSafe(|| self.pass(duty))).unwrap_or_else(|_| {
-            tracing::error!(duty = D::NAME, "duties: the turn panicked; its record stands");
-            Passed::Failed
-        })
+        let passed = panic::catch_unwind(AssertUnwindSafe(|| self.pass(duty))).unwrap_or(Err(TurnError::Panicked));
+        let whole = |failed| Tried {
+            what: format!("the daemon's duty `{}`", D::NAME),
+            to: TEAM_LEAD.to_owned(),
+            failed,
+        };
+        let (passed, tried) = match passed {
+            Ok(Passed::Held) => return Passed::Held,
+            Ok(passed) => {
+                let own = duty.tried().iter().cloned();
+                (passed, own.chain([whole(None)]).collect())
+            }
+            Err(error) => {
+                tracing::warn!(duty = D::NAME, %error, "duties: the turn failed; what it told stands");
+                (Passed::Failed, vec![whole(Some(error.to_string()))])
+            }
+        };
+        if let Err(error) = self.tell_failing::<D>(&tried) {
+            tracing::warn!(duty = D::NAME, %error, "duties: what fails is told at a later turn");
+        }
+        passed
     }
 
-    fn pass<D: Duty>(&self, duty: &mut D) -> Passed {
-        let now = self.clock.now();
-        match Roster::of(&*self.store) {
-            Ok(roster) if roster.hold.is_some() => return Passed::Held,
-            Ok(_) => {}
-            Err(error) => {
-                tracing::warn!(duty = D::NAME, %error, "duties: the roster did not read, so the hold is unknown");
-                return Passed::Failed;
+    /// Tells what of `tried` has failed for an hour, or works again after that was told. The record moves on for each
+    /// address once its message is out; what one that can't be reached would hear goes to a team lead.
+    fn tell_failing<D: Duty>(&self, tried: &[Tried]) -> Result<(), TurnError> {
+        let mut file = self.records.failing::<D>().map_err(TurnError::Record)?;
+        let mut failing = file.state().clone();
+        let addresses: BTreeSet<&str> = tried.iter().map(|one| &*one.to).collect();
+        for address in addresses {
+            let mut after = failing.clone();
+            if let Some(tell) = after.after(address, tried, self.clock.now())
+                && let Err(error) = self.tell_or_lead::<D>(&tell)
+            {
+                tracing::warn!(duty = D::NAME, address, %error, "duties: what fails is told there at a later turn");
+                continue;
             }
+            failing = after;
+            file.save(&failing).map_err(TurnError::Saved)?;
         }
-        let mut record = match self.records.open::<D>() {
-            Ok(record) => record,
-            Err(error) => {
-                tracing::warn!(duty = D::NAME, %error, "duties: the record did not read");
-                return Passed::Failed;
-            }
+        Ok(())
+    }
+
+    /// Sends `tell`, to a team lead where its address can't be reached.
+    fn tell_or_lead<D: Duty>(&self, tell: &Tell) -> Result<(), NoticeError> {
+        let Err(error) = self.sends.send(&tell.address, &tell.text, tell.notice, tell.wake) else {
+            return Ok(());
         };
+        if tell.address == TEAM_LEAD {
+            return Err(error);
+        }
+        tracing::warn!(duty = D::NAME, address = %tell.address, %error, "duties: a team lead hears it instead");
+        let text = format!(
+            "**{} can't be reached: {error}.** For them:\n\n{}",
+            tell.address, tell.text
+        );
+        self.sends.send(TEAM_LEAD, &text, tell.notice, tell.wake).map(drop)
+    }
+
+    fn pass<D: Duty>(&self, duty: &mut D) -> Result<Passed, TurnError> {
+        let now = self.clock.now();
+        if Roster::of(&*self.store)?.hold.is_some() {
+            return Ok(Passed::Held);
+        }
+        let mut record = self.records.open::<D>().map_err(TurnError::Record)?;
         let mut told = record.kept.told.clone();
-        let tells = match duty.pass(&mut told, now) {
-            Ok(tells) => tells,
-            Err(error) => {
-                tracing::warn!(duty = D::NAME, %error, "duties: the pass failed; its record stands");
-                return Passed::Failed;
-            }
-        };
+        let tells = duty
+            .pass(&mut told, now)
+            .map_err(|error| TurnError::Pass(error.to_string()))?;
         let mut earlier = record.kept.posted.clone();
         let mut posted = Vec::with_capacity(tells.len());
         let mut sent = Vec::with_capacity(tells.len());
@@ -303,29 +381,12 @@ impl Duties {
                 posted.push(out);
                 continue;
             }
-            match self.sends.send(&tell.address, &tell.text, tell.notice, tell.wake) {
-                Ok(id) => sent.push(id),
-                Err(error) => {
-                    tracing::warn!(
-                        duty = D::NAME,
-                        address = %tell.address,
-                        %error,
-                        "duties: a message did not go out; what it told stands, so the next pass tells the rest"
-                    );
-                    return Passed::Failed;
-                }
-            }
+            sent.push(self.sends.send(&tell.address, &tell.text, tell.notice, tell.wake)?);
             posted.push(out);
-            if let Err(error) = record.posted(&posted, &earlier) {
-                tracing::warn!(duty = D::NAME, %error, "duties: a posted message did not save; the next pass may tell it again");
-                return Passed::Failed;
-            }
+            record.posted(&posted, &earlier).map_err(TurnError::Posted)?;
         }
-        if let Err(error) = record.save(told) {
-            tracing::warn!(duty = D::NAME, %error, "duties: the record did not save; the next pass skips what went out");
-            return Passed::Failed;
-        }
-        Passed::Told(sent)
+        record.save(told).map_err(TurnError::Saved)?;
+        Ok(Passed::Told(sent))
     }
 }
 

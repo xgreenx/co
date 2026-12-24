@@ -25,6 +25,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::duty::{Duty, ON_CALL, Tell};
 use crate::quote::Quote;
+use crate::tried::{Tried, Tries};
 use co_messages::messages::record::Wake;
 
 /// The table in the build folder.
@@ -140,6 +141,16 @@ impl Watched {
             None => String::new(),
         };
         format!("A {} run of {}{on} in {}", self.event, run.workflow, self.repo)
+    }
+
+    /// How a message names the runs it watches: `the push runs on main in acme/site that on-call hears of`. It names no
+    /// workflow file, so a file that is renamed in the settings mends what failed.
+    fn runs(&self) -> String {
+        let on = match self.branch() {
+            Some(branch) => format!(" on {branch}"),
+            None => String::new(),
+        };
+        format!("the {} runs{on} in {} that {} hears of", self.event, self.repo, self.to)
     }
 
     /// The runs list's branch filter.
@@ -629,18 +640,26 @@ struct RunPass {
     due: Vec<Due>,
     asked: Start,
     alerts: BTreeMap<RunKey, Held>,
+    /// Why each workflow file, and each run to tell of, that did not read didn't.
+    unread: Vec<String>,
 }
 
 /// The run watch: the rows of `build/runs.toml`, read through GitHub.
 pub struct Runs<R> {
     rows: Vec<Watched>,
     github: R,
+    /// Each row's read at the last pass.
+    tried: Vec<Tried>,
 }
 
 impl<R: RunReads> Runs<R> {
     /// The watch of `rows`, reading through `github`.
     pub fn new(rows: Vec<Watched>, github: R) -> Runs<R> {
-        Runs { rows, github }
+        Runs {
+            rows,
+            github,
+            tried: Vec::new(),
+        }
     }
 
     /// One read of a watched row's runs, oldest first, each attempt apart: each failed one not told yet, with its
@@ -649,16 +668,24 @@ impl<R: RunReads> Runs<R> {
     /// completed runs as told and tells of none, but a held row's tells its newest completed run if that failed. A
     /// held row tells a failure only when its alert differs from the last one told, and the first success after a told
     /// failure; a run that started before the run that decided its alert changes nothing. A run whose annotations do
-    /// not read is logged and left for the next read, with a held row's later runs.
-    fn read(&self, watched: &Watched, told: &RunsTold) -> Result<RunPass, GitHubError> {
+    /// not read is logged and left for the next read, with a held row's later runs; so is a workflow file whose runs
+    /// do not read, and the row's others go on.
+    fn read(&self, watched: &Watched, told: &RunsTold) -> RunPass {
         let empty = BTreeMap::new();
         let kept = told.runs.get(&watched.repo).unwrap_or(&empty);
         let mut listed = Vec::new();
+        let mut unread = Vec::new();
         for workflow in &watched.workflows {
-            let runs = self
+            match self
                 .github
-                .runs(&watched.repo, workflow, &watched.event, watched.branch())?;
-            listed.push((watched.key(workflow), runs));
+                .runs(&watched.repo, workflow, &watched.event, watched.branch())
+            {
+                Ok(runs) => listed.push((watched.key(workflow), runs)),
+                Err(error) => {
+                    tracing::warn!(repo = %watched.repo, %workflow, %error, "run watch: the runs of a workflow did not read");
+                    unread.push(format!("{workflow}: {error}"));
+                }
+            }
         }
         let new: BTreeSet<&RunKey> = listed
             .iter()
@@ -707,6 +734,7 @@ impl<R: RunReads> Runs<R> {
                 Ok(ended) => ended,
                 Err(e) => {
                     tracing::warn!(url = %run.url, error = %e, "run watch: the jobs of a run did not read");
+                    unread.push(format!("{}: {e}", run.url));
                     if watched.held {
                         stuck.insert(key);
                     }
@@ -743,6 +771,7 @@ impl<R: RunReads> Runs<R> {
                 Ok(one) => one,
                 Err(e) => {
                     tracing::warn!(url = %run.url, error = %e, "run watch: the annotations of a run did not read");
+                    unread.push(format!("{}: {e}", run.url));
                     if watched.held {
                         stuck.insert(key);
                     }
@@ -781,12 +810,13 @@ impl<R: RunReads> Runs<R> {
                 (key.clone(), told)
             })
             .collect();
-        Ok(RunPass {
+        RunPass {
             told: record,
             due,
             asked,
             alerts: held,
-        })
+            unread,
+        }
     }
 
     /// How `run` ended, which its jobs tell where the row names a gate and the run is no success. Jobs that say neither,
@@ -853,18 +883,13 @@ impl<R: RunReads + Send + 'static> Duty for Runs<R> {
 
     /// Tells each failed or passing run a row's read names to the row's address as a notice, and each billing block
     /// that asks to the managers as a message that waits on an answer, recording each row beside the other rows of its
-    /// repository; a row whose runs do not read is logged and skipped, and a repository or workflow file no row names
-    /// any more is forgotten.
+    /// repository; a repository or workflow file no row names any more is forgotten.
     fn pass(&mut self, told: &mut RunsTold, _now: Timestamp) -> Result<Vec<Tell>, Infallible> {
         let mut tells = Vec::new();
+        let mut tried = Tries::default();
         for watched in &self.rows {
-            let read = match self.read(watched, told) {
-                Ok(read) => read,
-                Err(e) => {
-                    tracing::warn!(repo = %watched.repo, error = %e, "run watch: the runs of a row did not read");
-                    continue;
-                }
-            };
+            let read = self.read(watched, told);
+            tried.add(watched.runs(), &watched.to, read.unread);
             for one in read.due {
                 match one {
                     Due::Failed(failed) => {
@@ -910,6 +935,11 @@ impl<R: RunReads + Send + 'static> Duty for Runs<R> {
         for (repo, keys) in &mut told.alerts {
             keys.retain(|key, _| named.get(repo).is_some_and(|named| named.contains(key)));
         }
+        self.tried = tried.all();
         Ok(tells)
+    }
+
+    fn tried(&self) -> &[Tried] {
+        &self.tried
     }
 }

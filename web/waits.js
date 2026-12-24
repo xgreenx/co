@@ -44,10 +44,19 @@ export function waits(view, acts, above, says) {
     return made
   }
 
+  /** @param {string} key */
+  function show(key) {
+    const item = drawn.get(key)?.item
+    if (!item) return
+    item.open = true
+    item.scrollIntoView({ block: 'start' })
+  }
+
   return {
+    show,
     /**
      * @param {Parts} parts
-     * @param {string} [named] the one to open first
+     * @param {string} [named] the one to open first, and to bring into sight
      */
     update(parts, named) {
       // What is answered stays where it stood, with its button to change the answer, until the manager takes it off.
@@ -77,8 +86,9 @@ export function waits(view, acts, above, says) {
         const fresh = el('div', '', ...answer(wait), ...whole(wait, parts, wait.n === undefined ? undefined : acts.of(wait.n, item.open)), ...says.wait(wait))
         swap(body, fresh, item.querySelector('summary'))
         if (place.children[i] !== item) place.insertBefore(item, place.children[i] ?? null)
-        if (first && (named && keys.has(named) ? wait.key === named : i === open)) item.open = true
+        if (first && i === open && !(named && keys.has(named))) item.open = true
       })
+      if (first && named) show(named)
       const { later: put = [], later_hidden: more = 0 } = parts.waits ?? {}
       if (!put.length && !more) return later.remove()
       off.textContent = [`${put.length + more} put off`, ...(put[0] ? [`the next comes back at ${moment(put[0].until)}`] : [])].join(', ')
@@ -87,13 +97,6 @@ export function waits(view, acts, above, says) {
         ...(more ? [el('li', 'quiet', `${more} more ${more === 1 ? 'is' : 'are'} put off whose words are not shown here.`)] : []),
       )
       if (!later.isConnected) view.append(later)
-    },
-    /** @param {string} key */
-    show(key) {
-      const item = drawn.get(key)?.item
-      if (!item) return
-      item.open = true
-      item.scrollIntoView({ block: 'start' })
     },
   }
 }

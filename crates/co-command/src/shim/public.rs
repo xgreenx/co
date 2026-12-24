@@ -1,4 +1,4 @@
-//! What a gh call writes in the repository of co's own code, which strangers read: the search `build/names.sh` runs on
+//! What a gh call writes in a repository strangers read: the search `build/names.sh` runs on
 //! its words and files before gh does, and any name, id or credential it finds stops the call. A search that cannot
 //! run stops it too.
 
@@ -6,18 +6,18 @@ use std::fs::File;
 use std::io::{Read, Seek};
 use std::path::{Path, PathBuf};
 
-use co_core::company::{PROGRAM_REPOSITORY, REPOSITORY};
+use co_core::company::PUBLIC_REPOSITORIES;
 use co_core::{Build, Command, CommandRunner, Repo, RepoError, System};
 
 use super::upload::{Content, Upload};
 use super::{GhCall, Shim, ShimError, Source, TIMEOUT};
 use crate::args::{API_VALUED, Flag};
 
-/// A repository strangers read, and the search each text written there passes.
+/// The repositories strangers read, and the search each text written there passes.
 #[derive(Clone, Debug)]
 pub struct Public {
-    /// The repository.
-    repo: Repo,
+    /// The repositories.
+    repos: Vec<Repo>,
     /// The program that searches: `<search> text` reads a text on standard input, exits 0 when it finds nothing and
     /// prints what it finds.
     search: PathBuf,
@@ -103,32 +103,31 @@ impl Sent {
 }
 
 impl Public {
-    /// `repo`, whose texts `search` reads.
-    pub fn new(repo: Repo, search: impl Into<PathBuf>) -> Public {
+    /// `repos`, whose texts `search` reads.
+    pub fn new(repos: Vec<Repo>, search: impl Into<PathBuf>) -> Public {
         Public {
-            repo,
+            repos,
             search: search.into(),
         }
     }
 
-    /// The repository of co's own code, searched by the program in `build`; None while co's code lies in the company's
-    /// own repository, whose texts name the company freely.
+    /// Those of the company's settings, searched by the program in `build`; none where the settings list none.
     pub fn of(build: &Build) -> Result<Option<Public>, RepoError> {
-        if PROGRAM_REPOSITORY.eq_ignore_ascii_case(&REPOSITORY) {
-            return Ok(None);
-        }
-        Ok(Some(Public::new(
-            PROGRAM_REPOSITORY.parse()?,
-            build.path().join("names.sh"),
-        )))
+        let repos: Vec<Repo> = PUBLIC_REPOSITORIES
+            .iter()
+            .map(|repo| repo.parse())
+            .collect::<Result<_, _>>()?;
+        Ok((!repos.is_empty()).then(|| Public::new(repos, build.path().join("names.sh"))))
     }
 
-    /// Whether a call that writes to `repo` writes here: by its name or its link there, by a repository its `-R` may
-    /// name, or by a link of its own.
+    /// Whether a call that writes to `repo` writes in one of them: by its name or its link there, by a repository its
+    /// `-R` may name, or by a link of its own.
     pub(crate) fn takes(&self, repo: &str, call: GhCall<'_>) -> bool {
-        self.repo.named_in(repo)
-            || call.repos().any(|named| self.repo.named_in(named))
-            || call.links().any(|linked| self.repo.named_in(&linked))
+        self.repos.iter().any(|public| {
+            public.named_in(repo)
+                || call.repos().any(|named| public.named_in(named))
+                || call.links().any(|linked| public.named_in(&linked))
+        })
     }
 }
 
@@ -151,7 +150,7 @@ impl Shim<'_> {
         })
     }
 
-    /// Refuses `call`, a write to the repository `public`, when the search finds something in what it sends or cannot
+    /// Refuses `call`, a write to a repository of `public`, when the search finds something in what it sends or cannot
     /// run. `input` is the standard input already read, else it is read from `stdin`
     /// where the call takes it; either way
     /// gh reads it from its start.
@@ -201,9 +200,6 @@ impl Shim<'_> {
         if done.succeeded() {
             return Ok(input);
         }
-        Err(ShimError::Public {
-            repo: public.repo.clone(),
-            said: done.said(),
-        })
+        Err(ShimError::Public { said: done.said() })
     }
 }

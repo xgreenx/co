@@ -167,7 +167,7 @@ fn what_waits_for_the_application_ends_with_a_keep_back_until_the_release() -> O
     let opened = last(&desk.fetches(None)?);
     assert_eq!(desk.says(MANAGER, &id, "Which door?")?, None);
     let linked = PrLinked {
-        url: URL.to_owned(),
+        url: URL.parse()?,
         author: String::new(),
     };
     desk.office.writes(&id, linked)?;

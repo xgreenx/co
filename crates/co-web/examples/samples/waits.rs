@@ -190,6 +190,7 @@ pub(crate) fn sample() -> Outcome<OnOwner> {
         staff: company.staff(),
         screens: company.screens(),
         clock,
+        build: company.build(),
     };
     Ok(route.serve(())?)
 }

@@ -484,6 +484,7 @@ dependencies = [
  "base64 0.23.1",
  "co-core",
  "co-fixtures",
+ "co-shlex",
  "indexmap",
  "jiff",
  "nix",
@@ -786,6 +787,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "co-shlex"
+version = "0.1.0"
+dependencies = [
+ "thiserror 2.0.21",
+]
+
+[[package]]
 name = "co-shown"
 version = "0.1.0"
 dependencies = [
@@ -878,6 +886,7 @@ name = "co-usage"
 version = "0.1.0"
 dependencies = [
  "co-core",
+ "co-shlex",
  "co-store",
  "co-sys",
  "co-usage",

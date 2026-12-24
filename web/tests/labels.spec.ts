@@ -121,6 +121,35 @@ test('no arrow at the edge lies under the button of what waits', async ({ compan
   await expect.poll(clear).toBe(true)
 })
 
+// Break: let the button push an arrow to its nearer side, whether or not the page has room there.
+test('an arrow at the edge that gives way to the button stands whole on the page', async ({ company, page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 })
+  many(company)
+  await company.open()
+  await expect(page.locator('#needs')).toBeVisible()
+  await landed(page)
+  for (let i = 0; i < 3; i++) await page.getByRole('button', { name: 'Larger' }).click()
+  await expect(page.locator('.map-edge:is(.map-left, .map-right):visible').first()).toBeVisible()
+  // The button comes to lie over the arrow, with its middle on the arrow's inner side and too little room beyond it.
+  const side = await page.evaluate(() => {
+    const arrow = [...document.querySelectorAll<HTMLElement>('.map-left, .map-right')].find((one) => one.offsetWidth)!
+    const [a, map] = [arrow, arrow.parentElement!].map((one) => one.getBoundingClientRect()) as [DOMRect, DOMRect]
+    const [before, after] = [a.top - map.top, map.bottom - a.bottom]
+    const [short, long] = [a.height - 30, 2 * Math.min(before, after) + 60]
+    const height = Math.max(20, long - short)
+    const top = before < after ? map.top + short : map.bottom - short - height
+    Object.assign(document.querySelector<HTMLElement>('#needs')!.style, { left: `${a.left}px`, top: `${top}px`, height: `${height}px`, right: 'auto', bottom: 'auto', transform: 'none' })
+    return arrow.classList.contains('map-left') ? '.map-left' : '.map-right'
+  })
+  await page.getByRole('button', { name: 'Smaller' }).click()
+  await page.getByRole('button', { name: 'Larger' }).click()
+  const stands = () => page.evaluate((side) => {
+    const [a, b, map] = [side, '#needs', '.map'].map((one) => document.querySelector(one)!.getBoundingClientRect()) as [DOMRect, DOMRect, DOMRect]
+    return { clear: a.width > 0 && (a.top >= b.bottom || b.top >= a.bottom), whole: a.top >= map.top && a.bottom <= map.bottom }
+  }, side)
+  await expect.poll(stands).toEqual({ clear: true, whole: true })
+})
+
 // Break: cut the names when their tasks come, not when the map is drawn.
 test('names are cut at a word on a map that is opened later', async ({ company, page }) => {
   await page.setViewportSize({ width: 390, height: 844 })

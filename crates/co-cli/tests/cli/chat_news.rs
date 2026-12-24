@@ -55,7 +55,7 @@ impl Given {
 
 fn linked() -> PrLinked {
     PrLinked {
-        url: URL.to_owned(),
+        url: URL.parse().expect("a pull request link"),
         author: String::new(),
     }
 }
@@ -69,7 +69,7 @@ fn a_thread_hears_of_its_task_from_the_opening_to_the_end() -> Outcome {
     assert_eq!(given.kinds(None)?, slice::from_ref(&opened));
     given.writes(linked())?;
     given.writes(PrSettled {
-        url: URL.to_owned(),
+        url: URL.parse()?,
         state: PrState::Merged,
     })?;
     given.writes(step(Step::Done, "painted"))?;

@@ -35,6 +35,9 @@ pub(crate) fn running() -> io::Result<PathBuf> {
 pub static REPOSITORY: Setting = Setting(|settings| &settings.repository);
 /// The repository that holds co's own code, as `owner/name`.
 pub static PROGRAM_REPOSITORY: Setting = Setting(|settings| &settings.program_repository);
+/// The repositories strangers read, as `owner/name`: that of co's own code, but for the company's own, and those the
+/// settings add.
+pub static PUBLIC_REPOSITORIES: SettingList = SettingList(|settings| &settings.public_repositories);
 /// The owner, as co prints it.
 pub static OWNER: Setting = Setting(|settings| &settings.owner);
 /// The owner's name in lower case, which older rows hold for [`OWNER_WORD`].
@@ -173,6 +176,7 @@ pub struct Settings {
     sample: bool,
     repository: String,
     program_repository: String,
+    public_repositories: Vec<&'static str>,
     owner: String,
     owner_name_word: String,
     panel: String,
@@ -223,12 +227,19 @@ impl From<Document> for Settings {
     fn from(file: Document) -> Settings {
         let word = file.owner.name.0.to_lowercase();
         let app = file.app.login.0;
+        let program = file.company.program;
+        let mut public = file.company.public;
+        let known = |repo: &Text| repo.0.eq_ignore_ascii_case(&program.0);
+        if !known(&file.company.repository) && !public.iter().any(known) {
+            public.push(Text(program.0.clone()));
+        }
         // Read once, these texts live as long as the program.
         let texts = |list: Vec<Text>| list.into_iter().map(|text| &*text.0.leak()).collect();
         Settings {
             sample: file.sample,
             repository: file.company.repository.0,
-            program_repository: file.company.program.0,
+            program_repository: program.0,
+            public_repositories: texts(public),
             owner: file.owner.name.0,
             panel: format!("{word}-panel"),
             owner_name_word: word,
@@ -367,6 +378,8 @@ struct Document {
 struct Company {
     repository: Text,
     program: Text,
+    #[serde(default)]
+    public: Vec<Text>,
 }
 
 #[derive(Deserialize)]

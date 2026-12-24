@@ -26,6 +26,7 @@ use jiff::{SignedDuration, Timestamp};
 use thiserror::Error;
 
 use crate::holds::Holds;
+use crate::outside::OutsideCallsError;
 use crate::plan::{HandFile, LastPlanned, Planned, Rewrite};
 use crate::take::{Taker, Takes};
 
@@ -68,6 +69,9 @@ pub enum CompanyError {
     /// GitHub did not answer.
     #[error(transparent)]
     GitHub(#[from] GitHubError),
+    /// The settings of the questions a change is asked do not read.
+    #[error(transparent)]
+    Questions(#[from] OutsideCallsError),
     /// An act of a run or a release can't be read.
     #[error(transparent)]
     Fixed(#[from] FixedError),

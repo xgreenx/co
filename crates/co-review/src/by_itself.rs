@@ -148,7 +148,9 @@ impl Leaves {
                 StopKind::ForGood | StopKind::Draft | StopKind::Run => "its author clears it",
                 StopKind::Held => "who holds it lets it go",
                 StopKind::Review => "a reviewer clears it",
-                StopKind::Company | StopKind::ToRead => "read it, then merge by hand or have it cleared",
+                StopKind::Company | StopKind::Owners(_) | StopKind::ToRead => {
+                    "read it, then merge by hand or have it cleared"
+                }
                 StopKind::Approval => "the approval clears it",
             },
             Leaves::Owner(_) => "the owner merges it",
@@ -368,6 +370,7 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
             joint: false,
             unnamed: None,
             read: None,
+            decision: None,
         };
         leaves.extend(self.judged(github, mains, &request, &state)?.0);
         Ok(Found::short(None, leaves))
@@ -386,6 +389,7 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
             return Err(Refusal::new(format!("{} is not merged, all work is {hold}.", line.pr)).into());
         }
         self.unstopped_since(github, &Self::request(line, act.head().clone()))
+            .map(drop)
     }
 
     /// The merge at `sha` that `line` asks for.
@@ -396,6 +400,7 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
             joint: line.joint,
             unnamed: line.unnamed.clone(),
             read: None,
+            decision: None,
         }
     }
 
@@ -411,11 +416,8 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
         let pr = &request.pr;
         state.holds.as_ref().map_err(Refusal::clone)?;
         let mut leaves: Vec<Leaves> = Vec::new();
-        match self.company_merges(github, request, state) {
-            Ok(()) => {}
-            Err(CompanyError::Refused(why)) => leaves.push(Leaves::Owner(why)),
-            Err(error) => return Err(error),
-        }
+        let owners = self.owner_merges(github, request, state)?;
+        leaves.extend(owners.map(|why| Leaves::Owner(Refusal::new(why))));
         leaves.extend(self.stops(github, request, state)?.into_iter().map(Leaves::Stop));
         let State { standing, .. } = state;
         if standing.merge.status == MergeStatus::Unknown {

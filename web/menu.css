@@ -10,7 +10,7 @@
 .views a:hover { text-decoration: underline; }
 .views li > .button { min-width: var(--touch); padding: 0 0.8rem; background: none; color: var(--quiet); }
 .views li > .button:disabled { border: 0; opacity: 0.3; }
-.views > .button { justify-self: start; padding: 0; background: none; color: var(--quiet); text-decoration: underline; }
+.views > .button { justify-self: start; padding: 0; background: none; box-shadow: none; color: var(--quiet); text-decoration: underline; }
 /* With a mouse the lines may stand closer, so that the whole choice fits a laptop. */
 @media (pointer: fine) {
   .views li :is(a, .button) { min-height: 2.25rem; }
