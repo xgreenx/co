@@ -43,8 +43,7 @@ test('versions without a report or an answer say so', async ({ company, page }) 
   await company.open('/#versions')
   await expect(page.locator('#versions')).toHaveText('No report yet.')
   delete company.answers['versions.read']
-  await expect(page.locator('#read')).toContainText('Read at')
-  company.move('store')
+  await page.reload()
   await expect(page.locator('#versions')).toHaveText('The versions have no answer now.')
 })
 

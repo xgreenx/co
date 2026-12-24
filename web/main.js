@@ -5,7 +5,7 @@ import { map } from './map/map.js'
 import { learn } from './named.js'
 import { opens, REST, stops, walk } from './needs.js'
 import { forms } from './say/say.js'
-import { askWord, expectMerges, expectPress, follow, freeDisk, lately, press, pressList, read, say, switchMerges, wishDocker } from './source.js'
+import { AGAIN_MS, askWord, expectMerges, expectPress, follow, freeDisk, lately, press, pressList, read, reading, say, switchMerges, wishDocker } from './source.js'
 import { arrive, leave, readTo } from './visit.js'
 import { waiting } from './waiting.js'
 
@@ -24,8 +24,13 @@ const PACE_MS = 10_000
 const BEHIND_MS = 60_000
 /** So far back a shape that shows the members asks for what happened: nothing older is played. */
 const DAY_MS = 60_000
-/** The wait after a lost connection, which nothing announces the end of. */
-const AGAIN_MS = 5_000
+/** How long the first picture waits for what the roles are called; later their names replace the keys. */
+const NAMES_MS = 2_000
+/** What a part is called where it got no answer; the others show that themselves. @type {Partial<Record<keyof Parts, string>>} */
+const NAMES = {
+  tasks: 'the tasks', members: 'the members', traffic: 'the messages', versions: 'the versions', missed: 'what changed',
+  notes: 'the notes', roles: 'the roles', wishes: 'your wishes', merges: 'the merges', disk: 'the disk',
+}
 /** How long the list may take after a press without an answer. */
 const LOOK_MS = 10_000
 /** The longest a timer here waits: a browser fires one of 25 days at once. */
@@ -39,16 +44,18 @@ const needs = byId('needs')
 let shape = map(byId('shape'), open, [needs])
 /** Reads anew what waits. An old list shows no press, so without an answer none stays. */
 const look = () =>
-  take('waits', 'page.waits', AbortSignal.timeout(LOOK_MS)).catch(() => {
+  take('waits', 'page.waits', AbortSignal.timeout(LOOK_MS)).then(() => {}, () => {
     old = began
     parts = { ...parts, waits: null }
     draw()
+    awaitNext(null)
   })
 /** When the next thing put off comes back, which moves no mark. @type {ReturnType<typeof setTimeout> | undefined} */
 let returns
 /** @param {Parts['waits']} waits */
 function awaitNext(waits) {
   clearTimeout(returns)
+  if (!waits) returns = setTimeout(() => running && look(), AGAIN_MS)
   const [next] = waits?.later ?? []
   // No sooner than a while from now, for a clock here that is ahead of the server's.
   if (next) returns = setTimeout(look, Math.min(Math.max(Date.parse(next.until) - Date.now(), AGAIN_MS), LONGEST_MS))
@@ -212,6 +219,8 @@ let view = 'shape'
 let parts = {}
 /** @type {Marks | undefined} */
 let marks
+/** Those up to which every part was read. A read that the hidden page broke off is made again from them. @type {Marks | undefined} */
+let settled
 /** Since when the owner was away, as `arrive` tells it. @type {string | undefined} */
 let since
 /** What happened to the tasks lately, for a shape that shows the members. @type {Life['day']} */
@@ -219,7 +228,22 @@ let day
 /** @type {string | undefined} */
 let role
 
+/** The parts whose last read got no answer. @type {Set<keyof Parts>} */
+const lost = new Set()
+/** Whether the marks themselves got none. */
+let offline = false
+
+/** Says what the page shows from before, since no answer came. A view that has nothing to show says so itself. */
+function tell() {
+  const beside = (/** @type {keyof Parts} */ part) => part !== view && VIEWS.some(([name]) => name === part)
+  const names = [...lost].filter((part) => parts[part] && !beside(part)).flatMap((part) => NAMES[part] ?? [])
+  byId('lost').textContent = offline
+    ? 'No connection. Trying again.'
+    : names.length ? `No answer for ${new Intl.ListFormat('en').format(names)}. Shown as before; asking again.` : ''
+}
+
 function draw() {
+  tell()
   const { waits } = parts
   const all = waiting(waits).length + (waits?.hidden ?? 0)
   const unread = parts.tasks?.unread ?? 0
@@ -286,7 +310,7 @@ async function choose(name) {
   stood = ''
   side?.again()
   void drawCard()
-  if (running) void takeDay(running.signal)
+  if (running) void takeDay(running.signal).catch(() => {})
 }
 
 /** Where 3D fails, the flat map stands in. */
@@ -577,6 +601,7 @@ let naming = Promise.resolve()
  * @param {keyof Routes} route
  * @param {AbortSignal} signal
  * @param {Record<string, string>} [fields] of its ask
+ * @returns {Promise<boolean>} whether an answer came
  */
 async function take(part, route, signal, fields) {
   const mine = ++began
@@ -590,11 +615,16 @@ async function take(part, route, signal, fields) {
   }
   // What is read beside the others is asked for without a change. An equal answer leaves it as it stands, with what is
   // marked in it and a press that has begun.
-  const same = !PARTS.some(([one]) => one === part) && JSON.stringify(answer) === JSON.stringify(parts[part])
-  if (!same) parts = { ...parts, [part]: answer }
+  if (answer) lost.delete(part)
+  else lost.add(part)
+  // What was read before stays without an answer, but for the list of what waits: an old one shows no press.
+  const now = answer ?? (part === 'waits' ? null : (parts[part] ?? null))
+  const same = !PARTS.some(([one]) => one === part) && JSON.stringify(now) === JSON.stringify(parts[part])
+  if (!same) parts = { ...parts, [part]: now }
   if (part === 'look') learn(parts.look?.names ?? {})
   draw()
   if (part === 'traffic') play()
+  return !!answer
 }
 
 /** Has the members do what happened, where the shape shows them. */
@@ -606,10 +636,9 @@ let asking
 /**
  * Reads the day where the shape shows the members. A new ask ends the one before.
  * @param {AbortSignal} signal
- * @param {boolean} [moved]
  */
-async function takeDay(signal, moved = true) {
-  if (!shape.live || (day && !moved)) return
+async function takeDay(signal) {
+  if (!shape.live) return
   asking?.abort()
   asking = new AbortController()
   const own = AbortSignal.any([asking.signal, signal])
@@ -617,8 +646,9 @@ async function takeDay(signal, moved = true) {
   const since = new Date(Date.now() - DAY_MS).toISOString().replace(/\.\d+Z$/, '+00:00')
   const answer = await read('page.day', own, { since }).catch(() => null)
   if (own.aborted) return
-  day = answer
+  day = answer ?? day ?? null
   play()
+  if (!answer) throw new Error('the day has no answer')
 }
 
 /**
@@ -627,6 +657,7 @@ async function takeDay(signal, moved = true) {
  * @param {boolean} [opens]
  */
 function readOpened(opens = false) {
+  tell()
   if (view === 'versions') readBeside('versions', 'versions.read')
   if (view === 'notes') readBeside('notes', 'page.notes')
   if (view === 'merges') {
@@ -645,6 +676,12 @@ let told
 let staffAsked
 /** The disk's mark when the disk was last asked. @type {Marks['disk'] | undefined} */
 let diskAsked
+/** When a part beside the others is asked for again that got no answer. @type {ReturnType<typeof setTimeout> | undefined} */
+let later
+function besideAgain() {
+  clearTimeout(later)
+  later = setTimeout(() => running && readOpened(), AGAIN_MS)
+}
 /** The ask under way beside the others. @type {{ part: keyof Parts, stop: AbortController, signal: AbortSignal } | undefined} */
 let asked
 
@@ -665,10 +702,15 @@ function readBeside(part, route, fields) {
   if (part === 'roles') staffAsked = told?.staff
   if (part === 'disk') diskAsked = told?.disk
   take(part, route, mine.signal, fields)
-    .catch(() => {})
-    .finally(() => {
+    .catch(() => true)
+    .then((came) => {
       if (asked !== mine) return
       asked = undefined
+      if (!came) {
+        if (part === 'roles') staffAsked = undefined
+        if (part === 'disk') diskAsked = undefined
+        return besideAgain()
+      }
       // What a mark told of while the answer was on its way may not be in it.
       if (told !== then) readOpened()
     })
@@ -696,6 +738,8 @@ addEventListener('focus', () => rest?.abort())
 
 /** The next marks; those held once more when late tasks may be read. @param {AbortSignal} signal */
 async function moves(signal) {
+  // After a lost connection nothing may have moved: asked without marks, the server answers at once.
+  if (offline) return follow(undefined, signal)
   if (!late || !marks) return follow(marks, signal)
   const over = new AbortController()
   rest = over
@@ -724,6 +768,7 @@ async function readMissed() {
     signal.throwIfAborted()
     parts = { ...parts, missed: answer }
     draw()
+    if (!answer) besideAgain()
   } catch {
     // The next move asks again.
   } finally {
@@ -758,15 +803,49 @@ async function cardClosed() {
   if (dialog.open) await new Promise((done) => dialog.addEventListener('close', done, { once: true }))
 }
 
+/** Throws where no answer came. @param {Promise<boolean>} came */
+async function sure(came) {
+  if (!(await came)) throw new Error('no answer')
+}
+
 /** @param {AbortSignal} signal */
 async function live(signal) {
+  /** The reads of this time in view, each by itself: none waits for another. @type {Map<string, ReturnType<typeof reading>>} */
+  const reads = new Map()
+  /**
+   * Reads `name` where it is not on its way yet, or once more after that when it `moved`.
+   * @param {string} name
+   * @param {boolean} moved
+   * @param {(signal: AbortSignal) => Promise<unknown>} ask throws without an answer
+   */
+  const keep = (name, moved, ask) => {
+    const one = reads.get(name) ?? reading(ask, () => queueMicrotask(whole))
+    reads.set(name, one)
+    if (moved || !one.busy()) one.again()
+  }
+  /** Says when all was read. */
+  const whole = () => {
+    if (signal.aborted || [...reads.values()].some((one) => one.busy())) return
+    settled = marks
+    byId('read').textContent = `Read at ${clock(new Date())}`
+  }
+  const stop = () => reads.forEach((one) => one.stop())
+  signal.addEventListener('abort', () => {
+    stop()
+    marks = settled
+  })
   while (!signal.aborted) {
     try {
       const next = await moves(signal)
       const held = marks
       told = next
+      offline = false
+      tell()
       if (held && (held.started !== next.started || held.unnamed !== next.unnamed)) {
         // What may be shown has changed: nothing read before stays, nor what is on its way.
+        stop()
+        reads.clear()
+        lost.clear()
         asked?.stop.abort()
         titling?.abort()
         missing?.abort()
@@ -774,32 +853,35 @@ async function live(signal) {
         asking?.abort()
         old = began
         parts = {}
-        marks = undefined
+        marks = settled = undefined
         day = undefined
         play()
         draw()
       }
-      const moved = PARTS.filter(
-        ([part, , on]) => parts[part] == null || on.some((mark) => marks?.[mark] !== next[mark]),
-      )
+      const has = marks
+      const stirs = (/** @type {typeof PARTS[number]} */ [, , on]) => on.some((/** @type {keyof Marks} */ mark) => has?.[mark] !== next[mark])
+      const moved = PARTS.filter((one) => parts[one[0]] == null || stirs(one))
       const changed = !!parts.tasks && (late || moved.some(([part]) => part === 'tasks'))
       late = changed && left() > 0
       if (changed && !late) paced = performance.now()
       const now = PARTS.filter((one) => (changed && one[0] === 'tasks' ? !late : moved.includes(one)))
-      if (!parts.look) naming = take('look', 'page.look', signal).catch(() => {})
+      if (!parts.look) {
+        const first = Promise.withResolvers()
+        if (!reads.has('look')) naming = Promise.race([first.promise, new Promise((done) => setTimeout(done, NAMES_MS))]).then(() => {})
+        keep('look', false, (own) => sure(take('look', 'page.look', own)).finally(() => first.resolve(undefined)))
+      }
       readOpened()
       if (marks?.store !== next.store || marks?.mail !== next.mail) shown?.again()
       if (marks?.deploys !== next.deploys) shown?.deployed()
-      await Promise.all([
-        naming,
-        ...now.map(([part, route]) => take(part, route, signal)),
-        takeDay(signal, marks?.store !== next.store),
-      ])
+      // A list of what waits that did not come is asked for again by `awaitNext`.
+      for (const one of now) keep(one[0], stirs(one), (own) => (one[0] === 'waits' ? take(one[0], one[1], own) : sure(take(one[0], one[1], own))))
+      if (shape.live && (!day || has?.store !== next.store)) keep('day', has?.store !== next.store, takeDay)
       marks = next
-      byId('read').textContent = `Read at ${clock(new Date())}`
+      whole()
     } catch {
       if (signal.aborted) return
-      byId('read').textContent = 'No connection. Trying again.'
+      offline = true
+      tell()
       await new Promise((again) => setTimeout(again, AGAIN_MS))
     }
   }

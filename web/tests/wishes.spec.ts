@@ -85,6 +85,6 @@ test('an empty list and one without an answer say so', async ({ company, page })
   await company.open('/#wishes')
   await expect(page.locator('#wishes')).toHaveText('No wish is on the list.')
   delete company.answers['page.wishes']
-  company.move('store')
+  await page.reload()
   await expect(page.locator('#wishes')).toHaveText('Your wishes have no answer now.')
 })
