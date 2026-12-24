@@ -847,8 +847,8 @@ fn an_edit_that_becomes_a_task_before_it_is_staged_is_not_committed() {
     let store = fixture.store_with(Watched::new(move |call| {
         if call.sub == "add" && left.swap(false, Ordering::SeqCst) {
             fs::remove_file(&edit).expect("the edit goes");
-            fs::create_dir(&made).expect("a folder in its place");
-            fs::write(made.join(CURRENT), format!("{FORGED}\n")).expect("a forged log");
+            fs::create_dir(&edit).expect("a folder in its place");
+            fs::write(edit.join(CURRENT), format!("{FORGED}\n")).expect("a forged log");
         }
         call.run()
     }));
