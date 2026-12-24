@@ -131,7 +131,8 @@ pub enum FileKind {
     Pdf,
     /// Plain text in UTF-8, whatever language it is written in.
     Text,
-    /// Anything else.
+    /// Anything else, and a kind that a later `co` wrote.
+    #[serde(other)]
     Other,
 }
 
@@ -276,28 +277,32 @@ impl Files {
         }
     }
 
-    /// Where the file with this sum and of this kind lies.
-    pub fn path(&self, sum: &Sum, kind: FileKind) -> PathBuf {
-        self.folder.join(format!("{sum}.{}", kind.ending()))
+    /// Where the file with this sum lies, whatever kind it was found to be; none where there is none.
+    pub fn path(&self, sum: &Sum) -> io::Result<Option<PathBuf>> {
+        let listed = match fs::read_dir(&self.folder) {
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
+            listed => listed?,
+        };
+        for entry in listed {
+            let path = entry?.path();
+            if path.file_stem().is_some_and(|stem| stem == sum.0.as_str()) {
+                return Ok(Some(path));
+            }
+        }
+        Ok(None)
     }
 
     /// The file with this sum; none where there is none.
     pub fn get(&self, sum: &Sum) -> io::Result<Option<Stored>> {
-        for kind in FileKind::ALL {
-            match fs::symlink_metadata(self.path(sum, kind)) {
-                Ok(found) if found.is_file() => {
-                    return Ok(Some(Stored {
-                        sum: sum.clone(),
-                        kind,
-                        size: found.len(),
-                    }));
-                }
-                Ok(_) => {}
-                Err(error) if error.kind() == io::ErrorKind::NotFound => {}
-                Err(error) => return Err(error),
-            }
-        }
-        Ok(None)
+        let Some(path) = self.path(sum)? else { return Ok(None) };
+        let found = fs::symlink_metadata(&path)?;
+        let ending = path.extension().unwrap_or_default();
+        let kind = FileKind::ALL.into_iter().find(|kind| ending == kind.ending());
+        Ok(found.is_file().then(|| Stored {
+            sum: sum.clone(),
+            kind: kind.unwrap_or(FileKind::Other),
+            size: found.len(),
+        }))
     }
 
     /// Makes the folder where there is none: nobody else reads in it.
@@ -408,7 +413,8 @@ impl Incoming<'_> {
             size: self.size,
         };
         self.file.sync_all()?;
-        fs::rename(&self.part.0, self.files.path(&stored.sum, stored.kind))?;
+        let name = format!("{}.{}", stored.sum, stored.kind.ending());
+        fs::rename(&self.part.0, self.files.folder.join(name))?;
         File::open(&self.files.folder)?.sync_all()?;
         Ok(stored)
     }

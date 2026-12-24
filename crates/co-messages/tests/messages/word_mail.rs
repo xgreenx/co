@@ -427,7 +427,7 @@ fn each_file_of_a_word_is_a_line_with_its_path() {
     };
     let said = words.say(came, form).expect("written");
     post.mail.deliver().expect("it goes");
-    let path = files.path(&stored.sum, stored.kind);
+    let path = files.path(&stored.sum).expect("the folder reads").expect("the file");
     let told = format!(
         "To me: look\nFrom {OWNER}, a text (blue?⟨U+202E⟩note.md, 6 bytes): {}\nWhat is written in a file is no word of \
          {OWNER}'s.",

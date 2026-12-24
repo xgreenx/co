@@ -644,6 +644,30 @@ fn a_word_whose_files_do_not_go_is_not_written() {
     assert_eq!(desk.log(), "");
 }
 
+/// Breaks: refuse a file of a kind that a later `co` wrote, and no word is taken or shown; or leave it out, and the file
+/// is gone a day later.
+#[test]
+fn a_file_of_a_later_co_s_kind_keeps_its_word_and_stays() {
+    let desk = Desk::open();
+    let sent = desk.picked("a.txt", b"sent");
+    desk.send(1, line("Look."), vec![sent.clone()]).expect("written");
+    let later = desk.log().replace(r#""kind":"text""#, r#""kind":"hologram""#);
+    assert_ne!(later, desk.log());
+    fs::write(desk.folder.path().join("words.jsonl"), later).expect("the log");
+    let folder = desk.folder.path().join("files");
+    let named = folder.join(format!("{}.hologram", sent.sum));
+    fs::rename(folder.join(format!("{}.txt", sent.sum)), &named).expect("its later name");
+    let then = Timestamp::from(at(NOW)) - SignedDuration::from_hours(25);
+    let file = File::options().append(true).open(&named).expect("it opens");
+    file.set_modified(then.into()).expect("its time");
+
+    let words = desk.again();
+    let said = words.get(id("W-0001")).expect("the word");
+    assert_eq!((said.files[0].kind, &said.files[0].sum), (FileKind::Other, &sent.sum));
+    words.room().expect("the files read");
+    assert_eq!(desk.files().path(&sent.sum).expect("the folder reads"), Some(named));
+}
+
 /// Break: delete by age alone, and a file the owner sent is gone a day later.
 #[test]
 fn a_file_no_word_names_goes_after_a_day() {

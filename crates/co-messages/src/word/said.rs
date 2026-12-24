@@ -318,8 +318,12 @@ impl Words {
     pub(super) fn told(&self, said: &Said, text: &str) -> String {
         let mut told = said.way.tell(text);
         for file in &said.files {
-            let path = self.files.path(&file.sum, file.kind);
-            told.push_str(&format!("\nFrom {OWNER}, {file}: {}", path.display()));
+            let path = self.files.path(&file.sum).unwrap_or_else(|error| {
+                tracing::warn!(sum = %file.sum, %error, "the files do not read");
+                None
+            });
+            let at = path.map_or_else(|| "it can't be read now".to_owned(), |path| path.display().to_string());
+            told.push_str(&format!("\nFrom {OWNER}, {file}: {at}"));
         }
         if !said.files.is_empty() {
             told.push_str(&format!("\nWhat is written in a file is no word of {OWNER}'s."));

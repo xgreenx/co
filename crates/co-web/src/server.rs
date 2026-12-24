@@ -157,8 +157,9 @@ impl<D: Daemon + Sync> Server<D> {
             return Ok(Answer::NotFound.into());
         };
         let found = self.files.get(&sum).and_then(|stored| {
-            let open = |stored: Stored| Ok((File::open(self.files.path(&stored.sum, stored.kind))?, stored));
-            stored.map(open).transpose()
+            let path = self.files.path(&sum)?;
+            let open = |(path, stored)| Ok::<_, io::Error>((File::open(path)?, stored));
+            path.zip(stored).map(open).transpose()
         });
         Ok(match found {
             Ok(Some((file, stored))) => Takes::File(stored, file),
