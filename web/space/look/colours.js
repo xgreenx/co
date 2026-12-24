@@ -4,7 +4,7 @@
  * @typedef {readonly [number, number, number]} Colour
  * @typedef {{ name: string, tones: readonly Colour[], second: readonly [number, number] }} SkyColours tones: the ground, thin
  *   haze, the body of a cloud, its bright edge, a neighbouring hue and a second one; second: how much of the last, far and near
- * @typedef {{ sky: keyof typeof SKIES, sun: keyof typeof SUNS }} Colours
+ * @typedef {{ sky: keyof typeof SKIES, sun: keyof typeof SUNS, self: boolean }} Colours self: they change by themselves
  */
 
 export const SKIES = /** @satisfies {Record<string, SkyColours>} */ ({
@@ -44,7 +44,7 @@ export const SUNS = /** @satisfies {Record<string, { name: string, light: Colour
   blue: { name: 'Blue', light: [0.6, 0.8, 1] },
   gold: { name: 'Gold', light: [1, 0.74, 0.42] },
   white: { name: 'White', light: [1, 0.96, 0.9] },
-  rose: { name: 'Rose', light: [1, 0.62, 0.78] },
+  rose: { name: 'Rose', light: [1, 0.64, 0.93] },
   jade: { name: 'Jade', light: [0.5, 1, 0.74] },
   violet: { name: 'Violet', light: [0.8, 0.62, 1] },
 })
@@ -56,12 +56,21 @@ const known = (all, id, usual) => (typeof id === 'string' && Object.hasOwn(all, 
 
 /** What this browser keeps as the owner's choice. @returns {Colours} */
 export function chosen() {
-  /** @type {{ sky?: unknown, sun?: unknown } | null} */
+  /** @type {{ sky?: unknown, sun?: unknown, self?: unknown } | null} */
   let kept = null
   try {
     kept = JSON.parse(localStorage.getItem(KEY) ?? 'null')
   } catch {
     // A browser that keeps nothing shows the usual colours.
   }
-  return { sky: known(SKIES, kept?.sky, 'blue'), sun: known(SUNS, kept?.sun, 'blue') }
+  return { sky: known(SKIES, kept?.sky, 'blue'), sun: known(SUNS, kept?.sun, 'blue'), self: kept?.self === true }
+}
+
+/** @param {Colours} colours */
+export function keep(colours) {
+  try {
+    localStorage.setItem(KEY, JSON.stringify(colours))
+  } catch {
+    // They hold until the page closes.
+  }
 }

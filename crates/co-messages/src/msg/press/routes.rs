@@ -6,6 +6,7 @@ use std::thread;
 
 use co_core::daemon::{Route, Serves};
 use co_core::{At, Refusal, Way};
+use co_docker::{OwnersMachine, Wish};
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
@@ -44,6 +45,11 @@ pub enum Became {
     Freeing {
         /// When that began.
         freeing: At,
+    },
+    /// The machine that Docker runs in was asked for it. A start takes minutes, and `disk.look` says what became of it.
+    Docker {
+        /// What for.
+        docker: Wish,
     },
 }
 
@@ -87,6 +93,8 @@ pub struct Presses {
     pub words: Arc<WordMail>,
     /// What deletes from the disk.
     pub disk: Arc<dyn FreesDisk>,
+    /// The machine that Docker runs in; none where no settings describe one.
+    pub docker: Option<Arc<dyn OwnersMachine>>,
     /// What judges each answer before it leaves.
     pub judges: Judges,
 }
@@ -146,6 +154,14 @@ impl Presses {
             Sent::FreeDisk { marks } => {
                 return Ok(match self.disk.free(marks) {
                     Ok(freeing) => Became::Freeing { freeing },
+                    Err(why) => Became::Word(Worded::Refused(why.to_string())),
+                });
+            }
+            Sent::Docker { wish } => {
+                let none = || Refusal::new("no settings describe a machine for Docker");
+                let docker = self.docker.as_ref().ok_or_else(none);
+                return Ok(match docker.and_then(|docker| docker.wish(*wish)) {
+                    Ok(()) => Became::Docker { docker: *wish },
                     Err(why) => Became::Word(Worded::Refused(why.to_string())),
                 });
             }

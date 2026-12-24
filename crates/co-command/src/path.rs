@@ -2,7 +2,7 @@
 
 use std::ffi::OsString;
 
-use nix::unistd::User;
+use nix::unistd::{User, getuid};
 
 /// A path as Python's `os.path` reads it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -25,7 +25,7 @@ impl PosixPath<'_> {
         let user = if name.is_empty() {
             match home {
                 Some(home) => Some(home.to_string_lossy().into_owned()),
-                None => User::from_uid(nix::unistd::getuid())?.map(|user| user.dir.to_string_lossy().into_owned()),
+                None => User::from_uid(getuid())?.map(|user| user.dir.to_string_lossy().into_owned()),
             }
         } else {
             User::from_name(name)?.map(|user| user.dir.to_string_lossy().into_owned())

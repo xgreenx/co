@@ -1,6 +1,5 @@
 //! A member's conversations: its current transcript and the earlier ones beside it that the app restarted it from.
 
-use std::array::TryFromSliceError;
 use std::collections::{HashMap, HashSet};
 use std::fs::{self, File};
 use std::io::{self, ErrorKind};
@@ -11,8 +10,9 @@ use std::time::SystemTime;
 
 use co_core::Replace as _;
 use co_core::pattern;
+use hex::FromHexError;
 use regex::bytes::Regex;
-use serde::{Deserialize, Deserializer, Serialize, Serializer, de, ser};
+use serde::{Deserialize, Deserializer, Serialize, Serializer, de};
 
 use crate::mark::{Mark, Marked};
 use crate::place::{Forward, Place};
@@ -22,28 +22,32 @@ use crate::transcript::{Heard, Transcript};
 /// An entry's own id, as Claude Code writes it.
 static UUID: LazyLock<Regex> = pattern!(bytes r#"(?-u)"uuid":"([0-9a-f-]{36})""#);
 
-/// An entry id, 36 ASCII bytes; saved as its text.
+/// An entry id, a UUID by its 16 bytes: a daemon keeps those of every transcript it judges. Saved as 32 hex digits.
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
-struct EntryId([u8; 36]);
+struct EntryId([u8; 16]);
 
 impl TryFrom<&[u8]> for EntryId {
-    type Error = TryFromSliceError;
+    type Error = FromHexError;
 
+    /// The id a text of 32 lowercase hex digits names, whatever dashes stand between them.
     fn try_from(id: &[u8]) -> Result<Self, Self::Error> {
-        id.try_into().map(Self)
+        let digits: Vec<u8> = id.iter().copied().filter(|byte| *byte != b'-').collect();
+        let mut bytes = [0; 16];
+        hex::decode_to_slice(digits, &mut bytes)?;
+        Ok(Self(bytes))
     }
 }
 
 impl Serialize for EntryId {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        serializer.serialize_str(str::from_utf8(&self.0).map_err(ser::Error::custom)?)
+        serializer.serialize_str(&hex::encode(self.0))
     }
 }
 
 impl<'de> Deserialize<'de> for EntryId {
     fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
         let id = String::deserialize(deserializer)?;
-        EntryId::try_from(id.as_bytes()).map_err(|_| de::Error::invalid_length(id.len(), &"an entry id of 36 bytes"))
+        EntryId::try_from(id.as_bytes()).map_err(de::Error::custom)
     }
 }
 

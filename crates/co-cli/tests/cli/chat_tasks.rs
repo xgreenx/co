@@ -5,10 +5,12 @@ use std::fs;
 use std::sync::{Arc, Mutex, PoisonError};
 
 use co_cli::cmd::daemon::now::Now;
-use co_cli::cmd::slack::handed::{HandedError, HandedFile};
+use co_cli::cmd::slack::handed::{HandedError, HandedFile, Terms};
 use co_cli::cmd::slack::merged::{Merged, SETTINGS};
 use co_cli::cmd::slack::tasks::ChatTasks;
-use co_core::{Build, ChatMessage, ChatPerson, ChatWords, Clock, Env, SlackPlace, SlackStanding, StaffLimits, TaskId};
+use co_core::{
+    Build, ChatMessage, ChatPerson, ChatWords, Clock, Config, Env, SlackPlace, SlackStanding, StaffLimits, TaskId,
+};
 use co_fixtures::github::Repo as _;
 use co_fixtures::tasks::{AT, TaskFolder, session, step};
 use co_messages::members::KeptStaff;
@@ -76,6 +78,7 @@ impl Office {
         let tasks = ChatTasks {
             file: HandedFile::of(folder.path()),
             settings: Arc::new(Merged::of(Env::current(), main, SETTINGS)),
+            approvals: Config::load(&Build::compiled())?.approvals,
             now: Now {
                 room: Arc::new(Room::of(mailroom)),
                 staff: Arc::new(KeptStaff::of(Arc::clone(company.shared()))),
@@ -173,10 +176,14 @@ fn a_task_that_did_not_go_goes_with_the_next_start() -> Outcome {
     let office = Office::open()?;
     let settings = office.tasks.settings.now()?.value;
     let task = words(ADA, 1, 1, "Paint the door");
+    let terms = Terms {
+        settings: &settings,
+        approvals: &office.tasks.approvals,
+    };
     let taken = office
         .tasks
         .file
-        .change(|handed| handed.take(&task, &settings, &[], AT.parse().unwrap_or_else(|e| panic!("{e}"))))?;
+        .change(|handed| handed.take(&task, terms, &[], AT.parse().unwrap_or_else(|e| panic!("{e}"))))?;
     assert_eq!((taken, office.got(MANAGER)?.len()), (Handover::Taken, 0));
     for _ in 0..2 {
         office.tasks.deliver()?;
@@ -208,6 +215,21 @@ fn a_refused_message_is_refused_again_and_its_words_are_not_kept() -> Outcome {
     assert!(!kept.contains("secret plan") && !kept.contains(&long), "{kept}");
     let full = office.got(MANAGER)?.into_iter().filter(|sent| sent.notice).count();
     assert_eq!(full, 1, "the manager hears once that the day is full");
+    Ok(())
+}
+
+/// Break: keep the words before they are judged, and the token stays in the file and in the messages for good.
+#[test]
+fn words_with_a_credential_are_neither_kept_nor_sent() -> Outcome {
+    let office = Office::open()?;
+    let token = format!("ghp_{}", "a1B2c3D4e5F6".repeat(3));
+    let task = format!("Paint the door.\nThe key is {token}");
+    assert_eq!(office.tasks.hand(&words(ADA, 1, 1, &task))?, Handover::Credential);
+    assert_eq!(office.tasks.hand(&words(ADA, 2, 2, "Paint"))?, Handover::Taken);
+    let kept = fs::read_to_string(office.folder.path().join("slack.json"))?;
+    assert!(!kept.contains(&token), "{kept}");
+    let got = office.got(MANAGER)?;
+    assert_eq!(got.len(), 1, "{got:?}");
     Ok(())
 }
 
@@ -243,9 +265,7 @@ fn words_in_a_tasks_thread_go_to_whoever_leads_it() -> Outcome {
         "{manager:?}"
     );
     assert!(
-        lead[0].starts_with(&format!(
-            "Ada adds to {id}, which they gave over Slack:\n> Both sides\n"
-        )),
+        lead[0].starts_with(&format!("Ada adds to {id}, a task from Slack:\n> Both sides\n")),
         "{lead:?}"
     );
     Ok(())
@@ -313,6 +333,19 @@ fn a_month_later_only_what_waits_is_kept_and_no_number_comes_again() -> Outcome 
     assert_eq!(numbers()?, [1], "the store knows the task");
     office.tasks.hand(&words(ADA, 4, 4, "New"))?;
     assert_eq!(numbers()?, [1, 4]);
+    Ok(())
+}
+
+/// Break: count from the file alone, and the next task has the number of a message that went, so nobody hears of it.
+#[test]
+fn a_task_after_the_file_is_gone_still_reaches_the_manager() -> Outcome {
+    let office = Office::open()?;
+    office.tasks.hand(&words(ADA, 1, 1, "Paint the door"))?;
+    fs::remove_file(office.folder.path().join("slack.json"))?;
+    office.tasks.hand(&words(ADA, 2, 2, "Paint the window"))?;
+    let got = office.got(MANAGER)?;
+    let senders: Vec<_> = got.iter().map(|sent| sent.sender.as_str()).collect();
+    assert_eq!(senders, ["S-0001", "S-0002"]);
     Ok(())
 }
 

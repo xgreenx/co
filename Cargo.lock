@@ -418,6 +418,7 @@ dependencies = [
  "co-adapters",
  "co-core",
  "co-fixtures",
+ "co-sys",
  "httparse",
  "jiff",
  "regex",
@@ -550,6 +551,7 @@ dependencies = [
  "tempfile",
  "thiserror 2.0.21",
  "toml",
+ "tracing",
  "yaml-rust2",
 ]
 
@@ -623,7 +625,6 @@ dependencies = [
  "sha2",
  "thiserror 2.0.21",
  "tokenizers",
- "toml",
 ]
 
 [[package]]
@@ -632,6 +633,7 @@ version = "0.1.0"
 dependencies = [
  "base64 0.23.1",
  "co-core",
+ "co-docker",
  "co-fixtures",
  "co-github",
  "co-ledger",
@@ -854,6 +856,7 @@ version = "0.1.0"
 dependencies = [
  "co-core",
  "co-store",
+ "co-sys",
  "hex",
  "indexmap",
  "jiff",
@@ -865,6 +868,7 @@ dependencies = [
  "serde_json",
  "sha2",
  "tempfile",
+ "thiserror 2.0.21",
  "tracing",
 ]
 

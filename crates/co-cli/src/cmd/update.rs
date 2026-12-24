@@ -27,6 +27,7 @@ use co_github::{Ancestry, GitHub, Holds};
 use co_messages::queue::QueueCheck;
 use co_store::store::Store;
 use co_sys::{Bytes, FileLock, FreeSpace as _};
+use rustix::process::getuid;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use thiserror::Error;
@@ -102,11 +103,7 @@ impl CliCommand for UpdateArgs {
     /// Updates the binary of the main checkout of the context's build folder, telling the managers through that
     /// checkout's daemon what stops it.
     fn run(self, ctx: &mut Context<'_>, _checked: Checked<Self>) -> Result<ExitCode, Refusal> {
-        let main = ctx
-            .company
-            .build()
-            .main_checkout(&System::default())
-            .map_err(|e| Refusal::new(format!("co update: no main checkout: {e}")))?;
+        let main = ctx.company.main_checkout()?;
         let tell = CompanyDaemon {
             tasks: Store::company_folder(&main),
         };
@@ -318,7 +315,7 @@ impl Job {
 
     /// This user's GUI domain, where launchd loads the job.
     fn domain() -> String {
-        format!("gui/{}", rustix::process::getuid().as_raw())
+        format!("gui/{}", getuid().as_raw())
     }
 
     /// The job in this user's GUI domain, as `launchctl` names it.
