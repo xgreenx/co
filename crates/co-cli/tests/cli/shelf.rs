@@ -5,15 +5,16 @@ use std::error::Error;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::slice;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, PoisonError};
 
 use co_cli::cmd::slack::merged::{Merged, SETTINGS};
-use co_cli::cmd::slack::shelf::{ShelfSources, TellsShelf, ToldPages};
+use co_cli::cmd::slack::shelf::{Pages, ShelfSources, TellsShelf, ToldPages};
 use co_core::daemon::Serves as _;
-use co_core::{At, Env, PrState};
+use co_core::{At, Env, PrState, Refusal, SlackLevel};
 use co_fixtures::github::{FakeGitHub, Repo as _};
 use co_fixtures::tasks::{AT, Stopped};
 use co_github::{Association, Headline, Login, Mirrors, Source};
+use co_reader::Page;
 use tempfile::TempDir;
 
 /// The settings but for their sources.
@@ -44,6 +45,17 @@ model = "a-model"
 struct Company {
     folder: TempDir,
     shelf: TellsShelf<FakeGitHub>,
+    tasks: Arc<Tasks>,
+}
+
+/// Writes the pages it is given last.
+#[derive(Default)]
+struct Tasks(Mutex<Vec<Page>>);
+
+impl Pages for Tasks {
+    fn pages(&self) -> Result<Vec<Page>, Refusal> {
+        Ok(self.0.lock().unwrap_or_else(PoisonError::into_inner).clone())
+    }
 }
 
 impl Company {
@@ -93,9 +105,16 @@ impl Company {
             })],
         };
         let settings = Arc::new(Merged::of(Env::current(), main, SETTINGS));
+        let tasks = Arc::new(Tasks::default());
         let company = Company {
-            shelf: TellsShelf::of(settings, sources, Arc::new(Stopped)),
+            shelf: TellsShelf::of(
+                settings,
+                sources,
+                Arc::clone(&tasks) as Arc<dyn Pages>,
+                Arc::new(Stopped),
+            ),
             folder,
+            tasks,
         };
         company.opens(repositories)?;
         Ok(company)
@@ -193,5 +212,23 @@ fn a_source_taken_out_of_the_settings_is_gone_with_the_merge() -> Result<(), Box
     company.opens(&[])?;
     let [files, requests, _] = company.told()?;
     assert_eq!((files, requests), (vec![], vec![]));
+    Ok(())
+}
+
+/// Break: gather the tasks with the rest of the shelf, and one kept back is told of for minutes.
+#[test]
+fn a_task_kept_back_is_gone_at_the_next_ask() -> Result<(), Box<dyn Error>> {
+    let company = Company::that_opens(&[])?;
+    let writes = |pages| *company.tasks.0.lock().unwrap_or_else(PoisonError::into_inner) = pages;
+    writes(vec![Page {
+        name: "tasks/T-0007".to_owned(),
+        text: "step: execution".to_owned(),
+        level: SlackLevel::Work,
+    }]);
+    let [_, _, pages] = company.told()?;
+    assert_eq!(pages, ["tasks/T-0007: step: execution"]);
+    writes(Vec::new());
+    let [_, _, pages] = company.told()?;
+    assert_eq!(pages, [""; 0]);
     Ok(())
 }

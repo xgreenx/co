@@ -173,6 +173,8 @@ impl<G: GitHub + Send + Sync> ShelfSources<G> {
 pub struct TellsShelf<G> {
     settings: Arc<Merged<SlackSettings>>,
     sources: ShelfSources<G>,
+    /// Who writes the pages that no ask may find old, such as of a task that is kept back since.
+    fresh: Arc<dyn Pages>,
     clock: Arc<dyn Clock + Send + Sync>,
     /// Held while it gathers, so two asks at once gather once.
     kept: Mutex<Option<Kept>>,
@@ -187,27 +189,26 @@ struct Kept {
 }
 
 impl<G> TellsShelf<G> {
-    /// The shelf of the sources that `settings` list.
+    /// The shelf of the sources that `settings` list, with the pages that `fresh` writes at each ask.
     pub fn of(
         settings: Arc<Merged<SlackSettings>>,
         sources: ShelfSources<G>,
+        fresh: Arc<dyn Pages>,
         clock: Arc<dyn Clock + Send + Sync>,
     ) -> TellsShelf<G> {
         TellsShelf {
             settings,
             sources,
+            fresh,
             clock,
             kept: Mutex::default(),
         }
     }
 }
 
-impl<G: GitHub + Send + Sync> Serves for TellsShelf<G> {
-    type Route = ShelfRoute;
-    type Error = Refusal;
-
+impl<G: GitHub + Send + Sync> TellsShelf<G> {
     /// The last whole shelf while its settings stand and it is younger than [`PERIOD`], else one gathered now.
-    fn serve(&self, (): ()) -> Result<Shelf, Refusal> {
+    fn gathered(&self) -> Result<Shelf, Refusal> {
         let settings = self.settings.now()?;
         let mut kept = self.kept.lock().unwrap_or_else(PoisonError::into_inner);
         let now = self.clock.now();
@@ -222,6 +223,20 @@ impl<G: GitHub + Send + Sync> Serves for TellsShelf<G> {
             gathered: now,
             shelf: shelf.clone(),
         });
+        Ok(shelf)
+    }
+}
+
+impl<G: GitHub + Send + Sync> Serves for TellsShelf<G> {
+    type Route = ShelfRoute;
+    type Error = Refusal;
+
+    fn serve(&self, (): ()) -> Result<Shelf, Refusal> {
+        let mut shelf = self.gathered()?;
+        match self.fresh.pages() {
+            Ok(pages) => shelf.pages.extend(pages),
+            Err(error) => tracing::warn!(%error, "slack: the tasks stay out"),
+        }
         Ok(shelf)
     }
 }

@@ -8,6 +8,7 @@ mod awaited;
 mod chat_answers;
 mod chat_members;
 mod chat_news;
+mod chat_released;
 mod chat_tasks;
 mod cli;
 mod closed;

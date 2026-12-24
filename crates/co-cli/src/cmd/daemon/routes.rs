@@ -86,6 +86,7 @@ use super::now::Now;
 use super::pressing::{PressNews, Takes, Tended};
 use super::{BUILD, Daemon};
 use crate::cmd::slack::members::Members;
+use crate::cmd::slack::released::ReleasedTasks;
 use crate::cmd::slack::shelf::{ShelfSources, ToldPages};
 
 /// Handlers of the server's routes.
@@ -203,6 +204,21 @@ impl<'d> Routes<'d> {
             },
             github: self.github.clone(),
             pages: vec![Arc::new(told), self.versions.clone()],
+        }
+    }
+
+    /// The tasks it may tell of to whoever gives tasks.
+    pub fn released(&self) -> ReleasedTasks {
+        ReleasedTasks(self.open_tasks())
+    }
+
+    /// The open tasks, as the owner's page shows them.
+    fn open_tasks(&self) -> OpenTasks {
+        OpenTasks {
+            store: Arc::clone(&self.daemon.store),
+            staff: self.staff.clone(),
+            screens: self.screens.clone(),
+            build: self.daemon.build.clone(),
         }
     }
 
@@ -608,12 +624,7 @@ impl<'d> Routes<'d> {
             limits: StaffLimits::clone(&self.limits),
         };
         let standings = self.daemon.standings(&self.room, StaffLimits::clone(&self.limits));
-        let open = OpenTasks {
-            store: store.clone(),
-            staff: self.staff.clone(),
-            screens: self.screens.clone(),
-            build: self.daemon.build.clone(),
-        };
+        let open = self.open_tasks();
         let rows = TaskPlan {
             store: store.clone(),
             staff: self.staff.clone(),
