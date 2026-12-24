@@ -11,8 +11,8 @@ use std::time::Duration;
 
 use co_core::{CompanySession, Home, StoreJson};
 use co_messages::messages::Ring;
-#[cfg(target_vendor = "apple")]
 use co_sys::OwnFolder as _;
+#[cfg(target_vendor = "apple")]
 use nix::fcntl::{FcntlArg, FdFlag, fcntl};
 use nix::sys::socket::{AddressFamily, SockFlag, SockType, UnixAddr, connect, setsockopt, socket, sockopt};
 use nix::sys::time::{TimeVal, TimeValLike};
