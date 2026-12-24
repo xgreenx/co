@@ -9,11 +9,11 @@ use indexmap::{IndexMap, IndexSet};
 use serde::de::{DeserializeOwned, IgnoredAny};
 use serde::{Deserialize, Deserializer};
 
-use crate::github::actions::Annotation;
+use crate::github::actions::{Annotation, RunStatus};
 use crate::github::login::{FirstLine, Login};
 use crate::github::pull_request::{
-    Activity, Asked, Association, Base, Ci, Head, LinkState, Look, MergeMethods, MergeState, Merged, Note, Settlement,
-    Tips, Title,
+    Activity, Asked, Association, Base, CheckStands, Ci, Head, HeadCheck, LinkState, Look, MergeMethods, MergeState,
+    Merged, Note, Settlement, Tips, Title,
 };
 use crate::github::reader::Reader;
 use crate::github::stamp::Stamp;
@@ -382,6 +382,12 @@ fn uppercase<'de, D: Deserializer<'de>>(found: D) -> Result<Option<Conclusion>, 
     Ok(text.and_then(|text| text.to_lowercase().parse().ok()))
 }
 
+/// How far a check run got, in the same spelling.
+fn status<'de, D: Deserializer<'de>>(found: D) -> Result<Option<RunStatus>, D::Error> {
+    let text = Option::<String>::deserialize(found)?;
+    Ok(text.map(|text| RunStatus::from(text.to_lowercase())))
+}
+
 impl Rollup {
     /// The newest run of each check, in the checks' first order. A run a later one took over stays in GitHub's list, and
     /// its end says nothing of the head any more. Once a workflow runs anew, each check of its run before is taken over,
@@ -476,6 +482,8 @@ enum Context {
     CheckRun {
         id: String,
         name: String,
+        #[serde(default, deserialize_with = "status")]
+        status: Option<RunStatus>,
         #[serde(default, deserialize_with = "uppercase")]
         conclusion: Option<Conclusion>,
         started_at: Option<Stamp>,
@@ -559,6 +567,23 @@ impl Context {
             Self::StatusContext { created_at, .. } => created_at,
         };
         ended.map(|stamp| stamp.0)
+    }
+
+    /// How it stands, and since when. GitHub sets `startedAt` of a check run that waits to when its wait began.
+    fn stands(&self) -> CheckStands {
+        let (Self::CheckRun { started_at: set, .. } | Self::StatusContext { created_at: set, .. }) = self;
+        let since = set.map(|stamp| stamp.0);
+        match self {
+            _ if self.passed() || self.failed() => CheckStands::Ended {
+                started: self.run().and(since),
+                ended: self.ended(),
+            },
+            Self::CheckRun {
+                status: Some(RunStatus::Waiting | RunStatus::Other(_)),
+                ..
+            } => CheckStands::Waits(since),
+            _ => CheckStands::Runs(since),
+        }
     }
 
     /// Since when it is owed: a check that failed since it ended, one that runs since it started; none for one that
@@ -667,6 +692,12 @@ impl Ci {
             base: raw.base_ref_name,
             cross: raw.is_cross_repository,
             passed: first_of_each(runs().filter(|c| c.passed()).map(Context::name)),
+            checks: runs()
+                .map(|c| HeadCheck {
+                    name: c.name().to_owned(),
+                    stands: c.stands(),
+                })
+                .collect(),
         })
     }
 }

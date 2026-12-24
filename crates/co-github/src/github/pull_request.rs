@@ -519,6 +519,33 @@ pub struct Ci {
     /// The name of each check that passed: a run that succeeded, was skipped or was neutral, a status that
     /// succeeded.
     pub passed: Vec<String>,
+    /// How each check stands, two of one name included.
+    pub checks: Vec<HeadCheck>,
+}
+
+/// A check of a head.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HeadCheck {
+    /// Its name.
+    pub name: String,
+    /// How its newest run stands.
+    pub stands: CheckStands,
+}
+
+/// How a check stands, with each time that GitHub gives.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CheckStands {
+    /// It waits to start, such as for a machine, since then.
+    Waits(Option<At>),
+    /// It runs since then; a commit status that is not settled was set then.
+    Runs(Option<At>),
+    /// It ended, passed or failed.
+    Ended {
+        /// When it started; none for a commit status.
+        started: Option<At>,
+        /// When it ended.
+        ended: Option<At>,
+    },
 }
 
 /// How the checks a head must pass to merge stand.
