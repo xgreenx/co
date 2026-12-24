@@ -60,14 +60,13 @@ fn linked() -> PrLinked {
     }
 }
 
-/// Break: number the news anew at each call, or tell a request linked twice as two.
+/// Break: number the news anew at each call.
 #[test]
 fn a_thread_hears_of_its_task_from_the_opening_to_the_end() -> Outcome {
     let given = Given::open()?;
     let request = URL.parse()?;
     let opened = TaskNewsKind::Opened { id: given.id.clone() };
     assert_eq!(given.kinds(None)?, slice::from_ref(&opened));
-    given.writes(linked())?;
     given.writes(linked())?;
     given.writes(PrSettled {
         url: URL.to_owned(),
@@ -86,6 +85,21 @@ fn a_thread_hears_of_its_task_from_the_opening_to_the_end() -> Outcome {
     assert_eq!(given.hears(None)?, all, "each keeps its number");
     assert_eq!(given.hears(Some(all[1].0))?, all[2..]);
     assert_eq!(given.hears(Some(all[3].0))?, []);
+    Ok(())
+}
+
+/// Break: tell a request linked twice as two.
+#[test]
+fn a_request_linked_anew_later_is_no_news() -> Outcome {
+    let given = Given::open()?;
+    given.writes(linked())?;
+    let mut task = given.office.company.store().load(given.id.as_str())?;
+    let told = Happened::all(&task);
+    let mut anew = task.events.last().ok_or("no event")?.clone();
+    anew.at = (given.office.clock.now() + SignedDuration::from_hours(1)).into();
+    task.events.push(anew);
+    assert_eq!(told.len(), 2, "{told:?}");
+    assert_eq!(Happened::all(&task), told);
     Ok(())
 }
 
@@ -126,10 +140,13 @@ fn what_is_a_month_old_is_not_told_again() -> Outcome {
 fn news_after_the_file_is_gone_still_reaches_the_thread() -> Outcome {
     let given = Given::open()?;
     given.writes(linked())?;
-    let last = given.hears(None)?.last().map(|(id, _)| *id);
+    given.hears(None)?;
     fs::remove_file(given.office.folder.path().join("slack.json"))?;
     given.writes(step(Step::Done, "painted"))?;
-    let heard = given.hears(last)?;
+    // Above any number the store's own news come to.
+    let last = NewsId(100);
+    let heard = given.hears(Some(last))?;
+    assert!(heard.iter().all(|(id, _)| *id > last), "{heard:?}");
     assert_eq!(
         heard.last().map(|(_, kind)| kind),
         Some(&TaskNewsKind::Done),
