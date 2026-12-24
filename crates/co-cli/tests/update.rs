@@ -657,7 +657,7 @@ fn a_commit_without_main_s_passed_checks_is_not_built() {
         (
             &rev,
             vec![ActionsRun {
-                status: RunStatus::Open("in_progress".to_owned()),
+                status: RunStatus::InProgress,
                 conclusion: None,
                 ..passed.clone()
             }],
@@ -885,7 +885,7 @@ fn a_commit_that_has_not_passed_on_macos_is_built_and_said() {
             Some("has not passed on macOS, the newest run: queued"),
             |s| {
                 s.tries(MACOS, &[(1, MAC, false, "")]);
-                s.run(MACOS).status = RunStatus::Open("queued".to_owned());
+                s.run(MACOS).status = RunStatus::Other("queued".to_owned());
                 s.run(MACOS).conclusion = None;
             },
         ),
