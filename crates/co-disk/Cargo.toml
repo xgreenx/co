@@ -8,13 +8,14 @@ license.workspace = true
 publish.workspace = true
 
 [package.metadata.co]
-layer = 1
+layer = 2
 
 [lib]
 test = false
 
 [dependencies]
 co-core.workspace = true
+co-docker.workspace = true
 # co-sys: a disk's free space.
 co-sys.workspace = true
 rustix.workspace = true

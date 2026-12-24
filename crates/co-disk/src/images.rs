@@ -8,9 +8,9 @@ use std::time::Duration;
 use co_core::{Command, CommandRunner, Done, Env, RunError};
 use serde::Deserialize;
 
-use crate::docker::TRIMMER;
 use crate::look::{Kind, Stay, Thing};
 use crate::users::{Users, UsersError};
+use co_docker::TRIMMER;
 
 /// How long one call may take: a registry far away answers slowly.
 const DEADLINE: Duration = Duration::from_secs(120);

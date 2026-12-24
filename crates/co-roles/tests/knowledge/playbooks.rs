@@ -334,7 +334,7 @@ fn an_item_may_quote_its_repos_own_docs() -> Outcome {
         ),
         REPO,
     )?;
-    let told = outside(&[], &[])?.sentences(&w.checkouts(None));
+    let told = outside(&[], &[])?.sentences(&w.checkouts(None))?;
     assert!(told.iter().any(|s| s.text == said), "{told:?}");
     assert_eq!(
         w.book_errors(Opts {

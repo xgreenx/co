@@ -88,6 +88,8 @@ pub enum Setting {
     Deploys,
     /// What may go from the machine's disk.
     Disk,
+    /// The virtual machine Docker runs in.
+    Docker,
     /// The members that run another vendor's program.
     Harness,
     /// The issues somebody is told of.
@@ -126,7 +128,7 @@ pub enum Setting {
 
 impl Setting {
     /// Every one of them.
-    pub const ALL: [Setting; 25] = [
+    pub const ALL: [Setting; 26] = [
         Setting::Alerts,
         Setting::App,
         Setting::Approvals,
@@ -135,6 +137,7 @@ impl Setting {
         Setting::Checks,
         Setting::Deploys,
         Setting::Disk,
+        Setting::Docker,
         Setting::Harness,
         Setting::Issues,
         Setting::Lanes,
@@ -165,6 +168,7 @@ impl Setting {
             Setting::Checks => "checks.toml",
             Setting::Deploys => "deploys.toml",
             Setting::Disk => "disk.toml",
+            Setting::Docker => "docker.toml",
             Setting::Harness => "harness.toml",
             Setting::Issues => "issues.toml",
             Setting::Lanes => "lanes.toml",
@@ -254,6 +258,7 @@ impl Setting {
             Setting::Checks => drop(Check::load(&path)?),
             Setting::Deploys => drop(DeployRow::load(&path)?),
             Setting::Disk => drop(build.disk()?),
+            Setting::Docker => drop(build.docker()?),
             Setting::Harness => drop(HarnessToml::of(build)?),
             Setting::Issues => drop(build.issue_watch()?),
             Setting::Lanes => drop(build.lanes()?),

@@ -17,6 +17,7 @@ test = false
 co-core.workspace = true
 # co-disk: what could go from the machine's disk.
 co-disk.workspace = true
+co-docker.workspace = true
 # co-ledger: the owner's decisions and the members' notes.
 co-ledger.workspace = true
 # co-messages: the members and tasks a daemon keeps in memory.
