@@ -6,9 +6,9 @@ export default defineConfig({
   fullyParallel: true,
   reporter: 'list',
   projects: [
-    // Desktop Chrome alone tests the space, with 3D drawn by the processor.
+    // 3D is drawn by the processor here, so a phone's bigger picture stays out.
     { name: 'laptop', use: { ...devices['Desktop Chrome'], launchOptions: { args: ['--enable-unsafe-swiftshader'] } } },
-    { name: 'safari', testIgnore: 'space.spec.ts', use: { ...devices['Desktop Safari'] } },
+    { name: 'safari', use: { ...devices['Desktop Safari'] } },
     { name: 'android', testIgnore: 'space.spec.ts', use: { ...devices['Pixel 7'], colorScheme: 'dark' } },
   ],
 })
