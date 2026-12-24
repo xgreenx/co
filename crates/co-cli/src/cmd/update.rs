@@ -738,8 +738,7 @@ impl Update<'_> {
             return self.asked(binary, argv.collect()).map(drop);
         }
         let build = Build::at(self.checkout.join("build"));
-        Acts::has_app(staged, build.path())
-            .and_then(|app| Acts::read(staged, app))
+        Acts::of(staged, &build)
             .map(drop)
             .map_err(|e| format!("does not read: {e}"))
     }

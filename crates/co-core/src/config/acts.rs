@@ -323,7 +323,12 @@ impl Acts {
     /// The tables of the installed `co` that runs, from the folder beside it that carries its name; without the folder
     /// or the file, who does each act where nobody says otherwise.
     pub fn installed(build: &Build) -> Result<Acts, ActsError> {
-        Acts::read(&Acts::folder()?, Acts::app_named(build)?)
+        Acts::of(&Acts::folder()?, build)
+    }
+
+    /// The tables in `folder`, for the company whose settings stand in `build`.
+    pub fn of(folder: &Path, build: &Build) -> Result<Acts, ActsError> {
+        Acts::read(folder, Acts::has_app(folder, build.path())?)
     }
 
     /// Whether the company the installed `co` serves has an App, `build` its settings' folder.

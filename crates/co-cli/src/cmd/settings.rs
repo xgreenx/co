@@ -4,13 +4,13 @@ use std::collections::BTreeMap;
 use std::error::Error;
 use std::fmt;
 use std::io::{self, Write as _};
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::process::ExitCode;
 
 use clap::{Args, Subcommand};
 use co_adapters::config::HarnessToml;
 use co_command::ghapp::AppConfig;
-use co_core::{Acts, ActsError, Build, Config, MainRow, Refusal};
+use co_core::{Acts, Build, Config, MainRow, Refusal};
 use co_disk::DiskRules;
 use co_docker::DockerRules;
 use co_ledger::{Guide, Projects};
@@ -66,7 +66,7 @@ impl Command for SettingsArgs {
         let main = ctx.company.main_checkout()?;
         let build = Build::at(main.join("build"));
         if let Some(Alone::Acts { folder }) = self.alone {
-            acts(&folder, &build).map_err(|e| Refusal::new(format!("co settings acts: {e}")))?;
+            Acts::of(&folder, &build).map_err(|e| Refusal::new(format!("co settings acts: {e}")))?;
             return Ok(ExitCode::SUCCESS);
         }
         for setting in Setting::ALL {
@@ -89,11 +89,6 @@ impl Command for SettingsArgs {
         }
         Ok(ExitCode::SUCCESS)
     }
-}
-
-/// Reads who does each act from `folder`, for the company of `build`.
-fn acts(folder: &Path, build: &Build) -> Result<Acts, ActsError> {
-    Acts::read(folder, Acts::has_app(folder, build.path())?)
 }
 
 /// A file of `build/` a new version of which must read before anybody meets it.
@@ -280,7 +275,7 @@ impl Setting {
             return Ok(());
         }
         match self {
-            Setting::Acts => drop(acts(&build.path().join("acts"), build)?),
+            Setting::Acts => drop(Acts::of(&build.path().join("acts"), build)?),
             Setting::Alerts => drop(AlertSource::of(build)?),
             Setting::App => drop(AppConfig::load(build)?),
             Setting::Approvals | Setting::Routing => drop(Config::load(build)?),
