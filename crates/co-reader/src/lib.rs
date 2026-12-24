@@ -1,8 +1,8 @@
 //! The reader of one note: a read-only Claude session whose only tools are fixed look-ups in the company's
 //! repositories, the owner's decisions, the commands' help and pull requests. It says whether a member who follows the
 //! note today is led right, or in one sentence why not. A second reader has no tool at all: it turns a visitor's bug
-//! report into fixed fields. A third says whether a message gives a task or asks a question. For the answer there are
-//! look-ups of their own, over listed sources.
+//! report into fixed fields. A third says whether a message gives a task or asks a question, and a fourth answers the
+//! question, by look-ups of its own over listed sources.
 
 #![deny(dead_code)]
 #![deny(missing_docs)]
@@ -18,6 +18,7 @@ mod asks;
 mod config;
 mod look;
 mod reading;
+mod reply;
 mod report;
 mod screen;
 mod server;
@@ -28,6 +29,7 @@ pub use asks::{Answerer, Ask, AskError};
 pub use config::{FILE, ReaderToml};
 pub use look::{Call, LookError, World};
 pub use reading::{Answer, Change, Check, Hit, Judged, Mended, Session, Turned, Unproved, Verdict};
+pub use reply::{Asking, Earlier, Replied, Reply, ReplyError};
 pub use report::{NOT_SAID, ReportError, ReportReader, Summary, Told};
 pub use screen::Screen;
 pub use server::{Looks, Server};
