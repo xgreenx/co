@@ -5,7 +5,7 @@ use co_core::{Approvals, Build, Config, Leaving, Proof, Stays};
 /// What the look-ups showed.
 const SHOWN: [&str; 2] = [
     "ada/shop:src/pay.rs:12: the refund goes to 0x52908400098527886E0F7030069857D2E4169EE7",
-    "Write to help@shop.example or @shopkeeper, or open https://shop.example/pay",
+    "Write to help@shop.example or @shopkeeper, or open https://shop.example/pay or https://chat.example/shop",
 ];
 
 fn approvals() -> Approvals {
@@ -28,6 +28,8 @@ fn plain_words_and_what_a_look_up_showed_leave() {
         "Ask @shopkeeper. The page is on shop.example.",
         "Two lines\nand a\ttab.",
         "It is on _shop.example_ and *0x52908400098527886e0f7030069857d2e4169ee7*.",
+        "It is __shop.example__, says _@shopkeeper_.",
+        "Look at chat.example/shop, or at shop.example/pay.",
         "At 12:30:45 it called std::fs::read.",
     ] {
         assert_eq!(stays(text), None, "{text}");
@@ -41,6 +43,16 @@ fn what_no_look_up_showed_stays() {
         "Write to someone@else.example.",
         "Ask @somebody about it.",
         "Ask \u{FF20}somebody about it.",
+        "Ask \u{FE6B}somebody about it.",
+        "Ask chat.example/somebody-else.",
+        "Ask @shopkeeper_ about it.",
+        "Ask @shopkeeper__.",
+        "Ask _@shopkeeper__.",
+        "Ask chat.example/shop_.",
+        "Look at _pay.shop.example for more.",
+        "Open shop.example:8443/pay.",
+        "Open shop.example?to=somebody.",
+        "Look at evil.\u{1F355}.example for more.",
         "Look at evil.example for more.",
         "Look at evil\u{3002}example for more.",
         "The page is on my.shop.example.",
@@ -49,6 +61,8 @@ fn what_no_look_up_showed_stays() {
         "Its hash is 4b825dc642cb6eb9a060e54bf8d69288fbee4904.",
         "Pay to 4Nd1mBQtrMJVYVfKf2PJy9NZUZdTAsp7D4xWLs4gDB4T.",
         "The machine is 10.0.0.7.",
+        "The machine is 10\u{3002}0\u{3002}0\u{3002}7.",
+        "Send it to \u{FF10}\u{FF58}\u{FF11}\u{FF11}\u{FF11}\u{FF11}.",
         "The machine is fe80:0:0:0:1:2:3:4.",
         "The machine is 2a01::5.",
         "The machine is _2a01:4f8::1_.",
@@ -67,6 +81,7 @@ fn a_link_and_a_secret_stay_also_when_shown() {
         "See https://shop.example/pay",
         "See HTTPS://shop.example",
         "See www.shop.example",
+        "See https\u{FF1A}//shop.example/pay",
     ] {
         assert_eq!(stays(link), Some(Stays::Link), "{link}");
     }
