@@ -4,9 +4,11 @@ use std::collections::BTreeMap;
 use std::fs;
 use std::os::unix::fs::symlink;
 use std::path::Path;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
-use co_core::{Env, MANAGER, System};
+use co_core::{Command, CommandRunner, Done, Env, MANAGER, RunError, System};
 use co_fixtures::Program as _;
 use co_messages::messages::record::Wake;
 use co_watch::checks::{Check, Checks, ChecksTold};
@@ -136,6 +138,51 @@ fn a_check_that_needs_docker_waits_until_it_answers() {
     // No keeper of the machine, so nobody would tell of it.
     let mut alone = checks(&rows);
     assert!(alone.pass(&mut told, next_day).expect("a pass").contains(&cleaned));
+}
+
+/// Docker's machine, which goes off while the first program runs.
+#[derive(Clone)]
+struct GoesOff {
+    docker: Arc<DockerNews>,
+    gone: Arc<AtomicBool>,
+}
+
+impl CommandRunner for GoesOff {
+    fn run(&self, command: &Command) -> Result<Done, RunError> {
+        let done = System::default().run(command);
+        if !self.gone.swap(true, Ordering::Relaxed) {
+            self.docker.off();
+        }
+        done
+    }
+}
+
+/// Break: record the run whatever became of Docker, and the check's day is lost.
+#[test]
+fn a_check_that_docker_left_while_it_ran_stays_due() {
+    let checkout = Checkout::new();
+    checkout.program("disk", "echo ran >> disk.log");
+    let row = "[[check]]\nname = \"disk\"\nrun = \"disk\"\nevery = \"1d\"\nneeds = \"docker\"\nto = \"manager\"\n";
+    let (docker, heard) = DockerNews::of();
+    docker.answered();
+    let mac = GoesOff {
+        docker: Arc::new(docker),
+        gone: Arc::default(),
+    };
+    let checks = checkout.load(row).expect("the check");
+    let mut duty = Checks::new(checks, checkout.root().to_owned(), mac.clone(), Env::current()).hearing(Some(heard));
+    let mut told = ChecksTold::default();
+    let mut runs_after = |now| {
+        duty.pass(&mut told, at(now)).expect("a pass");
+        let log = fs::read_to_string(checkout.root().join("disk.log")).expect("a log");
+        log.lines().count()
+    };
+
+    assert_eq!(runs_after(NOON), 1);
+    assert_eq!(runs_after("2026-12-08T12:10:00Z"), 1, "Docker is off");
+    mac.docker.answered();
+    assert_eq!(runs_after("2026-12-08T12:20:00Z"), 2, "at the next hold");
+    assert_eq!(runs_after("2026-12-08T12:30:00Z"), 2, "its day has run");
 }
 
 /// Break: record a failed run, and the check is quiet for a day; or let it end the pass, and the next check waits.

@@ -240,7 +240,7 @@ impl<R: CommandRunner + Send + 'static> Duty for Checks<R> {
         Ok(self.docker.as_ref().and_then(DockerHeard::news))
     }
 
-    /// A check that fails is logged and stays due.
+    /// A check that fails is logged and stays due, as does one that Docker left while it ran.
     fn pass(&mut self, told: &mut ChecksTold, now: Timestamp) -> Result<Vec<Tell>, Infallible> {
         told.0
             .retain(|name, _| self.checks.iter().any(|check| check.name == *name));
@@ -265,8 +265,11 @@ impl<R: CommandRunner + Send + 'static> Duty for Checks<R> {
             }
             match self.run(check) {
                 Ok(text) => {
-                    told.0.insert(check.name.clone(), now);
-                    next = next.min(every);
+                    // What it needs went while it ran: it stays due.
+                    if self.met(check) {
+                        told.0.insert(check.name.clone(), now);
+                        next = next.min(every);
+                    }
                     if !text.is_empty() {
                         tells.push(Tell::notice(&check.to, text, Wake::Now));
                     }
