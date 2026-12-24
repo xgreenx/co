@@ -34,6 +34,7 @@ const CO: &str = "/opt/co/bin/co";
 struct Said {
     answer: Result<Option<String>, String>,
     items: Result<Vec<Item>, String>,
+    decided: Result<Option<String>, String>,
     asked: Cell<u32>,
 }
 
@@ -45,6 +46,10 @@ impl Stands for Said {
 
     fn items(&self) -> Result<Vec<Item>, Refusal> {
         self.items.clone().map_err(Refusal::new)
+    }
+
+    fn decided(&self, _: HookRoom) -> Result<Option<String>, Refusal> {
+        self.decided.clone().map_err(Refusal::new)
     }
 }
 
@@ -65,6 +70,7 @@ impl Hall {
         let daemon = Said {
             answer: Ok(None),
             items: Ok(Vec::new()),
+            decided: Ok(None),
             asked: Cell::new(0),
         };
         Hall {
@@ -80,6 +86,7 @@ impl Hall {
         let daemon = Said {
             answer: answer.map(|line| line.map(str::to_owned)).map_err(str::to_owned),
             items: Ok(Vec::new()),
+            decided: Ok(None),
             asked: Cell::new(0),
         };
         Hall { daemon, ..self }
@@ -461,6 +468,24 @@ fn a_session_off_the_staff_reads_nothing_and_is_refused_without_the_hook() -> Ou
     assert_eq!(
         refused.as_deref(),
         Some("this session is not on the staff: its manager puts it there with `co staff hire`")
+    );
+    Ok(())
+}
+
+/// Break: leave the decisions out of a member's card, and a session after a compaction works past them.
+#[test]
+fn a_member_s_card_ends_with_the_decisions_for_its_rows() -> Outcome {
+    let mut hall = Hall::open();
+    hall.hire(NOW.parse()?)?;
+    let before = hall.card("developer", true)?.text;
+    let decided = "1 decision holds:\n- the page is blue";
+    hall.daemon.decided = Ok(Some(decided.to_owned()));
+    assert_eq!(hall.card("developer", true)?.text, format!("{before}\n\n{decided}\n"));
+    hall.daemon.decided = Err("no daemon".to_owned());
+    let text = hall.card("developer", true)?.text;
+    assert!(
+        text.contains("were not read: no daemon. `co decision list <task> --row <row>`"),
+        "{text}"
     );
     Ok(())
 }

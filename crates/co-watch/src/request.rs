@@ -51,6 +51,9 @@ pub enum RequestError {
     /// A body on a request that has none.
     #[error("a body where none belongs")]
     Unwanted,
+    /// What takes the body did not take it.
+    #[error("the body was not kept: {0}")]
+    Kept(io::Error),
     /// More bytes than the body's length.
     #[error("bytes past the body")]
     Trailing,
@@ -143,6 +146,31 @@ impl<S: Stream> Connection<S> {
             rest.extend_from_slice(&chunk[..read]);
         }
         Ok(rest)
+    }
+
+    /// Hands `into` the body as it arrives: `rest`, the bytes read past the head, then the remainder up to `length`. None
+    /// of it is held.
+    pub fn body_into(&mut self, rest: &[u8], length: usize, into: &mut impl Write) -> Result<(), RequestError> {
+        let mut left = length.checked_sub(rest.len()).ok_or(RequestError::Trailing)?;
+        into.write_all(rest).map_err(RequestError::Kept)?;
+        let mut chunk = vec![0; CHUNK];
+        while left > 0 {
+            let read = self.read(&mut chunk[..CHUNK.min(left)])?;
+            if read == 0 {
+                return Err(RequestError::Read(io::Error::from(io::ErrorKind::UnexpectedEof)));
+            }
+            into.write_all(&chunk[..read]).map_err(RequestError::Kept)?;
+            left -= read;
+        }
+        Ok(())
+    }
+
+    /// Writes `head`, then all of `body`, by `deadline`, and closes the connection's write side.
+    pub fn answer_from(&mut self, head: &[u8], body: &mut impl Read, deadline: Instant) -> io::Result<()> {
+        self.until(deadline);
+        self.write_all(head)?;
+        io::copy(body, self)?;
+        self.stream.finish()
     }
 
     /// Writes `answer` and closes the connection's write side. A reader that has not taken all of it by `deadline`

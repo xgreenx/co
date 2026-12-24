@@ -2,7 +2,7 @@
 // the owner acts in place. Its layout follows its own size, so it stands in any place.
 
 import { deployments } from './deploys.js'
-import { called, day, el, ending, linked, moment, prLink, swap } from './dom.js'
+import { SETTLES, called, day, el, ending, linked, moment, prLink, swap } from './dom.js'
 import { settled } from './press.js'
 import { plan, said } from './source.js'
 import { svg } from './svg.js'
@@ -44,8 +44,6 @@ const STATES = {
 const SHOWN = 6
 /** How long an answered question shows what became of it before the next one comes, ms. */
 const STAYS = 1_600
-/** How long the next one takes no press, which was meant for the one before it, ms. */
-const SETTLES = 500
 
 const ICONS = {
   back: 'M15 5l-7 7 7 7',
