@@ -12,7 +12,7 @@ use co_core::{Build, ChatMessage, ChatPerson, ChatWords, Clock, Env, SlackPlace,
 use co_fixtures::github::Repo as _;
 use co_fixtures::tasks::{AT, TaskFolder, session, step};
 use co_messages::members::KeptStaff;
-use co_messages::messages::mailroom::Mailroom;
+use co_messages::messages::mailroom::{History, Mailroom};
 use co_messages::messages::record::Sent;
 use co_messages::messages::room::Room;
 use co_slack::{Cancelled, Cancels, ChatAsker, ChatTask, Handover};
@@ -67,14 +67,17 @@ impl Office {
         main.run(&["update-ref", "refs/remotes/origin/main", "HEAD"]);
         let company = TaskFolder::open();
         company.staffed();
-        let messages = folder.path().join("messages");
-        fs::create_dir_all(&messages)?;
+        let history = History {
+            tasks: "9a8b7c".into(),
+            log: Vec::new(),
+        };
+        let mailroom = Mailroom::start(&folder.path().join("messages"), &history, AT.parse()?)?;
         let clock = Arc::new(Hands(Mutex::new(AT.parse()?)));
         let tasks = ChatTasks {
             file: HandedFile::of(folder.path()),
             settings: Arc::new(Merged::of(Env::current(), main, SETTINGS)),
             now: Now {
-                room: Arc::new(Room::of(Mailroom::open(&messages)?)),
+                room: Arc::new(Room::of(mailroom)),
                 staff: Arc::new(KeptStaff::of(Arc::clone(company.shared()))),
                 limits: Arc::new(StaffLimits::default()),
                 build: Build::compiled(),
