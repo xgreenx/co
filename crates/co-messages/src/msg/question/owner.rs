@@ -2,11 +2,11 @@
 //! that the word becomes.
 
 use std::collections::BTreeSet;
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex};
 
 use co_core::company::{OWNER, OWNER_WORD};
 use co_core::details::{Belongs, Choice, Details, Draft, His, Hold, Say};
-use co_core::{At, DecisionId, MANAGER, OneLine as _, QuestionId, Refusal};
+use co_core::{At, DecisionId, MANAGER, OneLine as _, QuestionId, Refusal, Whole as _};
 use co_ledger::decisions::{self, Ledger, Level, Moment, Over, Reach, RowName};
 use jiff::tz::TimeZone;
 use jiff::{SignedDuration, Timestamp};
@@ -447,7 +447,7 @@ impl Questioning {
 
     /// Tells the managers once that `one` became no decision, for `why`.
     fn tell_undecided(&self, one: &Undecided, why: &Refusal) -> Result<(), Refusal> {
-        let mut told = self.deciding.told.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut told = self.deciding.told.lock().whole();
         if told.contains(&one.id) {
             return Ok(());
         }

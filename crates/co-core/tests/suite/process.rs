@@ -233,6 +233,21 @@ fn a_pid_the_kernel_gave_to_a_later_process_is_never_signalled() {
     assert!(!stale.exists(), "the stale record goes");
 }
 
+/// A record that does not read stays, and neither a stop nor a second hold takes it for none: the process it named runs
+/// on. Break: read a damaged record as none.
+#[test]
+fn a_damaged_record_is_an_error_and_stays() {
+    let dir = tempfile::tempdir().expect("a folder");
+    let path = dir.path().join("w.json");
+    let mut first = held(&path);
+    std::fs::write(&path, "{\"pid\":").expect("the record is damaged");
+    let refused = Own::new(&path).stop().expect_err("it names nobody").to_string();
+    assert!(refused.contains(&path.display().to_string()), "{refused}");
+    assert!(matches!(Own::new(&path).hold(), Err(HoldError::Io(_))));
+    assert!(first.runs(), "nobody ended it");
+    assert!(path.exists(), "the record stays");
+}
+
 /// A held record's file goes when the hold is dropped. Break: no `Drop`.
 #[test]
 fn hold_removes_its_record_when_the_block_ends() {

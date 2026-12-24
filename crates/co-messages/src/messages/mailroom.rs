@@ -13,9 +13,9 @@ use std::os::unix::fs::FileExt as _;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
-use crate::messages::WatcherNotice;
+use crate::messages::{TakenOff, WatcherNotice};
 use co_core::details::Details;
-use co_core::{At, PullRequestRef, QuestionId, Refuses, Repo, RunRef, Sha, TaskId, WATCHER, WordId};
+use co_core::{At, PullRequestRef, QuestionId, Refuses, Repo, RunRef, Sha, TaskId, WATCHER, Whole as _, WordId};
 use co_github::Act;
 use co_store::store::CURRENT;
 use co_sys::{FileLock, OwnFolder as _};
@@ -312,7 +312,7 @@ impl Mailroom {
     /// The mailroom with `sync` in place of the file's, for a test that holds an append there.
     #[cfg(feature = "test-helpers")]
     pub fn syncing(self, sync: impl Fn(&File) -> io::Result<()> + Send + Sync + 'static) -> Mailroom {
-        let mut tail = self.tail.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        let mut tail = self.tail.lock().whole();
         tail.held = Some(HeldSync(Box::new(sync)));
         drop(tail);
         self
@@ -798,7 +798,7 @@ impl Mailroom {
                     RunEnding::Approved(_) => Wake::Ride,
                     RunEnding::Rejected(_) | RunEnding::Ended(_) => Wake::Now,
                 };
-                Awaited::off(by, items, format!("{run} {ending}, seen at {at}"), at, wake)
+                TakenOff { by, items }.off(format!("{run} {ending}, seen at {at}"), at, wake)
             })
             .collect();
         if let Some(how) = &now.ended
@@ -844,7 +844,7 @@ impl Mailroom {
         }
         let told = adders
             .iter()
-            .map(|(by, items)| Awaited::ended(by, items, pr, ending, at));
+            .map(|(by, items)| TakenOff { by, items }.ended(pr, ending, at));
         records.extend(self.numbered(told));
         records
     }

@@ -3,9 +3,9 @@
 //! process table's entry of each recorded process.
 
 use std::collections::{BTreeMap, HashMap, HashSet};
-use std::sync::{Mutex, PoisonError};
+use std::sync::Mutex;
 
-use co_core::{Pid, Sessions};
+use co_core::{Pid, Sessions, Whole as _};
 use co_sys::{Entry, Process};
 
 use crate::wake::WakeEnv;
@@ -79,7 +79,7 @@ impl<P: Processes> Wakes<P> {
             })
             .collect();
         let unread: Vec<Image> = {
-            let woken = self.woken.lock().unwrap_or_else(PoisonError::into_inner);
+            let woken = self.woken.lock().whole();
             live.iter()
                 .filter(|image| !woken.contains_key(image))
                 .cloned()
@@ -93,7 +93,7 @@ impl<P: Processes> Wakes<P> {
                 Some((image, woken))
             })
             .collect();
-        let mut woken = self.woken.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut woken = self.woken.lock().whole();
         woken.extend(read);
         woken.retain(|image, _| live.contains(image));
         woken.values().any(|woken| woken.as_deref() == Some(member))

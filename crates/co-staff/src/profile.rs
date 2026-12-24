@@ -8,8 +8,7 @@ use std::fs;
 use std::path::PathBuf;
 
 use co_core::{Build, Home, RoleSettings};
-use co_store::roster::{Member, Roster, RosterError};
-use co_store::store::Store;
+use co_store::roster::Member;
 
 use crate::servers::WakeServers;
 
@@ -79,22 +78,6 @@ impl Profile {
             }
         };
         Profile::new(name, settings)
-    }
-
-    /// The flags of the wake of the member whose session is `session`, as `store`'s staff has it and `build` sets its
-    /// role; none for a session the staff does not hold.
-    pub fn flags(
-        store: &Store,
-        session: &str,
-        build: &Build,
-        home: &Home,
-        servers: &WakeServers,
-    ) -> Result<Vec<OsString>, RosterError> {
-        let roster = Roster::of(store)?;
-        Ok(roster
-            .by_session(session)
-            .map(|member| Profile::of(member, build).argv(home, servers))
-            .unwrap_or_default())
     }
 
     /// The member's own work folder under `home`, its clones inside it; none for a name that is no plain segment

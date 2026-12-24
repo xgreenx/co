@@ -126,20 +126,29 @@ impl MergeLine {
     }
 }
 
-impl Awaited {
-    /// The watcher's message to `by`, who added `items`, that `ending` of `pr` at `at` took them off the owner's list.
+/// Items that left the owner's list together, all of one member.
+#[derive(Clone, Copy)]
+pub(crate) struct TakenOff<'a> {
+    /// Who added them.
+    pub(crate) by: &'a str,
+    /// The items.
+    pub(crate) items: &'a [&'a Awaited],
+}
+
+impl TakenOff<'_> {
+    /// The watcher's message to who added them that `ending` of `pr` at `at` took them off the owner's list.
     /// It prompts: what waited on the owner goes on now.
-    pub(crate) fn ended(by: &str, items: &[&Awaited], pr: &PullRequestRef, ending: &Ending, at: At) -> WatcherNotice {
-        Awaited::off(by, items, format!("{pr} {ending} at {at}"), at, Wake::Now)
+    pub(crate) fn ended(self, pr: &PullRequestRef, ending: &Ending, at: At) -> WatcherNotice {
+        self.off(format!("{pr} {ending} at {at}"), at, Wake::Now)
     }
 
-    /// The watcher's message to `by`, who added `items`, that `what` took them off the owner's list at `at`.
-    pub(crate) fn off(by: &str, items: &[&Awaited], what: String, at: At, wake: Wake) -> WatcherNotice {
+    /// The watcher's message to who added them that `what` took them off the owner's list at `at`.
+    pub(crate) fn off(self, what: String, at: At, wake: Wake) -> WatcherNotice {
         let mut text = format!("{what}. Off the owner's list:");
-        for item in items {
+        for item in self.items {
             text.push_str(&format!("\n- {}: {}", item.n, item.what));
         }
-        WatcherNotice::to_member(by, text, at, wake)
+        WatcherNotice::to_member(self.by, text, at, wake)
     }
 }
 
@@ -198,7 +207,7 @@ impl Sent {
             || self.word().is_some()
             || self.answer
             || self.sender == WATCHER && (self.text == *HELD || self.text == *LIFTED)
-            || directory.holds(MANAGER, &self.sender)
+            || directory.held_by(&self.sender).any(|role| role == MANAGER)
     }
 
     /// Whether it starts a harness member's turn: an answer that asks none back never does, so two launchers never

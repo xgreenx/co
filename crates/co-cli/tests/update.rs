@@ -13,7 +13,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc::{self, Sender};
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard};
 use std::thread;
 use std::time::Duration;
 
@@ -30,6 +30,7 @@ use co_core::company::PROGRAM_REPOSITORY;
 use co_core::daemon::{Route, Socket, Unanswered, ask};
 use co_core::{
     Acts, At, Build, Env, Home, IfThere as _, PullRequestRef, Refusal, RunRef, Sha, SystemClock, Unwound, WATCHER,
+    Whole as _,
 };
 use co_fixtures::github::{FakeGitHub, Repo};
 use co_fixtures::store::GitStore;
@@ -145,10 +146,7 @@ impl Tell for Heard {
             .lines()
             .map(str::to_owned)
             .collect();
-        self.failures
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .push((failed.clone(), launched));
+        self.failures.lock().whole().push((failed.clone(), launched));
         if self.deaf {
             return Err(Refusal::new("co daemon not answering"));
         }
@@ -220,7 +218,7 @@ impl Checkout {
             root.run(&["update-ref", "refs/remotes/origin/main", "HEAD"]);
             Ok(())
         });
-        let alone = cfg!(target_os = "linux").then(|| UPDATES.lock().unwrap_or_else(PoisonError::into_inner));
+        let alone = cfg!(target_os = "linux").then(|| UPDATES.lock().whole());
         let folder = tempfile::tempdir().expect("a folder");
         let root = folder.path().join("main");
         MAIN.copy(&root).expect("the main checkout");
@@ -445,12 +443,7 @@ impl Checkout {
             result,
             out: String::from_utf8(out).expect("its output"),
             err: String::from_utf8(err).expect("its errors"),
-            heard: heard
-                .failures
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner)
-                .drain(..)
-                .collect(),
+            heard: heard.failures.lock().whole().drain(..).collect(),
         }
     }
 

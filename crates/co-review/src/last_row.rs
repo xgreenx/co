@@ -3,7 +3,7 @@
 use std::collections::BTreeSet;
 use std::fmt;
 
-use co_core::{Body, LastRows};
+use co_core::{Body, LastRows, TaskId};
 use co_store::roster::Member;
 use co_store::store::Write;
 use co_store::task::{Task, TaskFile, Tasks};
@@ -135,7 +135,7 @@ impl Company<'_> {
     /// one off among the rows of its own task.
     pub fn last_row(
         &mut self,
-        task_id: &str,
+        task_id: &TaskId,
         session: &str,
         ended: &[String],
     ) -> Result<Option<LastRow>, CompanyError> {
@@ -151,7 +151,7 @@ impl Company<'_> {
                 let owners = roster.members().iter().filter(|one| row.owned_by(&one.name));
                 owners.map(|one| &one.session).eq([&member.session])
             };
-            if ended.is_empty() && !board.rows_of(task_id).iter().any(|row| own(&row)) {
+            if ended.is_empty() && !board.rows_of(task_id.as_str()).iter().any(|row| own(&row)) {
                 return Ok(None);
             }
             let mut held: BTreeSet<String> = ended.iter().map(|row| format!("{task_id} {row}")).collect();
@@ -172,7 +172,7 @@ impl Company<'_> {
                 let linked = task.unsettled_links().filter(|(_, by)| *by == session);
                 let (free_to_start, prs) = (mine.len() - waits.len(), linked.count());
                 to_start += free_to_start.saturating_sub(prs);
-                had_one |= task.id == task_id && free_to_start + ended.len() > prs;
+                had_one |= task.id == task_id.as_str() && free_to_start + ended.len() > prs;
                 held.extend(mine.iter().map(|row| format!("{} {}", task.id, row.id())));
                 last.rows += mine.len();
                 last.prs += if mine.is_empty() { 0 } else { prs };
@@ -189,7 +189,7 @@ impl Company<'_> {
                 member: member.session.clone(),
                 rows: held,
             };
-            self.append(write, task_id, heard.into(), None)?;
+            self.append(write, task_id.as_str(), heard.into(), None)?;
             Ok(Some(last))
         })
     }

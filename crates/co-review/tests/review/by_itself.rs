@@ -1,10 +1,11 @@
 //! What keeps a merge line from merging by itself: a complete one is kept by nothing, and each reason alone keeps it.
 
 use std::collections::BTreeMap;
-use std::sync::PoisonError;
 
 use co_core::company::OWNER_LOGIN;
-use co_core::{Conclusion, Decision, MainRow, MergesWithoutOwner, PrState, PrTagged, PullRequestRef, Refusal, Verdict};
+use co_core::{
+    Conclusion, Decision, MainRow, MergesWithoutOwner, PrState, PrTagged, PullRequestRef, Refusal, Verdict, Whole as _,
+};
 use co_fixtures::github::{FakeGitHub, TRUNK};
 use co_fixtures::pr;
 use co_fixtures::tasks::{HEAD, REPO, URL, commit_id, pull, verdict_of};
@@ -132,11 +133,7 @@ impl Complete {
     /// Has `runs` be the last of `workflow` on the default branch.
     fn pushes(&mut self, workflow: &str, runs: Vec<WorkflowRun>) {
         let asked = [REPO, workflow, "push", TRUNK].map(str::to_owned);
-        let kept = self
-            .github
-            .workflow_runs
-            .get_mut()
-            .unwrap_or_else(PoisonError::into_inner);
+        let kept = self.github.workflow_runs.get_mut().whole();
         kept.insert(asked, runs);
     }
 

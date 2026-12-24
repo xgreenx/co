@@ -4,10 +4,10 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Display;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use co_core::{Approvals, Build, MANAGER, Refusal, TaskId};
+use co_core::{Approvals, Build, MANAGER, Refusal, TaskId, Whole as _};
 use co_ledger::decisions::Ledger;
 use co_messages::members::KeptStaff;
 use co_messages::messages::record::Wake;
@@ -125,7 +125,7 @@ impl Screens for StoreScreens {
     /// does not: whatever follows the file counts that.
     /// Asked from inside `Room::read` or `Room::wait` it would wait on itself for good: ask it before or after.
     fn screen(&self) -> Result<Arc<PageScreen>, Refusal> {
-        let mut kept = self.kept.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut kept = self.kept.lock().whole();
         let list = PageList::of(&self.build).map_err(StoreScreens::unread)?;
         let stored = self.stored(&list)?;
         if let Some(kept) = kept.as_ref().filter(|kept| kept.list == list && kept.stored == stored) {

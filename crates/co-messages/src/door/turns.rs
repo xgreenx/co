@@ -1,9 +1,9 @@
 //! How many browsers wait for an account's provider at once. Whoever comes over the internet can start such a wait.
 
 use std::net::{IpAddr, Ipv6Addr};
-use std::sync::{Mutex, PoisonError};
+use std::sync::Mutex;
 
-use co_core::Way;
+use co_core::{Way, Whole as _};
 
 /// How many wait at once at each door.
 const AT_ONCE: usize = 8;
@@ -35,7 +35,7 @@ impl Turns {
             address => address,
         };
         let sender = Sender { way, network };
-        let mut waits = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut waits = self.0.lock().whole();
         let beside = waits.iter().filter(|other| other.way == way).count();
         if beside >= AT_ONCE || waits.contains(&sender) {
             return None;
@@ -47,7 +47,7 @@ impl Turns {
 
 impl Drop for Turn<'_> {
     fn drop(&mut self) {
-        let mut waits = self.turns.0.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut waits = self.turns.0.lock().whole();
         waits.retain(|other| *other != self.sender);
     }
 }

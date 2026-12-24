@@ -4,11 +4,11 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::path::Path;
-use std::sync::{Arc, Mutex, PoisonError, TryLockError};
+use std::sync::{Arc, Mutex, TryLockError};
 use std::time::Instant;
 
 use co_core::daemon::Caller;
-use co_core::{Build, Callers, CompanySession, FileStamp, Pid, Refusal, Repo, RoleNames, TaskId};
+use co_core::{Build, Callers, CompanySession, FileStamp, Pid, Refusal, Repo, RoleNames, TaskId, Whole as _};
 use co_store::index::Index;
 use co_store::roster::{Directory, FOLDER as ROSTER, Roster, Session};
 use co_store::store::{CURRENT, JournalPlace, Journaled, Store};
@@ -109,12 +109,12 @@ impl KeptStaff {
     pub fn members(&self) -> Result<Members, Refusal> {
         let mut kept = match self.kept.try_lock() {
             Ok(kept) => kept,
-            Err(TryLockError::Poisoned(poisoned)) => poisoned.into_inner(),
+            Err(TryLockError::Poisoned(poisoned)) => Err(poisoned).whole(),
             Err(TryLockError::WouldBlock) => {
-                let found = self.found.lock().unwrap_or_else(PoisonError::into_inner).clone();
+                let found = self.found.lock().whole().clone();
                 match found {
                     Some(found) => return Ok(found),
-                    None => self.kept.lock().unwrap_or_else(PoisonError::into_inner),
+                    None => self.kept.lock().whole(),
                 }
             }
         };
@@ -130,14 +130,14 @@ impl KeptStaff {
             }
         };
         let found = Members { directory, roster };
-        *self.found.lock().unwrap_or_else(PoisonError::into_inner) = Some(found.clone());
+        *self.found.lock().whole() = Some(found.clone());
         Ok(found)
     }
 
     /// What `read` takes from the tasks and the roster as the store holds them now, refreshed as [`KeptStaff::members`]
     /// refreshes them. It runs with the staff locked, so every other read waits for it.
     pub fn read<T>(&self, read: impl FnOnce(&Index, &Roster) -> T) -> Result<T, Refusal> {
-        let mut kept = self.kept.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut kept = self.kept.lock().whole();
         kept.refresh(&self.store)?;
         let roster = kept.roster(&self.store)?;
         Ok(read(&kept.index, &roster))
@@ -233,7 +233,7 @@ impl Owing for KeptStaff {
     /// Each closed task whose close left `member` owing its answer and whose log holds none since, in the index's
     /// order.
     fn learned(&self, member: &str) -> Result<Vec<TaskId>, Refusal> {
-        let mut kept = self.kept.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut kept = self.kept.lock().whole();
         kept.refresh(&self.store)?;
         let owed = kept.index.tasks().filter(|task| task.left_owing(member));
         owed.map(|task| {

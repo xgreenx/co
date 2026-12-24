@@ -72,7 +72,7 @@ impl Company<'_> {
                     lines.push(format!(
                         "since: {}, the head of your last {} verdict",
                         base.sha,
-                        called(role)
+                        called(role.as_str())
                     ));
                     if let Some(merged) = &base.step.merged {
                         lines.push(format!(
@@ -110,7 +110,7 @@ impl Company<'_> {
                 lines.push(String::new());
                 lines.push(format!(
                     "your last {} verdict, changes, held these findings; `prior` judges each:",
-                    called(role)
+                    called(role.as_str())
                 ));
                 lines.extend(before.iter().enumerate().map(|(n, found)| Self::held(n + 1, found)));
             }

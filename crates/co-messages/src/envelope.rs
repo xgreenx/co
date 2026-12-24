@@ -6,13 +6,13 @@ use std::fmt;
 use std::ops::Not;
 use std::path::PathBuf;
 use std::str::FromStr;
-use std::sync::{Mutex, PoisonError};
+use std::sync::Mutex;
 use std::time::Duration;
 
 use co_core::daemon::Route;
 use co_core::{
     At, ChatTaskId, CompanySession, HookRoom, MemberName, PANEL, PassedOver, PullRequestRef, QuestionId, RunRef,
-    WATCHER, WordId,
+    WATCHER, Whole as _, WordId,
 };
 use co_session::session::SessionId;
 use co_store::publish::Stall;
@@ -165,7 +165,7 @@ impl Received {
             .filter_map(|member| match member.parse::<CompanySession>() {
                 Ok(session) => Some((session, label(member))),
                 Err(e) => {
-                    let mut named = NAMED.lock().unwrap_or_else(PoisonError::into_inner);
+                    let mut named = NAMED.lock().whole();
                     if named.insert((sent.id, member.clone())) {
                         tracing::warn!(
                             id = %sent.id,

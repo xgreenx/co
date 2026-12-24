@@ -7,7 +7,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use co_core::{Command, CommandRunner, Done, Env, Refuses, RunError, Sha, System};
+use co_core::{Command, CommandRunner, Done, Env, Refuses, RoleKey, RunError, Sha, System};
 use co_github::{Ancestry, Fork, Holds, Merging};
 use co_store::called::called;
 use tempfile::TempDir;
@@ -85,20 +85,20 @@ pub enum SinceError {
         fetch: Box<Fetch>,
     },
     /// The PR's head does not descend from the reviewer's last head.
-    #[error("{since}, the head of your last {} verdict, is no ancestor of {head}: read the whole change", called(.role))]
+    #[error("{since}, the head of your last {} verdict, is no ancestor of {head}: read the whole change", called(.role.as_str()))]
     Unrelated {
         /// The reviewer's role.
-        role: String,
+        role: RoleKey,
         /// The head of its last typed verdict.
         since: Sha,
         /// The PR's head.
         head: Sha,
     },
     /// The PR's base does not hold the one the reviewer's last verdict was given on.
-    #[error("the base of your last {} verdict is not in the PR's base {base_sha}: read the whole change", called(.role))]
+    #[error("the base of your last {} verdict is not in the PR's base {base_sha}: read the whole change", called(.role.as_str()))]
     OtherBase {
         /// The reviewer's role.
-        role: String,
+        role: RoleKey,
         /// The PR's base tip.
         base_sha: Sha,
     },
@@ -131,7 +131,7 @@ impl fmt::Display for Fetch {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct SinceRead<'a> {
     /// The reviewer's role.
-    pub role: &'a str,
+    pub role: &'a RoleKey,
     /// The head of its last typed verdict.
     pub since: &'a Sha,
     /// The PR's head now.
@@ -388,7 +388,7 @@ impl Checkout {
             .map_err(SinceError::Change)?
         {
             return Err(SinceError::Unrelated {
-                role: read.role.to_owned(),
+                role: read.role.clone(),
                 since: read.since.clone(),
                 head: read.head.clone(),
             });
@@ -402,7 +402,7 @@ impl Checkout {
         };
         if !held {
             return Err(SinceError::OtherBase {
-                role: read.role.to_owned(),
+                role: read.role.clone(),
                 base_sha: read.base_sha.clone(),
             });
         }

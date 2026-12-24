@@ -4,7 +4,7 @@
 use std::sync::LazyLock;
 
 use co_core::company::OWNER;
-use co_core::{OneLine as _, pattern};
+use co_core::{OneLine as _, TaskId, pattern};
 use co_store::task::TaskFile;
 use regex::Regex;
 use serde::Deserialize;
@@ -150,14 +150,14 @@ impl Place<'_> {
 
 impl Unit {
     /// A task file's rows, items and paragraphs.
-    pub fn of_file(task: &str, title: &str, file: TaskFile, text: &str) -> Vec<Unit> {
+    pub fn of_file(task: &TaskId, title: &str, file: TaskFile, text: &str) -> Vec<Unit> {
         let tier = match file {
             TaskFile::Meetings => Tier::Meetings,
             _ => Tier::TaskFiles,
         };
         let place = Place {
             tier,
-            task,
+            task: task.as_str(),
             title,
             file: file.name(),
         };
@@ -180,10 +180,10 @@ impl Unit {
     }
 
     /// The rows, items and paragraphs of a review thread of `task`.
-    pub fn of_thread(task: &str, name: &str, text: &str) -> Vec<Unit> {
+    pub fn of_thread(task: &TaskId, name: &str, text: &str) -> Vec<Unit> {
         let place = Place {
             tier: Tier::Relays,
-            task,
+            task: task.as_str(),
             title: "",
             file: &format!("threads/{name}"),
         };

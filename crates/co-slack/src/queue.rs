@@ -1,7 +1,9 @@
 //! The messages that wait for somebody to settle them, each from the moment it is due.
 
-use std::sync::{Condvar, Mutex, PoisonError};
+use std::sync::{Condvar, Mutex};
 use std::time::{Duration, Instant};
+
+use co_core::Whole as _;
 
 use crate::event::Heard;
 
@@ -29,13 +31,13 @@ impl Dues {
             heard,
             tries,
         };
-        self.waiting.lock().unwrap_or_else(PoisonError::into_inner).push(due);
+        self.waiting.lock().whole().push(due);
         self.changed.notify_one();
     }
 
     /// The one that is due first, once it is.
     pub(crate) fn next(&self) -> Due {
-        let mut waiting = self.waiting.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut waiting = self.waiting.lock().whole();
         loop {
             let first = (0..waiting.len()).min_by_key(|&index| waiting[index].at);
             let now = Instant::now();
@@ -43,13 +45,10 @@ impl Dues {
                 Some(first) if waiting[first].at <= now => return waiting.remove(first),
                 Some(first) => {
                     let wait = waiting[first].at - now;
-                    let (waiting, _) = self
-                        .changed
-                        .wait_timeout(waiting, wait)
-                        .unwrap_or_else(PoisonError::into_inner);
+                    let (waiting, _) = self.changed.wait_timeout(waiting, wait).whole();
                     waiting
                 }
-                None => self.changed.wait(waiting).unwrap_or_else(PoisonError::into_inner),
+                None => self.changed.wait(waiting).whole(),
             };
         }
     }

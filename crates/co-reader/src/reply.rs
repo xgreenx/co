@@ -12,14 +12,12 @@ use tempfile::NamedTempFile;
 use thiserror::Error;
 
 use crate::asks::Answerer;
-use crate::session::{Bounds, Heard, input, served};
+use crate::session::{Bounds, Heard, cut, input, served};
 use crate::sources::Shelf;
 
 /// The session's system prompt, before the rules of whoever runs it, and its answer's schema.
 const PROMPT: &str = include_str!("reply.md");
 const SCHEMA: &str = include_str!("reply.json");
-/// The most characters of the question, and of each word before it, that the session is given.
-const GIVEN: usize = 8_000;
 /// The most words of the thread that the session is given, the newest.
 const THREAD: usize = 20;
 
@@ -160,10 +158,6 @@ enum Kind {
 struct Shown {
     look: u32,
     line: usize,
-}
-
-fn cut(text: &str) -> String {
-    text.chars().take(GIVEN).collect()
 }
 
 impl<'q> Asking<'q> {

@@ -10,17 +10,15 @@ use co_usage::Headless;
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
-use crate::session::{Answered as _, ApiKey, Bounds, input};
+use crate::session::{Answered as _, ApiKey, Bounds, cut, input};
 
 /// The session's whole system prompt, and its answer's schema.
 const PROMPT: &str = include_str!("asks.md");
-const SCHEMA: &str = r#"{"type":"object","properties":{"kind":{"enum":["task","question","cancel","unclear"]}},"required":["kind"],"additionalProperties":false}"#;
+const SCHEMA: &str = include_str!("asks.json");
 /// How long the sorting may take: its writer waits for a first word.
 const DEADLINE: Duration = Duration::from_secs(60);
 /// The most the sorting may cost, in dollars at list price.
 const DOLLARS: &str = "0.02";
-/// The most characters of a message the session is given.
-const GIVEN: usize = 8_000;
 /// What a message that is a task for certain begins with, in any case.
 const TASK: &str = "task:";
 
@@ -95,7 +93,7 @@ impl Answerer {
             return Ok(ask);
         }
         let given = Given {
-            message: message.trim().chars().take(GIVEN).collect(),
+            message: cut(message.trim()),
         };
         let command = Command::new(self.sorting(), DEADLINE)
             .env(self.key.session(&self.env, &self.home))

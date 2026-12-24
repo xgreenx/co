@@ -153,7 +153,7 @@ fn verdict(sha: &str, base_sha: Option<&str>) -> Verdict {
     Verdict {
         subject: subject(URL),
         sha: Some(commit_id(sha)),
-        role: "reviewer".to_owned(),
+        role: "reviewer".into(),
         decision: Decision::Approve,
         checks: Vec::new(),
         note: String::new(),

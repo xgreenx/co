@@ -5,10 +5,10 @@
 
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard};
 use std::{fmt, fs};
 
-use co_core::{At, Clock, EachWay, IfThere as _, MANAGER, ProviderId, Refusal, Replace as _, Way};
+use co_core::{At, Clock, EachWay, IfThere as _, MANAGER, ProviderId, Refusal, Replace as _, Way, Whole as _};
 use co_shown::{Identity, Line, SignIn};
 use co_store::called::called;
 use jiff::{SignedDuration, Timestamp};
@@ -502,7 +502,7 @@ impl SignIns {
 
     fn state(&self) -> Result<MutexGuard<'_, State>, SignInError> {
         match &self.state {
-            Ok(state) => Ok(state.lock().unwrap_or_else(PoisonError::into_inner)),
+            Ok(state) => Ok(state.lock().whole()),
             Err(why) => Err(DoorError::Unread(why.clone()).into()),
         }
     }

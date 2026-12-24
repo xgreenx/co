@@ -6,12 +6,14 @@
 
 use std::collections::BTreeSet;
 use std::fmt;
+use std::ops::Not;
 use std::str::FromStr;
 
 use indexmap::IndexMap;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
 use crate::at::{At, AtError};
+use crate::blank;
 use crate::company::read_role_or_owner;
 use crate::conclusion::Conclusion;
 use crate::config::Group;
@@ -19,6 +21,7 @@ use crate::details::Details;
 use crate::named;
 use crate::orbit::Orbit;
 use crate::pr_state::PrState;
+use crate::role::RoleKey;
 use crate::row_id::{DecisionId, NoteId, WordId};
 use crate::sha::Sha;
 use crate::subject::{PullRequestRef, RunRef, Subject};
@@ -153,10 +156,6 @@ impl Tags {
 
 fn is_zero(n: &u64) -> bool {
     *n == 0
-}
-
-fn is_false(held: &bool) -> bool {
-    !held
 }
 
 /// A task's creation: its title and the repos it starts in.
@@ -441,7 +440,7 @@ pub struct Message {
     /// The head it was written at.
     pub sha: Sha,
     /// The writer's role.
-    pub role: String,
+    pub role: RoleKey,
     /// The review groups the head needed.
     #[serde(default)]
     pub required: Vec<Group>,
@@ -458,7 +457,7 @@ pub struct Verdict {
     /// The head it judged; none for the route.
     pub sha: Option<Sha>,
     /// The reviewer's role.
-    pub role: String,
+    pub role: RoleKey,
     /// The decision.
     pub decision: Decision,
     /// The checks it claims.
@@ -496,7 +495,7 @@ pub struct Verdict {
     #[serde(default, skip_serializing_if = "is_zero")]
     pub since_bytes: u64,
     /// Whether the company had no team lead when it was given, so that the manager has the lead's part in the review.
-    #[serde(default, skip_serializing_if = "is_false")]
+    #[serde(default, skip_serializing_if = "Not::not")]
     pub unled: bool,
 }
 
@@ -541,26 +540,7 @@ impl Verdict {
 
 /// The commit a line names; none for an empty text, as a line says where there was none to name.
 fn none_when_empty<'de, D: Deserializer<'de>>(d: D) -> Result<Option<Sha>, D::Error> {
-    empty_text::deserialize(d)
-}
-
-/// A commit whose line holds an empty text where there is none.
-mod empty_text {
-    use serde::de::Error as _;
-    use serde::{Deserialize, Deserializer, Serializer};
-
-    use crate::sha::Sha;
-
-    pub fn serialize<S: Serializer>(sha: &Option<Sha>, s: S) -> Result<S::Ok, S::Error> {
-        s.serialize_str(sha.as_ref().map_or("", Sha::as_str))
-    }
-
-    pub fn deserialize<'de, D: Deserializer<'de>>(d: D) -> Result<Option<Sha>, D::Error> {
-        let text = String::deserialize(d)?;
-        (!text.is_empty())
-            .then(|| text.parse().map_err(D::Error::custom))
-            .transpose()
-    }
+    blank::deserialize(d)
 }
 
 /// A question a member put to someone above it.
@@ -648,7 +628,7 @@ pub struct Granted {
     /// The PR's link, or the subject of a dispatch or a rerun.
     pub subject: String,
     /// The head; none for a dispatch or a rerun, whose line keeps an empty text.
-    #[serde(with = "empty_text")]
+    #[serde(with = "blank")]
     pub sha: Option<Sha>,
     /// The prompt's entry id.
     pub entry: String,
@@ -747,7 +727,7 @@ pub struct RunGranted {
     /// The directory it runs in.
     pub cwd: String,
     /// That directory's git HEAD, when it is a worktree; its line keeps an empty text else.
-    #[serde(with = "empty_text")]
+    #[serde(with = "blank")]
     pub head: Option<Sha>,
     /// A digest of its tracked edits, when it is a worktree.
     pub tree: String,

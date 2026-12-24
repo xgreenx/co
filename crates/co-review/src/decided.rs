@@ -19,19 +19,26 @@ fn day(now: Timestamp) -> Date {
     now.to_zoned(TimeZone::UTC).date()
 }
 
-/// How many decisions of its own hold in each open task of `store` that has one.
-pub fn holding_counts(store: &Store, projects: &Projects) -> Result<BTreeMap<String, usize>, CompanyError> {
-    let ledger = Ledger::of(store)?;
-    let moment = Moment::at(store, day(store.now()));
-    let listing = store.tasks()?;
-    let mut counts = BTreeMap::new();
-    for task in listing.tasks.iter().filter(|task| task.open()) {
-        let held = ledger.holding(task, projects, &moment).own.len();
-        if held > 0 {
-            counts.insert(task.id.clone(), held);
+/// The owner's decisions as a store holds them.
+pub trait Holdings {
+    /// How many decisions of its own hold in each open task that has one.
+    fn holding_counts(&self, projects: &Projects) -> Result<BTreeMap<String, usize>, CompanyError>;
+}
+
+impl Holdings for Store {
+    fn holding_counts(&self, projects: &Projects) -> Result<BTreeMap<String, usize>, CompanyError> {
+        let ledger = Ledger::of(self)?;
+        let moment = Moment::at(self, day(self.now()));
+        let listing = self.tasks()?;
+        let mut counts = BTreeMap::new();
+        for task in listing.tasks.iter().filter(|task| task.open()) {
+            let held = ledger.holding(task, projects, &moment).own.len();
+            if held > 0 {
+                counts.insert(task.id.clone(), held);
+            }
         }
+        Ok(counts)
     }
-    Ok(counts)
 }
 
 impl Company<'_> {

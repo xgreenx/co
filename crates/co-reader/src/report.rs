@@ -14,7 +14,7 @@ use regex::Regex;
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
-use crate::session::{Answered as _, Bounds, bare, input};
+use crate::session::{Answered as _, Bounds, bare, cut, input};
 
 /// The session's whole system prompt.
 const PROMPT: &str = include_str!("report.md");
@@ -22,8 +22,6 @@ const PROMPT: &str = include_str!("report.md");
 const DEADLINE: Duration = Duration::from_secs(90);
 /// The most one reading may cost, in dollars at list price.
 const DOLLARS: &str = "0.15";
-/// The most characters of the body, and of the comment, the session is given.
-const GIVEN: usize = 8_000;
 /// The most characters of a free text.
 const TEXT: usize = 200;
 /// The longest word of a free text; an address, a key or a hash is longer.
@@ -61,10 +59,9 @@ pub struct Told {
 impl Told {
     /// The part the session is given.
     fn given(&self) -> Told {
-        let cut = |text: &String| text.chars().take(GIVEN).collect();
         Told {
             body: cut(&self.body),
-            comment: self.comment.as_ref().map(cut),
+            comment: self.comment.as_deref().map(cut),
         }
     }
 
