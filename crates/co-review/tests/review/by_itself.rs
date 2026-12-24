@@ -12,7 +12,7 @@ use co_messages::messages::record::{ByItself, MergeLine};
 use co_review::by_itself::{Leaves, MergeLines};
 use co_store::roster::Change;
 
-use crate::fixture::{Desk, Outcome, Told};
+use crate::fixture::{Desk, Outcome, RUN, Told};
 use crate::merge::github;
 
 /// When the head was made, and a moment on each side of it.
@@ -76,6 +76,7 @@ fn comment(login: &str, member: bool, at: &str, edited: Option<&str>) -> Outcome
 
 /// A request that merges by itself, its line and what stands against it.
 struct Complete {
+    pr: &'static str,
     desk: Desk,
     github: FakeGitHub,
     lines: Lines,
@@ -83,9 +84,6 @@ struct Complete {
 
 impl Complete {
     fn open() -> Outcome<Complete> {
-        let table = format!(
-            "[gate.merge.self]\nrepos = [{REPO:?}]\nby_hand = [\"security\"]\nby_hand_paths = [\"**/Cargo.lock\"]\n"
-        );
         let mut github = github();
         github.ci.get_mut(URL).ok_or("PR 9's checks")?.required = vec!["tests".to_owned()];
         let touched = Touched {
@@ -97,10 +95,23 @@ impl Complete {
         };
         github.touched.insert(URL.to_owned(), touched);
         Ok(Complete {
-            desk: Desk::open()?.approved(URL)?.with_merge_table(&table)?,
+            pr: URL,
+            desk: Complete::on(Desk::open()?.approved(URL)?)?,
             github,
             lines: Lines(BTreeMap::from([(URL.to_owned(), vec![line(URL, &[])?])])),
         })
+    }
+
+    /// `desk`, where requests of the company's repo may merge by themselves.
+    fn on(desk: Desk) -> Outcome<Desk> {
+        desk.with_merge_table(&format!(
+            "[gate.merge.self]\nrepos = [{REPO:?}]\nby_hand = [\"security\"]\nby_hand_paths = [\"**/Cargo.lock\"]\n"
+        ))
+    }
+
+    /// Has it change `path` alone.
+    fn changes(&mut self, path: &str) {
+        self.github.files.insert(URL.to_owned(), vec![path.to_owned()]);
     }
 
     /// Its line.
@@ -116,7 +127,7 @@ impl Complete {
     /// What keeps it from merging by itself, each in words.
     fn leaves(&self) -> Outcome<Vec<String>> {
         let mut co = self.desk.co("manager");
-        let found = co.by_itself(&self.github, &self.lines, &URL.parse()?)?;
+        let found = co.by_itself(&self.github, &self.lines, &self.pr.parse()?)?;
         Ok(found.leaves.iter().map(Leaves::to_string).collect())
     }
 }
@@ -230,10 +241,23 @@ fn each_reason_alone_keeps_a_complete_request_from_merging_by_itself() -> Outcom
             Ok(())
         }),
         ("is one of by_hand_paths", |request| {
-            request
-                .github
-                .files
-                .insert(URL.to_owned(), vec!["Cargo.lock".to_owned()]);
+            request.changes("Cargo.lock");
+            Ok(())
+        }),
+        ("(build/approvals.toml): ", |request| {
+            request.changes(".github/workflows/ci.yaml");
+            Ok(())
+        }),
+        (RUN, |request| {
+            request.changes("build/checks.toml");
+            Ok(())
+        }),
+        ("has no approve", |request| {
+            request.desk = Complete::on(Desk::open()?)?;
+            Ok(())
+        }),
+        ("no task links it", |request| {
+            request.pr = SECOND;
             Ok(())
         }),
         ("tagged security", |request| {
