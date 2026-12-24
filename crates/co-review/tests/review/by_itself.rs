@@ -403,6 +403,33 @@ fn a_job_that_runs_after_a_merge_keeps_the_requests_whose_files_it_tests() -> Ou
     Ok(())
 }
 
+/// Break: count the jobs of each attempt.
+#[test]
+fn a_job_that_passed_when_run_again_ends_what_was_red_before() -> Outcome {
+    let mut request = Complete::open()?;
+    request.changes("src/lib.rs");
+    let again = ActionsRun {
+        attempt: 2,
+        ..pushed(8, "ci.yml", Conclusion::Failure)?
+    };
+    let second = |job: JobAttempt| JobAttempt { attempt: 2, ..job };
+    let page = || job("The page", true, Conclusion::Failure);
+    let jobs = vec![
+        page(),
+        job("Lints", true, Conclusion::Failure),
+        second(page()),
+        second(job("Lints", true, Conclusion::Success)),
+    ];
+    let before = vec![job("Lints", true, Conclusion::Failure)];
+    let attempts = [((REPO.to_owned(), 8), jobs), ((REPO.to_owned(), 7), before)];
+    request.github.attempts.extend(attempts);
+    let runs = vec![again, pushed(7, "ci.yml", Conclusion::Failure)?];
+    let trunk = (REPO.to_owned(), TRUNK.to_owned());
+    request.github.pushed_runs.insert(trunk, runs);
+    assert_eq!(request.leaves()?, Vec::<String>::new());
+    Ok(())
+}
+
 /// Breaks: take a closed request for a merged one; look one step far, and the circle over the third is not seen.
 #[test]
 fn a_line_waits_until_each_request_it_names_is_merged() -> Outcome {

@@ -137,7 +137,8 @@ impl Leaves {
                     let passed = matches!(job.conclusion, Some(Conclusion::Success | Conclusion::Skipped));
                     passed || spared(&job.name) || gates.contains(&job.name)
                 };
-                if keeps.is_none() && !jobs.iter().all(settles) {
+                let mut newest = jobs.iter().filter(|job| job.attempt == run.attempt);
+                if keeps.is_none() && !newest.all(settles) {
                     continue;
                 }
                 red.extend(keeps.map(|job| Leaves::Red {
