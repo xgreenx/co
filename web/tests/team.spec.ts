@@ -120,3 +120,19 @@ test('eleven kinds stand whole on the smallest phone', async ({ company, page },
   await page.screenshot({ path: info.outputPath('eleven.png') })
   for (const one of await tile.locator('.kinds > span').all()) await expect(one).toBeInViewport({ ratio: 0.95 })
 })
+
+// Break: give the last row of the wide card one height, whatever it holds.
+for (const width of [1280, 700]) {
+  test(`eight kinds and what is done stand whole at ${width} by 800`, async ({ company, page }, info) => {
+    await page.setViewportSize({ width, height: 800 })
+    const { answers } = company
+    const roles = Object.keys(SIGILS).slice(0, 8)
+    answers['page.look']!.sigils = Object.fromEntries(roles.map((name) => [name, name]))
+    answers['page.members']!.members = roles.flatMap((role, i) => Array.from({ length: i ? 2 : 12 }, (_, n) => ({ name: `${role}-${n}`, role, state: 'idle' as const, since: NOW })))
+    answers['page.tasks']!.tasks[0].rows = answers['page.members']!.members.map(({ name }) => ({ id: name, label: null, owners: [name], free_for: null, on_hold: null }))
+    await company.open('/#task/T-0001')
+    await expect(page.locator('#card .team .sigil')).toHaveCount(8)
+    await page.screenshot({ path: info.outputPath('eight.png') })
+    for (const one of await page.locator('#card .team .kinds > span, #card .parts .body > *').all()) await expect(one).toBeInViewport({ ratio: 0.95 })
+  })
+}
