@@ -33,7 +33,7 @@ pub(crate) const SHELLS: [&str; 3] = ["sh", "bash", "zsh"];
 /// The programs whose `-c` or `-e` is code of their own.
 const INTERPRETERS: [&str; 4] = ["python3", "node", "perl", "ruby"];
 /// The options that hand an interpreter its program as an argument.
-const INLINE: [&str; 4] = ["-c", "-e", "-pe", "-ne"];
+const INLINE: [&str; 6] = ["-c", "-e", "-pe", "-ne", "--eval", "--print"];
 /// The endings of a program's file.
 const PROGRAMS: [&str; 9] = ["py", "sh", "js", "mjs", "ts", "rb", "pl", "rs", "zsh"];
 /// The programs whose arguments are text or patterns, which run nothing.

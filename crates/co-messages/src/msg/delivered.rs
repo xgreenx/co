@@ -3,14 +3,14 @@
 //! the API refused, is delivered again. Held in the daemon's memory and whole in its state file, so a restart keeps it.
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::fs::{self, DirBuilder, Permissions};
-use std::io::{self, Write};
-use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
+use std::fs::{self, DirBuilder};
+use std::io;
+use std::os::unix::fs::DirBuilderExt;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
-use co_core::{At, CompanySession};
+use co_core::{At, CompanySession, Replace};
 use co_session::session::SessionId;
 use co_session::stood::{Fate, Since, Stood};
 use co_session::transcript::Transcript;
@@ -424,8 +424,8 @@ impl Deliveries {
         }
     }
 
-    /// Writes `sessions` whole: a new `0600` file in the record's `0700` folder, on disk before it is renamed over the
-    /// record.
+    /// Writes `sessions` whole, in the record's `0700` folder. Nothing waits for the disk: a record that a power cut
+    /// takes delivers a message once more.
     fn save(&self, sessions: &BTreeMap<CompanySession, Taken>) -> Result<(), DeliveredError> {
         let folder = self.file.parent().unwrap_or(Path::new("."));
         DirBuilder::new()
@@ -437,21 +437,9 @@ impl Deliveries {
             path: self.file.clone(),
             error,
         })?;
-        let mut spare = tempfile::Builder::new()
-            .permissions(Permissions::from_mode(0o600))
-            .tempfile_in(folder)
-            .map_err(|error| DeliveredError::io(folder, error))?;
-        spare
-            .write_all(&text)
-            .map_err(|error| DeliveredError::io(spare.path(), error))?;
-        spare
-            .as_file()
-            .sync_all()
-            .map_err(|error| DeliveredError::io(spare.path(), error))?;
-        spare
-            .persist(&self.file)
-            .map_err(|error| DeliveredError::io(&self.file, error.error))?;
-        Ok(())
+        self.file
+            .replace_with(&text)
+            .map_err(|error| DeliveredError::io(&self.file, error))
     }
 
     /// The sessions' record, taken over a poisoned lock: each change leaves it whole.

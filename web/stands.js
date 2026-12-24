@@ -11,7 +11,7 @@ export const next = (stand) => (stand?.is === 'ready' ? stand : stand?.is === 'f
 export const same = (one, other) => JSON.stringify(one) === JSON.stringify(other)
 
 /**
- * Every part of what a press does, then what still has to be read.
+ * Every part of what a press does, then what is good to know.
  * @param {Shown} shown
  * @param {Set<string>} [changed] the names of the parts to mark
  */
@@ -21,14 +21,12 @@ export const parts = ({ facts, notes }, changed) => [
     '',
     ...facts.flatMap(({ name, text }) => [el('dt', changed?.has(name) ? 'changed' : '', name), el('dd', '', text)]),
   ),
-  ...(notes.length ? [el('h4', '', 'Read before you press'), lines(notes)] : []),
+  ...(notes.length ? [el('h4', '', 'Good to know'), lines(notes)] : []),
 ]
 
 /** What became of a press, or why there is none. @param {Exclude<Stand, { is: 'ready' }>} stand */
 export function said(stand) {
   switch (stand.is) {
-    case 'unread':
-      return [el('h4', '', 'Its button comes once GitHub says how it stands')]
     case 'stopped':
       return [el('h4', '', 'It can’t be pressed now'), lines(stand.why)]
     case 'listed':
@@ -52,3 +50,11 @@ const link = (address) => (address ? onGitHub(address) : [])
 
 /** @param {string[]} texts */
 const lines = (texts) => el('ul', '', ...texts.map((text) => el('li', '', text)))
+
+/**
+ * Why a press was refused, with an item's words for the number that the daemon knows it by.
+ * @param {string} refused
+ * @param {(n: number) => string} what
+ */
+export const refusal = (refused, what) =>
+  `Nothing was pressed: ${refused.replace(/\.$/, '').replace(/\bitem (\d+)\b/g, (_, n) => `“${what(Number(n))}”`)}.`
