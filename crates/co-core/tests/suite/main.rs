@@ -7,6 +7,7 @@
 mod acts;
 mod at;
 mod buttons;
+mod chat;
 mod config;
 mod corpus;
 mod details;
@@ -28,6 +29,7 @@ mod replace;
 mod ruling;
 mod sessions;
 mod shlex;
+mod slack;
 mod subject;
 mod text;
 mod verdict;
