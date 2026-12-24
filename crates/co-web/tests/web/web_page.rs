@@ -85,11 +85,7 @@ fn a_folder_with_anything_wrong_in_it_is_no_page() {
     type Spoils = fn(&Laid);
     let link = |laid: &Laid| symlink("main.js", laid.0.path().join("other.js")).expect("a link");
     let named = |from: &str, to: &str| LIST.replace(from, to);
-    let commit = "a".repeat(40);
-    let laid = Laid::small();
-    laid.put("page.json", &named("1,", &format!(r#"1, "answers": "{commit}","#)));
-    let answers = laid.read().expect("a page").answers().map(ToString::to_string);
-    assert_eq!(answers, Some(commit));
+    assert!(Laid::small().read().is_ok());
     let spoilt: [(Spoils, &str); 7] = [
         (|laid| laid.put("notes.txt", ""), "notes.txt: a page holds"),
         (|laid| laid.put("deep/page.json", ""), "deep/page.json: a page holds"),
@@ -120,7 +116,6 @@ fn a_folder_with_anything_wrong_in_it_is_no_page() {
         (named("hello.js", "../main.js"), "names ../main.js"),
         (named("hello.js", "/hello.js"), "names /hello.js"),
         (named("\"open\"", "\"shut\""), "unknown field"),
-        (named("1,", r#"1, "answers": "main","#), "page.json"),
     ] {
         let laid = Laid::small();
         laid.put("page.json", &list);

@@ -8,7 +8,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use co_core::{IfThere as _, Sha};
+use co_core::IfThere as _;
 use serde::Deserialize;
 use thiserror::Error;
 
@@ -66,8 +66,6 @@ struct List {
     stranger: String,
     /// The files that load without a sign-in.
     open: Vec<String>,
-    /// The commit of co whose samples the page keeps.
-    answers: Option<Sha>,
 }
 
 /// Why a folder is no page.
@@ -118,7 +116,6 @@ pub struct WebPage {
     owner: Arc<File>,
     stranger: Arc<File>,
     open: HashSet<String>,
-    answers: Option<Sha>,
 }
 
 /// The files compiled in: `build.rs` writes the list from the folder `web`.
@@ -138,7 +135,6 @@ impl WebPage {
             open: ["door.js", "passkey.js", "door.css", "look.css", "dom.js"]
                 .map(str::to_owned)
                 .to_vec(),
-            answers: None,
         };
         WebPage::of(files.collect(), list)
     }
@@ -241,13 +237,7 @@ impl WebPage {
             owner,
             stranger,
             open: list.open.into_iter().collect(),
-            answers: list.answers,
         })
-    }
-
-    /// The commit of co whose samples the page keeps, as its list names it.
-    pub fn answers(&self) -> Option<&Sha> {
-        self.answers.as_ref()
     }
 
     /// What a browser gets that is not signed in, at every address but those of the open files.
