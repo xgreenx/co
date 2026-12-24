@@ -9,6 +9,7 @@ use std::os::unix::process::CommandExt as _;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::thread;
+use std::time::Duration;
 
 use co_core::{At, Clock as _, Lane, Refusal, SystemClock};
 use co_fixtures::Program as _;
