@@ -512,7 +512,10 @@ fn jobs(run: &ActionsRun) -> Vec<JobAttempt> {
             name: name.to_owned(),
             attempt: run.attempt,
             machine: true,
+            status: RunStatus::Completed,
             conclusion: run.conclusion.clone(),
+            started: None,
+            ended: None,
         })
         .into()
 }
@@ -721,7 +724,10 @@ impl Pushed {
             name: name.to_owned(),
             attempt,
             machine,
+            status: RunStatus::Completed,
             conclusion: ended.parse().ok(),
+            started: None,
+            ended: None,
         });
         self.github
             .attempts
