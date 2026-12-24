@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use co_core::{Command, CommandRunner, Done, Env, Refusal, RunError, System};
-use co_github::Merging;
+use co_github::{Ancestry, Holds, Merging};
 use tempfile::TempDir;
 use thiserror::Error;
 
@@ -259,8 +259,7 @@ impl Checkout {
 
     /// Whether `older` is an ancestor of `newer`; a commit the clone lacks is none.
     pub fn ancestor(&self, older: &str, newer: &str) -> Result<bool, ChangeError> {
-        let args = ["merge-base", "--is-ancestor", "--end-of-options", older, newer];
-        Ok(self.git(&args, Env::current().real().for_repo())?.succeeded())
+        Ok(self.holds(newer, older)? == Holds::Yes)
     }
 
     /// `base..head` at its real paths, from a [`Borrowed`] repository, so every member measures one size.
@@ -431,6 +430,12 @@ impl Checkout {
         let lead = ["git", "-C", &self.path.to_string_lossy()].map(str::to_owned);
         let argv = lead.into_iter().chain(args.iter().map(|arg| (*arg).to_owned()));
         System::default().run(&Command::new(argv, DEADLINE).env(env))
+    }
+}
+
+impl Ancestry for Checkout {
+    fn ran(&self, args: &[&str]) -> Result<Done, RunError> {
+        self.git(args, Env::current().real().for_repo())
     }
 }
 

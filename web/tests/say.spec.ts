@@ -1,5 +1,6 @@
 import type { Page } from '@playwright/test'
 import type { Sent } from '../answers.js'
+import { sample } from './answers.js'
 import { type Company, expect, test } from './open.js'
 
 const dialog = (page: Page) => page.locator('dialog.say')
@@ -24,7 +25,7 @@ test('a ready answer goes out with one click, and a typed one with one press of 
   await expect(dialog(page)).toContainText(sentence)
   await expect(dialog(page)).toContainText('Written down as W-0001.')
   await page.screenshot({ path: info.outputPath('written.png') })
-  const word = { says: 'answer' as const, item: 1, mark: '1111111111111111111111111111111111111111111111111111111111111111', text: 'yes' }
+  const word = { says: 'answer' as const, item: 1, mark: sample()['page.waits']!.items[0]!.mark, text: 'yes' }
   const form = expect.stringMatching(/^[0-9a-f]{32}$/)
   expect(company.sent).toEqual([{ send: 'ask', word }, { send: 'word', form, word, mark: 'c4' }])
   await press(page, 'Close')
@@ -35,6 +36,16 @@ test('a ready answer goes out with one click, and a typed one with one press of 
   await press(page, 'Send')
   await expect(dialog(page)).toContainText('Written down as W-0001.')
   expect(words(company)[1]?.word).toEqual({ ...word, text: 'yes, from July' })
+})
+
+/** Break: give the card and the list a set of forms each. */
+test('an answer given on the card stands in the list that is opened after it', async ({ company, page }) => {
+  writes(company, 'Item 1: yes')
+  await company.open('/#task/T-0001')
+  await page.locator('#card .tile.needs').getByRole('button', { name: /^yes/ }).click()
+  await expect.poll(() => words(company)).toHaveLength(1)
+  await page.evaluate(() => { location.hash = 'waits/1' })
+  await expect(page.locator('#waits details[open]')).toContainText('You answered: yes')
 })
 
 /** Breaks: send it as an answer; show the item as answered; keep what was typed for the next answer. */

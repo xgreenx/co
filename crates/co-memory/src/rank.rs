@@ -3,10 +3,8 @@
 use std::io;
 use std::path::{Path, PathBuf};
 
-use serde::{Deserialize, Serialize};
-
 /// A passage a search found, with its score.
-#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Scored {
     /// The passage's number.
     pub number: usize,
@@ -15,17 +13,8 @@ pub struct Scored {
 }
 
 /// Passages, best first.
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
-#[serde(transparent)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct Ranked(pub Vec<Scored>);
-
-/// A search of passages, loaded once.
-pub trait Searcher {
-    /// Each text's best `depth` passages by dense nearness and BM25 together, in the texts' order, run as one batch. Each
-    /// half ranks 3 × `depth` passages (100 at least) before the fusion: searchserve.py's
-    /// `hybrid.a` with deep.py's "wide".
-    fn search(&self, texts: &[String], depth: usize) -> Result<Vec<Ranked>, SearchError>;
-}
 
 /// A search that failed.
 #[derive(Debug, thiserror::Error)]

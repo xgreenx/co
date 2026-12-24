@@ -5,8 +5,8 @@ use co_core::company::{OWNER, OWNER_LOGIN};
 use co_core::daemon::{Caller, Handler, Reply, Route as _};
 use co_core::{
     Assigned, At, Body, Build, Clock as _, Command, CommandRunner, Config, Decision, Done, Env, FieldList, Home,
-    IssueWatch, Limit, MANAGER, Never, PrLinked, PrSettled, PrState, PullRequestRef, Refusal, Routing, RunError,
-    RunRef, StaffLimits, Unassigned, Verdict,
+    IssueWatch, Limit, MANAGER, MergesWithoutOwner, Never, PrLinked, PrSettled, PrState, PullRequestRef, Refusal,
+    Routing, RunError, RunRef, StaffLimits, Unassigned, Verdict,
 };
 use co_fixtures::github::{Batch, FakeGitHub, ci_at};
 use co_fixtures::member_name;
@@ -3803,12 +3803,21 @@ impl Merges for Watched {
 /// What a standing manager hears of `url`, which changes `path`, linked and merged by `by`, with `items` on the owner's
 /// list: each text the worker tells it, then each the list's end told it.
 fn manager_hears(url: &str, path: &str, by: &str, items: &[Record]) -> (Vec<String>, Vec<String>) {
-    manager_hears_after(&[], url, path, by, items)
+    manager_hears_after(&Before::default(), url, path, by, items)
 }
 
-/// What it hears where the auditor's approve at the head says `checks`.
+/// What stands in the task before the merge.
+#[derive(Clone, Copy, Debug, Default)]
+struct Before {
+    /// What the auditor's approve at the head says.
+    checks: &'static [&'static str],
+    /// Whether the task asks the owner about each merge.
+    asks_owner: bool,
+}
+
+/// What it hears after `before`.
 fn manager_hears_after(
-    checks: &[&str],
+    before: &Before,
     url: &str,
     path: &str,
     by: &str,
@@ -3841,12 +3850,21 @@ fn manager_hears_after(
         let approve = Verdict {
             subject: url.to_owned(),
             sha: Some(HEAD.into()),
-            checks: checks.iter().map(|check| (*check).to_owned()).collect(),
+            checks: before.checks.iter().map(|check| (*check).to_owned()).collect(),
             ..verdict_of("security-auditor", Decision::Approve)
         };
         let auditor = session("local_security-auditor");
         let written = folder.append(&task.id, &auditor, approve.into(), None);
         written.expect("the approve");
+        if before.asks_owner {
+            let asks = MergesWithoutOwner {
+                on: false,
+                decision: None,
+                word: None,
+            };
+            let written = folder.append(&task.id, &auditor, asks.into(), None);
+            written.expect("the setting");
+        }
     };
     let watched = Watched::settling(github, false, staffed, settles);
     watched.merge_of(url);
@@ -3908,14 +3926,33 @@ fn a_manager_hears_once_of_a_linked_pr_the_owner_merged_himself() {
         "the company's merge"
     );
     let kept = pr(12);
+    let cleared = Before {
+        checks: &["not-critical"],
+        ..Before::default()
+    };
     assert_eq!(
         manager_hears(&kept, "build/routing.toml", &OWNER_LOGIN, &[]),
         (vec![format!("T: {kept} was merged by {OWNER_LOGIN} at {AT}.")], vec![]),
         "a path of the company's repo the owner keeps"
     );
     assert_eq!(
-        manager_hears_after(&["not-critical"], &kept, "build/routing.toml", &OWNER_LOGIN, &[]),
+        manager_hears_after(&cleared, &kept, "build/routing.toml", &OWNER_LOGIN, &[]),
         (vec![], vec![]),
         "the same path, cleared by the auditor"
+    );
+    let asks = Before {
+        asks_owner: true,
+        ..Before::default()
+    };
+    assert_eq!(
+        manager_hears_after(&asks, &kept, CODE, &OWNER_LOGIN, &[]),
+        (
+            vec![
+                format!("T: {kept} was merged by {OWNER_LOGIN} at {AT}."),
+                format!("T: {URL} was merged by {OWNER_LOGIN}.")
+            ],
+            vec![]
+        ),
+        "both of a task that asks the owner, each the company's by its files"
     );
 }

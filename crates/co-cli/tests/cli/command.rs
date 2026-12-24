@@ -736,6 +736,7 @@ fn each_command_meets_the_queue_as_it_says() {
                 "decision show P-0001",
                 "pr diff https://github.com/ada/company/pull/9",
                 "pr state https://github.com/ada/company/pull/9",
+                "self-merge try https://github.com/ada/company/pull/9",
                 "roles hook",
                 "roles sync",
                 "roles release --task T-0001",
@@ -763,7 +764,9 @@ fn each_command_meets_the_queue_as_it_says() {
             QueueCheck::Forward,
             &[
                 "task move T-0001 now",
+                "task release T-0001",
                 "task repos T-0001 add a/b",
+                "task merges T-0001 off",
                 "task new Postcards --repo a/b",
                 "assign T-0001 team-lead local_x --name x",
                 "take T-0001 Core",
@@ -808,6 +811,7 @@ fn each_command_meets_the_queue_as_it_says() {
                 "staff hold --body-file -",
                 "staff lift --body-file -",
                 "pr hold https://github.com/ada/company/pull/9 --reason r",
+                "task keep-back T-0001",
             ][..],
         ),
     ];

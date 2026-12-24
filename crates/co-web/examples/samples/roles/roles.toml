@@ -1,0 +1,27 @@
+[personality]
+repo = "acme/personality"
+commit = "cccccccccccccccccccccccccccccccccccccccc"
+paths = ["*.md"]
+
+[[personality.start]]
+file = "THINKING.md"
+heading = "## The shop, on one page"
+
+[common]
+read = []
+
+[role.developer]
+card = "developer"
+model = "opus"
+tools = ["Read", "Edit", "Bash"]
+description = "Builds what the plan names, with a test for each change."
+read = [["before a change of the shop", "docs/shop.md"]]
+
+[role.reviewer]
+card = "reviewer"
+model = "opus"
+effort = "high"
+tools = ["Read"]
+# The page shows no mail address.
+description = "Reads what the others build, and writes to till@example.com."
+read = []

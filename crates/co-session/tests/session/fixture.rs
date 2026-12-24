@@ -113,26 +113,6 @@ impl Line {
         }
     }
 
-    /// A progress line of a running tool.
-    pub(crate) fn progress(data: &str) -> Self {
-        Self {
-            kind: "progress",
-            data: Some(data.to_owned()),
-            ..Self::default()
-        }
-    }
-
-    /// Claude Code's mark of a compaction: the context after it starts there.
-    pub(crate) fn compacted() -> Self {
-        Self {
-            kind: "system",
-            subtype: Some("compact_boundary"),
-            content: Some("Conversation compacted".to_owned()),
-            timestamp: Some(Self::AT.to_owned()),
-            ..Self::default()
-        }
-    }
-
     /// This line, dated `at`, or undated with none.
     pub(crate) fn at(self, at: Option<String>) -> Self {
         Self { timestamp: at, ..self }

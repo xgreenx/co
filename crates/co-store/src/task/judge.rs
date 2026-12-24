@@ -10,28 +10,46 @@ use co_github::{FileDiff, GitHub, GitHubError};
 use indexmap::IndexMap;
 use jiff::Timestamp;
 
-use super::{Carries, Turns};
+use super::{Carries, Task, Turns};
 
-/// Each check that an approve counted at a pull request's head says, by its reviewer's role.
+/// What the tasks that link a pull request say of its merge.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct Said(Vec<(String, String)>);
+pub struct Said {
+    /// Each check that an approve counted at its head says, by its reviewer's role.
+    checks: Vec<(String, String)>,
+    /// The task that asks the owner about each of its merges.
+    asking: Option<String>,
+}
 
 impl Said {
     /// Whether an approve of `role` says `check`.
     pub fn holds(&self, role: &str, check: &str) -> bool {
-        self.0.iter().any(|(by, said)| by == role && said == check)
+        self.checks.iter().any(|(by, said)| by == role && said == check)
     }
 
-    /// Whose merge a change of `files` in `repo` is by `table`, where these checks count at its head.
+    /// Whose merge a change of `files` in `repo` is by `table`, where these checks count at its head. One that the table
+    /// leaves to the company is the owner's while a task asks them.
     pub fn ruling(&self, table: &MergeTable, repo: &Repo, files: &[FileDiff]) -> Ruling {
         let changed: Vec<Changed<'_>> = files.iter().map(Changed::from).collect();
-        table.ruling(repo, &changed, |role, check| self.holds(role, check))
+        match (
+            table.ruling(repo, &changed, |role, check| self.holds(role, check)),
+            &self.asking,
+        ) {
+            (Ruling::Company, Some(task)) => Ruling::Owner(Critical::Task(task.clone())),
+            (ruling, _) => ruling,
+        }
     }
 }
 
 impl<C: Carries + ?Sized> Turns<'_, '_, C> {
-    /// The checks that count at `sha` of the PR `url`: each role's last verdict there says them, where it approves.
-    pub fn said(&mut self, url: &str, sha: Option<&str>) -> Result<Said, C::Error> {
+    /// What counts at `sha` of the PR `url`: the checks each role's last verdict there says, where it approves, and the
+    /// first of `tasks`, open or closed, that links it and asks the owner about its merges.
+    pub fn said<'a>(
+        &mut self,
+        url: &str,
+        sha: Option<&str>,
+        tasks: impl IntoIterator<Item = &'a Task>,
+    ) -> Result<Said, C::Error> {
         let last: IndexMap<&str, &Verdict> = self
             .ballots(url, sha, None)?
             .into_iter()
@@ -40,7 +58,13 @@ impl<C: Carries + ?Sized> Turns<'_, '_, C> {
         let approves = last.into_iter().filter(|(_, last)| last.decision == Decision::Approve);
         let checks =
             approves.flat_map(|(role, last)| last.checks.iter().map(move |check| (role.to_owned(), check.clone())));
-        Ok(Said(checks.collect()))
+        Ok(Said {
+            checks: checks.collect(),
+            asking: tasks
+                .into_iter()
+                .find(|task| task.asks_owner(url))
+                .map(|task| task.id.clone()),
+        })
     }
 }
 

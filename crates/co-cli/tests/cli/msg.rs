@@ -1,5 +1,5 @@
 //! `co msg send`, `inbox`, `read` and `wait` against a scripted daemon: the route and ask each sends, and what it
-//! prints from the answer; a wait, a whoami and an inbox across a daemon's restart, on a real socket; and the co binary's
+//! prints from the answer; a wait and an inbox across a daemon's restart, on a real socket; and the co binary's
 //! wait, refused as the build before the last `co update`, running the binary that update built.
 
 use clap::Parser;

@@ -5,8 +5,7 @@ use std::fs::{self, DirEntry, File};
 use std::io;
 use std::path::{Path, PathBuf};
 
-use rustix::fs::{FlockOperation, flock};
-use rustix::io::Errno;
+use co_sys::FileLock;
 
 /// The files by which cargo marks a folder as its own.
 const MARKS: [&str; 2] = ["CACHEDIR.TAG", ".rustc_info.json"];
@@ -126,7 +125,7 @@ impl Found {
 
 /// Locks that keep a program from working until they are dropped.
 #[derive(Default)]
-pub(crate) struct Held(Vec<File>);
+pub(crate) struct Held(Vec<FileLock>);
 
 impl Held {
     /// The locks at `paths`, of which a missing one keeps nobody; none while a process holds one.
@@ -137,10 +136,9 @@ impl Held {
                 Err(error) if error.kind() == io::ErrorKind::NotFound => continue,
                 file => file?,
             };
-            match flock(&file, FlockOperation::NonBlockingLockExclusive) {
-                Ok(()) => held.0.push(file),
-                Err(Errno::WOULDBLOCK) => return Ok(None),
-                Err(error) => return Err(error.into()),
+            match FileLock::try_of(file)? {
+                Some(lock) => held.0.push(lock),
+                None => return Ok(None),
             }
         }
         Ok(Some(held))

@@ -1115,7 +1115,7 @@ fn builds_in_build_rust_target_whatever_cargo_target_dir_says() {
     assert!(!elsewhere.exists());
 }
 
-/// The tree's binary is built before, under no floor, so `co update`'s own floor, 40 GiB, asks nothing of this machine's
+/// The tree's binary is built before, under no floor, so `co update`'s own floor, 43 GB, asks nothing of this machine's
 /// disk.
 #[test]
 fn a_worktree_updates_the_main_checkout_even_with_a_test_store() {
@@ -1651,7 +1651,7 @@ fn too_little_free_space_builds_nothing_and_the_current_binary_keeps_serving() {
 
     assert_eq!(ran.result, Err(second.failed(Step::Disk)));
     assert!(
-        ran.err.contains("GiB a build needs; co-current still serves"),
+        ran.err.contains(" GB a build needs; co-current still serves"),
         "{}",
         ran.err
     );
@@ -1776,6 +1776,32 @@ fn refuses_a_commit_origin_s_main_lacks() {
 
     checkout.merged();
     assert_eq!(checkout.update(&[]).stopped(), None);
+}
+
+/// Break: read every exit of git but 0 as a HEAD that origin's main lacks.
+#[test]
+fn a_history_git_cannot_read_is_no_head_off_main() {
+    let checkout = Checkout::open();
+    let served = checkout.tree();
+    checkout.update(&[]);
+    let head = checkout.git(&["rev-parse", "HEAD"]);
+    let [lost, tip] = ["lost", "tip"].map(|text| {
+        checkout.commit(text);
+        checkout.git(&["rev-parse", "HEAD"])
+    });
+    checkout.git(&["reset", "-q", "--hard", &head]);
+    checkout.git(&["update-ref", "refs/remotes/origin/main", &tip]);
+    let (folder, file) = lost.split_at(2);
+    fs::remove_file(checkout.root.join(".git/objects").join(folder).join(file)).expect("the commit goes");
+
+    let ran = checkout.update(&[]);
+
+    assert!(
+        ran.err.contains("git cannot tell whether HEAD is in origin/main"),
+        "{}",
+        ran.err
+    );
+    assert_eq!(checkout.serves(), format!("built {served}"));
 }
 
 #[test]

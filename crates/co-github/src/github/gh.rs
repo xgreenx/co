@@ -33,12 +33,13 @@ use crate::github::rest::{
     self, Approval, Comment, CommitName, Compared, GitCommit, ListedIssue, MergeBase, Pull, Pulled, Repository, Review,
     Runs, Side, Standing, Written,
 };
+use crate::github::touched::{Touched, TouchedRaw};
 use crate::github::{ByPr, GitHub, Result};
 
 /// The open issues one read of a watched label lists, newest first.
 const ISSUES: usize = 100;
 /// The most files GitHub's compare lists; a longer list is cut short with no page to follow.
-pub const COMPARE_FILES: usize = 300;
+pub(crate) const COMPARE_FILES: usize = 300;
 /// The most files GitHub lists for a PR across all pages.
 pub const PR_FILES: usize = 3000;
 /// How many of a workflow's newest runs one read lists.
@@ -228,6 +229,15 @@ impl GitHub for Gh {
             .into_iter()
             .map(|(pr, raw)| (pr, raw.into()))
             .collect())
+    }
+
+    fn touched(&self, pr: &PullRequestRef) -> Result<Touched> {
+        let read = self.api.pull_requests::<TouchedRaw>(slice::from_ref(pr))?.remove(pr);
+        let unshown = || GitHubError::Shape {
+            what: format!("who touched {pr}"),
+            answer: "no such pull request".to_owned(),
+        };
+        read.ok_or_else(unshown)?.whole(pr)
     }
 
     fn checks(&self, prs: &[PullRequestRef]) -> Result<ByPr<Ci>> {

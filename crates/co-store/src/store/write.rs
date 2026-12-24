@@ -9,7 +9,6 @@ use indexmap::IndexMap;
 use jiff::Timestamp;
 
 use super::files::OnDisk;
-use super::fold::Fold;
 use super::{CURRENT, MESSAGES, Store, StoreError};
 use crate::task::TaskFile;
 
@@ -64,21 +63,6 @@ impl<'s> Write<'s> {
     /// `folder`'s log as this write has it, after the message log's older files.
     pub fn read_log(&self, folder: &str) -> Result<String, StoreError> {
         self.store.read_log_through(folder, |path| self.read(path))
-    }
-
-    /// `fold` moved past the lines written to `folder`'s log since it last read it, then this write's own lines
-    /// folded into a copy, which `fold` does not keep: the write may yet be taken back.
-    pub fn fold<T: Clone, E: From<StoreError>>(
-        &self,
-        folder: &str,
-        fold: &mut Fold<T>,
-        mut step: impl FnMut(&mut T, &[u8]) -> Result<(), E>,
-    ) -> Result<T, E> {
-        let mut value = self.store.fold(folder, fold, &mut step)?.clone();
-        if let Some(adding) = self.added(&format!("{folder}/{CURRENT}")) {
-            step(&mut value, adding)?;
-        }
-        Ok(value)
     }
 
     /// Appends `lines` to `folder`'s log outside every task, each line ended; `kind` names the part in the commit.

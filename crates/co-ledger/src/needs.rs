@@ -239,7 +239,7 @@ impl Needs {
                 let Some(turn) = turn.filter(|turn| turn.who == merge) else {
                     return false;
                 };
-                let Ok(checks) = turns.said(url, turn.sha.as_deref());
+                let Ok(checks) = turns.said(url, turn.sha.as_deref(), &every);
                 said.insert((*pr).clone(), checks);
                 true
             })

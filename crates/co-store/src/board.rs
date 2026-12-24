@@ -202,10 +202,9 @@ impl Listed {
             })
             .collect();
         let blockers = task
-            .blockers
-            .iter()
-            .filter(|(id, _)| !task.resolutions.contains_key(*id))
-            .map(|(_, raised)| OpenBlocker {
+            .open_blockers()
+            .into_iter()
+            .map(|raised| OpenBlocker {
                 id: raised.body.id.clone(),
                 role: raised.body.role.clone(),
                 what: raised.body.what.clone(),

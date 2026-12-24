@@ -9,11 +9,12 @@ use std::sync::{Arc, LazyLock};
 use std::time::Duration;
 
 use co_core::{Command, CommandRunner, Env, FieldList, RunError, pattern};
+use co_usage::{Headless, HeadlessEnd};
 use regex::Regex;
-use serde::{Deserialize, Serialize};
+use serde::Serialize;
 use thiserror::Error;
 
-use crate::session::{bare, input};
+use crate::session::{Bounds, bare, input};
 
 /// The session's whole system prompt.
 const PROMPT: &str = include_str!("report.md");
@@ -247,15 +248,6 @@ impl<'l> Schema<'l> {
     }
 }
 
-/// claude's `--output-format json`.
-#[derive(Deserialize)]
-struct Printed {
-    #[serde(default)]
-    structured_output: Option<BTreeMap<String, String>>,
-    #[serde(default)]
-    total_cost_usd: f64,
-}
-
 /// Reads reports.
 pub struct ReportReader {
     /// What runs `claude`.
@@ -278,39 +270,26 @@ impl ReportReader {
             .cwd(&self.folder)
             .input(input(&told.given())?);
         let done = self.runner.run(&command)?;
-        let printed: Printed = serde_json::from_slice(&done.stdout).map_err(|_| ReportError::Unanswered(done.code))?;
-        tracing::info!(usd = printed.total_cost_usd, "co report reader: read a report");
-        let answer = printed.structured_output.ok_or(ReportError::Unanswered(done.code))?;
+        let ending: HeadlessEnd<BTreeMap<String, String>> =
+            serde_json::from_slice(&done.stdout).map_err(|_| ReportError::Unanswered(done.code))?;
+        tracing::info!(usd = ending.spent().usd, "co report reader: read a report");
+        let answer = ending.structured_output.ok_or(ReportError::Unanswered(done.code))?;
         Summary::of(answer, lists, told)
     }
 
     fn argv(&self, lists: &[FieldList]) -> Result<Vec<String>, ReportError> {
         let schema = serde_json::to_string(&Schema::of(lists))?;
-        let program = self.program.display().to_string();
-        Ok([
-            program.as_str(),
-            "-p",
-            "--model",
-            &self.model,
-            "--effort",
-            "low",
-            "--system-prompt",
-            PROMPT,
-            "--tools",
-            "",
-            "--setting-sources",
-            "",
-            "--strict-mcp-config",
-            "--disable-slash-commands",
-            "--no-session-persistence",
-            "--max-budget-usd",
-            DOLLARS,
-            "--json-schema",
-            &schema,
-            "--output-format",
-            "json",
-        ]
-        .map(str::to_owned)
-        .to_vec())
+        let bounds = Bounds {
+            schema: &schema,
+            dollars: DOLLARS,
+            looks: None,
+        };
+        let session = Headless {
+            program: &self.program,
+            model: &self.model,
+            prompt: PROMPT,
+            tools: "",
+        };
+        Ok(session.argv(&[&["--effort", "low"], &bounds.flags()[..]].concat()))
     }
 }

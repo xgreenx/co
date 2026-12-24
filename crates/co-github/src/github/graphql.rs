@@ -148,14 +148,21 @@ struct CommitRaw {
 }
 
 #[derive(Debug, Deserialize)]
-struct GitActor {
+pub(crate) struct GitActor {
     user: Option<Named>,
+}
+
+impl GitActor {
+    /// The account GitHub ties it to.
+    pub(crate) fn account(self) -> Option<Login> {
+        self.user.map(|user| user.login).filter(|login| !login.is_empty())
+    }
 }
 
 /// A comment on a PR's conversation.
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct CommentRaw {
+pub(crate) struct CommentRaw {
     author: Option<Author>,
     author_association: Association,
     created_at: Stamp,

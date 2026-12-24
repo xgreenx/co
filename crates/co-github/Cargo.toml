@@ -15,6 +15,7 @@ test = false
 
 [dependencies]
 co-core.workspace = true
+co-sys.workspace = true
 indexmap.workspace = true
 jiff.workspace = true
 lru.workspace = true
