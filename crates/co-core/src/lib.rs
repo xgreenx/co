@@ -41,6 +41,7 @@ mod refusal;
 mod replace;
 mod role;
 mod row_id;
+mod scoped;
 mod seen;
 mod sha;
 pub mod shlex;
@@ -95,6 +96,7 @@ pub use role::{
     RoleKey, RoleNames, SECURITY_AUDITOR, TEAM_LEAD, WATCHER,
 };
 pub use row_id::{ChatTaskId, DecisionId, NoteId, QuestionId, ReminderId, RowId, RowIdError, WordId};
+pub use scoped::ScopedAnswer;
 pub use seen::{AsSeen, WrittenOut};
 pub use sha::{NotASha, ORIGIN_MAIN, Sha, ShortSha};
 pub use staff::{StaffList, StaffRoute, StaffRow};

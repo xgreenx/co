@@ -45,17 +45,21 @@ const AT_ONCE: AskAgain = AskAgain {
 
 /// A GitHub that merges for whom a company without a table of doers names.
 trait Merges: Sized {
-    fn merging(&self) -> Merging<'_, FakeGitHub, Self>;
-}
+    fn github(&self) -> &FakeGitHub;
 
-impl Merges for FakeGitHub {
-    fn merging(&self) -> Merging<'_, FakeGitHub, FakeGitHub> {
+    fn merging(&self) -> Merging<'_, FakeGitHub, Self> {
         Merging {
-            github: self,
+            github: self.github(),
             acting: self,
             acts: Acts::read(Path::new("no folder"), true).expect("no table"),
             again: AT_ONCE,
         }
+    }
+}
+
+impl Merges for FakeGitHub {
+    fn github(&self) -> &FakeGitHub {
+        self
     }
 }
 
@@ -95,16 +99,8 @@ impl Answers {
 }
 
 impl Merges for Answers {
-    fn merging(&self) -> Merging<'_, FakeGitHub, Answers> {
-        let Merging {
-            github, acts, again, ..
-        } = self.github.merging();
-        Merging {
-            github,
-            acting: self,
-            acts,
-            again,
-        }
+    fn github(&self) -> &FakeGitHub {
+        &self.github
     }
 }
 
@@ -143,16 +139,8 @@ struct HeldAtTheLook<'d> {
 }
 
 impl Merges for HeldAtTheLook<'_> {
-    fn merging(&self) -> Merging<'_, FakeGitHub, Self> {
-        let Merging {
-            github, acts, again, ..
-        } = self.github.merging();
-        Merging {
-            github,
-            acting: self,
-            acts,
-            again,
-        }
+    fn github(&self) -> &FakeGitHub {
+        &self.github
     }
 }
 

@@ -11,7 +11,7 @@ use co_fixtures::github::Repo as _;
 use co_reader::{Files, Page, Request, Server, Shelf, ShelfLooks};
 use serde::Deserialize;
 
-use crate::look::Response;
+use crate::look::{Asked, Response};
 
 /// A shelf with two repositories: of `ada/shop` the folder `docs` and one file are open, of `ada/tool` everything.
 struct Desk {
@@ -47,6 +47,26 @@ const FILES: [(&str, &str); 5] = [
     ("src/pay.rs", "fn refund() {}\n"),
     ("src/secret.rs", "// a refund for 0x1111\n"),
 ];
+
+impl Asked for Desk {
+    fn asks(&self, call: &str) -> (String, bool) {
+        let runner = System::default();
+        let looks = ShelfLooks {
+            shelf: &self.shelf,
+            approvals: &self.approvals,
+            runner: &runner,
+            git: PathBuf::from("git"),
+            env: Env::current(),
+            folder: self.suite.root().to_owned(),
+        };
+        let request = format!(r#"{{"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {call}}}"#);
+        let mut out = Vec::new();
+        Server::new(&looks)
+            .serve(request.as_bytes(), &mut out)
+            .expect("an answer");
+        serde_json::from_slice::<Response>(&out).expect("one line").said()
+    }
+}
 
 impl Desk {
     fn open() -> Desk {
@@ -98,31 +118,6 @@ impl Desk {
             shelf,
             approvals,
         }
-    }
-
-    /// What `call`, a tool call's parameters, is answered, and whether it is an error.
-    fn asks(&self, call: &str) -> (String, bool) {
-        let runner = System::default();
-        let looks = ShelfLooks {
-            shelf: &self.shelf,
-            approvals: &self.approvals,
-            runner: &runner,
-            git: PathBuf::from("git"),
-            env: Env::current(),
-            folder: self.suite.root().to_owned(),
-        };
-        let request = format!(r#"{{"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {call}}}"#);
-        let mut out = Vec::new();
-        Server::new(&looks)
-            .serve(request.as_bytes(), &mut out)
-            .expect("an answer");
-        serde_json::from_slice::<Response>(&out).expect("one line").said()
-    }
-
-    fn answer(&self, call: &str) -> String {
-        let (text, is_error) = self.asks(call);
-        assert!(!is_error, "{call} was refused: {text}");
-        text
     }
 
     fn read(&self, repository: &str, path: &str) -> String {

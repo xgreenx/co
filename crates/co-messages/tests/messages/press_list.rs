@@ -9,6 +9,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
 
 use co_core::{Acts, Clock, Doer, Refusal};
+use co_fixtures::github::nothing_before;
 use co_fixtures::staff::held;
 use co_github::{Act, ActError, Acting, Before, MergeMethod, Seen};
 use co_messages::awaited::Item;
@@ -148,15 +149,7 @@ impl Acting for World {
         if let Some(happens) = self.reading.lock().expect("what happens").take() {
             happens();
         }
-        Ok(Before {
-            at: Noon.now().into(),
-            by: None,
-            program: false,
-            newest: None,
-            approvals: Vec::new(),
-            base: None,
-            draft: false,
-        })
+        Ok(nothing_before(Noon.now().into()))
     }
 
     fn start(&self, act: &Act, _: &Doer, _: &Before) -> Seen {

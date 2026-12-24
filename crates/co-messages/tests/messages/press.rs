@@ -8,6 +8,7 @@ use std::time::Duration;
 
 use co_core::details::Details;
 use co_core::{Acts, Clock, Doer, Refusal, TaskId};
+use co_fixtures::github::nothing_before;
 use co_github::{Act, ActError, Acting, Before, MergeMethod, Seen};
 use co_messages::awaited::Item;
 use co_messages::button::fixed::Look;
@@ -188,15 +189,7 @@ impl Looks for World {
 
 impl Acting for World {
     fn before(&self, _: &Act, _: &Doer) -> Result<Before, ActError> {
-        Ok(Before {
-            at: Noon.now().into(),
-            by: None,
-            program: false,
-            newest: None,
-            approvals: Vec::new(),
-            base: None,
-            draft: false,
-        })
+        Ok(nothing_before(Noon.now().into()))
     }
 
     fn start(&self, act: &Act, _: &Doer, _: &Before) -> Seen {

@@ -6,6 +6,7 @@ use std::sync::Arc;
 
 use co_core::daemon::Serves as _;
 use co_core::{Acts, Clock, Doer, PullRequestRef, Refusal, Sha};
+use co_fixtures::github::nothing_before;
 use co_github::{ActError, Acting, Before, MergeMethod, Seen};
 use co_messages::awaited::Item;
 use co_messages::button::fixed::Look;
@@ -93,15 +94,7 @@ struct Nobody;
 
 impl Acting for Nobody {
     fn before(&self, _: &Act, _: &Doer) -> Result<Before, ActError> {
-        Ok(Before {
-            at: Noon.now().into(),
-            by: None,
-            program: false,
-            newest: None,
-            approvals: Vec::new(),
-            base: None,
-            draft: false,
-        })
+        Ok(nothing_before(Noon.now().into()))
     }
 
     fn start(&self, _: &Act, _: &Doer, _: &Before) -> Seen {
@@ -215,15 +208,7 @@ fn no_text_of_a_button_is_shortened() {
 
 /// The press of `button` at item 1, which failed for `why`.
 fn failed(button: Option<Act>, why: &str) -> [Record; 2] {
-    let before = Before {
-        at: at(2),
-        by: None,
-        program: false,
-        newest: None,
-        approvals: Vec::new(),
-        base: None,
-        draft: false,
-    };
+    let before = nothing_before(at(2));
     let pressed = Pressed {
         n: 1,
         at: at(2),

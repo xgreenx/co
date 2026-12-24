@@ -7,7 +7,7 @@ use std::time::Duration;
 
 use co_core::{Acts, Build, Decision, Doer, PrLinked, PrState, PullRequestRef, Refusal};
 use co_fixtures::clock::StoppedAt;
-use co_fixtures::github::{Batch, FakeGitHub};
+use co_fixtures::github::{Batch, FakeGitHub, nothing_before};
 use co_fixtures::pr;
 use co_fixtures::tasks::{HEAD, TaskFolder, URL, pull, session, verdict_of};
 use co_github::{Act, ActError, Acting, AskAgain, Before, MergeMethod, Seen};
@@ -117,13 +117,8 @@ impl Acting for Merges {
 
 fn before(draft: bool) -> Before {
     Before {
-        at: NOW.parse().expect("a moment"),
-        by: None,
-        program: false,
-        newest: None,
-        approvals: Vec::new(),
-        base: None,
         draft,
+        ..nothing_before(NOW.parse().expect("a moment"))
     }
 }
 

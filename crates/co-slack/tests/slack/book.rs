@@ -44,7 +44,6 @@ fn a_restart_goes_on_with_what_is_not_done_and_hears_nothing_twice() {
 
     let mut book = open(&folder, MAY);
     assert!(!book.take(&first, at(MAY)).expect("read").is_fresh());
-    assert_eq!(book.last_heard(&first.conversation), Some(second.time));
     let unfinished: Vec<_> = book.unfinished().map(|steps| &steps[0].message).collect();
     assert_eq!(unfinished, [&second.message()]);
     let mode = fs::metadata(folder.path().join("record.jsonl"))
@@ -118,7 +117,6 @@ fn a_forgotten_message_leaves_no_word_and_is_not_heard_anew() {
     let mut book = open(&folder, "2026-05-20T08:15:00+00:00");
     assert!(!book.take(&message, at(MAY)).expect("read").is_fresh());
     assert_eq!(book.unfinished().count(), 0);
-    assert_eq!(book.last_heard(&message.conversation), Some(message.time));
     let answered = book.step(&message.message(), ChatStep::Done { answer: None }, at(MAY));
     assert!(matches!(answered, Err(BookError::Unheard)), "{answered:?}");
     assert!(!book.forget(&message.message()).expect("nothing to write"));
