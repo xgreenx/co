@@ -152,7 +152,7 @@ pub struct PullRequest {
     pub state: PrState,
     /// Its head branch.
     pub head_branch: String,
-    /// The base branch's tip as GitHub holds it for the PR; none where it was not read.
+    /// The base as [`Base::tip`] tells it; none where it was not read.
     pub base_sha: Option<Sha>,
 }
 
@@ -660,20 +660,19 @@ impl Head {
     }
 }
 
-/// The branch a PR merges into, and the tip GitHub holds for the PR.
+/// The branch a PR merges into, and the commit GitHub compares the PR with.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Base {
     /// The branch.
     pub branch: String,
-    /// The commit it had at its tip at the PR's last push, or when the PR's base was last changed. The branch can have
-    /// moved on since.
+    /// The commit of that branch GitHub last compared the PR with; it can lag behind the branch's tip.
     pub tip: Sha,
 }
 
 /// Where a PR's two ends stood in one answer of GitHub.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Tips {
-    /// The branch it merges into, with the tip GitHub holds for it.
+    /// The branch it merges into, with the commit GitHub compares the PR with.
     pub base: Base,
     /// Its head commit.
     pub head: Sha,

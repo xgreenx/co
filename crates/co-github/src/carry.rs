@@ -220,8 +220,8 @@ type Answers<Q, A> = Mutex<HashMap<Q, (Duration, A)>>;
 struct Read {
     /// The look at each PR that is under way, one at a time: the next finds what it read, a failure too.
     looks: Mutex<HashMap<PullRequestRef, Arc<Mutex<()>>>>,
-    /// Each PR's base branch and the tip GitHub holds for it, from one read, or why that read did not tell them. Its lock is held
-    /// through the read, which is one for all the PRs a caller expects.
+    /// Each PR's [`Base`], from one read, or why that read did not tell it. Its lock is held through the read, which is one
+    /// for all the PRs a caller expects.
     bases: Answers<PullRequestRef, Result<Base, Arc<GitHubError>>>,
     heads: Answers<(PullRequestRef, Sha), Vec<Sha>>,
     /// The last failed read of each PR at a commit: until it is asked again, both questions there fail with it.
@@ -600,8 +600,8 @@ impl<'a> Carry<'a> {
         Ok(judged)
     }
 
-    /// Whether a verdict given at another commit read the PR's own lines as they are at `sha`, against the tip its base
-    /// branch has now: against the base it was given on (`same`), or against a PR below that has merged since
+    /// Whether a verdict given at another commit read the PR's own lines as they are at `sha`, against the base
+    /// GitHub compares it with now, which can lag behind the branch's tip ([`Base::tip`]): against the base it was given on (`same`), or against a PR below that has merged since
     /// (`landed`). A verdict with no recorded base tip, or an answer without those lines, is no.
     pub fn kept(&mut self, pr: &PullRequestRef, sha: &Sha, verdict: &Verdict) -> Result<bool, CarryError> {
         let Some(given) = &verdict.sha else {
