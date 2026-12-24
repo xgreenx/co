@@ -61,10 +61,10 @@ test('a run that ended says what went, what stayed and how much is free', async 
 })
 
 test('a run that was cut off or came to nothing says so, and the next can begin', async ({ company, page }) => {
-  look(company).run = { ...run, went: [{ kind: 'caches', things: 1, bytes: 4_300_000_000 }] }
+  look(company).run = { ...run, went: [{ kind: 'caches', things: 1, bytes: 4_300_000_000 }, { kind: 'packages', things: 1, bytes: 12_400_000_000 }] }
   await company.open('/#disk')
   await expect(view(page)).toContainText('Cut off, begun ')
-  await expect(view(page)).toContainText('Gone: Caches, 4.3 GB.')
+  await expect(view(page)).toContainText('Gone: Caches, 4.3 GB; Installed packages, up to 12 GB.')
   await expect(button(page, /^Free up to 69 GB/)).toBeEnabled()
   Object.assign(look(company), { run: null, run_failed: 'the list of open files gave no answer' })
   company.move('disk')

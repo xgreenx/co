@@ -30,12 +30,15 @@ function behind(id, words, lines) {
 
 /** @param {DiskRun} run @param {DiskKind[]} kinds @param {boolean} runs */
 function ran({ began, ended, free_before, free_after, went, stays, docker }, kinds, runs) {
-  const name = (/** @type {string} */ kind) => kinds.find((one) => one.kind === kind)?.name ?? kind
+  const gone = went.map(({ kind, bytes }) => {
+    const known = kinds.find((one) => one.kind === kind)
+    return `${known?.name ?? kind}, ${known?.up_to ? 'up to ' : ''}${size(bytes)}`
+  })
   const free = free_after === null ? '' : ` Free space went from ${size(free_before)} to ${size(free_after)}.`
   const back = !docker ? '' : 'bytes' in docker ? ` Docker gave ${size(docker.bytes)} back to the Mac.` : ` Docker gave nothing back to the Mac: ${docker.nothing}.`
   return [
     el('h3', '', ended ? `Done, ${moment(ended)}` : runs ? `It deletes since ${moment(began)}` : `Cut off, begun ${moment(began)}`),
-    el('p', '', `${went.length ? `Gone: ${went.map((one) => `${name(one.kind)}, ${size(one.bytes)}`).join('; ')}.` : ended || !runs ? 'Nothing went.' : 'Nothing has gone yet.'}${back}${free}`),
+    el('p', '', `${gone.length ? `Gone: ${gone.join('; ')}.` : ended || !runs ? 'Nothing went.' : 'Nothing has gone yet.'}${back}${free}`),
     ...(stays.length
       ? [behind('disk-stayed', `${stays.length} stayed`, stays.map((one) => [el('strong', '', one.name), ` ${one.why}`]))]
       : []),
