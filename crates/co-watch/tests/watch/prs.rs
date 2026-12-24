@@ -86,7 +86,7 @@ impl Board {
         .into();
         let github = Arc::new(github);
         let clock = Arc::new(Hands::at(AT.parse().expect("a moment")));
-        let staff = Arc::new(KeptStaff::of(Arc::clone(folder.shared())));
+        let staff = Arc::new(KeptStaff::of(Arc::clone(folder.shared().reading())));
         let judge = Arc::new(Judge::sample());
         let messages = tempfile::tempdir().expect("a folder");
         let room = room(messages.path());
@@ -515,7 +515,7 @@ fn a_failed_read_names_no_hidden_pr_to_the_page() {
     let script = ScriptedGh::new(&[Answer::hung(30)]);
     let gh = script.gh().with_deadline(Duration::from_millis(300));
     let clock = Arc::new(Hands::at(AT.parse().expect("a moment")));
-    let staff = Arc::new(KeptStaff::of(Arc::clone(folder.shared())));
+    let staff = Arc::new(KeptStaff::of(Arc::clone(folder.shared().reading())));
     let messages = tempfile::tempdir().expect("a folder");
     let room = room(messages.path());
     let checks = Arc::new(HeadChecks::of(Arc::new(gh), Arc::clone(&room)));

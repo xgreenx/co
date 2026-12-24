@@ -15,6 +15,8 @@ use nix::sys::socket::audit_token_t;
 use serde_json::value::RawValue;
 use thiserror::Error;
 
+use crate::unaccepted::Unaccepted;
+
 /// How much one connection may take of the daemon.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Limits {
@@ -75,19 +77,10 @@ impl Server {
         for stream in listener.incoming() {
             let stream = match stream {
                 Ok(stream) => stream,
-                Err(error) => match Refused::of(&error) {
-                    Refused::One => continue,
-                    Refused::ForNow => {
-                        tracing::warn!(%error, "co daemon: no connection accepted for now, trying again");
-                        #[expect(
-                            clippy::disallowed_methods,
-                            reason = "the kernel names no moment when it takes connections again"
-                        )]
-                        thread::sleep(Refused::WAIT);
-                        continue;
-                    }
-                    Refused::Listener => return Err(error),
-                },
+                Err(error) => {
+                    Unaccepted::outlast(error)?;
+                    continue;
+                }
             };
             let Some(slot) = Slot::take(&self) else {
                 tracing::warn!(
@@ -200,37 +193,6 @@ impl Slot {
 impl Drop for Slot {
     fn drop(&mut self) {
         self.0.open.fetch_sub(1, Ordering::AcqRel);
-    }
-}
-
-/// Why an accept failed, which decides whether the server goes on.
-#[derive(Debug, PartialEq, Eq)]
-enum Refused {
-    /// That one connection's: it was aborted, or the call was interrupted.
-    One,
-    /// The process or the system is out of descriptors or buffers until some close.
-    ForNow,
-    /// The listener's own.
-    Listener,
-}
-
-impl Refused {
-    /// How long the server waits before it accepts again after [`Refused::ForNow`]: no event tells a process that a
-    /// descriptor came free, and the listener stays readable meanwhile, so an accept at once would only fail again.
-    const WAIT: Duration = Duration::from_millis(100);
-
-    fn of(error: &io::Error) -> Refused {
-        use nix::errno::Errno;
-
-        match error.kind() {
-            io::ErrorKind::Interrupted | io::ErrorKind::ConnectionAborted => return Refused::One,
-            io::ErrorKind::OutOfMemory => return Refused::ForNow,
-            _ => {}
-        }
-        match error.raw_os_error().map(Errno::from_raw) {
-            Some(Errno::EMFILE | Errno::ENFILE | Errno::ENOBUFS | Errno::ENOMEM) => Refused::ForNow,
-            _ => Refused::Listener,
-        }
     }
 }
 

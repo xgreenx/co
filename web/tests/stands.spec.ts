@@ -37,9 +37,12 @@ async function again(company: Company, page: Page, route?: string) {
   await read(page, () => company.move(...(Object.keys(all) as (keyof typeof all)[])), route)
 }
 
-/** Everything drawn in `place` that can be pressed or read. */
-const drawn = (page: Page, place: string) =>
-  page.locator(`${place} :is(button, a, summary, select, li, p)`).elementHandles()
+/** All in `place` that can be pressed or read, once there is any: a view's script may come after its answer. */
+async function drawn(page: Page, place: string, which = ':is(button, a, summary, select, li, p)') {
+  const all = page.locator(`${place} ${which}`)
+  await expect(all).not.toHaveCount(0)
+  return all.elementHandles()
+}
 
 /** The words of those that left the page. */
 async function gone(all: ElementHandle<Node>[]) {
@@ -51,7 +54,6 @@ async function gone(all: ElementHandle<Node>[]) {
 for (const [view, route] of Object.entries(VIEWS)) test(`the same answer leaves all that stands in ${view}`, async ({ company, page }) => {
   await read(page, () => company.open(`/#${view}`), route)
   const all = await drawn(page, `#${view}`)
-  expect(all.length).toBeGreaterThan(0)
   await again(company, page, route)
   expect(await gone(all)).toEqual([])
 })
@@ -77,7 +79,7 @@ test('a press during which the same answer comes counts', async ({ company, page
 test('a name that comes later leaves the buttons over the wishes', async ({ company, page }) => {
   const [task] = company.answers['page.tasks']!.tasks
   await read(page, () => company.open('/#wishes'), 'page.wishes')
-  const all = await page.locator('#wishes .kinds button').elementHandles()
+  const all = await drawn(page, '#wishes', '.kinds button')
   task.title = 'Garden shop by the sea'
   await again(company, page, 'page.wishes')
   await expect(page.locator('#wishes')).toContainText('Garden shop by the sea')

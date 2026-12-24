@@ -9,7 +9,7 @@ use co_ledger::decisions::{Draft, Ends, Ledger, Level, Line as DecisionLine, Rea
 use co_page::decisions::{Ask, Decisions, DecisionsRoute, EveryDecision, OwnerSaid};
 use co_shown::Line;
 use co_store::log::LogRow as _;
-use co_store::store::{CURRENT, Store};
+use co_store::store::{CURRENT, ReadStore, Store};
 
 use crate::day::{Page, at, created};
 
@@ -38,7 +38,7 @@ impl Page {
         let build = self.home.path().join("build");
         fs::write(build.join("projects.toml"), "shop = [\"acme/shop\"]\n").expect("the projects");
         EveryDecision {
-            store: Arc::new(Store::folder(self.home.path().join("tasks"))),
+            store: Arc::new(ReadStore::folder(self.home.path().join("tasks"))),
             staff: Arc::clone(&self.days.staff),
             screens: Arc::clone(&self.days.screens),
             build: Build::at(build),

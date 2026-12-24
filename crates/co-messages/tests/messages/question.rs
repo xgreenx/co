@@ -49,7 +49,7 @@ impl Kitchen {
         let task = folder.staffed().id;
         let desk = Desk::new();
         let mut sending = desk.sending.clone();
-        sending.staff = Arc::new(KeptStaff::of(folder.shared().clone()));
+        sending.staff = Arc::new(KeptStaff::of(Arc::clone(folder.shared().reading())));
         Kitchen {
             questioning: questioning(sending, &folder, Arc::<Book>::default()),
             task: task.parse().expect("a task"),

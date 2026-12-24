@@ -18,7 +18,7 @@ use std::time::{Duration, SystemTime};
 use co_core::{Refusal, SessionRecords, pattern};
 use co_ledger::notes::{AnyOf, Event, On};
 use co_store::roster::Directory;
-use co_store::store::Store;
+use co_store::store::ReadStore;
 use jiff::Timestamp;
 use regex::Regex;
 use thiserror::Error;
@@ -686,7 +686,7 @@ pub struct Transcripts {
 
 impl Transcripts {
     /// Those of the members `store` names.
-    pub(crate) fn of(company: &Company<'_>, store: &Store) -> Result<Transcripts, Refusal> {
+    pub(crate) fn of(company: &Company<'_>, store: &ReadStore) -> Result<Transcripts, Refusal> {
         let home = company.records_home()?;
         let directory = Directory::load(store).map_err(|e| Refusal::new(format!("the members: {e}")))?;
         Ok(Transcripts {

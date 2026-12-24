@@ -207,7 +207,7 @@ impl Desk {
             started: Vec::new(),
         })));
         let news = OfferNews::of(Arc::clone(&room));
-        let staff = Arc::new(KeptStaff::of(Arc::clone(tasks.shared())));
+        let staff = Arc::new(KeptStaff::of(Arc::clone(tasks.shared().reading())));
         let now: Timestamp = NOW.parse().expect("a moment");
         let duty = SelfMerging {
             sending: Sending {

@@ -14,9 +14,9 @@ use std::time::Duration;
 use std::{env, time::Instant};
 
 use co_core::{Build, Clock, Command, CommandRunner, Config, Done, RunError, System};
+use co_fixtures::Program;
 use co_fixtures::logs::Warnings;
 use co_fixtures::store::{Clones, GitStore, command, git};
-use co_fixtures::{Program, Suite};
 use co_store::log::LogRow;
 use co_store::roster::Roster;
 use co_store::store::{CURRENT, HELD, MESSAGES, ROTATE_AT, Store, StoreError, Writers};
@@ -1524,44 +1524,6 @@ fn a_store_whose_first_commit_git_refuses_is_started_by_the_next_write() {
     store
         .log("reminders", "reminder", |_| Ok::<_, StoreError>(vec!["{}".to_owned()]))
         .expect("a write");
-}
-
-/// Break: make the folder before asking whether the store may write.
-#[test]
-fn a_store_open_to_read_starts_no_folder() {
-    let suite = Suite::open().expect("a folder");
-    let root = suite.root().join("tasks");
-    let error = Store::folder(&root).read_only().start().expect_err("open to read");
-    assert!(
-        matches!(&error, StoreError::ReadOnly { root: at } if *at == root),
-        "{error:?}"
-    );
-    assert!(!root.exists(), "the refused start made nothing");
-}
-
-/// It reads what another store writes. Break: let `Writers::Nobody` through `may_write`, or check it after `start`, and
-/// the refused write makes the store's folder.
-#[test]
-fn a_store_open_to_read_refuses_a_write_before_it_touches_the_folder() {
-    let suite = Suite::open().expect("a folder");
-    let root = suite.root().join("tasks");
-    let store = Store::folder(&root).read_only();
-    let error = store
-        .log("reminders", "reminder", |_| Ok::<_, StoreError>(vec!["{}".to_owned()]))
-        .expect_err("open to read");
-    assert!(
-        matches!(&error, StoreError::ReadOnly { root: at } if *at == root),
-        "{error:?}"
-    );
-    assert_eq!(
-        error.to_string(),
-        format!("{} is open to read only, so nothing writes through it", root.display())
-    );
-    assert!(!root.exists(), "the refused write made nothing");
-    Store::folder(&root)
-        .log("reminders", "reminder", |_| Ok::<_, StoreError>(vec!["1".to_owned()]))
-        .expect("a writer's write");
-    assert_eq!(store.read_log("reminders").expect("the log"), "1\n");
 }
 
 #[test]

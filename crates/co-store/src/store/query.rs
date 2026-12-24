@@ -3,12 +3,13 @@
 use std::collections::BTreeMap;
 use std::fs;
 
+use co_core::RunError;
 use jiff::Timestamp;
 
-use super::{Store, StoreError};
+use super::{ReadStore, StoreError};
 use crate::task::{TaskFile, Tasks as _};
 
-impl Store {
+impl ReadStore {
     /// When `line` first came into the task's `name`: its first commit on the tasks branch, else the file's last
     /// change, in a store without git or before a commit holds the line.
     pub fn line_added(&self, task_id: &str, name: TaskFile, line: &str) -> Result<Timestamp, StoreError> {
@@ -36,8 +37,16 @@ impl Store {
         let changed = self.changed(&path)?;
         let mut lines = BTreeMap::new();
         let mut written = changed;
+        let blamed = match self.run(&["blame", "--line-porcelain", "--", &path], None) {
+            Ok(blamed) => blamed,
+            // git blames no file that its last commit does not hold.
+            Err(RunError::Failed { .. }) if self.run(&["ls-tree", "HEAD", "--", &path], None)?.is_empty() => {
+                return self.lines_since(task_id, name, &lines);
+            }
+            Err(error) => return Err(error.into()),
+        };
         // Each line comes with its commit and that commit's words before it, the line itself behind a tab.
-        for said in self.run(&["blame", "--line-porcelain", "--", &path], None)?.lines() {
+        for said in blamed.lines() {
             if let Some(line) = said.strip_prefix('\t') {
                 lines.insert(line.trim().to_owned(), written.min(changed));
             } else if let Some(seconds) = said.strip_prefix("committer-time ") {

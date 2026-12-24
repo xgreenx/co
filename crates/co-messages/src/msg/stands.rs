@@ -5,7 +5,7 @@ use std::sync::Arc;
 
 use co_core::{CompanySession, Refusal};
 use co_store::roster::Roster;
-use co_store::store::Store;
+use co_store::store::ReadStore;
 
 use crate::answer::{Answer, Asking};
 use crate::envelope::StandsRoute;
@@ -20,7 +20,7 @@ pub trait Stops: Send + Sync {
 /// `msg.stands`'s answer, over the store's roster and the members' stops.
 pub struct Standing {
     /// The store whose roster holds the owner's hold.
-    pub store: Arc<Store>,
+    pub store: Arc<ReadStore>,
     /// The members' stops.
     pub stops: Arc<dyn Stops>,
 }

@@ -1,5 +1,6 @@
 //! Who hears the owner's answer to an item that asks no question: the members whom its details name as waiting.
 
+use std::collections::HashSet;
 use std::fmt;
 
 use co_core::OneLine as _;
@@ -8,6 +9,7 @@ use co_core::{MemberName, Refusal};
 use thiserror::Error;
 
 use super::{Questioning, Scene};
+use crate::awaited::NotListed;
 use crate::members::Reach;
 use crate::question::Whom;
 
@@ -16,7 +18,9 @@ use crate::question::Whom;
 pub(crate) struct Heard {
     /// The members, each once.
     pub(crate) members: Vec<Named>,
-    missed: Vec<(Hold, Missed)>,
+    missed: Vec<Unheard>,
+    /// The item, where it had left the list by then: nobody can tell whom it named.
+    pub(crate) gone: Option<NotListed>,
 }
 
 /// A member who waits for an answer.
@@ -24,6 +28,30 @@ pub(crate) struct Named {
     /// The session.
     pub(crate) member: String,
     pub(crate) name: String,
+}
+
+/// Whom or what an item names, and why the answer did not go there.
+pub(crate) struct Unheard {
+    whom: String,
+    why: Missed,
+}
+
+impl Unheard {
+    /// The member of this name, who is off.
+    pub(crate) fn off(name: String) -> Unheard {
+        Unheard {
+            whom: name,
+            why: Missed::Off,
+        }
+    }
+}
+
+impl fmt::Display for Unheard {
+    /// The line a manager reads of it.
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let Unheard { whom, why } = self;
+        write!(f, "\nFrom co: this answer did not go to {}: {why}.", whom.one_line())
+    }
 }
 
 /// Why the answer reaches nobody for what an item names.
@@ -48,10 +76,13 @@ impl fmt::Display for Heard {
             let names: Vec<&str> = self.members.iter().map(|named| named.name.as_str()).collect();
             write!(f, "\nFrom co: this answer went to {} too.", names.join(", "))?;
         }
-        self.missed.iter().try_for_each(|(hold, why)| {
-            let hold = hold.to_string();
-            write!(f, "\nFrom co: this answer did not go to {}: {why}.", hold.one_line())
-        })
+        if let Some(NotListed(n)) = self.gone {
+            write!(
+                f,
+                "\nFrom co: item {n} left the list before this answer went, so it went to nobody who waited for it."
+            )?;
+        }
+        self.missed.iter().try_for_each(|unheard| unheard.fmt(f))
     }
 }
 
@@ -59,12 +90,18 @@ impl Questioning {
     /// Who waits for the answer to item `n` as its details stand now, `managers` left out, who read every answer.
     pub(crate) fn heard(&self, n: u32, managers: &[String]) -> Result<Heard, Refusal> {
         let holds = self.sending.room.read(|mailroom| {
-            let details = mailroom.awaited_item(n)?.details.as_ref()?;
-            Some(details.holds.clone())
+            let item = mailroom.awaited_item(n).ok_or(NotListed(n))?;
+            let holds = item.details.iter().flat_map(|details| details.holds.clone());
+            Ok::<Vec<Hold>, NotListed>(holds.collect())
         });
         let reach = self.sending.staff.reach()?;
         let mut heard = Heard::default();
-        for hold in holds.into_iter().flatten() {
+        let mut met = HashSet::new();
+        let holds = holds.unwrap_or_else(|gone| {
+            heard.gone = Some(gone);
+            Vec::new()
+        });
+        for hold in holds {
             let found = match &hold {
                 Hold::Wait(_) => continue,
                 Hold::Member(name) => reach.named(name),
@@ -76,21 +113,23 @@ impl Questioning {
                     }
                 },
             };
-            let on = found.and_then(|found| {
-                reach
-                    .but_off(found, &self.sending.limits)
-                    .map_err(|_refusal| Missed::Off)
-            });
-            match on {
+            match found {
                 Ok(members) => {
                     for member in members {
-                        if !managers.contains(&member) && heard.members.iter().all(|named| named.member != member) {
-                            let name = reach.directory.label(&member).to_owned();
-                            heard.members.push(Named { member, name });
+                        if managers.contains(&member) || !met.insert(member.clone()) {
+                            continue;
+                        }
+                        let name = reach.directory.label(&member).to_owned();
+                        match self.sending.limits.off(&name) {
+                            Some(_) => heard.missed.push(Unheard::off(name)),
+                            None => heard.members.push(Named { member, name }),
                         }
                     }
                 }
-                Err(why) => heard.missed.push((hold, why)),
+                Err(why) => heard.missed.push(Unheard {
+                    whom: hold.to_string(),
+                    why,
+                }),
             }
         }
         Ok(heard)

@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 
 use co_core::{MANAGER, MemberName, RoleNames, Sha};
 use co_store::roster::{Directory, Roster};
-use co_store::store::Store;
+use co_store::store::ReadStore;
 use co_store::task::Task;
 use co_store::task::{LoadError, TaskFile, Tasks};
 
@@ -50,7 +50,7 @@ impl Pins<'_> {
 #[derive(Clone)]
 pub struct Members<'m> {
     /// The task store, with the roster.
-    pub store: &'m Store,
+    pub store: &'m ReadStore,
     /// The roles and the positions they hold.
     pub catalog: &'m Catalog,
     /// What the company calls its roles.

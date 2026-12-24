@@ -11,7 +11,7 @@ use co_messages::queue::QueueCheck;
 use co_session::conversation::Reads;
 use co_session::cuts::Verdict;
 use co_store::roster::{Directory, DirectoryError, Roster, RosterError, Session};
-use co_store::store::Store;
+use co_store::store::ReadStore;
 use thiserror::Error;
 
 use crate::cmd::msg::Print;
@@ -32,10 +32,10 @@ impl Command for LimitsArgs {
         }
     }
 
-    fn run(self, ctx: &mut Context<'_>, checked: Checked<Self>) -> Result<ExitCode, Refusal> {
+    fn run(self, ctx: &mut Context<'_>, _: Checked<Self>) -> Result<ExitCode, Refusal> {
         match self {
             LimitsArgs::Cut => {
-                let verdict = Cut::of(&ctx.company, ctx.company.store(&checked)?)?;
+                let verdict = Cut::of(&ctx.company, ctx.company.reader()?)?;
                 let out: &mut dyn Write = ctx.out;
                 out.print(format_args!("{}\n", verdict.line))?;
                 Ok(if verdict.on {
@@ -64,7 +64,7 @@ enum Unread {
 
 /// What `co cut` tells the session that runs it.
 struct Cut<'a> {
-    store: &'a Store,
+    store: &'a ReadStore,
     home: Home,
     session: &'a Session,
     company: &'a Company<'a>,
@@ -73,7 +73,7 @@ struct Cut<'a> {
 impl Cut<'_> {
     /// The verdict on the session running the command, read from `store`. What does not read says wait: the
     /// owner lifts a wait, while a member that went on past a stop of its own would act against it.
-    fn of(company: &Company<'_>, store: &Store) -> Result<Verdict, Refusal> {
+    fn of(company: &Company<'_>, store: &ReadStore) -> Result<Verdict, Refusal> {
         let cut = Cut {
             store,
             home: company.records_home()?,

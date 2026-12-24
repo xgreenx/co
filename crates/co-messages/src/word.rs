@@ -430,7 +430,7 @@ pub enum Worded {
         /// Whether the owner can take it back.
         undoable: bool,
     },
-    /// It is written nowhere, for this reason. The reason repeats nothing the owner typed.
+    /// It did not do what it says, for this reason. The reason repeats nothing the owner typed.
     Refused(String),
 }
 

@@ -18,7 +18,7 @@ use co_messages::button::fixed::FixedError;
 use co_store::called::called;
 use co_store::raised::TellsQuestions;
 use co_store::roster::{Directory, DirectoryError, Roster, RosterError, Session};
-use co_store::store::{Store, StoreError, Write, Writer};
+use co_store::store::{ReadStore, Store, StoreError, Write, Writer};
 use co_store::task::{Carries, CarryError, LoadError, MissingError, Task, TaskFile, Tasks, Telling};
 use co_store::{Plan, Row};
 use jiff::tz::TimeZone;
@@ -145,13 +145,13 @@ pub struct Assignment<'a> {
 }
 
 /// The company as one session acts on its tasks.
-pub struct Company<'a> {
+pub struct Company<'a, S = Store> {
     /// The build's config.
     pub config: &'a Config,
     /// The build: which roles are briefed, and the templates new tasks take.
     pub build: &'a Build,
-    /// The task store.
-    pub store: &'a Store,
+    /// The task store: a [`ReadStore`] for who only looks, so nothing it does can write.
+    pub store: &'a S,
     /// The session acting.
     pub session: Session,
     /// Which earlier verdicts count at a PR's commit, for the `status.md` each write leaves.
@@ -162,10 +162,10 @@ pub struct Company<'a> {
     pub questions: Box<dyn TellsQuestions + 'a>,
 }
 
-impl Company<'_> {
+impl<S: AsRef<ReadStore>> Company<'_, S> {
     /// The staff as its log stands, refused when this session left it: whatever task still lists it, it writes to none.
     pub(crate) fn staff(&self) -> Result<Roster, CompanyError> {
-        let roster = Roster::of(self.store)?;
+        let roster = Roster::of(self.store.as_ref())?;
         match roster.left(&self.session.id) {
             Some(left) => Err(left.refusal().into()),
             None => Ok(roster),
@@ -272,7 +272,9 @@ impl Company<'_> {
             None => Ok(()),
         }
     }
+}
 
+impl Company<'_> {
     /// Writes a task's hand file whole, for the task's own manager or team lead; the text it replaced and the one
     /// written. A row that names a member anew is refused while the task is paused. A file that moved since the
     /// rewrite's base (another lead's write, a member's take) is refused under the store lock, naming the lines that
@@ -286,7 +288,7 @@ impl Company<'_> {
                 return Err(refusal.into());
             }
             let file = rewrite.file.file();
-            let roster = task.paused.map(|_| Roster::of(self.store)).transpose()?;
+            let roster = task.paused.map(|_| Roster::of(self.store.as_ref())).transpose()?;
             let given = |held: &str| rewrite.pause_refusal(held, &task, roster.as_ref()?);
             let names = self.build.role_names()?;
             let over = |held: &str| match given(held) {
@@ -312,7 +314,9 @@ impl Company<'_> {
             })
         })
     }
+}
 
+impl<S: AsRef<ReadStore>> Company<'_, S> {
     /// Appends `body` to `task_id` as this session, inside `write`, and `text` to the PR's thread for a message or a
     /// verdict on a PR the task links; a manager's first write to the task keeps its
     /// conversation as an alias first, since the owner's word to it is read from there and the app's record of it goes
@@ -343,7 +347,9 @@ impl Company<'_> {
             carry: self.carry.as_mut(),
         }
     }
+}
 
+impl Company<'_> {
     /// Ends `old`'s place on each open task it manages once `new` manages it too, as
     /// when the owner moves the manager to
     /// another session, and on each closed task whose close left `old` owing its answer
@@ -657,7 +663,9 @@ impl Company<'_> {
             self.append(write, task_id.as_str(), assigned.into(), None)
         })
     }
+}
 
+impl<S: AsRef<ReadStore>> Company<'_, S> {
     /// The session of `task`'s member named `reviews` that links PRs, whom a peer developer assigned as `role` reviews.
     fn author(&self, task: &Task, role: &str, reviews: &str) -> Result<String, CompanyError> {
         let linkers = self
@@ -717,7 +725,9 @@ impl Company<'_> {
         };
         Err(Refusal::new(format!("no assignable role {role:?}; roles: {positions:?}{tail}")).into())
     }
+}
 
+impl Company<'_> {
     /// Adds repos to a running task, after those named at intake: its PRs may link there and its members' gh and git
     /// writes reach them. A name that is not `owner/name`, one the task holds, or a closed task is refused.
     pub fn add_repos(&mut self, task_id: &str, repos: &[String]) -> Result<Task, CompanyError> {
@@ -748,7 +758,7 @@ impl Company<'_> {
 
     /// Places an open task on an orbit, last of those there. A caller who is no manager and a closed task are refused.
     pub fn place(&mut self, task_id: &str, to: Orbit) -> Result<Task, CompanyError> {
-        if !Directory::load(self.store)?.manages(&self.session) {
+        if !Directory::load(self.store.as_ref())?.manages(&self.session) {
             return Err(Refusal::new(format!("the {} places the tasks", called(MANAGER))).into());
         }
         let store = self.store;

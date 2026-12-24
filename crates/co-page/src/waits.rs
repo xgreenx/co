@@ -16,7 +16,7 @@ use co_messages::messages::room::Room;
 use co_messages::msg::buttons::{KeptButtons, Standing};
 use co_messages::word::{Answered, Words};
 use co_shown::{Held, Line, Screens};
-use co_store::store::Store;
+use co_store::store::ReadStore;
 use co_store::task::{Recorded, Task};
 use serde::{Deserialize, Serialize};
 
@@ -88,6 +88,9 @@ pub struct WaitingItem {
     /// What the owner answered to it; none while it is open, as it is again once a manager writes it anew.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub answered: Option<WaitingAnswer>,
+    /// Whether it asks a question of a task, which the owner's first answer ends: nothing is left to change then.
+    #[serde(default, skip_serializing_if = "Not::not")]
+    pub question: bool,
 }
 
 /// What the owner answered to an item.
@@ -236,7 +239,7 @@ pub enum WaitingHold {
 /// The `page.waits` route's handler.
 pub struct OwnerWaits {
     /// The store, for the decisions that an answer ends.
-    pub store: Arc<Store>,
+    pub store: Arc<ReadStore>,
     /// The mailroom that holds the owner's list.
     pub room: Arc<Room>,
     /// The owner's words, for the answers to the items.
@@ -357,6 +360,8 @@ impl Serves for OwnerWaits {
 /// An item of the owner's list with what an answer or a press needs.
 struct Marked {
     awaited: Awaited,
+    /// Whether it asks a question of a task.
+    question: bool,
     mark: Mark,
     /// Where its button stands; none without one.
     stand: Option<Standing>,
@@ -374,6 +379,7 @@ impl Marked {
     ) -> Result<Marked, serde_json::Error> {
         let mark = item.mark()?;
         Ok(Marked {
+            question: item.question.is_some(),
             answered: answers.remove(&awaited.n).filter(|answer| answer.mark == mark),
             mark,
             stand: buttons.and_then(|buttons| buttons.stand(item)),
@@ -434,6 +440,7 @@ impl Reader {
     fn awaited(&self, marked: &Marked, mut repos: Vec<Repo>, ended: &Settled) -> Result<WaitingItem, Held> {
         let Marked {
             awaited: item,
+            question,
             mark,
             stand,
             answered,
@@ -464,6 +471,7 @@ impl Reader {
                 at: answer.at,
                 words: self.words(&answer.text, &repos),
             }),
+            question: *question,
         })
     }
 

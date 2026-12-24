@@ -67,7 +67,7 @@ impl Staff {
         };
         let mailroom = Mailroom::start(&suite.root().join("messages"), &history, at)?;
         let standings = Standings {
-            store: Arc::new(store),
+            store: Arc::clone(store.reading()),
             room: Arc::new(Room::of(mailroom)),
             records: SessionRecords(suite.root().join("sessions")),
             wakes: Wakes(wakes),

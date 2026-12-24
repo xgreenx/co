@@ -77,7 +77,7 @@ impl Asks {
                 limits: Arc::clone(&sends.limits),
             },
             begun: Arc::new(Begun::default()),
-            staff: Arc::new(KeptStaff::of(Arc::clone(&desk.store))),
+            staff: Arc::new(KeptStaff::of(Arc::clone(desk.store.reading()))),
             attendance: rows.clone(),
             clocks: Clocks::default(),
         };

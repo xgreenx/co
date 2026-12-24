@@ -10,7 +10,7 @@ use co_core::company::OWNER;
 use co_core::{At, Clock, MANAGER, Refusal, Whole as _};
 use co_store::called::called;
 use co_store::roster::Roster;
-use co_store::store::Store;
+use co_store::store::ReadStore;
 use jiff::Timestamp;
 
 use crate::answer::{Answer, Asking};
@@ -35,7 +35,7 @@ pub struct HoldNotices {
     /// Who the members are, and which of them manage.
     pub staff: Arc<dyn Staff>,
     /// The store whose roster holds the owner's hold.
-    pub store: Arc<Store>,
+    pub store: Arc<ReadStore>,
     /// Which members run now.
     pub present: Arc<dyn Present>,
     /// The daemon's clock.
@@ -82,12 +82,11 @@ impl HoldNotices {
         let held = roster.hold.is_some();
         let text: &str = if held { &HELD } else { &LIFTED };
         let unread = |e: &dyn fmt::Display| Refusal::new(format!("the daemon cannot read its log: {e}"));
-        // The whole log is read outside the mailroom's lock: the read takes seconds, which every send would wait out.
         let turn = self.turn.lock().whole();
         let told = self
             .room
-            .read(|mailroom| mailroom.written())
-            .told(since)
+            .read(|mailroom| mailroom.watcher_lines(since))
+            .heard()
             .map_err(|e| unread(&e))?;
         if told.contains_key(text) {
             return Ok(None);

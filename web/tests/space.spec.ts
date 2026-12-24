@@ -328,12 +328,30 @@ test('a planet that went and came back is painted again', async ({ company, page
   expect(painted).toEqual([5, 5, 5, 10])
 })
 
-test('what happened to the tasks is read in 3D alone, and only as it moved', async ({ company, page }) => {
+// Break: leave `z-index` out of `.space-sun`.
+test('no mark stands over the number that waits', async ({ company, page }) => {
+  await company.open()
+  await enter(page)
+  const sun = await middle(page, '.space-sun')
+  const top = await page.locator('.space-sun').evaluate((it, { x, y }) => {
+    const mark = document.querySelector<HTMLElement>('.space-mark')!.cloneNode(true) as HTMLElement
+    it.parentElement!.append(mark)
+    mark.hidden = false
+    mark.classList.remove('space-unseen')
+    Object.assign(mark.style, { transform: 'none', left: `${it.getBoundingClientRect().x}px`, width: '20rem', height: '100%', pointerEvents: 'auto' })
+    return document.elementsFromPoint(x, y).findIndex((one) => it.contains(one)) < document.elementsFromPoint(x, y).indexOf(mark)
+  }, sun)
+  expect(top).toBe(true)
+})
+
+test('what happened to the tasks and what was decided is read in 3D alone, and only as it moved', async ({ company, page }) => {
   await company.open()
   await expect(page.locator('#read')).toContainText('Read at')
-  expect(company.reads()).not.toContain('page.day')
+  const before = company.reads()
+  for (const read of ['page.day', 'page.decisions']) expect(before).not.toContain(read)
   await enter(page)
-  await expect.poll(() => company.reads()).toEqual(['page.day'])
+  const all: string[] = []
+  await expect.poll(() => (all.push(...company.reads()), all.toSorted())).toEqual(['page.day', 'page.decisions'])
   // The only form of a moment that the server reads.
   expect(company.queries['page.day']).toMatch(/^\?since=\d{4}-\d\d-\d\dT\d\d%3A\d\d%3A\d\d%2B00%3A00$/)
   company.move('mail')

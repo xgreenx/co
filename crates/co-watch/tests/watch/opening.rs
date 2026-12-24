@@ -34,7 +34,7 @@ impl Start {
         let tasks = TaskFolder::open();
         tasks.staffed();
         Start {
-            staff: Arc::new(KeptStaff::of(Arc::clone(tasks.shared()))),
+            staff: Arc::new(KeptStaff::of(Arc::clone(tasks.shared().reading()))),
             room: Arc::new(Room::opening()),
             tasks,
         }

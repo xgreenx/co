@@ -63,6 +63,7 @@
  * @typedef {object} Chooser what stands in the bar for changing the look
  * @property {(seconds: number, still: boolean) => boolean} step seconds: since the last picture; whether the next one is
  *   wanted at once
+ * @property {() => boolean} decisions whether the decisions are shown as stars
  * @property {() => void} close
  */
 

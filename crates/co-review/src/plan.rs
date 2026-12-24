@@ -12,7 +12,7 @@ use co_core::{
 use co_github::GitHub;
 use co_store::called::called;
 use co_store::roster::{Member, Roster, Session};
-use co_store::store::{Store, StoreError};
+use co_store::store::{ReadStore, StoreError};
 use co_store::task::{Task, TaskFile, Tasks};
 use co_store::{Plan, Row};
 use jiff::civil::Date;
@@ -334,7 +334,7 @@ pub(crate) struct LastPlanned<'a> {
 
 impl<'a> LastPlanned<'a> {
     /// The plan of `task_id` as `store`'s last commit holds it from `co plan`.
-    pub(crate) fn of(store: &Store, task_id: &'a str) -> Result<LastPlanned<'a>, StoreError> {
+    pub(crate) fn of(store: &ReadStore, task_id: &'a str) -> Result<LastPlanned<'a>, StoreError> {
         Ok(LastPlanned {
             task_id,
             text: store.snapshot()?.planned(task_id)?,
@@ -608,14 +608,14 @@ impl Planned {
     }
 }
 
-impl Company<'_> {
+impl<S: AsRef<ReadStore>> Company<'_, S> {
     /// The sessions busy with work of their own, which a freed row is not offered to: each that linked a PR of an open
     /// task that is open and no draft, and each whose take, as the task records it, holds an open row of an open task
     /// that is no longer free. The take record, not the owner cell, names the holder, as one cell may name several
     /// members; a row given back reads free again whatever its last take. `github` says which unsettled PRs are drafts
     /// or settled since; with none, or no answer, each unsettled PR counts. `roster` names each taker's session.
     pub fn busy(&self, roster: &Roster, github: Option<&dyn GitHub>) -> Result<BTreeSet<String>, CompanyError> {
-        let snapshot = self.store.snapshot()?;
+        let snapshot = self.store.as_ref().snapshot()?;
         let listing = snapshot.tasks()?;
         let open: Vec<&Task> = listing.iter().filter(|task| task.open()).collect();
         let linked: Vec<(&PullRequestRef, &str)> = open.iter().flat_map(|task| task.unsettled_links()).collect();
@@ -657,15 +657,15 @@ impl Company<'_> {
     /// What a member hears when it joins a task or its plan rows change: the task, its role, the intake, and its
     /// rows of `plan.md`; `rows`, when given, are those that changed.
     pub fn brief(&self, task_id: &TaskId, member: &str, rows: Option<&[String]>) -> Result<String, CompanyError> {
-        let task = self.store.load(task_id.as_str())?;
-        let folder = self.store.root().join(task_id.as_str());
+        let task = self.store.as_ref().load(task_id.as_str())?;
+        let folder = self.store.as_ref().root().join(task_id.as_str());
         let role = task
             .members
             .get(member)
             .ok_or_else(|| Refusal::new(format!("{member} is no member of {task_id}.")))?;
         let rows = match rows {
             Some(rows) => rows.to_vec(),
-            None => Plan::from(self.store.text(task_id.as_str(), TaskFile::Plan)?.as_str())
+            None => Plan::from(self.store.as_ref().text(task_id.as_str(), TaskFile::Plan)?.as_str())
                 .rows_naming(task.names.get(member).map_or("", String::as_str)),
         };
         let part = match rows.is_empty() {
@@ -689,7 +689,7 @@ impl Company<'_> {
     /// What a member hears when rows of `plan.md` that name it change and none is new to it: those rows.
     pub fn rows_changed(&self, task: &Task, rows: &[String]) -> String {
         let task_id = &task.id;
-        let plan = self.store.root().join(task_id).join(HandFile::Plan.name());
+        let plan = self.store.as_ref().root().join(task_id).join(HandFile::Plan.name());
         format!(
             "{task_id}: your rows of {} changed:\n{}",
             plan.display(),

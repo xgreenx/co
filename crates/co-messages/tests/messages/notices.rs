@@ -24,7 +24,7 @@ use co_messages::msg::notices::{NoticeError, WakeNotices, WatcherSends};
 use co_store::called::called;
 use co_store::publish::Stall;
 use co_store::roster::Directory;
-use co_store::store::{Store, Writers};
+use co_store::store::ReadStore;
 use jiff::Timestamp;
 use serde_json::value::to_raw_value;
 use tempfile::TempDir;
@@ -195,7 +195,7 @@ impl Desk {
                 directory: Arc::new(directory()),
             })),
             clock: Arc::new(Stopped),
-            store: Arc::new(Store::folder(folder.path().join("tasks"))),
+            store: Arc::new(ReadStore::folder(folder.path().join("tasks"))),
             publish_log: folder.path().join("publish.log"),
             told: Arc::default(),
         };
@@ -566,7 +566,7 @@ fn unpublished_since(at: &str) -> Desk {
         .output()
         .unwrap_or_else(|e| panic!("{e}"));
     assert!(done.status.success(), "{}", String::from_utf8_lossy(&done.stderr));
-    desk.notices.store = Arc::new(Store::branch(root, Writers::Any, co_core::System::default()));
+    desk.notices.store = Arc::new(ReadStore::branch(root, co_core::System::default()));
     desk
 }
 
