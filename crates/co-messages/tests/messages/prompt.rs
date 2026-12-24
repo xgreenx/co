@@ -13,7 +13,7 @@ use std::thread;
 use std::time::Duration;
 
 use co_core::daemon::{Caller, Handler, Reply, Route};
-use co_core::{At, Clock, CompanySession, HookRoom, Refusal, TaskId};
+use co_core::{At, Clock, CompanySession, HookRoom, MemberName, Refusal, RunRef, TaskId};
 use co_fixtures::member_name;
 use co_messages::answer::{Answer, Asking, Identify, Served};
 use co_messages::envelope::{
@@ -25,7 +25,7 @@ use co_messages::messages::record::{Record, Sent, Switch};
 use co_messages::messages::room::Room;
 use co_messages::msg::begun::Begun;
 use co_messages::msg::delivered::{Delivered, Deliveries, Underway};
-use co_messages::msg::prompt::{DELIVERED, Prompting, WAKE_HOLD};
+use co_messages::msg::prompt::{DELIVERED, Prompting, Starts, WAKE_HOLD};
 use co_messages::msg::reads::Reading;
 use co_messages::msg::wait::{GRACE, Heard, Hearing, Wait};
 use co_messages::queue::{Item, OpenRoute, Owing};
@@ -114,6 +114,13 @@ fn directory() -> Directory {
 }
 
 struct Fixed(Reach);
+
+/// Hears of no run.
+struct Untold;
+
+impl Starts for Untold {
+    fn started(&self, _: &MemberName, _: &BTreeSet<RunRef>) {}
+}
 
 impl Staff for Fixed {
     fn reach(&self) -> Result<Reach, Refusal> {
@@ -249,6 +256,7 @@ fn post_ask(conversation: &str, room: HookRoom) -> PostAsk {
         conversation: Some(conversation.parse().unwrap_or_else(|e| panic!("{e}"))),
         room,
         requests: BTreeSet::new(),
+        runs: BTreeSet::new(),
     }
 }
 
@@ -325,6 +333,7 @@ impl Desk {
             hearing,
             deliveries: Arc::clone(&self.deliveries),
             begun: Arc::clone(&self.begun),
+            starts: Arc::new(Untold),
             clock: Arc::new(Stopped(at)),
         }
     }
@@ -618,6 +627,21 @@ fn a_prompt_and_a_post_each_read_the_company_once_however_many_lines() {
         [id(1), id(2), id(3)]
     );
     assert_eq!(counting.looks.load(Ordering::SeqCst), 2, "one look for the post");
+}
+
+/// Break: ask for the view of the company before the unread messages, and every call of a member with nothing to read
+/// judges its stop from all the conversations.
+#[test]
+fn a_post_with_nothing_unread_never_looks_at_the_company() {
+    let desk = Desk::new(&[sent(1, LEAD, QUIET, "PR 9 is ready for you.")]);
+    let counting = Arc::new(Counting {
+        ear: desk.ear,
+        looks: AtomicU32::new(0),
+    });
+    assert_eq!(desk.post_heard(As(SECOND), now(), counting.clone()), [id(1)]);
+    assert_eq!(counting.looks.load(Ordering::SeqCst), 1, "one look for the message");
+    assert!(desk.post_heard(As(SECOND), now(), counting.clone()).is_empty());
+    assert_eq!(counting.looks.load(Ordering::SeqCst), 1, "none once it is on its way");
 }
 
 /// Python: `math.ceil(first prompting's sent_at + quiet - now)`; the mod sleeps it and asks again.
@@ -928,6 +952,7 @@ fn an_ask_naming_a_session_is_refused() {
             conversation: Some(conversation()),
             room: HookRoom::hook(),
             requests: BTreeSet::new(),
+            runs: BTreeSet::new(),
         },
         session: "local_7d0c1f9e-5b2a-4c3d-8e4f-000000000000",
     };

@@ -124,10 +124,10 @@ impl Case {
         self.git(&[&author[..], &["commit", "-q", "-m", "engine"]].concat());
         let commit = self.git(&["rev-parse", "HEAD"]);
         let runs = format!(
-            r#"{{"workflow_runs":[{{"id":7,"html_url":"https://github.com/ada/engine/actions/runs/7","path":".github/workflows/ci.yml","head_repository":{{"full_name":"ada/engine"}},"head_branch":"brakes","head_sha":"{commit}","event":"pull_request","status":"completed","conclusion":"{conclusion}","run_attempt":1,"run_started_at":"2026-12-17T10:00:00Z"}}]}}"#
+            r#"{{"workflow_runs":[{{"id":7,"html_url":"https://github.com/ada/engine/actions/runs/7","path":".github/workflows/ci.yml","head_repository":{{"full_name":"ada/engine"}},"head_branch":"brakes","head_sha":"{commit}","event":"pull_request","status":"completed","conclusion":"{conclusion}","run_attempt":1,"run_started_at":"2026-12-17T10:00:00Z","updated_at":"2026-12-17T10:00:00Z"}}]}}"#
         );
         let jobs = format!(
-            r#"{{"jobs":[{{"id":8,"name":"ci","conclusion":"{conclusion}","run_attempt":1,"runner_id":1}},{{"id":9,"name":"Lint","conclusion":"{conclusion}","run_attempt":1,"runner_id":1}}]}}"#
+            r#"{{"jobs":[{{"id":8,"name":"ci","status":"completed","conclusion":"{conclusion}","run_attempt":1,"runner_id":1}},{{"id":9,"name":"Lint","status":"completed","conclusion":"{conclusion}","run_attempt":1,"runner_id":1}}]}}"#
         );
         let script = [
             "#!/bin/sh".to_owned(),

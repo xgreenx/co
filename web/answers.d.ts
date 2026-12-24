@@ -22,6 +22,10 @@ export interface Task {
   orbit: Orbit | null
   /** Since when it is on that orbit. */
   placed: string | null
+  /** Since when nothing new starts in it; none while it goes on. */
+  paused: string | null
+  /** Whether only its critical requests need the owner. */
+  merges_without_owner: boolean
   rows: Row[]
   /** How many rows of its plan are done; none for a plan without rows. */
   filled: { done: number; all: number } | null
@@ -125,8 +129,6 @@ export interface Item {
 
 /** Where a button stands. */
 export type Stand =
-  /** GitHub has not said yet, or not for long. */
-  | { is: 'unread' }
   | ({ is: 'ready' } & Ready)
   /** Pressed in a list, where it waits for its turn. */
   | { is: 'listed'; list: number }
@@ -150,28 +152,64 @@ export interface Shown {
   words: string
   /** Every part of what the press does. A long one goes on in the next of the same name. */
   facts: { name: string; text: string }[]
-  /** What still has to be read, as a red check. */
+  /** What is good to know before a press, as a red check. */
   notes: string[]
-  /** The second question, where one press isn't enough. */
-  again: string | null
+  /** When its last press failed. */
+  failed?: string | null
 }
 
 /** What the page sends; each names the item it is about. */
 export type Sent =
   | ({ send: 'press' } & Press)
-  /** Several at once, in this order. */
-  | { send: 'press_list'; items: number[]; mark: string }
+  /** Several at once, in this order, each at the mark of what was read. */
+  | { send: 'press_list'; items: { item: number; mark: string }[] }
   /** Run the item a list stopped at, as it was read now, then the rest. */
   | { send: 'go_on'; list: number; press: Press }
+  /** The sentence of a word; nothing is written down. */
+  | { send: 'ask'; word: Word }
+  | ({ send: 'word' } & WordSent)
   /** Leave the item a list stopped at, and run the rest. */
   | { send: 'skip'; list: number; item: number }
   /** Start no more of a list. */
   | { send: 'end'; list: number }
 
-/** `press.ask`: the question for several, with each of them in full, in the order they run. */
-export interface ReadyList {
-  shown: { again: string; items: { item: number; shown: Shown }[] }
+/** What the owner says with a form. */
+export type Word =
+  | { says: 'answer'; item: number; mark: string; text: string }
+  | { says: 'task'; text: string }
+  | { says: 'line'; to: string; text: string }
+  | { says: 'staff'; role: string; more: boolean }
+  | { says: 'assign'; member: string; task: string }
+  | { says: 'orbit'; task: string; to: Orbit }
+  | { says: 'stop' }
+  /** Ends a stop of all work. */
+  | { says: 'go_on' }
+  | { says: 'later'; item: number; until: string }
+  /** Whether only critical requests of the task need the owner. */
+  | { says: 'free'; task: string; on: boolean }
+  | { says: 'pause'; task: string; on: boolean }
+  /** Whether this machine builds one thing at a time. */
+  | { says: 'quiet'; on: boolean }
+  /** Sets back what stood there before the named word. */
+  | { says: 'undo'; word: string }
+
+/** A word as it goes out, with the mark of the sentence the server gave for it. */
+export interface WordSent {
+  /** The number this page drew for the form. */
+  form: string
+  word: Word
+  /** The digest of that sentence. */
   mark: string
+}
+
+/** A refusal is one line for the owner. */
+export type AskedWord = { ask: { sentence: string; mark: string } } | Refused
+/** `undoable`: whether it can be taken back; the others have reached somebody by then. */
+export type SaidWord = { said: { id: string; sentence: string; undoable: boolean } } | Refused
+
+/** A press that began nothing, and why. */
+export interface Refused {
+  refused: string
 }
 
 /** Several that were pressed at once: one runs after the other, and the first that is not done stops them. */
@@ -186,8 +224,6 @@ export interface Press {
   item: number
   /** The mark of what was read. */
   mark: string
-  /** Whether the second question had a yes. */
-  again: boolean
 }
 
 /** An open blocker to the owner. */
@@ -258,6 +294,14 @@ export interface Member {
   state: 'working' | 'idle' | 'headless' | 'down' | 'off'
   /** Since when it works or idles. */
   since: string | null
+}
+
+/** `page.switches`: what the owner turned off for the whole company. */
+export interface Switches {
+  /** Since when all work stands still; none while it goes on. */
+  stopped: string | null
+  /** Since when this machine builds one thing at a time; none at all where it can't. */
+  quiet: { since: string | null } | null
 }
 
 /** `page.notes`: what the members learned. */
@@ -375,6 +419,52 @@ export type Act = { id: string; at: string } & (
   | { act: 'moon'; task: string; pr: string; what: 'linked' | 'approved' | 'returned' | 'open' | 'merged' | 'closed' }
 )
 
+/** `page.deploys`: a task's deployments that go on, the one that started last first, then the last one that ended. */
+export interface Deploys {
+  deploys: Deploy[]
+}
+
+/** One deployment. */
+export interface Deploy {
+  /** The link of its run. */
+  run: string
+  name: string
+  started: string
+  stands:
+    | { kind: 'goes' }
+    /** For a person's approval. */
+    | { kind: 'waits'; step: string | null }
+    | { kind: 'ended'; how: Conclusion; at: string }
+  /** When it is expected to end; past once it takes longer. Null while it waits, or while too few like it passed. */
+  ends: string | null
+  /** How many steps it is expected to have: `steps` holds a step only once its turn came. */
+  of: number | null
+  /** Empty once it ended. */
+  steps: DeployStep[]
+}
+
+/** One step of a deployment. How long it took: from `started` to `ended`, without a wait for a person. */
+export interface DeployStep {
+  /** Null where the page may not show it. */
+  name: string | null
+  stands: { kind: 'queued' } | { kind: 'goes' } | { kind: 'waits' } | { kind: 'ended'; how: Conclusion }
+  started: string | null
+  ended: string | null
+  /** When it is expected to end, while it goes on; past once it takes longer. */
+  ends: string | null
+}
+
+/** How a run or a step ended, in GitHub's words. */
+export type Conclusion =
+  | 'success'
+  | 'failure'
+  | 'neutral'
+  | 'cancelled'
+  | 'skipped'
+  | 'timed_out'
+  | 'action_required'
+  | (string & {})
+
 /** `page.follow`: a mark for each part, which moves when the part does. */
 export interface Marks {
   started: string
@@ -385,6 +475,7 @@ export interface Marks {
   prs: number
   unnamed: number
   quiet: number
+  deploys: number
 }
 
 /**
@@ -397,18 +488,20 @@ export interface Routes {
   'page.members': Members
   'page.notes': Notes
   'page.roles': Roles
+  'page.switches': Switches
   'page.wishes': Wishes
   'page.look': PageLook
   'versions.read': Versions
   'msg.traffic': Moves
   'page.day': Day
   'page.follow': Marks
-  'press.ask': ReadyList
+  'page.deploys': Deploys
 }
 
 /** A part of the page: its answer, or none when its route gave none. */
 export interface Parts {
   tasks?: Tasks | null
+  switches?: Switches | null
   waits?: Waits | null
   members?: Members | null
   /** The messages, and since when they are counted. */
@@ -517,6 +610,8 @@ export interface Shape {
   update(parts: Parts): void
   /** Where it shows the members, each new answer on what they do. */
   live?(life: Life): void
+  /** Shows what one task did in a playback; without a beat, that none is told. */
+  tell?(beat?: { task: string; acts: Act[] }): void
   close(): void
 }
 

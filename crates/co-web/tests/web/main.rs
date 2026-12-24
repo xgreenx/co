@@ -15,7 +15,7 @@ use co_core::{PageLook, Site};
 use co_messages::button::{Sent, Stand};
 use co_messages::door::{EnterRoute, Entered, Knock, KnockRoute, Knocked, Look, LookRoute, Pass};
 use co_messages::envelope::Seq;
-use co_messages::msg::press::routes::{Became, FromBrowser, PressRoute, ReadListRoute};
+use co_messages::msg::press::routes::{Became, FromBrowser, PressRoute};
 use co_messages::traffic::{Moves, Start, TrafficRoute};
 use co_messages::word::LONGEST;
 use co_page::day::{Ask, Day, DayRoute};
@@ -186,13 +186,14 @@ fn marks(moves: u64) -> Marks {
         prs: 0,
         unnamed: 1,
         quiet: 0,
+        deploys: 0,
     }
 }
 
 /// The question of a page that holds the marks after `moves` changes.
 fn follows(moves: u64) -> String {
     format!(
-        "/answers/page.follow?started=2026-05-04T09%3A00%3A00%2B00%3A00&mail=7&store={moves}&staff=0&waits=3&prs=0&unnamed=1&quiet=0"
+        "/answers/page.follow?started=2026-05-04T09%3A00%3A00%2B00%3A00&mail=7&store={moves}&staff=0&waits=3&prs=0&unnamed=1&quiet=0&deploys=0"
     )
 }
 
@@ -668,7 +669,7 @@ fn a_press_brings_its_own_pass_and_the_daemon_says_whether_it_is_good() {
     let longest = "\u{1f3a8}".repeat(LONGEST);
     for body in [
         &format!(r#"{{"send":"ask","word":{{"says":"task","text":"{longest}"}}}}"#),
-        &format!(r#"{{"send":"press","item":4,"mark":"{mark}","again":true}}"#),
+        &format!(r#"{{"send":"press","item":4,"mark":"{mark}"}}"#),
         end,
     ] {
         let answer = page.post("/press", &own, body);
@@ -715,28 +716,6 @@ fn a_press_brings_its_own_pass_and_the_daemon_says_whether_it_is_good() {
         assert_eq!(answer.status, format!("HTTP/1.1 {status}"));
         assert!(!answer.body.contains("item 4"), "{}", answer.body);
     }
-}
-
-/// Break: sort the numbers, or drop one that is none, and the owner reads another list than he chose.
-#[test]
-fn the_items_of_a_list_are_asked_about_in_the_order_they_were_chosen() {
-    let refused = Reply::<<ReadListRoute as Route>::Answer>::Refused("no list".to_owned());
-    let company = Company::default().replies::<ReadListRoute>(&refused);
-    let page = Page::of(company.clone());
-    page.get("/answers/press.ask?items=4%2C2,7");
-    assert_eq!(company.asked::<ReadListRoute>(), [[4, 2, 7]]);
-    for query in [
-        "",
-        "?items=",
-        "?items=4,x",
-        "?items=4,,2",
-        "?items=-1",
-        "?items=4&mark=a",
-    ] {
-        let answer = page.get(&format!("/answers/press.ask{query}"));
-        assert_eq!(answer.status, "HTTP/1.1 400 Bad Request", "{query}");
-    }
-    assert!(company.asked::<ReadListRoute>().is_empty());
 }
 
 /// Break: send the headers with the files alone, and a refusal can be framed or cached.
@@ -962,8 +941,8 @@ fn a_question_that_does_not_fit_its_route_is_refused_without_its_words() {
         "msg.traffic",
         "msg.traffic?since=2026-05-04T09:30:00%2B00:00&after=M-000001",
         "page.follow?store=1",
-        "page.follow?started=2026-05-04T09:00:00%2B00:00&mail=7&store=-1&staff=0&waits=3&prs=0&unnamed=1&quiet=0",
-        "page.follow?started=2026-05-04T09:00:00%2B00:00&mail=7&store=1&staff=0&waits=3&prs=0&unnamed=1&quiet=0&poll=9",
+        "page.follow?started=2026-05-04T09:00:00%2B00:00&mail=7&store=-1&staff=0&waits=3&prs=0&unnamed=1&quiet=0&deploys=0",
+        "page.follow?started=2026-05-04T09:00:00%2B00:00&mail=7&store=1&staff=0&waits=3&prs=0&unnamed=1&quiet=0&deploys=0&poll=9",
     ] {
         let answer = page.get(&format!("/answers/{question}"));
         assert_eq!(
@@ -1056,18 +1035,14 @@ fn one_page_too_many_is_told_so_and_a_failed_ask_ends_the_wait_of_all() {
 }
 
 /// Breaks, each in turn: keep the copies when the marks move, and a page that a change woke draws what stood before it;
-/// copy what is read before a press, and one that was refused as changed is offered the same mark again; or keep the
-/// copies when the page sent something, and it reads its own word as not there.
+/// or keep the copies when the page sent something, and it reads its own word as not there.
 #[test]
 fn what_one_page_read_serves_the_others_until_something_changes() {
     let standing = Standing {
         tasks: Vec::new(),
         unread: 0,
     };
-    let refused = Reply::<<ReadListRoute as Route>::Answer>::Refused("no list".to_owned());
-    let company = Company::default()
-        .replies::<TasksRoute>(&Reply::Answer(standing))
-        .replies::<ReadListRoute>(&refused);
+    let company = Company::default().replies::<TasksRoute>(&Reply::Answer(standing));
     let (daemon, asks, reply) = Waits::new(company.clone());
     let page = Page::of(daemon);
     let reads = || {
@@ -1090,9 +1065,6 @@ fn what_one_page_read_serves_the_others_until_something_changes() {
         let woken = scope.spawn(|| page.get(&follows(1)));
         asks.recv().expect("the next ask");
         assert_eq!(reads(), 1);
-        page.get("/answers/press.ask?items=4");
-        page.get("/answers/press.ask?items=4");
-        assert_eq!(company.asked::<ReadListRoute>().len(), 2);
         let own = format!("{}Press-Pass: {}\r\n", cookie(), "c".repeat(64));
         page.post("/press", &cookie(), r#"{"send":"end","list":3}"#);
         assert_eq!(reads(), 0, "a sender without a pass makes nobody read again");

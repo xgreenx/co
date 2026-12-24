@@ -37,6 +37,7 @@ use co_messages::msg::begun::Begun;
 use co_messages::msg::notices::WatcherSends;
 use co_messages::queue::QueueCheck;
 use co_messages::server::Server;
+use co_messages::underway::Underway;
 use co_reader::{ReaderToml, ReportReader};
 use co_review::company::Company;
 use co_review::holds::Untold;
@@ -54,6 +55,7 @@ use co_usage::{Places, Tally};
 use co_watch::alertwatch::{AlertSource, DailyLine, Kubectl, SiteAlerts};
 use co_watch::approved::Approved;
 use co_watch::checks::{Check, Checks};
+use co_watch::deploys::{DeployRow, Deploys, Heard, RunNews};
 use co_watch::diskspace::{DiskOf, DiskSpace};
 use co_watch::drillwatch::DrillWatch;
 use co_watch::duerows::DueRows;
@@ -79,7 +81,7 @@ use super::msg::ring::Machine;
 use hearing::StoreHearing;
 use present::Present;
 use pressing::Tended;
-use routes::Routes;
+use routes::{Deploying, Routes};
 use spent::TallySpending;
 use staffed::StoreStaffed;
 
@@ -99,6 +101,8 @@ const CHECKS: &str = "build/checks.toml";
 const BUDGET: &str = "build/budget.toml";
 /// The workflows whose failed and recovered runs the run watch tells, in the main checkout.
 const RUNS: &str = "build/runs.toml";
+/// The workflows whose runs deploy something, in the main checkout.
+const DEPLOYS: &str = "build/deploys.toml";
 /// The settings folder of the main checkout, whose roles name their weekly runs.
 const BUILD: &str = "build";
 /// How long the read of the tasks branch's commit may take.
@@ -296,6 +300,11 @@ struct Shared {
     tally: Arc<Tally>,
     /// Which asks their members have begun, as the routes mark them.
     begun: Arc<Begun>,
+    /// The workflows whose runs deploy something, and what the routes heard of their runs.
+    deploys: Vec<DeployRow>,
+    runs: Heard,
+    /// Those that go on, for the page.
+    underway: Arc<Underway>,
 }
 
 /// A store and the folders its daemon keeps for it. Its state, its socket, and the session records and transcripts it
@@ -391,13 +400,24 @@ impl Daemon {
         let (arriving, arrived) = mpsc::sync_channel(1);
         let (missing, missed) = mpsc::sync_channel(1);
         let screens = self.screens(Arc::clone(&kept), Arc::clone(&room));
-        let routes = Routes::of(self, Arc::clone(&room), Arc::clone(&kept), Arc::clone(&screens))?;
+        let deploys = self.deploys();
+        let underway = Arc::new(Underway::of(Arc::clone(&room)));
+        let (news, runs) = RunNews::of(&deploys, Arc::clone(&underway));
+        let deploying = Deploying {
+            news: Arc::new(news),
+            underway: Arc::clone(&underway),
+        };
+        let staff = Arc::clone(&kept);
+        let routes = Routes::of(self, Arc::clone(&room), staff, Arc::clone(&screens), deploying)?;
         let (server, tended) = routes.server(Arc::clone(&tally), arriving, missing)?;
         let shared = Shared {
             kept,
             screens,
             tally: Arc::clone(&tally),
             begun: routes.begun(),
+            deploys,
+            runs,
+            underway,
         };
         let duties = self.duties(&room, shared)?;
         let moves = Moves::start(Arc::clone(&room), self.sources()?)
@@ -653,6 +673,9 @@ impl Daemon {
             screens,
             tally,
             begun,
+            deploys,
+            runs,
+            underway,
         } = shared;
         let runner: Arc<dyn CommandRunner + Send + Sync> = Arc::new(System::default());
         let clock = Arc::new(SystemClock);
@@ -738,6 +761,19 @@ impl Daemon {
         };
         running.start(&duties, approved).map_err(started)?;
         running.start(&duties, DrillWatch::of(&self.home)).map_err(started)?;
+        if !deploys.is_empty() {
+            let deploys = Deploys {
+                rows: deploys,
+                github: self.github(),
+                staffed: StoreStaffed::of(&self.home, Arc::clone(&kept), store.clone()),
+                staff: Arc::clone(&kept),
+                store: store.clone(),
+                routing: self.config.routing.clone(),
+                heard: runs,
+                underway,
+            };
+            running.start(&duties, deploys).map_err(started)?;
+        }
         running
             .start(&duties, DueReminders { store: store.clone() })
             .map_err(started)?;
@@ -775,6 +811,18 @@ impl Daemon {
             running.start(&duties, Power { supply }).map_err(started)?;
         }
         Ok(Some(running))
+    }
+
+    /// The workflows whose runs deploy something, for the company's daemon alone; none, with the reason logged, where
+    /// the file does not read.
+    fn deploys(&self) -> Vec<DeployRow> {
+        if !self.company {
+            return Vec::new();
+        }
+        DeployRow::load(&self.main.join(DEPLOYS)).unwrap_or_else(|error| {
+            tracing::error!(%error, "co daemon: the deployments are not followed");
+            Vec::new()
+        })
     }
 
     /// The judge of what the owner's page shows, over the main checkout's `page.toml` as it stands at each ask.

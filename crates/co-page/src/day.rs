@@ -334,6 +334,7 @@ impl Reader {
             | Body::Ran(_)
             | Body::WindowGranted(_)
             | Body::DispatchStarted(_)
+            | Body::Deployed(_)
             | Body::ActGranted(_)
             | Body::LastRows(_) => return None,
         })

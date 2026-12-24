@@ -62,6 +62,8 @@ export function fill(card, task, all, close) {
   /** @type {HTMLElement[]} */
   const parts = [el('div', 'head', title, button)]
   if (task.goal) parts.push(el('p', 'quiet', task.goal))
+  if (task.paused) parts.push(el('p', '', `Paused since ${moment(task.paused)}: nothing new starts in it.`))
+  if (!task.merges_without_owner) parts.push(el('p', '', 'Each of its requests waits for your yes.'))
   if (task.filled) {
     const { done, all } = task.filled
     const bar = el('div', 'bar', el('i', ''))

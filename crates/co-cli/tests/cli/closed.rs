@@ -7,6 +7,7 @@ use std::ffi::OsString;
 use std::fs;
 use std::path::Path;
 use std::process::ExitCode;
+use std::time::{Duration, Instant};
 
 use co_cli::cmd::hook::write::WriteHook;
 use co_cli::{Company, Context};
@@ -18,7 +19,8 @@ use tempfile::TempDir;
 type Outcome = Result<(), Box<dyn Error>>;
 
 /// One path closed to reading and one to a change alone, beside a rule that closes no path.
-const SETTINGS: &str = r#"{"permissions":{"deny":["Read(~/.vault/**)","Edit(/ledger/*.toml)","SomeTool"]}}"#;
+const SETTINGS: &str =
+    r#"{"permissions":{"deny":["Read(~/.vault/**)","Read(~/.keyrc)","Edit(/ledger/*.toml)","SomeTool"]}}"#;
 
 /// A home, a company's checkout and a store of one developer.
 struct Desk {
@@ -66,6 +68,15 @@ impl Desk {
     }
 
     fn answer_in(&self, cwd: &Path, line: &str) -> Result<Option<Decision>, Box<dyn Error>> {
+        self.answer_to(
+            "Bash",
+            cwd,
+            &format!(r#"{{"command":{}}}"#, serde_json::to_string(line)?),
+        )
+    }
+
+    /// What the hook answers to a call of `tool` with `input` in a session that stands in `cwd`.
+    fn answer_to(&self, tool: &str, cwd: &Path, input: &str) -> Result<Option<Decision>, Box<dyn Error>> {
         let env = Env(BTreeMap::from(
             [
                 ("HOME", self.home.path().as_os_str()),
@@ -79,10 +90,9 @@ impl Desk {
             company: Company::new(&env, Build::at(self.main.path().join("build")), SystemClock),
             out: &mut out,
         };
-        let (cwd, line) = (serde_json::to_string(cwd)?, serde_json::to_string(line)?);
-        let input = format!(
-            r#"{{"hook_event_name":"PreToolUse","cwd":{cwd},"tool_name":"Bash","tool_input":{{"command":{line}}}}}"#
-        );
+        let cwd = serde_json::to_string(cwd)?;
+        let input =
+            format!(r#"{{"hook_event_name":"PreToolUse","cwd":{cwd},"tool_name":"{tool}","tool_input":{input}}}"#);
         assert_eq!(WriteHook {}.answer(&mut ctx, &input), Ok(ExitCode::SUCCESS));
         if out.is_empty() {
             return Ok(None);
@@ -118,7 +128,7 @@ struct Given {
     command: String,
 }
 
-/// Break: take one way of naming a path out of `Look`.
+/// Breaks: take one way of naming a path out of `Look`, or keep a heredoc's operator in the line that is read again.
 #[test]
 fn a_line_that_names_a_path_closed_to_reading_is_refused() -> Outcome {
     let desk = Desk::open(SETTINGS)?;
@@ -173,9 +183,67 @@ fn a_line_that_names_a_path_closed_to_reading_is_refused() -> Outcome {
         "VAULT=~/.vault program",
         "CI=1 VAULT=$HOME/.vault/a program",
         "export VAULT=~/.vault",
+        "cd; cat .vault/a",
+        "cd && cat .vault/a",
+        "cat<~/.vault/a",
+        "<~/.vault/a cat",
+        "< ~/.vault/a cat",
+        "~/.vault/a",
+        "cat ~/.VAULT/a",
+        "cat <<<\"$(cat ~/.vault/a)\"",
+        "cat ~/\\.vault/a",
+        "cat ~//.vault/a",
+        "cat ~/./.vault/a",
+        "cat ~/\".vault\"/a",
+        "cat \"$HOME\"/.vault/a",
+        "cat \"$(echo ~)/.vault/a\"",
+        "echo a # it's\ncat ~/.vault/a",
+        "if true; then cat ~/.vault/a; fi",
+        "echo ~/.vault/a | xargs cat",
+        "echo ~/.vault/*",
+        "cat $(echo ~/.vault/a)",
+        "grep -A 3 key ~/.vault/a",
+        "grep -e key ~/.vault/a",
+        "grep -rnA3 key ~/.vault",
+        "grep -f ~/.vault/a notes",
+        "grep --file=$HOME/.vault/a notes",
+        "rg -g '*.md' key ~/.vault",
+        "rg --files ~/.vault | xargs cat",
+        "git log -S key -- ~/.vault/a",
+        "python3 -c \"from pathlib import Path; print((Path.home()/'.vault/a').read_text())\"",
+        "python3 - <<E\nfrom pathlib import Path\np = Path.home() / \".vault\" / \"a\"\nE",
+        "python3 - <<E\nimport os\nopen(os.path.join(os.environ[\"HOME\"], \".vault/a\"))\nE",
+        "node -e \"fs.readFileSync(os.homedir()+'/.vault/a')\"",
+        "node -e \"fs.readFileSync(os.homedir()+'/.keyrc','utf8')\"",
+        "node --eval \"fs.readFileSync(os.homedir()+'/.vault/a')\"",
+        "node --print \"fs.readFileSync(os.homedir()+'/.vault/a')\"",
+        "ruby -e \"puts File.read(Dir.home + '/.vault/a')\"",
+        "rg -r x key ~/.vault",
+        "python3 -c \"open(Path.home()/'.keyrc', 'r')\"",
+        "gh pr comment 5 --body-file - <<E\nhi\nE\ncat ~/.vault/a",
+        "cat <<-'E'\nhi\nE\ncat ~/.vault/a",
+        "echo \"1 << n\"\ncat $HOME/.vault/a",
     ] {
         assert!(desk.refuses(line)?, "runs: {line}");
     }
+    Ok(())
+}
+
+/// Breaks: judge the shell's own tools alone, or read a relative path from the session's folder.
+#[test]
+fn a_command_of_the_apps_terminal_is_judged_in_the_folder_it_names() -> Outcome {
+    let desk = Desk::open(SETTINGS)?;
+    let main = desk.main.path().canonicalize()?;
+    let home = serde_json::to_string(desk.home.path())?;
+    let asked = |input: &str| desk.answer_to("mcp__terminal__run_in_terminal", &main, input);
+    let refused = |answer: Option<Decision>| answer.and_then(|answer| answer.permission_decision);
+    let deny = Some("deny".to_owned());
+    assert_eq!(refused(asked(r#"{"command":"cat ~/.vault/a","title":"a"}"#)?), deny);
+    assert_eq!(
+        refused(asked(&format!(r#"{{"command":"cat .vault/a","cwd":{home}}}"#))?),
+        deny
+    );
+    assert_eq!(asked(r#"{"command":"cat .vault/a"}"#)?, None);
     Ok(())
 }
 
@@ -202,9 +270,59 @@ fn text_for_a_reader_and_a_path_beside_a_closed_one_run() -> Outcome {
         "bash -c 'git commit -m \"see ~/.vault/a\"'",
         "ls ~/{notes,vault}/.vault",
         "find . -name a -exec cat {} +",
+        "grep -rn -A 3 '~/.vault' docs",
+        "grep -rnm5 '~/.vault/a' docs",
+        "grep -rn -e '~/.vault' docs",
+        "grep -rn --regexp='~/.vault' docs",
+        "rg -g '*.md' '~/.vault' docs",
+        "rg -r '' '~/.vault' docs",
+        "rg --replace '' '~/.vault' docs",
+        "co recall '~/.vault'",
+        "git grep -n '~/.vault' -- docs",
+        "git log -S '~/.vault' -- docs",
+        "git log --grep='~/.vault'",
+        "printf '%s\\n' '~/.vault'",
+        "MSG='it is closed (~/.vault/a) to all' tool",
+        "MSG='leave ~/.vault alone' tool",
+        "co recall 'what is ~/.vault for?'",
+        "rsync -a --exclude=.vault ~/notes /tmp/n",
+        "jq '.permissions' s.json | grep -c '~/.vault'",
+        "nc host.vault.internal 22",
+        "cd ~/w; find . -not -path '*/.vault/*'",
+        "cd ~/w && grep -rn '.vault' docs",
+        "sort<notes",
+        "cd - && ls .vault",
     ] {
         assert!(!desk.refuses(line)?, "refused: {line}");
     }
+    Ok(())
+}
+
+/// Breaks: read the commands inside a line however deep they stand, or none below a depth; fill in a value however long
+/// it is; keep each folder a line goes into; or judge a path, or a list in braces, of any length; or copy a
+/// command's words for each of them.
+#[test]
+fn a_long_line_is_judged_in_time() -> Outcome {
+    let desk = Desk::open(SETTINGS)?;
+    let deep = |inner: &str| (0..30).fold(inner.to_owned(), |inner, n| format!("cd d{n}; echo $({inner})"));
+    let started = Instant::now();
+    assert!(desk.refuses(&deep("cat ~/.vault/a"))?);
+    assert!(!desk.refuses(&deep("cat ~/notes"))?);
+    let cells = |n: usize| r#"{"a/b":[1,2,{"c":3}]},"#.repeat(n);
+    for line in [
+        format!("A=aaaaaaaaaa; {}echo $A > notes", "A=$A$A; ".repeat(25)),
+        format!("cat {}a", "a/".repeat(20_000)),
+        "cd a; ".repeat(1_000),
+        format!("ls {}", "{a,b}".repeat(1_000)),
+        format!("curl -d '{}' localhost", cells(500)),
+        format!("ls {}", "a ".repeat(10_000)),
+        format!("ls {}", "bash ".repeat(2_000)),
+    ] {
+        assert!(!desk.refuses(&line)?, "refused: {line:.80}");
+        assert!(desk.refuses(&format!("{line}; cat ~/.vault/a"))?, "runs: {line:.80}");
+    }
+    let took = started.elapsed();
+    assert!(took < Duration::from_secs(5), "{took:?}");
     Ok(())
 }
 

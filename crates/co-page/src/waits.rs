@@ -7,11 +7,11 @@ use co_core::daemon::{Route, Serves};
 use co_core::details::{Details, Hold};
 use co_core::{At, Blocker, Clock, Held, Line, MemberName, Refusal, Repo, Screens, TaskId};
 use co_messages::awaited::{Item, Link};
-use co_messages::button::{Mark, Stand};
+use co_messages::button::Mark;
 use co_messages::members::KeptStaff;
 use co_messages::messages::record::Awaited;
 use co_messages::messages::room::Room;
-use co_messages::msg::buttons::{KeptButtons, LastStand};
+use co_messages::msg::buttons::{KeptButtons, Standing};
 use co_store::task::{Recorded, Task};
 use serde::{Deserialize, Serialize};
 
@@ -40,7 +40,8 @@ pub struct OnOwner {
     pub items: Vec<WaitingItem>,
     /// The open blockers to the owner, task by task.
     pub blockers: Vec<WaitingBlocker>,
-    /// The list of buttons pressed last; empty where none was, or once one of its items was pressed alone after it ended.
+    /// The lists of buttons that were pressed, in their order: each until it ended and another one is pressed, or one of
+    /// its items alone.
     pub lists: Vec<WaitingList>,
     /// How many more items, blockers and lists there are.
     pub hidden: usize,
@@ -194,10 +195,12 @@ impl Serves for OwnerWaits {
             let awaited: Vec<Awaited> = mailroom.awaited_items().cloned().collect();
             let off = mailroom.items().filter(|item| !item.waits(now));
             let off: Vec<(At, u32)> = off.filter_map(|item| Some((item.until?, item.n))).collect();
-            (awaited, off, mailroom.list().cloned())
+            let pressed: Vec<_> = mailroom.lists().cloned().collect();
+            (awaited, off, pressed)
         });
         off.sort();
-        let pressed = pressed.filter(|_| self.buttons.is_some());
+        // Where this daemon takes no press, none of them runs.
+        let pressed = if self.buttons.is_some() { pressed } else { Vec::new() };
         // Outside a read of the staff, as each looks into the mailroom.
         let awaited: Vec<Marked> = awaited
             .into_iter()
@@ -230,8 +233,9 @@ impl Serves for OwnerWaits {
             }));
             let (blockers, hidden_blockers) = shown(index.open().flat_map(|task| reader.to_owner(task)));
             let lists = pressed.iter().map(|kept| {
-                let now = |n: u32| numbered(n).and_then(|marked| marked.stand.as_ref());
-                reader.pressed(kept, now)
+                // Until GitHub is read, a stopped list says why it stopped.
+                let now = |n: u32| numbered(n)?.stand.as_ref().filter(|now| now.told);
+                reader.pressed(kept, |n| now(n).map(|now| &now.stand))
             });
             let (lists, hidden_lists) = shown(lists);
             let broken = index.broken().keys();
@@ -254,7 +258,7 @@ struct Marked {
     awaited: Awaited,
     mark: Mark,
     /// Where its button stands; none without one.
-    stand: Option<LastStand>,
+    stand: Option<Standing>,
 }
 
 impl Marked {
@@ -311,16 +315,12 @@ impl Reader {
             Link::Run(run) => run.repo.clone(),
         }));
         repos.extend(item.button.as_ref().map(|act| act.repo().clone()));
-        let read = stand.as_ref().and_then(|stand| match stand {
-            LastStand::Read(stand) => Some(stand),
-            LastStand::Unread => None,
-        });
         let texts = [item.what.as_str(), item.recommend.as_str()]
             .into_iter()
             .chain(linked.as_deref())
             .chain(by.as_ref().map(MemberName::as_str))
             .chain(item.details.iter().flat_map(Details::texts))
-            .chain(read.into_iter().flat_map(Stand::texts));
+            .chain(stand.iter().flat_map(|now| now.stand.texts()));
         self.nameless(texts, &repos)?;
         let details = item.details.as_ref().map(|details| self.details(details, &repos));
         let button = stand.as_ref().zip(item.button.as_ref());
@@ -333,7 +333,9 @@ impl Reader {
             since: item.at,
             details: details.transpose()?,
             mark: mark.clone(),
-            stand: button.map(|(stand, act)| self.stand(stand, act, &repos)).transpose()?,
+            stand: button
+                .map(|(now, act)| self.stand(&now.stand, act, &repos))
+                .transpose()?,
         })
     }
 

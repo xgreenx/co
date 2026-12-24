@@ -10,10 +10,12 @@ use std::str::FromStr;
 use co_core::{At, Doer, Kind, Lenient, PullRequestRef, Repo, RunRef, Sha};
 use serde::{Deserialize, Deserializer, Serialize};
 
+use crate::act::form::WorkflowRef;
 use crate::github::gh::Sign;
 use crate::{AskAgain, Gh, GitHubError, Login, MergeMethod};
 
 pub(crate) mod doers;
+pub(crate) mod form;
 pub(crate) mod program;
 mod pull_request;
 mod release;
@@ -196,7 +198,8 @@ impl Act {
             Act::Merge { pr, .. } | Act::Approve { pr, .. } => pr.to_string(),
             Act::Rerun { run, .. } | Act::ApproveRun { run, .. } => run.to_string(),
             Act::StartWorkflow { repo, workflow, .. } => {
-                format!("https://github.com/{repo}/actions/workflows/{workflow}")
+                let (repo, file) = (repo.clone(), workflow.clone());
+                WorkflowRef { repo, file }.to_string()
             }
             Act::PublishRelease { repo, .. } => format!("https://github.com/{repo}/releases"),
         }
@@ -310,6 +313,12 @@ pub(crate) trait OnGitHub {
     /// Fills into `before` what stands there; an error where the act can't be done on it. What GitHub still works out
     /// is asked for `again`.
     fn before(&self, github: &Gh, again: AskAgain, before: Before) -> Result<Before, ActError>;
+
+    /// Brings what the act is done on where GitHub takes it, on the account of `sign`, right before [`OnGitHub::send`];
+    /// gives why the act still can't be done.
+    fn prepare(&self, _: &Gh, _: AskAgain, _: Sign<'_>) -> Result<Option<String>, GitHubError> {
+        Ok(None)
+    }
 
     /// What GitHub shows of the act since `before`. `link` is the run that its start gave.
     fn stood(&self, github: &Gh, before: &Before, link: Option<&str>) -> Result<Stood, GitHubError>;

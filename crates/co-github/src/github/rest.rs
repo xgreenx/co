@@ -1,11 +1,11 @@
 //! GitHub's REST answers, each read into the fields co takes from it. A field GitHub leaves null or out where it has
 //! nothing to say is an `Option`; an answer without any other field is refused.
 
-use co_core::{Repo, Sha};
+use co_core::{Conclusion, Repo, Sha};
 use serde::Deserialize;
 use serde::de::IgnoredAny;
 
-use crate::github::actions::{ActionsRun, Conclusion, Issue, JobAttempt, RunEvent, RunStand, RunStatus, WorkflowRun};
+use crate::github::actions::{ActionsRun, Issue, JobAttempt, RunEvent, RunStand, RunStatus, WorkflowRun};
 use crate::github::graphql::{Author, Post};
 use crate::github::pull_request::{Compare, FileDiff, GitHubReview, Note, WrittenBy};
 use crate::github::stamp::Stamp;
@@ -90,6 +90,9 @@ pub(crate) struct Pulled {
     pub(crate) merged_by: Option<Author>,
     /// What GitHub says of its merge; `unknown` while it works that out.
     pub(crate) mergeable_state: String,
+    pub(crate) draft: bool,
+    /// Its id for GraphQL.
+    pub(crate) node_id: String,
     pub(crate) head: CommitName,
     pub(crate) base: BaseName,
 }
@@ -229,6 +232,7 @@ pub(crate) struct Run {
     conclusion: Option<Conclusion>,
     pub(crate) run_attempt: u64,
     run_started_at: Stamp,
+    updated_at: Stamp,
 }
 
 impl Run {
@@ -240,6 +244,7 @@ impl Run {
             head: self.head_sha,
             url: self.html_url,
             started: self.run_started_at.0,
+            changed: self.updated_at.0,
             conclusion: self.conclusion,
             attempt: self.run_attempt,
         }
@@ -322,7 +327,10 @@ pub(crate) struct Jobs {
 pub(crate) struct RunJob {
     pub(crate) id: u64,
     name: String,
+    status: RunStatus,
     conclusion: Option<Conclusion>,
+    started_at: Option<Stamp>,
+    completed_at: Option<Stamp>,
     run_attempt: u64,
     /// None or 0 until a machine takes it.
     runner_id: Option<u64>,
@@ -335,7 +343,10 @@ impl From<RunJob> for JobAttempt {
             name: job.name,
             attempt: job.run_attempt,
             machine: job.runner_id.is_some_and(|runner| runner != 0),
+            status: job.status,
             conclusion: job.conclusion,
+            started: job.started_at.map(|at| at.0),
+            ended: job.completed_at.map(|at| at.0),
         }
     }
 }
