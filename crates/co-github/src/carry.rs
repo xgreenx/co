@@ -220,8 +220,8 @@ type Answers<Q, A> = Mutex<HashMap<Q, (Duration, A)>>;
 struct Read {
     /// The look at each PR that is under way, one at a time: the next finds what it read, a failure too.
     looks: Mutex<HashMap<PullRequestRef, Arc<Mutex<()>>>>,
-    /// Each PR's [`Base`], from one read, or why that read did not tell it. Its lock is held through the read, which is one
-    /// for all the PRs a caller expects.
+    /// Each PR's [`Base`], from one read, or why that read did not tell it. Its lock is held through the read, which is
+    /// one for all the PRs a caller expects.
     bases: Answers<PullRequestRef, Result<Base, Arc<GitHubError>>>,
     heads: Answers<(PullRequestRef, Sha), Vec<Sha>>,
     /// The last failed read of each PR at a commit: until it is asked again, both questions there fail with it.
@@ -373,23 +373,30 @@ impl<'a> Carry<'a> {
     }
 
     /// Keeps what an answer asked for `age` ago tells of `pr`: the parents of its head, and its base where none is kept
-    /// that is still reused, so that every comparison of a pass uses one tip. A PR moved to another branch gets that one
-    /// at once.
+    /// that is still reused, so that every comparison of a pass uses one commit. A base of another branch replaces one
+    /// read before the question at once, and what was read of the PR's earlier heads goes with it.
     pub fn told(&mut self, pr: &PullRequestRef, tips: &Tips, age: Duration) {
-        if self.known.parents(&pr.repo, &tips.head).is_none() {
-            self.known.keep_parents(&pr.repo, &tips.head, &tips.parents);
-        }
-        let now = (self.clock)();
-        let mut bases = self.read.bases.enter();
-        let moved =
-            |kept: &Result<Base, Arc<GitHubError>>| kept.as_ref().is_ok_and(|kept| kept.branch != tips.base.branch);
-        if !bases
-            .get(pr)
-            .is_some_and(|(at, kept)| self.fresh(*at, now) && !moved(kept))
-        {
-            bases.insert(pr.clone(), (now.saturating_sub(age), Ok(tips.base.clone())));
-        }
-        drop(bases);
+        let asked = (self.clock)().saturating_sub(age);
+        self.alone(pr, |carry| {
+            if carry.known.parents(&pr.repo, &tips.head).is_none() {
+                carry.known.keep_parents(&pr.repo, &tips.head, &tips.parents);
+            }
+            let now = (carry.clock)();
+            let mut bases = carry.read.bases.enter();
+            let kept = bases.get(pr);
+            let named = kept.and_then(|(_, kept)| kept.as_ref().ok()).map(|kept| &kept.branch);
+            let same = named == Some(&tips.base.branch);
+            let moved = named.is_some() && !same;
+            if kept.is_some_and(|(at, _)| carry.fresh(*at, now) && !(moved && *at <= asked)) {
+                return;
+            }
+            bases.insert(pr.clone(), (asked, Ok(tips.base.clone())));
+            drop(bases);
+            if !same {
+                carry.read.heads.enter().retain(|(of, _), _| of != pr);
+                carry.read.failed.enter().retain(|(of, _), _| of != pr);
+            }
+        });
     }
 
     /// Whether an answer read at `at` is reused at `now`.
@@ -600,9 +607,10 @@ impl<'a> Carry<'a> {
         Ok(judged)
     }
 
-    /// Whether a verdict given at another commit read the PR's own lines as they are at `sha`, against the base
-    /// GitHub compares it with now, which can lag behind the branch's tip ([`Base::tip`]): against the base it was given on (`same`), or against a PR below that has merged since
-    /// (`landed`). A verdict with no recorded base tip, or an answer without those lines, is no.
+    /// Whether a verdict given at another commit read the PR's own lines as they are at `sha`, against the base GitHub
+    /// compares it with now, which can lag behind the branch's tip ([`Base::tip`]): against the base it was given on
+    /// (`same`), or against a PR below that has merged since (`landed`). A verdict with no recorded base tip, or an
+    /// answer without those lines, is no.
     pub fn kept(&mut self, pr: &PullRequestRef, sha: &Sha, verdict: &Verdict) -> Result<bool, CarryError> {
         let Some(given) = &verdict.sha else {
             return Ok(false);

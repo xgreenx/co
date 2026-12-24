@@ -529,6 +529,45 @@ mod told {
         assert!(!carry.on_base(&pull(URL), &on_tip).expect("GitHub answers"));
     }
 
+    /// Earlier heads are judged by the present base. Break: keep them when the branch changes.
+    #[test]
+    fn earlier_heads_are_judged_by_the_present_base() {
+        let mut case = Case::new("earlier_heads_are_judged_by_the_present_base");
+        let a = case.change(GATE_PY, 3, "x = 1", "the PR's line");
+        let m = case.main_moves("main moved");
+        let b = case.merge_base(&[]);
+        case.head(&b);
+        case.git(&["branch", "release", &case.fork]);
+        let mut carry = Carry::new(&case.github, case.known(), Carry::monotonic());
+        let mut now = tips(&b, &a, &m);
+        now.parents.push(commit_id(&m));
+        carry.told(&pull(URL), &now, Duration::ZERO);
+        let heads = |carry: &mut Carry<'_>| carry.heads(&pull(URL), &commit_id(&b)).expect("GitHub answers");
+        assert_eq!(heads(&mut carry), [commit_id(&a)]);
+        now.base = Base {
+            branch: "release".to_owned(),
+            tip: commit_id(&case.fork),
+        };
+        carry.told(&pull(URL), &now, Duration::ZERO);
+        assert!(heads(&mut carry).is_empty());
+    }
+
+    /// An answer asked for before the kept one was read tells of an older moment. Break: let it replace the newer one.
+    #[test]
+    fn a_branch_asked_for_before_the_kept_one_was_read_replaces_nothing() {
+        let mut case = Case::new("a_branch_asked_for_before_the_kept_one_was_read_replaces_nothing");
+        let head = case.change(GATE_PY, 9, "x = 1", "the PR's line");
+        let tip = case.main_moves("main moved");
+        case.based(&head, &tip);
+        let mut carry = Carry::new(&case.github, case.known(), Box::new(|| FRESH));
+        carry.told(&pull(URL), &tips(&head, &case.fork, &tip), Duration::ZERO);
+        let mut older = tips(&head, &case.fork, &case.fork);
+        older.base.branch = "release".to_owned();
+        carry.told(&pull(URL), &older, Duration::from_secs(1));
+        let on_tip = verdict(&head, Some(&tip));
+        assert!(carry.on_base(&pull(URL), &on_tip).expect("GitHub answers"));
+    }
+
     fn tips(head: &str, parent: &str, tip: &str) -> Tips {
         Tips {
             base: Base {
