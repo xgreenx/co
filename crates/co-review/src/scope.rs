@@ -126,6 +126,11 @@ impl Scopes {
         build.read_if_there(SCOPES)
     }
 
+    /// Whether one of them is `name`.
+    pub fn holds(&self, name: &ScopeName) -> bool {
+        self.scope.iter().any(|scope| scope.name == *name)
+    }
+
     /// Whether a scope reads the file at `path`.
     pub fn reads(&self, path: &str) -> bool {
         self.scope.iter().any(|scope| scope.reads(path, &self.skip))

@@ -1,16 +1,18 @@
 //! `answers.jsonl` in a task's folder: what the author of a pull request was asked at each head, what it answered, and
 //! how a reviewer judged each answer. [`AnswerLog`] tells from it what is open at a head.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fmt;
 
 use co_core::{At, PullRequestRef, Sha, checked_text};
 use co_ledger::LogError;
 use co_store::log::TaskRow;
 use co_store::task::{TaskFile, Tasks};
+use indexmap::IndexSet;
 use serde::{Deserialize, Serialize};
 
 use crate::outside::{CallId, CallKind, OutsideCall, QuestionName};
+use crate::scope::ScopeName;
 
 mod asking;
 mod given;
@@ -18,6 +20,9 @@ mod given;
 pub use asking::{AskedAt, Ring, Weighed};
 pub(crate) use given::Entry;
 pub use given::{Given, GivenAnswers, GivenAnswersError, GivenGrounds};
+
+/// How many of the lines that put a change in a scope stand beside its questions.
+const SHOWN: usize = 3;
 
 /// The name of a set of questions.
 #[derive(Clone, Debug, Deserialize, Eq, Hash, Ord, PartialEq, PartialOrd, Serialize)]
@@ -74,7 +79,11 @@ enum RowBody {
 #[derive(Clone, Debug, Default, Deserialize, PartialEq, Serialize)]
 struct AskedHere {
     points: Vec<AskedPoint>,
-    /// The answers given before whose shown line stands no longer in its file.
+    /// How many different questions, from the first, stand before the author at one time; none for all.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    limit: Option<usize>,
+    /// The answers given before that ended: the shown line stands no longer in its file, or the change has a new line
+    /// in the scopes its set asks about.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     lost: Vec<Question>,
     /// The files GitHub gives no patch of, which nobody read.
@@ -93,9 +102,34 @@ pub struct AskedPoint {
     pub questions: Vec<QuestionName>,
 }
 
+/// What a question is asked about.
+#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
+#[serde(untagged)]
+pub enum AskedPlace {
+    /// A line.
+    Line(AskedLine),
+    /// The whole change.
+    Change {
+        /// The scopes of the set that it is in; none for a set asked of any change.
+        scopes: Vec<ScopeName>,
+        /// The lines it adds that put it there.
+        touched: Vec<TouchedLine>,
+    },
+}
+
+/// An added line that puts a change in a scope.
+#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
+pub struct TouchedLine {
+    /// The line, whichever number it has.
+    #[serde(flatten)]
+    pub id: CallId,
+    /// Its number.
+    pub line: usize,
+}
+
 /// The line a question is asked about, with its number at the head it was asked at.
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
-pub struct AskedPlace {
+pub struct AskedLine {
     /// The line, whichever number it has.
     #[serde(flatten)]
     pub id: CallId,
@@ -107,21 +141,67 @@ pub struct AskedPlace {
 
 impl From<OutsideCall> for AskedPlace {
     fn from(OutsideCall { id, kind, line }: OutsideCall) -> AskedPlace {
-        AskedPlace { id, of: kind, line }
+        AskedPlace::Line(AskedLine { id, of: kind, line })
+    }
+}
+
+impl AskedPlace {
+    /// What it is known by at a later head.
+    fn id(&self) -> PlaceId {
+        match self {
+            AskedPlace::Line(line) => PlaceId::Line(line.id.clone()),
+            AskedPlace::Change { .. } => PlaceId::Change,
+        }
+    }
+
+    /// The lines that put the change in its scopes.
+    fn touched(&self) -> &[TouchedLine] {
+        match self {
+            AskedPlace::Line(_) => &[],
+            AskedPlace::Change { touched, .. } => touched,
+        }
     }
 }
 
 impl fmt::Display for AskedPlace {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "{}:{} `{}` ({})", self.id.file, self.line, self.id.text, self.of)
+        match self {
+            AskedPlace::Line(AskedLine { id, of, line }) => write!(f, "{}:{line} `{}` ({of})", id.file, id.text),
+            AskedPlace::Change { scopes, touched } => {
+                f.write_str("the change")?;
+                if scopes.is_empty() {
+                    return Ok(());
+                }
+                let scopes: Vec<String> = scopes.iter().map(ScopeName::to_string).collect();
+                write!(f, " ({}", scopes.join(", "))?;
+                let (shown, more) = touched.split_at(touched.len().min(SHOWN));
+                for (at, TouchedLine { id, line }) in shown.iter().enumerate() {
+                    write!(f, "{} {}:{line}", if at == 0 { ":" } else { "," }, id.file)?;
+                }
+                match more.len() {
+                    0 => f.write_str(")"),
+                    more => write!(f, " and {more} more)"),
+                }
+            }
+        }
     }
 }
 
-/// A question about one place, which it stays as long as the place is found by its text.
+/// What a question is about, found again at a later head.
+#[derive(Clone, Debug, Deserialize, Eq, Hash, PartialEq, Serialize)]
+#[serde(untagged)]
+enum PlaceId {
+    /// A line, by its text.
+    Line(CallId),
+    /// The whole change.
+    Change,
+}
+
+/// A question about one place, which it stays as long as the place is found.
 #[derive(Clone, Debug, Deserialize, Eq, Hash, PartialEq, Serialize)]
 struct Question {
     set: SetName,
-    place: CallId,
+    place: PlaceId,
     question: QuestionName,
 }
 
@@ -264,10 +344,26 @@ impl AnswerLog {
             };
             (point.place.clone(), point.questions.iter().map(stands).collect())
         });
+        let names: IndexSet<&QuestionName> = asked.points.iter().flat_map(|point| &point.questions).collect();
+        let later = names.into_iter().skip(asked.limit.unwrap_or(usize::MAX));
         Some(AskedHead {
             points: points.collect(),
+            later: later.cloned().collect(),
             unread: asked.unread.clone(),
         })
+    }
+
+    /// The lines that put the change in the scopes of `set` at any head it was asked at.
+    fn touched(&self, set: &SetName) -> HashSet<&CallId> {
+        let asked = self.0.iter().filter_map(|row| match &row.body {
+            RowBody::Asked(asked) => Some(&asked.points),
+            _ => None,
+        });
+        let points = asked.flatten().filter(|point| point.set == *set);
+        points
+            .flat_map(|point| point.place.touched())
+            .map(|line| &line.id)
+            .collect()
     }
 }
 
@@ -276,7 +372,7 @@ impl AskedPoint {
     fn question(&self, name: &QuestionName) -> Question {
         Question {
             set: self.set.clone(),
-            place: self.place.id.clone(),
+            place: self.place.id(),
             question: name.clone(),
         }
     }
@@ -286,6 +382,8 @@ impl AskedPoint {
 #[derive(Clone, Debug)]
 struct AskedHead {
     points: Vec<(AskedPlace, Vec<(Question, Standing)>)>,
+    /// The questions past the limit.
+    later: Vec<QuestionName>,
     unread: Vec<String>,
 }
 
@@ -298,14 +396,25 @@ impl AskedHead {
             .collect()
     }
 
-    /// What an approve waits for: the author's answers first, then the reviewer's judgements; none where each is
-    /// judged.
+    /// Whether `question` is past the limit.
+    fn is_later(&self, question: &Question) -> bool {
+        self.later.contains(&question.question)
+    }
+
+    /// What an approve waits for, of the questions about calls within the limit: the author's answers first, then the
+    /// reviewer's judgements; none where each is judged.
     fn waits(&self) -> Option<Waiting> {
-        let unanswered = self.questions(|standing| *standing == Standing::Open);
+        let calls = SetName::calls();
+        let within = |stands: fn(&Standing) -> bool| {
+            let mut open = self.questions(stands);
+            open.retain(|question| question.set == calls && !self.is_later(question));
+            open
+        };
+        let unanswered = within(|standing| *standing == Standing::Open);
         if !unanswered.is_empty() {
             return Some(Waiting::Unanswered(unanswered));
         }
-        let unjudged = self.questions(|standing| matches!(standing, Standing::Answered(_)));
+        let unjudged = within(|standing| matches!(standing, Standing::Answered(_)));
         (!unjudged.is_empty()).then_some(Waiting::Unjudged(unjudged))
     }
 

@@ -29,6 +29,7 @@ mod press;
 mod program;
 mod repos;
 mod scope;
+mod sets;
 mod state;
 mod step;
 mod take;

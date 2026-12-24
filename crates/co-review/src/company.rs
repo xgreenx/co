@@ -26,8 +26,8 @@ use jiff::{SignedDuration, Timestamp};
 use thiserror::Error;
 
 use crate::holds::Holds;
-use crate::outside::OutsideCallsError;
 use crate::plan::{HandFile, LastPlanned, Planned, Rewrite};
+use crate::sets::QuestionsError;
 use crate::take::{Taker, Takes};
 
 /// Who merges what `[gate.merge]` leaves to the company, in one task.
@@ -71,7 +71,7 @@ pub enum CompanyError {
     GitHub(#[from] GitHubError),
     /// The settings of the questions a change is asked do not read.
     #[error(transparent)]
-    Questions(#[from] OutsideCallsError),
+    Questions(#[from] QuestionsError),
     /// An act of a run or a release can't be read.
     #[error(transparent)]
     Fixed(#[from] FixedError),
