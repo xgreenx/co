@@ -10,6 +10,7 @@ use co_core::company::APP_LOGIN;
 use co_core::daemon::{Request, Route as _};
 use co_fixtures::github::Repo as _;
 use co_fixtures::{Program as _, account, name};
+use co_github::MergeMethod;
 use co_messages::envelope::{Outgoing, SendRoute, SentTo, StandsRoute};
 use co_messages::question::RaisedRoute;
 use co_messages::queue::Item;
@@ -18,6 +19,7 @@ use serde::Deserialize;
 use serde::de::IgnoredAny;
 use tempfile::TempDir;
 
+use crate::small::{Office, github};
 use crate::stand_in::{Answer, StandIn};
 
 /// The repository its tasks work on.
@@ -197,8 +199,9 @@ impl Company {
     }
 }
 
-/// From an opened task to its pull request's reviews, each member and command uses the company's own names for its
-/// roles, and nothing a member reads holds a role's key.
+/// From an opened task to its pull request's merge, each member and command uses the company's own names for its
+/// roles, and nothing a member reads holds a role's key. The merge goes through the library, as `co pr merge` takes no
+/// copy of a store. Break: print a role's key in one of the sentences, such as `co take`'s.
 #[test]
 fn a_company_that_calls_its_roles_otherwise_never_reads_their_keys() {
     let mut company = Company::open();
@@ -263,6 +266,11 @@ fn a_company_that_calls_its_roles_otherwise_never_reads_their_keys() {
     for Outgoing { address, text, .. } in &sent {
         company.read(&format!("a message to {address}"), &format!("{address}\n{text}"));
     }
+    let office = Office::of(&company.at("build"), &company.at("tasks")).expect("its tables read");
+    let github = github((PR, &head), BRANCH, "docs/flow.md").expect("the request on GitHub");
+    let merged = office.merge(&github, "chef", (PR, &head)).expect("an attempt");
+    assert_eq!(merged, Ok(MergeMethod::Squash));
+
     let faults = &company.faults;
     assert!(faults.is_empty(), "{} faults:\n{}", faults.len(), faults.join("\n"));
 }
