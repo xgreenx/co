@@ -11,7 +11,7 @@ use serde::{Deserialize, Serialize};
 use super::{Begun, NotPressed, Pressing};
 use crate::button::list::{NotNow, PressedList};
 use crate::button::{Sent, Stand};
-use crate::door::{Browser, Pass, SignInError, SignIns};
+use crate::door::{Browser, Pass, SignInError, SignIns, Through};
 use crate::msg::buttons::KeptButtons;
 use crate::word::{Came, WordMail, Worded};
 
@@ -42,7 +42,7 @@ pub struct PressRoute;
 
 impl Route for PressRoute {
     const NAME: &'static str = "press.send";
-    type Ask = FromBrowser;
+    type Ask = Through<FromBrowser>;
     type Answer = Option<Became>;
 }
 
@@ -86,14 +86,14 @@ impl Presses {
         self.pressing.run_list(list);
     }
 
-    /// Writes down what `sent` of `browser` asks for and starts it.
-    fn take(&self, browser: &Browser, sent: &Sent) -> Result<Became, NotPressed> {
+    /// Writes down what `sent` of `browser`, which came by `way`, asks for and starts it.
+    fn take(&self, way: Way, browser: &Browser, sent: &Sent) -> Result<Became, NotPressed> {
         let (begun, list) = match sent {
             Sent::Ask { word } => return Ok(Became::Word(self.words.ask(word))),
             Sent::Word(form) => {
                 let came = Came {
                     browser: &browser.name.to_string(),
-                    way: Way::Inside,
+                    way,
                 };
                 return Ok(Became::Word(self.words.say(came, form)));
             }
@@ -142,12 +142,13 @@ impl Serves for Presses {
     type Route = PressRoute;
     type Error = SignInError;
 
-    fn serve(&self, FromBrowser { pass, sent }: FromBrowser) -> Result<Option<Became>, SignInError> {
+    fn serve(&self, Through { way, ask }: Through<FromBrowser>) -> Result<Option<Became>, SignInError> {
+        let FromBrowser { pass, sent } = ask;
         let Some(door) = &self.door else { return Ok(None) };
-        let Some(browser) = door.press(&pass)? else {
+        let Some(browser) = door.press(way, &pass)? else {
             return Ok(None);
         };
-        Ok(Some(self.take(&browser, &sent).unwrap_or_else(|why| {
+        Ok(Some(self.take(way, &browser, &sent).unwrap_or_else(|why| {
             self.buttons.refused(&sent.items());
             Became::Word(Worded::Refused(self.pressing.told(&why)))
         })))

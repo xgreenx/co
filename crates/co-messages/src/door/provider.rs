@@ -4,6 +4,7 @@ use std::collections::BTreeMap;
 use std::fmt;
 use std::fs::File;
 use std::io::{self, Read as _};
+use std::net::IpAddr;
 use std::os::unix::fs::PermissionsExt as _;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -12,8 +13,8 @@ use std::time::Duration;
 use base64::Engine as _;
 use base64::engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD};
 use co_core::{
-    AccountNumber, Clock, Command, CommandRunner, Env, Identity, Lenient, Line, Provider, ProviderId, RunError,
-    SiteName,
+    AccountNumber, Clock, Command, CommandRunner, EachWay, Env, Identity, Lenient, Line, Provider, ProviderId,
+    RunError, SiteName, Way,
 };
 use jiff::Timestamp;
 use percent_encoding::{AsciiSet, NON_ALPHANUMERIC, utf8_percent_encode};
@@ -22,6 +23,7 @@ use sha2::{Digest as _, Sha256};
 use thiserror::Error;
 
 use crate::door::pass::Pass;
+use crate::door::turns::Turns;
 
 /// Where the page takes a browser back that comes from a provider, whose name follows. Nothing else stands below it, so
 /// no provider's name takes another address of the page.
@@ -123,6 +125,12 @@ pub enum ProviderError {
     /// The browser left for another trip than the one it came back from.
     #[error("the browser came back from another sign-in than the one it left for")]
     State,
+    /// The page has no address for whoever comes this way.
+    #[error("the page has no address there")]
+    Nowhere,
+    /// The browser waits already, or too many others do.
+    #[error("too many sign-ins wait for an answer of their provider: try again in some seconds")]
+    Busy,
     /// The system gave no random bytes.
     #[error("no random bytes: {0}")]
     Undrawn(#[source] io::Error),
@@ -180,12 +188,14 @@ pub enum Claim {
 pub struct Providers {
     /// Who they are.
     pub all: BTreeMap<ProviderId, Provider>,
-    /// The page's host.
-    pub host: SiteName,
+    /// The page's host at each way in.
+    pub hosts: EachWay<SiteName>,
     /// The folder with the page's secret at each provider, in a file of the provider's name that no other account reads.
     pub secrets: PathBuf,
     /// What runs `curl`.
     pub runner: Arc<dyn CommandRunner + Send + Sync>,
+    /// Who waits for its answer.
+    pub turns: Turns,
     /// The time.
     pub clock: Arc<dyn Clock + Send + Sync>,
 }
@@ -279,13 +289,14 @@ impl Providers {
         self.all.get(id).ok_or_else(|| ProviderError::Unknown(id.clone()))
     }
 
-    /// Where `provider` sends a browser back to, as it is written down there.
-    pub fn back(&self, provider: &ProviderId) -> String {
-        format!("https://{}{BACK}{}", self.host, provider.as_str())
+    /// Where `provider` sends a browser back to that came by `way`, as it is written down there.
+    pub fn back(&self, way: Way, provider: &ProviderId) -> Result<String, ProviderError> {
+        let host = self.hosts.at(way).ok_or(ProviderError::Nowhere)?;
+        Ok(format!("https://{host}{BACK}{}", provider.as_str()))
     }
 
-    /// Sends a browser to `provider`. Nothing is kept here of a browser that leaves.
-    pub fn leave(&self, id: &ProviderId, errand: Errand) -> Result<Leaves, ProviderError> {
+    /// Sends a browser that came by `way` to `provider`. Nothing is kept here of a browser that leaves.
+    pub fn leave(&self, way: Way, id: &ProviderId, errand: Errand) -> Result<Leaves, ProviderError> {
         let provider = self.provider(id)?;
         let draw = || Pass::draw().map_err(ProviderError::Undrawn);
         let trip = Trip {
@@ -303,7 +314,7 @@ impl Providers {
         let query = Fields(&[
             ("response_type", "code"),
             ("client_id", &provider.client),
-            ("redirect_uri", &self.back(id)),
+            ("redirect_uri", &self.back(way, id)?),
             ("scope", &scope),
             ("state", &String::from(trip.state.clone())),
             ("nonce", &String::from(trip.nonce.clone())),
@@ -317,9 +328,9 @@ impl Providers {
         })
     }
 
-    /// The account that the browser showed at its provider. The answer comes from the provider's own address over TLS,
-    /// which vouches for it as its signature would.
-    pub fn account(&self, back: &Returns) -> Result<Vouched, ProviderError> {
+    /// The account that the browser at `address`, which came by `way`, showed at its provider. The answer comes from the
+    /// provider's own address over TLS, which vouches for it as its signature would.
+    pub fn account(&self, way: Way, address: IpAddr, back: &Returns) -> Result<Vouched, ProviderError> {
         let Returns { trip, state, code } = back;
         let id = &trip.provider;
         let provider = self.provider(id)?;
@@ -333,17 +344,19 @@ impl Providers {
         let form = Fields(&[
             ("grant_type", "authorization_code"),
             ("code", &code.0),
-            ("redirect_uri", &self.back(id)),
+            ("redirect_uri", &self.back(way, id)?),
             ("client_id", &provider.client),
             ("code_verifier", &String::from(trip.verifier.clone())),
         ])
         .to_string();
+        let turn = self.turns.take(way, address).ok_or(ProviderError::Busy)?;
         let answer = self
             .asks(provider, &secret, &form)
             .map_err(|source| ProviderError::Unreached {
                 provider: id.clone(),
                 source,
             })?;
+        drop(turn);
 
         let unread = || ProviderError::Unread(id.clone());
         let token: Token = serde_json::from_slice(&answer).map_err(|_| unread())?;

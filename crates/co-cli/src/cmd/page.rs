@@ -4,10 +4,12 @@
 use std::fmt;
 use std::io::Write;
 use std::process::ExitCode;
+use std::sync::{Arc, mpsc};
+use std::thread;
 
 use clap::{Args, Subcommand};
 use co_core::daemon::{Daemon, ask};
-use co_core::{Line, Refusal};
+use co_core::{Line, Refusal, Way};
 use co_messages::door::{
     BrowserHere, CloseRoute, EnrollRoute, Enrolled, EntryCode, ReopenRoute, SignedIn, SignedInRoute, TakeNewRoute,
     TakeOffRoute,
@@ -132,6 +134,7 @@ impl fmt::Display for List<'_> {
         for BrowserHere {
             browser,
             knock,
+            way,
             showed,
             used,
             is_in,
@@ -139,12 +142,12 @@ impl fmt::Display for List<'_> {
         {
             let stands = if *is_in { "signed in" } else { "known" };
             let showed: Vec<String> = showed.iter().map(ToString::to_string).collect();
-            writeln!(
-                f,
-                "- {stands}: {knock}, since {}, last used {used}, with {}",
+            let here = format!(
+                "{stands}: {knock}, since {}, last used {used}, with {}",
                 browser.since,
                 showed.join(" and ")
-            )?;
+            );
+            writeln!(f, "- {}", way.tell(&here))?;
         }
         Ok(())
     }
@@ -175,7 +178,8 @@ impl fmt::Display for Added<'_> {
 }
 
 impl Company<'_> {
-    /// Serves the owner's page until accepting fails, on a socket beside the daemon's.
+    /// Serves the owner's page until accepting fails, on a socket beside the daemon's, and on another for whoever comes over
+    /// the internet where the settings name an address there.
     fn page(&self) -> Result<ExitCode, Refusal> {
         let refused = |why: &dyn fmt::Display| Refusal::new(format!("co page: {why}"));
         let site = self
@@ -183,14 +187,31 @@ impl Company<'_> {
             .site()
             .map_err(|e| refused(&e))?
             .ok_or_else(|| refused(&"page.toml has no [site], so nobody is the page's owner"))?;
-        let listening = Listening {
-            command: "co page",
-            another: "another server",
-            socket: self.page_socket()?,
-        };
-        let listener = listening.bind_private()?;
-        tracing::info!(host = %site.host, socket = %listening.socket.display(), "co page: listening");
-        let stopped = Server::new(site, self.socket()?.clone()).serve(&listener);
-        Err(refused(&format!("{}: {stopped}", listening.socket.display())))
+        let (hosts, sockets) = (site.hosts(), self.page_sockets()?);
+        let mut doors = Vec::new();
+        for way in [Way::Inside, Way::Internet] {
+            let Some((host, socket)) = hosts.at(way).zip(sockets.at(way)) else {
+                continue;
+            };
+            let listening = Listening {
+                command: "co page",
+                another: "another server",
+                socket: socket.clone(),
+            };
+            doors.push((way, listening.bind_private()?));
+            tracing::info!(%host, socket = %socket.display(), "co page: listening");
+        }
+        let server = Arc::new(Server::new(site, self.socket()?.clone()));
+        let (ends, ended) = mpsc::channel();
+        for (way, listener) in doors {
+            let (server, ends) = (Arc::clone(&server), ends.clone());
+            let serve = move || drop(ends.send(server.serve(way, &listener)));
+            let serves = thread::Builder::new().name("page".to_owned()).spawn(serve);
+            serves.map_err(|e| refused(&e))?;
+        }
+        // Where one door ends, so does the command: launchd starts both anew.
+        drop(ends);
+        let stopped = ended.recv().map_err(|e| refused(&e))?;
+        Err(refused(&stopped))
     }
 }
