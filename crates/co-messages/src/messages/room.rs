@@ -40,10 +40,16 @@ pub enum Part {
     Prs,
     /// Where the buttons of the owner's list stand.
     Buttons,
+    /// The owner's answers to the items of the list.
+    Answers,
     /// What the owner's page never shows.
     Unnamed,
     /// Whether this machine builds quietly.
     Quiet,
+    /// The last look at the machine's disk.
+    Disk,
+    /// The deployments that go on.
+    Deploys,
 }
 
 /// How often each part changed since the daemon started.
@@ -53,8 +59,11 @@ struct Moves {
     staff: AtomicU64,
     prs: AtomicU64,
     buttons: AtomicU64,
+    answers: AtomicU64,
     unnamed: AtomicU64,
     quiet: AtomicU64,
+    disk: AtomicU64,
+    deploys: AtomicU64,
 }
 
 impl Moves {
@@ -64,8 +73,11 @@ impl Moves {
             Part::Staff => &self.staff,
             Part::Prs => &self.prs,
             Part::Buttons => &self.buttons,
+            Part::Answers => &self.answers,
             Part::Unnamed => &self.unnamed,
             Part::Quiet => &self.quiet,
+            Part::Disk => &self.disk,
+            Part::Deploys => &self.deploys,
         }
     }
 }

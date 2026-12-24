@@ -37,6 +37,7 @@ use co_messages::msg::begun::Begun;
 use co_messages::msg::notices::WatcherSends;
 use co_messages::queue::QueueCheck;
 use co_messages::server::Server;
+use co_messages::underway::Underway;
 use co_reader::{ReaderToml, ReportReader};
 use co_review::company::Company;
 use co_review::holds::Untold;
@@ -81,7 +82,7 @@ use super::msg::ring::Machine;
 use hearing::StoreHearing;
 use present::Present;
 use pressing::Tended;
-use routes::Routes;
+use routes::{Deploying, Routes};
 use spent::TallySpending;
 use staffed::StoreStaffed;
 
@@ -314,6 +315,8 @@ struct Shared {
     /// The workflows whose runs deploy something, and what the routes heard of their runs.
     deploys: Vec<DeployRow>,
     runs: Heard,
+    /// Those that go on, for the page.
+    underway: Arc<Underway>,
 }
 
 /// A store and the folders its daemon keeps for it. Its state, its socket, and the session records and transcripts it
@@ -410,9 +413,14 @@ impl Daemon {
         let (missing, missed) = mpsc::sync_channel(1);
         let screens = self.screens(Arc::clone(&kept), Arc::clone(&room));
         let deploys = self.deploys();
-        let (news, runs) = RunNews::of(&deploys);
+        let underway = Arc::new(Underway::of(Arc::clone(&room)));
+        let (news, runs) = RunNews::of(&deploys, Arc::clone(&underway));
+        let deploying = Deploying {
+            news: Arc::new(news),
+            underway: Arc::clone(&underway),
+        };
         let staff = Arc::clone(&kept);
-        let routes = Routes::of(self, Arc::clone(&room), staff, Arc::clone(&screens), Arc::new(news))?;
+        let routes = Routes::of(self, Arc::clone(&room), staff, Arc::clone(&screens), deploying)?;
         let (server, tended) = routes.server(Arc::clone(&tally), arriving, missing)?;
         let shared = Shared {
             kept,
@@ -421,6 +429,7 @@ impl Daemon {
             begun: routes.begun(),
             deploys,
             runs,
+            underway,
         };
         let duties = self.duties(&room, shared)?;
         let moves = Moves::start(Arc::clone(&room), self.sources()?)
@@ -679,6 +688,7 @@ impl Daemon {
             begun,
             deploys,
             runs,
+            underway,
         } = shared;
         let runner: Arc<dyn CommandRunner + Send + Sync> = Arc::new(System::default());
         let clock = Arc::new(SystemClock);
@@ -773,6 +783,7 @@ impl Daemon {
                 store: store.clone(),
                 routing: self.config.routing.clone(),
                 heard: runs,
+                underway,
             };
             running.start(&duties, deploys).map_err(started)?;
         }

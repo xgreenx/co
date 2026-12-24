@@ -3,7 +3,10 @@
 mod button;
 mod day;
 mod decisions;
+mod deploys;
+mod disk;
 mod follow;
+mod history;
 mod list;
 mod look;
 mod members;

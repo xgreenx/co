@@ -109,6 +109,15 @@ pub(crate) struct Desk {
     pub(crate) task: String,
 }
 
+/// A fake GitHub token, built here so no credential-shaped literal sits in the source.
+pub(crate) fn token() -> String {
+    format!("ghp_{}", "a".repeat(36))
+}
+
+/// The refusal of a text that holds [`token`], which shows only its start.
+pub(crate) const HOLDS_TOKEN: &str =
+    "the text holds a credential (ghp_aa…); task files are pushed to the tasks branch, so remove it.";
+
 impl Desk {
     /// co-fixtures' staffed task, in a plain folder.
     pub(crate) fn open() -> Outcome<Desk> {
