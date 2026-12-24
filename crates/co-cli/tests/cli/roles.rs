@@ -5,12 +5,11 @@
 
 use std::collections::BTreeMap;
 use std::error::Error;
-use std::fmt;
 use std::fs;
 use std::io::ErrorKind;
 use std::os::unix::fs::{MetadataExt, symlink};
 use std::path::{Path, PathBuf};
-use std::process::{Command, Output};
+use std::process::Command;
 use std::slice;
 
 use co_cli::main_head::MainHead;
@@ -24,6 +23,8 @@ use co_roles::roles::{Catalog, Checkout, Compose, EXPORT, PROMPTS, Personality};
 use co_store::roster::{Change, FOLDER};
 use tempfile::TempDir;
 
+use crate::done::Done;
+
 type Outcome<T = ()> = Result<T, Box<dyn Error>>;
 
 /// The commit the fixture's `build/roles.toml` names, replaced with the personality remote's.
@@ -35,33 +36,6 @@ CO_CHECKOUT="$here" exec "$here/bin/co-current" "$@"
 "#;
 /// The tools a session's start could start, each logged by a script of its name first on PATH.
 const LOGGED: [&str; 3] = ["git", "gh", "python3"];
-
-/// What a run printed and how it exited.
-struct Done {
-    code: Option<i32>,
-    stdout: String,
-    stderr: String,
-}
-
-impl Done {
-    fn of(output: Output) -> Outcome<Done> {
-        Ok(Done {
-            code: output.status.code(),
-            stdout: String::from_utf8(output.stdout)?,
-            stderr: String::from_utf8(output.stderr)?,
-        })
-    }
-}
-
-impl fmt::Display for Done {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(
-            f,
-            "exit {:?}\nstdout:\n{}\nstderr:\n{}",
-            self.code, self.stdout, self.stderr
-        )
-    }
-}
 
 /// A personality remote, a company checkout pinned to it with its agents committed and its launcher running this
 /// build's binary, a task store with one open task, and a logging `git`.
@@ -229,32 +203,28 @@ impl World {
     /// `line` run as Claude Code runs a SessionStart hook in the company checkout for the session `local_<key>`, its
     /// store the task folder.
     fn session_start_of(&self, line: &str, key: &str) -> Outcome<Done> {
-        let output = Command::new("sh")
-            .arg("-c")
-            .arg(line)
-            .env_clear()
-            .env("PATH", self.path())
-            .env("HOME", self.dir.path().join("home"))
-            .env("CLAUDE_PROJECT_DIR", &self.root)
-            .env("CO_STORE", self.tasks.root())
-            .env("CLAUDE_CODE_HOST_SESSION_ID", format!("local_{key}"))
-            .current_dir(&self.root)
-            .output()?;
-        Done::of(output)
+        let mut hook = self.start_hook(line);
+        hook.env("CO_STORE", self.tasks.root())
+            .env("CLAUDE_CODE_HOST_SESSION_ID", format!("local_{key}"));
+        Done::of(hook.output()?)
     }
 
     /// `line` run as Claude Code runs a SessionStart hook in the company checkout.
     fn session_start(&self, line: &str) -> Outcome<Done> {
-        let output = Command::new("sh")
-            .arg("-c")
+        Done::of(self.start_hook(line).output()?)
+    }
+
+    /// `line` as Claude Code starts a SessionStart hook in the company checkout.
+    fn start_hook(&self, line: &str) -> Command {
+        let mut hook = Command::new("sh");
+        hook.arg("-c")
             .arg(line)
             .env_clear()
             .env("PATH", self.path())
             .env("HOME", self.dir.path().join("home"))
             .env("CLAUDE_PROJECT_DIR", &self.root)
-            .current_dir(&self.root)
-            .output()?;
-        Done::of(output)
+            .current_dir(&self.root);
+        hook
     }
 
     /// The command lines of the logged tools started since the last [`World::forget_gits`].

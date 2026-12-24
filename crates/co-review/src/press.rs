@@ -3,9 +3,10 @@
 
 use co_core::company::OWNER;
 use co_core::{Critical, PullRequestRef, Refusal, Ruling, Sha};
-use co_github::{Carry, FileDiff, Gh, GitHub, GitHubError, MergeMethod, MergeStatus};
+use co_github::{Carry, FileDiff, Gh, GitHub, MergeMethod, MergeStatus};
 use co_messages::button::fixed::{Fixed, Look};
 use co_messages::button::{Act, Buttons, Doing, Shown, ShownPart};
+use co_messages::queue::HeldPr;
 use co_store::task::{Task, Tasks as _};
 
 use crate::company::{Company, CompanyError};
@@ -59,19 +60,23 @@ impl<'a> Company<'a> {
         })
     }
 
-    /// Each request that `request` joins and whose task asks the owner, with that task. Nothing tells a press that it is
-    /// of a joint request but the parts its head holds.
-    fn asking_parts(&self, github: &impl GitHub, request: MergeRequest) -> Result<Vec<String>, CompanyError> {
-        // Its description is read from GitHub only where a task asks at all.
-        if self.store.tasks()?.tasks.iter().all(Task::merges_without_owner) {
-            return Ok(Vec::new());
+    /// The holds on the requests that `request` joins, then each of these whose task asks the owner, with that task.
+    /// Nothing tells a press that it is of a joint request but the parts its head holds.
+    fn parts(&self, github: &impl GitHub, request: MergeRequest) -> Result<(Vec<HeldPr>, Vec<String>), CompanyError> {
+        let (mut held, mut asking) = (Vec::new(), Vec::new());
+        // Its description is read from GitHub only where a hold may stand or a task asks at all.
+        if !self.holds.may_be() && self.store.tasks()?.tasks.iter().all(Task::merges_without_owner) {
+            return Ok((held, asking));
         }
-        let parts = self.stopped_parts(github, &MergeRequest { joint: true, ..request })?;
-        let asking = parts.into_iter().filter_map(|stop| match stop {
-            PartStop::AsksOwner { part, task } => Some(format!("{part}, which it joins: {}", Critical::Task(task))),
-            PartStop::Held(_) => None,
-        });
-        Ok(asking.collect())
+        for stop in self.stopped_parts(github, &MergeRequest { joint: true, ..request })? {
+            match stop {
+                PartStop::Held(hold) => held.push(hold),
+                PartStop::AsksOwner { part, task } => {
+                    asking.push(format!("{part}, which it joins: {}", Critical::Task(task)));
+                }
+            }
+        }
+        Ok((held, asking))
     }
 
     /// `why` in the words written for its path, where somebody wrote some.
@@ -111,7 +116,8 @@ impl<'a> Company<'a> {
     /// request's. A merge has a button unless GitHub itself refuses it, but for an approval that the press gives first
     /// and a draft that it marks ready: every stop of the company's own is a note there. An approval has one while the
     /// pull request is open at the act's head, and what keeps that from merging is read with it. A member's hold
-    /// on a merge is not told here: whoever takes the press looks for one.
+    /// on the merged request itself is not told here, only one on a request it joins: whoever takes the press looks for
+    /// the first.
     pub fn before_press(
         &mut self,
         github: &impl GitHub,
@@ -144,10 +150,9 @@ impl<'a> Company<'a> {
             read: None,
         };
         let stops = self.stops(github, &request, &state)?;
-        let (files, capped) = match github.pr_files(pr) {
-            Err(GitHubError::Capped { .. }) => (Vec::new(), true),
-            read => (read?, false),
-        };
+        let files = github.whole_files(pr)?;
+        let capped = files.is_none();
+        let files = files.unwrap_or_default();
         let approvers = &state.approved.by;
         let mut notes = Vec::new();
         if approvers.is_empty() {
@@ -208,9 +213,14 @@ impl<'a> Company<'a> {
                 "{OWNER} opened {pr}, and GitHub lets nobody approve their own."
             ));
         }
+        let (held, asking) = self.parts(github, request)?;
+        if merges.is_some() && !held.is_empty() {
+            return Ok(Some(Look::Held { by: held, why }));
+        }
         if !why.is_empty() {
             return Ok(Some(Look::Stopped(why)));
         }
+        notes.extend(HeldPr::closes(&held));
 
         let paths: Vec<String> = files.iter().flat_map(FileDiff::paths).map(str::to_owned).collect();
         let says = buttons.meaning(Doing::Merge {
@@ -234,7 +244,7 @@ impl<'a> Company<'a> {
             Ruling::Owner(why) => vec![Self::plain(why)],
             Ruling::Company => Vec::new(),
         };
-        needs.extend(self.asking_parts(github, request)?);
+        needs.extend(asking);
         if !needs.is_empty() {
             more.push(ShownPart::new("It needs you for", needs.join("; ")));
         }

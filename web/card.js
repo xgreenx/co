@@ -6,7 +6,7 @@ import { COUNTS, deployments } from './deploys.js'
 import { slider } from './glass.js'
 import { held } from './held.js'
 import { crew, everyone, mates } from './team.js'
-import { SETTLES, called, day, el, ending, linked, moment, prLink, style, swap } from './dom.js'
+import { SETTLES, another, called, day, el, ending, linked, moment, prLink, style, swap } from './dom.js'
 import { loose, opens } from './needs.js'
 import { past } from './past.js'
 import { history, plan, said } from './source.js'
@@ -540,6 +540,7 @@ export function card(place, acts, says, close) {
     const { waits, members } = parts
     if (task.id !== id) {
       id = task.id
+      another()
       planet.show(task.id)
       asking.clear()
       asked.clear()

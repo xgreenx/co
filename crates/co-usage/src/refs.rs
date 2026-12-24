@@ -3,10 +3,9 @@
 use std::collections::{BTreeSet, HashSet};
 use std::sync::{Arc, LazyLock};
 
-use co_core::pattern;
+use co_core::{TaskId, pattern};
 use regex::Regex;
 
-static TASK_ID: LazyLock<Regex> = pattern!(r"\bT-\d{4,}\b");
 /// A PR's link: its `owner/repo` and number.
 pub(crate) static PR_URL: LazyLock<Regex> = pattern!(r"github\.com/([\w.-]+/[\w.-]+)/pull/(\d+)");
 static PR_NUMBER: LazyLock<Regex> = pattern!(r"\bPR[ #]+(\d+)\b");
@@ -39,7 +38,7 @@ pub(crate) static REVIEW: LazyLock<Regex> = pattern!(r"(?i)\breview|\bre-?check|
 
 /// Task ids, PR links as `owner/repo#n` and bare PR numbers as `#n`, sorted.
 pub fn refs(text: &str) -> Vec<String> {
-    let mut found: BTreeSet<String> = TASK_ID.find_iter(text).map(|m| m.as_str().to_owned()).collect();
+    let mut found: BTreeSet<String> = TaskId::named_in(text).map(|id| id.to_string()).collect();
     found.extend(PR_URL.captures_iter(text).map(|c| format!("{}#{}", &c[1], &c[2])));
     found.extend(PR_NUMBER.captures_iter(text).map(|c| format!("#{}", &c[1])));
     found.into_iter().collect()

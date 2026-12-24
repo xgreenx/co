@@ -75,6 +75,7 @@ impl Decides for LedgerDecides {
                     sentence: said.sentence.clone(),
                     way: said.way,
                 }),
+                keeps: None,
             };
             let checked = draft.checked(&self.config.approvals, &*write)?;
             let now: At = SystemClock.now().into();

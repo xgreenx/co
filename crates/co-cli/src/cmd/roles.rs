@@ -347,7 +347,11 @@ impl Run<'_, '_> {
                 about,
                 session,
             } => {
-                let role = self.catalog.role(&role).map_err(Run::refuse)?;
+                let names = self.merged.company.build().role_names().map_err(Run::refuse)?;
+                let role = self
+                    .catalog
+                    .role(names.key(&role).unwrap_or(&role))
+                    .map_err(Run::refuse)?;
                 let members = self.members()?;
                 let task = members.store.load(task_id.as_str()).map_err(Run::refuse)?;
                 let states = |root: &Path, commit: &str| self.merged.pin_state(root, commit);
@@ -379,7 +383,11 @@ impl Run<'_, '_> {
                 lens,
                 session,
             } => {
-                let role = self.catalog.reviewer(&lens).map_err(Run::refuse)?;
+                let names = self.merged.company.build().role_names().map_err(Run::refuse)?;
+                let role = self
+                    .catalog
+                    .reviewer(names.key(&lens).unwrap_or(&lens))
+                    .map_err(Run::refuse)?;
                 let listing = self.company.store(self.checked)?.tasks().map_err(Run::refuse)?;
                 let states = |root: &Path, commit: &str| self.merged.pin_state(root, commit);
                 let pin = self

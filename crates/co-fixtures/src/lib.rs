@@ -32,7 +32,7 @@ pub mod transcript;
 #[cfg(feature = "test-helpers")]
 pub use exits::ExitsWithin;
 #[cfg(feature = "test-helpers")]
-pub use names::member_name;
+pub use names::{company_session, member_name};
 #[cfg(feature = "test-helpers")]
 pub use prepared::Prepared;
 #[cfg(feature = "test-helpers")]

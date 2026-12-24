@@ -40,6 +40,7 @@ fn item(n: u32, link: Option<&str>) -> Item {
         details: None,
         button: None,
         until: None,
+        question: None,
     }
 }
 

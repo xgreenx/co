@@ -6,9 +6,9 @@
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
-use std::{fmt, fs, io};
+use std::{fmt, fs};
 
-use co_core::{At, Clock, EachWay, ProviderId, Refusal, Replace as _, Way};
+use co_core::{At, Clock, EachWay, IfThere as _, ProviderId, Refusal, Replace as _, Way};
 use co_shown::{Identity, Line, SignIn};
 use jiff::{SignedDuration, Timestamp};
 use serde::{Deserialize, Serialize};
@@ -337,6 +337,20 @@ struct File {
     closed: Option<Closed>,
 }
 
+/// The browsers that wait for one more step, the oldest first.
+trait Waiting<T> {
+    /// Lets `browser` wait too, and the oldest go where [`WAITING`] wait already.
+    fn wait(&mut self, browser: T);
+}
+
+impl<T> Waiting<T> for Vec<T> {
+    fn wait(&mut self, browser: T) {
+        let over = (self.len() + 1).saturating_sub(WAITING);
+        self.drain(..over);
+        self.push(browser);
+    }
+}
+
 /// A browser that brought new proofs. It stands in memory alone.
 struct Joining {
     pass: PassDigest,
@@ -436,17 +450,14 @@ impl State {
 impl File {
     fn read(path: &Path) -> Result<File, String> {
         let unread = |why: &dyn std::fmt::Display| format!("{}: {why}", path.display());
-        let bytes = match fs::read(path) {
-            Err(error) if error.kind() == io::ErrorKind::NotFound => {
-                return Ok(File {
-                    v: VERSION,
-                    next: 1,
-                    proofs: Vec::new(),
-                    browsers: Vec::new(),
-                    closed: None,
-                });
-            }
-            read => read.map_err(|e| unread(&e))?,
+        let Some(bytes) = fs::read(path).if_there().map_err(|e| unread(&e))? else {
+            return Ok(File {
+                v: VERSION,
+                next: 1,
+                proofs: Vec::new(),
+                browsers: Vec::new(),
+                closed: None,
+            });
         };
         let file: File = serde_json::from_slice(&bytes).map_err(|e| unread(&e))?;
         match file.v {
@@ -600,9 +611,7 @@ impl SignIns {
         state
             .joining
             .retain(|joining| now < joining.until && elsewhere(joining));
-        let over = (state.joining.len() + 1).saturating_sub(WAITING);
-        state.joining.drain(..over);
-        state.joining.push(Joining {
+        state.joining.wait(Joining {
             pass: joined.pass.digest(),
             code,
             knock,
@@ -726,9 +735,7 @@ impl SignIns {
         if shown.len() < asked {
             let halfway = Pass::draw().map_err(DoorError::undrawn)?;
             let until = now + HALFWAY;
-            let over = (state.halfway.len() + 1).saturating_sub(WAITING);
-            state.halfway.drain(..over);
-            state.halfway.push(Halfway {
+            state.halfway.wait(Halfway {
                 pass: halfway.digest(),
                 way,
                 showed,

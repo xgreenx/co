@@ -12,12 +12,13 @@ use co_messages::messages::record::Wake;
 use co_store::roster::Roster;
 use co_store::store::{Store, StoreError};
 use co_store::task::{Task, TaskFile, Tasks as _};
+use co_usage::stamp::UtcDay as _;
 use jiff::Timestamp;
 use jiff::civil::Date;
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
-use crate::day::UtcDay as _;
+use crate::day::NextDay as _;
 use crate::duty::{Duty, Tell};
 
 /// The due rows duty: one pass as each UTC day starts, over every task's plan, a closed one's too. A row written on the
@@ -106,9 +107,9 @@ impl Duty for DueRows {
     }
 
     fn pass(&mut self, told: &mut DueTold, now: Timestamp) -> Result<Vec<Tell>, DueError> {
-        let today = now.day();
+        let today = now.utc_day();
         let last = told.at;
-        let falls = |day: &Date| *day <= today && last.map_or(*day == today, |last| *day > last.day());
+        let falls = |day: &Date| *day <= today && last.map_or(*day == today, |last| *day > last.utc_day());
         let (roster, tasks) = self.staff.read(|index, roster| {
             let tasks: Vec<Planned> = index.tasks().map(|task| Planned::of(task, roster)).collect();
             (roster.clone(), tasks)

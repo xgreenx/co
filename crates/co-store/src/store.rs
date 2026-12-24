@@ -16,7 +16,6 @@ mod write;
 use std::cell::Cell;
 use std::collections::hash_map::Entry;
 use std::collections::{BTreeMap, HashMap};
-use std::ffi::OsStr;
 use std::fmt;
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Write as _};
@@ -27,7 +26,9 @@ use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::thread::{self, ThreadId};
 use std::time::{Duration, Instant};
 
-use co_core::{Approvals, Clock, CommandRunner, Done, Env, Fold as _, Refusal, RunError, System, SystemClock};
+use co_core::{
+    Approvals, Clock, CommandRunner, Done, Env, Fold as _, IfThere as _, Refusal, RunError, System, SystemClock,
+};
 use co_sys::FileLock;
 use jiff::Timestamp;
 use thiserror::Error;
@@ -538,11 +539,7 @@ impl Store {
                 older.push(name);
             }
         }
-        older.sort_by(|a, b| {
-            Number::of(OsStr::new(a))
-                .cmp(&Number::of(OsStr::new(b)))
-                .then_with(|| a.cmp(b))
-        });
+        older.sort_by(|a, b| Number::oldest_first(a.as_ref(), b.as_ref()));
         let objects: Vec<String> = older
             .into_iter()
             .chain(current)
@@ -713,10 +710,11 @@ impl Store {
                 }
                 tracing::warn!(%path, "co-store: dropped a change no co write committed");
                 match after {
-                    None => match fs::remove_file(self.writable(path)?) {
-                        Err(e) if e.kind() != io::ErrorKind::NotFound => return Err(self.io(path, e)),
-                        _ => {}
-                    },
+                    None => {
+                        fs::remove_file(self.writable(path)?)
+                            .if_there()
+                            .map_err(|e| self.io(path, e))?;
+                    }
                     Some(after) => self.replace(path, after)?,
                 }
             }
@@ -1029,7 +1027,7 @@ impl Store {
     }
 
     /// The main checkout's git folder, shared by its work trees.
-    fn common_dir(&self) -> Result<PathBuf, StoreError> {
+    pub(crate) fn common_dir(&self) -> Result<PathBuf, StoreError> {
         let common = self
             .git_in(&self.checkout())
             .run(&["rev-parse", "--path-format=absolute", "--git-common-dir"], None)?;
@@ -1051,11 +1049,7 @@ impl Store {
             path: exclude.clone(),
             source: e,
         };
-        let text = match fs::read(&exclude) {
-            Ok(text) => text,
-            Err(e) if e.kind() == io::ErrorKind::NotFound => Vec::new(),
-            Err(e) => return Err(io(e)),
-        };
+        let text = fs::read(&exclude).if_there().map_err(io)?.unwrap_or_default();
         let listed = text
             .split(|byte| *byte == b'\n')
             .any(|line| line.strip_suffix(b"\r").unwrap_or(line) == entry.as_bytes());

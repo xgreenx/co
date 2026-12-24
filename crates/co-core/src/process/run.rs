@@ -142,15 +142,20 @@ impl Done {
         self.code == Some(0)
     }
 
+    /// What it wrote to standard error, as text and trimmed: why it failed, in its own words.
+    pub fn said(&self) -> String {
+        String::from_utf8_lossy(&self.stderr).trim().to_owned()
+    }
+
     /// Itself when it exited 0, else the failure.
     pub fn checked(self) -> Result<Done, RunError> {
         if self.succeeded() {
             return Ok(self);
         }
         Err(RunError::Failed {
+            stderr: self.said(),
             program: self.program,
             code: self.code,
-            stderr: String::from_utf8_lossy(&self.stderr).trim().to_owned(),
         })
     }
 }

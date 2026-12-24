@@ -7,7 +7,7 @@ use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::PathBuf;
 use std::process;
 
-use co_core::Refusal;
+use co_core::{IfThere as _, Refusal};
 use co_sys::OwnFolder as _;
 
 /// What everybody but this user may do in a folder, among its mode's bits.
@@ -42,10 +42,7 @@ impl Listening {
         }
         // The number alone is no longer than the socket's own name, so where the socket's path fits an address, this fits.
         let staged = socket.with_file_name(process::id().to_string());
-        match fs::remove_file(&staged) {
-            Err(e) if e.kind() != io::ErrorKind::NotFound => return Err(self.refused(&e)),
-            _ => {}
-        }
+        fs::remove_file(&staged).if_there().map_err(|e| self.refused(&e))?;
         let listener = UnixListener::bind(&staged).map_err(|e| self.refused(&e))?;
         if let Err(e) = fs::rename(&staged, socket) {
             if let Err(left) = fs::remove_file(&staged) {
@@ -60,11 +57,8 @@ impl Listening {
     /// one that stands as it is.
     pub fn bind_private(&self) -> Result<UnixListener, Refusal> {
         if let Some(folder) = self.socket.parent() {
-            let mode = match fs::metadata(folder) {
-                Ok(folder) => folder.permissions().mode(),
-                Err(e) if e.kind() == io::ErrorKind::NotFound => 0,
-                Err(e) => return Err(self.refused(&e)),
-            };
+            let stands = fs::metadata(folder).if_there().map_err(|e| self.refused(&e))?;
+            let mode = stands.map_or(0, |folder| folder.permissions().mode());
             if mode & OTHERS != 0 {
                 return Err(Refusal::new(format!(
                     "{}: others can enter {}: `chmod 700` it",

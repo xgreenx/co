@@ -163,7 +163,7 @@ impl Serves for TaskHistory {
         let reader = Reader::of(&self.staff, &*self.screens)?;
         let projects = Projects::of(&self.build)?;
         let (known, places) = self.staff.read(|index, _| {
-            let known = index.tasks().find(|known| known.id == task.as_str());
+            let known = index.task(&task);
             let known = known.map(|known| (known.title.clone(), merges(known)));
             (known, Places::of(index, projects))
         })?;

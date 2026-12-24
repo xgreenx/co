@@ -26,10 +26,11 @@ body:has(.space:not([hidden])).stopped #say > .quiet { color: var(--you); font-w
   body:has(.space:not([hidden])) .rest { position: fixed; inset: auto auto 0.9rem 0.9rem; display: flex; flex-wrap: wrap; align-items: center; gap: 0.55rem; width: max-content; max-width: calc(100% - 1.8rem); margin: 0; padding: 0.25rem 1.1rem 0.25rem 0.25rem; border: 0; overflow: visible; }
   body:has(.space:not([hidden])) .rest > .button { order: 0; padding-inline: 1rem; }
   body:has(.space:not([hidden])):has(.playback) .rest { bottom: 6rem; }
-  /* Its notes take no room when the row breaks, only what the buttons leave: with wider letters they are cut, the time
-     first, and the bar takes a second row of the space once the buttons fill one. */
-  body:has(.space:not([hidden])) .rest > .quiet { flex: 999 1 0; min-width: 0; max-width: max-content; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  body:has(.space:not([hidden])) .rest > #read { flex-grow: 1; }
+  /* Its notes take what the buttons leave. The unread tasks stand whole, on two lines or in a second row where there is
+     no other room; the time is cut. */
+  body:has(.space:not([hidden])) .rest > .quiet { flex: 999 1 0; min-width: 0; max-width: max-content; }
+  body:has(.space:not([hidden])) .rest > #unread:not(:empty) { min-width: 6.5rem; line-height: 1.25; }
+  body:has(.space:not([hidden])) .rest > #read { flex-grow: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   /* What the card leaves is theirs, and it is too little for words. */
   :root[data-card] body .rest > .quiet { display: none; }
   :root[data-card] body .rest { max-width: calc(100% - var(--card-share) - 1.8rem); }

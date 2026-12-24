@@ -9,7 +9,7 @@ use std::sync::mpsc;
 use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
-use co_core::CompanySession;
+use co_fixtures::company_session;
 use co_messages::messages::Ring;
 use co_staff::doorbell::{Doorbell, RING_TIMEOUT};
 use nix::fcntl::{FcntlArg, FdFlag, fcntl};
@@ -18,11 +18,6 @@ use tempfile::TempDir;
 
 /// Within this a ring that gives up has come back on a loaded machine too; one that waits without bound has not.
 const GIVES_UP: Duration = Duration::from_secs(30);
-
-/// A session id in the store's spelling.
-fn session(id: &str) -> CompanySession {
-    id.parse().expect("a company session")
-}
 
 /// The folder sessions listen in, each on `<session>.sock`.
 struct Sockets(TempDir);
@@ -63,7 +58,7 @@ impl Sockets {
         let doorbell = self.doorbell(timeout);
         let (ended, rung) = mpsc::channel();
         thread::spawn(move || {
-            let missed = (0..64).any(|_| !doorbell.ring(&session("local_x-1")));
+            let missed = (0..64).any(|_| !doorbell.ring(&company_session("local_x-1")));
             ended.send(missed).expect("the test waits");
         });
         let missed = rung.recv_timeout(GIVES_UP).expect("each ring comes back");
@@ -86,7 +81,7 @@ fn a_ring_writes_the_line_python_writes_and_the_session_takes_it() {
     let sockets = Sockets::new();
     let heard = sockets.heard("local_x-1");
     let doorbell: &dyn Ring = &sockets.doorbell(RING_TIMEOUT);
-    assert!(doorbell.ring(&session("local_x-1")));
+    assert!(doorbell.ring(&company_session("local_x-1")));
     assert_eq!(
         heard.join().expect("the listener ends"),
         "{\"v\": 1, \"to\": \"local_x-1\"}\n"
@@ -96,8 +91,8 @@ fn a_ring_writes_the_line_python_writes_and_the_session_takes_it() {
 #[test]
 fn a_folder_with_nothing_listening_takes_no_ring() {
     let sockets = Sockets::new();
-    assert!(!sockets.doorbell(RING_TIMEOUT).ring(&session("local_x-1")));
-    assert!(!Doorbell::at(sockets.0.path().join("missing"), RING_TIMEOUT).ring(&session("local_x-1")));
+    assert!(!sockets.doorbell(RING_TIMEOUT).ring(&company_session("local_x-1")));
+    assert!(!Doorbell::at(sockets.0.path().join("missing"), RING_TIMEOUT).ring(&company_session("local_x-1")));
 }
 
 #[test]
@@ -105,20 +100,20 @@ fn a_socket_its_session_left_takes_no_ring() {
     let sockets = Sockets::new();
     drop(sockets.bind("local_x-1"));
     assert!(sockets.path("local_x-1").exists());
-    assert!(!sockets.doorbell(RING_TIMEOUT).ring(&session("local_x-1")));
+    assert!(!sockets.doorbell(RING_TIMEOUT).ring(&company_session("local_x-1")));
 }
 
 #[test]
 fn a_file_that_is_no_socket_takes_no_ring() {
     let sockets = Sockets::new();
     fs::write(sockets.path("local_x-1"), "").expect("a file");
-    assert!(!sockets.doorbell(RING_TIMEOUT).ring(&session("local_x-1")));
+    assert!(!sockets.doorbell(RING_TIMEOUT).ring(&company_session("local_x-1")));
 }
 
 #[test]
 fn a_socket_path_past_the_systems_limit_takes_no_ring() {
     let sockets = Sockets::new();
-    let long = session(&format!("local_{}", "x".repeat(200)));
+    let long = company_session(&format!("local_{}", "x".repeat(200)));
     assert!(!sockets.doorbell(Duration::from_millis(50)).ring(&long));
 }
 
@@ -140,7 +135,7 @@ fn a_ring_s_connection_closes_on_exec_so_no_child_holds_it_open() {
     let listener = sockets.bind("local_x-1");
     let stream = sockets
         .doorbell(RING_TIMEOUT)
-        .open(&session("local_x-1"))
+        .open(&company_session("local_x-1"))
         .expect("a connection");
     drop(listener);
     let flags = fcntl(&stream, FcntlArg::F_GETFD).expect("the descriptor's flags");

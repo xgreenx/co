@@ -8,13 +8,14 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::fmt;
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, BufRead, BufReader, Read as _, Write as _};
+use std::iter;
 use std::os::unix::fs::FileExt as _;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
 use crate::messages::WatcherNotice;
 use co_core::details::Details;
-use co_core::{At, PullRequestRef, QuestionId, RunRef, TaskId, WATCHER, WordId};
+use co_core::{At, PullRequestRef, QuestionId, Repo, RunRef, TaskId, WATCHER, WordId};
 use co_github::Act;
 use co_store::store::CURRENT;
 use co_sys::{FileLock, OwnFolder as _};
@@ -357,6 +358,17 @@ impl Mailroom {
             .max(MessageId::DAEMON)
     }
 
+    /// The ids that the next messages take, in their order.
+    pub(crate) fn next_ids(&self) -> impl Iterator<Item = MessageId> + use<> {
+        iter::successors(Some(self.next_id()), |id| Some(id.next()))
+    }
+
+    /// The messages that log `notices` in one append.
+    pub(crate) fn numbered(&self, notices: impl Iterator<Item = WatcherNotice>) -> Vec<Record> {
+        let numbered = notices.zip(self.next_ids());
+        numbered.map(|(notice, id)| Record::Sent(notice.sent(id))).collect()
+    }
+
     /// The message `draft` repeats, which a send of it answers with in its place: its sender's latest one to the same
     /// address within [`RESENT`](super::RESENT) before it, as [`Sent::repeats`] tells one.
     pub fn repeated(&self, draft: &Sent) -> Option<&Sent> {
@@ -528,6 +540,18 @@ impl Mailroom {
         self.index.holds.get(pr).map(Vec::as_slice).unwrap_or_default()
     }
 
+    /// The holds that stand on the pull requests of `repo`, by pull request, each one's in the order set.
+    pub(crate) fn repo_holds(&self, repo: &Repo) -> Vec<PrHold> {
+        let mut holds: Vec<_> = self.index.holds.iter().filter(|(pr, _)| pr.repo == *repo).collect();
+        holds.sort_by_key(|(pr, _)| pr.number);
+        holds.into_iter().flat_map(|(_, holds)| holds.clone()).collect()
+    }
+
+    /// Whether a hold stands on any pull request.
+    pub fn holds_any(&self) -> bool {
+        self.index.holds.values().any(|holds| !holds.is_empty())
+    }
+
     /// The switch that lets merge lines merge by themselves, while it stands. Off without one, and from a line of a
     /// kind this co does not know on, which may be a stop.
     pub fn self_merge(&self) -> Option<&Switch> {
@@ -579,12 +603,7 @@ impl Mailroom {
         if lines.is_empty() {
             return records;
         }
-        let mut id = self.next_id();
-        let mut notices = Vec::new();
-        for line in lines {
-            notices.push(Record::Sent(line.merged(&merge, at).sent(id)));
-            id = id.next();
-        }
+        let notices = self.numbered(lines.into_iter().map(|line| line.merged(&merge, at)));
         records.push(Record::Merged(Merged {
             pr: pr.clone(),
             at,
@@ -628,10 +647,11 @@ impl Mailroom {
         self.awaited_items().map(|item| self.item(item))
     }
 
-    /// `item` as it is read, with the time it comes back at, where the owner put it off.
+    /// `item` as it is read, with the time it comes back at, where the owner put it off, and the question it asks.
     pub(crate) fn item(&self, item: &Awaited) -> Item {
         Item {
             until: self.put_off(item.n).last().and_then(|later| later.until),
+            question: self.questions().on_item(item.n).map(|open| open.question.id),
             ..Item::from(item)
         }
     }
@@ -771,19 +791,13 @@ impl Mailroom {
                 None => String::new(),
             };
             let text = format!("{run} {}, seen at {at}.{by}", RunEnding::Ended(how.clone()));
-            notices.extend(approved.iter().map(|by| WatcherNotice {
-                address: (*by).to_owned(),
-                to: vec![(*by).to_owned()],
-                text: text.clone(),
-                at,
-                wake: Wake::Now,
-            }));
+            notices.extend(
+                approved
+                    .iter()
+                    .map(|by| WatcherNotice::to_member(by, text.clone(), at, Wake::Now)),
+            );
         }
-        let mut id = self.next_id();
-        for notice in notices {
-            records.push(Record::Sent(notice.sent(id)));
-            id = id.next();
-        }
+        records.extend(self.numbered(notices.into_iter()));
         records
     }
 
@@ -805,11 +819,10 @@ impl Mailroom {
             }));
             adders.entry(&item.by).or_default().push(item);
         }
-        let mut id = self.next_id();
-        for (by, items) in &adders {
-            records.push(Record::Sent(Awaited::ended(by, items, pr, ending, at).sent(id)));
-            id = id.next();
-        }
+        let told = adders
+            .iter()
+            .map(|(by, items)| Awaited::ended(by, items, pr, ending, at));
+        records.extend(self.numbered(told));
         records
     }
 
@@ -859,7 +872,7 @@ impl Mailroom {
             return Err(MailroomError::Gated { since });
         }
         let switch = Record::Gated(Switch { by: by.to_owned(), at });
-        Ok(std::iter::once(switch)
+        Ok(iter::once(switch)
             .chain(notices.into_iter().map(Record::Sent))
             .collect())
     }
@@ -933,7 +946,7 @@ impl Written {
     pub fn messages(&self, member: &str) -> Result<Vec<Sent>, MailroomError> {
         let mut found = Vec::new();
         self.sent(|sent| {
-            if sent.sender == member || sent.to.iter().any(|to| to == member) {
+            if sent.opens_to(member) {
                 found.push(sent);
             }
         })?;

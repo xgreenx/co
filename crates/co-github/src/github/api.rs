@@ -2,7 +2,7 @@
 
 use std::collections::{BTreeMap, HashSet};
 
-use co_core::{PullRequestRef, Repo};
+use co_core::{PullRequestRef, Repo, UrlPath};
 use percent_encoding::{AsciiSet, NON_ALPHANUMERIC, utf8_percent_encode};
 use serde::de::DeserializeOwned;
 
@@ -16,17 +16,10 @@ use crate::github::{ByPr, Result};
 
 /// Every ASCII character but letters, digits and `-._~`.
 const ANY: &AsciiSet = &NON_ALPHANUMERIC.remove(b'-').remove(b'.').remove(b'_').remove(b'~');
-/// `ANY` without `/`.
-const PATH: &AsciiSet = &ANY.remove(b'/');
 
 /// `text` percent-encoded whole.
 pub(crate) fn quoted(text: &str) -> String {
     utf8_percent_encode(text, ANY).to_string()
-}
-
-/// A branch, a tag or a path percent-encoded, its `/` as they are.
-pub(crate) fn quoted_path(text: &str) -> String {
-    utf8_percent_encode(text, PATH).to_string()
 }
 
 /// `gh`, asked for text, JSON, REST routes and GraphQL.
@@ -212,10 +205,7 @@ impl Calls<'_> {
         self.ask(|app| {
             self.api.asked(args, app, |done| match done.ok() {
                 true => Ok(done.stdout),
-                false => Err(GitHubError::Failed {
-                    command: self.api.tool.command(args).line(),
-                    stderr: done.stderr.trim().to_owned(),
-                }),
+                false => Err(done.failed(self.api.tool.command(args).line())),
             })
         })
     }
@@ -260,7 +250,7 @@ impl Calls<'_> {
 
     /// GitHub's compare of `base...head`, read as a `T`.
     pub(crate) fn compared<T: DeserializeOwned>(&self, repo: &Repo, base: &str, head: &str) -> Result<T> {
-        let (base, head) = (quoted_path(base), quoted_path(head));
+        let (base, head) = (UrlPath(base), UrlPath(head));
         self.rest(&format!("repos/{repo}/compare/{base}...{head}"))
     }
 

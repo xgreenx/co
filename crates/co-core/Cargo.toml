@@ -25,6 +25,7 @@ indexmap.workspace = true
 jiff = { workspace = true, features = ["serde"] }
 # nix: the user database's home (`getpwuid`).
 nix.workspace = true
+percent-encoding.workspace = true
 regex.workspace = true
 # rustix: flock, kill, waitid without reaping, clock ticks.
 rustix.workspace = true

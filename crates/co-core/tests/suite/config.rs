@@ -8,8 +8,8 @@ use std::slice;
 
 use co_core::company::{OWNER_NAME_WORD, OWNER_WORD};
 use co_core::{
-    Account, AskedMethod, Build, ByHand, Changed, Config, Critical, GateName, Group, Groups, MergeTable, PushRef, Repo,
-    RouteName, Ruling, System, WATCHER,
+    Account, AskedMethod, Build, ByHand, Changed, Config, Critical, GateName, Group, Groups, MergeTable, Plan, PushRef,
+    Repo, RouteName, Ruling, System, WATCHER,
 };
 use tempfile::TempDir;
 
@@ -405,6 +405,13 @@ fn a_role_goes_by_its_key_and_by_what_it_is_called() {
     assert_eq!(
         ["developer", "auditor"].map(|key| names.called(key)),
         ["captain", "auditor"]
+    );
+    let plan = |owner: &str| format!("| task | owner |\n|---|---|\n| A free (captain) | {owner} |\n");
+    let (typed, taken) = (plan("free (captain)"), plan("captain"));
+    assert_eq!(
+        [&typed, &taken].map(|text| Plan::from(text.as_str()).keyed(&names)),
+        [plan("free (developer)"), taken.clone()],
+        "only a free cell names a role"
     );
     assert_eq!(
         calls("developer").expect("its own key").called("developer"),

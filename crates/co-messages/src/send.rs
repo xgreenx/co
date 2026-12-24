@@ -127,6 +127,7 @@ impl Sending {
             Some(session) => vec![session],
             None => reach.directory.resolve(&ask.address)?,
         };
+        let address = reach.directory.address(&ask.address).to_owned();
         let wake = match ask.kind {
             Kind::Prompt => Some(Wake::Now),
             // An answer sent as a notice is an acknowledgement: it rides, where any other answer prompts its asker.
@@ -151,7 +152,7 @@ impl Sending {
                     sender: asking.member.to_string(),
                     name: asking.name.to_string(),
                     to: Vec::new(),
-                    address: ask.address,
+                    address,
                     text: ask.text,
                     meeting: None,
                     notice: matches!(ask.kind, Kind::Notice | Kind::Prompt),

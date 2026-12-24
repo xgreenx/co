@@ -12,7 +12,8 @@ use regex::{Captures, Regex};
 pub use label::{Label, unmarked};
 
 use crate::pattern;
-use crate::text::{Beginning as _, OneLine as _, word};
+use crate::role::RoleNames;
+use crate::text::{Beginning as _, Cell as _, word};
 
 /// The `state` of a plan row whose work is over; any other value, an empty cell included, leaves it open.
 const CLOSED: [&str; 2] = [DONE, DROPPED];
@@ -154,14 +155,7 @@ impl Row {
     /// The part of the owner cell that gives its owners: the text before its first `;`, or its first `:` that ends a
     /// word, with parenthesised text left out as notes.
     pub fn own_part(&self) -> String {
-        let mut cell = self.owner.clone();
-        loop {
-            let bare = PARENS.replace_all(&cell, "").into_owned();
-            if bare == cell {
-                break;
-            }
-            cell = bare;
-        }
+        let mut cell = label::without_parens(self.owner.clone());
         let end = cell
             .char_indices()
             .find(|&(at, c)| c == ';' || c == ':' && cell[at + 1..].chars().next().is_none_or(char::is_whitespace))
@@ -569,11 +563,23 @@ impl Plan {
         lines.concat()
     }
 
+    /// The text with each cell `free (<role>)` holding the role's key, whatever `names` calls it; every other character
+    /// stays as written.
+    pub fn keyed(&self, names: &RoleNames) -> String {
+        let named = |row: Row| {
+            let role = row.free_for()?;
+            let key = names.key(role).filter(|key| *key != role)?;
+            let cell = format!("free ({key})");
+            Some((row.line, cell))
+        };
+        self.with_owners(&self.rows().into_iter().filter_map(named).collect())
+    }
+
     /// The text with `cells` as the last row of the first table under `heading`, whose columns are `header`; that
     /// table and its heading are added at the end where the plan has none. Every other line stays as written.
     pub fn with_row(&self, heading: &str, header: &[&str], cells: &[&str]) -> String {
         let row = |cells: &[&str]| {
-            let cells: Vec<String> = cells.iter().map(|cell| cell.one_line().replace('|', "\\|")).collect();
+            let cells: Vec<String> = cells.iter().map(|cell| cell.cell()).collect();
             format!("| {} |\n", cells.join(" | "))
         };
         let same = |table: &&Table| table.under.as_deref() == Some(heading) && table.header == header;

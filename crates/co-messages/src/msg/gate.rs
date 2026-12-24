@@ -26,10 +26,9 @@ impl Answer<GateRoute> for Sending {
         }
         let staged = |mailroom: &Mailroom| match gate {
             Gate::On => {
-                let mut id = mailroom.next_id();
                 let mut told = Vec::new();
                 let mut notices = Vec::new();
-                for (to, asks) in mailroom.queues(at) {
+                for ((to, asks), id) in mailroom.queues(at).into_iter().zip(mailroom.next_ids()) {
                     let older = OlderAsks {
                         since: at,
                         asks: asks
@@ -45,7 +44,6 @@ impl Answer<GateRoute> for Sending {
                         asks: asks.len(),
                     });
                     notices.push(older.notice(to, id));
-                    id = id.next();
                 }
                 Ok::<_, MailroomError>((mailroom.gating(member, at, notices)?, told))
             }
@@ -68,14 +66,7 @@ struct OlderAsks {
 impl OlderAsks {
     /// The watcher's notice of them to `member`, logged as `id`; it rides with the member's next wake.
     fn notice(&self, member: &str, id: MessageId) -> Sent {
-        WatcherNotice {
-            address: member.to_owned(),
-            to: vec![member.to_owned()],
-            text: self.to_string(),
-            at: self.since,
-            wake: Wake::Ride,
-        }
-        .sent(id)
+        WatcherNotice::to_member(member, self.to_string(), self.since, Wake::Ride).sent(id)
     }
 }
 
