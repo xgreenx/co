@@ -226,7 +226,8 @@ test('a planet that went and came back is painted again', async ({ company, page
     let count = 0
     const planet = (of: object) => ({ ...plain.planet(of), paint: async () => { count++ } })
     const place = document.body.appendChild(document.createElement('div'))
-    const shape = space(place, () => {}, () => {}, { ...plain, planet })
+    const sky = (of: object) => ({ ...plain.sky(of), paint: undefined })
+    const shape = space(place, () => {}, () => {}, { ...plain, planet, sky })
     const after: number[] = []
     for (const answer of [tasks, tasks, undefined, tasks]) {
       shape.update({ tasks: answer })
@@ -501,4 +502,59 @@ test('a thin limb far away is as wide as a dot, and as much fainter', async ({ c
   expect(thin.near).toBeCloseTo((0.004 * 50) / 0.87)
   expect(thick.at[1]).toBeCloseTo(0.05)
   expect(thick.near).toBe(1)
+})
+
+/** How red and how blue the middle of the sun is, each against the third colour. */
+async function hue(page: Page) {
+  const box = (await page.locator('.space-sky canvas').boundingBox())!
+  const picture = await page.screenshot({ clip: { x: box.x + box.width / 2 - 7, y: box.y + box.height / 2 - 7, width: 14, height: 14 } })
+  return page.evaluate(async (from) => {
+    const image = await createImageBitmap(new Blob([Uint8Array.from(atob(from), (one) => one.charCodeAt(0))]))
+    const canvas = new OffscreenCanvas(image.width, image.height)
+    const paper = canvas.getContext('2d')!
+    paper.drawImage(image, 0, 0)
+    const { data } = paper.getImageData(0, 0, image.width, image.height)
+    const mean = (at: number) => data.reduce((sum, one, i) => (i % 4 === at ? sum + one : sum), 0) / (data.length / 4)
+    return { red: mean(0) / mean(1), blue: mean(2) / mean(1) }
+  }, picture.toString('base64'))
+}
+
+for (const { kept, gold } of [
+  { kept: { sky: 'amber', sun: 'gold' }, gold: true },
+  { kept: { sun: 'no such sun' }, gold: false },
+]) {
+  test(`the sun for a kept ${kept.sun} is ${gold ? 'gold' : 'the usual blue'}`, async ({ company, page }) => {
+    await page.addInitScript((colours) => localStorage.setItem('space-colours', JSON.stringify(colours)), kept)
+    await company.open()
+    await enter(page)
+    await expect.poll(async () => {
+      const { red, blue } = await hue(page)
+      return gold ? red > 1.1 && blue < 1 : blue > 1.1 && red < 1
+    }).toBe(true)
+  })
+}
+
+test('the words are read over the brightest cloud', async ({ company, page }) => {
+  await company.open()
+  await enter(page)
+  await page.keyboard.press('d')
+  const faint = await page.evaluate(() => {
+    const cloud = [134, 217, 202]
+    const parts = (colour: string) => (colour.match(/[\d.]+/g) ?? []).map(Number)
+    const light = (colour: number[]) => {
+      const [r, g, b] = colour.map((one) => (one / 255 <= 0.04045 ? one / 255 / 12.92 : ((one / 255 + 0.055) / 1.055) ** 2.4))
+      return 0.2126 * r! + 0.7152 * g! + 0.0722 * b! + 0.05
+    }
+    const words = document.querySelectorAll('.space-title :is(strong, span, em, b), .space-name, .space-arrow')
+    return [...words].flatMap((one) => {
+      const under = getComputedStyle(one.closest('.space-title, .space-name, .space-arrow')!)
+      const [r = 0, g = 0, b = 0, much = 1] = parts(under.backgroundImage === 'none' ? under.backgroundColor : under.backgroundImage.match(/rgba?\([^)]*\)/)![0])
+      const ground = [r, g, b].map((one, i) => one * much + cloud[i]! * (1 - much))
+      const { color, fontSize } = getComputedStyle(one)
+      const apart = light(parts(color)) / light(ground)
+      // Large signs are read at less.
+      return apart < (parseFloat(fontSize) >= 24 ? 3 : 4.5) ? [`${one.textContent} ${apart.toFixed(2)}`] : []
+    })
+  })
+  expect(faint).toEqual([])
 })
