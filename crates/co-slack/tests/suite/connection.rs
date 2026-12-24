@@ -30,7 +30,7 @@ fn hears(event: &str) -> Result<Heard, Ignored> {
     let slack = open();
     let mut connection = slack.slack().connect(LONG).expect("a connection");
     slack.socket().send(frame(event)).expect("sent");
-    match connection.next().expect("an event") {
+    match connection.pushed().expect("an event") {
         Pushed::Event(delivery) => delivery.heard(&own()),
         Pushed::Refresh => panic!("no event"),
     }
@@ -52,7 +52,7 @@ fn slack_hears_that_a_message_arrived_after_it_is_written_down() {
     let now = "2026-05-04T08:15:00+00:00".parse().expect("a moment");
     let mut book = Book::open(slack.folder(), now).expect("the record");
     for fresh in [true, false] {
-        let Pushed::Event(delivery) = connection.next().expect("an event") else {
+        let Pushed::Event(delivery) = connection.pushed().expect("an event") else {
             panic!("no event")
         };
         let heard = delivery.heard(&own()).expect("a message");
@@ -135,7 +135,7 @@ fn ends(frames: &[&'static str]) -> (usize, ConnectionError) {
     drop(other);
     let mut refreshes = 0;
     loop {
-        match connection.next() {
+        match connection.pushed() {
             Ok(Pushed::Refresh) => refreshes += 1,
             Ok(Pushed::Event(delivery)) => panic!("{delivery:?}"),
             Err(error) => return (refreshes, error),
@@ -162,7 +162,7 @@ fn a_connection_that_answers_a_ping_lives_and_one_that_does_not_is_dead() {
     let quiet = Duration::from_millis(200);
     let mut connection: Connection = slack.slack().connect(quiet).expect("a connection");
     let mut other = slack.socket();
-    let waits = thread::spawn(move || connection.next());
+    let waits = thread::spawn(move || connection.pushed());
     // Reading answers the ping; after this one nobody reads, and nobody answers.
     assert!(matches!(other.read(), Ok(Message::Ping(_))));
     other.flush().expect("answered");

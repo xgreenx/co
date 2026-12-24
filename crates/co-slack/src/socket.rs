@@ -159,7 +159,7 @@ impl Connection {
     }
 
     /// The next thing Slack pushes. It waits as long as Slack is there.
-    pub fn next(&mut self) -> Result<Pushed, ConnectionError> {
+    pub fn pushed(&mut self) -> Result<Pushed, ConnectionError> {
         loop {
             let message = match self.socket.read() {
                 Ok(message) => message,
