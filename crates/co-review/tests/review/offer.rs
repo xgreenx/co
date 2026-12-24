@@ -7,7 +7,7 @@ use co_core::details::His;
 use co_core::{MergesWithoutOwner, PrState};
 use co_fixtures::github::FakeGitHub;
 use co_fixtures::tasks::{HEAD, URL};
-use co_github::{Act, Login, MergeMethod, MergeStatus, ReviewDecision, RollupState, Settlement, Title};
+use co_github::{Act, IssueText, Login, MergeMethod, MergeStatus, ReviewDecision, RollupState, Settlement, Title};
 use co_messages::button::Buttons;
 use co_messages::messages::record::MergeLine;
 use co_messages::msg::merge::{Offer, Whose};
@@ -29,7 +29,7 @@ fn line() -> Outcome<MergeLine> {
     })
 }
 
-/// `github`, whose request 9 needs the check `tests` and has a title that a stranger wrote or not.
+/// `github`, whose request 9 needs the check `tests` and has a title that a stranger wrote or not, and no text.
 fn titled(mut github: FakeGitHub, outside: bool) -> Outcome<FakeGitHub> {
     github.ci.get_mut(URL).ok_or("PR 9's checks")?.required = vec!["tests".to_owned()];
     let settled = Settlement {
@@ -46,6 +46,11 @@ fn titled(mut github: FakeGitHub, outside: bool) -> Outcome<FakeGitHub> {
         commit: None,
     };
     github.settled = BTreeMap::from([(URL.to_owned(), settled)]);
+    let text = IssueText {
+        opened: "2026-12-17T08:00:00+00:00".parse()?,
+        body: None,
+    };
+    github.issue_texts.insert(URL.to_owned(), text);
     Ok(github)
 }
 
