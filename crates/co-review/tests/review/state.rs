@@ -1,9 +1,10 @@
 //! `co pr state`: the block it prints for a PR in each state, whose verdicts it names and whose notes it quotes.
 
 use std::collections::BTreeMap;
+use std::sync::atomic::AtomicUsize;
 
 use co_core::{At, Decision, PrState, Verdict};
-use co_fixtures::github::{ALL_METHODS, FakeGitHub, ci_at};
+use co_fixtures::github::{ALL_METHODS, Batch, FakeGitHub, Read, Together, ci_at};
 use co_fixtures::pr;
 use co_fixtures::tasks::{HEAD, URL, commit_id, verdict_of};
 use co_github::{Activity, Ci, Login, MergeState, MergeStatus, Note, ReviewDecision, RollupState};
@@ -47,18 +48,23 @@ impl Answers {
 
     /// What `co pr state` prints of `url` with these answers, asked by the developer.
     fn state(self, desk: &Desk, url: &str) -> Outcome<String> {
+        let github = self.github(url)?;
+        Ok(desk.co("developer").state(&github, &url.parse()?)?.to_string())
+    }
+
+    /// The GitHub that gives these answers of `url`.
+    fn github(self, url: &str) -> Outcome<FakeGitHub> {
         let activity = Activity {
             pushed: Some(PUSHED.parse()?),
             notes: self.notes,
             opener: Login::app(),
         };
-        let github = FakeGitHub {
+        Ok(FakeGitHub {
             ci: BTreeMap::from([(url.to_owned(), self.ci)]),
             merge_state: BTreeMap::from([(url.to_owned(), self.merge)]),
             activities: BTreeMap::from([(url.to_owned(), activity)]),
             ..FakeGitHub::default()
-        };
-        Ok(desk.co("developer").state(&github, &url.parse()?)?.to_string())
+        })
     }
 }
 
@@ -254,5 +260,41 @@ fn a_pr_of_no_task_prints_and_one_github_lacks_is_refused() -> Outcome {
         .state(&FakeGitHub::default(), &STRAY.parse()?)
         .refused();
     assert_eq!(refusal, format!("GitHub shows no {STRAY}."));
+    Ok(())
+}
+
+/// Break: ask for the look and the checks one after the other.
+#[test]
+fn a_prs_checks_and_the_rest_of_it_are_asked_together() -> Outcome {
+    let desk = Desk::open()?;
+    let mut github = Answers::passing().github(URL)?;
+    let both = [Batch::Checks, Batch::MergeStates].map(Read::Batch);
+    github.together = vec![Together::new(both.to_vec(), 2)];
+    desk.co("developer").state(&github, &URL.parse()?)?;
+    Ok(())
+}
+
+/// A push between the two answers has both asked again, once. Break: take the first two as they are, and the older head's
+/// answer stands beside the newer one's checks; ask until they agree, and the second case prints.
+#[test]
+fn a_head_that_moves_between_two_answers_is_asked_for_once_more() -> Outcome {
+    let desk = Desk::open()?;
+    let looked = |heads: &[&str]| -> Outcome<_> {
+        let mut github = Answers::passing().github(URL)?;
+        github.looked_heads = heads.iter().map(|head| commit_id(head)).collect();
+        let printed = desk.co("developer").state(&github, &URL.parse()?);
+        let asked = [github.looks_asked, github.checks_asked].map(AtomicUsize::into_inner);
+        Ok((printed, asked))
+    };
+    let (printed, asked) = looked(&[OLDER])?;
+    assert!(printed?.to_string().contains(&format!("\nhead: {HEAD} into main\n")));
+    assert_eq!(asked, [2, 2]);
+
+    let (printed, asked) = looked(&[OLDER, OLDER, HEAD])?;
+    assert_eq!(
+        printed.refused(),
+        format!("The head of {URL} moved while GitHub was asked. Run it again.")
+    );
+    assert_eq!(asked, [2, 2]);
     Ok(())
 }

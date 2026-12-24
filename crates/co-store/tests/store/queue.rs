@@ -15,7 +15,7 @@ use co_fixtures::clock::Hands;
 use co_fixtures::github::{Asked, FakeGitHub, Read, TRUNK, Together};
 use co_fixtures::tasks::{commit_id, pull, subject};
 use co_github::carry::FRESH;
-use co_github::{Carry, Compare, KeptCarry, Known};
+use co_github::{Carry, Compare, KeptCarry, Known, Tips};
 use co_store::queue::{Line, Queue, Queues, Wait};
 use co_store::roster::{Seating, Session, Sitter};
 use co_store::store::{Store, Writer};
@@ -76,6 +76,8 @@ impl Carries for MainMerge {
     fn hold(&mut self, _held: bool) {}
 
     fn expect(&mut self, _: &[&PullRequestRef]) {}
+
+    fn told(&mut self, _: &PullRequestRef, _: &Tips, _: Duration) {}
 }
 
 /// A task in a plain folder, written by the company's sessions at the times the test sets.
