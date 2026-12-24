@@ -120,6 +120,12 @@ impl Home {
         self.0.join(".config").join("co").join("page")
     }
 
+    /// The folder of the company's application in Slack, which it alone reads: its tokens, its key, and the record of
+    /// what it was asked.
+    pub fn slack_dir(&self) -> PathBuf {
+        self.0.join(".config").join("co").join("slack")
+    }
+
     /// Where `co hook post` keeps, one file per Claude conversation, how the daemon's message log stood at its last
     /// ask.
     pub fn post_cursors(&self) -> PathBuf {
