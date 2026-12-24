@@ -10,7 +10,7 @@ use std::sync::Arc;
 use std::sync::mpsc;
 
 use clap::{Args, Subcommand};
-use co_core::{At, Clock, Refusal, Repo, Sha, ShortSha as _, SystemClock, TEAM_LEAD, TaskId};
+use co_core::{At, Clock, Refusal, Repo, ShortSha as _, SystemClock, TEAM_LEAD, TaskId};
 use co_messages::queue::QueueCheck;
 use co_run::{End, Entry, Files, GRACE, Lane, Lanes, Out, Place, Runs, Seen, State, Stop, Turn, What};
 use co_store::roster::{Directory, FOLDER, Roster};
