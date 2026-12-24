@@ -289,6 +289,7 @@ fn a_release_says_what_it_becomes() {
     let none = || Answer::failed("gh: No commit found for SHA: tags/v1.4.0 (HTTP 422)");
     let as_read = || draft("Seeds by weight.", r#""sha256:aa""#);
     let shown = Desk::open(&[as_read(), none(), commit(HEAD)]).shown(&publish());
+    assert!(shown.passkey);
     let says = says(&shown);
     assert!(
         says.starts_with("This publishes v1.4.0 of acme/deployment as the latest release"),

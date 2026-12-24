@@ -33,23 +33,59 @@ test('the space shows every task and counts what waits', async ({ company, page 
   await page.screenshot({ path: info.outputPath('space.png') })
 })
 
-test('a press flies to a planet, a second one opens its task', async ({ company, page }, info) => {
+test('the head lies over the space, its buttons in one bar at the bottom left', async ({ company, page }) => {
+  await company.open()
+  const { width, height } = page.viewportSize()!
+  const bar = page.locator('#rest')
+  const stop = page.getByRole('button', { name: 'Stop all work' })
+  await enter(page)
+  expect(await page.locator('.space-sky').boundingBox()).toEqual({ x: 0, y: 0, width, height })
+  await expect(bar.getByRole('button', { name: 'Whole space' })).toBeVisible()
+  await expect(stop).toBeVisible()
+  const low = (await bar.boundingBox())!
+  expect(low.x).toBeLessThan(30)
+  expect(low.y + low.height).toBeGreaterThan(height - 30)
+  // No name stands under the head's glass.
+  const glass = await page.locator('header > :visible').evaluateAll((all) => all.map((one) => one.getBoundingClientRect().toJSON() as DOMRect))
+  const names = await page.locator('.space-title:not(.space-unseen)').evaluateAll((all) => all.map((one) => one.getBoundingClientRect().toJSON() as DOMRect))
+  const under = names.filter((name) => glass.some((one) => name.left < one.right && one.left < name.right && name.top < one.bottom && one.top < name.bottom))
+  expect(under).toEqual([])
+
+  // Every other view keeps its head at the top.
+  await page.getByRole('link', { name: 'Roles' }).click()
+  await expect(page.getByRole('button', { name: 'Whole space' })).toBeHidden()
+  await expect.poll(async () => (await stop.boundingBox())!.y).toBeLessThan(height / 4)
+})
+
+/** So far over its words is the middle of a planet with members at work, px: the words keep off their ring. */
+const OVER = 37
+
+/** Break: open the card alone, and the space behind it stays far. */
+test('a press opens the task of a planet and flies there', async ({ company, page }, info) => {
   await company.open()
   await enter(page)
   const words = await middle(page, '.space-title[data-task="T-0001"]')
   const box = (await title(page, 'T-0001').boundingBox())!
-  await page.mouse.click(words.x, box.y - 12)
-  // Close by, its name stays; the others and the sun lie outside, each with its arrow.
-  await expect(page.locator('.space-arrow:visible')).toHaveCount(5)
-  await expect(seen(page, 'T-0001')).toBeVisible()
+  await page.mouse.click(words.x, box.y - OVER)
+  await expect(page.getByRole('dialog', { name: 'Garden shop' })).toBeVisible()
+  await page.keyboard.press('Escape')
   await expect(page.getByRole('dialog')).toBeHidden()
-  const sky = await middle(page, '.space-sky')
+  // Close by, its name stays; the others and the sun lie outside, each with its arrow.
+  const arrows = page.locator('.space-arrow:visible')
+  await expect(arrows).toHaveCount(5)
+  await expect(seen(page, 'T-0001')).toBeVisible()
+  // None lies under the button of what waits, wherever that stands.
+  const { x, y } = (await arrows.first().boundingBox())!
+  const needs = page.locator('#needs')
+  await needs.evaluate((button, inset) => { Object.assign(button.style, { inset, transform: 'none' }) }, `${y}px auto auto ${x}px`)
   await expect
-    .poll(async () => {
-      await page.mouse.click(sky.x, sky.y)
-      return page.getByRole('dialog', { name: 'Garden shop' }).isVisible()
-    })
-    .toBe(true)
+    .poll(() => page.evaluate(() => {
+      const button = document.querySelector('#needs')!.getBoundingClientRect()
+      const under = ({ left, right, top, bottom }: DOMRect) => left < button.right && button.left < right && top < button.bottom && button.top < bottom
+      return [...document.querySelectorAll('.space-arrow:not([hidden])')].filter((one) => under(one.getBoundingClientRect())).length
+    }))
+    .toBe(0)
+  await needs.evaluate((button) => button.removeAttribute('style'))
   await page.screenshot({ path: info.outputPath('near.png') })
 })
 
@@ -67,10 +103,17 @@ for (const id of ['T-0001', 'T-0002', 'T-0003', 'T-0004', 'T-0005']) {
 
 test('no program is new to the browser at the first way to a planet', async ({ company, page }) => {
   await page.addInitScript(() => {
+    // What is painted once, into a picture of its own, uses programs too: only those that draw on the screen count.
+    let screen = true
+    const bind = WebGL2RenderingContext.prototype.bindFramebuffer
+    WebGL2RenderingContext.prototype.bindFramebuffer = function (kind, picture) {
+      screen = picture === null
+      bind.call(this, kind, picture)
+    }
     const used = new Set<WebGLProgram>()
     const use = WebGL2RenderingContext.prototype.useProgram
     WebGL2RenderingContext.prototype.useProgram = function (program) {
-      if (program) used.add(program)
+      if (program && screen) used.add(program)
       use.call(this, program)
     }
     Object.assign(window, { programs: () => used.size })
@@ -81,7 +124,7 @@ test('no program is new to the browser at the first way to a planet', async ({ c
   await expect.poll(programs).toBeGreaterThan(1)
   const before = await programs()
   const words = await middle(page, '.space-title[data-task="T-0001"]')
-  await page.mouse.click(words.x, (await title(page, 'T-0001').boundingBox())!.y - 12)
+  await page.mouse.click(words.x, (await title(page, 'T-0001').boundingBox())!.y - OVER)
   await expect(page.locator('.space-arrow:visible')).toHaveCount(5)
   expect(await programs()).toBe(before)
 })
@@ -161,13 +204,14 @@ test('a key that is let go under Cmd stops', async ({ company, page }) => {
   await expect(page.locator('.space-sun:not(.space-unseen)')).toBeVisible()
 })
 
-test('one finger turns the space, two shift it and come closer', async ({ company, page }) => {
+test('one finger turns the space, two shift it and come closer', async ({ browserName, company, page }) => {
+  test.skip(browserName !== 'chromium', 'only Chromium lets a test put two fingers down')
   await company.open()
   await enter(page)
   const cdp = await page.context().newCDPSession(page)
   await cdp.send('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 2 })
   const sky = (await page.locator('.space-sky').boundingBox())!
-  const low = sky.y + sky.height - 60
+  const low = sky.y + sky.height - 120
   const touch = async (type: 'touchStart' | 'touchMove' | 'touchEnd', ...at: [number, number][]) => {
     await cdp.send('Input.dispatchTouchEvent', { type, touchPoints: at.map(([x, y], id) => ({ x: sky.x + x, y, id })) })
   }
@@ -223,7 +267,8 @@ test('a planet that went and came back is painted again', async ({ company, page
     let count = 0
     const planet = (of: object) => ({ ...plain.planet(of), paint: async () => { count++ } })
     const place = document.body.appendChild(document.createElement('div'))
-    const shape = space(place, () => {}, () => {}, { ...plain, planet })
+    const sky = (of: object) => ({ ...plain.sky(of), paint: undefined })
+    const shape = space(place, () => {}, { bar: place, over: [] }, () => {}, { ...plain, planet, sky })
     const after: number[] = []
     for (const answer of [tasks, tasks, undefined, tasks]) {
       shape.update({ tasks: answer })
@@ -254,12 +299,38 @@ test('a name stands below the lowest part of its member', async ({ company, page
   const below = await page.evaluate(async () => {
     const names = '/space/names.js'
     const { names: named }: typeof import('../space/names.js') = await import(names)
-    const V = { eye: { near: 0.1 }, size: { w: 900, h: 900 }, seen: () => ({ x: 450, y: 450, deep: 50, unit: 20 }) }
+    const V = { eye: { near: 0.1 }, size: { w: 900, h: 900 }, room: { left: 0, right: 0 }, seen: () => ({ x: 450, y: 450, deep: 50, unit: 20 }) }
     const at = { x: 0, y: 0, z: 0 }
     const [title] = named(document.body)([{ name: 'dev-1', at, reach: 3 }], V as never)
     return title!.spots.find(({ up }) => up === 0)!.y
   })
   expect(below).toBeGreaterThanOrEqual(450 + 3 * 20)
+})
+
+// Break: round the emblem's place, or leave out `zIndex`.
+test('an emblem moves as its member does, behind the emblem of a nearer one', async ({ company, page }) => {
+  await company.open()
+  const [steps, order, gone] = await page.evaluate(async () => {
+    const file = '/space/signs.js'
+    const { signs }: typeof import('../space/signs.js') = await import(file)
+    const V = { eye: { near: 0.1 }, size: { w: 900, h: 900 }, seen: ({ x, y, z }: { x: number, y: number, z: number }) => ({ x, y, deep: z, unit: 20 }) }
+    const layer = document.body.appendChild(document.createElement('div'))
+    const draw = signs(layer)
+    const one = (name: string, x: number, z: number) => ({ name, at: { x, y: 400, z }, sign: 'crown', rests: false, close: 0 })
+    draw([one('a', 400, 50)], V as never)
+    const moves = layer.firstElementChild as HTMLElement
+    const left = () => Number(/translate\(([-\d.]+)px/.exec(moves.style.transform)![1])
+    const places = [400, 400.3, 400.6, 401.1].map((x) => {
+      draw([one('a', x, 50), one('b', 410, 40)], V as never)
+      return left() - x
+    })
+    const order = [...layer.children].map((sign) => Number((sign as HTMLElement).style.zIndex))
+    draw([one('b', 410, 40)], V as never)
+    return [places.map((place) => place - places[0]!), order, layer.childElementCount]
+  })
+  for (const step of steps) expect(Math.abs(step)).toBeLessThan(0.01)
+  expect(new Set(order)).toEqual(new Set([-1, -2]))
+  expect(gone).toBe(1)
 })
 
 test('a member has its name near by, and none from far', async ({ company, page }) => {
@@ -280,23 +351,40 @@ test('a member flies to the task whose row it takes', async ({ company, page }) 
   const states = await page.evaluate(async (parts) => {
     const files = ['/space/space.js', '/space/look/plain.js', '/three/three.js']
     const [{ space }, { plain }, { Group }] = await Promise.all(files.map((file) => import(file)))
+    // A picture each tenth of a second of its own time, as fast as they are drawn: a member may wait 20 s for its ring to lead the right way.
+    let now = performance.now()
+    const later = window.setTimeout.bind(window)
+    window.requestAnimationFrame = (draw) => later(() => draw((now += 100)))
+    window.setTimeout = ((then: () => void) => later(then)) as typeof window.setTimeout
     const seen = new Set<string>()
+    let pictures = 0
     const frame = (fliers: { name: string, state: string }[]) => {
+      pictures++
       for (const { name, state } of fliers) if (name === 'dev-1') seen.add(state)
       return fliers.map(() => 0)
     }
     const flock = () => ({ object: new Group(), frame, close() {} })
     const place = document.body.appendChild(document.createElement('div'))
-    place.style.cssText = 'position:fixed;inset:0'
-    const shape = space(place, () => {}, () => {}, { ...plain, flock })
+    place.style.cssText = 'position:fixed;width:200px;height:120px'
+    const shape = space(place, () => {}, { bar: place, over: [] }, () => {}, { ...plain, flock })
     const moves = { asks: [], messages: [], more: false }
-    const day = (...events: object[]) => ({ day: { events, next: null, unread: 0 }, moves })
     shape.update(parts)
-    shape.live(day())
-    await new Promise((done) => setTimeout(done, 300))
+    shape.live({ day: { events: [], next: null, unread: 0 }, moves })
+    const until = async (over: () => boolean) => {
+      while (!over()) await new Promise((done) => later(done, 10))
+    }
+    await until(() => pictures > 5)
     const before = [...seen]
-    shape.live(day({ kind: 'taken', row: 'Scans', at: new Date().toISOString(), task: 'T-0004', by: 'dev-1' }))
-    await new Promise((done) => setTimeout(done, 1000))
+    const all = parts.tasks!.tasks
+    const rows = all.flatMap((task) => {
+      const its = task.rows.filter(({ owners }) => owners.includes('dev-1'))
+      task.rows = task.rows.filter((row) => !its.includes(row))
+      return its
+    })
+    all.find(({ id }) => id === 'T-0004')!.rows.push(...rows)
+    shape.update(parts)
+    const from = pictures
+    await until(() => seen.has('way') || pictures > from + 250)
     shape.close()
     return [before, [...seen]]
   }, { tasks, members })
@@ -313,7 +401,7 @@ test('the members start at their tasks also when their answer comes first', asyn
     const flock = () => ({ object: new Group(), frame: (fliers: { state: string }[]) => fliers.map(({ state }) => (seen.add(state), 0)), close() {} })
     const place = document.body.appendChild(document.createElement('div'))
     place.style.cssText = 'position:fixed;inset:0'
-    const shape = space(place, () => {}, () => {}, { ...plain, flock })
+    const shape = space(place, () => {}, { bar: place, over: [] }, () => {}, { ...plain, flock })
     shape.update({ members })
     await new Promise((done) => setTimeout(done, 300))
     shape.update({ members, tasks })
@@ -461,4 +549,69 @@ test('a thin limb far away is as wide as a dot, and as much fainter', async ({ c
   expect(thin.near).toBeCloseTo((0.004 * 50) / 0.87)
   expect(thick.at[1]).toBeCloseTo(0.05)
   expect(thick.near).toBe(1)
+})
+
+/** How red and how blue the middle of the sun is, each against the third colour. */
+async function hue(page: Page) {
+  // Its words stand below it, above it or at a side, as there is room: it is the brightest of the four places.
+  const { x, y, width, height } = (await page.locator('.space-sun').boundingBox())!
+  const [side, off] = [8, 19]
+  const from = { x: x - off - side, y: y - off - side }
+  const [w, h] = [width + 2 * (off + side), height + 2 * (off + side)]
+  const picture = await page.screenshot({ clip: { ...from, width: w, height: h } })
+  const places = [[w / 2, side], [w / 2, h - side], [side, h / 2], [w - side, h / 2]].map(([x, y]) => [x! - side / 2, y! - side / 2])
+  return page.evaluate(async ({ from, places, side }) => {
+    const image = await createImageBitmap(new Blob([Uint8Array.from(atob(from), (one) => one.charCodeAt(0))]))
+    const canvas = new OffscreenCanvas(image.width, image.height)
+    const paper = canvas.getContext('2d')!
+    paper.drawImage(image, 0, 0)
+    const means = places.map(([x, y]) => {
+      const { data } = paper.getImageData(x!, y!, side, side)
+      return [0, 1, 2].map((at) => data.reduce((sum, one, i) => (i % 4 === at ? sum + one : sum), 0) / (data.length / 4))
+    })
+    const light = (mean: number[]) => mean[0]! + mean[1]! + mean[2]!
+    const [red, third, blue] = means.toSorted((a, b) => light(b) - light(a))[0]!
+    return { red: red! / third!, blue: blue! / third!, light: red! + third! + blue! }
+  }, { from: picture.toString('base64'), places, side })
+}
+
+for (const { kept, gold } of [
+  { kept: { sky: 'amber', sun: 'gold' }, gold: true },
+  { kept: { sun: 'no such sun' }, gold: false },
+]) {
+  test(`the sun for a kept ${kept.sun} is ${gold ? 'gold' : 'the usual blue'}`, async ({ company, page }) => {
+    await page.addInitScript((colours) => localStorage.setItem('space-colours', JSON.stringify(colours)), kept)
+    await company.open()
+    await enter(page)
+    await expect.poll(async () => {
+      const { red, blue, light } = await hue(page)
+      // The sky is far darker.
+      return light > 300 && (gold ? red > 1.1 && blue < 1 : blue > 1.1 && red < 1)
+    }).toBe(true)
+  })
+}
+
+test('the words are read over the brightest cloud', async ({ company, page }) => {
+  await company.open()
+  await enter(page)
+  await page.keyboard.press('d')
+  const faint = await page.evaluate(() => {
+    const cloud = [134, 217, 202]
+    const parts = (colour: string) => (colour.match(/[\d.]+/g) ?? []).map(Number)
+    const light = (colour: number[]) => {
+      const [r, g, b] = colour.map((one) => (one / 255 <= 0.04045 ? one / 255 / 12.92 : ((one / 255 + 0.055) / 1.055) ** 2.4))
+      return 0.2126 * r! + 0.7152 * g! + 0.0722 * b! + 0.05
+    }
+    const words = document.querySelectorAll('.space-title :is(strong, span, em, b), .space-name, .space-arrow')
+    return [...words].flatMap((one) => {
+      const under = getComputedStyle(one.closest('.space-title, .space-name, .space-arrow')!)
+      const [r = 0, g = 0, b = 0, much = 1] = parts(under.backgroundImage === 'none' ? under.backgroundColor : under.backgroundImage.match(/rgba?\([^)]*\)/)![0])
+      const ground = [r, g, b].map((one, i) => one * much + cloud[i]! * (1 - much))
+      const { color, fontSize } = getComputedStyle(one)
+      const apart = light(parts(color)) / light(ground)
+      // Large signs are read at less.
+      return apart < (parseFloat(fontSize) >= 24 ? 3 : 4.5) ? [`${one.textContent} ${apart.toFixed(2)}`] : []
+    })
+  })
+  expect(faint).toEqual([])
 })

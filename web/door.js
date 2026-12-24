@@ -1,18 +1,25 @@
-// The page of a browser that is not signed in: the owner shows proofs of the list here, or brings new ones.
+// The page of a browser that is not signed in: the owner shows proofs of the list here, or brings new ones. One that is signed
+// in ends that here.
 
 import { clock, el } from './dom.js'
+import { bytes, LASTS_MS, RENEW_MS, signed, text } from './passkey.js'
 
 /** @import { AtDoor, Brought, ProofKind, SignInStart } from './answers.js' */
 
 /** Nothing tells a browser outside that its code was typed, so it asks this often while the code lasts. */
 const AGAIN_MS = 3_000
-/** What a passkey signs is good for two minutes: the page asks for another after one. */
-const RENEW_MS = 60_000
-const LASTS_MS = 100_000
 /** The daemon asks a provider before it answers. */
 const ANSWER_MS = 20_000
 /** The address for new proofs. */
 const NEW = '/door/new'
+/** The address to sign out. */
+const OUT = '/door/out'
+/** What can end there, the words of its button, and what that does. */
+const ENDS = /** @type {const} */ ([
+  ['here', 'Sign out here', 'This browser alone.'],
+  ['all', 'Sign out everywhere', 'Every browser. What was pressed in a list starts no further item.'],
+  ['page', 'Close the page', 'Every browser, and nobody gets in over the internet until your manager opens the page again at your word.'],
+])
 /** Where every address begins that a provider sends the browser back to. */
 const BACK = '/door/back/'
 /** Where the pass stays that goes with each press. */
@@ -36,14 +43,6 @@ const MAKER = [37, 53]
 const place = /** @type {HTMLElement} */ (document.getElementById('door'))
 /** Counts what was drawn: whatever waits for an answer stops once something else stands there. */
 let turn = 0
-
-/** @param {ArrayBuffer} bytes */
-const text = (bytes) =>
-  btoa(String.fromCharCode(...new Uint8Array(bytes))).replaceAll('+', '-').replaceAll('/', '_').replace(/=+$/, '')
-
-/** @param {string} written */
-const bytes = (written) =>
-  Uint8Array.from(atob(written.replaceAll('-', '+').replaceAll('_', '/')), (letter) => letter.charCodeAt(0))
 
 /**
  * Sends one step to the door; none where it is refused, or nobody answers.
@@ -139,16 +138,12 @@ async function leave(provider) {
   location.assign(at.to)
 }
 
-/** Shows a passkey. The browser offers those of this page by itself. @returns {Promise<void>} */
+/** Shows a passkey. @returns {Promise<void>} */
 async function show() {
   const from = await ready()
-  /** @type {CredentialRequestOptions} */
-  const options = from ? { publicKey: { challenge: bytes(from.challenge), rpId: location.hostname, userVerification: 'required' } } : {}
-  const used = from && /** @type {PublicKeyCredential | null} */ (await navigator.credentials.get(options).catch(() => null))
-  if (!used) return ask('No passkey was shown.')
-  const said = /** @type {AuthenticatorAssertionResponse} */ (used.response)
-  const told = { client: text(said.clientDataJSON), device: text(said.authenticatorData) }
-  await go(await send('passkey', { number: text(used.rawId), told, signature: text(said.signature) }))
+  const said = from && (await signed(from.challenge))
+  if (!said) return ask('No passkey was shown.')
+  await go(await send('passkey', said))
 }
 
 /**
@@ -236,7 +231,31 @@ async function wait({ code, brought, until }) {
   }
 }
 
-if (location.pathname.startsWith(BACK)) {
+/** Offers what can end. @param {string} words */
+function out(words) {
+  const back = el('a', '', 'Back to the page')
+  back.href = '/'
+  const each = ENDS.map(([ends, name, does]) => el('div', '', button(name, () => end(ends)), el('p', 'quiet', does)))
+  place.replaceChildren(el('h1', '', 'Sign out'), ...(words ? [el('p', 'quiet', words)] : []), ...each, back)
+}
+
+/** @param {typeof ENDS[number][0]} ends */
+async function end(ends) {
+  const at = /** @type {AtDoor | null} */ (await send('out', ends))
+  if (at?.is !== 'out' && at?.is !== 'gone') return out('That did not work.')
+  localStorage.removeItem(PRESS)
+  const again = el('a', '', 'Sign in again')
+  again.href = '/'
+  if (at.is === 'gone') {
+    const why = 'This browser is signed in no more, so nothing was ended now. Sign in, then do it again.'
+    return place.replaceChildren(el('h1', '', 'Nothing was ended'), el('p', 'quiet', why), again)
+  }
+  place.replaceChildren(el('h1', '', ends === 'page' ? 'The page is closed' : 'Signed out'), again)
+}
+
+if (location.pathname === OUT) {
+  out('')
+} else if (location.pathname.startsWith(BACK)) {
   const back = new URLSearchParams(location.search)
   // The provider's code stands in the address: it leaves there before anything else happens.
   history.replaceState(null, '', sessionStorage.getItem(JOINS) ? NEW : '/')

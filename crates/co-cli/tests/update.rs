@@ -84,14 +84,17 @@ fi
 [ -z "$FAIL" ]
 "#;
 
-/// A stand-in for launchctl: it logs each call; every job is loaded when LOADED is set, the job STALE names prints a
-/// stale code requirement and its plist path, the kickstart of the job KICK_FAILS names fails, and so does every
-/// bootstrap when BOOTSTRAP_FAILS is set.
+/// The jobs of this company that launchd may have, in the order they restart.
+const EVERY_JOB: [Job; 5] = [Job::Webhook, Job::HookListen, Job::Ring, Job::Page, Job::Daemon];
+
+/// A stand-in for launchctl: it logs each call; every job but the one ABSENT names is loaded when LOADED is set, the job
+/// STALE names prints a stale code requirement and its plist path, the kickstart of the job KICK_FAILS names fails, and so
+/// does every bootstrap when BOOTSTRAP_FAILS is set.
 const LAUNCHCTL: &str = r#"#!/bin/sh
 echo "$*" >> "$LAUNCHES"
 case "$1" in
 print) [ -n "$LOADED" ] || exit 1
-  case "$2" in */"$STALE")
+  case "$2" in */"$ABSENT") exit 1 ;; */"$STALE")
     printf '%s\n' "gui/0/$STALE = {" "	path = /agents/$STALE.plist" "	properties = keepalive | runatload | inferred program | needs LWCR update | managed LWCR | has LWCR" "}" ;;
   esac ;;
 bootstrap) [ -z "$BOOTSTRAP_FAILS" ] ;;
@@ -1301,6 +1304,18 @@ fn a_moved_link_restarts_each_loaded_job_the_daemon_last() {
     checkout.update(&[("LOADED", "1")]);
     checkout.update(&[("LOADED", "1")]);
 
+    assert_eq!(checkout.kicks(), EVERY_JOB.map(Kickstart::kickstart));
+    assert_eq!(checkout.markers(), BTreeSet::new());
+}
+
+/// Break: take a job that launchd does not have for one that failed to restart.
+#[test]
+fn a_machine_without_the_page_s_service_restarts_the_others_and_the_update_stands() {
+    let checkout = Checkout::open();
+
+    let ran = checkout.update(&[("LOADED", "1"), ("ABSENT", &Job::Page.to_string())]);
+
+    assert_eq!(ran.stopped(), None, "{}", ran.err);
     assert_eq!(
         checkout.kicks(),
         [Job::Webhook, Job::HookListen, Job::Ring, Job::Daemon].map(Kickstart::kickstart)
@@ -1319,10 +1334,7 @@ fn changed_settings_restart_each_loaded_job_once_and_build_nothing() {
     checkout.update(&[("LOADED", "1")]);
 
     assert_eq!(ran.stopped(), None, "{}", ran.err);
-    assert_eq!(
-        checkout.kicks(),
-        [Job::Webhook, Job::HookListen, Job::Ring, Job::Daemon].map(Kickstart::kickstart)
-    );
+    assert_eq!(checkout.kicks(), EVERY_JOB.map(Kickstart::kickstart));
     assert_eq!(checkout.markers(), BTreeSet::new());
     assert_eq!(checkout.builds(), 1);
 }
@@ -1343,7 +1355,7 @@ fn staged_settings_restart_nothing_until_they_are_committed() {
 
     checkout.limit("two");
     checkout.update(&[("LOADED", "1")]);
-    assert_eq!(checkout.kicks().len(), 4);
+    assert_eq!(checkout.kicks().len(), EVERY_JOB.len());
 }
 
 /// Break: restart before the settings are read, and one bad line leaves every member without the daemon.
@@ -1363,7 +1375,7 @@ fn settings_that_do_not_read_restart_nothing_until_they_do() {
 
     checkout.limit("good");
     checkout.update(&[("LOADED", "1")]);
-    assert_eq!(checkout.kicks().len(), 4);
+    assert_eq!(checkout.kicks().len(), EVERY_JOB.len());
 }
 
 /// A new binary that cannot read the settings would leave the daemon down after its restart.
@@ -1389,7 +1401,7 @@ fn a_binary_without_the_settings_command_becomes_current() {
     let ran = checkout.update(&[("OLD", "1"), ("UNREAD", "unrecognized subcommand"), ("LOADED", "1")]);
 
     assert_eq!(ran.stopped(), None, "{}", ran.err);
-    assert_eq!(checkout.kicks().len(), 4);
+    assert_eq!(checkout.kicks().len(), EVERY_JOB.len());
 }
 
 /// A copy of the sample company's `build/`.
@@ -1532,7 +1544,6 @@ fn only_the_files_the_services_read_once_restart_them() {
             "lanes.toml",
             "memory.toml",
             "notes.toml",
-            "page.toml",
             "projects.toml",
             "recall.toml",
             "shell.toml",
@@ -1563,7 +1574,7 @@ fn a_job_with_a_stale_code_requirement_is_loaded_again_from_its_plist() {
     );
     assert_eq!(
         checkout.kicks(),
-        [Job::Webhook, Job::HookListen, Job::Daemon].map(Kickstart::kickstart),
+        [Job::Webhook, Job::HookListen, Job::Page, Job::Daemon].map(Kickstart::kickstart),
         "the other jobs are kickstarted"
     );
     assert_eq!(checkout.markers(), BTreeSet::new());

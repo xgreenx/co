@@ -9,7 +9,7 @@ use co_core::{Acts, Clock, Doer, Line, PullRequestRef, Refusal, Sha};
 use co_github::{ActError, Acting, Before, MergeMethod, Seen};
 use co_messages::awaited::Item;
 use co_messages::button::fixed::Look;
-use co_messages::button::{Act, Press, Shown, ShownPart};
+use co_messages::button::{Act, Grade, Press, Shown, ShownPart};
 use co_messages::members::{Reach, Staff};
 use co_messages::messages::record::{Awaited, AwaitedEdited, PrHold, PressSeen, Pressed, Record};
 use co_messages::messages::room::{Mending, Room};
@@ -473,8 +473,8 @@ fn the_marks_the_page_gets_are_those_an_answer_and_a_press_need() {
         mark: anew.mark.clone(),
         ..press(&anew)
     };
-    let refused = pressing.press(&other, "the laptop");
+    let refused = pressing.press(&other, "the laptop", Grade::Full);
     assert!(matches!(refused, Err(NotPressed::Changed(1))), "{:?}", refused.err());
-    let taken = pressing.press(&press(&anew), "the laptop");
+    let taken = pressing.press(&press(&anew), "the laptop", Grade::Full);
     assert!(taken.is_ok(), "{:?}", taken.err());
 }

@@ -2,9 +2,11 @@
 // looks from the look.
 
 import { acts, standings } from '../life.js'
+import { SIGILS } from '../sigils.js'
 import { Group, Vector3 } from '../three/three.js'
 import { POD } from './look.js'
 import { members } from './members.js'
+import { trails } from './trails.js'
 
 /** @import { PerspectiveCamera } from 'three' */
 /** @import { Act, Life, Parts } from '../answers.js' */
@@ -12,6 +14,11 @@ import { members } from './members.js'
 /** @import { Spot } from './members.js' */
 
 /** @typedef {{ at: Spot, radius: number }} Ball */
+
+/** The radius of a ring: in the radii of what it goes round, and at least so many px for a planet far away. */
+export const RING = { planet: 2.1, sun: 2.2, px: 32 }
+/** The colour of a trail whose role has no emblem. */
+const PLAIN = '#9fb3ad'
 
 const ray = new Vector3()
 const middle = new Vector3()
@@ -22,8 +29,17 @@ const middle = new Vector3()
  * @param {(task: string | null) => Ball | undefined} spot where a task's planet is now; the sun for null
  */
 export function crowd(flock, pods, spot) {
-  const all = members(spot)
-  const object = new Group().add(flock.object, pods.object)
+  /** The px of a length of 1 at a distance of 1. */
+  let zoom = 1
+  const eyes = new Vector3()
+  /** @param {string | null} place @param {Ball} ball */
+  const far = (place, { at: { x, y, z }, radius }) =>
+    place === null
+      ? radius * RING.sun
+      : Math.max(radius * RING.planet, (RING.px * eyes.distanceTo(middle.set(x, y, z))) / zoom)
+  const all = members(spot, far)
+  const lines = trails()
+  const object = new Group().add(lines.object, flock.object, pods.object)
   /** The pods on their way, each round its task's planet. @type {{ task: string, since: number, seed: number }[]} */
   let flights = []
   let clock = 0
@@ -75,10 +91,22 @@ export function crowd(flock, pods, spot) {
      */
     frame(dt, still, balls, eye, height, seconds) {
       clock = seconds
+      zoom = (height / 2) * eye.projectionMatrix.elements[5]
+      eyes.copy(eye.position)
       const fliers = all.step(dt, still)
       const drawn = fliers.filter(({ at }) => !balls.some((ball) => hides(ball, at, eye.position)))
       const kinds = parts.look?.creatures ?? {}
       const reaches = flock.frame(drawn.map((one) => ({ ...one, kind: kinds[one.role ?? ''] })), eye, height, seconds)
+      const emblems = parts.look?.sigils ?? {}
+      /** @param {{ role: string | null }} one */
+      const sign = ({ role }) => (role !== null && Object.hasOwn(emblems, role) ? emblems[role] : undefined)
+      /** @param {string | null} place */
+      const about = (place) => {
+        const ball = spot(place)
+        return ball && { at: ball.at, far: far(place, ball) }
+      }
+      // Who rests lays none, so each trail tells of work.
+      lines.frame((still ? [] : fliers).map((one) => ({ ...one, rests: one.state === 'rest', colour: SIGILS[sign(one) ?? '']?.colour ?? PLAIN })), about, eye, height, seconds)
       flights = still ? [] : flights.filter(({ task, since }) => seconds - since < pods.lasts && spot(task))
       const round = flights.flatMap(({ task, since, seed }) => {
         const planet = spot(task)
@@ -86,10 +114,11 @@ export function crowd(flock, pods, spot) {
       })
       pods.frame(round, POD, height, seconds)
       const flies = flights.length > 0 || fliers.some(({ state }) => state === 'way')
-      return { drawn: drawn.map(({ name, at }, i) => ({ name, at, reach: reaches[i] ?? 0 })), flies }
+      return { drawn: drawn.map((one, i) => ({ name: one.name, at: one.at, reach: reaches[i] ?? 0, sign: sign(one), place: one.place, close: one.close, rests: one.state === 'rest' || (one.state === 'wait' && !one.close) })), flies }
     },
     close() {
       flock.close()
+      lines.close()
       pods.close()
     },
   }

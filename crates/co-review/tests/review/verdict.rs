@@ -603,9 +603,10 @@ fn after_its_own_changes_a_seat_judges_each_finding_and_names_the_one_carrying_a
     Ok(())
 }
 
-/// A finding the team lead leaves open is approved over as decided, never as fixed, and the thread names the lead's
-/// message. Breaks: take a word from any member; take the PR's author for its lead; let the security auditor's finding
-/// be left open.
+/// A finding the team lead leaves open is approved over as decided, never as fixed, and the thread shows the lead's
+/// message, with a warning for one that is older than the finding or speaks of something else. Breaks: take a word from
+/// any member; take the PR's author for its lead; let the security auditor's finding be left open; name the message by
+/// its id alone.
 #[test]
 fn a_finding_the_lead_leaves_open_is_approved_over_in_the_lead_s_own_word() -> Outcome {
     let bench = Bench::shipped()?;
@@ -619,6 +620,8 @@ fn a_finding_the_lead_leaves_open_is_approved_over_in_the_lead_s_own_word() -> O
         Ok([Word {
             id: "M-0007".to_owned(),
             from: format!("local_{key}").parse()?,
+            at: "2999-01-01T00:00:00+00:00".parse()?,
+            text: format!("\n**Finding 1 stays open.**\nIt is on {URL}."),
         }])
     };
     let lead = word("team-lead")?;
@@ -657,18 +660,34 @@ fn a_finding_the_lead_leaves_open_is_approved_over_in_the_lead_s_own_word() -> O
         "M-0007 leaves a finding of the security-auditor open: it is fixed, or carried on"
     );
     approve("peer", &lead)?;
+    assert!(bench.thread().trim_end().ends_with(
+        "Prior findings:\n- 1: not fixed, the team lead leaves it open in M-0007, sent \
+                 2999-01-01T00:00:00+00:00: \"**Finding 1 stays open.**\""
+    ));
+    let again = || {
+        bench.verdict(
+            "peer",
+            Judgment {
+                typed: Some(&changes),
+                ..bench.ask()
+            },
+        )
+    };
+    again()?;
+    let [mut wrong] = word("team-lead")?;
+    wrong.at = "2020-01-01T00:00:00+00:00".parse()?;
+    wrong.text = "x".repeat(201);
+    approve("peer", &[wrong])?;
+    let thread = bench.thread();
+    let shown = format!("M-0007, sent 2020-01-01T00:00:00+00:00: \"{}\"…\n", "x".repeat(200));
+    let (_, warned) = thread.split_once(&shown).ok_or("the wrong word is not shown")?;
     assert!(
-        bench
-            .thread()
-            .contains("Prior findings:\n- 1: not fixed, the team lead leaves it open in M-0007")
+        warned.starts_with("  Warning: it is older than the finding, made at "),
+        "{warned}"
     );
-    bench.verdict(
-        "peer",
-        Judgment {
-            typed: Some(&changes),
-            ..bench.ask()
-        },
-    )?;
+    let astray = format!("\n  Warning: it names neither {URL} nor {}", bench.task);
+    assert!(warned.trim_end().ends_with(&astray), "{warned}");
+    again()?;
     let linked = PrLinked {
         url: URL.to_owned(),
         author: String::new(),

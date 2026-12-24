@@ -789,6 +789,7 @@ impl Daemon {
             .map_err(started)?;
         let approved = Approved {
             staff: Arc::clone(&kept),
+            room: Arc::clone(room),
             config: self.config.clone(),
             github: self.github(),
             known: Known::home(&self.home),
