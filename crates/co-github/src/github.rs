@@ -30,8 +30,8 @@ use co_core::{PrState, PullRequestRef, Repo, RunRef, Sha};
 use crate::github::actions::{ActionsRun, Annotation, Issue, IssueText, JobAttempt, Landed, RunStand, WorkflowRun};
 use crate::github::error::GitHubError;
 use crate::github::pull_request::{
-    Activity, Base, Ci, Compare, FileDiff, GitHubReview, Head, LinkState, MergeMethod, MergeState, Merged, Note,
-    PostId, PrText, PullRequest, SearchHit, SearchKind, Settlement,
+    Activity, Base, Ci, Compare, FileDiff, GitHubReview, Head, LinkState, MergeState, Merged, Note, PostId, PrText,
+    PullRequest, SearchHit, SearchKind, Settlement,
 };
 
 /// A result of a GitHub or git read.
@@ -118,11 +118,4 @@ pub trait GitHub {
 
     /// What stands in the issue at `issue`, whose number a pull request could have.
     fn issue_text(&self, issue: &PullRequestRef) -> Result<IssueText>;
-}
-
-/// The one write to GitHub: a merge, on the login that makes it.
-pub trait Merger {
-    /// Merges `pr` by `method`, which GitHub refuses once its head is no longer `sha`. An error past its deadline
-    /// leaves open whether it merged.
-    fn merge(&self, pr: &PullRequestRef, sha: &Sha, method: MergeMethod) -> Result<()>;
 }

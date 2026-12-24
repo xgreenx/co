@@ -254,6 +254,9 @@ pub struct Before {
     /// The branch the pull request is merged into.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub base: Option<String>,
+    /// Whether the pull request was a draft. One that became a draft since is held back, and no start marks it ready.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub draft: bool,
 }
 
 impl Before {
@@ -314,9 +317,9 @@ pub(crate) trait OnGitHub {
     /// is asked for `again`.
     fn before(&self, github: &Gh, again: AskAgain, before: Before) -> Result<Before, ActError>;
 
-    /// Brings what the act is done on where GitHub takes it, on the account of `sign`, right before [`OnGitHub::send`];
-    /// gives why the act still can't be done.
-    fn prepare(&self, _: &Gh, _: AskAgain, _: Sign<'_>) -> Result<Option<String>, GitHubError> {
+    /// Brings what the act is done on from what stood there `before` to where GitHub takes it, on the account of `sign`,
+    /// right before [`OnGitHub::send`]; gives why the act still can't be done.
+    fn prepare(&self, _: &Gh, _: AskAgain, _: Sign<'_>, _: &Before) -> Result<Option<String>, GitHubError> {
         Ok(None)
     }
 
