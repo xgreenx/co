@@ -36,6 +36,7 @@ pub mod cmd {
     pub mod self_merge;
     pub mod settings;
     pub mod shims;
+    pub mod slack;
     pub mod staff;
     pub mod task;
     pub mod timeout;
@@ -68,8 +69,8 @@ use cmd::{
     agent::AgentArgs, awaited::WaitCommand, company::CompanyArgs, daemon::DaemonArgs, disk::DiskArgs, hook::HookArgs,
     knowledge::KnowledgeArgs, ledger::LedgerArgs, limits::LimitsArgs, memory::MemoryArgs, msg::MsgArgs, page::PageArgs,
     prs::PrsArgs, question::AnswerArgs, question::AskArgs, roles::RolesArgs, run::RunCommand,
-    self_merge::SelfMergeCommand, settings::SettingsArgs, shims::ShimsArgs, staff::StaffArgs, task::TaskArgs,
-    timeout::TimeoutArgs, update::CommandsArgs, update::UpdateArgs, usage::UsageArgs, watch::WatchArgs,
+    self_merge::SelfMergeCommand, settings::SettingsArgs, shims::ShimsArgs, slack::SlackCommand, staff::StaffArgs,
+    task::TaskArgs, timeout::TimeoutArgs, update::CommandsArgs, update::UpdateArgs, usage::UsageArgs, watch::WatchArgs,
     word::WordCommand,
 };
 use co_core::company::{Settings, SettingsError};
@@ -756,6 +757,9 @@ pub enum Area {
     /// The owner's words from the page, looked up by their number.
     #[command(subcommand)]
     Word(WordCommand),
+    /// `slack`: the company's application in Slack.
+    #[command(subcommand, hide = true)]
+    Slack(SlackCommand),
     /// `next` and `webhook`: what waits on the caller, and GitHub's webhook deliveries.
     #[command(flatten)]
     Watch(WatchArgs),
@@ -822,6 +826,7 @@ impl Command for Area {
             Area::Ask(args) => args.queue(),
             Area::Answer(args) => args.queue(),
             Area::Word(args) => args.queue(),
+            Area::Slack(args) => args.queue(),
             Area::Watch(args) => args.queue(),
             Area::Company(args) => args.queue(),
             Area::Daemon(args) => args.queue(),
@@ -862,6 +867,7 @@ impl Command for Area {
             Area::Ask(args) => checked.hand(ctx, args),
             Area::Answer(args) => checked.hand(ctx, args),
             Area::Word(args) => checked.hand(ctx, args),
+            Area::Slack(args) => checked.hand(ctx, args),
             Area::Watch(args) => checked.hand(ctx, args),
             Area::Company(args) => checked.hand(ctx, args),
             Area::Daemon(args) => checked.hand(ctx, args),

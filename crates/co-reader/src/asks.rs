@@ -37,6 +37,14 @@ pub enum Ask {
     Unclear,
 }
 
+impl Ask {
+    /// What `message` wants, where its first word says so and no session has to read it: one that begins with "Task:".
+    pub fn plain(message: &str) -> Option<Ask> {
+        let start = message.trim_start().get(..TASK.len())?;
+        start.eq_ignore_ascii_case(TASK).then_some(Ask::Task)
+    }
+}
+
 /// The session's answer.
 #[derive(Deserialize)]
 struct Sorted {
@@ -80,17 +88,13 @@ pub struct Answerer {
 }
 
 impl Answerer {
-    /// What `message`, the writer's own words, wants. One that begins with "Task:" is a task without a session.
+    /// What `message`, the writer's own words, wants. [`Ask::plain`] costs no session.
     pub fn sort(&self, message: &str) -> Result<Ask, AskError> {
-        let message = message.trim();
-        if message
-            .get(..TASK.len())
-            .is_some_and(|start| start.eq_ignore_ascii_case(TASK))
-        {
-            return Ok(Ask::Task);
+        if let Some(ask) = Ask::plain(message) {
+            return Ok(ask);
         }
         let given = Given {
-            message: message.chars().take(GIVEN).collect(),
+            message: message.trim().chars().take(GIVEN).collect(),
         };
         let command = Command::new(self.sorting(), DEADLINE)
             .env(self.key.session(&self.env, &self.home))
