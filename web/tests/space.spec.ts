@@ -472,7 +472,7 @@ test('a thin limb far away is as wide as a dot, and as much fainter', async ({ c
 /** How red and how blue the middle of the sun is, each against the third colour. */
 async function hue(page: Page) {
   const box = (await page.locator('.space-sky canvas').boundingBox())!
-  const picture = await page.screenshot({ clip: { x: box.x + box.width / 2 - 60, y: box.y + box.height / 2 - 60, width: 120, height: 120 } })
+  const picture = await page.screenshot({ clip: { x: box.x + box.width / 2 - 7, y: box.y + box.height / 2 - 7, width: 14, height: 14 } })
   return page.evaluate(async (from) => {
     const image = await createImageBitmap(new Blob([Uint8Array.from(atob(from), (one) => one.charCodeAt(0))]))
     const canvas = new OffscreenCanvas(image.width, image.height)
