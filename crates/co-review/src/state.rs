@@ -100,7 +100,7 @@ impl Standing {
     const QUOTED: usize = 200;
 
     /// `pr` as `github` answers it now, asked for all three at once.
-    pub fn read(github: &(impl GitHub + Sync), pr: &PullRequestRef) -> Result<Standing, Refusal> {
+    pub fn read(github: &impl GitHub, pr: &PullRequestRef) -> Result<Standing, Refusal> {
         let asked = [pr.clone()];
         let (ci, merge, activity) = thread::scope(|scope| {
             let merge = scope.spawn(|| github.merge_states(&asked));
@@ -236,7 +236,7 @@ impl LastVerdict {
 
 impl Company<'_> {
     /// Where `pr` stands: as `github` has it, with the verdicts of the task that links it.
-    pub fn state(&mut self, github: &(impl GitHub + Sync), pr: &PullRequestRef) -> Result<State, CompanyError> {
+    pub fn state(&mut self, github: &impl GitHub, pr: &PullRequestRef) -> Result<State, CompanyError> {
         let at = At::from(self.store.now());
         let standing = Standing::read(github, pr)?;
         Ok(State {

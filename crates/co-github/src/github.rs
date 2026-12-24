@@ -46,7 +46,7 @@ pub type ByPr<T> = BTreeMap<PullRequestRef, T>;
 
 /// GitHub's pull requests, repositories, checks and runs. Each read answers now; an
 /// open PR's file list may be kept for its last base and head.
-pub trait GitHub {
+pub trait GitHub: Sync {
     /// The PR `pr` names (a link, a number, a branch, or the checkout's own where None), in `repo` where named.
     fn pull_request(&self, pr: Option<&str>, repo: Option<&Repo>, cwd: &Path) -> Result<PullRequest>;
     /// Open PRs or issues on `owners` that match `flags`, as `gh search` lists them; at most 100.
