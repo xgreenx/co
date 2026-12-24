@@ -259,7 +259,9 @@ impl<G: GitHub + Send + Sync + 'static, J: Judges> Duty for Offers<G, J> {
     fn every(&self, now: Timestamp) -> Duration {
         let open = self.read.values().filter(|read| !read.company);
         let next = open.map(|read| AGAIN - now.duration_since(read.at)).min();
-        next.map_or(IDLE, |left| Duration::try_from(left).unwrap_or_default())
+        next.map_or(IDLE, |left| {
+            Duration::try_from(left).map_or(PAUSE, |left| left.max(PAUSE / 60_000))
+        })
     }
 
     fn news(&self) -> io::Result<Option<Box<dyn News>>> {
