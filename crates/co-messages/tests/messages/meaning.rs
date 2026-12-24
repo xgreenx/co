@@ -3,10 +3,11 @@
 use std::collections::BTreeMap;
 use std::fs;
 
-use co_core::{Build, Buttons, ConfigError, Doing, Meaning, Repo};
+use co_core::{Build, ConfigError, Repo};
+use co_messages::button::{Buttons, Doing, Meaning};
 
 fn sample() -> Buttons {
-    Build::compiled().buttons().expect("the sample reads")
+    Buttons::of(&Build::compiled()).expect("the sample reads")
 }
 
 fn repo(name: &str) -> Repo {
@@ -125,15 +126,15 @@ fn without_the_file_nothing_is_known_and_an_entry_says_something() {
         workflow: "tests.yml",
         branch: "main",
     };
-    assert_eq!(build.buttons().expect("no entry").meaning(rerun), None);
+    assert_eq!(Buttons::of(&build).expect("no entry").meaning(rerun), None);
     assert!(sample().meaning(rerun).is_some());
     let entry = "[[act]]\ndoes = \"rerun\"\nrepository = \"acme/site\"\nworkflow = \"tests.yml\"\nbranch = \"main\"\n";
     fs::write(folder.path().join("buttons.toml"), format!("{entry}says = \" \"\n")).expect("the file");
-    assert!(matches!(build.buttons(), Err(ConfigError::Empty { .. })));
+    assert!(matches!(Buttons::of(&build), Err(ConfigError::Empty { .. })));
     fs::write(
         folder.path().join("buttons.toml"),
         format!("{entry}says = \"It runs.\"\ninputs = {{}}\n"),
     )
     .expect("it");
-    assert!(matches!(build.buttons(), Err(ConfigError::Toml { .. })));
+    assert!(matches!(Buttons::of(&build), Err(ConfigError::Toml { .. })));
 }

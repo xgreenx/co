@@ -15,11 +15,12 @@ use std::sync::{Arc, LazyLock};
 use std::time::Duration;
 
 use co_core::company::OWNER;
-use co_core::{EveryLine, MANAGER, NamedTests, Repo, pattern};
+use co_core::{EveryLine, MANAGER, Repo, pattern};
 use co_github::github::GitHub;
 use co_github::{
     Annotation, AnnotationLevel, Conclusion, Gate, GitHubError, JobAttempt, NO_MACHINE, Tested, WorkflowRun,
 };
+use co_run::NamedTests;
 use jiff::{SignedDuration, Timestamp};
 use regex::Regex;
 use serde::{Deserialize, Serialize};

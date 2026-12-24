@@ -10,10 +10,11 @@ use std::process::{Command, Stdio};
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::thread;
 
-use co_core::{Clock, Lane, Pid, Refusal};
+use co_core::{Clock, Pid, Refusal};
 use jiff::Timestamp;
 
 use crate::entry::{End, Entry};
+use crate::lanes::Lane;
 use crate::runs::{Runs, RunsError, Standing};
 use crate::tree::Files;
 

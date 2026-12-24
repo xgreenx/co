@@ -10,12 +10,18 @@ use clap::Args;
 use co_adapters::config::HarnessToml;
 use co_command::ghapp::AppConfig;
 use co_core::{Build, Config, Refusal};
+use co_disk::DiskRules;
+use co_ledger::{Guide, Projects};
 use co_memory::config::MemoryToml;
+use co_messages::button::Buttons;
 use co_messages::queue::QueueCheck;
 use co_reader::ReaderToml;
+use co_run::Lanes;
+use co_staff::servers::WakeServers;
 use co_watch::alertwatch::AlertSource;
 use co_watch::checks::Check;
 use co_watch::deploys::DeployRow;
+use co_watch::hook::IssueWatch;
 use co_watch::pace::Budget;
 use co_watch::runwatch::{MainRow, Watched};
 use co_watch::weekly::WeeklyRuns;
@@ -250,14 +256,14 @@ impl Setting {
             Setting::App => drop(AppConfig::load(build)?),
             Setting::Approvals | Setting::Routing => drop(Config::load(build)?),
             Setting::Budget => drop(Budget::load(&path)?),
-            Setting::Buttons => drop(build.buttons()?),
+            Setting::Buttons => drop(Buttons::of(build)?),
             Setting::Checks => drop(Check::load(&path)?),
             Setting::Deploys => drop(DeployRow::load(&path)?),
-            Setting::Disk => drop(build.disk()?),
+            Setting::Disk => drop(DiskRules::of(build)?),
             Setting::Docker => drop(build.docker()?),
             Setting::Harness => drop(HarnessToml::of(build)?),
-            Setting::Issues => drop(build.issue_watch()?),
-            Setting::Lanes => drop(build.lanes()?),
+            Setting::Issues => drop(IssueWatch::all(build)?),
+            Setting::Lanes => drop(Lanes::of(build)?),
             Setting::Limits => drop(build.limits()?),
             Setting::Memory => MemoryToml::of(build).map(|_| ())?,
             Setting::Notes => drop(build.closed_tasks()?),
@@ -265,15 +271,15 @@ impl Setting {
                 build.unnamed()?;
                 build.page_look()?;
             }
-            Setting::Projects => drop(build.projects()?),
+            Setting::Projects => drop(Projects::of(build)?),
             Setting::Reader => drop(ReaderToml::of(build)?),
-            Setting::Recall => drop(build.guides()?),
+            Setting::Recall => drop(Guide::all(build)?),
             Setting::Reviews => drop(build.review_task()?),
             Setting::Roles => drop(WeeklyRuns::schedules(build)?),
             Setting::Runs => drop((Watched::load(&path)?, MainRow::load(&path)?)),
             Setting::Shell => drop(ShellToml::of(build)?),
             Setting::Triggers => drop(Table::of(build)?),
-            Setting::Wake => drop(build.wake_servers()?),
+            Setting::Wake => drop(WakeServers::of(build)?),
         }
         Ok(())
     }

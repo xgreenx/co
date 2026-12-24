@@ -8,7 +8,7 @@ use co_core::daemon::Serves as _;
 use co_core::{Build, Config, Home, Line, NoteId};
 use co_ledger::Signature;
 use co_ledger::notes::{
-    AnyOf, Ending, Event, Form, LOG, Move, Moving, Needed, Notes, On, Program, Shown, Source, Topic, Without,
+    AnyOf, Ending, Event, Form, LOG, Move, Moving, Needed, Notes, On, Program, Showings, Shown, Source, Topic, Without,
 };
 use co_page::notes::{Learned, LiveNotes};
 use co_store::store::{CURRENT, Store};
@@ -107,7 +107,7 @@ impl Page {
 
     /// Writes `lines` as the log of the showings.
     fn showings(&self, lines: &[String]) {
-        let path = Home::at(self.home.path()).notes_shown();
+        let path = Showings::log(&Home::at(self.home.path()));
         fs::create_dir_all(path.parent().expect("a folder")).expect("a folder");
         fs::write(path, lines.join("\n")).expect("the showings");
     }
@@ -117,7 +117,7 @@ impl Page {
             store: Arc::new(Store::folder(self.home.path().join("tasks"))),
             staff: Arc::clone(&self.days.staff),
             screens: Arc::clone(&self.days.screens),
-            shown: Home::at(self.home.path()).notes_shown(),
+            shown: Showings::log(&Home::at(self.home.path())),
         };
         route.serve(()).expect("an answer")
     }
