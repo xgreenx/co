@@ -14,6 +14,7 @@ use co_messages::door::{
     SignOut, SignOutRoute, StartRoute, Stood, Through, Trip,
 };
 use co_messages::msg::press::routes::{ChallengeRoute, FromBrowser, PressRoute};
+use co_messages::word::{FileRoom, FileRoomRoute};
 use co_watch::request::{RequestError, RequestHead};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
@@ -320,6 +321,20 @@ impl Door<'_> {
             Errand::SignIn => self.prove(ProvenWith::Account(back)),
             Errand::Join => self.bring(BroughtBy::Account(back)),
         }
+    }
+
+    /// What a browser gets that may not send a file now; none for one that may.
+    pub(crate) fn sends(&self) -> Result<Option<Answer>, RequestError> {
+        let pass = self.head.one(PRESS_PASS)?.unwrap_or_default();
+        let Ok(pass) = Pass::try_from(pass.to_owned()) else {
+            return Ok(Some(Answer::Forbidden));
+        };
+        Ok(match self.ask::<FileRoomRoute, _>(pass) {
+            Ok(FileRoom::Free) => None,
+            Ok(FileRoom::Full) => Some(Answer::Without(NoAnswer::NoRoom)),
+            Ok(FileRoom::Stranger) => Some(Answer::Forbidden),
+            Err(reason) => Some(Answer::Without(reason)),
+        })
     }
 
     fn prove(&self, with: ProvenWith) -> Result<Answer, Stopped> {

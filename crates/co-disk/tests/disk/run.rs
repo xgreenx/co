@@ -5,13 +5,31 @@ use std::os::unix::fs::{MetadataExt as _, symlink};
 use std::path::PathBuf;
 
 use co_core::{Cache, Command, CommandRunner, Done, RunError, System, SystemClock};
-use co_disk::{Disk, Kind, KindName, Ran, Run, RunLog, Users, UsersError};
+use co_disk::{Disk, DockerDisk, GaveBack, Kind, KindName, Ran, Run, RunLog, Users, UsersError};
 use rustix::fs::{FlockOperation, flock};
 
 use crate::{Home, TARGET};
 
 /// The folder that takes what goes of the clone's build folder.
 const ASIDE: &str = "work/ada/engine/target/.co-disk-goes";
+
+/// The machine as it is, with a Docker that prints this.
+struct Docker(&'static str);
+
+impl CommandRunner for Docker {
+    fn run(&self, command: &Command) -> Result<Done, RunError> {
+        if command.argv()[0] != "docker" {
+            return System::default().run(command);
+        }
+        Ok(Done {
+            program: "docker".to_owned(),
+            code: Some(0),
+            signal: None,
+            stdout: self.0.into(),
+            stderr: Vec::new(),
+        })
+    }
+}
 
 impl Home {
     fn log(&self) -> RunLog {
@@ -28,7 +46,7 @@ impl Home {
         let disk = Disk {
             rules: &self.rules,
             home: self.folder.path(),
-            runner: &System::default(),
+            runner: &Docker("/disk: 2 KiB (2048 bytes) trimmed\n"),
         };
         let run = Run {
             disk: &disk,
@@ -73,6 +91,7 @@ fn a_run_deletes_what_cargo_wrote_and_nothing_else() {
         (KindName::Builds, 1, seen.goes[0].bytes)
     );
     assert!(ran.ended.is_some() && ran.free_after.is_some());
+    assert_eq!(ran.docker, Some(GaveBack::Bytes(2048)));
     for left in ["CACHEDIR.TAG", "debug/.cargo-lock", "debug/results.json"] {
         assert!(home.is_there(&format!("{TARGET}/{left}")), "{left}");
     }
@@ -220,13 +239,13 @@ fn a_kept_folder_holds_by_any_of_its_names_and_a_lost_one_stops_the_run() {
     assert!(home.is_there(&format!("{TARGET}/debug/deps/engine.o")));
 }
 
-/// A machine whose `lsof` ends with a code of its own.
-struct Lsof(Option<i32>);
+/// A machine whose `lsof` ends with this code and prints this, and whose Docker has no container.
+struct Lsof<'a>(Option<i32>, &'a str);
 
-impl CommandRunner for Lsof {
+impl CommandRunner for Lsof<'_> {
     fn run(&self, command: &Command) -> Result<Done, RunError> {
         let stdout = match command.argv()[0].as_str() {
-            "lsof" => "p1\ncinit\nn/\n",
+            "lsof" => self.1,
             _ => "",
         };
         Ok(Done {
@@ -242,7 +261,38 @@ impl CommandRunner for Lsof {
 /// Break: take what a killed `lsof` had printed for the whole list.
 #[test]
 fn a_list_of_open_files_that_was_cut_off_is_none() {
-    assert!(matches!(Users::now(&Lsof(None)), Err(UsersError::CutOff)));
-    assert!(matches!(Users::now(&Lsof(Some(2))), Err(UsersError::CutOff)));
-    assert_eq!(Users::now(&Lsof(Some(0))).expect("a list").open.len(), 1);
+    let now = |code| Users::now(&Lsof(code, "p1\ncinit\nn/\n"));
+    assert!(matches!(now(None), Err(UsersError::CutOff)));
+    assert!(matches!(now(Some(2)), Err(UsersError::CutOff)));
+    assert_eq!(now(Some(0)).expect("a list").open.len(), 1);
+}
+
+/// Break: go by the files a process has open alone; it closes each module once it has read it.
+#[test]
+fn packages_that_a_process_reads_through_a_link_stay() {
+    let home = Home::new();
+    home.write("work/ada/engine/web/node_modules/left/index.js", "a module");
+    home.write("work/ada/engine/web/package-lock.json", "{}");
+    home.git(&["add", "web/package-lock.json"]);
+    home.commit();
+    home.write("elsewhere/web/tests/a.js", "a test");
+    let packages = home.path("work/ada/engine/web/node_modules");
+    symlink(packages, home.path("elsewhere/web/node_modules")).expect("a link");
+
+    let works = home.path("elsewhere/web/tests");
+    let printed = format!("p7\ncnode\nfcwd\nn{}\nf0\nn/dev/null\n", works.display());
+    let users = Users::now(&Lsof(Some(0), &printed));
+    let packages = home.look(&users).kinds.swap_remove(2);
+    assert_eq!(packages.goes, []);
+    assert_eq!(packages.stays[0].why, "node uses it (process 7)");
+}
+
+/// Break: take an answer without a number for nothing to give back.
+#[test]
+fn a_docker_that_names_no_bytes_gave_nothing_back_and_says_so() {
+    let gave = GaveBack::from(DockerDisk(&Docker("the operation is not supported")).give_back());
+    let GaveBack::Nothing(why) = gave else {
+        panic!("{gave:?}")
+    };
+    assert!(why.contains("not supported"), "{why}");
 }

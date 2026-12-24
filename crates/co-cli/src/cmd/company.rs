@@ -25,6 +25,7 @@ use co_ledger::needs::Question;
 use co_messages::envelope::{Kind, MessageId, Outgoing, SendRoute, Sender, SentTo, ShowRoute, StandsRoute};
 use co_messages::members::KeptStaff;
 use co_messages::messages::record::MergeLine;
+use co_messages::msg::decisions::{DecisionsAsk, DecisionsRoute};
 use co_messages::queue::{
     HeldPr, HoldPr, HoldRoute, HoldsRoute, Item, MergeLinesRoute, QueueCheck, Resolve, ResolveRoute, ReviewAsk, Stop,
     UnholdRoute,
@@ -262,6 +263,14 @@ impl Command for ForwardArgs {
                     routing: &co.config.routing,
                     questions: &questions,
                 })?;
+                // They come as a message.
+                if let Err(why) = ask::<DecisionsRoute>(place.daemon()?, &DecisionsAsk::New, ANSWER) {
+                    out.print(format_args!(
+                        "{OWNER}'s decisions were not read ({why}): `co decision list {} --row {}`\n",
+                        task.id,
+                        row.id()
+                    ))?;
+                }
                 let what = format!("the message that {} row {} is taken", task.id, row.id());
                 Post::landed(Post { place, out }.taken(&co, &task, &row, taker), what);
             }
@@ -1387,10 +1396,7 @@ impl Post<'_, '_> {
                     .brief(id, &changed.member, Some(&changed.rows))
                     .map_err(Refusal::from)
                     .and_then(|text| self.tell(&changed.member, text, Kind::Ask)),
-                false => co
-                    .rows_changed(&task, &changed.rows)
-                    .map_err(Refusal::from)
-                    .and_then(|text| self.tell(&changed.member, text, Kind::Notice)),
+                false => self.tell(&changed.member, co.rows_changed(&task, &changed.rows), Kind::Notice),
             };
             Post::landed(sent, format!("the brief to {} on {id}", changed.member));
         }

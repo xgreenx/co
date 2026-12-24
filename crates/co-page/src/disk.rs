@@ -9,7 +9,7 @@ use std::thread;
 
 use co_core::daemon::{Route, Serves};
 use co_core::{At, Build, Clock, CommandRunner, Line, PageScreen, Refusal, Screens};
-use co_disk::{Disk, Kind, KindName, Look, Ran, Run, RunLog, Stay, Thing, Users, UsersError};
+use co_disk::{Disk, GaveBack, Kind, KindName, Look, Ran, Run, RunLog, Stay, Thing, Users, UsersError};
 use co_messages::button::Mark;
 use co_messages::messages::room::{Part, Room};
 use co_messages::msg::press::routes::FreesDisk;
@@ -68,11 +68,17 @@ impl DiskStands {
             let goes = kind.goes.iter_mut().map(|thing| &mut thing.name);
             goes.chain(kind.stays.iter_mut().flat_map(Self::texts))
         });
-        let ran = self.run.iter_mut().flat_map(|run| &mut run.stays);
-        let texts = shown
-            .chain(ran.flat_map(|kept| Self::texts(&mut kept.stay)))
-            .chain(&mut self.failed)
-            .chain(&mut self.run_failed);
+        let ran = self.run.iter_mut().flat_map(|run| {
+            let docker = run.docker.iter_mut().filter_map(|gave| match gave {
+                GaveBack::Nothing(why) => Some(why),
+                GaveBack::Bytes(_) => None,
+            });
+            run.stays
+                .iter_mut()
+                .flat_map(|kept| Self::texts(&mut kept.stay))
+                .chain(docker)
+        });
+        let texts = shown.chain(ran).chain(&mut self.failed).chain(&mut self.run_failed);
         for text in texts {
             if Line::of(text, screen, &[]).is_err() {
                 "a name the page does not show".clone_into(text);
@@ -95,6 +101,8 @@ pub struct ShownKind {
     pub name: String,
     /// Whether it stands chosen before the owner said anything.
     pub ticked: bool,
+    /// Whether less may come back than `bytes`: a package manager can share one file's space between folders.
+    pub up_to: bool,
     /// The bytes that would go.
     pub bytes: u64,
     /// How many things would go.
@@ -109,15 +117,17 @@ pub struct ShownKind {
 
 impl ShownKind {
     fn of(kind: Kind) -> Result<ShownKind, serde_json::Error> {
-        let (name, ticked) = match kind.kind {
-            KindName::Builds => ("Build folders", true),
-            KindName::Caches => ("Downloaded packages", true),
+        let (name, ticked, up_to) = match kind.kind {
+            KindName::Builds => ("Build folders", true, false),
+            KindName::Caches => ("Downloaded packages", true, false),
+            KindName::Packages => ("Installed packages", true, true),
         };
         let names: Vec<&str> = kind.goes.iter().map(|thing| thing.name.as_str()).collect();
         Ok(ShownKind {
             kind: kind.kind,
             name: name.to_owned(),
             ticked,
+            up_to,
             bytes: kind.bytes(),
             things: kind.goes.len(),
             mark: Mark::of(&(kind.kind, names))?,

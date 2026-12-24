@@ -110,13 +110,17 @@ impl Said {
 
     /// Writes `word` down as the word `n` from a browser of its own, without sending it.
     fn say(&self, n: u32, word: Word) -> WordId {
-        let mark = self.mail.words.ask(word.clone()).expect("a sentence").mark;
-        let form = format!("{n:032x}").parse().expect("a form's number");
+        let form = Form {
+            form: format!("{n:032x}").parse().expect("a form's number"),
+            mark: self.mail.words.ask(word.clone(), &[]).expect("a sentence").mark,
+            files: Vec::new(),
+            word,
+        };
         let came = Came {
             browser: &format!("browser {n}"),
             way: Way::Inside,
         };
-        self.mail.words.say(came, form, &mark, word).expect("a word");
+        self.mail.words.say(came, form).expect("a word");
         WordId::after(n - 1)
     }
 
@@ -235,7 +239,8 @@ fn an_answer_moves_the_owners_list() {
     };
     let form = Form {
         form: format!("{:032x}", 1).parse().expect("a form's number"),
-        mark: said.mail.words.ask(word.clone()).expect("a sentence").mark,
+        mark: said.mail.words.ask(word.clone(), &[]).expect("a sentence").mark,
+        files: Vec::new(),
         word,
     };
     let came = Came {

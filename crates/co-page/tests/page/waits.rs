@@ -11,7 +11,7 @@ use co_messages::messages::mailroom::{History, Mailroom};
 use co_messages::messages::record::{Awaited, AwaitedEdited, AwaitedLater, Record};
 use co_messages::messages::room::Room;
 use co_messages::msg::buttons::KeptButtons;
-use co_messages::word::{Came, Word, Words};
+use co_messages::word::{Came, Form, Word, Words};
 use co_page::waits::{OnOwner, OwnerWaits, WaitingHold};
 
 use jiff::Timestamp;
@@ -130,13 +130,17 @@ impl Page {
             mark: Item::from(item).mark().expect("a mark"),
             text: text.to_owned(),
         };
-        let mark = words.ask(word.clone()).expect("a sentence").mark;
-        let form = format!("{:032x}", item.n).parse().expect("a form's number");
+        let form = Form {
+            form: format!("{:032x}", item.n).parse().expect("a form's number"),
+            mark: words.ask(word.clone(), &[]).expect("a sentence").mark,
+            files: Vec::new(),
+            word,
+        };
         let came = Came {
             browser: "browser",
             way: Way::Inside,
         };
-        words.say(came, form, &mark, word).expect("a word");
+        words.say(came, form).expect("a word");
     }
 
     /// The route over a list that holds `records`, with the answers the owner gave before.
