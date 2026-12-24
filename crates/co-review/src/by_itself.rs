@@ -6,6 +6,7 @@ use std::slice;
 use co_core::{At, ByHand, Changed, PrState, PullRequestRef, Refusal, Sha};
 use co_github::{Committed, GitHub, GitHubError, Login, MergeStatus, Note, RequiredChecks, Touched};
 use co_messages::messages::record::{ByItself, MergeLine};
+use co_store::task::Tasks as _;
 use thiserror::Error;
 
 use crate::company::{Company, CompanyError};
