@@ -26,6 +26,7 @@ pub use github::actions::{
 };
 pub use github::acts::{Asset, Placed, Publication, Release, Waiting};
 pub use github::again::AskAgain;
+pub use github::ancestry::{Ancestry, Holds};
 pub use github::checkout::{Git, GitReads};
 pub use github::error::GitHubError;
 pub use github::gate::{Gate, NO_MACHINE, Tested};

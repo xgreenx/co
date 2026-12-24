@@ -16,7 +16,7 @@ import { answer, listed, missing, whole } from './waiting.js'
 
 /** @import { Parts, Row, Step, Task } from './answers.js' */
 /** @import { buttons } from './press.js' */
-/** @import { forms } from './say/say.js' */
+/** @import { ways } from './say/ways.js' */
 /** @import { Wait } from './waiting.js' */
 
 export { beside } from './beside.js'
@@ -208,7 +208,7 @@ function finished() {
   }
 }
 
-/** One thing that waits on the owner. @param {ReturnType<typeof buttons>} acts @param {ReturnType<typeof forms>} says @param {HTMLElement} title gets the focus of a button that is gone */
+/** One thing that waits on the owner. @param {ReturnType<typeof buttons>} acts @param {ReturnType<typeof ways>} says @param {HTMLElement} title gets the focus of a button that is gone */
 function ask(acts, says, title) {
   const what = el('h4', 'what')
   const why = el('p', '')
@@ -234,7 +234,7 @@ function ask(acts, says, title) {
   }
 }
 
-/** The tile that waits on the owner: one question at a time, answered where it stands. @param {ReturnType<typeof tile>} one @param {ReturnType<typeof buttons>} acts @param {ReturnType<typeof forms>} says */
+/** The tile that waits on the owner: one question at a time, answered where it stands. @param {ReturnType<typeof tile>} one @param {ReturnType<typeof buttons>} acts @param {ReturnType<typeof ways>} says */
 function urgent(one, acts, says) {
   one.place.append(edge())
   const what = el('p', 'say')
@@ -317,27 +317,44 @@ function urgent(one, acts, says) {
   }
 }
 
-/** The questions under each other, each in full. @param {ReturnType<typeof buttons>} acts @param {ReturnType<typeof forms>} says @param {HTMLElement} title gets the focus of a button that is gone */
+/** The questions under each other, each in full. @param {ReturnType<typeof buttons>} acts @param {ReturnType<typeof ways>} says @param {HTMLElement} title gets the focus of a button that is gone */
 function questions(acts, says, title) {
   const place = el('div', 'asks')
-  /** Each that waits, by its key. @type {Map<string, ReturnType<typeof ask>>} */
-  let all = new Map()
+  const each = asks(acts, says, title)
   return {
     place,
     /** @param {Wait[]} own @param {Parts} parts */
     show(own, parts) {
-      const fresh = new Map(own.map((wait) => [wait.key, all.get(wait.key) ?? ask(acts, says, title)]))
-      for (const [key, one] of all) if (!fresh.has(key)) one.place.remove()
-      all = fresh
-      own.forEach((wait, i) => {
+      const now = each.show(own, parts).map((one) => one.place)
+      for (const old of [...place.children]) if (!now.some((one) => one === old)) old.remove()
+      now.forEach((one, i) => {
+        if (place.children[i] !== one) place.insertBefore(one, place.children[i] ?? null)
+      })
+    },
+    clear() {
+      each.clear()
+      place.replaceChildren()
+    },
+  }
+}
+
+/** What waits on the owner, each with a place of its own that stays while it is drawn anew. @param {ReturnType<typeof buttons>} acts @param {ReturnType<typeof ways>} says @param {HTMLElement} title gets the focus of a button that is gone */
+function asks(acts, says, title) {
+  /** Each that waits, by its key. @type {Map<string, ReturnType<typeof ask>>} */
+  let all = new Map()
+  const open = opens(acts, says)
+  return {
+    /** @param {Wait[]} own @param {Parts} parts */
+    show(own, parts) {
+      all = new Map(own.map((wait) => [wait.key, all.get(wait.key) ?? ask(acts, says, title)]))
+      return own.map((wait) => {
         const one = /** @type {ReturnType<typeof ask>} */ (all.get(wait.key))
         one.fill(wait, parts)
-        if (place.children[i] !== one.place) place.insertBefore(one.place, place.children[i] ?? null)
+        return { place: one.place, since: wait.since, open: open(wait) }
       })
     },
     clear() {
       all = new Map()
-      place.replaceChildren()
     },
   }
 }
@@ -346,7 +363,7 @@ function questions(acts, says, title) {
  * The card of what waits without a task: its questions under each other.
  * @param {HTMLElement} place
  * @param {ReturnType<typeof buttons>} acts
- * @param {ReturnType<typeof forms>} says
+ * @param {ReturnType<typeof ways>} says
  * @param {() => void} close
  */
 export function rest(place, acts, says, close) {
@@ -375,7 +392,7 @@ let spoken
 /**
  * @param {HTMLElement} place
  * @param {ReturnType<typeof buttons>} acts
- * @param {ReturnType<typeof forms>} says
+ * @param {ReturnType<typeof ways>} says
  * @param {() => void} close
  */
 export function card(place, acts, says, close) {
@@ -423,6 +440,7 @@ export function card(place, acts, says, close) {
 
   const back = button('round glass', 'Back', shut, icon('back'))
   const asking = questions(acts, says, back)
+  const asked = asks(acts, says, back)
   const goal = el('p', 'goal')
   const rules = el('div', 'rules')
   const runs = part('Deployments', 'deploys')
@@ -431,6 +449,10 @@ export function card(place, acts, says, close) {
   const prs = part('Pull requests', 'prs')
   const decided = el('ul', 'decided')
   const rows = part('Open', 'rows')
+  /** Says that more of the pieces is on its way, on a line that is there anyway. */
+  const reading = el('small', 'quiet')
+  reading.role = 'status'
+  rows.place.querySelector('h3')?.append(reading)
   const done = finished()
   const people = el('ul', 'mates')
   const words = (spoken ??= talk(says.send))
@@ -447,8 +469,11 @@ export function card(place, acts, says, close) {
   const takes = held(plan, ({ rows }) => {
     since = new Map(rows.map((row) => [row.id, row.taken]))
     texts = new Map(rows.map((row) => [row.id, row.text]))
+    reading.textContent = ''
     drawTeam()
     drawPieces()
+  }, () => {
+    if (!texts.size) reading.textContent = 'What each one says has no answer now.'
   })
   let drawDeploys = () => {}
   const deploys = deployments(() => drawDeploys())
@@ -493,7 +518,7 @@ export function card(place, acts, says, close) {
     fold()
     chat.hidden = which === 'chat'
     body.scrollTop = 0
-    if (which === 'chat') words.end()
+    if (which === 'chat') words.opened()
     if (which === 'status' && id) before.show(id)
     back.focus({ preventScroll: true })
   }
@@ -517,6 +542,7 @@ export function card(place, acts, says, close) {
       id = task.id
       planet.show(task.id)
       asking.clear()
+      asked.clear()
       first.clear()
       unfolded.clear()
       shut()
@@ -569,7 +595,10 @@ export function card(place, acts, says, close) {
 
     team.more.textContent = on.length ? `${on.length}` : ''
     // Another plan may have pieces of the same names.
-    if (takes.show(task.id)) since = texts = new Map()
+    if (takes.show(task.id)) {
+      since = texts = new Map()
+      reading.textContent = 'Reading what each one says…'
+    }
     minutes ??= setInterval(() => drawTeam(), COUNTS)
     drawTeam = () => {
       const all = mates(task, parts, since)
@@ -603,7 +632,7 @@ export function card(place, acts, says, close) {
     decisions.more.textContent = task.decisions.length ? `${task.decisions.length}` : ''
     decisions.fill(task.decisions.length ? el('ul', 'some', ...taken().slice(0, SHOWN)) : el('p', 'quiet', 'None yet'))
     swap(decided, el('ul', '', ...(task.decisions.length ? taken() : [el('li', 'quiet', 'None yet')])))
-    words.show(task.id, (before, signal) => said(task.id, before, signal), (text) => ({ says: 'about', task: task.id, text }))
+    words.show(task.id, (before, signal) => said(task.id, before, signal), (text) => ({ says: 'about', task: task.id, text }), asked.show(own, parts))
   }
 
   return {

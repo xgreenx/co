@@ -95,6 +95,7 @@ main:has(> .map:not([hidden])) { display: grid; flex: 1; padding: 0; }
   /* the buttons stand under the sky, where they cover no planet */
   .map-sky { inset: 2.8rem 2.6rem 6.2rem; }
   .map-corner { right: 2.6rem; bottom: max(0.75rem, env(safe-area-inset-bottom)); padding: 0; border: 0; background: none; }
+  .map > .none { bottom: calc(max(0.75rem, env(safe-area-inset-bottom)) + var(--touch) + 0.3rem); }
   .map-corner svg { display: none; }
   .map-edge .quiet { display: none; }
   .map-label { max-width: 6.2rem; }

@@ -287,6 +287,14 @@ pub struct MergesWithoutOwner {
     pub word: Option<WordId>,
 }
 
+/// The task may be told of in a chat with people outside this tool.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Released {}
+
+/// The task is told of in no chat.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct KeptBack {}
+
 /// A Claude session joined the task.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Joined {
@@ -892,6 +900,8 @@ bodies! {
     Resumed => "resumed",
     Unplaced => "unplaced",
     MergesWithoutOwner => "merges-without-owner",
+    Released => "released",
+    KeptBack => "kept-back",
 }
 
 /// One line of a task's log: when, by which session, and what.

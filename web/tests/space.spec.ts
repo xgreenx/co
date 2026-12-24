@@ -4,7 +4,7 @@
 import type { Page } from '@playwright/test'
 import { bend } from '../space/look/creatures/herd.js'
 import { Vector3 } from '../three/three.js'
-import { expect as soon, test } from './open.js'
+import { drawNothing, expect as soon, test } from './open.js'
 
 test.use({ viewport: { width: 900, height: 600 } })
 test.beforeEach(() => test.slow())
@@ -20,11 +20,7 @@ async function middle(page: Page, selector: string) {
 
 /** Opens the space and waits for its first picture; `painted` for a test that looks at more than words. */
 async function enter(page: Page, painted = false) {
-  if (!painted) {
-    await page.evaluate(() => {
-      for (const draw of ['drawArrays', 'drawElements', 'drawArraysInstanced', 'drawElementsInstanced'] as const) WebGL2RenderingContext.prototype[draw] = () => {}
-    })
-  }
+  if (!painted) await page.evaluate(drawNothing)
   await page.getByRole('button', { name: 'In 3D' }).click()
   await expect(page.locator('.space-sky canvas')).toBeVisible()
   await expect(seen(page, 'T-0001')).toBeVisible()
