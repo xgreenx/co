@@ -94,6 +94,11 @@ impl Copied {
         fs::write(checkout.join("bin/co-test.toml"), settings("company"))?;
         fs::create_dir(checkout.join("build"))?;
         fs::write(checkout.join("build/app.toml"), "")?;
+        let clones = Command::new(checkout.join("bin/co-test"))
+            .args(["hook", "clones"])
+            .output()?;
+        fs::create_dir(checkout.join("build/git-hooks"))?;
+        fs::write(checkout.join("build/git-hooks/public.config"), clones.stdout)?;
         Ok(Copied {
             checkout,
             _folder: folder,
@@ -191,8 +196,26 @@ fn a_session_given_other_git_settings_hears_the_first_difference() -> Result<(),
     );
     assert_eq!(
         said(BTreeMap::new())?,
-        heard("GIT_CONFIG_COUNT: set .claude/settings.json's env entry to \"9\"")
+        heard("GIT_CONFIG_COUNT: set .claude/settings.json's env entry to \"7\"")
     );
+    Ok(())
+}
+
+/// git passes over an included file that is missing, so only this tells. Break: take a missing file for the right one.
+#[test]
+fn a_session_hears_that_the_public_clones_have_no_settings() -> Result<(), Box<dyn Error>> {
+    let copied = Copied::new()?;
+    let file = copied.checkout.join("build/git-hooks/public.config");
+    fs::write(&file, "# none\n")?;
+    let said =
+        |copied: &Copied| -> Result<String, Box<dyn Error>> { Ok(String::from_utf8(copied.shims(None)?.stdout)?) };
+    let line = said(&copied)?;
+    assert!(
+        line.starts_with("co shims: ") && line.contains("public.config is not what `co hook clones` prints"),
+        "{line}"
+    );
+    fs::remove_file(&file)?;
+    assert_eq!(said(&copied)?, line);
     Ok(())
 }
 
