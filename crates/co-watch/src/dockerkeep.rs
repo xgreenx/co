@@ -8,11 +8,11 @@ use std::io;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender, SyncSender};
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard};
 use std::thread;
 use std::time::Duration;
 
-use co_core::{Clock, CommandRunner, Home, MANAGER, MemberName, Refusal, TaskId};
+use co_core::{Clock, CommandRunner, Home, MANAGER, MemberName, Refusal, TaskId, Whole as _};
 use co_docker::{
     AskExtend, AskHold, Because, Container, Docker, DockerRules, DoneRoute, Due, ExtendRoute, Given, Held, Hold,
     HoldRoute, Holder, Holds, LookRoute, Machine, NotHeld, OwnersMachine, Power, Stands, Wish,
@@ -97,7 +97,7 @@ impl DockerHeard {
 
     /// The bell that rings as Docker answers a hold, for the first who asks.
     pub fn news(&self) -> Option<Box<dyn News>> {
-        let bell = self.bell.lock().unwrap_or_else(PoisonError::into_inner).take();
+        let bell = self.bell.lock().whole().take();
         bell.map(|bell| Box::new(bell) as Box<dyn News>)
     }
 }
@@ -148,11 +148,11 @@ struct Desk {
 
 impl Desk {
     fn asked(&self) -> MutexGuard<'_, VecDeque<Asked>> {
-        self.asked.lock().unwrap_or_else(PoisonError::into_inner)
+        self.asked.lock().whole()
     }
 
     fn stands(&self) -> MutexGuard<'_, Stands> {
-        self.stands.lock().unwrap_or_else(PoisonError::into_inner)
+        self.stands.lock().whole()
     }
 }
 

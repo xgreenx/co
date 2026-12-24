@@ -1,6 +1,6 @@
 //! A task id, a member's name and a company session parse only in the store's spelling, from text and from a socket line.
 
-use co_core::{CompanySession, MemberName, TaskId};
+use co_core::{CompanySession, DecisionId, MemberName, TaskId};
 
 #[test]
 fn a_task_id_is_t_and_four_digits_or_more() {
@@ -12,6 +12,16 @@ fn a_task_id_is_t_and_four_digits_or_more() {
         assert!(text.parse::<TaskId>().is_err(), "{text:?} parsed");
         let line = serde_json::to_string(text).expect("a line");
         assert!(serde_json::from_str::<TaskId>(&line).is_err(), "{line} deserialized");
+    }
+}
+
+/// Break: cut the text at a dash too; no id is found in any.
+#[test]
+fn a_decision_is_named_by_a_whole_word_in_its_written_form() {
+    let named = |text: &str| -> Vec<String> { DecisionId::named_in(text).map(|id| id.to_string()).collect() };
+    assert_eq!(named("(P-0007, then `P-12345`.)"), ["P-0007", "P-12345"]);
+    for text in ["P-7", "P-", "XP-0007", "P-0007-b", "P-0007x", "T-0007", ""] {
+        assert_eq!(named(text), [""; 0], "{text:?}");
     }
 }
 

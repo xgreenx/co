@@ -741,6 +741,7 @@ dependencies = [
  "co-core",
  "co-fixtures",
  "co-github",
+ "co-roles",
  "co-store",
  "co-sys",
  "globset",

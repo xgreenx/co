@@ -114,11 +114,6 @@ impl Sending {
     }
 }
 
-/// The owner's list as `mailroom` holds it.
-fn items(mailroom: &Mailroom) -> Vec<Item> {
-    mailroom.items().collect()
-}
-
 impl Answer<AddRoute> for Sending {
     /// Puts the item on the list for a manager, as no question. A text of more than one line, an empty one or one with a
     /// credential is refused, and so are details that are not whole and a link that ended already or does not read. An
@@ -252,7 +247,7 @@ impl Answer<DoneRoute> for Sending {
 
 impl Answer<ListRoute> for Sending {
     fn answer(&self, _: &Asking, (): ()) -> Result<Vec<Item>, Refusal> {
-        Ok(self.room.read(items))
+        Ok(self.room.read(|mailroom| mailroom.items().collect()))
     }
 }
 
@@ -305,7 +300,7 @@ impl Answer<FollowRoute> for Following {
             match known != Some(changes) || moved(&blockers) {
                 true => Followed::List {
                     changes,
-                    items: items(mailroom),
+                    items: mailroom.items().collect(),
                     blockers,
                 },
                 false => Followed::Unchanged,

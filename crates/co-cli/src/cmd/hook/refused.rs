@@ -43,7 +43,7 @@ impl Refusals {
             return Ok(Vec::new());
         };
         let length = file.metadata()?.len();
-        let Some(from) = self.from().filter(|from| *from <= length) else {
+        let Some(from) = self.from()?.filter(|from| *from <= length) else {
             Kept(&self.read).replace(length.to_string().as_bytes())?;
             return Ok(Vec::new());
         };
@@ -64,9 +64,15 @@ impl Refusals {
         Ok(refused)
     }
 
-    /// The length read last; none before the first read.
-    fn from(&self) -> Option<u64> {
-        fs::read_to_string(&self.read).ok()?.parse().ok()
+    /// The length read last; none before the first read, and none, logged, for a file that holds no length.
+    fn from(&self) -> io::Result<Option<u64>> {
+        let Some(kept) = fs::read_to_string(&self.read).if_there()? else {
+            return Ok(None);
+        };
+        let length = kept.parse().inspect_err(
+            |error| tracing::warn!(%error, path = %self.read.display(), "co hook: how far the transcript was read is lost"),
+        );
+        Ok(length.ok())
     }
 }
 

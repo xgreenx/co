@@ -4,11 +4,11 @@
 use std::collections::BTreeSet;
 use std::fmt;
 use std::marker::PhantomData;
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex};
 
 use co_core::company::OWNER;
 use co_core::daemon::{Handler, Route, Serves};
-use co_core::{At, Clock, ProviderId, Refusal, Way};
+use co_core::{At, Clock, ProviderId, Refusal, Way, Whole as _};
 use co_shown::Line;
 use jiff::{SignedDuration, Timestamp};
 use serde::{Deserialize, Serialize};
@@ -324,7 +324,7 @@ impl SignInDesk {
     /// lately.
     fn stopped(&self, way: Way, knock: &Knock, shown: &BTreeSet<ProofKind>, until: At) {
         let now = self.news.clock.now();
-        let mut told = self.told.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut told = self.told.lock().whole();
         told.retain(|at| now.duration_since(*at) < TOLD_WITHIN);
         if told.len() >= TOLD {
             return tracing::warn!("co daemon: one more browser showed too few proofs; the managers heard of enough");

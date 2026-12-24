@@ -1,12 +1,15 @@
-//! `page.merges`: merging by itself is on, two requests are on hold, one merged by itself and one didn't.
+//! `page.merges`: merging by itself is on, two requests are on hold, one merged by itself and one didn't; and
+//! `page.merge_titles`: what one of each is called.
 
+use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use co_core::daemon::Serves as _;
 use co_core::{PullRequestRef, Refusal, Repo};
 use co_github::{Act, Before, MergeMethod, Seen};
 use co_messages::messages::record::{Merged, PrHold, Record, SelfMergeEnded, SelfMergeStarted, Switch};
-use co_page::merges::{Merges, MergesAlone, RequestMerges};
+use co_page::merges::{ListedTitles, MergeTitles, Merges, MergesAlone, RequestMerges, Titles};
+use co_shown::Line;
 
 use crate::{Company, Hand, LEAD, MEMBERS, NOW, Outcome};
 
@@ -62,8 +65,42 @@ fn ended(number: u64, at: &str, seen: Seen) -> Outcome<Record> {
     }))
 }
 
+/// What GitHub calls the requests.
+struct Named(BTreeMap<PullRequestRef, Line>);
+
+impl Titles for Named {
+    fn titles(&self, _: &[PullRequestRef]) -> Result<BTreeMap<PullRequestRef, Line>, Refusal> {
+        Ok(self.0.clone())
+    }
+}
+
 pub fn sample() -> Outcome<Merges> {
     let company = Company::of(&MEMBERS)?;
+    Ok(route(&company)?.serve(())?)
+}
+
+pub fn titles() -> Outcome<MergeTitles> {
+    let company = Company::of(&MEMBERS)?;
+    let merges = route(&company)?;
+    let screen = merges.screens.screen()?;
+    let named = |number, title: &str| -> Outcome<(PullRequestRef, Line)> {
+        let pr = pull(number)?;
+        let title = Line::of(title, &screen, std::slice::from_ref(&pr.repo)).map_err(|_| "the title is hidden")?;
+        Ok((pr, title))
+    };
+    let titles = [
+        named(28, "Show the opening hours")?,
+        named(31, "Print the menu for summer")?,
+    ]
+    .into();
+    let route = ListedTitles {
+        merges: Arc::new(merges),
+        titles: Arc::new(Named(titles)),
+    };
+    Ok(route.serve(())?)
+}
+
+fn route(company: &Company) -> Outcome<RequestMerges> {
     let hold = |url: &str, by: &str, at: &str, reason: &str| -> Outcome<Record> {
         Ok(Record::PrHeld(PrHold {
             pr: url.parse()?,
@@ -72,7 +109,7 @@ pub fn sample() -> Outcome<Merges> {
             reason: reason.into(),
         }))
     };
-    let route = RequestMerges {
+    Ok(RequestMerges {
         room: company.room(vec![
             Record::SelfMergeOn(Switch {
                 by: LEAD.into(),
@@ -118,6 +155,5 @@ pub fn sample() -> Outcome<Merges> {
         alone: Arc::new(Site),
         screens: company.screens(),
         clock: Arc::new(Hand::at(NOW)?),
-    };
-    Ok(route.serve(())?)
+    })
 }

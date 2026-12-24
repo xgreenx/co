@@ -7,7 +7,7 @@ use std::{io, iter};
 
 use co_core::company::OWNER;
 use co_core::daemon::Serves;
-use co_core::{Approvals, At, Clock, MemberName, Refusal, Refuses, TaskId, Way, WordId};
+use co_core::{Approvals, At, Clock, MemberName, Refusal, Refuses, TaskId, Way, Whole as _, WordId};
 use jiff::{SignedDuration, Timestamp};
 use thiserror::Error;
 
@@ -413,7 +413,7 @@ impl Words {
     /// The log. A panic under its lock leaves it whole: a word joins the list only once its line is on disk.
     fn log(&self) -> Result<MutexGuard<'_, Log>, NotSaid> {
         let log = self.log.as_ref().map_err(|why| NotSaid::Closed(why.clone()))?;
-        Ok(log.lock().unwrap_or_else(|poisoned| poisoned.into_inner()))
+        Ok(log.lock().whole())
     }
 }
 

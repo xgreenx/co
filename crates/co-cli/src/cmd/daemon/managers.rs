@@ -2,7 +2,7 @@
 
 use crate::cmd::update::{Failed, FailedRoute, Told};
 use co_core::daemon::Serves;
-use co_core::{At, Clock, Home, IfThere as _, MANAGER, Refusal, Replace as _, WATCHER};
+use co_core::{At, Clock, Home, IfThere as _, MANAGER, Refusal, Replace as _, WATCHER, Whole as _};
 use co_messages::members::Staff;
 use co_messages::messages::mailroom::Mailroom;
 use co_messages::messages::record::{Record, Sent, Wake};
@@ -11,7 +11,7 @@ use co_messages::send::{Secrets, Sending};
 use std::fs::{self, File};
 use std::io::{self, Read as _, Seek as _, SeekFrom};
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex};
 
 /// How many of the update log's last lines the managers' message carries.
 const TAIL: usize = 10;
@@ -53,7 +53,7 @@ impl Managers {
 
     /// Tells the managers of `failed`, unless it is the failure they were told of last.
     pub fn tell(&self, failed: &Failed) -> Result<Told, Refusal> {
-        let mut last = self.last.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut last = self.last.lock().whole();
         if last.as_ref() == Some(failed) {
             return Ok(Told::Before);
         }

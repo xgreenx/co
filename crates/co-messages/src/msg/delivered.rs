@@ -6,10 +6,10 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
-use std::sync::{Mutex, MutexGuard, PoisonError};
+use std::sync::{Mutex, MutexGuard};
 use std::time::Duration;
 
-use co_core::{At, CompanySession, IfThere as _, Replace};
+use co_core::{At, CompanySession, IfThere as _, Replace, Whole as _};
 use co_session::session::SessionId;
 use co_session::stood::{Fate, Since, Stood};
 use co_session::transcript::Transcript;
@@ -440,7 +440,7 @@ impl Deliveries {
 
     /// The sessions' record, taken over a poisoned lock: each change leaves it whole.
     fn sessions(&self) -> MutexGuard<'_, BTreeMap<CompanySession, Taken>> {
-        self.sessions.lock().unwrap_or_else(PoisonError::into_inner)
+        self.sessions.lock().whole()
     }
 }
 

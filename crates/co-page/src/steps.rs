@@ -12,7 +12,7 @@ use co_store::raised::{Stands, TaskQuestions, TellsQuestions};
 use co_store::task::{Step, Stepped, Task};
 use serde::{Deserialize, Serialize};
 
-use crate::reader::{Reader, repos};
+use crate::reader::{Links as _, Reader};
 
 /// `page.steps`: a task's steps.
 pub struct StepsRoute;
@@ -95,11 +95,15 @@ impl Serves for TaskSteps {
         let questions = self.questions.of(slice::from_ref(&task))?;
         let known = self.staff.read(|index, _| {
             let known = index.task(&task)?;
-            let walked = Walked {
-                steps: walks(known, &questions),
-                ahead: ahead(known),
+            let walking = Walking {
+                task: known,
+                questions: &questions,
             };
-            Some((known.title.clone(), repos(known), walked))
+            let walked = Walked {
+                steps: walking.walks(),
+                ahead: walking.ahead(),
+            };
+            Some((known.title.clone(), known.repos(), walked))
         })?;
         let (title, repos, walked) =
             known.map_or_else(Default::default, |(title, repos, walked)| (Some(title), repos, walked));
@@ -108,56 +112,64 @@ impl Serves for TaskSteps {
     }
 }
 
-/// Each stay of `task` at a step. A step logged again with another note goes on.
-fn walks(task: &Task, questions: &TaskQuestions) -> Vec<Walk> {
-    let waits = waits(task, questions);
-    let mut stays: Vec<&Stepped> = task.steps.iter().collect();
-    stays.dedup_by_key(|stay| stay.step);
-    let ends = stays.iter().skip(1).map(|next| Some(next.at)).chain([None]);
-    let taken = stays.iter().zip(ends).filter(|(stay, _)| stay.step != Step::Done);
-    taken
-        .map(|(stay, ended)| {
-            let time = Span {
-                started: stay.at,
-                ended,
-            };
-            Walk {
-                step: stay.step,
-                time,
-                logged_waits: waits.iter().filter_map(|wait| wait.within(time)).collect(),
-            }
-        })
-        .collect()
+/// A task on its route, with the questions asked in it.
+struct Walking<'a> {
+    task: &'a Task,
+    questions: &'a TaskQuestions,
 }
 
-/// The steps that `task` has before it on its route.
-fn ahead(task: &Task) -> Vec<Step> {
-    let after = task.walk().iter().copied().filter(|step| *step > task.step());
-    after.filter(|step| *step != Step::Done).collect()
-}
-
-/// When a blocker or a blocking question of `task` for the owner was open, in order; those that overlap are one.
-fn waits(task: &Task, questions: &TaskQuestions) -> Vec<Span> {
-    let raised = questions.raised(task).into_iter();
-    let owners = raised.filter(|raised| raised.blocks && raised.to == OWNER_WORD);
-    let mut open: Vec<Span> = owners
-        .map(|raised| Span {
-            started: raised.since,
-            ended: match raised.stands {
-                Stands::Open { .. } => None,
-                Stands::Ended(at) => Some(at),
-            },
-        })
-        .collect();
-    open.sort_unstable();
-    let mut waits: Vec<Span> = Vec::new();
-    for next in open {
-        match waits.last_mut() {
-            Some(last) if last.ended.is_none_or(|ended| next.started <= ended) => {
-                last.ended = last.ended.zip(next.ended).map(|(last, next)| last.max(next));
-            }
-            _ => waits.push(next),
-        }
+impl Walking<'_> {
+    /// Each stay of the task at a step. A step logged again with another note goes on.
+    fn walks(&self) -> Vec<Walk> {
+        let waits = self.waits();
+        let mut stays: Vec<&Stepped> = self.task.steps.iter().collect();
+        stays.dedup_by_key(|stay| stay.step);
+        let ends = stays.iter().skip(1).map(|next| Some(next.at)).chain([None]);
+        let taken = stays.iter().zip(ends).filter(|(stay, _)| stay.step != Step::Done);
+        taken
+            .map(|(stay, ended)| {
+                let time = Span {
+                    started: stay.at,
+                    ended,
+                };
+                Walk {
+                    step: stay.step,
+                    time,
+                    logged_waits: waits.iter().filter_map(|wait| wait.within(time)).collect(),
+                }
+            })
+            .collect()
     }
-    waits
+
+    /// The steps that the task has before it.
+    fn ahead(&self) -> Vec<Step> {
+        let after = self.task.walk().iter().copied().filter(|step| *step > self.task.step());
+        after.filter(|step| *step != Step::Done).collect()
+    }
+
+    /// When a blocker or a blocking question of the task for the owner was open, in order; those that overlap are one.
+    fn waits(&self) -> Vec<Span> {
+        let raised = self.questions.raised(self.task).into_iter();
+        let owners = raised.filter(|raised| raised.blocks && raised.to == OWNER_WORD);
+        let mut open: Vec<Span> = owners
+            .map(|raised| Span {
+                started: raised.since,
+                ended: match raised.stands {
+                    Stands::Open { .. } => None,
+                    Stands::Ended(at) => Some(at),
+                },
+            })
+            .collect();
+        open.sort_unstable();
+        let mut waits: Vec<Span> = Vec::new();
+        for next in open {
+            match waits.last_mut() {
+                Some(last) if last.ended.is_none_or(|ended| next.started <= ended) => {
+                    last.ended = last.ended.zip(next.ended).map(|(last, next)| last.max(next));
+                }
+                _ => waits.push(next),
+            }
+        }
+        waits
+    }
 }

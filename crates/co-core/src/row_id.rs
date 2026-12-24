@@ -51,6 +51,12 @@ impl<const KIND: char> RowId<KIND> {
         Self::after(self.0)
     }
 
+    /// The ids `text` names, in its order.
+    pub fn named_in(text: &str) -> impl Iterator<Item = Self> {
+        text.split(|c: char| !(c.is_ascii_alphanumeric() || c == '-'))
+            .filter_map(|word| word.parse().ok())
+    }
+
     /// Which row of its log it is, counted from 1.
     pub fn number(self) -> u32 {
         self.0

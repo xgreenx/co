@@ -2,8 +2,10 @@
 //! those of GraphQL, of REST and of the search, so each has a pause of its own.
 
 use std::collections::HashMap;
-use std::sync::{Mutex, PoisonError};
+use std::sync::Mutex;
 use std::time::{Duration, Instant};
+
+use co_core::Whole as _;
 
 use crate::github::Result;
 use crate::github::error::GitHubError;
@@ -63,19 +65,14 @@ impl Pauses {
     pub(crate) fn ask<T>(&self, account: Option<&str>, quota: Quota, ask: impl FnOnce() -> Result<T>) -> Result<T> {
         let counted = (account.map(str::to_lowercase), quota);
         let now = Instant::now();
-        let paused = self
-            .until
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .get(&counted)
-            .copied();
+        let paused = self.until.lock().whole().get(&counted).copied();
         let left = paused.and_then(|until| until.checked_duration_since(now));
         if let Some(left) = left.filter(|left| !left.is_zero()) {
             return Err(GitHubError::Paused { left });
         }
         let answer = ask();
         if answer.as_ref().is_err_and(GitHubError::limited) {
-            let mut until = self.until.lock().unwrap_or_else(PoisonError::into_inner);
+            let mut until = self.until.lock().whole();
             until.insert(counted, Instant::now() + self.length);
         }
         answer
