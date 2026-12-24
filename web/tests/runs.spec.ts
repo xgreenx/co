@@ -18,11 +18,11 @@ test('it tells what goes, what waits, and how the last ones ended', async ({ com
   await company.open('/#runs')
   await expect(view(page).getByRole('heading').first()).toHaveText('2 test runs are going, 2 wait')
   await expect(view(page).getByRole('heading', { level: 3 })).toHaveText(['On GitHub', 'On this Mac', 'Ended', 'Holds nothing up'])
-  const request = line(page, 'Show this year\'s prices in the menu')
-  await expect(request.getByRole('link')).toHaveAttribute('href', 'https://github.com/acme/site/pull/31')
+  const request = line(page, 'Show three buses at each stop')
+  await expect(request.getByRole('link')).toHaveAttribute('href', 'https://github.com/acme/app/pull/7')
   await expect(request.getByRole('paragraph')).toHaveText([
-    'Show this year\'s prices in the menu',
-    'dev-1 · Garden shop',
+    'Show three buses at each stop',
+    'dev-1 · Bus times',
     /^Tests on Linux\s*runs 4 min, read 10:18$/,
     /^The shop's pages\s*waits 4 min, read 10:18$/,
     'Passed: Lints',

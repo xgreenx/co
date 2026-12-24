@@ -19,23 +19,29 @@ fn at(time: &str) -> Outcome<At> {
 
 /// What a read of GitHub told.
 #[derive(Default)]
-struct Told(Vec<(u64, &'static str, At, Vec<HeadCheck>)>);
+struct Told(Vec<(&'static str, &'static str, At, Vec<HeadCheck>)>);
 
 impl Told {
-    /// The request `number`, called `title`, had `checks` when it was read at `read`.
-    fn add(&mut self, number: u64, title: &'static str, read: &str, checks: [(&str, CheckStands); 3]) -> Outcome {
+    /// The request at `path`, called `title`, had `checks` when it was read at `read`.
+    fn add(
+        &mut self,
+        path: &'static str,
+        title: &'static str,
+        read: &str,
+        checks: [(&str, CheckStands); 3],
+    ) -> Outcome {
         let checks = checks.map(|(name, stands)| HeadCheck {
             name: name.into(),
             stands,
         });
-        self.0.push((number, title, at(read)?, checks.into()));
+        self.0.push((path, title, at(read)?, checks.into()));
         Ok(())
     }
 }
 
 impl KnownChecks for Told {
     fn told(&self) -> Vec<ToldChecks> {
-        let requests = self.0.iter().filter_map(|(number, title, read, checks)| {
+        let requests = self.0.iter().filter_map(|(path, title, read, checks)| {
             let mut ci = ci_at("3".repeat(40), None, "seeds", "main");
             ci.title = (*title).into();
             ci.required = vec!["Tests on Linux".into()];
@@ -51,7 +57,7 @@ impl KnownChecks for Told {
             ci.passed = passed.map(|check| check.name.clone()).collect();
             ci.checks.clone_from(checks);
             Some(ToldChecks {
-                pr: format!("https://github.com/acme/site/pull/{number}").parse().ok()?,
+                pr: format!("https://github.com/acme/{path}").parse().ok()?,
                 ci,
                 read: *read,
             })
@@ -127,8 +133,8 @@ pub(crate) fn sample() -> Outcome<TestRuns> {
     };
     let mut told = Told::default();
     told.add(
-        31,
-        "Show this year's prices in the menu",
+        "app/pull/7",
+        "Show three buses at each stop",
         "10:18",
         [
             ("Lints", over(Ends::Passed, "10:14", "10:15")?),
@@ -137,7 +143,7 @@ pub(crate) fn sample() -> Outcome<TestRuns> {
         ],
     )?;
     told.add(
-        34,
+        "site/pull/34",
         "Seeds by weight",
         "10:16",
         [
@@ -147,7 +153,7 @@ pub(crate) fn sample() -> Outcome<TestRuns> {
         ],
     )?;
     told.add(
-        36,
+        "site/pull/36",
         "A calendar without the days nobody delivers",
         "09:52",
         [
