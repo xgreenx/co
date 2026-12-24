@@ -152,7 +152,7 @@ impl Clock for Shared {
 
 pub use gate::Checked;
 
-/// The queue check, its proof and the store it opens, in a module of their own: only [`Context::run`] makes a
+/// The queue check, its proof and the store it opens, in a module of their own: only [`Context::run_within`] makes a
 /// [`Checked`], and only a check that is no read opens the company's store to write.
 mod gate {
     use super::{Command, Company, Context, Copied, ExitCode, Held, Landing, QueueCheck, Refusal, Shared};
@@ -164,9 +164,10 @@ mod gate {
     use std::cell::OnceCell;
     use std::marker::PhantomData;
     use std::sync::Arc;
+    use std::time::Duration;
 
-    /// Proof that [`Context::run`] checked the command `C` against its caller's queue, at the level `C` declared,
-    /// and let it run. Only `Context::run` makes one, and [`Checked::hand`] passes it on only at the same level.
+    /// Proof that [`Context::run_within`] checked the command `C` against its caller's queue, at the level `C` declared,
+    /// and let it run. Only `Context::run_within` makes one, and [`Checked::hand`] passes it on only at the same level.
     ///
     /// No other code makes one:
     ///
