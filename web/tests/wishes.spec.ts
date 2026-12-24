@@ -59,7 +59,7 @@ for (const width of [390, 768]) test(`the tabs stay on one row inside a window $
   await company.open('/#wishes')
   const tab = page.getByRole('link', { name: 'Wishes' })
   await expect(tab).toBeInViewport({ ratio: 1 })
-  const tops = await page.locator('.switch a').evaluateAll((tabs) => tabs.map((one) => one.getBoundingClientRect().top))
+  const tops = await page.locator('.switch a:visible').evaluateAll((tabs) => tabs.map((one) => one.getBoundingClientRect().top))
   expect(new Set(tops).size).toBe(1)
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(width)
 })

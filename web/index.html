@@ -15,22 +15,25 @@
       <nav class="switch" aria-label="Views">
         <a href="#" id="to-tasks">Tasks</a>
         <a href="#waits" id="to-waits">Waits on you</a>
-        <a href="#priorities" id="to-priorities">Priorities</a>
-        <a href="#ring" id="to-ring">Interactions</a>
-        <a href="#versions" id="to-versions">Versions</a>
         <a href="#missed" id="to-missed">Missed</a>
-        <a href="#notes" id="to-notes">What we know</a>
-        <a href="#roles" id="to-roles">Roles</a>
-        <a href="#wishes" id="to-wishes">Wishes</a>
+        <a href="#priorities" id="to-priorities">Priorities</a>
         <a href="#merges" id="to-merges">Merges</a>
         <a href="#runs" id="to-runs">Test runs</a>
-        <a href="#disk" id="to-disk">Disk</a>
-        <a href="/door/out">Sign out</a>
+        <a href="#ring" id="to-ring">Interactions</a>
+        <a href="#wishes" id="to-wishes">Wishes</a>
+        <a href="#versions" id="to-versions" hidden>Versions</a>
+        <a href="#notes" id="to-notes" hidden>What we know</a>
+        <a href="#roles" id="to-roles" hidden>Roles</a>
+        <a href="#disk" id="to-disk" hidden>Disk</a>
       </nav>
+      <button type="button" class="button" id="more" popovertarget="under" aria-label="More">More</button>
+      <div class="under" id="under" popover>
+        <div class="views" id="views"></div>
+        <a class="button out" href="/door/out">Sign out</a>
+      </div>
       <p class="count" id="count" role="status"></p>
       <p id="lost" role="status"></p>
-      <button type="button" class="button" id="more" popovertarget="rest" aria-label="More">⋯</button>
-      <div class="rest" id="rest" popover>
+      <div class="rest" id="rest">
         <button type="button" class="button" id="depth" hidden></button>
         <div class="buttons" id="say"></div>
         <p class="quiet" id="unread" role="status"></p>
