@@ -8,6 +8,7 @@ use std::os::unix::process::{CommandExt, ExitStatusExt};
 use std::path::Path;
 use std::process::{Command, Stdio};
 use std::sync::Arc;
+use std::sync::LazyLock;
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -15,6 +16,7 @@ use std::time::{Duration, Instant};
 use co_cli::cmd::msg::ring::{Company, Machine};
 use co_core::{Home, Limit, Never, SessionRecord, StaffLimits, SystemClock};
 use co_fixtures::logs::Warnings;
+use co_fixtures::staff::{held, hired};
 use co_fixtures::store::GitStore;
 use co_fixtures::{Suite, company_session, member_name};
 use co_messages::members::KeptStaff;
@@ -23,9 +25,9 @@ use co_store::roster::{Directory, FOLDER, Roster};
 use co_store::store::StoreError;
 use co_watch::ring::{Processes, Staff};
 
-const HIRED: &str = r#"{"v": 1, "kind": "hired", "at": "2026-12-17T10:33:00+00:00", "session": "local_peer", "name": "dev-2", "role": "developer"}"#;
-const HELD: &str =
-    r#"{"v": 1, "kind": "held", "at": "2026-12-17T10:40:00+00:00", "entry": "u-1", "words": "stop all"}"#;
+static HIRED: LazyLock<String> =
+    LazyLock::new(|| hired("2026-12-17T10:33:00+00:00", "local_peer", "dev-2", "developer"));
+static HELD: LazyLock<String> = LazyLock::new(|| held("2026-12-17T10:40:00+00:00", "u-1", "stop all"));
 
 /// A conversation a transcript records.
 const CONVERSATION: &str = "0f6d3a52-8a5e-4c39-9a11-6d1f2b7c4e01";
@@ -55,7 +57,7 @@ fn limited(lines: &[&str], limits: StaffLimits) -> (GitStore, Company) {
 /// A standing member's session is a member; a session the tasks and the roster never named is none.
 #[test]
 fn a_standing_members_session_is_a_member_and_an_unknown_one_is_not() {
-    let (_git, company) = company(&[HIRED]);
+    let (_git, company) = company(&[&HIRED]);
     assert!(company.read().is_member(&company_session("local_peer")));
     assert!(!company.read().is_member(&company_session("local_other")));
 }
@@ -70,9 +72,9 @@ fn a_member_the_limits_keep_off_reads_as_off() {
             reason: "a test".into(),
         }],
     };
-    let (_git, off) = limited(&[HIRED], limits);
+    let (_git, off) = limited(&[&HIRED], limits);
     assert!(off.read().off(&company_session("local_peer")));
-    let (_git, on) = company(&[HIRED]);
+    let (_git, on) = company(&[&HIRED]);
     assert!(!on.read().off(&company_session("local_peer")));
 }
 
@@ -80,13 +82,13 @@ fn a_member_the_limits_keep_off_reads_as_off() {
 /// the store once; a hold appended after the read shows in the next one.
 #[test]
 fn one_read_answers_from_one_look_at_the_store() {
-    let (_git, company) = company(&[HIRED]);
+    let (_git, company) = company(&[&HIRED]);
     let read = company.read();
     let mut log = fs::OpenOptions::new()
         .append(true)
         .open(company.log())
         .expect("the staff log");
-    writeln!(log, "{HELD}").expect("the hold appended");
+    writeln!(log, "{}", *HELD).expect("the hold appended");
     assert_eq!(read.held(), Some(false));
     assert!(read.is_member(&company_session("local_peer")));
     assert_eq!(company.read().held(), Some(true));
@@ -96,7 +98,7 @@ fn one_read_answers_from_one_look_at_the_store() {
 /// that run.
 #[test]
 fn tasks_that_do_not_read_still_tell_the_owners_hold() {
-    let (git, company) = company(&[HIRED, HELD]);
+    let (git, company) = company(&[&HIRED, &HELD]);
     git.store()
         .log("T-0001", "task", |_| Ok::<_, StoreError>(vec![HIRED.to_owned()]))
         .expect("a task log");
@@ -111,13 +113,13 @@ fn tasks_that_do_not_read_still_tell_the_owners_hold() {
 /// A roster with a line that does not parse, as a torn append leaves, reads as neither held nor free.
 #[test]
 fn a_roster_that_does_not_read_tells_no_hold() {
-    let (_git, torn) = company(&[HIRED, r#"{"v": 1, "kind": "held", "at": "2026-12-17T10:40"#]);
+    let (_git, torn) = company(&[&HIRED, r#"{"v": 1, "kind": "held", "at": "2026-12-17T10:40"#]);
     assert_eq!(torn.read().held(), None);
     assert!(
         !torn.read().is_claude(&company_session("local_peer")),
         "no Claude wake picked"
     );
-    let (_git, read) = company(&[HIRED]);
+    let (_git, read) = company(&[&HIRED]);
     assert!(read.read().is_claude(&company_session("local_peer")));
 }
 

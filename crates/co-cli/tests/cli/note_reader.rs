@@ -9,6 +9,7 @@ use std::process::{Command, Output};
 use co_core::{Approvals, Build, Config};
 use co_fixtures::Program as _;
 use co_ledger::Signature;
+use co_ledger::decisions::Decision;
 use co_ledger::notes::{
     AnyOf, Checked, End, Ending, Event, Form, How, Move, Moving, Needed, Notes, On, Program, Shown, Source, State,
     Topic, Touch, Without,
@@ -217,10 +218,21 @@ fn a_closed_tasks_decision_stays_out_of_the_reader_s_prompt() -> Outcome {
     let desk = Desk::open()?;
     fs::create_dir_all(desk.folder("tasks/decisions"))?;
     for (task, shown) in [("", true), ("T-0008", false)] {
-        let decision = format!(
-            r#"{{"v": 1, "kind": "added", "id": "P-0001", "at": "{AT}", "said": "2026-12-20", "words": "w", "settles": "the cellar key", "task": "{task}", "source": "chat:1", "supersedes": ""}}"#
-        );
-        fs::write(desk.folder("tasks/decisions/events.jsonl"), format!("{decision}\n"))?;
+        let decision = Decision {
+            id: "P-0001".parse()?,
+            at: AT.parse()?,
+            said: "2026-12-20".parse()?,
+            words: "w".to_owned(),
+            settles: "the cellar key".to_owned(),
+            task: Some(task.to_owned()).filter(|task| !task.is_empty()),
+            source: "chat:1".parse()?,
+            supersedes: None,
+            reach: None,
+            keeps: None,
+            word: None,
+            asked: None,
+        };
+        fs::write(desk.folder("tasks/decisions/events.jsonl"), decision.log_line() + "\n")?;
         let form = Form {
             source: Source::Decision { id: "P-0001".parse()? },
             ..Form::from(Desk::form("run waits 30 s.", Vec::new(), None)?)

@@ -6,7 +6,8 @@ use std::io::Write as _;
 use std::path::Path;
 use std::sync::{Arc, Mutex};
 
-use co_core::{At, Build, Clock, Config, MemberName, Orbit, Refusal, TaskId, Way, WordId};
+use co_core::{At, Build, Config, MemberName, Orbit, Refusal, TaskId, Way, WordId};
+use co_fixtures::clock::Hands;
 use co_messages::awaited::Item;
 use co_messages::button::Mark;
 use co_messages::files::{FileKind, Files, MOST, Picked};
@@ -50,15 +51,6 @@ impl Company for Studio {
     }
 }
 
-/// A clock the test moves.
-struct Hands(Mutex<Timestamp>);
-
-impl Clock for Hands {
-    fn now(&self) -> Timestamp {
-        *self.0.lock().expect("the clock")
-    }
-}
-
 /// The words of the studio in a folder of their own.
 struct Desk {
     folder: TempDir,
@@ -73,7 +65,7 @@ impl Desk {
         let studio = Arc::new(Studio {
             item: Mutex::new(Some(question("Which colour?"))),
         });
-        let clock = Arc::new(Hands(Mutex::new(at(NOW).into())));
+        let clock = Arc::new(Hands::at(at(NOW).into()));
         let words = Desk::words(folder.path(), &studio, &clock);
         Desk {
             folder,
@@ -244,7 +236,7 @@ fn each_form_makes_its_sentence() {
     );
     assert_eq!(desk.sentence(8, free(false)), "I see every request of T-0001 first.");
     assert_eq!(desk.sentence(9, next()), "T-0001 goes to Next.");
-    *desk.clock.0.lock().expect("the clock") += SignedDuration::from_mins(2);
+    desk.clock.pass(SignedDuration::from_mins(2));
     assert_eq!(desk.sentence(10, Word::Stop), "Stop all work.");
     assert_eq!(
         desk.sentence(18, about("T-0001", " The oven is hot. ")),
@@ -440,7 +432,7 @@ fn a_browser_says_ten_words_a_minute_and_always_stop() {
         .press("a phone, Safari", 12, line("Look here."))
         .expect("another browser");
     desk.say(13, Word::Stop).expect("a stop is always written");
-    *desk.clock.0.lock().expect("the clock") += SignedDuration::from_mins(1);
+    desk.clock.pass(SignedDuration::from_mins(1));
     desk.say(11, line("Look here.")).expect("a minute later");
 }
 

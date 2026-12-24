@@ -124,7 +124,7 @@ fn a_line_that_merges_by_itself_rings_no_manager_while_it_is_on() {
     let rings = |to: &str, number: u64, by_itself: bool| {
         let id = desk.asks_merge(to, number, by_itself);
         let gates = desk.room.read(|mailroom| mailroom.gates(id));
-        (desk.logged(id).prompts(), gates)
+        (desk.room.logged(id).prompts(), gates)
     };
     assert_eq!(rings("manager", 1, true), (true, true), "it is off");
     desk.switches(BOSS, SelfMergeSwitch::On);

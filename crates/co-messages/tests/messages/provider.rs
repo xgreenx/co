@@ -11,6 +11,7 @@ use std::time::Duration;
 use base64::Engine as _;
 use base64::engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD};
 use co_core::{Command, CommandRunner, Done, EachWay, Env, ProviderId, RunError, Way};
+use co_fixtures::clock::Hands;
 use co_messages::door::{
     BACK, Claim, Errand, NotASecret, PageSecret, Pass, ProviderError, Providers, Returns, Trip, Turns, Vouched,
 };
@@ -18,8 +19,6 @@ use co_shown::{Identity, Provider};
 use serde::Serialize;
 use sha2::{Digest as _, Sha256};
 use tempfile::TempDir;
-
-use crate::door::Hands;
 
 const NOW: &str = "2026-12-18T12:00:00Z";
 const CLIENT: &str = "12-ab.id.example";
@@ -138,7 +137,7 @@ impl Page {
                     asked: Mutex::new(asked),
                 }),
                 turns: Turns::default(),
-                clock: Arc::new(Hands(Mutex::new(NOW.parse().expect("a moment")))),
+                clock: Arc::new(Hands::at(NOW.parse().expect("a moment"))),
             },
             secrets: folder,
         }

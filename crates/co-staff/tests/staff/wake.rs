@@ -7,6 +7,7 @@ use std::fs;
 use std::io::{self, BufRead, BufReader, Write};
 use std::process::{Child, Command, Stdio};
 
+use co_core::SessionRecord;
 use co_core::{HOST_SESSION, Pid, SessionRecords, Sessions};
 use co_messages::envelope::COMPACT_WINDOW;
 use co_staff::wake::{CLAUDE_CHILD, WakeEnv};
@@ -89,7 +90,13 @@ impl Records {
 
     /// Records process `pid`, started at `started`, as claude records a session.
     fn keep(&self, pid: u32, started: &str) {
-        let record = format!(r#"{{"pid": {pid}, "procStart": "{started}", "sessionId": "c-{pid}"}}"#);
+        let record = SessionRecord {
+            pid: Some(i32::try_from(pid).expect("a pid")),
+            proc_start: Some(started.to_owned()),
+            session_id: Some(format!("c-{pid}")),
+            ..SessionRecord::default()
+        };
+        let record = serde_json::to_vec(&record).expect("a record");
         fs::write(self.0.path().join(format!("{pid}.json")), record).expect("its record");
     }
 

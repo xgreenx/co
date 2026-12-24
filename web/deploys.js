@@ -100,11 +100,17 @@ export function deployments(draw) {
   let all = []
   /** @type {ReturnType<typeof setInterval> | undefined} */
   let counts
+  /** Whether the last ask for them got no answer. */
+  let lost = false
 
   const reads = held(ask, ({ deploys }) => {
     all = deploys
     clearInterval(counts)
     counts = all.some(goes) ? setInterval(draw, COUNTS) : undefined
+    lost = false
+    draw()
+  }, () => {
+    lost = true
     draw()
   })
 
@@ -112,6 +118,7 @@ export function deployments(draw) {
     clearInterval(counts)
     counts = undefined
     all = []
+    lost = false
   }
 
   return {
@@ -139,6 +146,6 @@ export function deployments(draw) {
       }
     },
     /** All of them, for the page of the tile. */
-    all: () => all.map(whole),
+    all: () => (lost && !all.length ? [el('p', 'quiet', 'The deployments have no answer now.')] : all.map(whole)),
   }
 }

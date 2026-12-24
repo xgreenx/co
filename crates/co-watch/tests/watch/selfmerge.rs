@@ -5,19 +5,20 @@ use std::path::Path;
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
 
-use co_core::{Acts, Build, Decision, Doer, PrLinked, PrState, PullRequestRef, Refusal, RunRef};
+use co_core::{Acts, Build, Decision, Doer, PrLinked, PrState, PullRequestRef, Refusal};
+use co_fixtures::clock::StoppedAt;
 use co_fixtures::github::{Batch, FakeGitHub};
 use co_fixtures::pr;
 use co_fixtures::tasks::{HEAD, TaskFolder, URL, pull, session, verdict_of};
 use co_github::{Act, ActError, Acting, AskAgain, Before, MergeMethod, Seen};
+use co_messages::doubles::{OpenPrs, Password, Unasked};
 use co_messages::members::KeptStaff;
 use co_messages::messages::record::{
-    ByItself, Ending, MergeLine, PrHold, Record, RunNow, SelfMergeOff, SelfMergeStarted, Sent, Switch, Wake,
+    ByItself, MergeLine, PrHold, Record, SelfMergeOff, SelfMergeStarted, Sent, Switch, Wake,
 };
 use co_messages::messages::room::Room;
 use co_messages::msg::self_merge::{Complete, Standing};
-use co_messages::msg::wait::{Heard, Hearing};
-use co_messages::send::{Secrets, Sending, Settlements};
+use co_messages::send::Sending;
 use co_store::called::called;
 use co_watch::duty::{Duty as _, Tell};
 use co_watch::event::GitHubEvent;
@@ -35,45 +36,6 @@ const SECOND: &str = pr!(10);
 const UNLINKED: &str = pr!(11);
 const AUTHOR: &str = "local_developer";
 const MANAGER: &str = "local_manager";
-
-/// A text with the word `password` holds a credential.
-struct Password;
-
-impl Secrets for Password {
-    fn secret(&self, text: &str) -> Option<String> {
-        text.contains("password").then(|| "pass…".to_owned())
-    }
-}
-
-/// GitHub where every pull request is open.
-struct OpenPrs;
-
-impl Settlements for OpenPrs {
-    fn settled(&self, _: &PullRequestRef) -> Result<Option<Ending>, Refusal> {
-        Ok(None)
-    }
-
-    fn run(&self, _: &RunRef) -> Result<RunNow, Refusal> {
-        Ok(RunNow::default())
-    }
-}
-
-/// Nothing here asks whether a member hears.
-struct Unasked;
-
-impl Hearing for Unasked {
-    fn look(&self) -> Box<dyn Heard + '_> {
-        panic!("a merge by itself asks nobody")
-    }
-}
-
-struct At(Timestamp);
-
-impl co_core::Clock for At {
-    fn now(&self) -> Timestamp {
-        self.0
-    }
-}
 
 /// What the rules say of each request, whose judgement was asked, and what happens during the next one.
 #[derive(Default)]
@@ -259,7 +221,7 @@ impl Desk {
                 secrets: Arc::new(Password),
                 settlements: Arc::new(OpenPrs),
                 hearing: Arc::new(Unasked),
-                clock: Arc::new(At(now)),
+                clock: Arc::new(StoppedAt(now)),
                 limits: Arc::default(),
                 roles: Arc::new(Build::compiled().roles().expect("the roles")),
             },

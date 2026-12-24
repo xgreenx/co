@@ -16,7 +16,7 @@ use co_fixtures::Program;
 use tempfile::TempDir;
 
 /// The App as a double, which gives every repository a token.
-struct App;
+pub(crate) struct App;
 
 impl Mint for App {
     fn token(&self, repo: &str) -> Result<String, AppError> {

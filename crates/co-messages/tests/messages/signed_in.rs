@@ -3,9 +3,10 @@
 use std::collections::BTreeSet;
 use std::fs;
 use std::path::PathBuf;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 
 use co_core::{Clock as _, EachWay, Way};
+use co_fixtures::clock::Hands;
 use co_messages::door::{
     Company, DoorError, EntryCode, Holds, Joined, Joins, Knock, Let, Made, NewProof, Pass, Passkeys, ProofKind, Proven,
     Purpose, SignInError, SignIns, Stood, Vouched,
@@ -14,7 +15,7 @@ use co_shown::{Identity, SignIn, SiteName};
 use jiff::SignedDuration;
 use tempfile::TempDir;
 
-use crate::door::{BOSS, DEV, Hands, Office, asking, label};
+use crate::door::{BOSS, DEV, Office, asking, label};
 use crate::passkey::{AWAY, PAGE, Phone};
 
 pub(crate) struct Desk {
@@ -43,7 +44,7 @@ fn mail() -> NewProof {
     })
 }
 
-fn safari() -> Knock {
+pub(crate) fn safari() -> Knock {
     Knock {
         device: "100.64.0.7".parse().expect("an address"),
         browser: label("Safari, iPhone"),
@@ -75,7 +76,7 @@ fn page(file: PathBuf, clock: &Arc<Hands>, office: &Arc<Office>) -> Arc<SignIns>
 impl Desk {
     fn new() -> Desk {
         let folder = tempfile::tempdir().expect("a folder");
-        let clock = Arc::new(Hands(Mutex::new("2026-12-18T12:00:00Z".parse().expect("a moment"))));
+        let clock = Arc::new(Hands::at("2026-12-18T12:00:00Z".parse().expect("a moment")));
         let office = Arc::new(Office::default());
         Desk {
             page: page(folder.path().join(SignIns::FILE), &clock, &office),
@@ -109,7 +110,7 @@ impl Desk {
     }
 
     pub(crate) fn wind(&self, by: SignedDuration) {
-        *self.clock.0.lock().expect("the clock") += by;
+        self.clock.pass(by);
     }
 
     /// The owner types `code` to the manager now.

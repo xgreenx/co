@@ -748,11 +748,6 @@ fn unpaid() -> Answer {
     annotated(&["run-1", "run-2", "run-3"].map(|run| (run, Some(UNPAID))))
 }
 
-/// The query of the script's call `n`.
-fn asked(script: &ScriptedGh, n: usize) -> String {
-    script.calls()[n].last().cloned().expect("the query")
-}
-
 /// A check run GitHub never started for the account's billing reads failed and refused, and its PR is not red; one
 /// that ran and failed is red. Break: ask no annotation of a failed run, or drop the billing words, and PR 64 reads red
 /// under a billing stop.
@@ -766,7 +761,7 @@ fn a_run_github_refused_for_billing_is_not_red() {
     assert_eq!(ci.failing, ["Unit tests", "Benchmarks", "Release build"]);
     assert_eq!(ci.refused, ci.failing);
     assert!(!ci.red());
-    let query = asked(&script, 1);
+    let query = script.query(1);
     assert!(query.contains(r#"nodes(ids: ["run-1", "run-2", "run-3"])"#), "{query}");
     assert!(query.contains("annotations(first: 1) { nodes { message } }"), "{query}");
 
@@ -792,7 +787,7 @@ fn a_head_with_no_failed_check_run_costs_one_query_without_annotations() {
     let ci = script.gh().checks(slice::from_ref(&engine)).expect("the checks")[&engine].clone();
     assert_eq!(ci.failing.len(), 2, "commit statuses, which hold no annotation");
     assert_eq!(script.calls().len(), 1);
-    assert!(!asked(&script, 0).contains("annotations"), "{}", asked(&script, 0));
+    assert!(!script.query(0).contains("annotations"), "{}", script.query(0));
 }
 
 /// Break: read no error of the second query, and a billing stop reads as red code.
@@ -865,10 +860,10 @@ fn ci_is_red_since_the_first_check_that_ran_and_failed() {
         let [first, last] = [failed, last].map(|at| at.map(|at| at.parse::<At>().expect("co's form of a time")));
         let ci = &checks[&reference(pr)];
         assert_eq!((ci.failed, ci.last_owed), (first, last), "{pr}");
-        let query = asked(&script, 0);
+        let query = script.query(0);
         assert!(query.contains("completedAt") && query.contains("createdAt"), "{query}");
         if pr == tools {
-            let annotations = asked(&script, 1);
+            let annotations = script.query(1);
             assert!(
                 annotations.contains(r#"(ids: ["run-1", "run-4", "run-5"])"#),
                 "{annotations}"
@@ -929,7 +924,7 @@ fn the_newest_run_of_a_check_speaks_for_it() {
         ]
     );
     assert!(checks[&prs[0]].failing.is_empty(), "{:?}", checks[&prs[0]]);
-    assert!(asked(&script, 0).contains("workflowRun { event workflow { id } }"));
+    assert!(script.query(0).contains("workflowRun { event workflow { id } }"));
 }
 
 /// The required checks alone say how a head stands: the ones the rules require; without rules `ci`, or every check of

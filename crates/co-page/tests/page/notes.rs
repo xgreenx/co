@@ -7,6 +7,7 @@ use std::sync::Arc;
 use co_core::daemon::Serves as _;
 use co_core::{Build, Config, Home, NoteId};
 use co_ledger::Signature;
+use co_ledger::notes::Showing;
 use co_ledger::notes::{
     AnyOf, Ending, Event, Form, LOG, Move, Moving, Needed, Notes, On, Program, Showings, Shown, Source, Topic, Without,
 };
@@ -126,8 +127,14 @@ impl Page {
 
 /// A showing of `note` to `member`, `second` seconds into the day.
 fn showing(note: NoteId, member: &str, second: u32) -> String {
-    let at = at(second);
-    format!(r#"{{"at":"{at}","note":"{note}","member":"{member}","conversation":"c-1"}}"#)
+    let showing = Showing {
+        at: at(second),
+        note,
+        member: member.to_owned(),
+        conversation: "c-1".to_owned(),
+        call: None,
+    };
+    serde_json::to_string(&showing).expect("a showing")
 }
 
 /// Break: count each showing as a member, take the first showing for the last, or give the note's writing for its

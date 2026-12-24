@@ -2,11 +2,8 @@
 //! objectors and the team lead, at the head the thread holds; how far a reviewer's reads of the change since its own
 //! last verdict reach; and a manager's handover. Each case writes the events the company's commands write.
 
-use co_fixtures::tasks::{commit_id, pull, subject};
 use std::collections::BTreeSet;
 use std::convert::Infallible;
-
-use indexmap::{IndexMap, IndexSet};
 
 use co_core::{
     Assigned, At, Body, Created, Decision, Event, Fix, Joined, Message, PrLinked, PrOutside, PrSettled, PrState,
@@ -14,9 +11,11 @@ use co_core::{
 };
 use co_fixtures::Suite;
 use co_fixtures::github::{Batch, FakeGitHub};
+use co_fixtures::tasks::{commit_id, pull, subject};
 use co_github::{Carry, Known};
 use co_store::roster::{Directory, Roster, Seating, Session};
 use co_store::task::{Carries, NoCarry, SinceSize, Task, Turn, Who};
+use indexmap::{IndexMap, IndexSet};
 
 const REPO: &str = "ada/company";
 const URL: &str = "https://github.com/ada/company/pull/9";
@@ -32,7 +31,7 @@ const EVERY_SEAT: &[&[&str]] = &[&["developer"], &["security-auditor"], &["archi
 const DEVELOPER_AND_AUDITOR: &[&[&str]] = &[&["developer"], &["security-auditor"]];
 
 /// A session's id: `local_` and the key the tests name it by, or the id itself.
-fn id(who: &str) -> String {
+pub(crate) fn id(who: &str) -> String {
     if who.starts_with("local_") {
         who.to_owned()
     } else {
@@ -49,15 +48,15 @@ fn groups(required: &[&[&str]]) -> Vec<Vec<String>> {
 
 /// What a verdict is on: its subject, the head it read and the review groups it requires.
 #[derive(Clone, Copy)]
-struct On<'o> {
-    subject: &'o str,
-    sha: Option<&'o str>,
-    required: &'o [&'o [&'o str]],
+pub(crate) struct On<'o> {
+    pub(crate) subject: &'o str,
+    pub(crate) sha: Option<&'o str>,
+    pub(crate) required: &'o [&'o [&'o str]],
 }
 
 impl On<'_> {
     /// PR 9 at `sha`, requiring `required`.
-    fn pr<'o>(sha: &'o str, required: &'o [&'o [&'o str]]) -> On<'o> {
+    pub(crate) fn pr<'o>(sha: &'o str, required: &'o [&'o [&'o str]]) -> On<'o> {
         On::of(URL, sha, required)
     }
 
@@ -69,13 +68,34 @@ impl On<'_> {
             required,
         }
     }
+
+    /// A verdict in `role` on this, in a company with a team lead.
+    pub(crate) fn ballot(self, role: &str, decision: Decision) -> Verdict {
+        Verdict {
+            subject: subject(self.subject),
+            sha: self.sha.map(commit_id),
+            role: role.into(),
+            decision,
+            checks: Vec::new(),
+            note: String::new(),
+            required: groups(self.required),
+            name: String::new(),
+            base_sha: None,
+            findings: Vec::new(),
+            read: None,
+            since_base: None,
+            since: None,
+            since_bytes: 0,
+            unled: false,
+        }
+    }
 }
 
 /// A task's log as the company's commands write it.
-struct Case {
-    events: Vec<Event>,
+pub(crate) struct Case {
+    pub(crate) events: Vec<Event>,
     /// When the next event is written.
-    at: At,
+    pub(crate) at: At,
     /// Whether its company has no team lead.
     unled: bool,
 }
@@ -107,7 +127,7 @@ impl Case {
 
     /// A task's company: the manager, the author, a peer developer bound to it, a team lead, a security auditor who
     /// agreed the route and an architect; the author linked PR 9.
-    fn new() -> Case {
+    pub(crate) fn new() -> Case {
         Case::staffed(&[
             ("developer", "developer", ""),
             ("peer", "developer", "developer"),
@@ -141,7 +161,7 @@ impl Case {
         case
     }
 
-    fn by(&mut self, who: &str, body: impl Into<Body>) -> &mut Case {
+    pub(crate) fn by(&mut self, who: &str, body: impl Into<Body>) -> &mut Case {
         self.events.push(Event {
             at: self.at,
             session: id(who),
@@ -161,7 +181,7 @@ impl Case {
         self.by("manager", assigned)
     }
 
-    fn step(&mut self, step: &str) -> &mut Case {
+    pub(crate) fn step(&mut self, step: &str) -> &mut Case {
         let taken = StepTaken {
             step: step.into(),
             note: String::new(),
@@ -169,7 +189,7 @@ impl Case {
         self.by("manager", taken)
     }
 
-    fn link(&mut self, who: &str, url: &str) -> &mut Case {
+    pub(crate) fn link(&mut self, who: &str, url: &str) -> &mut Case {
         let linked = PrLinked {
             url: pull(url),
             author: String::new(),
@@ -196,7 +216,7 @@ impl Case {
     }
 
     /// A verdict in the role `who` holds on the task.
-    fn verdict(&mut self, who: &str, decision: Decision, on: On<'_>) -> &mut Case {
+    pub(crate) fn verdict(&mut self, who: &str, decision: Decision, on: On<'_>) -> &mut Case {
         let role = self.role(who);
         self.verdict_as(who, &role, decision, on)
     }
@@ -204,21 +224,8 @@ impl Case {
     /// A verdict in `role`, as a standing member on no task or the manager for a seat records it.
     fn verdict_as(&mut self, who: &str, role: &str, decision: Decision, on: On<'_>) -> &mut Case {
         let verdict = Verdict {
-            subject: subject(on.subject),
-            sha: on.sha.map(commit_id),
-            role: role.into(),
-            decision,
-            checks: Vec::new(),
-            note: String::new(),
-            required: groups(on.required),
-            name: String::new(),
-            base_sha: None,
-            findings: Vec::new(),
-            read: None,
-            since_base: None,
-            since: None,
-            since_bytes: 0,
             unled: self.unled,
+            ..on.ballot(role, decision)
         };
         self.by(who, verdict)
     }
@@ -311,7 +318,7 @@ impl Case {
         self.by(who, message)
     }
 
-    fn task(&self) -> Task {
+    pub(crate) fn task(&self) -> Task {
         Task::fold("T-0001", self.events.clone()).expect("a task")
     }
 

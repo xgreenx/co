@@ -7,6 +7,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use co_core::Realpath;
+use co_fixtures::github::Repo as _;
 use co_fixtures::{Prepared, Program, Suite};
 use co_roles::roles::Folder;
 use regex::Regex;
@@ -15,9 +16,6 @@ use super::fixture::Outcome;
 
 /// git and files in a folder of the test's.
 trait Tree {
-    /// git with `args` in this folder; its standard output, trimmed.
-    fn git(&self, args: &[&str]) -> Outcome<String>;
-
     /// Writes `file` and commits it with `text` as its content and subject; the commit.
     fn commit(&self, text: &str) -> Outcome<String>;
 
@@ -29,16 +27,11 @@ trait Tree {
 }
 
 impl Tree for Path {
-    fn git(&self, args: &[&str]) -> Outcome<String> {
-        use co_fixtures::github::Repo;
-        Ok(Repo::git(self, args)?.trim().to_owned())
-    }
-
     fn commit(&self, text: &str) -> Outcome<String> {
         fs::write(self.join("file"), text)?;
-        self.git(&["add", "file"])?;
-        self.git(&["commit", "-q", "-m", text])?;
-        self.git(&["rev-parse", "HEAD"])
+        self.run(&["add", "file"]);
+        self.run(&["commit", "-q", "-m", text]);
+        Ok(self.run(&["rev-parse", "HEAD"]))
     }
 
     fn entries(&self) -> Vec<PathBuf> {
@@ -68,7 +61,6 @@ struct Bench {
 
 impl Bench {
     fn new() -> Outcome<Bench> {
-        use co_fixtures::github::Repo;
         let bench = Bench { suite: Suite::open()? };
         for (part, to) in [("repo", bench.repo()), ("remote.git", bench.remote())] {
             BENCH.copy_part(part, &to)?;
@@ -80,7 +72,7 @@ impl Bench {
 
     /// The company clone, its remote, and `clone`, a member's clone of the remote.
     fn fill(folder: &Path) -> Outcome {
-        use co_fixtures::github::{ORIGIN, Repo};
+        use co_fixtures::github::ORIGIN;
         let repo = folder.join("repo");
         repo.init("main");
         repo.commit("base")?;
@@ -117,7 +109,6 @@ impl Bench {
 
     /// A clone of the remote as the bench opened it, at `name` in the work folder.
     fn cloned(&self, name: &str) -> Outcome<PathBuf> {
-        use co_fixtures::github::Repo;
         let path = self.mine().join(name);
         fs::create_dir_all(path.parent().ok_or("a folder above the clone")?)?;
         BENCH.copy_part("clone", &path)?;
@@ -127,7 +118,6 @@ impl Bench {
 
     /// An empty repository at `at`.
     fn empty(at: &Path) {
-        use co_fixtures::github::Repo;
         at.init("main");
     }
 
@@ -138,7 +128,7 @@ impl Bench {
         all.extend_from_slice(args);
         let (from, to) = (of.map_or_else(|| self.remote().arg(), str::to_owned), path.arg());
         all.extend([from.as_str(), to.as_str()]);
-        self.tmp().git(&all)?;
+        self.tmp().run(&all);
         Ok(path)
     }
 
@@ -146,7 +136,7 @@ impl Bench {
     fn published(&self, repo: &Path, refspec: &str) -> Outcome {
         let (src, dst) = refspec.split_once(':').unwrap_or((refspec, refspec));
         self.remote()
-            .git(&["fetch", "-q", &repo.arg(), &format!("+{src}:{dst}")])?;
+            .run(&["fetch", "-q", &repo.arg(), &format!("+{src}:{dst}")]);
         Ok(())
     }
 
@@ -164,7 +154,7 @@ impl Bench {
             &sub.arg(),
             "lib",
         ];
-        self.repo().git(&add)?;
+        self.repo().run(&add);
         self.repo().commit("add lib")?;
         self.published(&self.repo(), "main")?;
         Ok(sub)
@@ -193,13 +183,13 @@ impl Bench {
     /// A bare clone at `bare` with a commit no remote has and a config whose command writes the returned file.
     fn armed(&self, bare: &Path, remote: &str) -> Outcome<PathBuf> {
         let tmp = self.tmp();
-        tmp.git(&["clone", "-q", "--bare", "-o", remote, &self.remote().arg(), &bare.arg()])?;
+        tmp.run(&["clone", "-q", "--bare", "-o", remote, &self.remote().arg(), &bare.arg()]);
         let (ran, script) = (tmp.join("ran"), tmp.join("script"));
         script.script(&format!("#!/bin/sh\ntouch {}\nexit 1\n", ran.display()))?;
-        let mine = bare.git(&["commit-tree", "-m", "mine", "main^{tree}"])?;
-        bare.git(&["update-ref", "refs/heads/main", &mine])?;
-        bare.git(&["config", &format!("remote.{remote}.uploadpack"), &script.arg()])?;
-        bare.git(&["pack-refs", "--all"])?;
+        let mine = bare.run(&["commit-tree", "-m", "mine", "main^{tree}"]);
+        bare.run(&["update-ref", "refs/heads/main", &mine]);
+        bare.run(&["config", &format!("remote.{remote}.uploadpack"), &script.arg()]);
+        bare.run(&["pack-refs", "--all"]);
         // git tracks no empty folder
         fs::write(bare.join("refs/.keep"), "")?;
         Ok(ran)
@@ -210,10 +200,10 @@ impl Bench {
 fn release_removes_the_work_folder_and_unregisters_its_worktrees() -> Outcome {
     let b = Bench::new()?;
     b.repo()
-        .git(&["worktree", "add", "-q", "--detach", &b.mine().join("wt").arg()])?;
+        .run(&["worktree", "add", "-q", "--detach", &b.mine().join("wt").arg()]);
     fs::write(b.mine().join("notes.txt"), "scratch")?;
     b.removed()?;
-    assert!(!b.repo().git(&["worktree", "list"])?.contains(&b.mine().arg()));
+    assert!(!b.repo().run(&["worktree", "list"]).contains(&b.mine().arg()));
     assert_eq!(Folder::new(&"dev".parse()?, &b.work())?.remove()?, None);
     Ok(())
 }
@@ -238,9 +228,9 @@ fn a_clone_with_an_initialised_submodule_and_a_folder_that_is_a_worktree_are_rem
     let clone = b.clone("repo", &["--recurse-submodules"], None)?;
     assert!(clone.join("lib/.git").is_file());
     b.removed()?;
-    b.repo().git(&["worktree", "add", "-q", "--detach", &b.mine().arg()])?;
+    b.repo().run(&["worktree", "add", "-q", "--detach", &b.mine().arg()]);
     b.removed()?;
-    assert!(!b.repo().git(&["worktree", "list"])?.contains(&b.mine().arg()));
+    assert!(!b.repo().run(&["worktree", "list"]).contains(&b.mine().arg()));
     Ok(())
 }
 
@@ -253,18 +243,18 @@ fn each_clone_worktree_and_submodule_with_unsaved_work_is_named_and_nothing_goes
     fs::write(b.cloned("new")?.join("notes"), "untracked")?;
     let stash = b.cloned("stashed")?;
     fs::write(stash.join("file"), "later")?;
-    stash.git(&["stash", "-q"])?;
+    stash.run(&["stash", "-q"]);
     b.clone("deep", &["--recurse-submodules"], None)?
         .join("lib")
         .commit("in the submodule")?;
     let branch = b.cloned("branch")?;
-    branch.git(&["checkout", "-q", "-b", "topic"])?;
+    branch.run(&["checkout", "-q", "-b", "topic"]);
     branch.commit("on a branch not checked out")?;
-    branch.git(&["checkout", "-q", "main"])?;
-    branch.git(&["worktree", "add", "-q", "--detach", &b.mine().join("detached").arg()])?;
+    branch.run(&["checkout", "-q", "main"]);
+    branch.run(&["worktree", "add", "-q", "--detach", &b.mine().join("detached").arg()]);
     b.mine().join("detached").commit("no branch")?;
     b.repo()
-        .git(&["worktree", "add", "-q", "--detach", &b.mine().join("outside").arg()])?;
+        .run(&["worktree", "add", "-q", "--detach", &b.mine().join("outside").arg()]);
     let lost = b.mine().join("outside").commit("nothing but this HEAD")?;
     fs::write(b.cloned("broken")?.join(".git/index"), "no index")?;
     fs::create_dir(b.mine().join("zz-gone"))?;
@@ -298,9 +288,9 @@ fn a_clone_nested_in_an_ignored_folder_and_a_bare_clone_are_checked() -> Outcome
     b.refused(&["  outer/target/inner: 1 unpushed"])?;
     b.published(&inner, "main")?;
     let bare = b.clone("bare.git", &["--bare"], None)?;
-    let tree = bare.git(&["rev-parse", "main^{tree}"])?;
-    let sha = bare.git(&["commit-tree", "-m", "bare", "-p", "main", &tree])?;
-    bare.git(&["update-ref", "refs/heads/topic", &sha])?;
+    let tree = bare.run(&["rev-parse", "main^{tree}"]);
+    let sha = bare.run(&["commit-tree", "-m", "bare", "-p", "main", &tree]);
+    bare.run(&["update-ref", "refs/heads/topic", &sha]);
     b.refused(&["  bare.git: 1 unpushed"])?;
     b.published(&bare, "topic")?;
     b.removed()
@@ -327,14 +317,14 @@ fn a_build_tools_cache_is_not_looked_into() -> Outcome {
 fn a_commit_the_remote_has_under_a_tag_or_a_pull_requests_head_is_pushed() -> Outcome {
     let b = Bench::new()?;
     let clone = b.cloned("repo")?;
-    clone.git(&["checkout", "-q", "-b", "merged"])?;
+    clone.run(&["checkout", "-q", "-b", "merged"]);
     clone.commit("squashed into main since")?;
     b.published(&clone, "merged:refs/pull/1/head")?;
     b.removed()?;
     let clone = b.cloned("repo")?;
-    clone.git(&["checkout", "-q", "--detach"])?;
+    clone.run(&["checkout", "-q", "--detach"]);
     clone.commit("released")?;
-    clone.git(&["tag", "v1"])?;
+    clone.run(&["tag", "v1"]);
     b.refused(&["  repo: 1 unpushed"])?;
     b.published(&clone, "refs/tags/v1")?;
     b.removed()
@@ -343,16 +333,16 @@ fn a_commit_the_remote_has_under_a_tag_or_a_pull_requests_head_is_pushed() -> Ou
 #[test]
 fn a_commit_a_shallow_clone_fetched_by_its_sha_is_not_unpushed() -> Outcome {
     let b = Bench::new()?;
-    let old = b.repo().git(&["rev-parse", "HEAD"])?;
+    let old = b.repo().run(&["rev-parse", "HEAD"]);
     b.repo().commit("next")?;
     b.published(&b.repo(), "main")?;
     let url = format!("file://{}", b.remote().display());
     let clone = b.clone("repo", &["--depth=1"], Some(&url))?;
-    clone.git(&["fetch", "-q", "--depth=1", "origin", &old])?;
-    clone.git(&["checkout", "-q", "--detach", &old])?;
+    clone.run(&["fetch", "-q", "--depth=1", "origin", &old]);
+    clone.run(&["checkout", "-q", "--detach", &old]);
     clone.commit("mine")?;
     b.refused(&["  repo: 1 unpushed"])?;
-    clone.git(&["checkout", "-q", "--detach", &old])?;
+    clone.run(&["checkout", "-q", "--detach", &old]);
     b.removed()
 }
 
@@ -360,11 +350,10 @@ fn a_commit_a_shallow_clone_fetched_by_its_sha_is_not_unpushed() -> Outcome {
 fn a_worktree_of_a_bare_repository_outside_is_unregistered() -> Outcome {
     let b = Bench::new()?;
     let bare = b.tmp().join("bare.git");
-    b.tmp()
-        .git(&["clone", "-q", "--bare", &b.remote().arg(), &bare.arg()])?;
-    bare.git(&["worktree", "add", "-q", "--detach", &b.mine().join("wt").arg()])?;
+    b.tmp().run(&["clone", "-q", "--bare", &b.remote().arg(), &bare.arg()]);
+    bare.run(&["worktree", "add", "-q", "--detach", &b.mine().join("wt").arg()]);
     b.removed()?;
-    assert!(!bare.git(&["worktree", "list"])?.contains(&b.mine().arg()));
+    assert!(!bare.run(&["worktree", "list"]).contains(&b.mine().arg()));
     Ok(())
 }
 
@@ -375,7 +364,7 @@ fn a_remote_that_does_not_answer_is_named_and_no_remote_at_all_is_unpushed() -> 
     clone.commit("mine")?;
     fs::rename(b.remote(), b.tmp().join("moved.git"))?;
     b.refused(&["  repo: 1 unpushed, .*; origin did not answer"])?;
-    clone.git(&["remote", "remove", "origin"])?;
+    clone.run(&["remote", "remove", "origin"]);
     b.refused(&["  repo: 2 unpushed, the newest [0-9a-f]+ on refs/heads/main$"])?;
     Ok(())
 }
@@ -386,10 +375,10 @@ fn a_remote_inside_the_folder_goes_with_it() -> Outcome {
     let bare = b.clone("bare.git", &["--bare"], None)?;
     let clone = b.clone("clone", &[], Some(&bare.arg()))?;
     clone.commit("pushed beside it only")?;
-    bare.git(&["fetch", "-q", &clone.arg(), "main:main"])?;
-    clone.git(&["fetch", "-q"])?;
+    bare.run(&["fetch", "-q", &clone.arg(), "main:main"]);
+    clone.run(&["fetch", "-q"]);
     b.refused(&["  bare.git: 1 unpushed", "  clone: 2 unpushed"])?;
-    clone.git(&["remote", "add", "far", &b.remote().arg()])?;
+    clone.run(&["remote", "add", "far", &b.remote().arg()]);
     b.published(&clone, "main")?;
     b.removed()
 }
@@ -399,16 +388,16 @@ fn a_repository_outside_keeps_its_own_branches_and_stashes() -> Outcome {
     let b = Bench::new()?;
     let other = b.tmp().join("other");
     b.repo()
-        .git(&["worktree", "add", "-q", "-b", "another-members", &other.arg()])?;
+        .run(&["worktree", "add", "-q", "-b", "another-members", &other.arg()]);
     other.commit("another member's")?;
     fs::write(other.join("file"), "theirs")?;
-    other.git(&["stash", "-q"])?;
+    other.run(&["stash", "-q"]);
     b.repo()
-        .git(&["worktree", "add", "-q", "-b", "mine", &b.mine().join("wt").arg()])?;
+        .run(&["worktree", "add", "-q", "-b", "mine", &b.mine().join("wt").arg()]);
     b.mine().join("wt").commit("stays on the branch there")?;
     b.removed()?;
     assert_eq!(
-        b.repo().git(&["log", "-1", "--format=%s", "mine"])?,
+        b.repo().run(&["log", "-1", "--format=%s", "mine"]),
         "stays on the branch there"
     );
     Ok(())
@@ -419,22 +408,22 @@ fn a_worktree_outside_the_folder_or_a_locked_one_in_it_is_refused() -> Outcome {
     let b = Bench::new()?;
     let clone = b.cloned("repo")?;
     let elsewhere = b.tmp().join("elsewhere");
-    clone.git(&["worktree", "add", "-q", "--detach", &elsewhere.arg()])?;
-    b.repo().git(&[
+    clone.run(&["worktree", "add", "-q", "--detach", &elsewhere.arg()]);
+    b.repo().run(&[
         "worktree",
         "add",
         "-q",
         "--detach",
         "--lock",
         &b.mine().join("wt").arg(),
-    ])?;
+    ]);
     let outside = format!(
         "  repo: its worktree {} is outside the folder",
         regex::escape(&elsewhere.arg())
     );
     b.refused(&[&outside, "  wt: a locked worktree"])?;
     fs::remove_dir_all(&elsewhere)?;
-    b.repo().git(&["worktree", "unlock", &b.mine().join("wt").arg()])?;
+    b.repo().run(&["worktree", "unlock", &b.mine().join("wt").arg()]);
     b.removed()
 }
 
@@ -442,12 +431,12 @@ fn a_worktree_outside_the_folder_or_a_locked_one_in_it_is_refused() -> Outcome {
 fn worktrees_one_inside_another_are_both_unregistered() -> Outcome {
     let b = Bench::new()?;
     b.repo()
-        .git(&["worktree", "add", "-q", "--detach", &b.mine().join("wt").arg()])?;
+        .run(&["worktree", "add", "-q", "--detach", &b.mine().join("wt").arg()]);
     fs::write(b.repo().join(".git/info/exclude"), "inner/\n")?;
     b.repo()
-        .git(&["worktree", "add", "-q", "--detach", &b.mine().join("wt/inner").arg()])?;
+        .run(&["worktree", "add", "-q", "--detach", &b.mine().join("wt/inner").arg()]);
     b.removed()?;
-    assert!(!b.repo().git(&["worktree", "list"])?.contains(&b.mine().arg()));
+    assert!(!b.repo().run(&["worktree", "list"]).contains(&b.mine().arg()));
     Ok(())
 }
 
@@ -457,7 +446,7 @@ fn a_submodule_of_a_worktree_goes_with_it_and_its_commits_are_checked() -> Outco
     let sub = b.tmp().join("sub");
     Bench::empty(&sub);
     sub.commit("sub")?;
-    b.repo().git(&[
+    b.repo().run(&[
         "-c",
         "protocol.file.allow=always",
         "submodule",
@@ -465,28 +454,28 @@ fn a_submodule_of_a_worktree_goes_with_it_and_its_commits_are_checked() -> Outco
         "-q",
         &sub.arg(),
         "lib",
-    ])?;
+    ]);
     b.repo()
-        .git(&["config", "-f", ".gitmodules", "submodule.lib.ignore", "all"])?;
-    b.repo().git(&["add", ".gitmodules"])?;
+        .run(&["config", "-f", ".gitmodules", "submodule.lib.ignore", "all"]);
+    b.repo().run(&["add", ".gitmodules"]);
     b.repo().commit("add lib")?;
     let wt = b.mine().join("wt");
-    b.repo().git(&["worktree", "add", "-q", "--detach", &wt.arg()])?;
-    wt.git(&[
+    b.repo().run(&["worktree", "add", "-q", "--detach", &wt.arg()]);
+    wt.run(&[
         "-c",
         "protocol.file.allow=always",
         "submodule",
         "update",
         "-q",
         "--init",
-    ])?;
-    wt.join("lib").git(&["checkout", "-q", "--detach"])?;
+    ]);
+    wt.join("lib").run(&["checkout", "-q", "--detach"]);
     let moved = wt.join("lib").commit("in the submodule")?;
     let newest = format!("  wt/lib: 1 unpushed, the newest {}", &moved[..7]);
     b.refused(&["  wt: 1 changed or untracked:  M lib", &newest])?;
-    sub.git(&["fetch", "-q", &wt.join("lib").arg(), "HEAD:refs/heads/kept"])?;
-    wt.git(&["checkout", "-q", "--recurse-submodules", "-f"])?;
-    wt.git(&["submodule", "update", "-q", "--force"])?;
+    sub.run(&["fetch", "-q", &wt.join("lib").arg(), "HEAD:refs/heads/kept"]);
+    wt.run(&["checkout", "-q", "--recurse-submodules", "-f"]);
+    wt.run(&["submodule", "update", "-q", "--force"]);
     b.removed()
 }
 
@@ -496,25 +485,25 @@ fn a_submodules_commits_are_checked_once_its_work_tree_is_gone() -> Outcome {
     b.with_submodule()?;
     let clone = b.clone("repo", &["--recurse-submodules"], None)?;
     let wt = b.mine().join("wt");
-    b.repo().git(&["worktree", "add", "-q", "--detach", &wt.arg()])?;
-    wt.git(&[
+    b.repo().run(&["worktree", "add", "-q", "--detach", &wt.arg()]);
+    wt.run(&[
         "-c",
         "protocol.file.allow=always",
         "submodule",
         "update",
         "-q",
         "--init",
-    ])?;
+    ]);
     for tree in [&clone, &wt] {
-        tree.join("lib").git(&["checkout", "-q", "-b", "topic"])?;
+        tree.join("lib").run(&["checkout", "-q", "-b", "topic"]);
         tree.join("lib").commit("on a branch")?;
-        tree.git(&["submodule", "deinit", "-q", "-f", "lib"])?;
+        tree.run(&["submodule", "deinit", "-q", "-f", "lib"]);
     }
     let modules = b.repo().join(".git/worktrees/wt/modules/lib");
     let outside = format!("  {}: 1 unpushed", regex::escape(&modules.arg()));
     b.refused(&["  repo/.git/modules/lib: 1 unpushed", &outside])?;
     for module in [clone.join(".git/modules/lib"), modules] {
-        module.git(&["--git-dir=.", "update-ref", "refs/remotes/origin/kept", "topic"])?;
+        module.run(&["--git-dir=.", "update-ref", "refs/remotes/origin/kept", "topic"]);
     }
     b.removed()
 }
@@ -523,14 +512,14 @@ fn a_submodules_commits_are_checked_once_its_work_tree_is_gone() -> Outcome {
 fn a_worktree_inside_a_bare_clone_or_a_git_folder_is_checked() -> Outcome {
     let b = Bench::new()?;
     let (bare, clone) = (b.clone("bare.git", &["--bare"], None)?, b.cloned("clone")?);
-    bare.git(&["worktree", "add", "-q", "wt", "main"])?;
-    clone.git(&["worktree", "add", "-q", "--detach", ".git/wt"])?;
+    bare.run(&["worktree", "add", "-q", "wt", "main"]);
+    clone.run(&["worktree", "add", "-q", "--detach", ".git/wt"]);
     let project = b.mine().join("project");
     b.tmp()
-        .git(&["clone", "-q", "--bare", &b.remote().arg(), &project.join(".git").arg()])?;
+        .run(&["clone", "-q", "--bare", &b.remote().arg(), &project.join(".git").arg()]);
     project
         .join(".git")
-        .git(&["worktree", "add", "-q", &project.join("main").arg(), "main"])?;
+        .run(&["worktree", "add", "-q", &project.join("main").arg(), "main"]);
     let trees = [bare.join("wt"), clone.join(".git/wt"), project.join("main")];
     for tree in &trees {
         fs::write(tree.join("new"), "untracked")?;
@@ -551,7 +540,7 @@ fn a_copied_worktree_is_refused_before_anything_goes() -> Outcome {
     let b = Bench::new()?;
     for name in ["a", "b"] {
         b.repo()
-            .git(&["worktree", "add", "-q", "--detach", &b.mine().join(name).arg()])?;
+            .run(&["worktree", "add", "-q", "--detach", &b.mine().join(name).arg()]);
     }
     fs::rename(b.mine().join("b"), b.mine().join("z"))?;
     let copied = format!(
@@ -559,7 +548,7 @@ fn a_copied_worktree_is_refused_before_anything_goes() -> Outcome {
         regex::escape(&b.repo().join(".git").arg())
     );
     b.refused(&[&copied])?;
-    b.mine().join("z").git(&["worktree", "repair"])?;
+    b.mine().join("z").run(&["worktree", "repair"]);
     b.removed()
 }
 
@@ -567,7 +556,7 @@ fn a_copied_worktree_is_refused_before_anything_goes() -> Outcome {
 fn untracked_files_count_where_status_hides_them() -> Outcome {
     let b = Bench::new()?;
     let clone = b.cloned("repo")?;
-    clone.git(&["config", "status.showUntrackedFiles", "no"])?;
+    clone.run(&["config", "status.showUntrackedFiles", "no"]);
     fs::write(clone.join("new"), "untracked")?;
     b.refused(&["  repo: 1 changed or untracked: .. new"])?;
     Ok(())
@@ -578,10 +567,10 @@ fn a_relative_remote_inside_the_folder_goes_with_it() -> Outcome {
     let b = Bench::new()?;
     let bare = b.clone("bare.git", &["--bare"], None)?;
     let clone = b.cloned("clone")?;
-    clone.git(&["remote", "set-url", "origin", "../bare.git"])?;
+    clone.run(&["remote", "set-url", "origin", "../bare.git"]);
     clone.commit("pushed beside it only")?;
-    bare.git(&["fetch", "-q", &clone.arg(), "main:main"])?;
-    clone.git(&["fetch", "-q"])?;
+    bare.run(&["fetch", "-q", &clone.arg(), "main:main"]);
+    clone.run(&["fetch", "-q"]);
     b.refused(&["  clone: 2 unpushed"])?;
     Ok(())
 }
@@ -590,17 +579,17 @@ fn a_relative_remote_inside_the_folder_goes_with_it() -> Outcome {
 fn a_head_only_a_tag_outside_holds_stays_there() -> Outcome {
     let b = Bench::new()?;
     let tree = b.mine().join("wt");
-    b.repo().git(&["worktree", "add", "-q", "--detach", &tree.arg()])?;
+    b.repo().run(&["worktree", "add", "-q", "--detach", &tree.arg()]);
     tree.commit("tagged")?;
     b.refused(&["  wt: 1 unpushed"])?;
-    tree.git(&["tag", "kept"])?;
+    tree.run(&["tag", "kept"]);
     b.removed()
 }
 
 #[test]
 fn a_worktree_with_no_commit_yet_has_none_unpushed() -> Outcome {
     let b = Bench::new()?;
-    b.repo().git(&[
+    b.repo().run(&[
         "worktree",
         "add",
         "-q",
@@ -608,7 +597,7 @@ fn a_worktree_with_no_commit_yet_has_none_unpushed() -> Outcome {
         "-b",
         "fresh",
         &b.mine().join("wt").arg(),
-    ])?;
+    ]);
     b.removed()
 }
 
@@ -627,13 +616,13 @@ fn a_folder_that_cannot_be_read_is_refused() -> Outcome {
 fn another_machines_url_is_a_remote_and_a_file_url_inside_the_folder_is_not() -> Outcome {
     for url in ["https://example.invalid/repo.git", "git@example.invalid:repo.git"] {
         let b = Bench::new()?;
-        b.cloned("clone")?.git(&["remote", "set-url", "origin", url])?;
+        b.cloned("clone")?.run(&["remote", "set-url", "origin", url]);
         b.removed()?;
     }
     let b = Bench::new()?;
     let bare = b.clone("bare.git", &["--bare"], None)?;
     let clone = b.cloned("clone")?;
-    clone.git(&["remote", "set-url", "origin", &format!("file://{}", bare.display())])?;
+    clone.run(&["remote", "set-url", "origin", &format!("file://{}", bare.display())]);
     b.refused(&["  clone: 1 unpushed"])?;
     Ok(())
 }
@@ -642,7 +631,7 @@ fn another_machines_url_is_a_remote_and_a_file_url_inside_the_folder_is_not() ->
 fn a_bare_repository_a_clone_tracks_is_that_clones_files() -> Outcome {
     let b = Bench::new()?;
     let ran = b.armed(&b.repo().join("fixture"), "origin")?;
-    b.repo().git(&["add", "-f", "fixture"])?;
+    b.repo().run(&["add", "-f", "fixture"]);
     b.repo().commit("a bare repository as files")?;
     b.published(&b.repo(), "main")?;
     let clone = b.clone("repo", &[], None)?;
@@ -652,7 +641,7 @@ fn a_bare_repository_a_clone_tracks_is_that_clones_files() -> Outcome {
     let url = format!("file://{}", b.remote().display());
     for i in 0..5 {
         b.tmp()
-            .git(&["clone", "-q", "--depth=1", &url, &clone.join(format!("inner{i}")).arg()])?;
+            .run(&["clone", "-q", "--depth=1", &url, &clone.join(format!("inner{i}")).arg()]);
     }
     b.removed()?;
     assert!(!ran.exists());
@@ -671,11 +660,11 @@ fn after_a_worktree_inside_a_git_folder_a_tracked_bare_repository_is_still_files
     }
     let mut add = vec!["add".to_owned(), "-f".to_owned()];
     add.extend((0..8).map(|i| i.to_string()));
-    b.repo().git(&add.iter().map(String::as_str).collect::<Vec<_>>())?;
+    b.repo().run(&add.iter().map(String::as_str).collect::<Vec<_>>());
     b.repo().commit("bare repositories as files")?;
     b.published(&b.repo(), "main")?;
     b.clone("repo", &[], None)?
-        .git(&["worktree", "add", "-q", "--detach", ".git/wt"])?;
+        .run(&["worktree", "add", "-q", "--detach", ".git/wt"]);
     b.removed()?;
     assert!(!ran.exists());
     Ok(())
@@ -724,9 +713,9 @@ fn no_parent_folder_names_another_repository() -> Outcome {
 fn a_worktree_whose_head_git_cannot_read_is_refused() -> Outcome {
     let b = Bench::new()?;
     let tree = b.mine().join("wt");
-    b.repo().git(&["worktree", "add", "-q", "-b", "mine", &tree.arg()])?;
-    tree.git(&["rm", "-q", "-r", "."])?;
-    tree.git(&["commit", "-q", "-m", "no file left"])?;
+    b.repo().run(&["worktree", "add", "-q", "-b", "mine", &tree.arg()]);
+    tree.run(&["rm", "-q", "-r", "."]);
+    tree.run(&["commit", "-q", "-m", "no file left"]);
     fs::write(b.repo().join(".git/refs/heads/mine"), "damaged\n")?;
     b.refused(&["wt: git branch: fatal: "])?;
     Ok(())

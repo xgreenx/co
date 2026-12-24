@@ -2,12 +2,14 @@
 
 use std::error::Error;
 
-use co_core::{Approvals, At, Build, Config, HookRoom, NoteId, Refusal};
+use co_core::{Approvals, At, HookRoom, NoteId, Refusal};
 use co_ledger::notes::{
     AnyOf, End, Ending, Event, Form, How, Known, Move, Moving, Needed, NoForm, Notes, On, Place, Program, Shown,
     Source, Standing, State, Text, TextError, Topic, Touch, Without,
 };
 use co_ledger::{LogError, Signature};
+
+use crate::decisions::approvals;
 
 /// The move of a note its reader takes as written.
 const LIVE: Move = Move::Live {
@@ -17,13 +19,6 @@ const LIVE: Move = Move::Live {
 };
 
 type Outcome = Result<(), Box<dyn Error>>;
-
-/// This checkout's approvals, whose credential patterns a note is checked for.
-fn approvals() -> Approvals {
-    Config::load(&Build::compiled())
-        .expect("this checkout's build files load")
-        .approvals
-}
 
 fn now() -> At {
     "2026-12-22T14:00:00+00:00".parse().expect("a time")
