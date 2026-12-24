@@ -422,6 +422,7 @@ fn event_as(kind: Kind, number: Option<u64>, going: bool) -> Box<RawValue> {
         outside: None,
         going,
         change: None,
+        branch: None,
     };
     to_raw_value(&event).expect("an event's JSON")
 }
@@ -437,6 +438,7 @@ fn changed(number: u64, change: PrChange, head: &str) -> Box<RawValue> {
         outside: None,
         going: false,
         change: Some(change),
+        branch: None,
     };
     to_raw_value(&event).expect("an event's JSON")
 }
@@ -455,6 +457,7 @@ fn outside(by: By, id: u64) -> Box<RawValue> {
         }),
         going: false,
         change: None,
+        branch: None,
     };
     to_raw_value(&event).expect("an event's JSON")
 }
@@ -470,6 +473,7 @@ pub(crate) fn run_ended(sha: &str) -> Box<RawValue> {
         outside: None,
         going: false,
         change: None,
+        branch: None,
     };
     to_raw_value(&event).expect("an event's JSON")
 }
@@ -866,6 +870,7 @@ fn asking() -> Head {
         files: 3,
         state: PrState::Open,
         draft: false,
+        fork: false,
         author: "bo".into(),
         member: true,
         base: "main".into(),
@@ -1957,6 +1962,7 @@ fn a_pr_that_is_linked_or_waits_on_no_review_of_the_owner_s_tells_no_lead() {
         outside: None,
         going: false,
         change: None,
+        branch: None,
     };
     let taken = watched.ask(&to_raw_value(&event).expect("an event's JSON"));
     assert_eq!(taken, Reply::Answer(()));
@@ -3722,6 +3728,7 @@ impl Merges for Watched {
             outside: None,
             going: false,
             change: None,
+            branch: None,
         };
         let event = to_raw_value(&event).expect("an event's JSON");
         assert_eq!(self.notices.asked(&event), Reply::Answer(()));

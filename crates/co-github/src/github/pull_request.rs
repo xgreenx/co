@@ -620,6 +620,8 @@ pub struct Head {
     pub state: PrState,
     /// Whether GitHub marks it a draft.
     pub draft: bool,
+    /// Whether its branch is of another repository, whose people push to it.
+    pub fork: bool,
     /// Who opened it.
     pub author: Login,
     /// Whether the opener is one of the repo's own people.
