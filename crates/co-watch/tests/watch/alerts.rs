@@ -4,8 +4,8 @@
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
-use std::io;
 
+use co_core::Build;
 use co_core::company::DAILY_ALERT;
 use co_watch::alertwatch::{AlertSource, AlertsError, ClusterError, DailyTold, Day, Kept, Kube};
 use percent_encoding::percent_decode_str;
@@ -130,6 +130,13 @@ impl Query {
     }
 }
 
+/// The source of a build whose `alerts.toml` holds `text`.
+pub(crate) fn source(text: &str) -> Result<AlertSource, AlertsError> {
+    let folder = tempfile::tempdir().unwrap();
+    fs::write(folder.path().join("alerts.toml"), text).unwrap();
+    AlertSource::of(&Build::at(folder.path()))
+}
+
 /// The watcher's alert record, kept from pass to pass.
 struct Watch {
     source: AlertSource,
@@ -143,7 +150,7 @@ impl Watch {
         clusters.firing.borrow_mut().insert("acme-testnet".into(), Vec::new());
         clusters.firing.borrow_mut().insert("acme-mainnet".into(), Vec::new());
         Watch {
-            source: ALERTS.parse().unwrap(),
+            source: source(ALERTS).unwrap(),
             clusters,
             kept: Kept::new(),
         }
@@ -408,10 +415,8 @@ fn a_daily_record_reads_before_and_after_its_first_line() {
 /// `test_a_source_with_no_cluster_sends_no_daily_line`
 #[test]
 fn a_source_with_no_cluster_sends_no_daily_line() {
-    let source: AlertSource =
-        "names = []\nseries = \"site_runs\"\nto = \"team-lead\"\ndaily = \"07:00\"\ncluster = []\n"
-            .parse()
-            .unwrap();
+    let source =
+        source("names = []\nseries = \"site_runs\"\nto = \"team-lead\"\ndaily = \"07:00\"\ncluster = []\n").unwrap();
     assert!(!source.daily_due(Day::default(), MORNING.parse().unwrap()));
 }
 
@@ -536,17 +541,20 @@ fn a_platform_with_a_trailing_newline_reads_as_other() {
 fn a_source_without_a_cluster_reads() {
     let rows = ALERTS.find("[[cluster]]").expect("the clusters");
     let before = &ALERTS[..rows];
-    let none = format!("{before}cluster = []\n").parse::<AlertSource>();
-    assert!(none.is_ok(), "{none:?}");
-    assert!(before.parse::<AlertSource>().is_err());
+    let none = source(&format!("{before}cluster = []\n"));
+    assert_eq!(none.unwrap().to(), "team-lead");
+    assert!(source(before).is_err());
 }
 
 /// `build/alerts.toml`'s names are matched in Alertmanager's filter as written, so a name is a plain identifier.
 #[test]
 fn an_alert_name_that_is_no_identifier_is_refused() {
-    let refused = "names = [\"A|B\"]\nseries = \"site_runs\"\nto = \"team-lead\"\ndaily = \"07:00\"\ncluster = []\n"
-        .parse::<AlertSource>();
-    assert!(refused.is_err());
+    let refused =
+        source("names = [\"A|B\"]\nseries = \"site_runs\"\nto = \"team-lead\"\ndaily = \"07:00\"\ncluster = []\n");
+    assert!(
+        matches!(&refused, Err(AlertsError::Name(name)) if name == "A|B"),
+        "{refused:?}"
+    );
 }
 
 /// The watch keeps what it told by deployment, so a deployment two clusters name would have the second's pass replace
@@ -554,7 +562,7 @@ fn an_alert_name_that_is_no_identifier_is_refused() {
 #[test]
 fn a_deployment_two_clusters_name_is_refused_by_its_name() {
     let twice = ALERTS.replace("deployment = \"mainnet\"", "deployment = \"testnet\"");
-    let refused = twice.parse::<AlertSource>().unwrap_err();
+    let refused = source(&twice).unwrap_err();
     assert!(matches!(&refused, AlertsError::Deployment(name) if name == "testnet"));
     assert_eq!(
         refused.to_string(),
@@ -578,18 +586,14 @@ fn an_alert_listed_twice_tells_once() {
     assert_eq!(told, vec!["> platform=apple", "> platform=google"]);
 }
 
-/// The watcher loads its source from `build/alerts.toml`; a file that does not read names its path.
+/// The site alerts do not run without `alerts.toml`, and the log names the file. Break: take a missing file for a source
+/// without a cluster.
 #[test]
-fn the_source_loads_from_its_file() {
+fn a_build_without_the_file_has_no_source() {
     let folder = tempfile::tempdir().unwrap();
-    let path = folder.path().join("alerts.toml");
-    fs::write(&path, ALERTS).unwrap();
-    let source = AlertSource::load(&path).unwrap();
-    assert_eq!(source.to(), "team-lead");
-    let missing = folder.path().join("missing.toml");
-    let refused = AlertSource::load(&missing);
+    let refused = AlertSource::of(&Build::at(folder.path())).unwrap_err();
     assert!(
-        matches!(&refused, Err(AlertsError::Read { path, source }) if *path == missing && source.kind() == io::ErrorKind::NotFound),
-        "{refused:?}"
+        refused.to_string().starts_with("alerts.toml is unreadable: "),
+        "{refused}"
     );
 }

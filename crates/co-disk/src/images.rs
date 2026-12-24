@@ -115,6 +115,7 @@ impl Images<'_> {
             return Some("Docker's space is given back with it".to_owned());
         }
         match users {
+            Ok(users) if users.docker_off => Some("nobody knows who uses it while Docker is off".to_owned()),
             Ok(users) => users
                 .images
                 .contains(&image.id)

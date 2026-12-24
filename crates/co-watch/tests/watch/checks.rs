@@ -8,7 +8,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 use std::{fs, slice};
 
-use co_core::{Command, CommandRunner, Done, Env, MANAGER, RunError, System};
+use co_core::{Build, Command, CommandRunner, Done, Env, MANAGER, RunError, System};
 use co_fixtures::Program as _;
 use co_messages::messages::record::Wake;
 use co_watch::checks::{Check, Checks, ChecksTold};
@@ -48,10 +48,13 @@ impl Checkout {
         path.script(&format!("#!/bin/sh\n{text}\n")).expect("a program");
     }
 
+    fn build(&self) -> Build {
+        Build::at(self.0.path().join("build"))
+    }
+
     fn load(&self, rows: &str) -> Result<Vec<Check>, String> {
-        let path = self.0.path().join("build/checks.toml");
-        fs::write(&path, rows).expect("the rows");
-        Check::load(&path).map_err(|e| e.to_string().replace(&path.display().to_string(), "checks.toml"))
+        fs::write(self.build().path().join("checks.toml"), rows).expect("the rows");
+        Check::all(&self.build()).map_err(|e| e.to_string())
     }
 
     fn duty(&self) -> Checks<System> {
@@ -264,6 +267,11 @@ fn a_row_names_a_file_of_the_folder_a_pace_and_a_name_of_its_own() {
     }
     assert!(row("a", "daily").is_err());
 
+    let missing = Check::all(&Checkout::new().build()).expect_err("no file");
+    assert!(
+        missing.to_string().starts_with("checks.toml is unreadable: "),
+        "{missing}"
+    );
     let twice = checkout.load(&format!("{ROWS}{ROWS}")).expect_err("two of a name");
     assert_eq!(twice, "checks.toml: two checks are named disk");
     assert_eq!(checkout.load("# None.\n").map(|checks| checks.len()), Ok(0));
