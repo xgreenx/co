@@ -135,8 +135,8 @@ impl Merging for Settlement {
     fn merge(&self) -> Option<Merge> {
         let commit = self.commit.clone().filter(|_| self.state == PrState::Merged)?;
         Some(Merge {
-            head: self.head.clone(),
-            commit,
+            head: self.head.to_string(),
+            commit: commit.to_string(),
         })
     }
 }
@@ -812,7 +812,7 @@ impl<G: GitHub> Teller<G> {
                 return Err(Untold);
             }
         };
-        let passed = told.iter().find_map(Told::ready).map(str::to_owned);
+        let passed = told.iter().find_map(Told::ready).cloned();
         let mut untold = Ok(());
         for told in told {
             untold = self.say(&linked, &url, &told).and(untold);
@@ -855,12 +855,9 @@ impl<G: GitHub> Teller<G> {
     /// Whether a reviewer who would hear of a push gave a verdict on `pr` in a task of `linking`, at any head.
     fn judged(&self, pr: &PullRequestRef, linking: &[Task]) -> Result<bool, Untold> {
         let gone = self.gone()?;
-        let judged = |task| Pushed {
-            task,
-            url: pr,
-            head: "",
-        };
-        Ok(linking.iter().any(|task| !judged(task).reviewers(&gone).is_empty()))
+        Ok(linking
+            .iter()
+            .any(|task| !Pushed::reviewers_of(task, pr, None, &gone).is_empty()))
     }
 
     /// The members who were fired or are off.
@@ -1030,7 +1027,7 @@ impl<G: GitHub> Teller<G> {
 
     /// Tells each reviewer of `pr`, open at `head`, whose verdicts in a task of `linking` were all at other heads and do
     /// not count at this one, how to read what changed since.
-    fn pushed(&mut self, pr: &PullRequestRef, head: &str, linking: &[Task]) -> Result<(), Untold> {
+    fn pushed(&mut self, pr: &PullRequestRef, head: &Sha, linking: &[Task]) -> Result<(), Untold> {
         let gone = self.gone()?;
         for task in linking {
             let pushed = Pushed { task, url: pr, head };
@@ -1044,7 +1041,7 @@ impl<G: GitHub> Teller<G> {
 
     /// Tells each reviewer the open PR `pr` left behind that CI passed at `head`, in every open task
     /// linking it. The notice rides, but wakes one who was asked for that PR's review: it can be given now.
-    fn passed(&mut self, pr: &PullRequestRef, head: &str) -> Result<(), Untold> {
+    fn passed(&mut self, pr: &PullRequestRef, head: &Sha) -> Result<(), Untold> {
         let gone = self.gone()?;
         for task in &self.linking(pr) {
             let pushed = Pushed { task, url: pr, head };
@@ -1465,9 +1462,9 @@ enum Topic {
     /// A person's commit, by its link.
     Commit(String),
     /// Passed CI at a head.
-    Passed(String),
+    Passed(Sha),
     /// Red CI at a head, by when its first check failed: a rerun that fails again is told again.
-    Red { head: String, failed: Option<At> },
+    Red { head: Sha, failed: Option<At> },
 }
 
 /// What a notice tells, as GitHub reads it now.
@@ -1483,7 +1480,7 @@ enum Told {
         id: u64,
         author: String,
         state: ReviewState,
-        commit: String,
+        commit: Option<Sha>,
     },
     /// A comment on the PR's conversation: its author and its link.
     Commented { author: Login, link: String },
@@ -1493,7 +1490,7 @@ enum Told {
     Committed { author: Login, link: String },
     /// How CI ended on `head`, each check that failed, and when the first of them did.
     Ci {
-        head: String,
+        head: Sha,
         outcome: Outcome,
         failing: Vec<String>,
         failed: Option<At>,
@@ -1504,7 +1501,7 @@ enum Told {
 
 impl Told {
     /// The head whose reviewers can give their verdict now: CI passed there, and the PR is no draft.
-    fn ready(&self) -> Option<&str> {
+    fn ready(&self) -> Option<&Sha> {
         match self {
             Told::Ci {
                 head,
@@ -1599,11 +1596,9 @@ impl Told {
                 state,
                 commit,
             } => {
-                let at = if commit.is_empty() {
-                    String::new()
-                } else {
-                    format!(" at {}", commit.short_sha())
-                };
+                let at = commit
+                    .as_ref()
+                    .map_or_else(String::new, |commit| format!(" at {}", commit.short_sha()));
                 format!("{task}: {author} reviewed {url}{at}: {state}: {url}#pullrequestreview-{id}")
             }
             Told::Commented { author, link } => format!("{task}: {author} wrote on {url}: {link}"),

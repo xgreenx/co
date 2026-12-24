@@ -29,7 +29,7 @@
                     "nodes": [
                         {
                             "commit": {
-                                "oid": "71c0ffee",
+                                "oid": "71c0ffee00000000000000000000000000000000",
                                 "statusCheckRollup": {
                                     "state": "FAILURE",
                                     "contexts": {
@@ -156,7 +156,7 @@
                     "nodes": [
                         {
                             "commit": {
-                                "oid": "72c0ffee",
+                                "oid": "72c0ffee00000000000000000000000000000000",
                                 "statusCheckRollup": {
                                     "state": "FAILURE",
                                     "contexts": {
@@ -241,7 +241,7 @@
                     "nodes": [
                         {
                             "commit": {
-                                "oid": "73c0ffee",
+                                "oid": "73c0ffee00000000000000000000000000000000",
                                 "statusCheckRollup": {
                                     "state": "FAILURE",
                                     "contexts": {
@@ -326,7 +326,7 @@
                     "nodes": [
                         {
                             "commit": {
-                                "oid": "74c0ffee",
+                                "oid": "74c0ffee00000000000000000000000000000000",
                                 "statusCheckRollup": {
                                     "state": "FAILURE",
                                     "contexts": {
@@ -411,7 +411,7 @@
                     "nodes": [
                         {
                             "commit": {
-                                "oid": "75c0ffee",
+                                "oid": "75c0ffee00000000000000000000000000000000",
                                 "statusCheckRollup": {
                                     "state": "PENDING",
                                     "contexts": {
@@ -496,7 +496,7 @@
                     "nodes": [
                         {
                             "commit": {
-                                "oid": "76c0ffee",
+                                "oid": "76c0ffee00000000000000000000000000000000",
                                 "statusCheckRollup": {
                                     "state": "PENDING",
                                     "contexts": {

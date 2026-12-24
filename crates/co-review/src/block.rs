@@ -1,6 +1,7 @@
 //! `co resolve`: the answer that closes a blocker of a task's own log.
 
 use co_core::{MANAGER, QuestionId, Refusal, Resolved};
+use co_store::called::called;
 use co_store::task::{Task, Tasks};
 
 use crate::company::{Company, CompanyError};
@@ -26,7 +27,12 @@ impl Company<'_> {
             };
             let to = &blocker.body.to;
             if role != *to && role != MANAGER {
-                return Err(Refusal::new(format!("{id} is addressed to {to}; this session is {role}.")).into());
+                return Err(Refusal::new(format!(
+                    "{id} is addressed to {}; this session is {}.",
+                    called(to),
+                    called(&role)
+                ))
+                .into());
             }
             let resolved = Resolved {
                 blocker: id.to_owned(),

@@ -3,10 +3,11 @@
 
 use std::fmt;
 
-use co_core::{At, Beginning as _, Decision, Group, PrState, PullRequestRef, Refusal, ShortSha as _, Verdict};
+use co_core::{At, Beginning as _, Decision, Group, PrState, PullRequestRef, Refusal, Sha, ShortSha, Verdict};
 use co_github::{Activity, Ci, GitHub, MergeState, MergeStatus, Note, RequiredChecks, RollupState};
 use co_ledger::needs::Blocked;
 use co_messages::queue::HeldPr;
+use co_store::called::called;
 use co_store::task::{OwnChecks, Said, Task, Tasks, Turn};
 use indexmap::{IndexMap, IndexSet};
 
@@ -38,7 +39,7 @@ pub struct LastVerdict {
     /// The checks it claims.
     pub checks: Vec<String>,
     /// The head it judged.
-    pub sha: String,
+    pub sha: Option<Sha>,
     /// When it was given.
     pub at: At,
 }
@@ -209,7 +210,7 @@ impl LastVerdict {
                     by: task.reviewer(member, verdict).to_owned(),
                     decision: verdict.decision,
                     checks: verdict.checks.clone(),
-                    sha: verdict.sha.clone().unwrap_or_default(),
+                    sha: verdict.sha.clone(),
                     at: entry.event.at,
                 },
             );
@@ -233,7 +234,7 @@ impl Company<'_> {
     }
 
     /// What the approves of `pr` that count at `head` come to; nothing while no task links it.
-    fn approved(&mut self, github: &impl GitHub, pr: &PullRequestRef, head: &str) -> Result<Approved, CompanyError> {
+    fn approved(&mut self, github: &impl GitHub, pr: &PullRequestRef, head: &Sha) -> Result<Approved, CompanyError> {
         let listing = self.store.tasks()?;
         let Some(task) = listing.task_of(&pr.into()) else {
             return Ok(Approved::default());
@@ -265,7 +266,7 @@ impl Company<'_> {
         &mut self,
         github: &impl GitHub,
         pr: &PullRequestRef,
-        head: &str,
+        head: &Sha,
     ) -> Result<Option<Vec<Group>>, CompanyError> {
         let listing = self.store.tasks()?;
         let Some(task) = listing.task_of(&pr.into()) else {
@@ -317,9 +318,14 @@ impl fmt::Display for State {
                         sha,
                         ..
                     } = verdict;
-                    match sha == &ci.head {
+                    let (role, sha) = (called(role), sha.as_ref());
+                    match sha == Some(&ci.head) {
                         true => writeln!(f, "- {role} {by}: {decision} at this head")?,
-                        false => writeln!(f, "- {role} {by}: {decision} at {}, not this head", sha.short_sha())?,
+                        false => writeln!(
+                            f,
+                            "- {role} {by}: {decision} at {}, not this head",
+                            sha.map_or("", ShortSha::short_sha)
+                        )?,
                     }
                 }
             }

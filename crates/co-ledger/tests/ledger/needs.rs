@@ -11,7 +11,7 @@ use co_core::company::{
 use co_core::details::Details;
 use co_core::{At, Blocker, Body, Clock, Decision, Message, PrLinked, PrState, PullRequestRef, Resolved, Verdict};
 use co_fixtures::github::{ALL_METHODS, Batch, FakeGitHub, Read, Together};
-use co_fixtures::tasks::{AT as STOPPED, TaskFolder, URL, pull, session, step, subject, verdict_of};
+use co_fixtures::tasks::{AT as STOPPED, TaskFolder, URL, commit_id, pull, session, step, subject, verdict_of};
 use co_github::github::pull_request::{Account, Label};
 use co_github::{
     Activity, Association, GitHubError, Login, MergeState, MergeStatus, Note, ReviewDecision, SearchHit, SearchKind,
@@ -566,7 +566,7 @@ mod approved_ours {
         assert_eq!(after(&case, 60)?.approved.len(), 1);
         let pushed = Message {
             subject: subject(URL),
-            sha: "c".repeat(40),
+            sha: commit_id(&"c".repeat(40)),
             role: "developer".into(),
             required: vec![vec!["developer".into()], vec!["manager".into()]],
             name: String::new(),

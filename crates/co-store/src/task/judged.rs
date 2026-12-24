@@ -1,6 +1,6 @@
 //! The carry a write renders `status.md` with.
 
-use co_core::{Body, PullRequestRef, Verdict};
+use co_core::{Body, PullRequestRef, Sha, Verdict};
 
 use super::Carries;
 
@@ -29,7 +29,7 @@ impl<'c, C: Carries + ?Sized> Judged<'c, C> {
 impl<C: Carries + ?Sized> Carries for Judged<'_, C> {
     type Error = C::Error;
 
-    fn heads(&mut self, pr: &PullRequestRef, sha: &str) -> Result<Vec<String>, C::Error> {
+    fn heads(&mut self, pr: &PullRequestRef, sha: &Sha) -> Result<Vec<Sha>, C::Error> {
         if self.judges(pr) {
             self.carry.heads(pr, sha)
         } else {
@@ -37,7 +37,7 @@ impl<C: Carries + ?Sized> Carries for Judged<'_, C> {
         }
     }
 
-    fn kept(&mut self, pr: &PullRequestRef, sha: &str, verdict: &Verdict) -> Result<bool, C::Error> {
+    fn kept(&mut self, pr: &PullRequestRef, sha: &Sha, verdict: &Verdict) -> Result<bool, C::Error> {
         if self.judges(pr) {
             self.carry.kept(pr, sha, verdict)
         } else {

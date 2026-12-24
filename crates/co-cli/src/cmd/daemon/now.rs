@@ -37,10 +37,8 @@ impl Company for Now {
 
     fn role(&self, name: &MemberName) -> Result<bool, Refusal> {
         let catalog = Catalog::load(&self.build)?;
-        let called = self.build.role_names()?;
-        Ok(called
-            .key(name.as_str())
-            .is_some_and(|key| catalog.roles.contains_key(key)))
+        let directory = self.staff.members()?.directory;
+        Ok(catalog.roles.contains_key(directory.address(name.as_str())))
     }
 
     fn open(&self, task: &TaskId) -> Result<bool, Refusal> {

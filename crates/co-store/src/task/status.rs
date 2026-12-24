@@ -3,7 +3,7 @@
 use std::collections::BTreeMap;
 use std::fmt;
 
-use co_core::{Cell as _, PullRequestRef, Routing, ShortSha as _, Subject};
+use co_core::{Cell as _, PullRequestRef, Routing, ShortSha, Subject};
 use indexmap::IndexSet;
 
 use super::{Carries, Task};
@@ -170,7 +170,7 @@ impl Page<'_> {
             ]);
             for recorded in task.verdicts().filter(|v| v.body.subject == subject) {
                 let verdict = recorded.body;
-                let sha = verdict.sha.as_deref().unwrap_or_default().short_sha();
+                let sha = verdict.sha.as_ref().map_or("", ShortSha::short_sha);
                 self.lines.push(format!(
                     "| {} | {sha} | {} | {} | {} | {} |",
                     recorded.at,

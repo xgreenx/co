@@ -6,10 +6,11 @@ use super::{ANSWER, EmptyPlaces, Mail, Opener, Print as _, StaysOpen};
 use clap::Args;
 use co_core::company::OWNER_WORD;
 use co_core::daemon::ask;
-use co_core::{AskedMethod, Group, MergeTable, PullRequestRef, Refusal, Sha};
+use co_core::{AskedMethod, Group, MANAGER, MergeTable, PullRequestRef, Refusal, Sha};
 use co_github::{FileDiff, GitHubError, RequiredChecks};
 use co_messages::envelope::{ByItself, Kind, MergeAsk, MessageId, Outgoing, SendRoute, SentTo};
 use co_messages::queue::{QueueCheck, Resolve, ResolveRoute, Resolved};
+use co_store::called::called;
 use co_store::task::Turn;
 use jiff::Timestamp;
 use std::collections::BTreeSet;
@@ -151,7 +152,7 @@ impl Send {
             None => None,
         };
         let places = merge.as_ref().zip(landing.as_ref()).map(|(merge, landing)| {
-            let head = landing.checks.head().unwrap_or(&merge.sha);
+            let head = landing.checks.head().cloned().or_else(|| merge.sha.parse().ok());
             Places::asked(merge, head, &text)
         });
         let mut told = None;
@@ -198,7 +199,8 @@ impl Send {
         if let Some(landing) = landing {
             mail.out.print(&landing)?;
             if landing.checks.hold() {
-                mail.out.print("the manager can't merge this yet\n")?;
+                mail.out
+                    .print(format_args!("the {} can't merge this yet\n", called(MANAGER)))?;
             }
         }
         if let Some(places) = places {
@@ -285,9 +287,9 @@ impl fmt::Display for Landing {
 /// How the required checks of a merge line's head stand.
 enum HeadChecks {
     /// As GitHub has them, at the pull request's whole head.
-    Read { head: String, checks: RequiredChecks },
+    Read { head: Sha, checks: RequiredChecks },
     /// The pull request is at this other head.
-    Moved(String),
+    Moved(Sha),
     /// GitHub did not show the pull request.
     Unshown,
     /// GitHub did not answer.
@@ -299,7 +301,7 @@ impl HeadChecks {
     fn of(github: &Opener<'_>, merge: &MergeAsk) -> Result<HeadChecks, Refusal> {
         Ok(match github()?.checks(slice::from_ref(&merge.pr)) {
             Ok(mut read) => match read.remove(&merge.pr) {
-                Some(ci) if ci.head.starts_with(&merge.sha) => HeadChecks::Read {
+                Some(ci) if ci.head.as_str().starts_with(&merge.sha) => HeadChecks::Read {
                     checks: ci.required_checks(),
                     head: ci.head,
                 },
@@ -311,7 +313,7 @@ impl HeadChecks {
     }
 
     /// The pull request's whole head, where it is the one the merge line names.
-    fn head(&self) -> Option<&str> {
+    fn head(&self) -> Option<&Sha> {
         match self {
             HeadChecks::Read { head, .. } => Some(head),
             HeadChecks::Moved(_) | HeadChecks::Unshown | HeadChecks::Unread(_) => None,
@@ -400,18 +402,18 @@ impl fmt::Display for Unnamed {
 /// The pull requests a merge line is about: the one it names, or for a joint request those its text links.
 struct Places {
     pr: PullRequestRef,
-    /// Its head, whole wherever GitHub showed it.
-    head: String,
+    /// Its head; none where the line names a short one and GitHub showed none that begins with it.
+    head: Option<Sha>,
     joint: bool,
     parts: Vec<PullRequestRef>,
 }
 
 impl Places {
-    fn asked(merge: &MergeAsk, head: &str, text: &str) -> Places {
+    fn asked(merge: &MergeAsk, head: Option<Sha>, text: &str) -> Places {
         let linked: BTreeSet<PullRequestRef> = PullRequestRef::linked(text).filter(|_| merge.joint).collect();
         Places {
             pr: merge.pr.clone(),
-            head: head.to_owned(),
+            head,
             joint: merge.joint,
             parts: linked.into_iter().filter(|part| *part != merge.pr).collect(),
         }
@@ -419,30 +421,34 @@ impl Places {
 
     /// The reviews they lack. The line is sent by now, so a failed read is told and refuses nothing.
     fn read(self, github: &Opener<'_>, places: &EmptyPlaces<'_>) -> Lacking {
+        let Some(head) = &self.head else {
+            let why = Refusal::new("the line names a short head, and GitHub showed none that begins with it");
+            return Lacking(vec![(None, Vacant::Unread(why))]);
+        };
         if !self.joint {
-            return Lacking(vec![(None, Vacant::of(places(&self.pr, &self.head)))]);
+            return Lacking(vec![(None, Vacant::of(places(&self.pr, head)))]);
         }
-        let heads = match self.heads(github) {
+        let heads = match self.heads(github, head) {
             Ok(heads) => heads,
             Err(why) => return Lacking(vec![(None, Vacant::Unread(why))]),
         };
         let lacks = heads.into_iter().map(|(part, head)| {
-            let vacant = Vacant::of(places(&part, head.as_str()));
+            let vacant = Vacant::of(places(&part, &head));
             (Some(part), vacant)
         });
         Lacking(lacks.collect())
     }
 
-    /// Its parts that the joint head holds, each with its head.
-    fn heads(&self, github: &Opener<'_>) -> Result<Vec<(PullRequestRef, Sha)>, Refusal> {
+    /// Its parts that the joint head `joint` holds, each with its head.
+    fn heads(&self, github: &Opener<'_>, joint: &Sha) -> Result<Vec<(PullRequestRef, Sha)>, Refusal> {
         let github = github()?;
         let mut read = github.checks(&self.parts)?;
         let mut held = Vec::new();
         for part in self.parts.iter().filter(|part| part.repo == self.pr.repo) {
-            let Some(head) = read.remove(part).and_then(|ci| ci.head.parse::<Sha>().ok()) else {
+            let Some(head) = read.remove(part).map(|ci| ci.head) else {
                 continue;
             };
-            if github.contains(&part.repo, &head, &self.head)? {
+            if github.contains(&part.repo, &head, joint.as_str())? {
                 held.push((part.clone(), head));
             }
         }

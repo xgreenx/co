@@ -6,7 +6,7 @@ use std::sync::Arc;
 use co_core::company::{APP_LOGIN, OWNER};
 use co_core::{Body, Build, Config, Decision, Group, MergesWithoutOwner, PrLinked, PrState, Verdict};
 use co_fixtures::github::{ALL_METHODS, FakeGitHub};
-use co_fixtures::tasks::{HEAD, URL, blocker, pull, resolved, session, subject, verdict_of};
+use co_fixtures::tasks::{HEAD, URL, blocker, commit_id, pull, resolved, session, subject, verdict_of};
 use co_github::{Head, Known, Login, MergeState, MergeStatus};
 use co_messages::members::KeptStaff;
 use co_messages::messages::record::{PrHold, Record, Wake};
@@ -29,7 +29,7 @@ const OWNERS: &str = "https://github.com/acme/site/pull/7";
 /// A PR the App opened, open at [`HEAD`].
 fn open() -> Head {
     Head {
-        sha: HEAD.into(),
+        sha: commit_id(HEAD),
         additions: 10,
         deletions: 2,
         files: 3,
@@ -307,7 +307,7 @@ fn a_pr_with_a_standing_changes_is_not_told() {
 #[test]
 fn a_pr_pushed_since_its_approve_is_not_told() {
     let mut merges = Merges::approved();
-    merges.head().sha = "b".repeat(40);
+    merges.head().sha = commit_id(&"b".repeat(40));
     assert_eq!(merges.told(DUE), vec![]);
 }
 

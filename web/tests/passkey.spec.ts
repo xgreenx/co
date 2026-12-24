@@ -73,6 +73,18 @@ test('without the passkey nothing is pressed, and the page says so', async ({ co
   await expect(button(page)).toBeEnabled()
 })
 
+// Break: let what a browser without passkeys throws through, and the button never comes back.
+test('a browser without passkeys presses nothing, and the page says so', async ({ company, page }) => {
+  await page.addInitScript(() => Object.defineProperty(navigator, 'credentials', { value: undefined }))
+  merge(company)
+  company.challenge = () => 'AQID'
+  await company.open('/#waits/2')
+  await button(page).click()
+  await expect(page.locator('#waits details[open]')).toContainText('Nothing was pressed: your passkey was not shown.')
+  expect(company.sent).toEqual([])
+  await expect(button(page)).toBeEnabled()
+})
+
 test('at home a click presses, without the passkey', async ({ company, page }) => {
   merge(company)
   company.press = () => pressed

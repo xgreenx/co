@@ -7,7 +7,7 @@ use std::sync::Arc;
 
 use co_core::{
     Assigned, Blocker, Body, Build, Clock, Config, Decision, PrLinked, PullRequestRef, Resolved, RouteName, Routed,
-    Routing, StepTaken, Subject, Verdict,
+    Routing, Sha, StepTaken, Subject, Verdict,
 };
 use co_store::roster::Session;
 use co_store::store::{Store, Writer};
@@ -210,6 +210,11 @@ pub fn subject(text: &str) -> Subject {
     text.parse().expect("a subject")
 }
 
+/// The commit `text` names; a short one is filled up with zeros.
+pub fn commit_id(text: &str) -> Sha {
+    format!("{text:0<40}").parse().expect("a commit's name")
+}
+
 /// A session named `id`, with no Claude transcript.
 pub fn session(id: &str) -> Session {
     Session {
@@ -252,14 +257,14 @@ pub fn resolved(id: &str) -> Resolved {
 pub fn verdict_of(role: &str, decision: Decision) -> Verdict {
     Verdict {
         subject: subject(URL),
-        sha: Some(HEAD.into()),
+        sha: Some(commit_id(HEAD)),
         role: role.into(),
         decision,
         checks: Vec::new(),
         note: String::new(),
         required: Vec::new(),
         name: String::new(),
-        base_sha: Some(BASE_TIP.into()),
+        base_sha: Some(commit_id(BASE_TIP)),
         findings: Vec::new(),
         read: None,
         since_base: None,

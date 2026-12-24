@@ -21,6 +21,7 @@ use co_staff::doorbell::Doorbell;
 use co_staff::harness::launcher::{Exit, Launch, Mail, Timing, Unread};
 use co_staff::wake::{BESIDE, WAKE};
 use co_staff::wakes::Wakes;
+use co_store::called::called;
 use co_store::raised::{TaskQuestions, TellsQuestions as _};
 use co_store::roster::{Change, Directory, FOLDER, Hire, Proof, Quieted, Roster, Session};
 use co_store::store::Store;
@@ -248,7 +249,7 @@ impl Company<'_> {
         let me = directory
             .member(session)
             .filter(|_| directory.manages(session))
-            .ok_or_else(|| Refusal::new(format!("{what} to the manager")))?
+            .ok_or_else(|| Refusal::new(format!("{what} to the {}", called(MANAGER))))?
             .to_owned();
         Ok((directory, me))
     }
@@ -331,7 +332,8 @@ impl HireArgs {
             claude: None,
         }) {
             return Err(Refusal::new(format!(
-                "session {session} is a manager's: hire another session"
+                "session {session} is a {}'s: hire another session",
+                called(MANAGER)
             )));
         }
         if let Some(holder) = directory.loses(name, session) {
@@ -346,7 +348,8 @@ impl HireArgs {
         })?;
         let co = company.records_home()?.co();
         ctx.out.print(format!(
-            "hired {name}, {role}, session {session}. In that session, run `{} staff card`: its role and how it works\n",
+            "hired {name}, {}, session {session}. In that session, run `{} staff card`: its role and how it works\n",
+            called(role),
             co.display()
         ))?;
         Ok(ExitCode::SUCCESS)
@@ -869,9 +872,10 @@ impl CardArgs {
             }
             None => {
                 if !self.hook && !manages {
-                    return Err(Refusal::new(
-                        "this session is not on the staff: its manager puts it there with `co staff hire`",
-                    ));
+                    return Err(Refusal::new(format!(
+                        "this session is not on the staff: its {} puts it there with `co staff hire`",
+                        called(MANAGER)
+                    )));
                 }
                 if me.is_some_and(|me| desk.waking(me)) {
                     text.push_str(BESIDE);

@@ -21,7 +21,8 @@ use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 
-use co_core::{Decision, Fix, Refusal, Scope, Tags, Trigger};
+use co_core::{Decision, Fix, Refusal, Scope, Sha, TEAM_LEAD, Tags, Trigger};
+use co_store::called::called;
 use serde::de::{DeserializeOwned, IntoDeserializer};
 use serde::{Deserialize, Deserializer};
 use thiserror::Error;
@@ -430,7 +431,7 @@ impl Findings {
     /// The verdict's thread message: each finding numbered with its tags, the components, then the prior judgements;
     /// for a read of the change since `since`, a line naming it first. `said` holds the team lead's words that `prior`
     /// names.
-    pub fn text(&self, since: Option<&str>, said: &[Said<'_>]) -> String {
+    pub fn text(&self, since: Option<&Sha>, said: &[Said<'_>]) -> String {
         let mut parts = Vec::new();
         if let Some(since) = since {
             parts.push(format!(
@@ -458,9 +459,9 @@ impl Findings {
                 (false, Some(again), _) => format!("- {}: not fixed, finding {again} carries it on", p.finding),
                 (false, None, Some(id)) => {
                     let word = said.iter().find(|word| word.id() == id.0);
-                    let title = word.map_or("team lead", Said::title);
+                    let title = word.map_or(called(TEAM_LEAD), Said::title);
                     let word = word.map_or_else(|| id.to_string(), Said::to_string);
-                    format!("- {}: not fixed, the {title} leaves it open in {word}", p.finding)
+                    format!("- {}: not fixed, the {title:#} leaves it open in {word}", p.finding)
                 }
                 (false, None, None) => format!("- {}: not fixed", p.finding),
             });

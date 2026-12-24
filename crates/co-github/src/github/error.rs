@@ -1,6 +1,6 @@
 //! How a read of GitHub or of the local checkout fails, one variant per remedy.
 
-use co_core::{Refuses, Repo, RunError};
+use co_core::{Refuses, Repo, RunError, Sha};
 use std::io;
 use std::sync::Arc;
 use std::time::Duration;
@@ -67,7 +67,7 @@ pub enum GitHubError {
         /// The PR's link.
         url: String,
         /// The head the count was read at.
-        head: String,
+        head: Sha,
         /// GitHub's count.
         counted: u64,
         /// The list read.
@@ -81,9 +81,9 @@ pub enum GitHubError {
         /// The PR's link.
         url: String,
         /// The head asked for.
-        head: String,
+        head: Sha,
         /// The head GitHub holds now.
-        now: String,
+        now: Sha,
     },
     /// Refs GitHub cannot resolve, or a repo it does not show.
     #[error("{repo} has no {refs}")]

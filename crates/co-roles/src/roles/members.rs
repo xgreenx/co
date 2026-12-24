@@ -5,7 +5,7 @@ use std::collections::BTreeSet;
 use std::iter;
 use std::path::{Path, PathBuf};
 
-use co_core::{MANAGER, RoleNames};
+use co_core::{MANAGER, RoleNames, Sha};
 use co_store::roster::{Directory, Roster};
 use co_store::store::Store;
 use co_store::task::Task;
@@ -27,10 +27,10 @@ pub struct Pins<'p> {
 
 impl Pins<'_> {
     /// The pin a brief or sync names, refused when the task it serves recorded another one.
-    pub fn of(&self, commit: &str, task: Option<&Task>) -> Result<TaskPin, PersonalityError> {
+    pub fn of(&self, commit: &Sha, task: Option<&Task>) -> Result<TaskPin, PersonalityError> {
         let pin = TaskPin::resolve(self.root, commit, self.pin_state)?;
-        match task.and_then(|t| t.pin.as_deref().map(|recorded| (t, recorded))) {
-            Some((task, recorded)) if recorded != pin.commit => Err(PersonalityError::Pin(format!(
+        match task.and_then(|t| t.pin.as_ref().map(|recorded| (t, recorded))) {
+            Some((task, recorded)) if *recorded != pin.commit => Err(PersonalityError::Pin(format!(
                 "{} is pinned at {recorded}, not {}: brief with --pin {recorded}",
                 task.id, pin.commit
             ))),
@@ -39,7 +39,7 @@ impl Pins<'_> {
     }
 
     /// Keeps a task's pin in this checkout once it is the one the task recorded.
-    pub fn keep(&self, commit: &str, task_id: &str, task: Option<&Task>) -> Result<TaskPin, PersonalityError> {
+    pub fn keep(&self, commit: &Sha, task_id: &str, task: Option<&Task>) -> Result<TaskPin, PersonalityError> {
         let pin = self.of(commit, task)?;
         Checkout(self.root.to_path_buf()).keep(&pin.commit, task_id)?;
         Ok(pin)

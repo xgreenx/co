@@ -1,7 +1,7 @@
 //! What the roster and the tasks say of the members together: who a name, a session or a role addresses, who owes
 //! a task no answer on what they learned, and who a task's moves skip or add.
 
-use co_fixtures::tasks::{pull, subject};
+use co_fixtures::tasks::{commit_id, pull, subject};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::time::Duration;
@@ -76,7 +76,7 @@ fn roster(changes: &[Change]) -> Roster {
 fn verdict(on: &str, sha: Option<&str>, role: &str, decision: Decision) -> Body {
     Verdict {
         subject: subject(on),
-        sha: sha.map(str::to_owned),
+        sha: sha.map(commit_id),
         role: role.into(),
         decision,
         checks: Vec::new(),

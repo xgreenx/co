@@ -17,7 +17,7 @@ use co_core::company::OWNER;
 use co_core::daemon::ask;
 use co_core::{
     Acts, At, Body, CompanySession, Config, Decision, DecisionId, MANAGER, PullRequestRef, Refusal, Routing, Sha,
-    ShortSha as _, Subject, TEAM_LEAD, TaskId, Verdict,
+    ShortSha, Subject, TEAM_LEAD, TaskId, Verdict,
 };
 use co_github::{AskAgain, Carry, Gh, Git, GitHub, GitReads, Known};
 use co_ledger::decisions::Ledger;
@@ -43,6 +43,7 @@ use co_review::plan::{Freed, HandFile, Planned, Rewrite};
 use co_review::verdict::{Judgment, Word};
 use co_staff::card::RECENT_ASK;
 use co_store::Row;
+use co_store::called::{self, called};
 use co_store::raised::{TaskQuestions, TellsQuestions};
 use co_store::roster::{Directory, Member, Roster};
 use co_store::store::Store;
@@ -463,8 +464,8 @@ impl BeforeCode<'_> {
             names = staff.map(|member| member.name.as_str()).collect();
         }
         match names.is_empty() {
-            true => format!("{role} (nobody yet)"),
-            false => format!("{role} ({})", names.join(", ")),
+            true => format!("{} (nobody yet)", called(role)),
+            false => format!("{} ({})", called(role), names.join(", ")),
         }
     }
 }
@@ -478,7 +479,7 @@ impl fmt::Display for BeforeCode<'_> {
             false => repos.join(", "),
         };
         writeln!(f, "{}: you took row {}, working in {working}.", task.id, self.row.id())?;
-        writeln!(f, "{}", self.row.line)?;
+        writeln!(f, "{}", called::row(&self.row.line))?;
         for role in task.route.iter().flat_map(|route| &route.agree) {
             writeln!(f, "Agrees the route: {}", self.holders(role))?;
         }
@@ -500,7 +501,8 @@ impl fmt::Display for BeforeCode<'_> {
         }
         writeln!(
             f,
-            "Ask whoever the row needs before code; {OWNER}'s questions go through the manager."
+            "Ask whoever the row needs before code; {OWNER}'s questions go through the {}.",
+            called(MANAGER)
         )
     }
 }
@@ -516,7 +518,7 @@ pub struct VerdictArgs {
     pub decision: Option<Decision>,
     /// The judged commit, full 40 characters.
     #[arg(long)]
-    pub sha: Option<String>,
+    pub sha: Option<Sha>,
     /// Comma-separated checks that passed.
     #[arg(long, default_value = "")]
     pub checks: Keys,
@@ -579,7 +581,8 @@ impl VerdictArgs {
             let Received { at, message, .. } = ask::<ShowRoute>(place.daemon()?, &named, ANSWER)?;
             let Sender::Member(from) = message.envelope.sender else {
                 return Err(Refusal::new(format!(
-                    "{id} is from no member: name the team lead's message"
+                    "{id} is from no member: name the {:#}'s message",
+                    called(TEAM_LEAD)
                 )));
             };
             words.push(Word {
@@ -602,7 +605,7 @@ impl VerdictArgs {
             task_id: self.id.as_str(),
             subject: &self.subject,
             decision: self.decision,
-            sha: self.sha.as_deref(),
+            sha: self.sha.as_ref(),
             checks: &self.checks.0,
             note: &self.note,
             on_behalf: self.on_behalf.as_deref(),
@@ -692,7 +695,7 @@ pub enum PrArgs {
         /// The checkout's commit, with --branch, as a harness member's client reads them inside its sandbox; read from
         /// the working folder otherwise.
         #[arg(long)]
-        head: Option<String>,
+        head: Option<Sha>,
         /// The checkout's branch, empty when detached; goes with --head.
         #[arg(long, requires = "head")]
         branch: Option<String>,
@@ -979,7 +982,7 @@ impl PrArgs {
                         let git = post.place.git()?;
                         LinkedFrom {
                             branch: named(git.current_branch(cwd)?),
-                            head: git.commit(cwd, "HEAD")?.map(String::from),
+                            head: git.commit(cwd, "HEAD")?,
                         }
                     }
                 };
@@ -1026,7 +1029,8 @@ impl PrArgs {
                 ask::<HoldRoute>(post.place.daemon()?, &hold, ANSWER)?;
                 let pr = &hold.pr;
                 post.out.print(format_args!(
-                    "held {pr}, at every head, until you or the manager run co pr unhold {pr}\n"
+                    "held {pr}, at every head, until you or the {} run co pr unhold {pr}\n",
+                    called(MANAGER)
                 ))?;
             }
             PrArgs::Unhold { url } => {
@@ -1272,7 +1276,7 @@ impl Post<'_, '_> {
             .iter()
             .filter(|(lead, held)| *held == TEAM_LEAD && *lead != member);
         for (lead, _) in leads {
-            let text = format!("{name} joined {} as {role}.", task.id);
+            let text = format!("{name} joined {} as {}.", task.id, called(role));
             Post::landed(
                 self.tell(lead, text, Kind::Notice),
                 format!("the notice to {lead} that {name} joined {}", task.id),
@@ -1347,9 +1351,10 @@ impl Post<'_, '_> {
         let id = &task.id;
         let keys = route.answers.keys().map(String::as_str).collect::<Vec<_>>().join(", ");
         let text = format!(
-            "{id}: linking {url} routed it as {name}, every triage answer no, as no manager routed it; its manager sets \
+            "{id}: linking {url} routed it as {name}, every triage answer no, as no {manager} routed it; its {manager} sets \
              its own route before learning with `co route {id} --yes <keys>` ({keys}).",
-            name = route.name
+            name = route.name,
+            manager = called(MANAGER)
         );
         self.out.print(format_args!("{text}\n"))?;
         let holding = |role: &str| -> Vec<&str> {
@@ -1452,7 +1457,7 @@ impl Post<'_, '_> {
                 }
         };
         for one in &freed {
-            let (row, free_for) = (one.row.id(), &one.free_for);
+            let (row, free_for) = (one.row.id(), called(&one.free_for));
             for over in &one.passed_over {
                 self.out.print(format_args!("{id} row {row} passes over {over}.\n"))?;
             }
@@ -1530,10 +1535,10 @@ impl fmt::Display for Offered<'_> {
             f,
             "{task} row {} is free for a {}: run `{} take {task} {}`.\n{}",
             row.id(),
-            self.freed.free_for,
+            called(&self.freed.free_for),
             self.co.display(),
             row.id(),
-            row.line
+            called::row(&row.line)
         )
     }
 }
@@ -1544,12 +1549,12 @@ struct Recorded<'a>(&'a Verdict);
 impl fmt::Display for Recorded<'_> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let verdict = self.0;
-        write!(f, "recorded: {}", verdict.role)?;
+        write!(f, "recorded: {}", called(&verdict.role))?;
         if !verdict.name.is_empty() {
             write!(f, " ({})", verdict.name)?;
         }
         write!(f, " {} on {}", verdict.decision, verdict.subject)?;
-        if let Some(sha) = verdict.sha.as_deref().filter(|sha| !sha.is_empty()) {
+        if let Some(sha) = &verdict.sha {
             write!(f, " at {sha}")?;
         }
         if !verdict.checks.is_empty() {
@@ -1660,7 +1665,7 @@ impl Written<'_> {
              Findings: {}",
             task.id,
             by.join(", "),
-            sha.unwrap_or_default(),
+            sha.map_or("", Sha::as_str),
             self.thread.display()
         );
         Ok(Some((to.to_owned(), text)))
@@ -1674,8 +1679,8 @@ impl Written<'_> {
             .or_else(|| self.task.names.get(member).map(String::as_str))
             .filter(|name| !name.is_empty());
         match name {
-            Some(name) => format!("{role} ({name})"),
-            None => role.to_owned(),
+            Some(name) => format!("{} ({name})", called(role)),
+            None => called(role).to_string(),
         }
     }
 
@@ -1729,8 +1734,8 @@ impl Written<'_> {
             return Ok(Vec::new());
         }
         let mut turns = task.turns(carry);
-        let sha = turns.turn(pr)?.and_then(|turn| turn.sha).unwrap_or_default();
-        let short = sha.short_sha();
+        let sha = turns.turn(pr)?.and_then(|turn| turn.sha);
+        let short = sha.as_ref().map_or("", ShortSha::short_sha);
         let writer = task.member_id(&last.event.session);
         let mut told = Vec::new();
         let leads = turns.leads(pr)?.into_iter();
@@ -1738,14 +1743,16 @@ impl Written<'_> {
             let unseen = self.unseen(&entries, member);
             let text = format!(
                 "{}: {pr} at {short}: every required approval is in.{unseen} The merge step is yours, with no word of \
-                 the manager.",
-                task.id
+                 the {}.",
+                task.id,
+                called(MANAGER)
             );
             match post.tell(member, text, Kind::Notice) {
                 Ok(()) => told.push(member.to_owned()),
                 Err(e) => {
-                    let what = "the message to the team lead that every required approval is in";
-                    Post::landed(Err(e), what.to_owned());
+                    let lead = called(TEAM_LEAD);
+                    let what = format!("the message to the {lead:#} that every required approval is in");
+                    Post::landed(Err(e), what);
                     break;
                 }
             }
@@ -1791,7 +1798,7 @@ impl Written<'_> {
         if settled {
             out.print(format_args!("{}: no one to wake\n", turn.who))?;
         }
-        let short = turn.sha.as_deref().unwrap_or_default().short_sha();
+        let short = turn.sha.as_ref().map_or("", ShortSha::short_sha);
         for member in wake.into_iter().filter(|member| !told.iter().any(|t| t == member)) {
             let label = self.label(member);
             out.print(format_args!(

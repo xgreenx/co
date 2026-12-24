@@ -1,7 +1,7 @@
 //! The index of every task: folded once, kept current from where each log was last read, and equal to a whole fold
 //! after any appends.
 
-use co_fixtures::tasks::{pull, subject};
+use co_fixtures::tasks::{commit_id, pull, subject};
 use std::error::Error;
 use std::fs::{self, OpenOptions};
 use std::io::Write as _;
@@ -123,7 +123,7 @@ fn linked(url: &str) -> Body {
 fn approve(url: &str) -> Body {
     Verdict {
         subject: subject(url),
-        sha: Some("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa".into()),
+        sha: Some(commit_id("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa")),
         role: "developer".into(),
         decision: Decision::Approve,
         checks: Vec::new(),

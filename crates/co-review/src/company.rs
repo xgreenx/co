@@ -7,14 +7,15 @@ use std::str::FromStr;
 use co_core::company::OWNER;
 use co_core::{
     Assigned, At, Body, Build, CODE_OWNER, CompanyRoles, Config, ConfigError, DEVELOPER, DecisionId, Event, GateName,
-    Joined, KeptBack, LearnedOwed, MANAGER, MergesWithoutOwner, Moved, Orbit, Pinned, PullRequestRef, Refusal,
-    Released, Repo, ReposAdded, ReposRemoved, SECURITY_AUDITOR, SessionRecords, Sha, TEAM_LEAD, Taken, TaskId,
+    Joined, KeptBack, LearnedOwed, MANAGER, MergesWithoutOwner, Moved, Orbit, Pinned, PullRequestRef, REVIEWER,
+    Refusal, Released, Repo, ReposAdded, ReposRemoved, SECURITY_AUDITOR, SessionRecords, Sha, TEAM_LEAD, Taken, TaskId,
     Unassigned,
 };
 use co_github::{GitHubError, GitReads, PinState};
 use co_ledger::LogError;
 use co_ledger::decisions::{LOG, Ledger, Moment};
 use co_messages::button::fixed::FixedError;
+use co_store::called::called;
 use co_store::raised::TellsQuestions;
 use co_store::roster::{Directory, DirectoryError, Roster, RosterError, Session};
 use co_store::store::{Store, StoreError, Write, Writer};
@@ -111,8 +112,8 @@ pub struct NewTask<'a> {
 
 impl Pin {
     /// The commit.
-    pub fn as_str(&self) -> &str {
-        self.0.as_str()
+    pub fn commit(&self) -> &Sha {
+        &self.0
     }
 }
 
@@ -209,8 +210,13 @@ impl Company<'_> {
         if !roles.is_empty() && !roles.contains(&role) {
             return Err(Refusal::new(format!(
                 "this belongs to {}; this session is {role} in {}.",
-                roles.join(" or "),
-                task.id
+                roles
+                    .iter()
+                    .map(|role| called(role).to_string())
+                    .collect::<Vec<_>>()
+                    .join(" or "),
+                task.id,
+                role = called(role)
             )));
         }
         Ok(role)
@@ -225,9 +231,10 @@ impl Company<'_> {
         name: &str,
     ) -> Result<&'r str, Refusal> {
         if !name.is_empty() && on_behalf.is_none() {
-            return Err(Refusal::new(
-                "--name names a subagent the manager ran; pass it with --for <position>.",
-            ));
+            return Err(Refusal::new(format!(
+                "--name names a subagent the {} ran; pass it with --for <position>.",
+                called(MANAGER)
+            )));
         }
         if !name.is_empty() && !Session::is_name(name) {
             return Err(Refusal::new(format!(
@@ -238,15 +245,17 @@ impl Company<'_> {
         let Some(on_behalf) = on_behalf else {
             if !held(role) {
                 return Err(Refusal::new(format!(
-                    "the {role} holds no position and records no verdict: it reports by message."
+                    "the {} holds no position and records no verdict: it reports by message.",
+                    called(role)
                 )));
             }
             return Ok(role);
         };
         if role != MANAGER {
-            return Err(Refusal::new(
-                "only the manager records for a subagent it ran, since a subagent shares its session.",
-            ));
+            return Err(Refusal::new(format!(
+                "only the {} records for a subagent it ran, since a subagent shares its session.",
+                called(MANAGER)
+            )));
         }
         if !held(on_behalf) {
             return Err(Refusal::new(format!("no position {on_behalf:?}")));
@@ -345,7 +354,8 @@ impl Company<'_> {
     pub fn handover(&mut self, old: &str, new: &str, records: &SessionRecords) -> Result<Vec<String>, CompanyError> {
         if old == new {
             return Err(Refusal::new(format!(
-                "a handover moves the manager to another session; both are {old}."
+                "a handover moves the {} to another session; both are {old}.",
+                called(MANAGER)
             ))
             .into());
         }
@@ -362,16 +372,20 @@ impl Company<'_> {
                 let held = task.members.get(old).map(String::as_str).unwrap_or_default();
                 if self.role(task, &staff) != Some(MANAGER) {
                     return Err(Refusal::new(format!(
-                        "{old} is {held} in {}, which this session does not manage: its manager runs the handover.",
-                        task.id
+                        "{old} is {held} in {}, which this session does not manage: its {manager} runs the handover.",
+                        task.id,
+                        held = called(held),
+                        manager = called(MANAGER)
                     ))
                     .into());
                 }
                 if held != MANAGER {
                     return Err(Refusal::new(format!(
-                        "{old} is {held} in {}: a handover moves the manager; a team member's work stays with its \
+                        "{old} is {held} in {}: a handover moves the {manager}; a team member's work stays with its \
                          session.",
-                        task.id
+                        task.id,
+                        held = called(held),
+                        manager = called(MANAGER)
                     ))
                     .into());
                 }
@@ -391,10 +405,11 @@ impl Company<'_> {
                         .to_json()
                         .map_err(|error| Refusal::new(format!("the line that names {new}: {error}")))?;
                     return Err(Refusal::new(format!(
-                        "{new} does not manage {id}, and no `co` command makes a manager: {OWNER} first adds this line \
+                        "{new} does not manage {id}, and no `co` command makes a {manager}: {OWNER} first adds this line \
                          at the end of {log}, and commits it there:\n{line}",
                         id = task.id,
-                        log = store.root().join(&task.id).join("events.jsonl").display()
+                        log = store.root().join(&task.id).join("events.jsonl").display(),
+                        manager = called(MANAGER)
                     ))
                     .into());
                 }
@@ -436,8 +451,9 @@ impl Company<'_> {
                     false => read.into_iter().collect::<Vec<_>>().join(", "),
                 };
                 lines.push(format!(
-                    "{}: manager {old} -> {new}; {OWNER}'s words to {old} read from {read}",
-                    task.id
+                    "{}: {} {old} -> {new}; {OWNER}'s words to {old} read from {read}",
+                    task.id,
+                    called(MANAGER)
                 ));
             }
             Ok(lines)
@@ -555,11 +571,15 @@ impl Company<'_> {
                 .iter()
                 .any(|task| task.open() && self.role(task, &staff) == Some(MANAGER));
             if !empty && !manages {
-                return Err(Refusal::new("only the manager opens a task: this session manages no open task.").into());
+                return Err(Refusal::new(format!(
+                    "only the {} opens a task: this session manages no open task.",
+                    called(MANAGER)
+                ))
+                .into());
             }
             let build = self.build;
             let task = write.create(title, &names, self.writer(), build)?;
-            let pinned = Pinned { commit: pin.to_owned() };
+            let pinned = Pinned { commit: commit.clone() };
             self.append(write, &task.id, pinned.into(), None)
         })
     }
@@ -589,7 +609,8 @@ impl Company<'_> {
                 if !reader || task.unsettled().next().is_none() {
                     let reason = refusal.reason();
                     return Err(Refusal::new(format!(
-                        "{reason} Only a reviewer joins it, while a pull request of it is open."
+                        "{reason} Only a {} joins it, while a pull request of it is open.",
+                        called(REVIEWER)
                     ))
                     .into());
                 }
@@ -609,7 +630,9 @@ impl Company<'_> {
                 .transpose()
                 .map_err(Refusal::from)?;
             if role == CODE_OWNER && repo.is_none() {
-                return Err(Refusal::new("a code owner owns one repo: --repo <owner/name>").into());
+                return Err(
+                    Refusal::new(format!("a {:#} owns one repo: --repo <owner/name>", called(CODE_OWNER))).into(),
+                );
             }
             if let Some(repo) = repo.as_ref().filter(|repo| !task.repos.contains(repo)) {
                 return Err(Refusal::new(format!(
@@ -656,8 +679,10 @@ impl Company<'_> {
                 let mut names: Vec<&str> = linking.values().map(|name| name.as_str()).collect();
                 names.sort_unstable();
                 Err(Refusal::new(format!(
-                    "--reviews binds a peer developer to a member of {} that links PRs, by name; {reviews:?} is none of {names:?}",
+                    "--reviews binds a peer {developer} to a member of {} that links PRs, by name; {reviews:?} is none of \
+                     {names:?}",
                     task.id,
+                    developer = called(DEVELOPER)
                 ))
                 .into())
             }
@@ -725,7 +750,7 @@ impl Company<'_> {
     /// Places an open task on an orbit, last of those there. A caller who is no manager and a closed task are refused.
     pub fn place(&mut self, task_id: &str, to: Orbit) -> Result<Task, CompanyError> {
         if !Directory::load(self.store)?.manages(&self.session) {
-            return Err(Refusal::new("the manager places the tasks").into());
+            return Err(Refusal::new(format!("the {} places the tasks", called(MANAGER))).into());
         }
         let store = self.store;
         store.write(|write| {
@@ -796,13 +821,20 @@ impl Company<'_> {
             let body = match (telling, &task.kept_by) {
                 (Telling::Released, Some(auditor)) if leads && !manages => {
                     return Err(Refusal::new(format!(
-                        "{auditor}, a security auditor, keeps {task_id} back: its manager releases it."
+                        "{auditor}, a {:#}, keeps {task_id} back: its {} releases it.",
+                        called(SECURITY_AUDITOR),
+                        called(MANAGER)
                     ))
                     .into());
                 }
                 (Telling::Released, _) if manages || leads => Released {}.into(),
                 (Telling::Released, _) => {
-                    return Err(Refusal::new(format!("its manager or its team lead releases {task_id}.")).into());
+                    return Err(Refusal::new(format!(
+                        "its {} or its {:#} releases {task_id}.",
+                        called(MANAGER),
+                        called(TEAM_LEAD)
+                    ))
+                    .into());
                 }
                 (Telling::KeptBack, _) if manages || leads => KeptBack::default().into(),
                 (Telling::KeptBack, _) if has(SECURITY_AUDITOR) => {
@@ -814,7 +846,10 @@ impl Company<'_> {
                 }
                 (Telling::KeptBack, _) => {
                     return Err(Refusal::new(format!(
-                        "its manager, its team lead or a security auditor keeps back {task_id}."
+                        "its {}, its {:#} or a {:#} keeps back {task_id}.",
+                        called(MANAGER),
+                        called(TEAM_LEAD),
+                        called(SECURITY_AUDITOR)
                     ))
                     .into());
                 }
@@ -892,7 +927,7 @@ impl Company<'_> {
                 let mut names: Vec<String> = task
                     .members
                     .iter()
-                    .map(|(session, role)| format!("{} ({role})", known(session)))
+                    .map(|(session, role)| format!("{} ({})", known(session), called(role)))
                     .collect();
                 names.sort();
                 return Err(Refusal::new(format!(
@@ -906,7 +941,8 @@ impl Company<'_> {
             let name = task.names.get(&session).map_or("", String::as_str);
             if role == MANAGER {
                 return Err(Refusal::new(format!(
-                    "{shown} manages {task_id}: a handover moves the manager (co handover)."
+                    "{shown} manages {task_id}: a handover moves the {} (co handover).",
+                    called(MANAGER)
                 ))
                 .into());
             }
@@ -965,7 +1001,7 @@ impl Company<'_> {
                 .into(),
                 None,
             )?;
-            let line = format!("{task_id}: {shown} ({session}) is no longer its {role}");
+            let line = format!("{task_id}: {shown} ({session}) is no longer its {}", called(&role));
             Ok((line, Planned { file, before, after }))
         })
     }

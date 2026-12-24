@@ -5,7 +5,7 @@ use std::time::Duration;
 use co_core::{Decision, Verdict};
 use co_fixtures::github::{Answer, FakeGitHub, ScriptedGh, opened};
 use co_fixtures::logs::Warnings;
-use co_fixtures::tasks::{HEAD, URL, pull, verdict_of};
+use co_fixtures::tasks::{HEAD, URL, commit_id, pull, verdict_of};
 use co_github::{Carry, Known};
 use tempfile::TempDir;
 
@@ -27,8 +27,8 @@ fn a_merge_github_has_no_compare_of_carries_nothing_and_warns() {
         .parents_of
         .insert(HEAD.into(), vec!["a".repeat(40), "b".repeat(40)]);
     let mut carry = Carry::new(&github, Known::new(cache.path()), Carry::monotonic());
-    let (heads, said) = Warnings::during(|| carry.heads(&pull(URL), HEAD));
-    assert_eq!(heads.expect("an answer"), Vec::<String>::new());
+    let (heads, said) = Warnings::during(|| carry.heads(&pull(URL), &commit_id(HEAD)));
+    assert_eq!(heads.expect("an answer"), Vec::<co_core::Sha>::new());
     assert!(
         said.contains("co_github::Carry::chain") && said.contains(URL) && said.contains(HEAD),
         "{said}"
@@ -43,12 +43,12 @@ fn a_pr_github_has_no_compare_of_counts_the_verdict_for_nothing_and_warns() {
     let github = held();
     let given = "b".repeat(40);
     let verdict = Verdict {
-        sha: Some(given.clone()),
-        base_sha: Some("c".repeat(40)),
+        sha: Some(commit_id(&given)),
+        base_sha: Some(commit_id(&"c".repeat(40))),
         ..verdict_of("reviewer", Decision::Approve)
     };
     let mut carry = Carry::new(&github, Known::new(cache.path()), Carry::monotonic());
-    let (kept, said) = Warnings::during(|| carry.kept(&pull(URL), HEAD, &verdict));
+    let (kept, said) = Warnings::during(|| carry.kept(&pull(URL), &commit_id(HEAD), &verdict));
     assert!(!kept.expect("an answer"));
     assert!(
         said.contains("co_github::Carry::kept") && said.contains(URL) && said.contains(HEAD) && said.contains(&given),
@@ -63,8 +63,8 @@ fn an_answer_that_shows_no_lines_is_told_once_for_each_head_and_verdict() {
     let cache = TempDir::new().expect("a folder");
     let github = held();
     let verdict = |given: &str, base: &str| Verdict {
-        sha: Some(given.repeat(40)),
-        base_sha: Some(base.repeat(40)),
+        sha: Some(commit_id(&given.repeat(40))),
+        base_sha: Some(commit_id(&base.repeat(40))),
         ..verdict_of("reviewer", Decision::Approve)
     };
     let mut carry = Carry::new(&github, Known::new(cache.path()), Carry::monotonic());
@@ -77,12 +77,12 @@ fn an_answer_that_shows_no_lines_is_told_once_for_each_head_and_verdict() {
             (HEAD, "a", "e"),
             (next.as_str(), "a", "c"),
         ] {
-            let kept = carry.kept(&pull(URL), head, &verdict(given, base));
+            let kept = carry.kept(&pull(URL), &commit_id(head), &verdict(given, base));
             assert!(!kept.expect("an answer"));
         }
     });
     let told: Vec<&str> = said.lines().filter(|line| line.contains("Carry::kept")).collect();
-    let of = |head: &str, given: &str| format!("sha=\"{head}\" given=\"{}\"", given.repeat(40));
+    let of = |head: &str, given: &str| format!("sha={head} given={} ", given.repeat(40));
     let expected = [of(HEAD, "a"), of(HEAD, "b"), of(HEAD, "a"), of(&next, "a")];
     assert_eq!(told.len(), expected.len(), "{said}");
     assert!(told.iter().zip(&expected).all(|(line, of)| line.contains(of)), "{said}");
@@ -95,8 +95,8 @@ fn a_base_github_does_not_show_is_told_once_for_each_base() {
     let cache = TempDir::new().expect("a folder");
     let github = held();
     let verdict = |base: &str| Verdict {
-        sha: Some("b".repeat(40)),
-        base_sha: Some(base.repeat(40)),
+        sha: Some(commit_id(&"b".repeat(40))),
+        base_sha: Some(commit_id(&base.repeat(40))),
         ..verdict_of("reviewer", Decision::Approve)
     };
     let mut carry = Carry::new(&github, Known::new(cache.path()), Carry::monotonic());
@@ -121,10 +121,12 @@ fn a_gh_that_hangs_does_not_tell_whether_a_verdict_counts() {
     let script = ScriptedGh::new(&[Answer::hung(30)]);
     let github = script.gh().with_deadline(Duration::from_millis(300));
     let verdict = Verdict {
-        sha: Some("b".repeat(40)),
-        base_sha: Some("c".repeat(40)),
+        sha: Some(commit_id(&"b".repeat(40))),
+        base_sha: Some(commit_id(&"c".repeat(40))),
         ..verdict_of("reviewer", Decision::Approve)
     };
     let mut carry = Carry::new(&github, Known::new(cache.path()), Carry::monotonic());
-    carry.kept(&pull(URL), HEAD, &verdict).expect_err("gh did not answer");
+    carry
+        .kept(&pull(URL), &commit_id(HEAD), &verdict)
+        .expect_err("gh did not answer");
 }
