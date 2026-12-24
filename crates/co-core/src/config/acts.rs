@@ -315,6 +315,7 @@ pub struct Acts {
     press: Doers,
     comment: ByRepo<Account>,
     push: ByRepo<Account>,
+    others: Account,
 }
 
 impl Acts {
@@ -393,6 +394,7 @@ impl Acts {
             },
             comment: act.comment.doers("[act] comment", members, account)?,
             push: act.push.doers("[act] push", members, account)?,
+            others: members,
         })
     }
 
@@ -411,7 +413,12 @@ impl Acts {
         *self.comment.of(repo)
     }
 
-    /// The account a member pushes on to `repo`.
+    /// The account of a member's call that writes and is no act the tables name.
+    pub fn others(&self) -> Account {
+        self.others
+    }
+
+    /// The account named for a member's push to `repo`; git's credential helper gives the App's token whatever it says.
     pub fn push(&self, repo: &Repo) -> Account {
         *self.push.of(repo)
     }

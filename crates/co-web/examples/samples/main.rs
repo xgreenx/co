@@ -3,9 +3,14 @@
 //! routes answer now.
 
 mod day;
+mod deploys;
+mod disk;
 mod history;
+mod roles;
 mod talk;
 mod traffic;
+mod versions;
+mod waits;
 mod wishes;
 
 use std::error::Error;
@@ -32,16 +37,21 @@ use co_messages::messages::record::{MessageId, Record, Sent};
 use co_messages::messages::room::Room;
 use co_messages::traffic::TrafficRoute;
 use co_page::day::DayRoute;
+use co_page::deploys::DeploysRoute;
+use co_page::disk::DiskRoute;
 use co_page::history::HistoryRoute;
 use co_page::members::{Crew, Crews, MembersRoute};
 use co_page::notes::{Learned, LiveNotes, NotesRoute};
+use co_page::roles::RolesRoute;
 use co_page::rows::{Ask, Rows, RowsRoute, TaskPlan};
 use co_page::switches::{Switched, Switches, SwitchesRoute};
 use co_page::talk::TalkRoute;
 use co_page::tasks::{OpenTasks, Standing, TasksRoute};
+use co_page::waits::WaitsRoute;
 use co_page::wishes::WishesRoute;
 use co_store::roster::{Change, FOLDER as STAFF};
 use co_store::store::{CURRENT, Store};
+use co_watch::versions::VersionsRoute;
 use jiff::Timestamp;
 use serde::Serialize;
 use tempfile::TempDir;
@@ -85,6 +95,17 @@ fn main() -> Outcome<ExitCode> {
         (WishesRoute::NAME, typescript("wishes", "Wishes", &wishes::sample()?)?),
         (TrafficRoute::NAME, typescript("traffic", "Moves", &traffic::sample()?)?),
         (
+            DeploysRoute::NAME,
+            typescript("deploys", "Deploys", &deploys::sample()?)?,
+        ),
+        (DiskRoute::NAME, typescript("disk", "DiskLook", &disk::sample()?)?),
+        (RolesRoute::NAME, typescript("roles", "Roles", &roles::sample()?)?),
+        (
+            VersionsRoute::NAME,
+            typescript("versions", "Versions", &versions::sample()?)?,
+        ),
+        (WaitsRoute::NAME, typescript("waits", "Waits", &waits::sample()?)?),
+        (
             SwitchesRoute::NAME,
             typescript("switches", "Switches", &empty.switches()?)?,
         ),
@@ -125,6 +146,9 @@ impl Screens for Open {
         Ok(Arc::new(self.0.unnamed()?.screen(&stored, approvals)?))
     }
 }
+
+/// The moment of the answers.
+const NOW: &str = "2026-05-04T10:20:00Z";
 
 /// A clock set by hand.
 struct Hand(Mutex<Timestamp>);

@@ -4,9 +4,9 @@
 //! daemon's message log as the conversation's last ask left it reads one small file, stats the log and asks the daemon
 //! nothing, unless that ask left a delivery on its way.
 
-use std::fs::{self, DirBuilder, File, OpenOptions};
+use std::fs::{self, File, OpenOptions};
 use std::io::{self, Read as _, Write as _};
-use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt};
+use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::str::FromStr;
@@ -17,6 +17,7 @@ use co_core::daemon::{Unanswered, ask};
 use co_core::{Home, HookRoom, Refusal, Replace as _, ToolUseId};
 use co_messages::envelope::{PostAsk, PostRoute, Posted};
 use co_messages::msg::shown::Shown;
+use co_sys::OwnFolder as _;
 use rustix::fs::{Mode, OFlags, open};
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
@@ -215,7 +216,7 @@ impl Kept<'_> {
     /// this one reads the old text or the new.
     pub(crate) fn replace(&self, text: &[u8]) -> io::Result<()> {
         let folder = self.0.parent().unwrap_or(Path::new("."));
-        DirBuilder::new().recursive(true).mode(0o700).create(folder)?;
+        folder.make_own()?;
         self.0.replace_with(text)
     }
 
@@ -223,7 +224,7 @@ impl Kept<'_> {
     /// they are missing.
     pub(crate) fn append(&self, record: &impl Serialize) -> io::Result<()> {
         let folder = self.0.parent().unwrap_or(Path::new("."));
-        DirBuilder::new().recursive(true).mode(0o700).create(folder)?;
+        folder.make_own()?;
         let mut line = serde_json::to_vec(record).map_err(io::Error::other)?;
         line.push(b'\n');
         let mut file = OpenOptions::new().append(true).create(true).mode(0o600).open(self.0)?;

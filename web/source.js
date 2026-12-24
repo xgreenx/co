@@ -7,7 +7,7 @@ const PRESS_MS = 65_000
 /** Where the pass stays that goes with each press. */
 const PRESS = 'press'
 
-/** @import { AskedWord, Freeing, ListSent, Marks, Moves, Press, PressedList, Picked, Refused, Routes, SaidWord, Sent, Stand, Stored, Word, WordSent } from './answers.js' */
+/** @import { AskedWord, DockerAsked, DockerWish, Freeing, ListSent, Marks, Moves, Press, PressedList, Picked, Refused, Routes, SaidWord, Sent, Stand, Stored, Word, WordSent } from './answers.js' */
 
 /**
  * The answer of a route; it throws when there is none. A browser whose sign-in ended loads the page anew, which
@@ -132,6 +132,9 @@ export const pressList = (sent, passkey) => send(sent, passkey)
 
 /** Deletes the kinds with these marks from the disk. @param {string[]} marks @returns {Promise<Freeing | Refused>} */
 export const freeDisk = (marks) => send({ send: 'free_disk', marks })
+
+/** @param {DockerWish['wish']} wish @returns {Promise<DockerAsked | Refused>} */
+export const wishDocker = (wish) => send({ send: 'docker', wish })
 
 /**
  * The sentence of a word. It goes as a body: an address is kept in more places than the owner's words belong in.
