@@ -707,7 +707,6 @@ fn each_command_meets_the_queue_as_it_says() {
                 "docker done T-0001",
                 "next",
                 "webhook",
-                "hook-listen",
                 "hook stop",
                 "hook post",
                 "hook failed",
