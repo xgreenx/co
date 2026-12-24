@@ -31,6 +31,7 @@
  * @property {Object3D} sun its middle is at 0, 0, 0
  * @property {Object3D} behind what lies behind everything
  * @property {(seconds: number) => void} time
+ * @property {(radii: number[]) => void} [orbits] the four orbits' distances from the sun, the inmost first
  * @property {(renderer: WebGLRenderer) => Promise<void>} [paint]
  * @property {() => void} close
  */
