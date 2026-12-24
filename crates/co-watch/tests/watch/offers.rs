@@ -114,7 +114,7 @@ impl Desk {
         github.head_states.insert(URL.to_owned(), head);
         let room = room(&tasks.suite().root().join("messages"));
         let now: Timestamp = NOW.parse().expect("a moment");
-        let staff = Arc::new(KeptStaff::of(Arc::clone(tasks.shared())));
+        let staff = Arc::new(KeptStaff::of(Arc::clone(tasks.shared().reading())));
         let sending = Sending {
             room: Arc::clone(&room),
             staff: staff.clone(),

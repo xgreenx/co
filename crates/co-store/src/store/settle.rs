@@ -5,7 +5,7 @@ use std::fs;
 
 use co_core::{Fold as _, IfThere as _, RunError};
 
-use super::{HEADS, Store, StoreError};
+use super::{HEADS, ReadStore, Store, StoreError};
 
 /// What `git status` says of a file the index holds as the last commit has it, or not at all: edited, untracked,
 /// ignored. " D" may be one announced to the index and deleted since.
@@ -124,7 +124,9 @@ impl Store {
             .filter(|path| !replaced.iter().any(|link| path.starts_with(&format!("{link}/"))))
             .collect())
     }
+}
 
+impl ReadStore {
     /// Each path that is not as in the last commit, after git's two letters: the index's state and the file's.
     fn status(&self) -> Result<Vec<(String, String)>, StoreError> {
         let raw = self.run(
@@ -144,14 +146,18 @@ impl Store {
             .filter_map(|entry| Some((entry.get(..2)?.to_owned(), entry.get(3..)?.to_owned())))
             .collect())
     }
+}
 
+impl Store {
     /// Whether `path` is a task folder, its `threads`, or a file only co writes.
     fn holds_owned(path: &str) -> bool {
         let folded = path.fold();
         let parts: Vec<&str> = folded.split('/').collect();
         parts.len() == 1 || parts[1..] == ["threads"] || Store::owned(path)
     }
+}
 
+impl ReadStore {
     /// Whether a reader takes `path` for what co wrote: it has an owned file's name, or is a link to a folder of them.
     fn stands_in(&self, path: &str) -> bool {
         Store::owned(path) || self.root.join(path).is_symlink() && Store::holds_owned(path)
@@ -174,7 +180,9 @@ impl Store {
         }
         Ok(())
     }
+}
 
+impl Store {
     /// Clears the index flags that keep git from seeing a change to a file.
     pub(crate) fn unflag(&self) -> Result<(), StoreError> {
         let listed = self.run(&["ls-files", "-v", "-z"], None)?;

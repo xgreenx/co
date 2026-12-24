@@ -8,7 +8,7 @@ use std::slice;
 use std::time::Duration;
 
 use co_core::company::{APP_LOGIN, BOT_LOGIN, OWNER_LOGIN};
-use co_core::{At, PrState, PullRequestRef};
+use co_core::{At, MainRow, PrState, PullRequestRef};
 use co_fixtures::Program as _;
 use co_fixtures::github::{Answer, ScriptedGh, ci_at, opened};
 use co_github::{
@@ -911,13 +911,35 @@ fn ci_is_red_since_the_first_check_that_ran_and_failed() {
 }
 
 /// A made-up answer for PR 31: one machine's first try was cancelled, `lints` was cancelled once and failed once, `docs`
-/// runs, `tests on windows` waits for a machine, and the base's rules require `ci` and `sign-off`.
+/// runs, `tests on windows` waits for a machine, GitHub gave `nightly` up, and the base's rules require `ci` and `sign-off`.
 const CANCELLED: &str = include_str!("../checks/cancelled-try.json");
+
+/// The settings name what tests a head by its repository and its base branch. Break: name it for every branch, or for
+/// every repository.
+#[test]
+fn a_head_is_tested_by_the_jobs_the_settings_name_for_its_base() {
+    let pr = reference("https://github.com/acme/site/pull/31");
+    let row = |repo: &str, branch: &str, job: &str| {
+        let row =
+            "[[main]]\nrepo = \"REPO\"\nbranch = \"BRANCH\"\nworkflows = { \"ci.yml\" = \"JOB\" }\nrepair = \"30m\"\n";
+        row.replace("REPO", repo).replace("BRANCH", branch).replace("JOB", job)
+    };
+    let rows = [
+        row("acme/site", "main", "whole"),
+        row("acme/site", "next", "other"),
+        row("acme/tools", "main", "tools"),
+    ];
+    let mains = MainRow::read(&rows.concat()).expect("the rows");
+    let script = ScriptedGh::new(&[Answer::ok(CANCELLED), annotated(&[])]);
+    let checks = script.gh().testing_by(mains).checks(slice::from_ref(&pr));
+    assert_eq!(checks.expect("the checks")[&pr].tests, ["whole"]);
+}
 
 /// A cancelled check is told from a failed one, one that runs from both, and the rules' checks are named whether they
 /// run or not. One that started after the last failure is owed since its start. Break: drop `baseRef` from
 /// checks.graphql; count a check that also failed as cancelled; take the time of the failed ones alone; or drop `status`
-/// from the query, and a check that waits seems to run.
+/// from the query, and a check that waits seems to run; or count a completed status alone as no end, and one that GitHub
+/// gave up seems to run.
 #[test]
 fn a_heads_checks_tell_the_cancelled_the_running_and_the_required() {
     let pr = reference("https://github.com/acme/site/pull/31");
@@ -925,7 +947,8 @@ fn a_heads_checks_tell_the_cancelled_the_running_and_the_required() {
     let ci = script.gh().checks(slice::from_ref(&pr)).expect("the checks")[&pr].clone();
     assert_eq!(ci.failing, ["tests on macos", "lints"]);
     assert_eq!(ci.cancelled, ["tests on macos"]);
-    assert_eq!(ci.running, ["tests on windows", "docs"]);
+    // One that GitHub gave up told nothing, so a merge still waits for it.
+    assert_eq!(ci.running, ["nightly", "tests on windows", "docs"]);
     let at = |time: &str| -> Option<At> { Some(time.parse().expect("co's form of a time")) };
     let stands = |name: &str| {
         ci.checks
@@ -939,7 +962,16 @@ fn a_heads_checks_tell_the_cancelled_the_running_and_the_required() {
     );
     assert_eq!(stands("docs"), Some(CheckStands::Runs(at("2026-12-02T07:33:10+00:00"))));
     let (started, ended) = (at("2026-12-02T07:30:05+00:00"), at("2026-12-02T07:32:40+00:00"));
-    assert_eq!(stands("lints"), Some(CheckStands::Ended { started, ended }));
+    let over = |outcome, started, ended| {
+        Some(CheckStands::Ended {
+            outcome,
+            started,
+            ended,
+        })
+    };
+    assert_eq!(stands("lints"), over(Some(Outcome::Failed), started, ended));
+    let (started, ended) = (at("2026-12-01T07:31:20+00:00"), at("2026-12-02T07:31:20+00:00"));
+    assert_eq!(stands("nightly"), over(None, started, ended));
     assert_eq!(ci.last_owed, at("2026-12-02T07:33:10+00:00"));
     assert_eq!(ci.required, ["ci", "sign-off"]);
     let query = script.calls()[0].last().cloned().expect("the query");
@@ -981,8 +1013,9 @@ fn the_newest_run_of_a_check_speaks_for_it() {
 }
 
 /// The required checks alone say how a head stands: the ones the rules require; without rules `ci`, or every check of
-/// a head that runs no `ci`. Break: read the rollup's own state, or count a required check the head does not run yet
-/// as passed.
+/// a head that runs no `ci`; and beside them the ones that test the change. Break: read the rollup's own state; count a
+/// check the head does not run yet as passed, a required one or one that tests the change; or let those that test the
+/// change stand in place of the others.
 #[test]
 fn the_required_checks_of_a_head_decide_how_it_stands() {
     let names = |names: &[&str]| -> Vec<String> { names.iter().map(ToString::to_string).collect() };
@@ -1031,6 +1064,55 @@ fn the_required_checks_of_a_head_decide_how_it_stands() {
             },
             RequiredChecks::Failed(names(&["ci"])),
             "FAILED: ci",
+        ),
+        (
+            Ci {
+                tests: names(&["ci"]),
+                ..head(&[], &[], &[], &["DCO"])
+            },
+            RequiredChecks::Untested(names(&["ci"])),
+            "not tested yet: ci",
+        ),
+        (
+            Ci {
+                tests: names(&["ci"]),
+                state: None,
+                ..head(&[], &[], &[], &[])
+            },
+            RequiredChecks::Untested(names(&["ci"])),
+            "not tested yet: ci",
+        ),
+        (
+            Ci {
+                tests: names(&["ci"]),
+                ..head(&[], &[], &["ci"], &["DCO"])
+            },
+            RequiredChecks::Running(names(&["ci"])),
+            "still running: ci",
+        ),
+        (
+            Ci {
+                tests: names(&["ci"]),
+                ..head(&[], &["site"], &[], &["DCO", "ci"])
+            },
+            RequiredChecks::Passed,
+            "passed",
+        ),
+        (
+            Ci {
+                tests: names(&["whole"]),
+                ..head(&[], &["format"], &[], &["DCO", "whole"])
+            },
+            RequiredChecks::Failed(names(&["format"])),
+            "FAILED: format",
+        ),
+        (
+            Ci {
+                tests: names(&["whole"]),
+                ..head(&["DCO"], &[], &["whole"], &["DCO"])
+            },
+            RequiredChecks::Running(names(&["whole"])),
+            "still running: whole",
         ),
     ] {
         assert_eq!(ci.required_checks(), stands, "{ci:?}");

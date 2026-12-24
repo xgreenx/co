@@ -14,11 +14,12 @@ use std::time::{Duration, Instant};
 
 use co_core::Way;
 use co_core::daemon::{Daemon, Reply, Route, Unanswered};
+use co_fixtures::crowded::{At, Crowded};
 use co_messages::button::{Sent, Stand};
 use co_messages::door::{
     AnswersRoute, BringRoute, Brings, Brought, BroughtBy, Encoded, Errand, Holds, Joined, Joins, JoinsRoute, Knock,
     LeaveRoute, Leaves, Leaving, Let, Look, LookRoute, Pass, ProofKind, ProveRoute, ProvenWith, Proves, Returns,
-    SignInStart, SignOut, SignOutRoute, Signed, SignsOut, StartRoute, Stood, Through, Trip,
+    SignInStart, SignOut, SignOutRoute, Signed, SignedOut, SignsOut, StartRoute, Stood, Through, Trip,
 };
 use co_messages::envelope::Seq;
 use co_messages::files::{FileKind, Files, LARGEST, Stored};
@@ -236,13 +237,14 @@ fn marks(moves: u64) -> Marks {
         quiet: 0,
         disk: 0,
         deploys: 0,
+        runs: 0,
     }
 }
 
 /// The question of a page that holds the marks after `moves` changes.
 fn follows(moves: u64) -> String {
     format!(
-        "/answers/page.follow?started=2026-05-04T09%3A00%3A00%2B00%3A00&mail=7&store={moves}&staff=0&waits=3&prs=0&unnamed=1&quiet=0&disk=0&deploys=0"
+        "/answers/page.follow?started=2026-05-04T09%3A00%3A00%2B00%3A00&mail=7&store={moves}&staff=0&waits=3&prs=0&unnamed=1&quiet=0&disk=0&deploys=0&runs=0"
     )
 }
 
@@ -663,7 +665,7 @@ fn keeps(name: &str, value: &str, seconds: u32) -> String {
 }
 
 /// Breaks: leave a cookie in the browser that signed out, and its next sign-in takes one proof less; or tell one that is
-/// signed in no more that it ended what still stands.
+/// signed in no more that it ended what still stands; or keep to itself that a restart undoes what ended.
 #[test]
 fn a_browser_signs_out_and_keeps_nothing() {
     let look = format!("Cookie: __Host-look={}\r\n", "b".repeat(64));
@@ -673,11 +675,12 @@ fn a_browser_signs_out_and_keeps_nothing() {
         ("\"all\"", SignsOut::All),
         ("\"page\"", SignsOut::Page),
     ] {
-        for was_in in [true, false] {
-            let company = Company::default().replies::<SignOutRoute>(&Reply::Answer(was_in));
+        for did in [SignedOut::Written, SignedOut::Unwritten, SignedOut::Nothing] {
+            let company = Company::default().replies::<SignOutRoute>(&Reply::Answer(did));
             let answer = Page::of(company.clone()).post("/door/out", &look, body);
-            if was_in || ends == SignsOut::Here {
-                assert_eq!(answer.at_door(), AtDoor::Out);
+            if did != SignedOut::Nothing || ends == SignsOut::Here {
+                let written = did != SignedOut::Unwritten;
+                assert_eq!(answer.at_door(), AtDoor::Out { written });
                 assert_eq!(answer.cookies, gone);
             } else {
                 assert_eq!(answer.at_door(), AtDoor::Gone);
@@ -688,7 +691,7 @@ fn a_browser_signs_out_and_keeps_nothing() {
         }
     }
     for (body, at) in [
-        ("\"here\"", AtDoor::Out),
+        ("\"here\"", AtDoor::Out { written: true }),
         ("\"all\"", AtDoor::Gone),
         ("\"page\"", AtDoor::Gone),
     ] {
@@ -1306,8 +1309,8 @@ fn a_question_that_does_not_fit_its_route_is_refused_without_its_words() {
         "msg.traffic",
         "msg.traffic?since=2026-05-04T09:30:00%2B00:00&after=M-000001",
         "page.follow?store=1",
-        "page.follow?started=2026-05-04T09:00:00%2B00:00&mail=7&store=-1&staff=0&waits=3&prs=0&unnamed=1&quiet=0&disk=0&deploys=0",
-        "page.follow?started=2026-05-04T09:00:00%2B00:00&mail=7&store=1&staff=0&waits=3&prs=0&unnamed=1&quiet=0&disk=0&deploys=0&poll=9",
+        "page.follow?started=2026-05-04T09:00:00%2B00:00&mail=7&store=-1&staff=0&waits=3&prs=0&unnamed=1&quiet=0&disk=0&deploys=0&runs=0",
+        "page.follow?started=2026-05-04T09:00:00%2B00:00&mail=7&store=1&staff=0&waits=3&prs=0&unnamed=1&quiet=0&disk=0&deploys=0&runs=0&poll=9",
     ] {
         let answer = page.get(&format!("/answers/{question}"));
         assert_eq!(
@@ -1827,4 +1830,19 @@ fn each_ask_for_a_new_look_at_the_disk_reaches_the_daemon() {
     }
     page.get("/answers/disk.look");
     assert_eq!(company.asked::<DiskRoute>(), [AskDisk { again: false }]);
+}
+
+/// Break: end the server at the first accept that fails for want of a descriptor.
+#[test]
+fn a_server_out_of_descriptors_serves_again_once_some_close() {
+    let Some(process) = Crowded::child("a_server_out_of_descriptors_serves_again_once_some_close") else {
+        return;
+    };
+    let page = Page::of(Company::default());
+
+    let knock = process.knock(&At::Unix(&page.socket));
+    process.turned_away();
+    drop(knock);
+
+    assert_eq!(page.get("/").status, "HTTP/1.1 200 OK");
 }

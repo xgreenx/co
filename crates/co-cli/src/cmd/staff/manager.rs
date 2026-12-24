@@ -8,7 +8,7 @@ use co_ledger::decisions::Ledger;
 use co_ledger::needs::Question;
 use co_messages::queue::Item;
 use co_store::raised::TaskQuestions;
-use co_store::store::Store;
+use co_store::store::ReadStore;
 use co_store::task::{Task, Tasks};
 use jiff::Timestamp;
 use jiff::tz::TimeZone;
@@ -50,7 +50,7 @@ struct LeftOut<'c> {
 
 impl<'c> ManagerCard<'c> {
     /// The card over `store` for a manager of whom the daemon tells `stands`.
-    pub(crate) fn of(store: &Store, stands: &dyn Stands, co: &'c str) -> Result<ManagerCard<'c>, Refusal> {
+    pub(crate) fn of(store: &ReadStore, stands: &dyn Stands, co: &'c str) -> Result<ManagerCard<'c>, Refusal> {
         let every = store.tasks()?;
         let tasks: Vec<&Task> = every.iter().filter(|task| task.open()).collect();
         let mut open = match stands.items() {

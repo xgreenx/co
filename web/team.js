@@ -1,14 +1,12 @@
 // Who works on a task: each with their role, what they have in hand and since when.
 
 import { lasted } from './deploys.js'
+import { STANDS } from './doing.js'
 import { el, moment } from './dom.js'
 import { nameOf } from './named.js'
 import { sigil } from './sigils.js'
 
 /** @import { Member, Parts, Row, Task } from './answers.js' */
-
-/** What a member does who has nothing in hand, in words. */
-const RESTS = { working: 'At work', idle: 'At rest', headless: 'Wakes for messages', down: 'Not running', off: 'Held by its limits' }
 
 /** @typedef {{ name: string, member?: Member, row?: Row, works: boolean, sure: boolean, waits?: string, since: string | null }} Mate `sure`: the row is what they work on now */
 
@@ -69,7 +67,7 @@ export function everyone(all, parts) {
   const list = all.filter((mate) => !under(mate)).flatMap((mate) => [mate, ...all.filter((one) => under(one) === mate)])
   return el('ul', '', ...list.map((mate) => {
     const { name, member, row, works, sure, waits, since } = mate
-    const now = works ? ((sure && (row?.label ?? row?.id)) || 'At work') : waits ? `Waits for ${nameOf(waits)}` : member ? RESTS[member.state] : 'Not known here'
+    const now = works ? ((sure && (row?.label ?? row?.id)) || 'At work') : waits ? `Waits for ${nameOf(waits)}` : member ? STANDS[member.state] : 'Not known here'
     const has = !sure && row ? `has ${row.label ?? row.id ?? 'a piece not shown here'}` : ''
     const from = since ? `since ${moment(since)}` : ''
     return el('li', `${state(mate)}${under(mate) ? ' under' : ''}`,

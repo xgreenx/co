@@ -261,7 +261,7 @@ fn a_daemon_that_starts_runs_the_list_of_a_browser_that_is_still_in() {
         if out {
             let door = &office.desk.page;
             let browser = door.press(Way::Inside, &press).expect("an answer").expect("it is in");
-            door.end(&browser).expect("ended");
+            door.end(&browser).expect("ended").kept.expect("written");
             office.desk.wind(SignedDuration::from_mins(1));
             office.desk.inside("Safari");
         }
@@ -275,6 +275,18 @@ fn a_daemon_that_starts_runs_the_list_of_a_browser_that_is_still_in() {
     }
 }
 
+/// Break: leave the sign-ins out of the daemon's regular round, and a restart opens a page that nobody asked anything
+/// since it closed.
+#[test]
+fn the_daemons_round_writes_a_closing_that_found_no_file() {
+    let mut office = Office::new();
+    let closed = office.desk.unwritable(|page| page.close().expect("closed").kept);
+    closed.expect_err("its folder is away");
+    office.presses().tend();
+    office.desk.restart();
+    assert!(office.desk.page.closed().expect("an answer").is_some());
+}
+
 /// Break: look at the sign-in as a list starts alone, and what was pressed together runs to its end on a page that the
 /// owner closed after the first of it.
 #[test]
@@ -283,7 +295,7 @@ fn a_list_goes_no_further_once_the_page_is_closed() {
     let press = office.desk.inside("Safari").press;
     let door = Arc::clone(&office.desk.page);
     office.page.world.during(move || {
-        door.close().expect("closed");
+        door.close().expect("closed").kept.expect("written");
     });
     office.takes(&press, Sent::PressList(office.page.press(&[1, 2, 3])));
     let ends = |mailroom: &Mailroom| mailroom.lists().all(|kept| kept.list.is_ended()).then_some(());

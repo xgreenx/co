@@ -10,7 +10,7 @@ use co_ledger::notes::{AnyOf, Line as NoteLine, Needed, Notes, On, Showing, Show
 use co_messages::members::KeptStaff;
 use co_shown::{Line, Screens};
 use co_store::log::LogRow as _;
-use co_store::store::Store;
+use co_store::store::ReadStore;
 use serde::{Deserialize, Serialize};
 
 use crate::reader::Reader;
@@ -97,7 +97,7 @@ pub struct Shown {
 /// The `page.notes` route's handler.
 pub struct LiveNotes {
     /// The store, for the notes.
-    pub store: Arc<Store>,
+    pub store: Arc<ReadStore>,
     /// The members.
     pub staff: Arc<KeptStaff>,
     /// Where each ask gets the judge of what it answers.

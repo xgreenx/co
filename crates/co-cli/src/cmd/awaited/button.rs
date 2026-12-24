@@ -185,7 +185,7 @@ pub trait Acts {
 impl Acts for crate::Company<'_> {
     fn act(&self, wanted: &Wanted) -> Result<Act, Refusal> {
         let github = self.github()?;
-        let mut co = self.acting(self.reader()?)?;
+        let mut co = self.looking()?;
         let buttons = &Buttons::of(self.build())?;
         let fixed = Fixed {
             github: &github,
@@ -211,7 +211,7 @@ impl Acts for crate::Company<'_> {
 
     fn look(&self, act: &Act) -> Result<Look, Refusal> {
         let github = self.github()?;
-        let mut co = self.acting(self.reader()?)?;
+        let mut co = self.looking()?;
         if let Act::Merge { pr, .. } = act {
             let holds = co.holds.on(pr)?;
             if !holds.is_empty() {

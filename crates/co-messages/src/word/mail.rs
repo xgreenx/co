@@ -1,22 +1,27 @@
 //! What becomes of the owner's words: each changes what it says, then reaches its reader once, from its own number.
 
+use std::iter;
 use std::sync::Arc;
 
 use co_core::company::OWNER_WORD;
 use co_core::{At, Clock, MANAGER, MemberName, Refusal, Routing, StaffLimits};
+use co_store::store::Store;
 
 use super::{Applied, Came, Changes, Form, NotChanged, PauseNotices, Said, Word, Worded, Words};
+use crate::awaited::NotListed;
 use crate::files::Picked;
 use crate::members::Staff;
 use crate::messages::WatcherNotice;
 use crate::messages::mailroom::Mailroom;
 use crate::messages::record::{MessageId, Record, Sent, Wake};
 use crate::messages::room::{Part, Room};
-use crate::msg::question::Questioning;
+use crate::msg::question::{Heard, Questioning};
 
 /// Carries out the owner's words and sends them to who reads them. A word that has its message is done, or was refused
 /// for good.
 pub struct WordMail {
+    /// The store the owner's words change.
+    pub store: Arc<Store>,
     /// The owner's words.
     pub words: Arc<Words>,
     /// The daemon's mailroom.
@@ -35,11 +40,13 @@ pub struct WordMail {
     pub clock: Arc<dyn Clock + Send + Sync>,
 }
 
-/// A message of a word: whom it is addressed to, whom that names, and whether it asks for an answer.
+/// A message of a word: whom it is addressed to, whom that names, whether it asks for an answer, and what co adds below
+/// the word.
 struct Letter<'a> {
     address: &'a str,
     to: Vec<String>,
     asks: bool,
+    note: String,
 }
 
 impl WordMail {
@@ -73,16 +80,24 @@ impl WordMail {
             )),
             Err(why) => Worded::Refused(why.to_string()),
         };
-        if let Err(error) = self.finish(&said, done) {
-            tracing::error!(word = %said.id, %error, "a word of the owner's is written down and waits");
-        }
+        let finished = self.finish(&said, done);
         self.questions.decide(&self.words);
-        answer
+        match finished {
+            Ok(None) => answer,
+            Ok(Some(NotListed(n))) => Worded::Refused(format!(
+                "Question {n} left your list before your answer went: {} went to the manager alone.",
+                said.id
+            )),
+            Err(error) => {
+                tracing::error!(word = %said.id, %error, "a word of the owner's is written down and waits");
+                answer
+            }
+        }
     }
 
     fn changes(&self) -> Changes<'_> {
         Changes {
-            store: &self.pause.store,
+            store: &self.store,
             routing: &self.routing,
             room: &self.room,
             words: &self.words,
@@ -103,14 +118,17 @@ impl WordMail {
         self.room.read(|mailroom| ids.retain(|id| !mailroom.sent_word(*id)));
         let unsent = ids.into_iter().map(|id| self.words.get(id));
         let unsent = unsent.collect::<Result<Vec<Said>, _>>()?;
-        let finished = unsent.iter().map(|said| self.finish(said, self.changes().apply(said)));
+        let finished = unsent
+            .iter()
+            .map(|said| self.finish(said, self.changes().apply(said)).map(drop));
         let finished = finished.fold(Ok(()), Result::and);
         self.questions.decide(&self.words);
         finished
     }
 
-    /// Tells of `said` what became of it, `done`; not yet where a later try may still do it.
-    fn finish(&self, said: &Said, done: Result<Applied, NotChanged>) -> Result<(), Refusal> {
+    /// Tells of `said` what became of it, `done`; not yet where a later try may still do it. The item it answers, where
+    /// that had left the owner's list.
+    fn finish(&self, said: &Said, done: Result<Applied, NotChanged>) -> Result<Option<NotListed>, Refusal> {
         match done {
             Ok(Applied::Task(task)) => {
                 self.pause.tell(said, &task)?;
@@ -125,11 +143,13 @@ impl WordMail {
     }
 
     /// An answer to a question of a task ends it. A line goes to its member, a question back to who asked the item's, and
-    /// a sentence about a task to the task's team lead, each with a copy to the managers.
-    /// One whose reader is off or left since goes to the managers alone, as every other word does.
-    fn send(&self, said: &Said, text: &str) -> Result<(), Refusal> {
+    /// a sentence about a task to the task's team lead, each with a copy to the managers. An answer to an item that asks no
+    /// question goes to the managers, who read who else got it, and to the members the item names as waiting for it.
+    /// One whose reader is off or left since goes to the managers alone, as every other word does; so does an answer to
+    /// an item that left the list, which is answered here once, by the call that sends it.
+    fn send(&self, said: &Said, text: &str) -> Result<Option<NotListed>, Refusal> {
         if self.questions.answered(said, |text| self.words.told(said, text))? {
-            return Ok(());
+            return Ok(None);
         }
         let at: At = self.clock.now().into();
         let reach = self.staff.reach()?;
@@ -143,6 +163,11 @@ impl WordMail {
             let to = reach.directory.resolve(name).ok()?;
             Some((reach.directory.label(name), reach.but_off(to, &self.limits).ok()?))
         });
+        let heard = match &said.word {
+            Some(Word::Answer { item, .. }) => self.questions.heard(*item, &managers)?,
+            _ => Heard::default(),
+        };
+        let gone = heard.gone;
         let letters = match member {
             Some((address, to)) => {
                 managers.retain(|manager| !to.contains(manager));
@@ -150,21 +175,33 @@ impl WordMail {
                     address: MANAGER,
                     to: managers,
                     asks: false,
+                    note: String::new(),
                 };
                 vec![
                     Letter {
                         address,
                         to,
                         asks: true,
+                        note: String::new(),
                     },
                     copy,
                 ]
             }
-            None => vec![Letter {
-                address: MANAGER,
-                to: managers,
-                asks: !said.word.as_ref().is_some_and(Word::by_program),
-            }],
+            None => {
+                let own = Letter {
+                    address: MANAGER,
+                    to: managers,
+                    asks: !said.word.as_ref().is_some_and(Word::by_program),
+                    note: heard.to_string(),
+                };
+                let waiting = heard.members.iter().map(|named| Letter {
+                    address: &named.name,
+                    to: vec![named.member.clone()],
+                    asks: false,
+                    note: "\nFrom co: the item names you as waiting for this answer.".to_owned(),
+                });
+                iter::once(own).chain(waiting).collect()
+            }
         };
         let text = self.words.told(said, text);
         // Asked again under the lock: two calls may have read the same word unsent.
@@ -175,10 +212,11 @@ impl WordMail {
                 let numbered = letters.zip(mailroom.next_ids());
                 records.extend(numbered.map(|(letter, id)| Record::Sent(letter.sent(said, &text, id, at))));
             }
-            Ok::<_, Refusal>((records, ()))
+            let sent = !records.is_empty();
+            Ok::<_, Refusal>((records, gone.filter(|_| sent)))
         };
         self.room
-            .append(staged, |_, ()| ())
+            .append(staged, |_, gone| gone)
             .map_err(|e| e.or(|e| Refusal::new(format!("{} did not go as a message: {e}", said.id))))
     }
 }
@@ -193,7 +231,7 @@ impl Letter<'_> {
             ..WatcherNotice {
                 address: self.address.to_owned(),
                 to: self.to,
-                text: text.to_owned(),
+                text: format!("{text}{}", self.note),
                 at,
                 wake: Wake::Now,
             }

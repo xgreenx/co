@@ -73,6 +73,8 @@ export function pull(words, members, planets) {
     drop(thing) {
       if (held?.hold.drop(thing)) void this.end()
     },
+    /** The member there. */
+    under: members.under,
     hover: members.hover,
     leave: members.leave,
   }

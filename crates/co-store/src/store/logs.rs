@@ -6,14 +6,14 @@ use std::ffi::{OsStr, OsString};
 use std::fs;
 use std::os::unix::ffi::OsStrExt;
 
-use super::{CURRENT, MESSAGES, Store, StoreError};
+use super::{CURRENT, MESSAGES, ReadStore, StoreError};
 use co_core::IfThere as _;
 
 /// How often a read of a log starts while a rotation crosses each: one rotation takes [`ROTATE_AT`](super::ROTATE_AT)
 /// bytes of new messages, so a log that crosses every read is broken, not busy.
 const READS: usize = 3;
 
-impl Store {
+impl ReadStore {
     /// What `read` makes of `folder`'s log, none where a rotation's rename crossed that read: read again then,
     /// [`READS`] times in all, and refused as [`StoreError::Churning`] when each was crossed.
     pub(crate) fn uncrossed<T>(

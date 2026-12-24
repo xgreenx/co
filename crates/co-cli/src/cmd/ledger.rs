@@ -13,7 +13,8 @@ use clap::{Args, Subcommand};
 use co_core::company::{BOARD_ACCOUNTS, OWNER};
 use co_core::daemon::{Daemon, ask};
 use co_core::{
-    At, Build, ClosedTasks, Config, Home, IfThere as _, MANAGER, Refusal, ReminderId, Repo, Ruling, StoreJson, TaskId,
+    At, Build, ClosedTasks, Config, Home, IfThere as _, MANAGER, MergeTable, Refusal, ReminderId, Repo, Ruling,
+    StoreJson, TaskId,
 };
 use co_github::GitHub;
 use co_ledger::decisions::{Asker, Ledger, Moment, Recall, Unit};
@@ -25,7 +26,7 @@ use co_messages::envelope::{InboxAsk, InboxRoute, Received};
 use co_messages::queue::QueueCheck;
 use co_store::called::called;
 use co_store::roster::{Directory, Roster, Session};
-use co_store::store::Store;
+use co_store::store::{ReadStore, Store};
 use co_store::task::{Judge, Listing, Task, TaskFile, Tasks};
 use jiff::Timestamp;
 use jiff::civil::Date;
@@ -33,6 +34,7 @@ use jiff::tz::TimeZone;
 use serde::Serialize;
 use std::collections::{BTreeMap, HashSet};
 use std::fs;
+use std::ops::Deref;
 use std::path::PathBuf;
 use std::process::ExitCode;
 
@@ -159,18 +161,11 @@ impl Command for LedgerArgs {
 
     fn run(self, ctx: &mut Context<'_>, checked: Checked<Self>) -> Result<ExitCode, Refusal> {
         let company = &ctx.company;
-        let office = Office {
-            store: company.store(&checked)?,
-            session: company.session()?,
-            home: company.home()?,
-            config: company.config()?,
-            build: company.build(),
-            decisions_md: company.build().decisions_md(),
-            now: At::from(company.now()),
-        };
+        let writes = || Pen::of(company, company.store(&checked)?);
+        let reads = || Office::of(company, company.reader()?);
         let printed = match self {
             LedgerArgs::Decision(DecisionCommand::Add(add)) => {
-                let recorded = match add.run(&office, company.daemon()?)? {
+                let recorded = match add.run(&writes()?, company.daemon()?)? {
                     Added::Asked(asked) => {
                         ctx.out.write_all(asked.to_string().as_bytes()).ok();
                         return Ok(ExitCode::FAILURE);
@@ -186,15 +181,20 @@ impl Command for LedgerArgs {
                 }
                 printed
             }
-            LedgerArgs::Decision(DecisionCommand::Fix(fix)) => fix.run(&office)?,
-            LedgerArgs::Decision(DecisionCommand::Sort(sort)) => sort.run(&office)?,
-            LedgerArgs::Decision(DecisionCommand::End(end)) => end.run(&office)?,
-            LedgerArgs::Decision(DecisionCommand::List(list)) => list.run(&office)?,
-            LedgerArgs::Decision(DecisionCommand::Show(show)) => show.run(&office)?,
-            LedgerArgs::Recall(recall) => recall.run(&office, company.daemon()?)?,
-            LedgerArgs::Needs(needs) => needs.run(&office, &company.github()?, company.daemon()?)?,
-            LedgerArgs::Remind(remind) => remind.run(&office)?,
-            LedgerArgs::Note(note) => note.run(&office)?,
+            LedgerArgs::Decision(DecisionCommand::Fix(fix)) => fix.run(&writes()?)?,
+            LedgerArgs::Decision(DecisionCommand::Sort(sort)) => sort.run(&writes()?)?,
+            LedgerArgs::Decision(DecisionCommand::End(end)) => end.run(&writes()?)?,
+            LedgerArgs::Decision(DecisionCommand::List(list)) => list.run(&reads()?)?,
+            LedgerArgs::Decision(DecisionCommand::Show(show)) => show.run(&reads()?)?,
+            LedgerArgs::Recall(recall) => recall.run(&reads()?, company.daemon()?)?,
+            LedgerArgs::Needs(needs) => needs.run(
+                &reads()?,
+                &company.config()?.approvals.merge,
+                &company.github()?,
+                company.daemon()?,
+            )?,
+            LedgerArgs::Remind(remind) => remind.run(&writes()?)?,
+            LedgerArgs::Note(note) => note.run(&writes()?)?,
         };
         // Standard output may be closed; what was written is in the store either way.
         ctx.out.write_all(printed.as_bytes()).ok();
@@ -202,17 +202,15 @@ impl Command for LedgerArgs {
     }
 }
 
-/// Where a ledger command runs: the company's store, the caller's session, the build and its tables, the
-/// `docs/decisions.md` recall reads, and the moment it runs at.
+/// Where a ledger command runs: the company's store, the caller's session, the build, the `docs/decisions.md` recall
+/// reads, and the moment it runs at.
 pub struct Office<'o> {
     /// The company's store.
-    pub store: &'o Store,
+    pub store: &'o ReadStore,
     /// The caller's session.
     pub session: &'o Session,
     /// The caller's home, which holds the model that searches the notes by meaning.
     pub home: &'o Home,
-    /// The build's tables: the credential patterns a decision is checked for, and who merges each repo.
-    pub config: &'o Config,
     /// The build, whose briefs say which roles owe an answer on what they learned.
     pub build: &'o Build,
     /// The company's decision record, read when it is a file.
@@ -230,7 +228,7 @@ struct Staffed {
 
 impl Staffed {
     /// The tasks and members of `store`, `build` naming the closed ones.
-    fn of(store: &Store, build: &Build) -> Result<Staffed, Refusal> {
+    fn of(store: &ReadStore, build: &Build) -> Result<Staffed, Refusal> {
         let tasks = store.tasks()?;
         let directory = Directory::of(tasks.iter(), &Roster::of(store)?);
         Ok(Staffed {
@@ -252,6 +250,49 @@ impl Staffed {
     }
 }
 
+/// An office with what a write there needs: the store that writes, and the credential patterns a text is checked for.
+pub struct Pen<'o> {
+    /// The office, over the same store.
+    pub office: Office<'o>,
+    /// The company's store.
+    pub store: &'o Store,
+    /// The build's tables.
+    pub config: &'o Config,
+}
+
+impl<'o> Pen<'o> {
+    /// The pen of `company`'s caller over `store`.
+    fn of(company: &'o crate::Company<'_>, store: &'o Store) -> Result<Pen<'o>, Refusal> {
+        Ok(Pen {
+            office: Office::of(company, store.reading())?,
+            store,
+            config: company.config()?,
+        })
+    }
+}
+
+impl<'o> Deref for Pen<'o> {
+    type Target = Office<'o>;
+
+    fn deref(&self) -> &Office<'o> {
+        &self.office
+    }
+}
+
+impl<'o> Office<'o> {
+    /// The office of `company`'s caller over `store`.
+    fn of(company: &'o crate::Company<'_>, store: &'o ReadStore) -> Result<Office<'o>, Refusal> {
+        Ok(Office {
+            store,
+            session: company.session()?,
+            home: company.home()?,
+            build: company.build(),
+            decisions_md: company.build().decisions_md(),
+            now: At::from(company.now()),
+        })
+    }
+}
+
 impl Office<'_> {
     /// The caller's name on the staff, or its session when it is no member.
     pub fn caller(&self) -> Result<String, Refusal> {
@@ -263,7 +304,7 @@ impl Office<'_> {
     }
 
     /// The caller as recall sorts decisions for them: by the open tasks they are on, today.
-    fn asker(&self, staffed: &Staffed) -> Result<Asker<'_, Store>, Refusal> {
+    fn asker(&self, staffed: &Staffed) -> Result<Asker<'_, ReadStore>, Refusal> {
         let me = staffed.directory.member(self.session);
         let mine = staffed
             .tasks
@@ -372,14 +413,6 @@ impl Office<'_> {
         }
         Ok(units)
     }
-
-    /// The merge table over the files `github` lists.
-    fn judge<'g>(&'g self, github: &'g (dyn GitHub + Sync)) -> Judge<'g, dyn GitHub + Sync + 'g> {
-        Judge {
-            table: &self.config.approvals.merge,
-            github,
-        }
-    }
 }
 
 impl RecallArgs {
@@ -428,6 +461,7 @@ impl NeedsArgs {
     pub fn run(
         self,
         office: &Office<'_>,
+        table: &MergeTable,
         github: &(dyn GitHub + Sync),
         daemon: &dyn Daemon,
     ) -> Result<String, Refusal> {
@@ -438,7 +472,7 @@ impl NeedsArgs {
         };
         let staffed = Staffed::of(office.store, office.build)?;
         let needs = Needs::of(&reads, office.now, |pr, said| {
-            Ok(office.judge(github).ruling(pr, said)? != Ruling::Company)
+            Ok(Judge { table, github }.ruling(pr, said)? != Ruling::Company)
         })?
         .shown(|task| staffed.shows(task, office.session));
         let waits = ask::<ListRoute>(daemon, &(), ANSWER)
@@ -463,7 +497,7 @@ impl NeedsArgs {
 
 impl RemindCommand {
     /// Adds, postpones or closes a reminder under the store lock, the caller checked as the manager first.
-    pub fn run(self, office: &Office<'_>) -> Result<String, Refusal> {
+    pub fn run(self, office: &Pen<'_>) -> Result<String, Refusal> {
         office.store.write(|write| {
             office.managers(&format!("reminders for {OWNER} belong"))?;
             let open = Reminders::of(write)?;

@@ -5,7 +5,9 @@ use std::sync::mpsc::SyncSender;
 use std::sync::{Arc, Mutex};
 
 use co_core::daemon::Handler;
-use co_core::{Build, Clock, LauncherRoots, PullRequestRef, Refusal, SessionRecords, StaffLimits, System, SystemClock};
+use co_core::{
+    At, Build, Clock, LauncherRoots, PullRequestRef, Refusal, SessionRecords, StaffLimits, System, SystemClock,
+};
 use co_disk::RunLog;
 use co_docker::OwnersMachine;
 use co_github::{Carry, Gh, KeptCarry, Known};
@@ -58,14 +60,17 @@ use co_page::merges::{ListedTitles, RequestMerges, Titles};
 use co_page::notes::LiveNotes;
 use co_page::roles::RoleSetups;
 use co_page::rows::TaskPlan;
+use co_page::runs::{KnownChecks, RecentRuns, RunQueue, ToldChecks};
 use co_page::steps::TaskSteps;
 use co_page::switches::Switched;
 use co_page::talk::TaskTalk;
 use co_page::tasks::OpenTasks;
 use co_page::waits::OwnerWaits;
 use co_page::wishes::WishList;
+use co_page::written::Written;
 use co_review::company::CompanyError;
 use co_review::decided::Holdings as _;
+use co_run::Runs;
 use co_shown::{Line, PageFile, Site};
 use co_store::board::Boards;
 use co_store::publish::LOG;
@@ -101,6 +106,21 @@ struct OwnTitles(Arc<Prs<Gh>>);
 impl Titles for OwnTitles {
     fn titles(&self, prs: &[PullRequestRef]) -> Result<BTreeMap<PullRequestRef, Line>, Refusal> {
         self.0.own_titles(prs)
+    }
+}
+
+/// The checks that the daemon's own reads of GitHub last told of.
+struct LastChecks(Arc<HeadChecks<Gh>>);
+
+impl KnownChecks for LastChecks {
+    fn told(&self, since: At) -> Vec<ToldChecks> {
+        let told = self.0.told(since.into()).into_iter();
+        told.map(|(pr, ci, read)| ToldChecks {
+            pr,
+            ci,
+            read: read.into(),
+        })
+        .collect()
     }
 }
 
@@ -209,7 +229,7 @@ impl<'d> Routes<'d> {
         };
         Questioning {
             sending: self.sending(),
-            store: Arc::clone(&self.daemon.store),
+            store: Arc::clone(self.daemon.store.reading()),
             routing: self.daemon.config.routing.clone(),
             build: self.daemon.build.clone(),
             deciding: Arc::new(Deciding::by(Arc::new(decides))),
@@ -233,6 +253,7 @@ impl<'d> Routes<'d> {
     /// What carries out the owner's words and sends them to who reads them.
     pub fn word_mail(&self) -> WordMail {
         WordMail {
+            store: Arc::clone(&self.daemon.store),
             words: Arc::clone(&self.words),
             room: Arc::clone(&self.room),
             staff: self.staff.clone(),
@@ -240,7 +261,7 @@ impl<'d> Routes<'d> {
             pause: PauseNotices {
                 room: Arc::clone(&self.room),
                 staff: self.staff.clone(),
-                store: self.daemon.store.clone(),
+                store: Arc::clone(self.daemon.store.reading()),
                 clock: self.clock.clone(),
                 turn: Mutex::default(),
             },
@@ -258,7 +279,7 @@ impl<'d> Routes<'d> {
             runner: Arc::new(System::default()),
             clock: self.clock.clone(),
             room: self.room.clone(),
-            store: Arc::clone(&self.daemon.store),
+            store: Arc::clone(self.daemon.store.reading()),
             log: self.daemon.home.state_dir(&self.daemon.id).join(RunLog::FILE),
             screens: self.screens.clone(),
             docker: self.docker(),
@@ -388,7 +409,7 @@ impl<'d> Routes<'d> {
             LOOK,
         );
         let decisions = Arc::new(StoreDecisions::of(
-            self.daemon.store.clone(),
+            Arc::clone(self.daemon.store.reading()),
             self.staff.clone(),
             self.room.clone(),
             self.clock.clone(),
@@ -411,13 +432,13 @@ impl<'d> Routes<'d> {
             clock: self.clock.clone(),
         };
         let standing = Standing {
-            store: store.clone(),
+            store: Arc::clone(store.reading()),
             stops: self.hearing.clone(),
         };
         let held = HoldNotices {
             room: self.room.clone(),
             staff: self.staff.clone(),
-            store: store.clone(),
+            store: Arc::clone(store.reading()),
             present: self.hearing.clone(),
             clock: self.clock.clone(),
             turn: Mutex::new(()),
@@ -456,7 +477,7 @@ impl<'d> Routes<'d> {
         };
         let questioning = self.questioning();
         let nexts = Nexts {
-            store: store.clone(),
+            store: Arc::clone(store.reading()),
             merge: self.daemon.config.approvals.merge.clone(),
             github: self.github.clone(),
             carry: self.carry.clone(),
@@ -549,17 +570,27 @@ impl<'d> Routes<'d> {
     ) -> Result<Handlers, Refusal> {
         let Daemon { home, store, id, .. } = self.daemon;
         let staff = self.staff.clone();
-        let checks = Arc::new(HeadChecks::of(self.github.clone()));
+        let checks = Arc::new(HeadChecks::of(self.github.clone(), self.room.clone()));
         let route = self
             .daemon
             .notices(&self.room, staff.clone(), checks.clone(), self.clock.clone())?;
         let prs = Arc::new(Prs::of(
             staff.clone(),
-            checks,
+            checks.clone(),
             self.screens.clone(),
             self.clock.clone(),
             self.room.clone(),
         ));
+        let queue = Runs::home(home)
+            .inspect_err(|error| tracing::error!(%error, "co daemon: the page shows no run of this machine"))
+            .ok();
+        let runs = RecentRuns::of(
+            Arc::new(LastChecks(checks)),
+            queue.map(|queue| Arc::new(queue) as Arc<dyn RunQueue>),
+            staff.clone(),
+            self.screens.clone(),
+            self.clock.clone(),
+        );
         let versions = Arc::new(Versions::of(
             Build::at(self.daemon.main.join(BUILD)),
             self.github.clone(),
@@ -570,7 +601,7 @@ impl<'d> Routes<'d> {
             room: self.room.clone(),
             staff,
             clock: self.clock.clone(),
-            store: store.clone(),
+            store: Arc::clone(store.reading()),
             publish_log: home.state_dir(id).join(LOG),
             told: Arc::default(),
         };
@@ -594,6 +625,7 @@ impl<'d> Routes<'d> {
             versions,
             Arc::new(wakes),
             Arc::new(titles),
+            Arc::new(runs),
         ])
     }
 
@@ -625,7 +657,7 @@ impl<'d> Routes<'d> {
         };
         let build = self.daemon.build.clone();
         let boards = Boards {
-            store: store.clone(),
+            store: Arc::clone(store.reading()),
             github: self.github.clone(),
             publish_log: home.state_dir(id).join(LOG),
             limits: StaffLimits::clone(&self.limits),
@@ -640,31 +672,32 @@ impl<'d> Routes<'d> {
             }),
         };
         let queues = Queues {
-            store: store.clone(),
+            store: Arc::clone(store.reading()),
             carry: self.carry.clone(),
             limits: StaffLimits::clone(&self.limits),
         };
         let standings = self.daemon.standings(&self.room, StaffLimits::clone(&self.limits));
         let open = OpenTasks {
             questions: self.room.clone(),
-            store: store.clone(),
+            store: Arc::clone(store.reading()),
             staff: self.staff.clone(),
             screens: self.screens.clone(),
             build: self.daemon.build.clone(),
+            written: Written::default(),
         };
         let rows = TaskPlan {
-            store: store.clone(),
+            store: Arc::clone(store.reading()),
             staff: self.staff.clone(),
             screens: self.screens.clone(),
         };
         let learned = LiveNotes {
-            store: store.clone(),
+            store: Arc::clone(store.reading()),
             staff: self.staff.clone(),
             screens: self.screens.clone(),
             shown: Showings::log(&self.daemon.home),
         };
         let decisions = EveryDecision {
-            store: store.clone(),
+            store: Arc::clone(store.reading()),
             staff: self.staff.clone(),
             screens: self.screens.clone(),
             build: self.daemon.build.clone(),
@@ -677,7 +710,7 @@ impl<'d> Routes<'d> {
             build: self.daemon.build.clone(),
         };
         let waits = OwnerWaits {
-            store: store.clone(),
+            store: Arc::clone(store.reading()),
             room: self.room.clone(),
             words: self.words.clone(),
             buttons,
@@ -686,7 +719,7 @@ impl<'d> Routes<'d> {
             clock: self.clock.clone(),
         };
         let talk = TaskTalk {
-            store: store.clone(),
+            store: Arc::clone(store.reading()),
             words: self.words.clone(),
             room: self.room.clone(),
             staff: self.staff.clone(),
@@ -695,7 +728,7 @@ impl<'d> Routes<'d> {
             clock: self.clock.clone(),
         };
         let history = TaskHistory {
-            store: store.clone(),
+            store: Arc::clone(store.reading()),
             room: self.room.clone(),
             staff: self.staff.clone(),
             screens: self.screens.clone(),
@@ -713,7 +746,7 @@ impl<'d> Routes<'d> {
         };
         let wishes = WishList {
             build: self.daemon.build.clone(),
-            store: store.clone(),
+            store: Arc::clone(store.reading()),
             staff: self.staff.clone(),
             screens: self.screens.clone(),
         };

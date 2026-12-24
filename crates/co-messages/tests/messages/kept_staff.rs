@@ -233,7 +233,7 @@ fn a_closed_tasks_blocker_tells_its_words_to_the_tasks_members_alone() {
         logs.block(task, "B1", OWNER_WORD);
     }
     let kept = KeptBlockers {
-        staff: Arc::new(KeptStaff::of(Arc::clone(&logs.store))),
+        staff: Arc::new(KeptStaff::of(Arc::clone(logs.store.reading()))),
         build: Build::compiled(),
     };
     let read = |member: &str| {
@@ -260,7 +260,7 @@ fn an_open_blocker_to_the_owner_is_read_until_it_is_resolved_or_its_task_closes(
     }
     logs.block("T-0001", "B2", "team-lead");
     logs.block("T-0001", "B3", OWNER_WORD);
-    let kept = KeptStaff::of(Arc::clone(&logs.store));
+    let kept = KeptStaff::of(Arc::clone(logs.store.reading()));
     let kept = KeptBlockers {
         staff: Arc::new(kept),
         build: Build::compiled(),
@@ -281,13 +281,13 @@ fn an_open_blocker_to_the_owner_is_read_until_it_is_resolved_or_its_task_closes(
     assert_eq!(read(), ["T-0001 B3"]);
 }
 
-/// Break: `KeptStaff::members` that reads no task the journal names; the member the write to T-0001 assigns is missed.
+/// Break: `KeptStaff::members` that looks at no journal; the member the write to T-0001 assigns is missed.
 #[test]
 fn a_member_any_write_adds_after_an_ask_counts_at_the_next() {
     let logs = Logs::open();
     logs.task("T-0001", "local_dev");
     logs.hire("local_lead", "lead-1");
-    let kept = KeptStaff::of(Arc::clone(&logs.store));
+    let kept = KeptStaff::of(Arc::clone(logs.store.reading()));
     assert_eq!(logs.names(&kept), ["local_dev", "local_lead"]);
 
     logs.assign("T-0001", "local_new");
@@ -313,7 +313,7 @@ fn an_ask_after_a_write_takes_what_was_put_by_hand_too() {
     let logs = Logs::open();
     logs.task("T-0001", "local_dev");
     logs.task("T-0002", "local_peer");
-    let kept = KeptStaff::of(Arc::clone(&logs.store));
+    let kept = KeptStaff::of(Arc::clone(logs.store.reading()));
     assert_eq!(logs.names(&kept), ["local_dev", "local_lead", "local_peer"]);
 
     logs.by_hand("T-0002", &Logs::line(Logs::assigned("local_hand")));
@@ -334,7 +334,7 @@ fn a_read_takes_the_tasks_and_roster_any_write_left_and_the_members_after_it_agr
     logs.task("T-0001", "local_dev");
     logs.hire("local_lead", "lead-1");
     logs.hire("local_hired", "dev-9");
-    let kept = KeptStaff::of(Arc::clone(&logs.store));
+    let kept = KeptStaff::of(Arc::clone(logs.store.reading()));
     assert_eq!(logs.read(&kept), logs.whole());
     assert_eq!(logs.names(&kept), ["local_dev", "local_hired", "local_lead"]);
 
@@ -359,7 +359,7 @@ fn a_task_s_developer_is_heard_only_while_it_has_not_left_the_staff() {
     let logs = Logs::open();
     logs.task("T-0001", "local_old");
     logs.hire("local_old", "dev-1");
-    let kept = KeptStaff::of(Arc::clone(&logs.store));
+    let kept = KeptStaff::of(Arc::clone(logs.store.reading()));
     assert!(logs.hears(&kept, "local_old"));
 
     logs.fire("dev-1");
@@ -384,7 +384,7 @@ fn a_closed_task_holds_each_member_it_left_owing_until_its_own_answer_is_in() {
     logs.assign("T-0001", "local_peer");
     logs.assign("T-0001", "local_other");
     logs.close("T-0001", &["local_dev", "local_peer"]);
-    let kept = KeptStaff::of(Arc::clone(&logs.store));
+    let kept = KeptStaff::of(Arc::clone(logs.store.reading()));
     let held = Ok(vec!["T-0001".to_owned()]);
     assert_eq!(logs.owed(&kept, "local_dev"), held);
     assert_eq!(logs.owed(&kept, "local_peer"), held);
@@ -407,7 +407,7 @@ fn an_answer_handed_to_a_new_manager_holds_it_as_it_held_the_old_one() {
     logs.task("T-0001", "local_dev");
     logs.manage("T-0001", "local_old");
     logs.close("T-0001", &["local_old"]);
-    let kept = KeptStaff::of(Arc::clone(&logs.store));
+    let kept = KeptStaff::of(Arc::clone(logs.store.reading()));
     let held = Ok(vec!["T-0001".to_owned()]);
     assert_eq!(logs.owed(&kept, "local_old"), held);
     logs.manage("T-0001", "local_new");
@@ -429,7 +429,7 @@ fn an_answer_handed_to_a_new_manager_holds_it_as_it_held_the_old_one() {
 fn an_ask_while_another_reads_the_store_takes_the_last_read() {
     let logs = Logs::open();
     logs.task("T-0001", "local_dev");
-    let kept = Arc::new(KeptStaff::of(Arc::clone(&logs.store)));
+    let kept = Arc::new(KeptStaff::of(Arc::clone(logs.store.reading())));
     assert_eq!(logs.names(&kept), ["local_dev", "local_lead"]);
     logs.assign("T-0001", "local_new");
 

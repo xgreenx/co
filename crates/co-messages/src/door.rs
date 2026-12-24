@@ -26,7 +26,7 @@ mod turns;
 pub use desk::{
     BringRoute, Brings, BroughtBy, CloseRoute, DoorNews, EnrollRoute, JoinsRoute, LeaveRoute, Leaving, NoSignIn,
     ProveRoute, ProvenWith, Proves, ProviderButton, ReopenRoute, SignInDesk, SignInStart, SignOut, SignOutRoute,
-    SignedInRoute, SignsOut, StartRoute, TakeNewRoute, TakeOffRoute,
+    SignedInRoute, SignedOut, SignsOut, StartRoute, TakeNewRoute, TakeOffRoute,
 };
 pub(crate) use pass::Random;
 pub use pass::{BrowserLabel, EntryCode, NotABrowserLabel, NotAPass, NotAnEntryCode, Pass, PassDigest};
@@ -36,8 +36,8 @@ pub use provider::{
     Vouched,
 };
 pub use signed_in::{
-    Brought, BrowserHere, Closed, Company, Enrolled, Holds, Joined, Joins, Let, Listed, NewProof, Proof, ProofKind,
-    Proven, SignInError, SignIns, SignedIn, Stood,
+    Brought, BrowserHere, Closed, Company, Ended, Enrolled, Holds, Joined, Joins, Let, Listed, NewProof, Proof,
+    ProofKind, Proven, SignInError, SignIns, SignedIn, Stood,
 };
 pub use turns::Turns;
 

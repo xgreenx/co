@@ -13,6 +13,7 @@
                         ]
                     }
                 },
+                "title": "Keep a deal",
                 "isCrossRepository": false,
                 "author": { "login": "acme-agent", "__typename": "Bot" },
                 "isDraft": false,
@@ -58,6 +59,15 @@
                                                 "conclusion": "FAILURE",
                                                 "startedAt": "2026-12-02T07:30:05Z",
                                                 "completedAt": "2026-12-02T07:32:40Z"
+                                            },
+                                            {
+                                                "__typename": "CheckRun",
+                                                "id": "run-8",
+                                                "name": "nightly",
+                                                "status": "COMPLETED",
+                                                "conclusion": "STALE",
+                                                "startedAt": "2026-12-01T07:31:20Z",
+                                                "completedAt": "2026-12-02T07:31:20Z"
                                             },
                                             {
                                                 "__typename": "CheckRun",

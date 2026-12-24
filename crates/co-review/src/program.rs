@@ -10,7 +10,7 @@ use co_core::company::PROGRAM_REPOSITORY;
 use co_core::{Cell as _, NoteId, OneLine as _, TaskId, pattern};
 use co_ledger::Signature;
 use co_ledger::notes::{Ending, Move, Moving, Note, Notes, Program, State, Without};
-use co_store::store::Write;
+use co_store::store::{ReadStore, Write};
 use co_store::{Plan, Row};
 use regex::Regex;
 
@@ -187,7 +187,9 @@ impl Company<'_> {
             Ok(Planned { file, before, after })
         })
     }
+}
 
+impl<S: AsRef<ReadStore>> Company<'_, S> {
     /// Ends, as `by`, the notes of the rows a plan's write closed as done, inside that write, whose texts before and
     /// after are given; a note that is over stays as it ended.
     pub(crate) fn end_built(

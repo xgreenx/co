@@ -50,7 +50,7 @@ impl Command for SelfMergeCommand {
         }
     }
 
-    fn run(self, ctx: &mut Context<'_>, checked: Checked<Self>) -> Result<ExitCode, Refusal> {
+    fn run(self, ctx: &mut Context<'_>, _: Checked<Self>) -> Result<ExitCode, Refusal> {
         let place = &ctx.company;
         if place.copy_folder().is_some() {
             return Err(Refusal::new(
@@ -60,7 +60,7 @@ impl Command for SelfMergeCommand {
         let switch = match self {
             SelfMergeCommand::On => SelfMergeSwitch::On,
             SelfMergeCommand::Off => SelfMergeSwitch::Off,
-            SelfMergeCommand::Try { url } => return Self::tries(url, ctx, checked),
+            SelfMergeCommand::Try { url } => return Self::tries(url, ctx),
             SelfMergeCommand::List { since } => {
                 let merges = ask::<SelfMergesRoute>(place.daemon()?, &since, ANSWER)?;
                 ctx.out.print(Listed(merges))?;
@@ -75,7 +75,7 @@ impl Command for SelfMergeCommand {
 
 impl SelfMergeCommand {
     /// Runs `co self-merge try`.
-    fn tries(url: PullRequestRef, ctx: &mut Context<'_>, checked: Checked<Self>) -> Result<ExitCode, Refusal> {
+    fn tries(url: PullRequestRef, ctx: &mut Context<'_>) -> Result<ExitCode, Refusal> {
         let place = &ctx.company;
         let github = place.github()?.with_reserve();
         let checkout = place.main_checkout()?;
@@ -86,7 +86,7 @@ impl SelfMergeCommand {
         let mut co = Company {
             config: &config,
             carry: Box::new(place.carry(&github)?),
-            ..place.acting(place.store(&checked)?)?
+            ..place.looking()?
         };
         let found = co.tried(&github, &Told(place), &mains, &url)?;
         let stands = ask::<SelfMergeRoute>(place.daemon()?, &(), ANSWER)?;

@@ -1,0 +1,43 @@
+/* The test runs: bars that share one line of time. Hollow is waiting, full is running. */
+#runs { max-width: 52rem; margin: 0 auto; }
+#runs h2 { margin: 0; font-size: var(--t-title); }
+#runs h3 { margin: 1.6rem 0 0.5rem; color: var(--quiet); font-size: var(--t-small); font-weight: 600; }
+#runs p { margin: 0.3rem 0 0; }
+#runs a { color: inherit; }
+#runs ol { display: grid; gap: 0.5rem; margin: 0; padding: 0; list-style: none; }
+#runs li { padding: 0.65rem 1rem 0.9rem; border: 1px solid var(--line); border-radius: var(--r-ask); background: var(--panel); overflow-wrap: anywhere; }
+#runs .run-goes { border-color: var(--work); }
+#runs .pair, #runs .ended li { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.1rem 1rem; }
+#runs .who { display: inline-flex; vertical-align: middle; align-items: center; gap: 0.5rem; }
+#runs .waits, #runs .runs, #runs .ends { font-variant-numeric: tabular-nums; }
+#runs .runs { color: var(--work); font-weight: 600; }
+#runs .fell { font-weight: 600; }
+#runs code { color: var(--ink); font-size: 0.8125rem; }
+#runs .link { padding: 0; border: 0; background: none; color: inherit; font: inherit; text-align: left; text-decoration: underline; text-underline-offset: 0.2em; cursor: pointer; }
+
+#runs .ended { gap: 0; }
+#runs .ended li { padding: 0.5rem 0; border: 0; border-top: 1px solid var(--line); border-radius: 0; background: none; }
+#runs .ended li > :first-child { flex: 1 1 18rem; }
+#runs .how { margin-right: 0.4rem; font-weight: 700; }
+#runs .run-passed .how { color: var(--done); }
+#runs .run-failed .ends { font-weight: 600; }
+#runs summary { display: inline-flex; align-items: center; gap: 0.4rem; margin-top: 0.5rem; padding: 0 1rem; border-radius: var(--r-ask); background: var(--soft); color: var(--ink); font-size: var(--t-small); }
+#runs summary::before { content: "\25b8" / ""; }
+#runs [open] > summary::before { content: "\25be" / ""; }
+
+#runs .axis { position: relative; height: 1.2rem; margin: 1.2rem 1rem 0; border-bottom: 1px solid var(--line); color: var(--quiet); font-size: 0.75rem; font-variant-numeric: tabular-nums; }
+#runs .axis span { position: absolute; left: var(--at); transform: translateX(-50%); }
+#runs .axis span:first-child { transform: none; }
+#runs .axis .now { right: 0; left: auto; transform: none; color: var(--ink); }
+
+#runs .time { position: relative; height: 0.625rem; margin-top: 0.4rem; border-radius: 1rem; background: var(--soft); }
+#runs .time span { position: absolute; inset-block: 0; box-sizing: border-box; min-width: 0.25rem; border-radius: 1rem; }
+#runs .time + p { margin-top: 0.8rem; }
+#runs .waited { left: var(--added); width: calc(var(--began) - var(--added)); border: 1.5px solid var(--quiet); }
+#runs .ran { left: var(--began); width: calc(var(--known) - var(--began)); background: var(--work); }
+
+/* On a phone the times stand at the left and wrap early, clear of the button at the right edge. */
+@media (width < 40rem) {
+  #runs .pair, #runs .ended li { flex-direction: column; align-items: start; padding-right: 3rem; }
+  #runs .ended li > :first-child { flex: none; }
+}

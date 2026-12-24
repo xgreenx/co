@@ -1,6 +1,7 @@
 //! `page.wishes`: what the owner wished for and how far each wish is.
 
 use std::fs;
+use std::sync::Arc;
 
 use co_core::daemon::Serves as _;
 use co_page::wishes::{WishList, Wishes};
@@ -46,7 +47,7 @@ pub(crate) fn sample() -> Outcome<Wishes> {
     fs::write(company.tasks().join("T-0001/wishes.md"), LIST)?;
     let route = WishList {
         build: company.build(),
-        store: company.store(),
+        store: Arc::clone(company.store().reading()),
         staff: company.staff(),
         screens: company.screens(),
     };

@@ -2365,7 +2365,7 @@ impl Office {
     fn managers_checking(&self, secrets: Arc<dyn Secrets>) -> Managers {
         let sending = Sending {
             room: Arc::clone(&self.room),
-            staff: self.store.clone(),
+            staff: Arc::clone(self.store.reading()) as Arc<_>,
             secrets,
             settlements: Arc::new(OpenPrs),
             hearing: Arc::new(Unasked),

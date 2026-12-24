@@ -16,7 +16,7 @@ use co_core::{
 use co_github::{GitHub, GitHubError, Head, SearchHit, SearchKind};
 use co_ledger::LogError;
 use co_ledger::decisions::{Decision, Ledger};
-use co_store::store::Store;
+use co_store::store::ReadStore;
 use serde::Deserialize;
 use thiserror::Error;
 
@@ -230,7 +230,7 @@ pub struct World<'w> {
     /// Each repository's clone, by `<owner>/<name>`.
     pub clones: BTreeMap<String, PathBuf>,
     /// The store that holds the decisions.
-    pub store: &'w Store,
+    pub store: &'w ReadStore,
     /// GitHub.
     pub github: &'w dyn GitHub,
     /// The patterns of a credential: an answer that holds one is refused.

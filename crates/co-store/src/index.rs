@@ -6,7 +6,7 @@ use std::sync::Arc;
 use co_core::{FileStamp, Subject, TaskId};
 use thiserror::Error;
 
-use crate::store::{Store, StoreError};
+use crate::store::{ReadStore, StoreError};
 use crate::task::{Listing, LoadError, Task};
 
 /// More than one open task holds the subject.
@@ -32,7 +32,7 @@ impl Index {
     /// Brings `index` to what `store` holds now, by a look at each log's stamp: one that changed is folded again, and
     /// one that is gone is dropped. Whoever holds the index from before keeps it as it was, and shares each task that
     /// did not change. A log that cannot be read is an error, at the next look too.
-    pub(crate) fn follow(index: &mut Arc<Index>, store: &Store) -> Result<(), StoreError> {
+    pub(crate) fn follow(index: &mut Arc<Index>, store: &ReadStore) -> Result<(), StoreError> {
         let stamps = store.stamps()?;
         if stamps == index.stamps {
             return Ok(());

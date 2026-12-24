@@ -21,6 +21,7 @@ import { plain } from './look/plain.js'
 import { beat, mark, marked, past, spots } from './marks.js'
 import { names } from './names.js'
 import { pull } from './pull.js'
+import { said } from './said.js'
 import { shift } from './shift.js'
 import { signs } from './signs.js'
 import { titles } from './titles.js'
@@ -31,7 +32,7 @@ import { view } from './view.js'
 await style('space.css')
 
 /** @import { Object3D } from 'three' */
-/** @import { Parts, Shape, Task } from '../answers.js' */
+/** @import { Parts, Shape, Task, Tasks } from '../answers.js' */
 /** @import { Places } from '../map/places.js' */
 /** @import { Put } from './carry.js' */
 /** @import { Move } from './shift.js' */
@@ -60,6 +61,8 @@ const COMPANY = 12
 const STEP_OUT = 34
 /** What a planet from far takes up at least, px of radius. */
 const LIGHT = 5
+/** A pointer this close to its middle means a planet, however small it is, px. */
+const LEAST = 20
 /** Dots a point, each way: at most, and where a processor draws. */
 const SHARPEST = 1.35
 const COARSE = 0.5
@@ -122,7 +125,10 @@ export function space(place, open, { bar, over, beside = [], put, move }, lost, 
   sky.tabIndex = -1
   place.classList.add('space')
   place.append(sky, outside.layer, none)
-  const chooser = look.chooser?.(bar, () => moved())
+  const chooser = look.chooser?.(bar, () => {
+    decided.show(chooser?.decisions() ?? true)
+    moved()
+  })
   bar.prepend(home)
   const setTitles = titles()
   const named = names(layer)
@@ -212,7 +218,7 @@ export function space(place, open, { bar, over, beside = [], put, move }, lost, 
   }
   const covers = (all = over) => all.filter((one) => one.offsetWidth).map(box)
   /** How far what stays over the space reaches down from its top, and up from its foot; an open menu soon goes. */
-  function edges(boxes = covers(over.filter((one) => !one.matches(':popover-open')))) {
+  function edges(boxes = covers(over.filter((one) => !one.closest(':popover-open')))) {
     const high = boxes.filter(({ y, bottom }) => y + bottom < V.size.h)
     const low = boxes.filter((one) => !high.includes(one))
     return { top: Math.max(0, ...high.map(({ bottom }) => bottom)), foot: Math.max(0, ...low.map(({ y }) => V.size.h - y)) }
@@ -265,6 +271,16 @@ export function space(place, open, { bar, over, beside = [], put, move }, lost, 
     close,
     signal,
   )
+
+  /** Whether a planet or a member is meant at a place of the screen. @param {{ x: number, y: number }} q @param {boolean} finger */
+  const meant = (q, finger) => !!pulls.under(q, finger) || (task.in() ? here() : [sun, ...order]).some((one) => one.seen && Math.hypot(one.x - q.x, one.y - q.y) < Math.max(LEAST, one.px))
+  const decided = said(sky, layer, V, (task) => bodies.get(task), (task) => called(/** @type {Body} */ (bodies.get(task)).task), meant, moved)
+  decided.show(chooser?.decisions() ?? true)
+  scene.add(decided.object)
+  /** The answer of the tasks with which the decisions were asked last. @type {Tasks | null | undefined} */
+  let askedWith
+  /** What was written over the last picture. @type {ReturnType<typeof setTitles>} */
+  let written = []
 
   const travels = () => !still.matches && !document.hidden && (front || !!behind)
 
@@ -369,6 +385,7 @@ export function space(place, open, { bar, over, beside = [], put, move }, lost, 
     const members = crew.frame(travels() ? dt : 0, still.matches, balls, V.eye, V.size.h, clock)
     const fastest = write(members.drawn)
     pulls.frame()
+    if (decided.frame(clock, renderer.getPixelRatio(), sun, written)) lively = true
     if (ready) renderer.render(scene, V.eye)
     if (lively) {
       watch(gap)
@@ -450,7 +467,8 @@ export function space(place, open, { bar, over, beside = [], put, move }, lost, 
       ...gone.flatMap(({ title, mark }) => [title, mark].map((element) => ({ element, spots: [] }))),
     ]
     const covered = [...head, ...covers(beside)]
-    const written = setTitles(shown, covered, star ? AIR : 0)
+    written = setTitles(shown, covered, star ? AIR : 0)
+    decided.write(covered, edges(head))
     const fastest = signed(fliers, V)
 
     const turn = { cos: Math.cos(V.at.turn), sin: Math.sin(V.at.turn), slant: Math.sin(V.at.slant), flat: Math.cos(V.at.slant) }
@@ -688,6 +706,13 @@ export function space(place, open, { bar, over, beside = [], put, move }, lost, 
       none.textContent = tasks ? 'No open task.' : tasks === null ? 'The tasks have no answer now.' : 'Reading the tasks…'
       lay(parts)
       crew.update(parts)
+      // One mark tells of tasks and decisions, and the page reads the tasks anew when it moves, not too often. With no
+      // tasks the page has put away all it read: what may be shown has changed.
+      if (tasks !== askedWith) {
+        askedWith = tasks
+        if (tasks) decided.ask()
+        else decided.clear()
+      }
       ask()
     },
     live(life) {
@@ -732,6 +757,7 @@ export function space(place, open, { bar, over, beside = [], put, move }, lost, 
       for (const one of [...bodies.values()]) drop(one)
       heaven.close()
       small.close()
+      decided.close()
       atHand.close()
       crew.close()
       floor.close()

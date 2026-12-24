@@ -16,9 +16,9 @@ use thiserror::Error;
 
 use crate::answer::{Answer, Asking, Identify, Served};
 use crate::door::{
-    AnswersRoute, BrowserLabel, Closed, Encoded, Enrolled, EntryCode, Errand, Holds, Joined, Joins, Knock, Leaves,
-    Listed, Look, LookRoute, Made, NewProof, Pass, ProofKind, Proven, ProviderError, Providers, Purpose, Returns,
-    SignInError, SignIns, Signed, SignedIn, Stood, Through,
+    AnswersRoute, BrowserLabel, Closed, Encoded, Ended, Enrolled, EntryCode, Errand, Holds, Joined, Joins, Knock,
+    Leaves, Listed, Look, LookRoute, Made, NewProof, Pass, ProofKind, Proven, ProviderError, Providers, Purpose,
+    Returns, SignInError, SignIns, Signed, SignedIn, Stood, Through,
 };
 use crate::members::Staff;
 use crate::messages::WatcherNotice;
@@ -127,6 +127,27 @@ pub enum SignsOut {
     Page,
 }
 
+/// What a sign-out did.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SignedOut {
+    /// Nothing: the browser is not signed in.
+    Nothing,
+    /// It ended what was asked, and a restart keeps it so.
+    Written,
+    /// It ended what was asked, which a restart undoes until the daemon can write its file.
+    Unwritten,
+}
+
+impl<T> From<&Ended<T>> for SignedOut {
+    fn from(ended: &Ended<T>) -> SignedOut {
+        match ended.kept {
+            Ok(()) => SignedOut::Written,
+            Err(_) => SignedOut::Unwritten,
+        }
+    }
+}
+
 /// A browser is about to show a proof or to bring a new one.
 pub struct StartRoute;
 
@@ -174,13 +195,13 @@ impl Route for JoinsRoute {
     type Answer = Joins;
 }
 
-/// A browser ends sign-ins; no for one that is not signed in.
+/// A browser ends sign-ins.
 pub struct SignOutRoute;
 
 impl Route for SignOutRoute {
     const NAME: &'static str = "sign_in.sign_out";
     type Ask = Through<SignOut>;
-    type Answer = bool;
+    type Answer = SignedOut;
 }
 
 /// A manager opens the page for new proofs, until the time in the answer.
@@ -349,6 +370,14 @@ impl SignInDesk {
         self.news.tell(text, Wake::Now);
     }
 
+    /// Tells the managers of what ended and is not in the file.
+    fn unkept(&self, kept: &Result<(), SignInError>) {
+        if let Err(why) = kept {
+            let text = format!("The owner's page: what ended just now is not written. {why}. Tell {OWNER}.");
+            self.news.tell(text, Wake::Now);
+        }
+    }
+
     /// Tells the managers what `asking`, one of them, did.
     fn did(&self, asking: &Asking, what: &dyn fmt::Display) {
         let text = format!("The owner's page: {} {what}.", asking.name);
@@ -464,7 +493,7 @@ impl Step for ProveRoute {
     /// Asks the account's provider before anything is locked: it may take seconds.
     fn step(desk: &SignInDesk, way: Way, Proves { knock, holds, with }: Proves) -> Result<Stood, NoSignIn> {
         let proven = match with {
-            ProvenWith::Account(back) => Proven::Account(desk.providers.account(way, knock.device, &back)?.account),
+            ProvenWith::Account(back) => Proven::Account(desk.providers.account(way, knock.device, &back)?),
             ProvenWith::Passkey(signed) => Proven::Passkey(signed),
         };
         let stood = desk.page.sign_in(way, knock.clone(), &holds, proven)?;
@@ -506,24 +535,34 @@ impl Step for JoinsRoute {
 impl Step for SignOutRoute {
     type Does = SignOut;
 
-    fn step(desk: &SignInDesk, way: Way, SignOut { pass, ends }: SignOut) -> Result<bool, NoSignIn> {
+    fn step(desk: &SignInDesk, way: Way, SignOut { pass, ends }: SignOut) -> Result<SignedOut, NoSignIn> {
         let SignInDesk { page, news, .. } = desk;
         let Some(browser) = page.look(way, &pass, false)? else {
-            return Ok(false);
+            return Ok(SignedOut::Nothing);
         };
-        match ends {
-            SignsOut::Here => page.end(&browser)?,
+        Ok(match ends {
+            SignsOut::Here => {
+                let ended = page.end(&browser)?;
+                desk.unkept(&ended.kept);
+                SignedOut::from(&ended)
+            }
             SignsOut::All => {
-                page.end_all()?;
+                let ended = page.end_all()?;
                 let text = format!(
                     "The owner's page: {}, signed in there, ended every sign-in.",
                     browser.name
                 );
                 news.tell(way.tell(&text), Wake::Now);
+                desk.unkept(&ended.kept);
+                SignedOut::from(&ended)
             }
-            SignsOut::Page => desk.closed(&format_args!("{}, signed in there,", browser.name), &page.close()?),
-        }
-        Ok(true)
+            SignsOut::Page => {
+                let ended = page.close()?;
+                desk.closed(&format_args!("{}, signed in there,", browser.name), &ended.what);
+                desk.unkept(&ended.kept);
+                SignedOut::from(&ended)
+            }
+        })
     }
 }
 
@@ -558,11 +597,13 @@ impl Answer<EnrollRoute> for Arc<SignInDesk> {
 
 impl Answer<TakeOffRoute> for Arc<SignInDesk> {
     fn answer(&self, asking: &Asking, n: u32) -> Result<Listed, Refusal> {
-        let off = self.page.take_off(asking, n)?;
+        let Ended { what: off, kept } = self.page.take_off(asking, n)?;
         self.did(
             asking,
             &format_args!("took {off} off the owner's list, and every browser that showed it is signed out"),
         );
+        self.unkept(&kept);
+        kept?;
         Ok(off)
     }
 }
@@ -570,8 +611,10 @@ impl Answer<TakeOffRoute> for Arc<SignInDesk> {
 impl Answer<CloseRoute> for Arc<SignInDesk> {
     fn answer(&self, asking: &Asking, (): ()) -> Result<Closed, Refusal> {
         asking.manages(&*self.news.staff)?;
-        let closed = self.page.close()?;
+        let Ended { what: closed, kept } = self.page.close()?;
         SignInDesk::closed(self, &asking.name, &closed);
+        self.unkept(&kept);
+        kept?;
         Ok(closed)
     }
 }

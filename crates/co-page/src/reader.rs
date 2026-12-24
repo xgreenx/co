@@ -53,6 +53,16 @@ impl Reader {
         names.get(session).or_else(|| former.get(session))?.parse().ok()
     }
 
+    /// The member that a record names `name`, or by the session of one.
+    pub(crate) fn named(&self, name: &str) -> Option<MemberName> {
+        let Directory { names, former, .. } = &*self.directory;
+        let mut known = names.values().chain(former.values());
+        known
+            .find(|known| *known == name)
+            .and_then(|name| name.parse().ok())
+            .or_else(|| self.member(name))
+    }
+
     /// `text` as the page shows it.
     pub(crate) fn line(&self, text: &str, repos: &[Repo]) -> Option<Line> {
         Line::of(text, &self.screen, repos).ok()

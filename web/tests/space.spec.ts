@@ -64,6 +64,36 @@ test('a red mark stands beside what waits on the owner and what is blocked', asy
   await page.screenshot({ path: info.outputPath('marks.png') })
 })
 
+// Break: leave the sun out of the discs that a name keeps off.
+test('no name lies on the sun', async ({ company, page }) => {
+  await page.emulateMedia({ reducedMotion: 'reduce' })
+  await company.open()
+  await enter(page)
+  const words = (await page.locator('.space-sun').boundingBox())!
+  // The sun stands left of its words; a press on it brings it to the middle.
+  await page.mouse.click(words.x - 12, words.y + words.height / 2)
+  const { width, height } = page.viewportSize()!
+  const at = { x: width / 2, y: height / 2 }
+  const drag = async (x: number, y: number) => {
+    await page.mouse.move(width / 4, height * 0.7)
+    await page.mouse.down({ button: 'right' })
+    await page.mouse.move(width / 4 + x, height * 0.7 + y, { steps: 4 })
+    await page.mouse.up({ button: 'right' })
+  }
+  // From the side the planets pass before the sun and behind it.
+  await drag(0, -290)
+  await page.mouse.move(at.x, at.y)
+  for (let i = 0; i < 4; i++) await page.mouse.wheel(0, 300)
+  const on = () => page.locator('.space-title:not(.space-sun, .space-unseen)').evaluateAll((all, { x, y }) => all.filter((one) => {
+    const { left, right, top, bottom } = one.getBoundingClientRect()
+    return Math.hypot(Math.max(left - x, 0, x - right), Math.max(top - y, 0, y - bottom)) < 15
+  }).map((one) => one.textContent), at)
+  for (let i = 0; i < 40; i++) {
+    await drag(40, 0)
+    await expect.poll(on).toEqual([])
+  }
+})
+
 test('the head lies over the space, its buttons in one bar at the bottom left', async ({ company, page }) => {
   await company.open()
   const { width, height } = page.viewportSize()!
@@ -83,7 +113,7 @@ test('the head lies over the space, its buttons in one bar at the bottom left', 
   expect(under).toEqual([])
 
   // Every other view keeps its head at the top.
-  await page.getByRole('link', { name: 'Roles' }).click()
+  await company.see('Roles')
   await expect(page.getByRole('button', { name: 'Whole space' })).toBeHidden()
   await expect.poll(async () => (await stop.boundingBox())!.y).toBeLessThan(height / 4)
 })
@@ -333,12 +363,30 @@ test('a planet that went and came back is painted again', async ({ company, page
   expect(painted).toEqual([3, 3, 3, 6])
 })
 
-test('what happened to the tasks is read in 3D alone, and only as it moved', async ({ company, page }) => {
+// Break: leave `z-index` out of `.space-sun`.
+test('no mark stands over the number that waits', async ({ company, page }) => {
+  await company.open()
+  await enter(page)
+  const sun = await middle(page, '.space-sun')
+  const top = await page.locator('.space-sun').evaluate((it, { x, y }) => {
+    const mark = document.querySelector<HTMLElement>('.space-mark')!.cloneNode(true) as HTMLElement
+    it.parentElement!.append(mark)
+    mark.hidden = false
+    mark.classList.remove('space-unseen')
+    Object.assign(mark.style, { transform: 'none', left: `${it.getBoundingClientRect().x}px`, width: '20rem', height: '100%', pointerEvents: 'auto' })
+    return document.elementsFromPoint(x, y).findIndex((one) => it.contains(one)) < document.elementsFromPoint(x, y).indexOf(mark)
+  }, sun)
+  expect(top).toBe(true)
+})
+
+test('what happened to the tasks and what was decided is read in 3D alone, and only as it moved', async ({ company, page }) => {
   await company.open()
   await expect(page.locator('#read')).toContainText('Read at')
-  expect(company.reads()).not.toContain('page.day')
+  const before = company.reads()
+  for (const read of ['page.day', 'page.decisions']) expect(before).not.toContain(read)
   await enter(page)
-  await expect.poll(() => company.reads()).toEqual(['page.day'])
+  const all: string[] = []
+  await expect.poll(() => (all.push(...company.reads()), all.toSorted())).toEqual(['page.day', 'page.decisions'])
   // The only form of a moment that the server reads.
   expect(company.queries['page.day']).toMatch(/^\?since=\d{4}-\d\d-\d\dT\d\d%3A\d\d%3A\d\d%2B00%3A00$/)
   company.move('mail')
