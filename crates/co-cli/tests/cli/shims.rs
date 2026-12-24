@@ -17,6 +17,8 @@ use std::io::{BufRead as _, BufReader, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 
+use crate::settings::settings;
+
 const ENV_FILE: &str = EnvFile::VAR;
 
 /// `co gh-app <args>` with `input` on standard input.
@@ -73,7 +75,7 @@ fn a_call_with_no_operation_exits_2() -> Result<(), Box<dyn Error>> {
     Ok(())
 }
 
-/// A checkout whose path holds a quote and a space, with a copy of the binary in its `bin`.
+/// A checkout of a company with an App, its path holding a quote and a space, with a copy of the binary in its `bin`.
 struct Copied {
     /// The checkout.
     checkout: PathBuf,
@@ -89,6 +91,9 @@ impl Copied {
         checkout
             .join("bin/co-test")
             .copy_of(Path::new(env!("CARGO_BIN_EXE_co")))?;
+        fs::write(checkout.join("bin/co-test.toml"), settings("company"))?;
+        fs::create_dir(checkout.join("build"))?;
+        fs::write(checkout.join("build/app.toml"), "")?;
         Ok(Copied {
             checkout,
             _folder: folder,

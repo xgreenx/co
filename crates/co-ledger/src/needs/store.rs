@@ -84,7 +84,7 @@ pub struct Question {
 
 impl Question {
     /// It for a reader its task's texts do not reach: its task and number alone.
-    pub(super) fn untold(self) -> Question {
+    pub(crate) fn untold(self) -> Question {
         let number = self.what.split([' ', ':']).next().unwrap_or_default();
         let numbered = number.ends_with(|c: char| c.is_ascii_digit());
         Question {

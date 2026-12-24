@@ -3,7 +3,7 @@
 use std::path::PathBuf;
 
 use co_core::daemon::Route;
-use co_core::{OneLine as _, Refusal, TaskId};
+use co_core::{OneLine as _, Refusal, Refuses, TaskId};
 use jiff::{SignedDuration, Timestamp};
 use serde::{Deserialize, Serialize};
 
@@ -144,6 +144,8 @@ pub enum NotHeld {
     #[error("{0}")]
     Daemon(String),
 }
+
+impl Refuses for NotHeld {}
 
 /// Whether the machine runs.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]

@@ -12,7 +12,7 @@ pub use item::{Asked, Blocked, Item, Owner, Priority, Title};
 pub use store::{Approved, Project, Question};
 
 use co_core::company::{APP_LOGIN, BLOCKING_LABEL, BOARD_FIXTURES, OWNER_LOGIN, Setting};
-use co_core::{At, PrState, PullRequestRef, Refusal, SubjectError, pattern};
+use co_core::{At, PrState, PullRequestRef, Refuses, SubjectError, pattern};
 use co_github::{GitHub, GitHubError, SearchKind};
 use co_store::roster::{Roster, RosterError};
 use co_store::store::{Store, StoreError};
@@ -69,11 +69,7 @@ pub enum NeedsError {
     Subject(#[from] SubjectError),
 }
 
-impl From<NeedsError> for Refusal {
-    fn from(error: NeedsError) -> Refusal {
-        Refusal::new(error.to_string())
-    }
-}
+impl Refuses for NeedsError {}
 
 /// What `co needs` reads: the company's store, GitHub and the accounts it searches.
 pub struct Reads<'r> {

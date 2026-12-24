@@ -1,8 +1,9 @@
 //! `VerdictText`: a verdict's unpaired fence.
 //!
-//! `fixtures/verdict/fences.jsonl` holds sample verdicts, one `Case` a line: the text and its unpaired fence.
+//! `fence/fences.jsonl` holds sample verdicts, one `Case` a line: the text and its unpaired fence.
 
-use co_core::{VerdictText, json_lines};
+use co_core::json_lines;
+use co_review::fence::VerdictText;
 use serde::Deserialize;
 
 #[derive(Debug, Deserialize)]
@@ -12,7 +13,7 @@ struct Case {
 }
 
 fn cases() -> Vec<Case> {
-    json_lines(include_str!("../fixtures/verdict/fences.jsonl"))
+    json_lines(include_str!("fence/fences.jsonl"))
         .into_iter()
         .map(|line| serde_json::from_str(line).expect("a case"))
         .collect()

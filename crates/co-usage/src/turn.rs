@@ -3,13 +3,13 @@
 use std::sync::Arc;
 
 use co_core::TaskId;
-use co_core::shell::Ran;
 use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 use serde_json::value::RawValue;
 
 use crate::json::Raw;
 use crate::refs::{MESSAGE, Sorted, VERDICT, Words, reads_inbox, refs};
+use crate::shell::Ran;
 use crate::tokens::Tokens;
 
 /// The tools that launch a subagent.

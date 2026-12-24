@@ -1,6 +1,6 @@
 //! A template's names filled in, strictly or as far as the values go.
 
-use co_core::{Template, TemplateError};
+use co_store::{Template, TemplateError};
 
 #[test]
 fn safe_substitute_keeps_what_it_cannot_fill() {

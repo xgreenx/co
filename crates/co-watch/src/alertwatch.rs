@@ -125,9 +125,11 @@ pub struct AlertSource {
 }
 
 impl AlertSource {
-    /// The source in `build`.
-    pub fn of(build: &Build) -> Result<AlertSource, AlertsError> {
-        let file: AlertsFile = build.read(FILE)?;
+    /// The source in `build`; none where there is no such file.
+    pub fn of(build: &Build) -> Result<Option<AlertSource>, AlertsError> {
+        let Some(file) = build.read_if_there::<AlertsFile>(FILE)? else {
+            return Ok(None);
+        };
         let identifier = |name: &str| {
             name.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_')
                 && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
@@ -146,13 +148,13 @@ impl AlertSource {
             text: file.daily.clone(),
             source,
         })?;
-        Ok(AlertSource {
+        Ok(Some(AlertSource {
             clusters: file.cluster,
             names: file.names,
             series: file.series,
             to: file.to,
             daily,
-        })
+        }))
     }
 
     /// The address told of alerts, as `co msg send` addresses it.

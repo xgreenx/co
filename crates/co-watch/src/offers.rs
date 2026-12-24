@@ -279,9 +279,7 @@ impl<G, J: Judges> Offers<G, J> {
         let Some(head) = head else {
             return Ok(Some(WHOLE));
         };
-        self.sending
-            .merge_moved(pr, head)
-            .map_err(|e| Refusal::new(e.to_string()))?;
+        self.sending.merge_moved(pr, head)?;
         let Some(line) = line.filter(|line| line.sha == head.as_str()) else {
             return Ok(Some(WHOLE));
         };

@@ -12,7 +12,7 @@ use super::{QuestionError, Questioning, Scene};
 use crate::question::Asking;
 
 /// Whose a question is to answer.
-pub(super) enum Answerer {
+pub(crate) enum Answerer {
     /// The next role of its asker's chain, or its topic's owner.
     Member,
     /// The owner, with what makes it so where that is not one of its answers.
@@ -21,7 +21,7 @@ pub(super) enum Answerer {
 
 impl Questioning {
     /// Whose `ask` is to answer by what it names; refused where it names a decision that keeps nothing there.
-    pub(super) fn answerer(&self, scene: &Scene, ask: &Asking) -> Result<Answerer, Refusal> {
+    pub(crate) fn answerer(&self, scene: &Scene, ask: &Asking) -> Result<Answerer, Refusal> {
         if let Some(id) = ask.kept_by {
             self.kept(scene, ask, id)?;
             return Ok(Answerer::Owner(Some(His::Decision(id))));
@@ -39,8 +39,8 @@ impl Questioning {
     /// Refused unless the decision `id` holds where `ask` is asked and keeps something for the owner.
     fn kept(&self, scene: &Scene, ask: &Asking, id: DecisionId) -> Result<(), Refusal> {
         let refused = |why: String| QuestionError::NotKept { id, why };
-        let ledger = Ledger::of(&*self.store).map_err(|e| Refusal::new(e.to_string()))?;
-        let projects = Projects::of(&self.build).map_err(|e| Refusal::new(e.to_string()))?;
+        let ledger = Ledger::of(&*self.store)?;
+        let projects = Projects::of(&self.build)?;
         let today = self.sending.clock.now().to_zoned(TimeZone::UTC).date();
         let holding = ledger.holding(&scene.task, &projects, &Moment::at(&*self.store, today));
         let decision = holding

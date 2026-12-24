@@ -9,6 +9,7 @@ mod busy;
 mod by_itself;
 mod change;
 mod decided;
+mod fence;
 mod findings;
 mod fixture;
 mod handover;
