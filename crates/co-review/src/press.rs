@@ -2,7 +2,7 @@
 //! and what stops it.
 
 use co_core::company::OWNER;
-use co_core::{Critical, PullRequestRef, Refusal, Ruling, Sha};
+use co_core::{Critical, PullRequestRef, Ruling};
 use co_github::{Carry, FileDiff, Gh, GitHub, MergeMethod, MergeStatus};
 use co_messages::button::fixed::{Fixed, Look};
 use co_messages::button::{Act, Buttons, Doing, Shown, ShownPart};
@@ -37,7 +37,7 @@ impl<'a> Company<'a> {
         let standing = self.state(github, pr)?.standing;
         let request = MergeRequest {
             pr: pr.clone(),
-            sha: Self::head(pr, &standing.ci.head)?,
+            sha: standing.ci.head,
             joint: false,
             unnamed: None,
             read: None,
@@ -56,7 +56,7 @@ impl<'a> Company<'a> {
         let standing = self.state(github, pr)?.standing;
         Ok(Act::Approve {
             pr: pr.clone(),
-            head: Self::head(pr, &standing.ci.head)?,
+            head: standing.ci.head,
         })
     }
 
@@ -89,11 +89,6 @@ impl<'a> Company<'a> {
             } => format!("{path}: {reason}"),
             other => other.to_string(),
         }
-    }
-
-    fn head(pr: &PullRequestRef, head: &str) -> Result<Sha, Refusal> {
-        head.parse()
-            .map_err(|e| Refusal::new(format!("GitHub names no commit {pr} ends at: {e}")))
     }
 
     /// Any act as the owner reads it before a press, from what `github` tells now. `carry` says which approves count

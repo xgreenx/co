@@ -3,7 +3,7 @@
 
 use std::path::Path;
 
-use co_core::{Assigned, MANAGER};
+use co_core::{Assigned, MANAGER, Sha};
 use co_fixtures::github::FakeGitHub;
 use co_review::company::{CompanyError, NewTask, Pin};
 use co_review::plan::{HandFile, Rewrite};
@@ -70,10 +70,10 @@ fn the_manager_of_an_open_task_opens_one_pinned_and_managing_it() -> Outcome {
     let task = open(&desk, "manager", PIN)?;
     assert_ne!(task.id, desk.task);
     assert_eq!(task.repos, [SECOND_REPO]);
-    assert_eq!(task.pin.as_deref(), Some(PIN));
+    assert_eq!(task.pin.as_ref().map(Sha::as_str), Some(PIN));
     assert_eq!(task.role_of(&member("manager")), Some(MANAGER));
     assert!(desk.store().text(&task.id, TaskFile::Intake)?.contains("Postcards"));
-    assert_eq!(desk.store().load(&task.id)?.pin.as_deref(), Some(PIN));
+    assert_eq!(desk.store().load(&task.id)?.pin.as_ref().map(Sha::as_str), Some(PIN));
     Ok(())
 }
 

@@ -132,7 +132,7 @@ impl OnGitHub for OnPull<'_> {
             let given = reviews.into_iter().find(|review| {
                 before.newest.is_none_or(|newest| review.id > newest)
                     && review.state == ReviewState::Approved
-                    && review.commit == self.head.as_str()
+                    && review.commit.as_ref() == Some(self.head)
                     && before.names(&review.author)
             });
             if let Some(review) = given {

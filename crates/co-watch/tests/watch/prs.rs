@@ -3,7 +3,7 @@
 use co_core::daemon::Serves as _;
 use co_core::{At, Clock, PrSettled, PrState, PullRequestRef};
 use co_fixtures::github::{Answer, Batch, FakeGitHub, ScriptedGh, ci_at};
-use co_fixtures::tasks::{AT, REPO, TaskFolder, URL, pull, session};
+use co_fixtures::tasks::{AT, REPO, TaskFolder, URL, commit_id, pull, session};
 use co_github::{Ci, RollupState, Settlement, Title};
 use co_messages::members::KeptStaff;
 use co_messages::messages::room::{Part, Room};
@@ -85,7 +85,7 @@ impl Board {
                 by: String::new(),
                 branch: "t010-board-prs".into(),
                 fork: false,
-                head: head.into(),
+                head: commit_id(head),
                 commit: None,
             };
             github.settled.insert(url.to_owned(), settlement);

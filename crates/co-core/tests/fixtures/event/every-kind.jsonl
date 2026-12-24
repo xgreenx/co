@@ -12,20 +12,22 @@
 {"v":1,"at":"2026-12-16T10:00:00+00:00","kind":"held","session":"local_s","url":"https://github.com/o/r/pull/1","until":"https://github.com/o/r/pull/2"}
 {"v":1,"at":"2026-12-16T10:00:00+00:00","kind":"tagged","session":"local_s","url":"https://github.com/o/r/pull/1","importance":"security","groups":[["security-auditor"],["architect","team-lead"]]}
 {"v":1,"at":"2026-12-16T10:00:00+00:00","kind":"untagged","session":"local_s","url":"https://github.com/o/r/pull/1","importance":"security"}
-{"v":1,"at":"2026-12-16T10:00:00+00:00","kind":"message","session":"local_s","subject":"https://github.com/o/r/pull/1","sha":"abc","role":"developer","required":[["developer"]],"name":"dev-1"}
-{"v":1,"at":"2026-12-16T10:00:00+00:00","kind":"verdict","session":"local_s","subject":"https://github.com/o/r/pull/1","sha":"abc","role":"developer","decision":"approve","checks":["build","covers:P-1"],"note":"note","required":[["developer"]],"name":"dev-1","base_sha":"def"}
+{"v":1,"at":"2026-12-16T10:00:00+00:00","kind":"message","session":"local_s","subject":"https://github.com/o/r/pull/1","sha":"abc0000000000000000000000000000000000000","role":"developer","required":[["developer"]],"name":"dev-1"}
+{"v":1,"at":"2026-12-16T10:00:00+00:00","kind":"verdict","session":"local_s","subject":"https://github.com/o/r/pull/1","sha":"abc0000000000000000000000000000000000000","role":"developer","decision":"approve","checks":["build","covers:P-1"],"note":"note","required":[["developer"]],"name":"dev-1","base_sha":"def0000000000000000000000000000000000000"}
 {"v":1,"at":"2026-12-16T10:00:00+00:00","kind":"verdict","session":"local_s","subject":"route","sha":null,"role":"architect","decision":"changes","checks":[],"note":"","required":[],"name":""}
-{"v":1,"at":"2026-12-16T10:00:00+00:00","kind":"verdict","session":"local_s","subject":"https://github.com/o/r/pull/1","sha":"abc","role":"developer","decision":"changes","checks":[],"note":"","required":[],"name":"","since":"0123","since_bytes":12}
+{"v":1,"at":"2026-12-16T10:00:00+00:00","kind":"verdict","session":"local_s","subject":"https://github.com/o/r/pull/1","sha":"abc0000000000000000000000000000000000000","role":"developer","decision":"changes","checks":[],"note":"","required":[],"name":"","since":"0123000000000000000000000000000000000000","since_bytes":12}
 {"v":1,"at":"2026-12-16T10:00:00+00:00","kind":"blocker","session":"local_s","id":"B-1","role":"developer","what":"tab\t quote\" slash\\ line  é 🙂 \u0001 del","to":"team-lead","options":["a","b"],"recommend":"a"}
 {"v":1,"at":"2026-12-16T10:00:00+00:00","kind":"resolved","session":"local_s","blocker":"B-1","decision":"a"}
-{"v":1,"at":"2026-12-16T10:00:00+00:00","kind":"pinned","session":"local_s","commit":"abc"}
+{"v":1,"at":"2026-12-16T10:00:00+00:00","kind":"pinned","session":"local_s","commit":"abc0000000000000000000000000000000000000"}
 {"v":1,"at":"2026-12-16T10:00:00+00:00","kind":"standing","session":"local_s"}
 {"v":1,"at":"2026-12-16T10:00:00+00:00","kind":"repos","session":"local_s","repos":["o/t"]}
 {"v":1,"at":"2026-12-16T10:00:00+00:00","kind":"repos-removed","session":"local_s","repos":["o/t"]}
-{"v":1,"at":"2026-12-16T10:00:00+00:00","kind":"granted","session":"local_s","subject":"https://github.com/o/r/pull/1","sha":"abc","entry":"e","words":"merge it","said":"2026-12-16T10:00:00+00:00","conversation":"conv"}
+{"v":1,"at":"2026-12-16T10:00:00+00:00","kind":"granted","session":"local_s","subject":"https://github.com/o/r/pull/1","sha":"abc0000000000000000000000000000000000000","entry":"e","words":"merge it","said":"2026-12-16T10:00:00+00:00","conversation":"conv"}
+{"v":1,"at":"2026-12-16T10:00:00+00:00","kind":"granted","session":"local_s","subject":"https://github.com/o/r/pull/1","sha":"","entry":"e","words":"merge it","said":"2026-12-16T10:00:00+00:00","conversation":"conv"}
 {"v":1,"at":"2026-12-16T10:00:00+00:00","kind":"dispatched","session":"local_s","subject":"dispatch:o/r/w.yml@main?a=1","entry":"e","window":"w"}
-{"v":1,"at":"2026-12-16T10:00:00+00:00","kind":"merged","session":"local_s","subject":"https://github.com/o/r/pull/1","sha":"abc","entry":""}
-{"v":1,"at":"2026-12-16T10:00:00+00:00","kind":"run-granted","session":"local_s","entry":"e/1","command":"gh repo create x","cwd":"/tmp","head":"h","tree":"t","until":"2026-12-16T10:00:00+00:00","words":"w","said":"2026-12-16T10:00:00+00:00","conversation":"conv"}
+{"v":1,"at":"2026-12-16T10:00:00+00:00","kind":"merged","session":"local_s","subject":"https://github.com/o/r/pull/1","sha":"abc0000000000000000000000000000000000000","entry":""}
+{"v":1,"at":"2026-12-16T10:00:00+00:00","kind":"run-granted","session":"local_s","entry":"e/1","command":"gh repo create x","cwd":"/tmp","head":"0000000000000000000000000000000000000000","tree":"t","until":"2026-12-16T10:00:00+00:00","words":"w","said":"2026-12-16T10:00:00+00:00","conversation":"conv"}
+{"v":1,"at":"2026-12-16T10:00:00+00:00","kind":"run-granted","session":"local_s","entry":"e/1","command":"gh repo create x","cwd":"/tmp","head":"","tree":"","until":"2026-12-16T10:00:00+00:00","words":"w","said":"2026-12-16T10:00:00+00:00","conversation":"conv"}
 {"v":1,"at":"2026-12-16T10:00:00+00:00","kind":"ran","session":"local_s","entry":"e/1"}
 {"v":1,"at":"2026-12-16T10:00:00+00:00","kind":"window-granted","session":"local_s","entry":"e","scopes":["o/r","o"],"until":"2026-12-16T10:00:00+00:00","words":"w","said":"2026-12-16T10:00:00+00:00","conversation":"conv","acts_only":true}
 {"v":1,"at":"2026-12-16T10:00:00+00:00","kind":"dispatch-started","session":"local_s","subject":"dispatch:o/r/w.yml@main?a=1","repo":"o/r","workflow":"w.yml","run":21474836480,"inputs":[["a","1"],["b","two words"]],"probe":7,"deletes":["aws_iam_role.a"]}

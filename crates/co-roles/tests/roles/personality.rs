@@ -5,6 +5,7 @@
 //! one. Where Python's hook replaced an edited or linked file in a folder already written, the verifying pass,
 //! `co roles sync` with no pin, does here.
 
+use co_fixtures::tasks::commit_id;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
@@ -22,7 +23,7 @@ use super::pinned::{CORE, Files, Pinned, merged};
 fn recorded(pin: &str) -> Task {
     Task {
         id: "T-0009".into(),
-        pin: Some(pin.into()),
+        pin: Some(commit_id(pin)),
         ..Task::default()
     }
 }
@@ -115,7 +116,7 @@ fn an_open_task_keeps_its_pin_after_a_bump_until_it_is_released() -> Outcome {
     let mut company = Pinned::open()?;
     let old_personality = company.commit.clone();
     let old = company.commit_company("cards one")?;
-    company.checkout().keep(&old, "T-0001")?;
+    company.checkout().keep(&commit_id(&old), "T-0001")?;
     let new_personality = company.bump("# Core, revised\n")?;
     company.commit_company("cards two")?;
     company.hook();
@@ -142,7 +143,7 @@ fn an_open_task_keeps_its_pin_after_a_bump_until_it_is_released() -> Outcome {
 fn a_task_pin_serves_the_prompts_committed_at_it_byte_for_byte() -> Outcome {
     let company = Pinned::open()?;
     let pinned = company.commit_company("cards")?;
-    company.checkout().keep(&pinned, "T-0001")?;
+    company.checkout().keep(&commit_id(&pinned), "T-0001")?;
     company.edit_roles("read = []", r#"read = [["each review", "roles/HABITS.md"]]"#)?;
     company.commit_company("a new read row on main")?;
     company.hook();
@@ -152,7 +153,10 @@ fn a_task_pin_serves_the_prompts_committed_at_it_byte_for_byte() -> Outcome {
         assert_eq!(fs::read_to_string(prompts.join(name))?, committed, "{name}");
     }
     assert!(!fs::read_to_string(prompts.join("developer.md"))?.contains("roles/HABITS.md"));
-    assert_eq!(TaskPin::new(&company.root, &pinned).drift()?, Vec::<String>::new());
+    assert_eq!(
+        TaskPin::new(&company.root, &commit_id(&pinned)).drift()?,
+        Vec::<String>::new()
+    );
     Ok(())
 }
 
@@ -160,7 +164,7 @@ fn a_task_pin_serves_the_prompts_committed_at_it_byte_for_byte() -> Outcome {
 fn a_kept_personality_sha_from_before_task_pins_is_dropped_with_a_note() -> Outcome {
     let company = Pinned::open()?;
     company.commit_company("cards")?;
-    company.checkout().keep(&company.commit, "T-0003")?;
+    company.checkout().keep(&commit_id(&company.commit), "T-0003")?;
     let out = company.hook();
     let short = &company.commit[..7];
     assert!(
@@ -174,7 +178,7 @@ fn a_kept_personality_sha_from_before_task_pins_is_dropped_with_a_note() -> Outc
 #[test]
 fn a_brief_for_a_role_the_task_pin_has_no_prompt_for_is_refused_with_the_reason() -> Outcome {
     let company = Pinned::open()?;
-    let pin = TaskPin::resolve(&company.root, &company.commit_company("cards")?, &merged)?;
+    let pin = TaskPin::resolve(&company.root, &commit_id(&company.commit_company("cards")?), &merged)?;
     pin.require(&["developer", "reviewer"])?;
     let refused = pin
         .require(&["architect"])
@@ -183,7 +187,7 @@ fn a_brief_for_a_role_the_task_pin_has_no_prompt_for_is_refused_with_the_reason(
         .unwrap_or_default();
     let reason = format!("the task's pin {} has no .claude/agents/architect.md", pin.short());
     assert!(refused.contains(&reason), "{refused}");
-    let unknown = TaskPin::resolve(&company.root, &"e".repeat(40), &merged);
+    let unknown = TaskPin::resolve(&company.root, &commit_id(&"e".repeat(40)), &merged);
     let unknown = unknown.err().map(|e| e.to_string()).unwrap_or_default();
     assert!(unknown.contains("not a commit of this repository"), "{unknown}");
     Ok(())
@@ -197,7 +201,7 @@ fn a_pin_off_origins_main_is_refused() -> Outcome {
     company.root.run(&["commit", "-q", "--allow-empty", "-m", "unreviewed"]);
     let side = company.root.run(&["rev-parse", "HEAD"]);
     company.root.run(&["checkout", "-q", "main"]);
-    match TaskPin::resolve(&company.root, &side, &merged) {
+    match TaskPin::resolve(&company.root, &commit_id(&side), &merged) {
         Err(e @ PersonalityError::NotMerged(_)) => {
             assert!(
                 e.to_string().contains(&format!("{side} is not on origin's main")),
@@ -220,7 +224,10 @@ fn a_pin_this_clone_lacks_is_fetched_from_origin_before_it_counts_as_unknown() -
     company
         .root
         .run(&["remote", "set-url", "origin", &upstream.display().to_string()]);
-    assert_eq!(TaskPin::resolve(&company.root, &later, &merged)?.commit, later);
+    assert_eq!(
+        TaskPin::resolve(&company.root, &commit_id(&later), &merged)?.commit,
+        commit_id(&later)
+    );
     Ok(())
 }
 
@@ -233,15 +240,15 @@ fn a_brief_or_sync_naming_another_pin_than_the_task_recorded_is_refused() -> Out
         root: &company.root,
         pin_state: &merged,
     };
-    let refused = pins.of(&pinned, Some(&recorded(&other)));
+    let refused = pins.of(&commit_id(&pinned), Some(&recorded(&other)));
     let refused = refused.err().map(|e| e.to_string()).unwrap_or_default();
     assert!(
         refused.contains(&format!("T-0009 is pinned at {other}, not {pinned}")),
         "{refused}"
     );
     let task = recorded(&pinned);
-    assert_eq!(pins.of(&pinned, Some(&task))?.commit, pinned);
-    assert_eq!(pins.of(&pinned, None)?.commit, pinned);
+    assert_eq!(pins.of(&commit_id(&pinned), Some(&task))?.commit, commit_id(&pinned));
+    assert_eq!(pins.of(&commit_id(&pinned), None)?.commit, commit_id(&pinned));
     Ok(())
 }
 
@@ -250,8 +257,8 @@ fn a_brief_or_sync_naming_another_pin_than_the_task_recorded_is_refused() -> Out
 fn a_pin_typed_in_capitals_is_the_same_pin() -> Outcome {
     let company = Pinned::open()?;
     let pinned = company.commit_company("cards")?;
-    let typed = TaskPin::resolve(&company.root, &pinned.to_uppercase(), &merged)?;
-    assert_eq!(typed, TaskPin::new(&company.root, &pinned));
+    let typed = TaskPin::resolve(&company.root, &commit_id(&pinned.to_uppercase()), &merged)?;
+    assert_eq!(typed, TaskPin::new(&company.root, &commit_id(&pinned)));
     Ok(())
 }
 
@@ -276,11 +283,11 @@ fn sync_keeps_a_pin_only_when_it_is_the_one_the_task_recorded() -> Outcome {
         root: &company.root,
         pin_state: &merged,
     };
-    let refused = pins.keep(&pinned, "T-0009", Some(&recorded(&other)));
+    let refused = pins.keep(&commit_id(&pinned), "T-0009", Some(&recorded(&other)));
     let refused = refused.err().map(|e| e.to_string()).unwrap_or_default();
     assert!(refused.contains(&format!("T-0009 is pinned at {other}")), "{refused}");
     assert!(company.checkout().kept()?.is_empty());
-    pins.keep(&pinned, "T-0009", Some(&recorded(&pinned)))?;
+    pins.keep(&commit_id(&pinned), "T-0009", Some(&recorded(&pinned)))?;
     let kept: Vec<(Sha, Vec<String>)> = company.checkout().kept()?.into_iter().collect();
     assert_eq!(kept, [(pinned.parse()?, vec!["T-0009".to_owned()])]);
     Ok(())
@@ -306,7 +313,7 @@ fn a_symlinked_export_folder_is_refused_and_its_target_untouched() -> Outcome {
 fn symlinks_inside_the_export_folder_are_replaced_never_followed() -> Outcome {
     let company = Pinned::open()?;
     let pinned = company.commit_company("cards")?;
-    company.checkout().keep(&pinned, "T-0001")?;
+    company.checkout().keep(&commit_id(&pinned), "T-0001")?;
     company.hook();
     let victim = company.victim()?;
     let folder = company.root.join(EXPORT);
@@ -325,7 +332,7 @@ fn symlinks_inside_the_export_folder_are_replaced_never_followed() -> Outcome {
         "{EXPORT}/{pinned}{PROMPTS}/zz.md is not a role prompt at {}",
         &pinned[..7]
     );
-    assert_eq!(TaskPin::new(&company.root, &pinned).drift()?, [stray]);
+    assert_eq!(TaskPin::new(&company.root, &commit_id(&pinned)).drift()?, [stray]);
     company.verify()?;
     assert!(!prompts.join("zz.md").is_symlink());
     victim.untouched()
@@ -407,7 +414,7 @@ fn committed_reads_every_pin_in_one_batch_and_fails_only_the_pin_without_its_fil
     company.edit_roles("read = []", r#"read = [["each review", "roles/HABITS.md"]]"#)?;
     let second = company.commit_company("a new read row on main")?;
     let unknown = "e".repeat(40);
-    let pins = [&first, &unknown, &second].map(|commit| TaskPin::new(&company.root, commit));
+    let pins = [&first, &unknown, &second].map(|commit| TaskPin::new(&company.root, &commit_id(commit)));
     let committed = TaskPin::committed(&company.root, &pins)?;
     assert_eq!(committed.len(), 3);
     for (commit, read) in [(&first, &committed[0]), (&second, &committed[2])] {
@@ -445,8 +452,8 @@ fn check_names_each_drift_once_however_many_pins_share_a_personality() -> Outcom
     let first = company.commit_company("cards")?;
     company.edit_roles("read = []", r#"read = [["each review", "roles/HABITS.md"]]"#)?;
     let second = company.commit_company("a new read row on main")?;
-    company.checkout().keep(&first, "T-0001")?;
-    company.checkout().keep(&second, "T-0002")?;
+    company.checkout().keep(&commit_id(&first), "T-0001")?;
+    company.checkout().keep(&commit_id(&second), "T-0002")?;
     company.hook();
     let core = company.root.join(EXPORT).join(&company.commit).join("agents/CORE.md");
     fs::set_permissions(&core, fs::Permissions::from_mode(0o644))?;

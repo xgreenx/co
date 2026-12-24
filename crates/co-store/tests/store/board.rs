@@ -1,7 +1,7 @@
 //! The task store as the company board reads it. Each case writes the events the company's commands write; the cases of
 //! `co task list` itself are co-cli's.
 
-use co_fixtures::tasks::{pull, subject};
+use co_fixtures::tasks::{commit_id, pull, subject};
 use std::collections::BTreeMap;
 use std::error::Error;
 use std::fs;
@@ -89,7 +89,7 @@ impl On<'_> {
     fn ballot(self, role: &str, decision: Decision) -> Verdict {
         Verdict {
             subject: subject(self.subject),
-            sha: self.sha.map(str::to_owned),
+            sha: self.sha.map(commit_id),
             role: role.into(),
             decision,
             checks: Vec::new(),
@@ -270,7 +270,7 @@ fn a_pr_shows_its_turn_missing_groups_and_rounds() {
         turn: Turn {
             who: Who::Reviewers,
             since: at("10:04"),
-            sha: Some(HEAD.into()),
+            sha: Some(commit_id(HEAD)),
             notify: vec![id("security-auditor")],
             missing: vec![strings(&["security-auditor"])],
             decide: Vec::new(),
@@ -280,7 +280,7 @@ fn a_pr_shows_its_turn_missing_groups_and_rounds() {
             seat("security-auditor", Seated::Waiting, &["security-auditor"]),
         ],
         rounds: vec![Round {
-            sha: Some(OLD.into()),
+            sha: Some(commit_id(OLD)),
             at: at("10:02"),
             by: strings(&["developer", "security-auditor"]),
         }],

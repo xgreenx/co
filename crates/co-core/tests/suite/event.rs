@@ -4,6 +4,7 @@
 //! escapes. A new kind adds its line; a line there never changes, since the logs keep it.
 
 use co_core::{Body, Decision, Event, EventError, Fix, Scope, Tags, Trigger, Verdict, json_lines};
+use co_fixtures::tasks::commit_id;
 use serde::Deserialize;
 
 #[derive(Deserialize)]
@@ -51,11 +52,12 @@ fn each_form_of_a_subject_comes_back_as_written() {
 }
 
 /// `fixtures/event/misnamed.jsonl`: a line of each kind that is on a pull request or another subject, with a link that
-/// names none. Each is passed over, so the rest of its log reads.
+/// names none, and one for each commit a kind names, with a text that names none. Each is passed over, so the rest of its
+/// log reads.
 ///
 /// Break: refuse such a line as any other that does not read, and the first ends its log.
 #[test]
-fn a_line_whose_link_names_nothing_is_passed_over() {
+fn a_line_whose_link_or_commit_names_nothing_is_passed_over() {
     for line in json_lines(include_str!("../fixtures/event/misnamed.jsonl")) {
         assert_eq!(Event::from_json(line).expect(line), None);
     }
@@ -111,7 +113,7 @@ fn a_known_kind_at_no_moment_is_refused() {
 /// `fixtures/event/unread-fields.jsonl`: verdicts as an older co wrote them, with the base branch, the pass, the run and
 /// the sha256 of a since-run's diff, which nothing reads. They read as before, an empty base tip as none.
 ///
-/// Break: read `base_sha` without `none_when_empty`, and a verdict with no base tip holds an empty one.
+/// Break: read `base_sha` without `none_when_empty`, and a verdict with no base tip is passed over.
 #[test]
 fn a_verdict_with_fields_nothing_reads_reads_without_them() {
     let read: Vec<_> = json_lines(include_str!("../fixtures/event/unread-fields.jsonl"))
@@ -122,9 +124,9 @@ fn a_verdict_with_fields_nothing_reads_reads_without_them() {
     assert_eq!(
         read,
         [
-            (Decision::Approve, Some("def".to_owned()), None, 0),
+            (Decision::Approve, Some(commit_id("def")), None, 0),
             (Decision::Changes, None, None, 0),
-            (Decision::Changes, None, Some("0123".to_owned()), 12),
+            (Decision::Changes, None, Some(commit_id("0123")), 12),
         ]
     );
 }
@@ -196,13 +198,8 @@ fn a_typed_verdict_reads_its_findings_and_what_it_read() {
     );
     assert_eq!((whole.read, whole.since_base), (Some(Scope::Whole), None));
     assert_eq!(
-        (
-            since.findings.len(),
-            since.read,
-            since.since_base.as_deref(),
-            since.since_bytes
-        ),
-        (0, Some(Scope::Since), Some("abc"), 12)
+        (since.findings.len(), since.read, since.since_base, since.since_bytes),
+        (0, Some(Scope::Since), Some(commit_id("abc")), 12)
     );
 }
 
@@ -210,7 +207,7 @@ fn a_typed_verdict_reads_its_findings_and_what_it_read() {
 /// writes the line it wrote before (`each_kind_comes_back_as_written`).
 #[test]
 fn a_typed_verdict_writes_its_findings_and_reads_back_equal() {
-    let line = r#"{"v":1,"at":"2026-12-17T10:00:00+00:00","kind":"verdict","session":"local_s","subject":"https://github.com/o/r/pull/1","sha":"abc","role":"developer","decision":"changes","checks":[],"note":"","required":[],"name":"","base_sha":"def","findings":[{"where":"src/a.rs:12","trigger":"realistic","fix":"small","rule":"D-122","text":"A finding."}],"read":"since","since_base":"abc","since_bytes":12}"#;
+    let line = r#"{"v":1,"at":"2026-12-17T10:00:00+00:00","kind":"verdict","session":"local_s","subject":"https://github.com/o/r/pull/1","sha":"abc0000000000000000000000000000000000000","role":"developer","decision":"changes","checks":[],"note":"","required":[],"name":"","base_sha":"def0000000000000000000000000000000000000","findings":[{"where":"src/a.rs:12","trigger":"realistic","fix":"small","rule":"D-122","text":"A finding."}],"read":"since","since_base":"abc0000000000000000000000000000000000000","since_bytes":12}"#;
     let event = Event::from_json(line).expect("reads").expect("a known kind");
     assert_eq!(event.to_json().expect("writes"), line);
 }

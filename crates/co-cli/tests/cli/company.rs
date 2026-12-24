@@ -21,7 +21,7 @@ use co_core::{
 use co_fixtures::github::FakeGitHub;
 use co_fixtures::member_name;
 use co_fixtures::name;
-use co_fixtures::tasks::{HEAD, REPO, TaskFolder, URL, pull, session};
+use co_fixtures::tasks::{HEAD, REPO, TaskFolder, URL, commit_id, pull, session};
 use co_fixtures::transcript::StopMark;
 use co_github::{Carry, Known};
 use co_messages::envelope::{
@@ -1863,7 +1863,7 @@ fn settled(printed: &str) -> Vec<&str> {
 fn a_verdict_at_an_earlier_commit_leaves_the_author_s_ask_open() {
     let earlier = "b".repeat(40);
     let mut desk = Desk::new();
-    desk.github.older.insert(URL.to_owned(), vec![earlier.clone()]);
+    desk.github.older.insert(URL.to_owned(), vec![commit_id(&earlier)]);
     desk.sent.1.lock().expect("the queue").open = vec![review_ask("M-0011", "developer", URL)];
     let printed = desk
         .verdict("peer", &[URL, "changes", "--sha", &earlier])

@@ -1,7 +1,7 @@
 //! Whose move a task waits on: at intake, at triage after its PR merged, at planning, at execution with no PR, and with
 //! a PR that waits on the manager alone.
 
-use co_fixtures::tasks::{pull, subject};
+use co_fixtures::tasks::{commit_id, pull, subject};
 use std::collections::BTreeSet;
 
 use co_core::company::{OWNER, OWNER_WORD};
@@ -48,7 +48,7 @@ fn required() -> Vec<Group> {
 fn verdict(url: &str, role: &str, decision: Decision) -> Verdict {
     Verdict {
         subject: subject(url),
-        sha: Some(HEAD.into()),
+        sha: Some(commit_id(HEAD)),
         role: role.into(),
         decision,
         checks: Vec::new(),
@@ -949,8 +949,8 @@ fn clarification_and_done_rest() {
 #[test]
 fn a_pr_whose_earlier_verdicts_github_does_not_tell_of_holds_the_task() {
     let earlier = Verdict {
-        sha: Some("b".repeat(40)),
-        base_sha: Some("c".repeat(40)),
+        sha: Some(commit_id(&"b".repeat(40))),
+        base_sha: Some(commit_id(&"c".repeat(40))),
         ..verdict(URL, "security-auditor", Decision::Approve)
     };
     let mut bodies = steps(&[Step::Execution]);

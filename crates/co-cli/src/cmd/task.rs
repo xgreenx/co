@@ -351,7 +351,7 @@ impl Command for TaskArgs {
                 let (task, pin) = new.write(&ctx.company, store)?;
                 let folder = store.root().join(&task.id);
                 ctx.out
-                    .write_all(format!("{}  {}  pinned at {}\n", task.id, folder.display(), pin.as_str()).as_bytes())
+                    .write_all(format!("{}  {}  pinned at {}\n", task.id, folder.display(), pin.commit()).as_bytes())
                     .map_err(|e| Refusal::new(format!("co task new: {e}")))?;
                 Ok(ExitCode::SUCCESS)
             }

@@ -1,5 +1,6 @@
 //! A review's typed findings: what one may name and hold, what each decision needs, and how the thread prints them.
 
+use co_fixtures::tasks::commit_id;
 use std::fs;
 use std::path::PathBuf;
 
@@ -171,7 +172,7 @@ fn the_findings_render_their_thread_text_and_keep_their_tags() -> Outcome {
 #[test]
 fn a_since_read_names_its_start_and_the_prior_judgements_come_last() -> Outcome {
     let doc = Doc::of("approve", &[]).after(&[FIXED]);
-    let text = Desk::new()?.load(&doc)?.text(Some("abc1234"), &[]);
+    let text = Desk::new()?.load(&doc)?.text(Some(&commit_id("abc1234")), &[]);
     assert!(
         text.starts_with("Since: abc1234, the head of my last verdict; this review read the change from there\n\n"),
         "{text}"

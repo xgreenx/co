@@ -2,7 +2,7 @@
 //! objectors and the team lead, at the head the thread holds; how far a reviewer's reads of the change since its own
 //! last verdict reach; and a manager's handover. Each case writes the events the company's commands write.
 
-use co_fixtures::tasks::{pull, subject};
+use co_fixtures::tasks::{commit_id, pull, subject};
 use std::collections::BTreeSet;
 use std::convert::Infallible;
 
@@ -10,7 +10,7 @@ use indexmap::{IndexMap, IndexSet};
 
 use co_core::{
     Assigned, At, Body, Created, Decision, Event, Fix, Joined, Message, PrLinked, PrOutside, PrSettled, PrState,
-    PullRequestRef, RouteName, Routed, Scope, StepTaken, Tags, Trigger, Unassigned, Verdict,
+    PullRequestRef, RouteName, Routed, Scope, Sha, StepTaken, Tags, Trigger, Unassigned, Verdict,
 };
 use co_fixtures::Suite;
 use co_fixtures::github::{Batch, FakeGitHub};
@@ -205,7 +205,7 @@ impl Case {
     fn verdict_as(&mut self, who: &str, role: &str, decision: Decision, on: On<'_>) -> &mut Case {
         let verdict = Verdict {
             subject: subject(on.subject),
-            sha: on.sha.map(str::to_owned),
+            sha: on.sha.map(commit_id),
             role: role.into(),
             decision,
             checks: Vec::new(),
@@ -228,7 +228,7 @@ impl Case {
     fn typed_verdict(&self, who: &str, sha: &str, decision: Decision, since: Option<(&str, u64)>) -> Verdict {
         Verdict {
             subject: subject(URL),
-            sha: Some(sha.into()),
+            sha: Some(commit_id(sha)),
             role: self.role(who),
             decision,
             checks: Vec::new(),
@@ -238,7 +238,7 @@ impl Case {
             base_sha: None,
             findings: Vec::new(),
             read: Some(if since.is_some() { Scope::Since } else { Scope::Whole }),
-            since_base: since.map(|(base, _)| base.to_owned()),
+            since_base: since.map(|(base, _)| commit_id(base)),
             since: None,
             since_bytes: since.map_or(0, |(_, bytes)| bytes),
             unled: false,
@@ -288,7 +288,9 @@ impl Case {
     /// The peer's ballot at [`SECOND`].
     fn peers_ballot(&self) -> Option<Verdict> {
         let task = self.task();
-        let Ok(ballots) = task.turns(&mut NoCarry).ballots(&subject(URL), Some(SECOND), None);
+        let Ok(ballots) = task
+            .turns(&mut NoCarry)
+            .ballots(&subject(URL), Some(&commit_id(SECOND)), None);
         ballots.get(&("local_peer", "developer")).map(|v| (*v).clone())
     }
 
@@ -301,7 +303,7 @@ impl Case {
     fn thread(&mut self, who: &str, sha: &str, required: &[&[&str]]) -> &mut Case {
         let message = Message {
             subject: subject(URL),
-            sha: sha.into(),
+            sha: commit_id(sha),
             role: self.role(who),
             required: groups(required),
             name: String::new(),
@@ -437,7 +439,7 @@ fn the_manager_decides_over_a_changes_where_the_company_has_no_team_lead() {
     let task = case.task();
     let Ok(overruled) = task
         .turns(&mut NoCarry)
-        .overruled(&pull(URL), HEAD, "local_peer", "developer");
+        .overruled(&pull(URL), &commit_id(HEAD), "local_peer", "developer");
     assert!(overruled.is_some());
     case.verdict("peer", Decision::Approve, on);
     assert_eq!(case.who(), (Who::Merge, ids(&["manager"])));
@@ -598,12 +600,12 @@ fn a_second_members_approval_does_not_lift_an_objection_of_the_same_position() {
     let task = case.task();
     let mut carry = NoCarry;
     let mut turns = task.turns(&mut carry);
-    let Ok(objectors) = turns.objectors(&pull(URL), Some(HEAD), None);
+    let Ok(objectors) = turns.objectors(&pull(URL), Some(&commit_id(HEAD)), None);
     assert_eq!(
         objectors,
         IndexSet::from([("local_security-auditor", "security-auditor")])
     );
-    let Ok(reviews) = turns.reviews(&pull(URL), Some(HEAD));
+    let Ok(reviews) = turns.reviews(&pull(URL), Some(&commit_id(HEAD)));
     assert_eq!(reviews["security-auditor"].decision, Decision::Approve);
 }
 
@@ -620,7 +622,9 @@ fn a_member_with_changes_in_two_seats_is_two_objectors_for_the_lead_to_decide() 
         case.verdict_as("manager", seat, Decision::Changes, On::pr(HEAD, EVERY_SEAT));
     }
     let task = case.task();
-    let Ok(objectors) = task.turns(&mut NoCarry).objectors(&pull(URL), Some(HEAD), None);
+    let Ok(objectors) = task
+        .turns(&mut NoCarry)
+        .objectors(&pull(URL), Some(&commit_id(HEAD)), None);
     assert_eq!(objectors.len(), 2, "{objectors:?}");
     let turn = case.turn(URL);
     assert_eq!(
@@ -688,7 +692,10 @@ fn rounds_list_each_head_sent_back_with_its_last_request_and_positions() {
         case.review(who, sha, decision);
     }
     let rounds = case.task().rounds(&pull(URL));
-    let read: Vec<(Option<&str>, &[String])> = rounds.iter().map(|r| (r.sha.as_deref(), r.by.as_slice())).collect();
+    let read: Vec<(Option<&str>, &[String])> = rounds
+        .iter()
+        .map(|r| (r.sha.as_ref().map(Sha::as_str), r.by.as_slice()))
+        .collect();
     let sent_back = ["security-auditor".to_owned(), "team-lead".to_owned()];
     assert_eq!(
         read,
@@ -710,7 +717,9 @@ fn a_changes_at_an_older_commit_takes_back_its_members_approve_at_the_head() {
     case.review("peer", HEAD, Decision::Approve);
     case.review("developer", HEAD, Decision::Approve);
     let task = case.task();
-    let Ok(ballots) = task.turns(&mut NoCarry).ballots(&subject(URL), Some(HEAD), None);
+    let Ok(ballots) = task
+        .turns(&mut NoCarry)
+        .ballots(&subject(URL), Some(&commit_id(HEAD)), None);
     assert_eq!(
         ballots[&peer].decision,
         Decision::Approve,
@@ -720,13 +729,13 @@ fn a_changes_at_an_older_commit_takes_back_its_members_approve_at_the_head() {
     let task = case.task();
     let mut carry = NoCarry;
     let mut turns = task.turns(&mut carry);
-    let Ok(ballots) = turns.ballots(&subject(URL), Some(HEAD), None);
+    let Ok(ballots) = turns.ballots(&subject(URL), Some(&commit_id(HEAD)), None);
     assert_eq!(ballots[&peer].decision, Decision::Changes);
-    let Ok(objectors) = turns.objectors(&pull(URL), Some(HEAD), None);
+    let Ok(objectors) = turns.objectors(&pull(URL), Some(&commit_id(HEAD)), None);
     assert_eq!(objectors, IndexSet::from([peer]));
-    let Ok(reviews) = turns.reviews(&pull(URL), Some(HEAD));
+    let Ok(reviews) = turns.reviews(&pull(URL), Some(&commit_id(HEAD)));
     assert_eq!(reviews["developer"].decision, Decision::Changes);
-    let Ok(own) = turns.own(&pull(URL), Some(HEAD));
+    let Ok(own) = turns.own(&pull(URL), Some(&commit_id(HEAD)));
     assert_eq!(
         own.map(|v| v.decision),
         Some(Decision::Approve),
@@ -734,7 +743,9 @@ fn a_changes_at_an_older_commit_takes_back_its_members_approve_at_the_head() {
     );
     case.review("peer", HEAD, Decision::Approve);
     let task = case.task();
-    let Ok(objectors) = task.turns(&mut NoCarry).objectors(&pull(URL), Some(HEAD), None);
+    let Ok(objectors) = task
+        .turns(&mut NoCarry)
+        .objectors(&pull(URL), Some(&commit_id(HEAD)), None);
     assert!(objectors.is_empty(), "its approve at the head is the latest");
 }
 
@@ -746,8 +757,8 @@ fn a_changes_is_stale_at_a_head_pushed_after_it() {
     let task = case.task();
     let mut carry = NoCarry;
     let mut turns = task.turns(&mut carry);
-    let Ok(objectors) = turns.objectors(&pull(URL), Some(HEAD), None);
-    let Ok(reviews) = turns.reviews(&pull(URL), Some(HEAD));
+    let Ok(objectors) = turns.objectors(&pull(URL), Some(&commit_id(HEAD)), None);
+    let Ok(reviews) = turns.reviews(&pull(URL), Some(&commit_id(HEAD)));
     assert!(objectors.is_empty() && reviews.is_empty());
 }
 
@@ -758,7 +769,9 @@ fn a_changes_counts_at_a_head_the_thread_holds_by_a_message_alone() {
     case.thread("developer", HEAD, &[]);
     case.review("peer", OLD, Decision::Changes);
     let task = case.task();
-    let Ok(objectors) = task.turns(&mut NoCarry).objectors(&pull(URL), Some(HEAD), None);
+    let Ok(objectors) = task
+        .turns(&mut NoCarry)
+        .objectors(&pull(URL), Some(&commit_id(HEAD)), None);
     assert_eq!(objectors, IndexSet::from([("local_peer", "developer")]));
 }
 
@@ -770,7 +783,9 @@ fn a_changes_at_the_head_stands_whatever_its_member_says_of_an_older_commit() {
     for decision in [Decision::Changes, Decision::Approve] {
         case.review("peer", OLD, decision);
         let task = case.task();
-        let Ok(objectors) = task.turns(&mut NoCarry).objectors(&pull(URL), Some(HEAD), None);
+        let Ok(objectors) = task
+            .turns(&mut NoCarry)
+            .objectors(&pull(URL), Some(&commit_id(HEAD)), None);
         assert_eq!(objectors, IndexSet::from([("local_peer", "developer")]), "{decision:?}");
     }
 }
@@ -783,7 +798,7 @@ fn the_position_verdict_is_the_last_one_given_by_any_of_its_members() {
     case.review("aud2", HEAD, Decision::Changes);
     case.review("security-auditor", HEAD, Decision::Approve);
     let task = case.task();
-    let Ok(reviews) = task.turns(&mut NoCarry).reviews(&pull(URL), Some(HEAD));
+    let Ok(reviews) = task.turns(&mut NoCarry).reviews(&pull(URL), Some(&commit_id(HEAD)));
     assert_eq!(reviews["security-auditor"].decision, Decision::Approve);
 }
 
@@ -799,7 +814,9 @@ fn a_release_verdict_counts_at_its_commit_alone() {
         case.verdict_as("manager", "release-operator", decision, On::of(&release, sha, &[]));
     }
     let task = case.task();
-    let Ok(ballots) = task.turns(&mut NoCarry).ballots(&subject(&release), Some(HEAD), None);
+    let Ok(ballots) = task
+        .turns(&mut NoCarry)
+        .ballots(&subject(&release), Some(&commit_id(HEAD)), None);
     assert_eq!(
         ballots[&("local_manager", "release-operator")].decision,
         Decision::Approve
@@ -817,7 +834,7 @@ fn the_turn_stays_at_the_head_while_older_commits_are_spoken_of() {
         case.thread("security-auditor", sha, &[]);
         let turn = case.turn(URL);
         assert_eq!(
-            (turn.sha.as_deref(), turn.notify),
+            (turn.sha.as_ref().map(Sha::as_str), turn.notify),
             (Some(HEAD), ids(&["peer"])),
             "{sha}"
         );
@@ -829,11 +846,11 @@ fn the_turn_stays_at_the_head_while_older_commits_are_spoken_of() {
     case.verdict("developer", Decision::Approve, On::pr(&older, required));
     assert_eq!(
         case.turn(URL).sha,
-        Some(older.clone()),
+        Some(commit_id(&older)),
         "a commit that became the head later is the head"
     );
     case.verdict("developer", Decision::Approve, On::pr(HEAD, required));
-    assert_eq!(case.turn(URL).sha, Some(older), "the turn never moves back");
+    assert_eq!(case.turn(URL).sha, Some(commit_id(&older)), "the turn never moves back");
 }
 
 /// A finding a typed review names.
@@ -859,7 +876,7 @@ fn a_members_own_verdicts_in_its_role_come_oldest_first() {
     let mine: Vec<(Option<&str>, Decision)> = task
         .verdicts_of(&pull(URL), "local_peer", "developer")
         .into_iter()
-        .map(|v| (v.sha.as_deref(), v.decision))
+        .map(|v| (v.sha.as_ref().map(Sha::as_str), v.decision))
         .collect();
     assert_eq!(
         mine,
@@ -905,10 +922,12 @@ fn a_replaced_author_s_whole_read_starts_its_since_reads() {
     assert_eq!(case.peers_ballot().map(|v| v.since_base), None);
     case.typed("peer", SECOND, Decision::Approve, Some((FIRST, 1)));
     let task = case.task();
-    let Ok(ballots) = task.turns(&mut NoCarry).ballots(&subject(URL), Some(SECOND), None);
+    let Ok(ballots) = task
+        .turns(&mut NoCarry)
+        .ballots(&subject(URL), Some(&commit_id(SECOND)), None);
     let read: Vec<(&str, Option<&str>)> = ballots
         .iter()
-        .map(|((who, _), v)| (*who, v.since_base.as_deref()))
+        .map(|((who, _), v)| (*who, v.since_base.as_ref().map(Sha::as_str)))
         .collect();
     assert_eq!(read, [("local_peer", Some(FIRST))]);
 }
@@ -926,7 +945,7 @@ fn a_since_read_outside_its_chain_counts_for_nothing() {
     let ballot = case.peers_ballot().map(|v| (v.decision, v.since_base));
     assert_eq!(
         ballot,
-        Some((Decision::Approve, Some(FIRST.to_owned()))),
+        Some((Decision::Approve, Some(commit_id(FIRST)))),
         "since its own changes"
     );
 }
@@ -940,11 +959,11 @@ fn a_since_read_after_a_verdict_that_read_nothing_chains_from_the_last_typed_one
     case.review("peer", &mid, Decision::Approve);
     case.typed("peer", SECOND, Decision::Approve, Some((FIRST, 1)));
     let ballot = case.peers_ballot().map(|v| (v.read, v.since_base));
-    assert_eq!(ballot, Some((Some(Scope::Since), Some(FIRST.to_owned()))));
+    assert_eq!(ballot, Some((Some(Scope::Since), Some(commit_id(FIRST)))));
     case.typed("peer", SECOND, Decision::Approve, Some((&mid, 1)));
     assert_eq!(
         case.peers_ballot().and_then(|v| v.since_base),
-        Some(FIRST.to_owned()),
+        Some(commit_id(FIRST)),
         "a read since the plain approve's head counts on no ballot"
     );
 }
@@ -1018,13 +1037,18 @@ fn a_leads_since_read_approve_decides_no_other_members_changes() {
     let task = case.task();
     let mut carry = NoCarry;
     let mut turns = task.turns(&mut carry);
-    let Ok(overruled) = turns.overruled(&pull(URL), SECOND, "local_security-auditor", "security-auditor");
+    let Ok(overruled) = turns.overruled(
+        &pull(URL),
+        &commit_id(SECOND),
+        "local_security-auditor",
+        "security-auditor",
+    );
     assert_eq!(overruled, None);
-    let Ok(objectors) = turns.objectors(&pull(URL), Some(SECOND), None);
-    let Ok(reviews) = turns.reviews(&pull(URL), Some(SECOND));
+    let Ok(objectors) = turns.objectors(&pull(URL), Some(&commit_id(SECOND)), None);
+    let Ok(reviews) = turns.reviews(&pull(URL), Some(&commit_id(SECOND)));
     let lead = reviews["team-lead"];
-    assert_eq!(lead.since_base.as_deref(), Some(FIRST));
-    let Ok(fresh) = turns.fresh(&pull(URL), Some(SECOND), lead, &objectors);
+    assert_eq!(lead.since_base.as_ref().map(Sha::as_str), Some(FIRST));
+    let Ok(fresh) = turns.fresh(&pull(URL), Some(&commit_id(SECOND)), lead, &objectors);
     assert_eq!(fresh, objectors);
 }
 
@@ -1038,20 +1062,25 @@ fn a_since_run_an_older_co_recorded_decides_no_other_members_changes_and_still_c
     case.review("security-auditor", SECOND, Decision::Changes);
     let old = Verdict {
         read: None,
-        since: Some(FIRST.into()),
+        since: Some(commit_id(FIRST)),
         ..case.typed_verdict("team-lead", SECOND, Decision::Approve, None)
     };
     case.by("team-lead", old);
     let task = case.task();
     let mut carry = NoCarry;
     let mut turns = task.turns(&mut carry);
-    let Ok(reviews) = turns.reviews(&pull(URL), Some(SECOND));
+    let Ok(reviews) = turns.reviews(&pull(URL), Some(&commit_id(SECOND)));
     let lead = reviews["team-lead"];
-    assert_eq!(lead.since.as_deref(), Some(FIRST));
-    let Ok(overruled) = turns.overruled(&pull(URL), SECOND, "local_security-auditor", "security-auditor");
+    assert_eq!(lead.since.as_ref().map(Sha::as_str), Some(FIRST));
+    let Ok(overruled) = turns.overruled(
+        &pull(URL),
+        &commit_id(SECOND),
+        "local_security-auditor",
+        "security-auditor",
+    );
     assert_eq!(overruled, None);
-    let Ok(objectors) = turns.objectors(&pull(URL), Some(SECOND), None);
-    let Ok(fresh) = turns.fresh(&pull(URL), Some(SECOND), lead, &objectors);
+    let Ok(objectors) = turns.objectors(&pull(URL), Some(&commit_id(SECOND)), None);
+    let Ok(fresh) = turns.fresh(&pull(URL), Some(&commit_id(SECOND)), lead, &objectors);
     assert_eq!(fresh, objectors);
 }
 
@@ -1079,7 +1108,9 @@ fn the_old_managers_verdict_still_counts_at_its_head_after_a_handover() {
     let mut case = Case::new();
     case.verdict_as("manager", "manager", Decision::Approve, On::pr(HEAD, &[]));
     let task = case.hand_over().task();
-    let Ok(ballots) = task.turns(&mut NoCarry).ballots(&subject(URL), Some(HEAD), None);
+    let Ok(ballots) = task
+        .turns(&mut NoCarry)
+        .ballots(&subject(URL), Some(&commit_id(HEAD)), None);
     assert_eq!(ballots[&("local_manager", "manager")].decision, Decision::Approve);
 }
 
@@ -1131,7 +1162,9 @@ fn the_authors_own_changes_is_no_objection() {
     let mut case = Case::new();
     case.review("developer", HEAD, Decision::Changes);
     let task = case.task();
-    let Ok(objectors) = task.turns(&mut NoCarry).objectors(&pull(URL), Some(HEAD), None);
+    let Ok(objectors) = task
+        .turns(&mut NoCarry)
+        .objectors(&pull(URL), Some(&commit_id(HEAD)), None);
     assert!(objectors.is_empty());
 }
 
@@ -1175,7 +1208,7 @@ fn the_linking_members_changes_on_an_outside_pr_is_a_round() {
 fn ballots_fail_while_github_does_not_tell_whether_an_earlier_verdict_counts() {
     let mut case = Case::new();
     let earlier = Verdict {
-        base_sha: Some(FIRST.to_owned()),
+        base_sha: Some(commit_id(FIRST)),
         ..case.typed_verdict("security-auditor", OLD, Decision::Changes, None)
     };
     case.by("security-auditor", earlier);
@@ -1189,7 +1222,7 @@ fn ballots_fail_while_github_does_not_tell_whether_an_earlier_verdict_counts() {
     let ballots = case
         .task()
         .turns(&mut carry)
-        .ballots(&subject(URL), Some(HEAD), None)
+        .ballots(&subject(URL), Some(&commit_id(HEAD)), None)
         .map(|_| ());
     ballots.expect_err("GitHub told no base");
 }
@@ -1203,11 +1236,11 @@ struct OtherBase {
 impl Carries for OtherBase {
     type Error = Infallible;
 
-    fn heads(&mut self, _url: &PullRequestRef, _sha: &str) -> Result<Vec<String>, Infallible> {
+    fn heads(&mut self, _url: &PullRequestRef, _sha: &Sha) -> Result<Vec<Sha>, Infallible> {
         Ok(Vec::new())
     }
 
-    fn kept(&mut self, _url: &PullRequestRef, _sha: &str, _verdict: &Verdict) -> Result<bool, Infallible> {
+    fn kept(&mut self, _url: &PullRequestRef, _sha: &Sha, _verdict: &Verdict) -> Result<bool, Infallible> {
         Ok(false)
     }
 
@@ -1216,7 +1249,7 @@ impl Carries for OtherBase {
     }
 
     fn reads_on(&mut self, _url: &PullRequestRef, before: &Verdict, _after: &Verdict) -> Result<bool, Infallible> {
-        Ok(!(self.moved && before.sha.as_deref() == Some(FIRST)))
+        Ok(!(self.moved && before.sha.as_ref().map(Sha::as_str) == Some(FIRST)))
     }
 
     fn hold(&mut self, _held: bool) {}
@@ -1235,10 +1268,14 @@ fn an_approve_given_on_another_base_does_not_count_and_a_changes_does() {
     let roles =
         |ballots: IndexMap<(&str, &str), &Verdict>| ballots.into_values().map(|v| v.role.clone()).collect::<Vec<_>>();
     let mut carry = NoCarry;
-    let Ok(all) = task.turns(&mut carry).ballots(&subject(URL), Some(HEAD), None);
+    let Ok(all) = task
+        .turns(&mut carry)
+        .ballots(&subject(URL), Some(&commit_id(HEAD)), None);
     assert_eq!(roles(all), ["developer", "security-auditor"]);
     let mut carry = OtherBase { moved: false };
-    let Ok(left) = task.turns(&mut carry).ballots(&subject(URL), Some(HEAD), None);
+    let Ok(left) = task
+        .turns(&mut carry)
+        .ballots(&subject(URL), Some(&commit_id(HEAD)), None);
     assert_eq!(roles(left), ["security-auditor"]);
 }
 
@@ -1250,7 +1287,9 @@ fn an_approve_since_a_verdict_on_another_base_does_not_count_until_the_whole_is_
     let standing = |case: &Case| {
         let mut carry = OtherBase { moved: true };
         let task = case.task();
-        let Ok(ballots) = task.turns(&mut carry).ballots(&subject(URL), Some(SECOND), None);
+        let Ok(ballots) = task
+            .turns(&mut carry)
+            .ballots(&subject(URL), Some(&commit_id(SECOND)), None);
         ballots.into_values().map(|v| v.decision).collect::<Vec<_>>()
     };
     let mut case = Case::since();

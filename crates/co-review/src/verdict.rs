@@ -31,7 +31,7 @@ pub struct Judgment<'a> {
     /// Approve or changes; none for a typed review, whose findings hold it.
     pub decision: Option<Decision>,
     /// The judged commit; none for the route.
-    pub sha: Option<&'a str>,
+    pub sha: Option<&'a Sha>,
     /// The checks that passed.
     pub checks: &'a [String],
     /// The verdict's note.
@@ -181,9 +181,9 @@ pub struct Since<'a> {
     /// Its position.
     pub role: &'a str,
     /// The PR's head now.
-    pub head: &'a str,
+    pub head: &'a Sha,
     /// The base branch's tip, as GitHub read it with the head.
-    pub base_sha: &'a str,
+    pub base_sha: &'a Sha,
 }
 
 /// Why a reviewer reads no change since its own last verdict.
@@ -218,7 +218,7 @@ impl Refuses for Unmeasured {}
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SinceBase {
     /// The head of the reviewer's own last typed verdict.
-    pub sha: String,
+    pub sha: Sha,
     /// The change since, without what the PR only merged from its base.
     pub step: Step,
 }
@@ -229,19 +229,19 @@ impl Since<'_> {
     /// the base does not hold the one that verdict was given on, or the read passes the cap [`Task::since_refusal`] counts.
     pub fn measure(&self, task: &Task, clone: &Checkout) -> Result<SinceBase, Unmeasured> {
         let mine = task.verdicts_of(self.pr, self.member, self.role);
-        let Some(last) = mine.into_iter().rev().find(|v| v.read.is_some()) else {
+        let last = mine.into_iter().rev().find(|v| v.read.is_some());
+        let Some((last, since)) = last.and_then(|last| Some((last, last.sha.clone()?))) else {
             return Err(Unmeasured::NoVerdict {
                 role: self.role.to_owned(),
                 url: self.pr.to_string(),
             });
         };
-        let since = last.sha.clone().unwrap_or_default();
         let read = SinceRead {
             role: self.role,
             since: &since,
             head: self.head,
             base_sha: self.base_sha,
-            read_on: last.base_sha.as_deref(),
+            read_on: last.base_sha.as_ref(),
         };
         let measured = clone.measure(&read)?;
         let size = SinceSize {
@@ -352,7 +352,7 @@ impl Company<'_> {
     /// its answers, a failure among them (`Carries::hold`), so no other co command waits on GitHub. A failure stops no
     /// verdict: only one that rests on an earlier verdict is refused. A task that does not read asks nothing: the write
     /// refuses it.
-    fn warm(&mut self, task_id: &str, pr: &PullRequestRef, sha: Option<&str>) {
+    fn warm(&mut self, task_id: &str, pr: &PullRequestRef, sha: Option<&Sha>) {
         let Ok(task) = self.store.load(task_id) else {
             return;
         };
@@ -438,14 +438,13 @@ impl Company<'_> {
             }
             _ => {}
         }
-        let judged = match (subject, asked.sha.map(str::parse::<Sha>)) {
+        let sha = match (subject, asked.sha) {
             (Subject::Route, _) => None,
-            (_, Some(Ok(sha))) => Some(sha),
-            _ => {
+            (_, Some(sha)) => Some(sha),
+            (_, None) => {
                 return Err(Refusal::new("name the judged commit as a full 40-character sha: --sha <sha>").into());
             }
         };
-        let sha = judged.as_ref().map(Sha::as_str);
         let pr = subject.pull_request().map(|url| OnPr { url, live: asked.live });
         let task = match pr {
             Some(on_pr) => self.inherited(write, task, on_pr.url)?,
@@ -460,9 +459,8 @@ impl Company<'_> {
         if seated
             && asked.typed.is_none()
             && asked.decision == Some(Decision::Approve)
-            && let Some(on_pr) = pr
+            && let Some((on_pr, sha)) = pr.zip(sha)
         {
-            let sha = sha.unwrap_or_default();
             seated = task
                 .turns(self.carry.as_mut())
                 .overruled(on_pr.url, sha, &member, &role)?
@@ -471,10 +469,9 @@ impl Company<'_> {
         let mut text = asked.text.map(str::to_owned);
         let (mut tags, mut read, mut since): (Vec<Tags>, Option<Scope>, Option<SinceBase>) = (Vec::new(), None, None);
         if asked.typed.is_some() || seated {
-            let Some(on_pr) = pr else {
+            let Some((on_pr, sha)) = pr.zip(sha) else {
                 return Err(Refusal::new("--findings names a review of a PR.").into());
             };
-            let sha = sha.unwrap_or_default();
             let Some(typed) = asked.typed else {
                 return Err(Refusal::new(format!(
                     "the {role} review is typed fields: write them to a file and record `co verdict {task_id} {subject} \
@@ -529,7 +526,7 @@ impl Company<'_> {
             }
             tags = typed.tags();
             read = Some(typed.read());
-            let rendered = typed.text(since.as_ref().map(|base| base.sha.as_str()), &said);
+            let rendered = typed.text(since.as_ref().map(|base| &base.sha), &said);
             self.clean(&rendered)?;
             text = Some(rendered);
         }
@@ -541,12 +538,12 @@ impl Company<'_> {
             let in_thread = task.thread(subject).iter().any(|entry| entry.sha() == Some(sha));
             required = on_pr.groups(sha, in_thread)?;
             // The base a verdict at the live head was given on; GitHub's answer for another commit does not say.
-            base_sha = on_pr.base_at(sha).map(str::to_owned);
+            base_sha = on_pr.base_at(sha).cloned();
         }
         let (since_base, since_bytes) = since.map_or((None, 0), |base| (Some(base.sha), base.step.diff.len() as u64));
         let body = Verdict {
             subject: subject.clone(),
-            sha: sha.map(str::to_owned),
+            sha: sha.cloned(),
             role,
             decision,
             checks: asked.checks.to_vec(),

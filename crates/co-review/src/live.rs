@@ -4,7 +4,7 @@
 use std::collections::BTreeSet;
 use std::path::Path;
 
-use co_core::{Config, Decision, GateName, Group, PrSettled, PrState, PullRequestRef, Refusal, ShortSha as _};
+use co_core::{Config, Decision, GateName, Group, PrSettled, PrState, PullRequestRef, Refusal, Sha, ShortSha as _};
 use co_github::GitHub;
 use co_store::task::Task;
 
@@ -12,7 +12,7 @@ use co_store::task::Task;
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Live {
     /// Its head.
-    pub head: String,
+    pub head: Sha,
     /// Open, merged or closed, read with the head.
     pub state: PrState,
     /// What the record is held against.
@@ -25,7 +25,7 @@ pub enum Read {
     /// The PR at its head, which the record names.
     Head(AtHead),
     /// The PR's commits, for a record at another one than the head.
-    Commits(BTreeSet<String>),
+    Commits(BTreeSet<Sha>),
 }
 
 /// A PR at its head.
@@ -35,7 +35,7 @@ pub struct AtHead {
     /// when it is read.
     pub required: Vec<Group>,
     /// The base branch's tip; none where GitHub does not say it.
-    pub base_sha: Option<String>,
+    pub base_sha: Option<Sha>,
     /// Every path it changes.
     pub files: Vec<String>,
 }
@@ -43,17 +43,17 @@ pub struct AtHead {
 impl Live {
     /// The PR as `github` has it for a record at `sha`, else at its head: its commits when `sha` names another one;
     /// none when GitHub does not answer.
-    pub fn read(github: &impl GitHub, config: &Config, pr: &PullRequestRef, sha: Option<&str>) -> Option<Live> {
+    pub fn read(github: &impl GitHub, config: &Config, pr: &PullRequestRef, sha: Option<&Sha>) -> Option<Live> {
         let url = pr.to_string();
         let read = || {
             let got = github.pull_request(Some(&url), None, Path::new("."))?;
-            let read = if sha.is_some_and(|sha| sha != got.head_sha) {
-                Read::Commits(github.pr_commits(pr)?.into_iter().map(String::from).collect())
+            let read = if sha.is_some_and(|sha| *sha != got.head_sha) {
+                Read::Commits(github.pr_commits(pr)?.into_iter().collect())
             } else {
                 let files = github.changed_files(&got)?;
                 Read::Head(AtHead {
                     required: config.required(&pr.repo, &files, GateName::Merge, &[]),
-                    base_sha: Some(got.base_sha).filter(|tip| !tip.is_empty()),
+                    base_sha: got.base_sha,
                     files,
                 })
             };
@@ -71,9 +71,9 @@ impl Live {
     }
 
     /// The PR at its head, for a record at `sha`; none when that is another commit.
-    fn at(&self, sha: &str) -> Option<&AtHead> {
+    fn at(&self, sha: &Sha) -> Option<&AtHead> {
         match &self.read {
-            Read::Head(head) if self.head == sha => Some(head),
+            Read::Head(head) if self.head == *sha => Some(head),
             Read::Head(_) | Read::Commits(_) => None,
         }
     }
@@ -101,7 +101,7 @@ pub(crate) struct OnPr<'a> {
 impl<'a> OnPr<'a> {
     /// The PR as GitHub has it, when the record names its live head; refused for an approve or a typed review of any
     /// other commit, or when GitHub did not answer.
-    pub fn at_head(&self, sha: &str, decision: Decision) -> Result<&'a AtHead, Refusal> {
+    pub fn at_head(&self, sha: &Sha, decision: Decision) -> Result<&'a AtHead, Refusal> {
         let Some(live) = self.live else {
             return Err(Refusal::new(format!(
                 "GitHub did not answer, so the live head of {} is unknown: the {decision} is not recorded. Run it \
@@ -127,7 +127,7 @@ impl<'a> OnPr<'a> {
 
     /// The review groups a record at `sha` carries: those of the live head, none at another commit, which must be
     /// one of the PR's or one its thread holds an entry at (`in_thread`).
-    pub fn groups(&self, sha: &str, in_thread: bool) -> Result<Vec<Group>, Refusal> {
+    pub fn groups(&self, sha: &Sha, in_thread: bool) -> Result<Vec<Group>, Refusal> {
         if let Some(head) = self.live.and_then(|live| live.at(sha)) {
             return Ok(head.required.clone());
         }
@@ -146,7 +146,7 @@ impl<'a> OnPr<'a> {
 
     /// The base tip a verdict at `sha` was given on: GitHub's answer when `sha` is the live head, none for another
     /// commit, whose base it does not say.
-    pub(crate) fn base_at(&self, sha: &str) -> Option<&str> {
-        self.live?.at(sha)?.base_sha.as_deref()
+    pub(crate) fn base_at(&self, sha: &Sha) -> Option<&Sha> {
+        self.live?.at(sha)?.base_sha.as_ref()
     }
 }

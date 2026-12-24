@@ -5,9 +5,9 @@
 use std::cell::Cell;
 use std::time::Duration;
 
-use co_core::{Decision, PullRequestRef, Verdict};
+use co_core::{Decision, PullRequestRef, Sha, Verdict};
 use co_fixtures::github::FakeGitHub;
-use co_fixtures::tasks::{HEAD, URL, verdict_of};
+use co_fixtures::tasks::{HEAD, URL, commit_id, verdict_of};
 use co_github::carry::FRESH;
 use co_github::{Carry, CarryError, Compare, Known};
 use co_review::verdict::Judgment;
@@ -57,11 +57,11 @@ impl<'g> Watched<'g> {
 impl Carries for Watched<'_> {
     type Error = CarryError;
 
-    fn heads(&mut self, url: &PullRequestRef, sha: &str) -> Result<Vec<String>, CarryError> {
+    fn heads(&mut self, url: &PullRequestRef, sha: &Sha) -> Result<Vec<Sha>, CarryError> {
         self.read(|carry| carry.heads(url, sha))
     }
 
-    fn kept(&mut self, url: &PullRequestRef, sha: &str, verdict: &Verdict) -> Result<bool, CarryError> {
+    fn kept(&mut self, url: &PullRequestRef, sha: &Sha, verdict: &Verdict) -> Result<bool, CarryError> {
         self.read(|carry| carry.kept(url, sha, verdict))
     }
 
@@ -87,8 +87,8 @@ impl Carries for Watched<'_> {
 /// no answer is kept on disk, and the write waits longer than `FRESH` for the lock.
 fn read_under_lock(earlier: Verdict, key: &str, decision: Decision, sha: &str) -> Outcome<usize> {
     let mut bench = Bench::shipped()?;
-    bench.github.prs.get_mut(URL).ok_or("PR 9 on GitHub")?.base_sha = TIP.into();
-    bench.github.older.insert(URL.into(), vec![OLD.into()]);
+    bench.github.prs.get_mut(URL).ok_or("PR 9 on GitHub")?.base_sha = Some(commit_id(TIP));
+    bench.github.older.insert(URL.into(), vec![commit_id(OLD)]);
     bench.github.parents_fail = true;
     bench.github.compare_any = Some(Compare {
         files: Vec::new(),
@@ -110,10 +110,10 @@ fn read_under_lock(earlier: Verdict, key: &str, decision: Decision, sha: &str) -
         store,
         under_lock: &under_lock,
     };
-    let live = bench.live(sha);
+    let live = bench.live(&commit_id(sha));
     bench.carried(key, Box::new(watched)).verdict(&Judgment {
         decision: Some(decision),
-        sha: Some(sha),
+        sha: Some(&commit_id(sha)),
         note: "read",
         live: live.as_ref(),
         ..bench.ask()
@@ -128,8 +128,8 @@ fn read_under_lock(earlier: Verdict, key: &str, decision: Decision, sha: &str) -
 #[test]
 fn a_verdict_at_the_live_head_reads_github_before_the_store_lock_and_none_under_it() -> Outcome {
     let earlier = Verdict {
-        sha: Some(OLD.into()),
-        base_sha: Some(TIP.into()),
+        sha: Some(commit_id(OLD)),
+        base_sha: Some(commit_id(TIP)),
         ..verdict_of("developer", Decision::Approve)
     };
     assert_eq!(read_under_lock(earlier, "developer", Decision::Approve, HEAD)?, 0);

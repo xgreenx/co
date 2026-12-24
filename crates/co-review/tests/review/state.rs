@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 use co_core::{At, Decision, PrState, Verdict};
 use co_fixtures::github::{ALL_METHODS, FakeGitHub, ci_at};
 use co_fixtures::pr;
-use co_fixtures::tasks::{HEAD, URL, verdict_of};
+use co_fixtures::tasks::{HEAD, URL, commit_id, verdict_of};
 use co_github::{Activity, Ci, Login, MergeState, MergeStatus, Note, ReviewDecision, RollupState};
 
 use crate::fixture::{Desk, Outcome, Refused, Told};
@@ -98,7 +98,7 @@ fn a_passing_pr_prints_one_short_block() -> Outcome {
 fn each_reviewers_last_verdict_names_the_head_it_judged() -> Outcome {
     let desk = Desk::open()?;
     let older = Verdict {
-        sha: Some(OLDER.to_owned()),
+        sha: Some(commit_id(OLDER)),
         ..verdict_of("security-auditor", Decision::Approve)
     };
     desk.write_as("security-auditor", older)?;

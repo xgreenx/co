@@ -1,5 +1,6 @@
 //! `page.tasks`: a task's pull requests, decisions and blockers, and what it says when a file cannot be read.
 
+use co_fixtures::tasks::commit_id;
 use std::fs::{self, Permissions};
 use std::os::unix::fs::PermissionsExt as _;
 
@@ -18,7 +19,7 @@ const HEAD: &str = "0123456789abcdef0123456789abcdef01234567";
 
 fn approve(role: &str) -> Body {
     Verdict {
-        sha: Some(HEAD.into()),
+        sha: Some(commit_id(HEAD)),
         role: role.into(),
         decision: Decision::Approve,
         required: vec![vec!["reviewer".to_owned()]],

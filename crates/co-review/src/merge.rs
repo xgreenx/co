@@ -290,7 +290,7 @@ impl State {
         let last = self.reviews.iter().flat_map(|(_, verdicts)| verdicts);
         let named: Vec<String> = last
             .filter(|verdict| verdict.decision == Decision::Changes && !seen(verdict.at))
-            .map(|verdict| match verdict.sha == self.standing.ci.head {
+            .map(|verdict| match verdict.sha.as_ref() == Some(&self.standing.ci.head) {
                 true => format!("{} {} at this head", verdict.role, verdict.by),
                 false => format!("{} {} at an older head", verdict.role, verdict.by),
             })
@@ -302,7 +302,9 @@ impl State {
     fn held(&self) -> bool {
         let mut last = self.reviews.iter().flat_map(|(_, verdicts)| verdicts);
         last.any(|verdict| {
-            verdict.role == MANAGER && verdict.decision == Decision::Changes && verdict.sha == self.standing.ci.head
+            verdict.role == MANAGER
+                && verdict.decision == Decision::Changes
+                && verdict.sha.as_ref() == Some(&self.standing.ci.head)
         })
     }
 
@@ -310,7 +312,7 @@ impl State {
     pub(crate) fn left(&self, pr: &PullRequestRef, head: &Sha) -> Option<String> {
         let Standing { ci, merge, .. } = &self.standing;
         match merge.state {
-            PrState::Open if ci.head == head.as_str() => None,
+            PrState::Open if ci.head == *head => None,
             PrState::Open => Some(format!("{pr} is at {}, not {head}: read what changed first.", ci.head)),
             PrState::Merged | PrState::Closed => Some(format!("{pr} is {}.", merge.state)),
         }
@@ -461,7 +463,7 @@ impl Company<'_> {
         }
         let changes = self.reviews(pr)?.into_iter().flat_map(|(_, verdicts)| verdicts);
         let mut stops = changes.filter(|verdict| {
-            let held = verdict.role == MANAGER && verdict.sha == sha.as_str();
+            let held = verdict.role == MANAGER && verdict.sha.as_ref() == Some(sha);
             let read = look.is_some_and(|look| verdict.at < look);
             verdict.decision == Decision::Changes && (held || !read)
         });

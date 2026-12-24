@@ -34,18 +34,21 @@ impl Company<'_> {
             since,
             on_behalf,
         } = *asked;
+        let Some(base_sha) = &pr.base_sha else {
+            return Err(Refusal::new(format!("GitHub named no base commit of {}: ask again", pr.reference)).into());
+        };
         let unfetched = |why: ChangeError| match why {
             ChangeError::Missing { .. } | ChangeError::NoMergeBase { .. } => Refusal::new(format!(
                 "{why}: {}",
-                clone.fetch([pr.base_sha.as_str(), pr.head_sha.as_str()])
+                clone.fetch([base_sha.as_str(), pr.head_sha.as_str()])
             )),
             other => Refusal::of(other),
         };
-        let head = clone.resolve(&pr.head_sha).map_err(unfetched)?;
-        let tip = clone.resolve(&pr.base_sha).map_err(unfetched)?;
+        let head = clone.resolve(pr.head_sha.as_str()).map_err(unfetched)?;
+        let tip = clone.resolve(base_sha.as_str()).map_err(unfetched)?;
         let start = clone.merge_base(&tip, &head).map_err(unfetched)?;
         let mut lines = vec![
-            format!("base: {} {}", pr.base, pr.base_sha),
+            format!("base: {} {}", pr.base, base_sha),
             format!("head: {head}"),
             format!("merge base: {start}"),
         ];
@@ -60,8 +63,8 @@ impl Company<'_> {
                 pr: &pr.reference,
                 member,
                 role,
-                head: &head,
-                base_sha: &pr.base_sha,
+                head: &pr.head_sha,
+                base_sha,
             };
             match read.measure(task, clone) {
                 Ok(base) => {

@@ -7,7 +7,7 @@ use std::os::unix::fs::symlink;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use co_core::Build;
+use co_core::{Build, Sha};
 use co_fixtures::Prepared;
 use co_fixtures::github::Repo;
 use co_fixtures::roles::{ORG, REVIEWER, ROLES, THINKING};
@@ -23,11 +23,8 @@ const FIXTURE_PIN: &str = "cccccccccccccccccccccccccccccccccccccccc";
 pub(crate) const CORE: &str = "# Core\n\n- **LN-59** Answer first.\n";
 
 /// Whether a task pin is on origin's main, as `co roles` reads it.
-pub(crate) fn merged(root: &Path, commit: &str) -> Result<PinState, PinStateError> {
-    match commit.parse() {
-        Ok(commit) => Ok(Git::new("git").pin_state(root, &commit)?),
-        Err(_) => Ok(PinState::Unknown),
-    }
+pub(crate) fn merged(root: &Path, commit: &Sha) -> Result<PinState, PinStateError> {
+    Ok(Git::new("git").pin_state(root, commit)?)
 }
 
 /// A personality remote and a company checkout pinned to it.

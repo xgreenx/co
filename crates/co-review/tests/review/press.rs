@@ -6,7 +6,7 @@ use co_core::company::{OWNER, OWNER_LOGIN};
 use co_core::{Build, Decision, MergesWithoutOwner, PrLinked, PrState, PullRequestRef, Verdict};
 use co_fixtures::github::FakeGitHub;
 use co_fixtures::pr;
-use co_fixtures::tasks::{HEAD, URL, pull, verdict_of};
+use co_fixtures::tasks::{HEAD, URL, commit_id, pull, verdict_of};
 use co_github::{Login, MergeMethod, MergeStatus, ReviewDecision, ReviewState, RollupState};
 use co_messages::button::fixed::Look;
 use co_messages::button::{Act, Buttons, Shown};
@@ -107,7 +107,7 @@ fn an_approve_counts_on_its_base_and_past_a_merge_of_main() -> Outcome {
     ] {
         let desk = Desk::open()?;
         let given = Verdict {
-            sha: Some(sha.to_owned()),
+            sha: Some(commit_id(sha)),
             ..approve(URL, "team-lead", &["team-lead"])
         };
         desk.write_as("team-lead", given)?;
@@ -199,7 +199,10 @@ fn an_owner_approves_no_pull_request_of_their_own() -> Outcome {
 fn neither_has_a_button_at_another_commit_or_once_it_is_closed() -> Outcome {
     let desk = Desk::open()?;
     for (github, says) in [
-        (with(|ci, _, _| ci.head = "b".repeat(40))?, "read what changed first"),
+        (
+            with(|ci, _, _| ci.head = commit_id(&"b".repeat(40)))?,
+            "read what changed first",
+        ),
         (with(|_, merge, _| merge.state = PrState::Closed)?, "is closed"),
     ] {
         for act in [merge(MergeMethod::Squash, true)?, approval()?] {

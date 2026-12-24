@@ -9,9 +9,10 @@ use co_cli::cmd::msg::{
 };
 use co_core::company::OWNER;
 use co_core::daemon::{Daemon, Reply, Request, Route, Socket, Stamp, StoreId, Unanswered};
-use co_core::{Build, CompanySession, Config, Group, Home, MergeTable, PullRequestRef, Refusal};
+use co_core::{Build, CompanySession, Config, Group, Home, MergeTable, PullRequestRef, Refusal, Sha};
 use co_fixtures::github::{Batch, FakeGitHub, REPO, Repo as _, ci_at};
 use co_fixtures::store::GitStore;
+use co_fixtures::tasks::commit_id;
 use co_fixtures::{Program, company_session, member_name};
 use co_github::{Ci, GitHub, RollupState};
 use co_messages::envelope::{
@@ -155,7 +156,7 @@ impl Member {
     /// The member, with `places` telling what each pull request lacks at a head.
     fn lacking(
         self,
-        places: impl Fn(&PullRequestRef, &str) -> Result<Option<Vec<Group>>, Refusal> + 'static,
+        places: impl Fn(&PullRequestRef, &Sha) -> Result<Option<Vec<Group>>, Refusal> + 'static,
     ) -> Member {
         Member {
             places: Box::new(places),
@@ -551,7 +552,7 @@ fn places_told(
     name: &str,
     text: &str,
     joint: bool,
-    places: impl Fn(&PullRequestRef, &str) -> Result<Option<Vec<Group>>, Refusal> + 'static,
+    places: impl Fn(&PullRequestRef, &Sha) -> Result<Option<Vec<Group>>, Refusal> + 'static,
 ) -> (String, String) {
     let (repo, head, held) = merged_main_then_main_moved();
     let later = repo.path().run(&["rev-parse", "refs/heads/main"]);
@@ -627,9 +628,8 @@ fn a_merge_line_goes_out_and_tells_its_author_alone_which_reviews_are_missing() 
         ),
     ];
     for (name, read, told) in cases {
-        let (manager, author) = places_told(name, "Reviewed.\n", false, move |pr, head| {
+        let (manager, author) = places_told(name, "Reviewed.\n", false, move |pr, _| {
             assert_eq!(*pr, part(7));
-            assert_eq!(head.len(), 40, "{head}");
             read()
         });
         assert_eq!(author, told, "{name}");
@@ -706,8 +706,8 @@ fn a_merge_line_says_how_the_required_checks_stand() {
         ("checks-unasked", |ci| ci.state = None, "none at this head", ""),
         (
             "checks-moved",
-            |ci| "77aa".clone_into(&mut ci.head),
-            "not read: the pull request is at 77aa",
+            |ci| ci.head = commit_id("77aa"),
+            "not read: the pull request is at 77aa000000000000000000000000000000000000",
             HELD,
         ),
     ];
