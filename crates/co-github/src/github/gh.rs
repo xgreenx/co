@@ -22,12 +22,12 @@ use crate::github::graphql::{
     ActivityRaw, BaseRaw, ChecksRaw, FILE, FileAt, HeadRaw, HistoryAt, MERGED, MergeStateRaw, MergedBelowRaw,
     SettledRaw, StateRaw,
 };
-use crate::github::listed::{Listed, ViewedPr};
+use crate::github::listed::ViewedPr;
 use crate::github::pause::{Pauses, Quota};
 use crate::github::process::{Run, Tool};
 use crate::github::pull_request::{
-    Activity, Base, Ci, Compare, FileDiff, GitHubReview, Head, LinkState, MergeMethods, MergeState, Merged, Note,
-    PostId, PrText, PullRequest, SearchHit, SearchKind, Settlement, WrittenBy,
+    Activity, Base, Ci, Compare, FileDiff, GitHubReview, Head, LinkState, MergeState, Merged, Note, PostId, PrText,
+    PullRequest, SearchHit, SearchKind, Settlement, WrittenBy,
 };
 use crate::github::reader::ReadTokens;
 use crate::github::rest::{
@@ -124,23 +124,6 @@ impl Gh {
             },
             ..self
         }
-    }
-
-    /// The repo's open PR whose head is `branch` of the repo itself; a fork's branch of that name heads another PR.
-    pub fn head_of(&self, repo: &Repo, branch: &str) -> Result<Option<PullRequestRef>> {
-        let found: Vec<Listed> = self.api.of(repo).json(&[
-            "pr",
-            "list",
-            "-R",
-            repo.as_str(),
-            "--head",
-            branch,
-            "--state",
-            "open",
-            "--json",
-            "url,isCrossRepository",
-        ])?;
-        Ok(found.into_iter().find(|pr| !pr.is_cross_repository).map(|pr| pr.url))
     }
 
     /// How the PR stands now, in one read.
@@ -253,27 +236,7 @@ impl GitHub for Gh {
     }
 
     fn merge_states(&self, prs: &[PullRequestRef]) -> Result<ByPr<MergeState>> {
-        let mut found = ByPr::new();
-        for (pr, raw) in self.api.pull_requests::<MergeStateRaw>(prs)? {
-            let into_default = raw.base_ref_name == raw.base_repository.default_branch_ref.name;
-            let stacked_on = if raw.state != PrState::Open || into_default {
-                None
-            } else {
-                self.head_of(&pr.repo, &raw.base_ref_name)?
-            };
-            let state = MergeState {
-                status: raw.merge_state_status,
-                decision: raw.review_decision,
-                rebaseable: raw.can_be_rebased,
-                state: raw.state,
-                stacked_on,
-                into_default,
-                methods: MergeMethods::from(&raw.base_repository),
-                by_itself: raw.auto_merge_request.is_some(),
-            };
-            found.insert(pr, state);
-        }
-        Ok(found)
+        self.api.each::<MergeStateRaw, _>(prs)
     }
 
     fn heads(&self, prs: &[PullRequestRef]) -> Result<ByPr<Head>> {

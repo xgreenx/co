@@ -13,7 +13,7 @@ pub use item::{Asked, Blocked, Item, Owner, Priority, Title};
 pub use store::{Approved, Project, Question};
 
 use co_core::company::{APP_LOGIN, BLOCKING_LABEL, OWNER_LOGIN, Setting};
-use co_core::{At, PullRequestRef, Refuses, SubjectError, pattern};
+use co_core::{At, PullRequestRef, Refuses, ScopedAnswer, SubjectError, pattern};
 use co_github::{GitHub, GitHubError, SearchKind};
 use co_store::roster::RosterError;
 use co_store::store::{Store, StoreError};
@@ -22,9 +22,8 @@ use jiff::Timestamp;
 use regex::Regex;
 use serde::Serialize;
 use std::collections::BTreeSet;
-use std::panic;
 use std::sync::LazyLock;
-use std::thread::{self, ScopedJoinHandle};
+use std::thread;
 use thiserror::Error;
 
 use self::company::Company;
@@ -142,7 +141,7 @@ impl Searches {
             let approved = scope.spawn(|| prs(APPROVED));
             let review = scope.spawn(|| prs(&REVIEW_REQUESTED));
             let blocking = found(SearchKind::Issues, &blocking);
-            let [first, second] = ours.map(Joined::joined);
+            let [first, second] = ours.map(ScopedAnswer::joined);
             Ok(Searches {
                 ours: [first?, second?],
                 approved: approved.joined()?,
@@ -150,18 +149,6 @@ impl Searches {
                 blocking: blocking?,
             })
         })
-    }
-}
-
-/// A scoped thread's answer, its panic going on in the thread that joins it.
-trait Joined<T> {
-    /// The thread's answer once it ended.
-    fn joined(self) -> T;
-}
-
-impl<T> Joined<T> for ScopedJoinHandle<'_, T> {
-    fn joined(self) -> T {
-        self.join().unwrap_or_else(|panicked| panic::resume_unwind(panicked))
     }
 }
 
