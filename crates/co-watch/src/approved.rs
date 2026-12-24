@@ -1,20 +1,22 @@
 //! Approved PRs still open: a PR whose last verdict at its head approves, with no `changes` standing, is told a day
 //! later with what it waits for, and once a week after that: to the managers where the owner merges, else to its task's
-//! lead. A PR that an open block of its task links waits on that block's word, and is not told until the block is
+//! lead. A member's hold on it stands there with who holds it, since when and why. A PR that an open block of its task links waits on that block's word, and is not told until the block is
 //! resolved.
 
 use std::collections::BTreeMap;
 use std::fmt;
-use std::ptr;
 use std::sync::Arc;
 use std::time::Duration;
+use std::{ptr, slice};
 
 use co_core::company::OWNER;
 use co_core::{Config, Decision, Group, MANAGER, MergeTable, PrState, PullRequestRef, Refusal, Ruling};
 use co_github::github::GitHub;
 use co_github::{ByPr, Carry, GitHubError, Head, Known, Login, MergeStatus};
-use co_messages::members::KeptStaff;
+use co_messages::members::{KeptStaff, Staff as _};
 use co_messages::messages::record::Wake;
+use co_messages::messages::room::Room;
+use co_messages::queue::HeldPr;
 use co_store::index::Index;
 use co_store::roster::Roster;
 use co_store::task::{Judge, MissingError, OwnChecks, Said, Task, Turn};
@@ -35,6 +37,8 @@ const WEEK: SignedDuration = SignedDuration::from_hours(7 * 24);
 pub struct Approved<G> {
     /// The staff, whose tasks and roster the pass reads.
     pub staff: Arc<KeptStaff>,
+    /// The log, which holds the members' holds.
+    pub room: Arc<Room>,
     /// Who merges each repo's PRs, and which reviews each needs.
     pub config: Config,
     /// GitHub, which tells each PR's head, state and conflicts.
@@ -184,13 +188,16 @@ enum Waits<'p> {
     Owner,
     /// Its author, a person outside the company.
     Author(&'p Login),
+    /// The end of a member's hold.
+    Lift(HeldPr),
     /// Its merge line to the manager.
     Line,
 }
 
 impl<'p> Waits<'p> {
-    /// Each thing the PR at `head` waits for: its missing verdicts and its conflict, else who merges it.
-    fn of(head: &'p Head, missing: Vec<Group>, conflicts: bool, owned: bool) -> Vec<Waits<'p>> {
+    /// Each thing the PR at `head` waits for: its missing verdicts, its conflict and the `holds` on it, else who merges
+    /// it.
+    fn of(head: &'p Head, missing: Vec<Group>, conflicts: bool, holds: Vec<HeldPr>, owned: bool) -> Vec<Waits<'p>> {
         let mut waits = Vec::new();
         if !missing.is_empty() {
             waits.push(Waits::Verdicts(missing));
@@ -198,6 +205,7 @@ impl<'p> Waits<'p> {
         if conflicts {
             waits.push(Waits::Conflict(&head.base));
         }
+        waits.extend(holds.into_iter().map(Waits::Lift));
         if waits.is_empty() {
             waits.push(match head.author.opened_by_us() {
                 _ if owned => Waits::Owner,
@@ -215,6 +223,7 @@ impl fmt::Display for Waits<'_> {
             Waits::Verdicts(groups) => write!(f, "a verdict of {}", Turn::positions(groups)),
             Waits::Conflict(base) => write!(f, "a merge of {base}, which it conflicts with"),
             Waits::Owner => write!(f, "{OWNER}'s merge"),
+            Waits::Lift(HeldPr { by, at, reason, .. }) => write!(f, "the end of {by}'s hold, set {at}: {reason}"),
             Waits::Author(author) => write!(f, "{author}, its author, to merge it"),
             Waits::Line => f.write_str("its merge line"),
         }
@@ -289,11 +298,13 @@ impl<G: GitHub + Send + Sync + 'static> Duty for Approved<G> {
         } else {
             self.github.merge_states(&prs)?
         };
+        let directory = self.staff.reach()?.directory;
         let mut lines: BTreeMap<&str, String> = BTreeMap::new();
         for (one, head, Standing { at, missing, .. }, owned) in due {
             let state = states.get(&one.pr);
             let conflicts = state.is_some_and(|state| state.status == MergeStatus::Dirty);
-            let waits: Vec<String> = Waits::of(head, missing, conflicts, owned)
+            let holds = self.room.held(&directory, slice::from_ref(&one.pr));
+            let waits: Vec<String> = Waits::of(head, missing, conflicts, holds, owned)
                 .iter()
                 .map(Waits::to_string)
                 .collect();
