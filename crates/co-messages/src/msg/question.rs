@@ -667,13 +667,15 @@ impl Questioning {
     fn take_back(&self, by: &answer::Asking, scene: &Scene, open: &Open) -> Result<Answered, Refusal> {
         let Question { id, about, what, .. } = &open.question;
         let at = self.now();
+        // The managers put it to the owner, so they hear that the owner has it no more.
+        let to = open.item.map_or(open.to.as_str(), |_| MANAGER);
         let told = Sent {
-            to: self.reachable(scene, scene.holding(&open.to)),
+            to: self.reachable(scene, scene.holding(to)),
             notice: true,
             wake: Some(Wake::Ride),
             ..self.message(
                 by.into(),
-                &open.to,
+                to,
                 format!("{id}, a question of {about}, is taken back: it needs no answer. {what}"),
                 at,
             )
