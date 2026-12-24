@@ -52,9 +52,11 @@ const WILDCARDS: [char; 3] = ['*', '?', '['];
 /// The programs that show the names of files and not what is in them.
 const LISTERS: [&str; 8] = ["[", "basename", "dirname", "du", "echo", "ls", "printf", "test"];
 /// The programs that take the names of files from what is written to them.
-const TAKERS: [&str; 4] = ["parallel", "read", "while", "xargs"];
+const TAKERS: [&str; 3] = ["parallel", "read", "xargs"];
 /// The options that keep a search to files of some names.
 const KEEPERS: [&str; 5] = ["--glob", "--include", "-g", "-iname", "-name"];
+/// The options of `find` that run a program on what it finds.
+const RUNNERS: [&str; 4] = ["-exec", "-execdir", "-ok", "-okdir"];
 /// The options that name the folder a program works in.
 const FOLDERS: [&str; 3] = ["--cd", "--directory", "-C"];
 /// What `git log` and its like search the changes for.
@@ -445,6 +447,9 @@ impl Look<'_> {
             // Its words are a question.
             return Vec::new();
         }
+        if program == "find" && !ran.args.iter().any(|arg| RUNNERS.contains(&arg.as_str())) {
+            return kept_in(args);
+        }
         let speaks = SPEAKERS.contains(&program);
         let digs = program == "git" && matches!(ran.verb(), Some("diff" | "log" | "show"));
         let text = |option: &str| speaks && SAYS.contains(&option) || digs && SEARCHES.contains(&option);
@@ -458,7 +463,12 @@ impl Look<'_> {
 
     /// The closed path in the text of a program.
     fn code(&self, code: &str) -> Option<Named> {
-        let named = QUOTED.captures_iter(code).find_map(|path| self.path(&path[1], false));
+        let mut paths = QUOTED.captures_iter(code).filter_map(|path| path.get(1));
+        let named = paths.find_map(|path| {
+            // The match starts behind the quote.
+            let below_another = path.as_str().contains(WILDCARDS) && goes_on(&code[..path.start() - 1]);
+            (!below_another).then(|| self.path(path.as_str(), false)).flatten()
+        });
         named.or_else(|| {
             // What follows a path in a call may be a part of it or, as in `open(path, "r")`, none.
             let joined = HOMES.is_match(code).then(|| JOINT.replace_all(code, "/"))?;
@@ -614,6 +624,22 @@ impl<'r> Search<'r> {
         }
         (!bare.is_empty()).then_some(bare)
     }
+}
+
+/// Whether the text after `code` goes on a path that `code` holds in a variable, as the one after `root + ` does.
+fn goes_on(code: &str) -> bool {
+    let before = code.trim_end().strip_suffix('+').map(str::trim_end);
+    before.is_some_and(|before| !before.ends_with(['"', '\'']))
+}
+
+/// The arguments of `find` without the paths it leaves out, as the one after `-not -path`.
+fn kept_in<'r>(args: impl Iterator<Item = &'r str>) -> Vec<&'r str> {
+    let mut before = ("", "");
+    args.filter(|arg| {
+        let (not, option) = mem::replace(&mut before, (before.1, arg));
+        !(matches!(not, "-not" | "!") && matches!(option, "-ipath" | "-path" | "-wholename"))
+    })
+    .collect()
 }
 
 /// The arguments of a searcher that name a file: all but its pattern. `valued` are its short options that take a value.
