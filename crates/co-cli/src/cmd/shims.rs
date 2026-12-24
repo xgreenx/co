@@ -116,7 +116,8 @@ pub enum GhAppArgs {
         /// owner/name
         repo: String,
     },
-    /// git's credential helper; git runs it, with get, store or erase.
+    /// git's credential helper; git runs it, with get, store or erase. It gives the App's token where `acts.toml` has
+    /// the App push, and nothing where it names the owner.
     GitCredential {
         /// get, store or erase; any other is ignored, as gitcredentials(7) asks of a helper.
         operation: Operation,
@@ -142,7 +143,13 @@ impl GhAppArgs {
         };
         let answered = AppConfig::load(build).and_then(|config| {
             let app = App::new(config);
-            call.answer(&app, &app.cache, &mut io::stdin(), &mut io::stdout())
+            call.answer(
+                &app,
+                &app.cache,
+                &Acts::installed(build),
+                &mut io::stdin(),
+                &mut io::stdout(),
+            )
         });
         match answered {
             Ok(()) => ExitCode::SUCCESS,

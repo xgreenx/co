@@ -26,7 +26,7 @@ use co_command::ghapp::{
 };
 use co_command::git::GitSettings;
 use co_core::company::{CHECKOUT, OWNER};
-use co_core::{Build, Clock, Command, CommandRunner, Env, System};
+use co_core::{Acts, ActsError, Build, Clock, Command, CommandRunner, Env, System};
 use co_fixtures::Program;
 use jiff::{SignedDuration, Timestamp};
 use nix::fcntl::{Flock, FlockArg};
@@ -386,7 +386,7 @@ fn a_kept_reading_token_answers_no_write() {
     assert_eq!(writes.calls().len(), 1);
     let refused = key
         .app(&reads)
-        .credential("protocol=https\nhost=github.com\npath=ada\n");
+        .credential(&pushes(""), "protocol=https\nhost=github.com\npath=ada\n");
     assert!(refused.refusal().starts_with("git named no repository"));
 }
 
@@ -468,8 +468,9 @@ fn no_token_reaches_any_output_but_the_one_it_was_asked_for() {
     let github = FakeGitHub::new().scoped(&[REPO, "ada/personality"]);
     let app = key.app(&github);
     let mut out = Vec::new();
-    let answered =
-        |call: GhApp, input: &str, out: &mut Vec<u8>| call.answer(&app, &app.cache, &mut input.as_bytes(), out);
+    let answered = |call: GhApp, input: &str, out: &mut Vec<u8>| {
+        call.answer(&app, &app.cache, &pushes(""), &mut input.as_bytes(), out)
+    };
     let refused = answered(GhApp::Token(REPO.to_owned()), "", &mut out).refusal();
     let stored = format!("password={}\n", token(1));
     answered(GhApp::Credential(Operation::Store), &stored, &mut out).expect("store answers");
@@ -635,7 +636,7 @@ fn a_token_github_refused_is_kept_no_longer_and_a_newer_one_stays() {
             "protocol=https\nhost={host}\npath=ada/company.git\nusername=x-access-token\npassword={password}\n"
         );
         GhApp::Credential(Operation::Erase)
-            .answer(&app, &app.cache, &mut request.as_bytes(), &mut Vec::new())
+            .answer(&app, &app.cache, &pushes(""), &mut request.as_bytes(), &mut Vec::new())
             .expect("erase answers");
     };
     for (host, password) in [("gitlab.com", token(1)), ("github.com", token(9))] {
@@ -813,9 +814,50 @@ fn git_gets_the_bot_token_for_the_repository_it_names() {
     let github = FakeGitHub::new();
     let request = "protocol=https\nhost=github.com\npath=ada/company.git\n";
     assert_eq!(
-        key.app(&github).credential(request).expect("an answer"),
+        key.app(&github).credential(&pushes(""), request).expect("an answer"),
         format!("username=x-access-token\npassword={}\n", token(1))
     );
+}
+
+/// The tables of a company with an App whose `acts.toml` holds `text`.
+fn pushes(text: &str) -> Result<Acts, ActsError> {
+    let folder = TempDir::new().expect("a folder");
+    fs::write(folder.path().join("acts.toml"), text).expect("the table");
+    Acts::read(folder.path(), true)
+}
+
+/// Break: answer with the App's token whatever the table says.
+#[test]
+fn git_gets_nothing_where_the_owner_pushes() {
+    let key = Key::new();
+    let github = FakeGitHub::new();
+    let app = key.app(&github);
+    let acts = pushes("[act]\npush = { '*' = 'owner', 'ada/company' = 'app' }\n");
+    let asked = |path: &str| {
+        let request = format!("protocol=https\nhost=github.com\npath={path}\n");
+        app.credential(&acts, &request).expect("an answer")
+    };
+    assert_eq!(asked("ada/site.git"), "");
+    assert_eq!(github.calls().len(), 0, "a token was minted for nobody");
+    assert!(asked("Ada/Company.git").contains(&token(1)));
+}
+
+/// Break: take the App for a table that does not read.
+#[test]
+fn git_is_refused_where_the_table_does_not_read() {
+    let key = Key::new();
+    let github = FakeGitHub::new();
+    let app = key.app(&github);
+    let acts = pushes("[act]\npsuh = 'owner'\n");
+    let refused = app
+        .credential(&acts, "protocol=https\nhost=github.com\npath=ada/company.git\n")
+        .refusal();
+    for part in ["acts.toml", "psuh", "co update"] {
+        assert!(refused.contains(part), "{part}: {refused}");
+    }
+    assert_eq!(github.calls().len(), 0);
+    let elsewhere = app.credential(&acts, "protocol=https\nhost=gitlab.com\npath=a/b.git\n");
+    assert_eq!(elsewhere.expect("another host"), "");
 }
 
 /// TestCredential.test_another_host_gets_nothing_and_a_missing_path_is_refused
@@ -829,10 +871,14 @@ fn another_host_gets_nothing_and_a_missing_path_is_refused() {
         "protocol=http\nhost=github.com\npath=a/b.git\n",
         "protocol=https\nhost=github.com.evil.example\npath=ada/company.git\n",
     ] {
-        assert_eq!(app.credential(request).expect("an answer"), "", "{request}");
+        assert_eq!(
+            app.credential(&pushes(""), request).expect("an answer"),
+            "",
+            "{request}"
+        );
     }
     assert!(
-        app.credential("protocol=https\nhost=github.com\n")
+        app.credential(&pushes(""), "protocol=https\nhost=github.com\n")
             .refusal()
             .contains("git config credential.https://github.com.useHttpPath true")
     );
@@ -847,12 +893,12 @@ fn the_cli_answers_get_and_ignores_store() {
     let mut out = Vec::new();
     let request = "protocol=https\nhost=github.com\npath=ada/company\n";
     GhApp::Credential(Operation::Get)
-        .answer(&app, &app.cache, &mut request.as_bytes(), &mut out)
+        .answer(&app, &app.cache, &pushes(""), &mut request.as_bytes(), &mut out)
         .expect("get answers");
     assert!(String::from_utf8_lossy(&out).contains(&format!("password={}", token(1))));
     let mut out = Vec::new();
     GhApp::Credential(Operation::Store)
-        .answer(&app, &app.cache, &mut "password=x\n".as_bytes(), &mut out)
+        .answer(&app, &app.cache, &pushes(""), &mut "password=x\n".as_bytes(), &mut out)
         .expect("store answers");
     assert_eq!(out, b"");
     for (name, operation) in [
@@ -866,7 +912,7 @@ fn the_cli_answers_get_and_ignores_store() {
     assert_eq!(added, Operation::Other("capability".to_owned()));
     let mut out = Vec::new();
     GhApp::Credential(added)
-        .answer(&app, &app.cache, &mut request.as_bytes(), &mut out)
+        .answer(&app, &app.cache, &pushes(""), &mut request.as_bytes(), &mut out)
         .expect("an operation git adds is ignored, as gitcredentials(7) asks");
     assert_eq!(out, b"");
 }
