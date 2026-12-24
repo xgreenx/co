@@ -60,7 +60,7 @@ impl Store {
         }
         let directory = self.root.join(folder);
         let Some(entries) = fs::read_dir(&directory).if_there().map_err(|source| StoreError::Io {
-            path: directory,
+            path: directory.clone(),
             source,
         })?
         else {

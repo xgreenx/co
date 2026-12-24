@@ -95,14 +95,15 @@ impl Kimi {
             card.name,
             home.display()
         );
-        let Some(text) = fs::read_to_string(&path)
-            .if_there()
-            .map_err(|source| AdapterError::Io { path, source })?
-        else {
-            return Err(AdapterError::SignIn {
-                vendor: Vendor::Kimi,
-                why: format!("is missing: {step}"),
-            });
+        let text = match fs::read_to_string(&path).if_there() {
+            Ok(Some(text)) => text,
+            Ok(None) => {
+                return Err(AdapterError::SignIn {
+                    vendor: Vendor::Kimi,
+                    why: format!("is missing: {step}"),
+                });
+            }
+            Err(source) => return Err(AdapterError::Io { path, source }),
         };
         // toml's own text quotes the line it failed on, and the file holds the providers' keys too: the halt names
         // only the line's number.
