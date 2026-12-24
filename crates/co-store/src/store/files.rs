@@ -7,6 +7,7 @@ use std::path::Path;
 use std::process;
 use std::sync::atomic::{AtomicU64, Ordering};
 
+use co_sys::PlainFile as _;
 use sha1::{Digest, Sha1};
 
 /// The mode of every file the store writes.
@@ -22,21 +23,15 @@ impl OnDisk<'_> {
     /// The file opened to read; none when it is missing, a link, behind a file, or no regular file, as a named pipe
     /// nobody writes to.
     pub(crate) fn open(&self) -> io::Result<Option<File>> {
-        let opened = OpenOptions::new()
-            .read(true)
-            .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
-            .open(self.0);
-        let file = match opened {
-            Ok(file) => file,
+        match self.0.open_plain() {
             Err(e)
                 if e.kind() == io::ErrorKind::NotFound
                     || matches!(e.raw_os_error(), Some(libc::ELOOP | libc::ENOTDIR)) =>
             {
-                return Ok(None);
+                Ok(None)
             }
-            Err(e) => return Err(e),
-        };
-        Ok(file.metadata()?.is_file().then_some(file))
+            opened => opened,
+        }
     }
 
     /// The file's content; none unless it is a regular file, since git lists no named pipe and a link's target is not

@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
-use co_core::{At, CompanySession, Replace};
+use co_core::{At, CompanySession, IfThere as _, Replace};
 use co_session::session::SessionId;
 use co_session::stood::{Fate, Since, Stood};
 use co_session::transcript::Transcript;
@@ -244,8 +244,8 @@ impl Deliveries {
     /// session's whose conversation it does not name could never be seen to land, so they are left out and go once
     /// more. The transcripts are read under `projects`.
     pub fn open(file: PathBuf, projects: PathBuf) -> Deliveries {
-        let mut sessions: BTreeMap<CompanySession, Taken> = match fs::read(&file) {
-            Ok(text) => serde_json::from_slice(&text).unwrap_or_else(|error| {
+        let mut sessions: BTreeMap<CompanySession, Taken> = match fs::read(&file).if_there() {
+            Ok(Some(text)) => serde_json::from_slice(&text).unwrap_or_else(|error| {
                 tracing::warn!(
                     file = %file.display(),
                     %error,
@@ -253,7 +253,7 @@ impl Deliveries {
                 );
                 BTreeMap::new()
             }),
-            Err(error) if error.kind() == io::ErrorKind::NotFound => BTreeMap::new(),
+            Ok(None) => BTreeMap::new(),
             Err(error) => {
                 tracing::warn!(
                     file = %file.display(),
