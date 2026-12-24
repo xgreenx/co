@@ -20,8 +20,6 @@ const PROMPT: &str = include_str!("reply.md");
 const SCHEMA: &str = include_str!("reply.json");
 /// How long one answer may take.
 const DEADLINE: Duration = Duration::from_secs(3 * 60);
-/// The most an answer may cost, in dollars at list price.
-const DOLLARS: &str = "0.25";
 /// The most characters of the question, and of each word before it, that the session is given.
 const GIVEN: usize = 8_000;
 /// The most words of the thread that the session is given, the newest.
@@ -40,6 +38,8 @@ pub struct Asking<'q> {
     pub level: SlackLevel,
     /// What an answer keeps to besides, in the words of whoever runs the answerer.
     pub rules: &'q str,
+    /// The most the answer may cost, in dollars at list price.
+    pub dollars: f64,
     /// The command line that serves the look-ups; the file that holds the shelf follows it.
     pub server: &'q [String],
     /// The patterns of a credential, which no answer may hold.
@@ -228,7 +228,7 @@ impl Answerer {
         file.flush()?;
         let mut server = asking.server.to_vec();
         server.push(file.path().display().to_string());
-        let command = Command::new(self.replying(asking.rules, &served(&server)?), DEADLINE)
+        let command = Command::new(self.replying(asking, &served(&server)?), DEADLINE)
             .env(self.key.session(&self.env, &self.home))
             .cwd(&self.home)
             .input(input(&asking.given(&shelf))?);
@@ -256,9 +256,10 @@ impl Answerer {
 
     /// The command line of a reply, which every process of this user can read: it holds neither the question nor the
     /// key.
-    fn replying(&self, rules: &str, servers: &str) -> Vec<String> {
+    fn replying(&self, asking: &Asking<'_>, servers: &str) -> Vec<String> {
         let program = self.program.display().to_string();
-        let prompt = format!("{PROMPT}\n{rules}");
+        let prompt = format!("{PROMPT}\n{}", asking.rules);
+        let dollars = asking.dollars.to_string();
         [
             program.as_str(),
             "-p",
@@ -279,7 +280,7 @@ impl Answerer {
             "--disable-slash-commands",
             "--no-session-persistence",
             "--max-budget-usd",
-            DOLLARS,
+            &dollars,
             "--json-schema",
             SCHEMA.trim_end(),
             "--output-format",
