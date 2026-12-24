@@ -399,7 +399,7 @@ fn a_merge_line_names_the_main_its_head_merged_in_after_main_moved_past_it() {
     let pr: PullRequestRef = format!("https://github.com/{REPO}/pull/7").parse().expect("a PR");
     let send = Send {
         to: "manager".to_owned(),
-        body_file: body("merge", "Reviewed.\n"),
+        body_file: body("merge", "What: parcels arrive on Sundays.\n"),
         notice: false,
         no_deadline: false,
         re: None,
@@ -421,7 +421,9 @@ fn a_merge_line_names_the_main_its_head_merged_in_after_main_moved_past_it() {
     let (outgoing, _) = member.daemon.asked::<SendRoute>(0);
     let want = Outgoing {
         address: "manager".to_owned(),
-        text: format!("merge {pr} at {head}\ntested on {x}\nmerges by squash\nchecks: passed\nReviewed.\n"),
+        text: format!(
+            "merge {pr} at {head}\ntested on {x}\nmerges by squash\nchecks: passed\nWhat: parcels arrive on Sundays.\n"
+        ),
         kind: Kind::Ask,
         no_deadline: false,
         merge: Some(MergeAsk {
