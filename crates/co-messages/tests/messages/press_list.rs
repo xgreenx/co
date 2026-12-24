@@ -92,6 +92,8 @@ fn unknown() -> Seen {
 pub(crate) struct World {
     stops: Mutex<BTreeMap<String, String>>,
     clicks: Mutex<BTreeSet<String>>,
+    /// Whether a look writes into the act it shows.
+    writes: AtomicBool,
     starts: Mutex<BTreeMap<String, VecDeque<Seen>>>,
     reads: Mutex<BTreeMap<String, Seen>>,
     started: Mutex<Vec<String>>,
@@ -127,7 +129,11 @@ impl World {
                     says: "The site gets it.".to_owned(),
                     passkey: false,
                 });
-                Look::Ready(Box::new(Shown::of(act.clone(), Vec::new(), meaning, Vec::new())))
+                let mut shown = Shown::of(act.clone(), Vec::new(), meaning, Vec::new());
+                if let Act::Merge { approves, .. } = &mut shown.act {
+                    *approves |= self.writes.load(Ordering::SeqCst);
+                }
+                Look::Ready(Box::new(shown))
             }
         }
     }
@@ -405,6 +411,23 @@ fn a_list_runs_in_its_order_and_its_manager_hears_of_it_twice() {
     assert_eq!(told.len(), 2, "{told:?}");
     assert!(told[0].contains("the laptop") && told[0].contains("item 2: Merge part 2\nitem 4: Merge part 4\nitem 3:"));
     assert!(told[1].contains("list 1 ended") && told[1].contains(&page(3)));
+}
+
+/// The mark and what starts are the button's own act, whatever a look writes into the one it shows. Break: leave the
+/// look's act in what is shown.
+#[test]
+fn a_look_that_writes_into_its_act_changes_no_press() {
+    let page = Page::new();
+    page.world.writes.store(true, Ordering::SeqCst);
+    page.pressed(&[1, 2]);
+    assert_eq!(page.started(), pages(&[1, 2]));
+    let Stand::Ready(ready) = page.stand(3) else {
+        panic!("a button to press");
+    };
+    assert_eq!(ready.shown.act, merge(3));
+    let begun = page.pressing.press(&page.alone(3), "the laptop", Grade::Full);
+    begun.expect("a press").finish();
+    assert_eq!(page.started(), pages(&[1, 2, 3]));
 }
 
 /// Break: compare the marks at each item's turn alone, and the first item merges before the owner hears that the second
