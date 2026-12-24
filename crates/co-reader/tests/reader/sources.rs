@@ -185,7 +185,7 @@ fn a_read_opens_what_is_listed_and_the_rest_is_not_there() {
     );
     assert_eq!(desk.read("shop", ""), "#1\nfolder\ndocs\nsrc/pay.rs\n");
     assert_eq!(desk.read("shop", "src"), "#1\nfolder\nsrc/pay.rs\n");
-    assert_eq!(desk.read("tool", ""), "#1\nfolder ada/tool\ndocs\ndocs-inside\nsrc\n");
+    assert_eq!(desk.read("tool", ""), "#1\nfolder ada/tool\ndocs-inside\ndocs\nsrc\n");
     assert!(desk.read("tool", "src/secret.rs").contains("a refund for 0x1111"));
     for closed in [
         "src/secret.rs",
