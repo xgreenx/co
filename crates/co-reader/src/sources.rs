@@ -6,7 +6,9 @@ use std::path::{Path, PathBuf};
 use std::sync::LazyLock;
 use std::time::Duration;
 
-use co_core::{Approvals, At, Command, CommandRunner, Env, PrState, Proof, PullRequestRef, Sha, SlackSource, pattern};
+use co_core::{
+    Approvals, At, Command, CommandRunner, Env, PrState, Proof, PullRequestRef, Sha, SlackLevel, SlackSource, pattern,
+};
 use regex::Regex;
 use serde::{Deserialize, Serialize};
 
@@ -33,7 +35,7 @@ const PAGE: &str = "page";
 /// A search's hit behind its number: repository, path and line.
 static HIT: LazyLock<Regex> = pattern!(r"^(\S+) ([^:]+):(\d+): ");
 
-/// The sources of one question.
+/// What questions are answered from.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Shelf {
@@ -79,6 +81,8 @@ pub struct Page {
     pub name: String,
     /// Its text.
     pub text: String,
+    /// Whose questions it answers.
+    pub level: SlackLevel,
 }
 
 impl Files {
@@ -98,6 +102,25 @@ impl Files {
 }
 
 impl Shelf {
+    /// What of it whoever asks at `level` may read: a pull request goes with a source that tells of its repository's.
+    pub(crate) fn open_to(&self, level: SlackLevel) -> Shelf {
+        let files: Vec<Files> = self
+            .files
+            .iter()
+            .filter(|files| files.source.level <= level)
+            .cloned()
+            .collect();
+        let told = |request: &&Request| {
+            let of = |files: &Files| files.source.requests && files.source.repository == request.link.repo;
+            files.iter().any(of)
+        };
+        Shelf {
+            requests: self.requests.iter().filter(told).cloned().collect(),
+            pages: self.pages.iter().filter(|page| page.level <= level).cloned().collect(),
+            files,
+        }
+    }
+
     fn of(&self, repository: &str) -> impl Iterator<Item = &Files> {
         self.files.iter().filter(move |files| {
             let repo = &files.source.repository;

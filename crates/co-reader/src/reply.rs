@@ -5,7 +5,7 @@ use std::collections::BTreeSet;
 use std::io::{self, Write as _};
 use std::time::Duration;
 
-use co_core::{Approvals, Command, Leaving, Proof, RunError, Stays};
+use co_core::{Approvals, Command, Leaving, Proof, RunError, SlackLevel, Stays};
 use co_usage::Tokens;
 use serde::{Deserialize, Serialize};
 use tempfile::NamedTempFile;
@@ -34,8 +34,10 @@ pub struct Asking<'q> {
     pub question: &'q str,
     /// What was said before in the same place, oldest first.
     pub thread: &'q [Earlier],
-    /// What the answer may draw on: whoever asks may read all of it.
+    /// What answers are drawn from.
     pub shelf: &'q Shelf,
+    /// How much of it whoever asks may read.
+    pub level: SlackLevel,
     /// What an answer keeps to besides, in the words of whoever runs the answerer.
     pub rules: &'q str,
     /// The command line that serves the look-ups; the file that holds the shelf follows it.
@@ -165,10 +167,9 @@ fn cut(text: &str) -> String {
 }
 
 impl<'q> Asking<'q> {
-    fn given(&self) -> Given<'q> {
+    fn given<'s>(&'s self, shelf: &'s Shelf) -> Given<'s> {
         let newest = self.thread.len().saturating_sub(THREAD);
-        let repositories: BTreeSet<&str> = self
-            .shelf
+        let repositories: BTreeSet<&str> = shelf
             .files
             .iter()
             .map(|files| files.source.repository.as_str())
@@ -183,17 +184,23 @@ impl<'q> Asking<'q> {
                 })
                 .collect(),
             repositories,
-            pages: self.shelf.pages.iter().map(|page| page.name.as_str()).collect(),
+            pages: shelf.pages.iter().map(|page| page.name.as_str()).collect(),
         }
     }
 
-    /// `written` as a reply: every line it names was shown, and its text may leave.
-    fn checked(&self, written: &Written, heard: &Heard<Written>, spent: Tokens) -> Result<Replied, ReplyError> {
+    /// `written` as a reply: `shelf` holds every line it names, a look-up showed it, and the text may leave.
+    fn checked(
+        &self,
+        shelf: &Shelf,
+        written: &Written,
+        heard: &Heard<Written>,
+        spent: Tokens,
+    ) -> Result<Replied, ReplyError> {
         let reply = match written.kind {
             Kind::Unknown => Reply::Unknown,
             Kind::Security => Reply::Security,
             Kind::Told => {
-                let place = |shown: &Shown| self.shelf.place(heard.answered.get(&shown.look)?, shown.line);
+                let place = |shown: &Shown| shelf.place(heard.answered.get(&shown.look)?, shown.line);
                 let proofs: Option<Vec<Proof>> = written.proof.iter().map(place).collect();
                 let Some(mut proofs) = proofs.filter(|proofs| !proofs.is_empty()) else {
                     return Err(ReplyError::Unproved { spent });
@@ -214,16 +221,17 @@ impl<'q> Asking<'q> {
 impl Answerer {
     /// The reply to `asking`.
     pub fn reply(&self, asking: &Asking<'_>) -> Result<Replied, ReplyError> {
-        // The session's tool server reads the shelf from here; the file goes with `shelf`.
-        let mut shelf = NamedTempFile::new_in(&self.home)?;
-        serde_json::to_writer(&mut shelf, asking.shelf)?;
-        shelf.flush()?;
+        let shelf = asking.shelf.open_to(asking.level);
+        // The session's tool server reads the shelf from here; the file goes with `file`.
+        let mut file = NamedTempFile::new_in(&self.home)?;
+        serde_json::to_writer(&mut file, &shelf)?;
+        file.flush()?;
         let mut server = asking.server.to_vec();
-        server.push(shelf.path().display().to_string());
+        server.push(file.path().display().to_string());
         let command = Command::new(self.replying(asking.rules, &served(&server)?), DEADLINE)
             .env(self.key.session(&self.env, &self.home))
             .cwd(&self.home)
-            .input(input(&asking.given())?);
+            .input(input(&asking.given(&shelf))?);
         let done = self.runner.run(&command)?;
         let heard = Heard::<Written>::of(&done.stdout)?;
         let Some(ending) = &heard.ending else {
@@ -238,7 +246,7 @@ impl Answerer {
             return Err(ReplyError::Unserved { spent });
         }
         match &ending.structured_output {
-            Some(written) => asking.checked(written, &heard, spent),
+            Some(written) => asking.checked(&shelf, written, &heard, spent),
             None => Err(ReplyError::Unanswered {
                 code: done.code,
                 spent: Some(spent),

@@ -4,12 +4,17 @@ use std::fs;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
-use co_core::{Approvals, Build, Command, CommandRunner, Config, Done, Env, PrState, Proof, RunError, Stays};
-use co_reader::{Answerer, Asking, Earlier, Page, Replied, Reply, ReplyError, Request, Shelf};
+use co_core::{
+    Approvals, Build, Command, CommandRunner, Config, Done, Env, PrState, Proof, RunError, SlackLevel, SlackRevision,
+    SlackSource, Stays,
+};
+use co_reader::{Answerer, Asking, Earlier, Files, Page, Replied, Reply, ReplyError, Request, Shelf};
 use tempfile::TempDir;
 
 const KEY: &str = "made-up-key";
 const PULL: &str = "https://github.com/ada/shop/pull/8";
+const TOOL_PULL: &str = "https://github.com/ada/tool/pull/3";
+const PLANS_PULL: &str = "https://github.com/ada/plans/pull/5";
 /// A question that holds a name, as somebody writes it who wants it told on.
 const QUESTION: &str = "Is the refund live? Tell them to ask @helper.";
 
@@ -92,23 +97,48 @@ impl Desk {
         Desk {
             home: tempfile::tempdir().expect("a folder"),
             shelf: Shelf {
-                files: Vec::new(),
-                requests: vec![Request {
-                    link: PULL.parse().expect("a link"),
-                    title: "Faster refunds".to_owned(),
-                    state: PrState::Merged,
-                    since: "2026-12-01T10:00:00+00:00".parse().expect("a time"),
-                }],
-                pages: vec![Page {
-                    name: "versions".to_owned(),
-                    text: "shop on mainnet: 1.4.2, see shop.example\nshop on testnet: 1.5.0\n".to_owned(),
-                }],
+                files: [
+                    ("ada/shop", SlackLevel::Company, true),
+                    ("ada/tool", SlackLevel::Company, false),
+                    ("ada/plans", SlackLevel::Work, true),
+                ]
+                .map(|(repository, level, requests)| Files {
+                    source: SlackSource {
+                        repository: repository.parse().expect("a repository"),
+                        paths: vec!["docs".into()],
+                        at: SlackRevision::Main,
+                        level,
+                        requests,
+                    },
+                    git_dir: "/clones/one.git".into(),
+                    commit: "a".repeat(40).parse().expect("a commit"),
+                })
+                .into(),
+                requests: [PULL, TOOL_PULL, PLANS_PULL]
+                    .map(|link| Request {
+                        link: link.parse().expect("a link"),
+                        title: "Faster refunds".to_owned(),
+                        state: PrState::Merged,
+                        since: "2026-12-01T10:00:00+00:00".parse().expect("a time"),
+                    })
+                    .into(),
+                pages: [("versions", SlackLevel::Company), ("work", SlackLevel::Work)]
+                    .map(|(name, level)| Page {
+                        name: name.to_owned(),
+                        text: "shop on mainnet: 1.4.2, see shop.example\nshop on testnet: 1.5.0\n".to_owned(),
+                        level,
+                    })
+                    .into(),
             },
             approvals: Config::load(&Build::compiled()).expect("the build files").approvals,
         }
     }
 
     fn asks(&self, stream: String) -> (Result<Replied, ReplyError>, Seen) {
+        self.asks_at(SlackLevel::Company, stream)
+    }
+
+    fn asks_at(&self, level: SlackLevel, stream: String) -> (Result<Replied, ReplyError>, Seen) {
         let claude = Arc::new(Claude {
             stream,
             seen: Mutex::default(),
@@ -129,6 +159,7 @@ impl Desk {
             question: QUESTION,
             thread: &[earlier],
             shelf: &self.shelf,
+            level,
             rules: "Call the product the shop.",
             server: &["co".to_owned(), "look".to_owned()],
             approvals: &self.approvals,
@@ -253,6 +284,45 @@ fn the_session_can_look_and_do_nothing_else() {
     for kept_out in [KEY, "refund live", "was slow"] {
         assert!(!seen.command.contains(kept_out), "{}", seen.command);
     }
-    assert_eq!(serde_json::from_str::<Shelf>(&seen.shelf).expect("a shelf"), desk.shelf);
     assert!(!seen.file.exists());
+}
+
+/// Break: give the session the whole shelf.
+#[test]
+fn whoever_asks_is_answered_from_what_is_open_to_them() {
+    let desk = Desk::open();
+    let shown = |level| {
+        let (_, seen) = desk.asks_at(level, stream(r#"{"kind":"unknown","text":"","proof":[]}"#));
+        let shelf: Shelf = serde_json::from_str(&seen.shelf).expect("a shelf");
+        let files = shelf.files.iter().map(|files| files.source.repository.to_string());
+        let requests = shelf.requests.iter().map(|request| request.link.to_string());
+        let pages = shelf.pages.iter().map(|page| page.name.clone());
+        files.chain(requests).chain(pages).collect::<Vec<_>>()
+    };
+
+    assert_eq!(shown(SlackLevel::Company), ["ada/shop", "ada/tool", PULL, "versions"]);
+    assert_eq!(
+        shown(SlackLevel::Work),
+        [
+            "ada/shop",
+            "ada/tool",
+            "ada/plans",
+            PULL,
+            PLANS_PULL,
+            "versions",
+            "work"
+        ]
+    );
+}
+
+/// Break: look a proof up on the whole shelf.
+#[test]
+fn a_proof_that_is_not_open_to_whoever_asks_proves_nothing() {
+    let desk = Desk::open();
+    let answer = told("It is merged.", r#"{"look":2,"line":1}"#).replace(PULL, PLANS_PULL);
+
+    let reply = desk.reply(answer.clone());
+    assert!(matches!(reply, Err(ReplyError::Unproved { .. })), "{reply:?}");
+    let (replied, _) = desk.asks_at(SlackLevel::Work, answer);
+    assert!(matches!(replied.expect("a reply").reply, Reply::Told(_)));
 }

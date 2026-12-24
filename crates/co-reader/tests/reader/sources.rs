@@ -5,7 +5,7 @@ use std::fs;
 use std::os::unix::fs::symlink;
 use std::path::PathBuf;
 
-use co_core::{Approvals, Build, Config, Env, Leaving, PrState, Stays, System};
+use co_core::{Approvals, Build, Config, Env, Leaving, PrState, SlackLevel, Stays, System};
 use co_fixtures::Suite;
 use co_fixtures::github::Repo as _;
 use co_reader::{Files, Page, Request, Server, Shelf, ShelfLooks};
@@ -89,6 +89,7 @@ impl Desk {
             pages: vec![Page {
                 name: "versions".to_owned(),
                 text: "shop on mainnet: 1.4.2\nshop on testnet: 1.5.0\n".to_owned(),
+                level: SlackLevel::Company,
             }],
         };
         let approvals = Config::load(&Build::compiled()).expect("the build files").approvals;
