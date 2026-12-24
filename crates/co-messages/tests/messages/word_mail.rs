@@ -4,6 +4,7 @@ use std::fs;
 use std::io::Write as _;
 use std::sync::{Arc, Mutex};
 
+use co_core::company::OWNER;
 use co_core::{Build, Config, Limit, MemberName, Never, Refusal, StaffLimits, TaskId, Way, WordId};
 use co_fixtures::tasks::TaskFolder;
 use co_messages::awaited::Item;
