@@ -19,8 +19,13 @@ env:
   CARGO_TERM_COLOR: always
 
 jobs:
+  # A newer push stops it for a state of main, and never for a version.
   ci:
     name: ci
+    needs: number
+    concurrency:
+      group: release-ci-${{ needs.number.outputs.version == 'yes' && github.run_id || 'main' }}
+      cancel-in-progress: ${{ needs.number.outputs.version != 'yes' }}
     uses: ./.github/workflows/ci.yml
 
   number:
@@ -125,20 +130,10 @@ jobs:
           python3 -I licences/licences.py aarch64-apple-darwin > "$release/co-licences.txt"
           cd "$release"
           shasum -a 256 "$PROGRAM" > "$PROGRAM.sha256"
-          sha256=$(cut -d' ' -f1 "$PROGRAM.sha256")
           {
             if [ "$VERSION" = yes ]; then
               # The newest part of the changes, without its heading.
               awk '/^## / { part++; next } part == 1' "$GITHUB_WORKSPACE/CHANGELOG.md"
-              echo '**The lines of your pin**'
-              echo
-              echo '```toml'
-              echo "co-cli = { git = \"$GITHUB_SERVER_URL/$GITHUB_REPOSITORY\", rev = \"$GITHUB_SHA\" }"
-              echo
-              echo '[package.metadata.co]'
-              echo "version = \"$TAG\""
-              echo "sha256 = \"$sha256\""
-              echo '```'
             else
               echo "The state of \`main\` at $GITHUB_SHA. It has no number, and is deleted once five newer ones are out."
             fi
@@ -273,8 +268,8 @@ jobs:
   # The one job that may write and sign. It checks nothing out and starts no file of the build.
   publish:
     name: Publish
-    needs: [number, build, build-second, build-third, build-fourth, build-fifth, build-sixth, build-seventh, build-eighth, build-ninth, build-tenth, build-eleventh, build-twelfth]
-    if: ${{ !cancelled() && join(needs.*.outputs.sha256, '') != '' }}
+    needs: [ci, number, build, build-second, build-third, build-fourth, build-fifth, build-sixth, build-seventh, build-eighth, build-ninth, build-tenth, build-eleventh, build-twelfth]
+    if: ${{ !cancelled() && needs.ci.result == 'success' && join(needs.*.outputs.sha256, '') != '' }}
     concurrency:
       # Of the states of main one is published at a time; a version waits for nothing.
       group: publish-${{ needs.number.outputs.version == 'yes' && github.run_id || 'main' }}
@@ -325,7 +320,25 @@ jobs:
             fi
             gh release delete "$TAG" --yes
           fi
+          # A tag that stands already would win over `--target`.
+          tags=$(gh api "repos/$GH_REPO/git/matching-refs/tags/$TAG" --jq '.[].ref')
+          if grep -qxF "refs/tags/$TAG" <<< "$tags"; then
+            echo "::error::the tag $TAG stands already"
+            exit 1
+          fi
           if [ "$VERSION" = yes ]; then
+            # From what this job knows itself: people copy these lines.
+            {
+              echo '**The lines of your pin**'
+              echo
+              echo '```toml'
+              echo "co-cli = { git = \"$GITHUB_SERVER_URL/$GITHUB_REPOSITORY\", rev = \"$GITHUB_SHA\" }"
+              echo
+              echo '[package.metadata.co]'
+              echo "version = \"$TAG\""
+              echo "sha256 = \"$SHA256\""
+              echo '```'
+            } >> notes.md
             kind=(--title "$TAG")
           else
             kind=(--prerelease --title "main, $(date -u '+%-d %B %H:%M'), ${GITHUB_SHA:0:8}")
