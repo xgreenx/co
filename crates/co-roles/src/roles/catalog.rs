@@ -3,7 +3,7 @@
 use std::path::Path;
 use std::sync::LazyLock;
 
-use co_core::{Build, ConfigError, DEVELOPER, Effort, REVIEWER, Refuses, Sha, ShortSha as _, pattern};
+use co_core::{Build, CompanyRoles, ConfigError, Effort, REVIEWER, Refuses, Sha, ShortSha as _, pattern};
 use indexmap::IndexMap;
 use regex::Regex;
 use serde::Deserialize;
@@ -318,13 +318,9 @@ impl Catalog {
         })
     }
 
-    /// The role whose card says how a review runs: the reviewer, else the developer, who reviews a peer's.
+    /// The role whose card says how a review runs: the reviewer, or who has its duties here.
     pub fn peer(&self) -> &'static str {
-        if self.roles.contains_key(REVIEWER) {
-            REVIEWER
-        } else {
-            DEVELOPER
-        }
+        CompanyRoles::of(self.roles.keys().map(|role| (role.as_str(), false))).holder(REVIEWER)
     }
 
     /// The role `key` when it may review a PR: the one a review runs by, or one whose position works in flow step 8, with

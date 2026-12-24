@@ -941,3 +941,21 @@ fn a_message_to_a_role_the_company_lacks_goes_to_its_manager() {
     let refused = asked(&desk).map(|sent| sent.sessions());
     assert!(refused.is_err(), "{refused:?}");
 }
+
+/// A message to a reviewer the company lacks goes to its developers, who review instead, and to the manager where it has
+/// no developer either. Break: let the manager have a missing reviewer's duties.
+#[test]
+fn a_message_to_a_missing_reviewer_goes_to_who_reviews_instead() {
+    for (roles, hears) in [
+        (&["manager", "developer"][..], "local_dev"),
+        (&["manager"][..], "local_boss"),
+    ] {
+        let desk = Desk::with_roles(roles);
+        desk.holds("local_boss", "manager");
+        desk.holds("local_dev", "developer");
+        let sent = desk
+            .ask("reviewer", "who reads this pull request?")
+            .unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(sent.sessions(), [hears], "{roles:?}");
+    }
+}
