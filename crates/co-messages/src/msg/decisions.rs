@@ -23,7 +23,7 @@ use crate::answer::{Answer, Asking};
 use crate::members::KeptStaff;
 use crate::messages::WatcherNotice;
 use crate::messages::record::{Record, Wake};
-use crate::messages::room::{Part, Room};
+use crate::messages::room::Room;
 use crate::messages::shown::DecisionsShown;
 
 /// `msg.decisions`: the text of the decisions that hold for the caller's open rows, which counts as shown; none when
@@ -82,8 +82,8 @@ pub struct StoreDecisions {
 
 /// A look that told a member all there was.
 struct Looked {
-    /// How often the store had changed before it.
-    moves: u64,
+    /// The store's journal before it.
+    journal: Stamp,
     log: Option<LogEnd>,
 }
 
@@ -172,6 +172,18 @@ impl StoreDecisions {
             ledger: Arc::clone(&ledger),
         });
         Ok((ledger, end))
+    }
+
+    /// How the store's journal stands, which each write of a decision, a plan or the staff adds to; none without one.
+    fn journal(&self) -> Result<Option<Stamp>, Refusal> {
+        let Some(file) = self.store.journal()? else {
+            return Ok(None);
+        };
+        match Stamp::of(&file) {
+            Ok(stamp) => Ok(Some(stamp)),
+            Err(error) if error.kind() == ErrorKind::NotFound => Ok(None),
+            Err(error) => Err(Refusal::new(format!("the store's journal does not read: {error}"))),
+        }
     }
 
     /// The open rows `member` owns in the plans of the open tasks. A plan that does not read has none.
@@ -270,15 +282,12 @@ impl StoreDecisions {
 }
 
 impl Decisions for StoreDecisions {
-    /// Of two looks at one moment only one sends the notice. While the store stands as at the member's last look, as at
-    /// most commands it runs, nothing is read. A room that hears no change of the store looks each time.
+    /// Of two looks at one moment only one sends the notice. While the store's journal stands as at the member's
+    /// last look, as at most commands it runs, nothing else is read. A store without a journal is read each time.
     fn tell(&self, member: &CompanySession) -> Result<Option<LogEnd>, Refusal> {
-        let moves = self.room.moves(Part::Store);
+        let journal = self.journal()?;
         let looked = self.looked.lock().unwrap_or_else(PoisonError::into_inner);
-        if let Some(looked) = looked
-            .get(member)
-            .filter(|last| last.moves == moves && !self.room.deaf())
-        {
+        if let Some(looked) = looked.get(member).filter(|last| Some(last.journal) == journal) {
             return Ok(looked.log.clone());
         }
         drop(looked);
@@ -295,14 +304,16 @@ impl Decisions for StoreDecisions {
         if text.is_some() || !rows_kept {
             self.record(look.shown, look.last.as_ref(), text)?;
         }
-        let looked = Looked {
-            moves,
-            log: look.log.clone(),
-        };
-        self.looked
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .insert(member.clone(), looked);
+        if let Some(journal) = journal {
+            let looked = Looked {
+                journal,
+                log: look.log.clone(),
+            };
+            self.looked
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .insert(member.clone(), looked);
+        }
         Ok(look.log)
     }
 

@@ -14,9 +14,9 @@ use co_messages::members::KeptStaff;
 use co_messages::messages::WATCHER;
 use co_messages::messages::mailroom::{History, Mailroom};
 use co_messages::messages::record::{Record, Sent, Wake};
-use co_messages::messages::room::{Part, Room};
+use co_messages::messages::room::Room;
 use co_messages::msg::decisions::{Decisions as _, StoreDecisions};
-use co_store::store::CURRENT;
+use co_store::store::{CURRENT, StoreError, TaskFile};
 use jiff::Timestamp;
 use tempfile::TempDir;
 
@@ -54,7 +54,22 @@ impl Company {
         Ok(company)
     }
 
+    /// Writes the task's plan through the store.
     fn plan(&self, text: &str) -> Outcome {
+        self.folder.store().write(|write| {
+            write.replace(
+                &self.task,
+                TaskFile::Plan,
+                |_| Ok::<_, StoreError>(text.to_owned()),
+                "plan.md",
+            )?;
+            Ok::<_, StoreError>(())
+        })?;
+        Ok(())
+    }
+
+    /// Writes the task's plan as an editor does, past the store.
+    fn edit(&self, text: &str) -> Outcome {
         Ok(fs::write(self.folder.root().join(&self.task).join("plan.md"), text)?)
     }
 
@@ -112,14 +127,8 @@ struct Daemon {
 }
 
 impl Daemon {
-    /// The notice that a post of `local_<key>` finds sent to it after a change of the store; none when nothing is new.
+    /// The notice that a post of `local_<key>` finds sent to it; none when nothing is new.
     fn told(&self, key: &str) -> Result<Option<Sent>, Box<dyn Error>> {
-        self.room.moved(Part::Store);
-        self.told_now(key)
-    }
-
-    /// The same, with no change told since.
-    fn told_now(&self, key: &str) -> Result<Option<Sent>, Box<dyn Error>> {
         let member: CompanySession = format!("local_{key}").parse()?;
         let unread = |mailroom: &Mailroom| mailroom.inbox(member.as_str()).unread().cloned().collect::<Vec<_>>();
         let before = self.room.read(unread).len();
@@ -257,19 +266,18 @@ fn a_new_decision_comes_as_a_notice_of_the_watcher() -> Outcome {
     Ok(())
 }
 
-/// Nothing is read while the store stands, and all of it where the daemon hears of no change. Break: look at each post,
-/// or go by the store's marks after they stopped.
+/// A look reads nothing but the store's journal until a write adds to it: a plan's edit comes with the next write.
+/// Break: look at each post.
 #[test]
-fn a_look_reads_nothing_until_the_store_changed() -> Outcome {
+fn a_look_reads_nothing_until_the_store_is_written() -> Outcome {
     let company = Company::open()?;
+    company.decide("the log is short", &["B"])?;
     let daemon = company.daemon()?;
-    assert!(daemon.told("developer")?.is_none());
-    company.decide("the page is blue", &["A"])?;
-    assert!(daemon.told_now("developer")?.is_none());
-    assert!(daemon.told("developer")?.is_some());
-    company.decide("the log is short", &["A"])?;
-    daemon.room.deafen();
-    assert!(daemon.told_now("developer")?.is_some());
+    assert_eq!(daemon.new_for("developer")?, [""; 0]);
+    company.edit(&PLAN.replace("dry-architect", "dry-developer"))?;
+    assert_eq!(daemon.new_for("developer")?, [""; 0]);
+    company.decide("the log is plain", &["B"])?;
+    assert_eq!(daemon.new_for("developer")?, ["the log is short", "the log is plain"]);
     Ok(())
 }
 
