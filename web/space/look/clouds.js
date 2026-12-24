@@ -118,7 +118,7 @@ void main() {
   vec3 front = mix(mix(tones[2], tones[4], (1. - b.a) * .7), tones[5] * 1.15, smoothstep(.50, .82, 1. - a.a) * second.y);
 
   vec3 colour = tones[0] + tones[1] * (a.a * .5 + .18) * (.12 + a.b * .30) * (.25 + open) + body * deep * shade * fine * .62;
-  colour *= 1. - .72 * dust;
+  colour *= max(1. - .72 * dust, 0.);
   colour += front * near * light * fine * .95 + tones[3] * near * near * light * light * (.26 + 1.1 * b.b * c.b) + tones[3] * deep * deep * a.b * shade * .22;
   // Quieter behind the sun, so that its rim stands against the dark.
   float away = acos(clamp(dot(d, -normalize(eye)), -1., 1.)) * length(eye) / sun;
