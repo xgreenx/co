@@ -33,6 +33,7 @@ mod page;
 mod projects;
 mod roles;
 mod routing;
+mod slack;
 mod wake;
 
 pub use acts::{Acts, ActsError, Doer, Kind, NoDoer, NoProgramFile, ProgramFile};
@@ -58,6 +59,10 @@ use roles::Roles;
 pub use roles::{Effort, RoleSettings};
 use routing::RoutingFile;
 pub use routing::{PathRule, Question, Route, Routing};
+pub use slack::{
+    SlackAnswers, SlackChannel, SlackGrant, SlackIdError, SlackLevel, SlackLimits, SlackPerson, SlackPlace,
+    SlackRevision, SlackSettings, SlackSource, SlackStanding, SlackWorkspace,
+};
 pub use wake::WakeServers;
 
 /// One group of roles: an approval from any of them satisfies it.

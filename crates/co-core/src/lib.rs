@@ -11,6 +11,7 @@
 )]
 
 mod at;
+mod chat;
 mod clock;
 pub mod company;
 mod conclusion;
@@ -51,6 +52,7 @@ mod verdict;
 mod way;
 
 pub use at::{At, AtError};
+pub use chat::ChatWords;
 pub use clock::{Clock, SystemClock};
 pub use conclusion::{Conclusion, Unconcluded};
 pub use config::*;
