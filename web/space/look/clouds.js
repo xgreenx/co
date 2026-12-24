@@ -16,6 +16,7 @@ import {
   WebGLRenderTarget,
 } from '../../three/three.js'
 import { CHANCE } from './chance.js'
+import { rested } from './chip.js'
 import { tint } from './tint.js'
 
 /** @import { WebGLRenderer } from 'three' */
@@ -189,7 +190,7 @@ export function clouds({ sun, time }) {
         renderer.setRenderTarget(tile)
         renderer.render(scene, eye)
         renderer.setRenderTarget(null)
-        await new Promise((next) => setTimeout(next))
+        await rested(renderer)
       }
       paint.dispose()
     },

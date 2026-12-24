@@ -6,7 +6,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::sync::Arc;
 
-use co_core::company::OWNER_WORD;
+use co_core::company::{OWNER, OWNER_WORD};
 use co_core::details::{Choice, Draft, Say};
 use co_core::{
     At, DecisionId, MANAGER, MemberName, OneLine as _, Plan, QuestionId, Refusal, Routing, TEAM_LEAD, TaskId, TooLong,
@@ -343,6 +343,8 @@ struct Given<'g> {
     said: String,
     /// Whom the asker named and it does not go to.
     struck: &'g [Whom],
+    /// The question as it stood on the owner's list, where that is known.
+    listed: Option<String>,
     how: How,
 }
 
@@ -561,7 +563,12 @@ impl Questioning {
     /// Ends `open` with an answer: its asker and who needs it are woken with the whole text, and the task's lead, who is
     /// told and the managers a question came to the owner by read one line at their next turn.
     fn settle(&self, by: By<'_>, scene: &Scene, open: &Open, given: Given<'_>) -> Result<Answered, Refusal> {
-        let Given { said, struck, how } = given;
+        let Given {
+            said,
+            struck,
+            listed,
+            how,
+        } = given;
         let question = &open.question;
         let id = question.id;
         let named = || question.needs.iter().chain(&question.told);
@@ -597,8 +604,20 @@ impl Questioning {
             "{id}, {}'s question of {about}",
             scene.directory().label(&question.asker)
         );
-        let whole = format!("**{named}, is answered:** {said}\n\n{}\n{}", Quoted(what), Quoted(why));
-        let line = format!("{named}, is answered: {said} It asked: {what}");
+        // A manager may have written the item anew: then its readers need both.
+        let (read, listed) = match listed.filter(|listed| listed != what) {
+            Some(listed) => (
+                format!("{OWNER} read:\n\n{}\nIt asked:\n\n", Quoted(&listed)),
+                format!("{OWNER} read: {listed} "),
+            ),
+            None => Default::default(),
+        };
+        let whole = format!(
+            "**{named}, is answered:** {said}\n\n{read}{}\n{}",
+            Quoted(what),
+            Quoted(why)
+        );
+        let line = format!("{named}, is answered: {said} {listed}It asked: {what}");
         let at = self.now();
         let messages = [
             Sent {
@@ -883,6 +902,7 @@ impl Answer<AnswerRoute> for Questioning {
                 let given = Given {
                     said: Settled::of(&open.question.choices, &words).to_string(),
                     struck: &strike,
+                    listed: None,
                     how: How::Answered {
                         words,
                         struck: strike.clone(),

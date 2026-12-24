@@ -64,6 +64,22 @@ fn a_refused_request_answers_nothing_and_a_later_answer_covers_its_texts() {
     assert_eq!(fates(&since), [Fate::Answered, Fate::Answered]);
 }
 
+/// Break: let two chunks of a transcript read backwards meet without an overlap.
+#[test]
+fn an_answer_split_across_two_reads_is_found() {
+    let kind = r#""type":"assistant""#;
+    let after_kind = ANSWER.len() - ANSWER.find(kind).expect("its kind");
+    // Each byte of the kind meets the 64 KiB read boundary once; then it stands pages back from the line's end.
+    for distance in (64 * 1024 - kind.len() - 2..64 * 1024 + 2).chain([300_000]) {
+        let folder = Transcripts::new();
+        let transcript = folder.recorded(&[&format!("{ANSWER}{}", " ".repeat(distance - after_kind))]);
+        let stood = transcript.stands().expect("it stands");
+        grow(&transcript, &[ADDED, GOES_ON]);
+        let since = stood.since().expect("it reads");
+        assert_eq!(fates(&since), [Fate::Pending], "{distance} bytes from the line's end");
+    }
+}
+
 /// A text that comes with a second tool of one answer is not answered by that answer's later lines. Break: keep only
 /// the answers begun before the first text, and the second text reads as answered.
 #[test]

@@ -1,13 +1,14 @@
 //! Who does an act: `co` on an account, or a program of the company's own. Whatever a doer says, GitHub is read after it.
 
-use std::fs::{self, File, TryLockError};
+use std::fs;
 use std::io;
-use std::os::fd::{AsFd, BorrowedFd};
+use std::os::fd::{AsFd as _, BorrowedFd};
 use std::path::PathBuf;
 use std::time::Duration;
 
 use co_core::company::{APP_LOGIN, OWNER_LOGIN};
 use co_core::{Account, At, Clock, Doer, Repo, RunError};
+use co_sys::FileLock;
 use jiff::Timestamp;
 
 use crate::act::program::Programs;
@@ -68,23 +69,14 @@ impl Act {
 
 impl<S: AppSignIn, C: Clock> Doers<'_, S, C> {
     /// The lock of `act`'s page; none while another start holds it.
-    fn lock(&self, act: &Act) -> io::Result<Option<File>> {
+    fn lock(&self, act: &Act) -> io::Result<Option<FileLock>> {
         fs::create_dir_all(&self.locks)?;
         let name: String = act
             .page()
             .chars()
             .map(|c| if c.is_ascii_alphanumeric() { c } else { '-' })
             .collect();
-        let file = File::options()
-            .create(true)
-            .truncate(false)
-            .write(true)
-            .open(self.locks.join(name))?;
-        match file.try_lock() {
-            Ok(()) => Ok(Some(file)),
-            Err(TryLockError::WouldBlock) => Ok(None),
-            Err(TryLockError::Error(e)) => Err(e),
-        }
+        FileLock::try_open(&self.locks.join(name))
     }
 
     /// Has the doer of `start` do its act, which is `on`, while `lock` is held.
@@ -210,7 +202,7 @@ impl<S: AppSignIn, C: Clock> Acting for Doers<'_, S, C> {
                 ));
             }
         }
-        let ended = self.run(Start { act, doer, before }, on.as_ref(), lock.as_fd());
+        let ended = self.run(Start { act, doer, before }, on.as_ref(), lock.file().as_fd());
         let link = match &ended {
             Ended::Took { link } => link.clone(),
             _ => None,

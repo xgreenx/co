@@ -203,7 +203,7 @@ impl Follower {
                         );
                         return;
                     }
-                    Input::News => {}
+                    Input::News | Input::Due => {}
                 }
             }
             moved.sort_unstable();

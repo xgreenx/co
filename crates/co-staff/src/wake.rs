@@ -70,11 +70,6 @@ impl WakeEnv {
         WakeEnv { vars }
     }
 
-    /// The variables, as `of` set them.
-    pub fn vars(&self) -> &[(OsString, OsString)] {
-        &self.vars
-    }
-
     /// The member whose wake `env`, a process's starting environment, is; none for any other. A claude a wake
     /// started inherits it with claude's own marker, and is no wake.
     pub fn woken(env: &BTreeMap<String, String>) -> Option<&str> {

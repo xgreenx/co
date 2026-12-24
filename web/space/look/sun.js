@@ -18,6 +18,7 @@ import {
   WebGLRenderTarget,
 } from '../../three/three.js'
 import { CHANCE } from './chance.js'
+import { rested } from './chip.js'
 import { tint } from './tint.js'
 
 /** @import { WebGLRenderer } from 'three' */
@@ -246,7 +247,7 @@ export function sun({ radius, time }) {
   return {
     object: new Group().add(...parts),
     /** @param {WebGLRenderer} renderer @param {number} side of the painted picture, px */
-    paint(renderer, side) {
+    async paint(renderer, side) {
       fire.setSize(side, side)
       const paint = new ShaderMaterial({
         vertexShader: 'varying vec2 v; void main() { v = uv; gl_Position = vec4(position.xy, 0., 1.); }',
@@ -259,6 +260,7 @@ export function sun({ radius, time }) {
       renderer.setRenderTarget(fire)
       renderer.render(new Scene().add(wall), new Camera())
       renderer.setRenderTarget(null)
+      await rested(renderer)
       wall.geometry.dispose()
       paint.dispose()
     },

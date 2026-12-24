@@ -16,7 +16,7 @@ import {
   WebGLCubeRenderTarget,
 } from '../../three/three.js'
 import { COLOURS, kind as kindOf } from '../../planets.js'
-import { chipless } from './chip.js'
+import { chipless, rested } from './chip.js'
 import { GROUNDS, MIST, NOISE } from './grounds.js'
 import { MIXED, square, unstretch } from './square.js'
 import { tint } from './tint.js'
@@ -241,13 +241,17 @@ void main() {
   wall.frustumCulled = false
   const scene = new Scene().add(wall)
   const eye = new Camera()
+  renderer.setRenderTarget(cube)
+  const compiled = renderer.compileAsync(scene, eye)
+  renderer.setRenderTarget(null)
+  await compiled
   for (let side = 0; side < 6; side++) {
     brush.uniforms.side.value = side
     renderer.setRenderTarget(cube, side)
     renderer.render(scene, eye)
     renderer.setRenderTarget(null)
     // One side a turn, so that the page answers in between.
-    await new Promise((next) => setTimeout(next))
+    await rested(renderer)
   }
   brush.dispose()
 }

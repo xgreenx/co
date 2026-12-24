@@ -139,6 +139,7 @@ fn the_key_is_the_session_s_only_sign_in_and_its_home_the_folder_given() -> io::
         format!("HOME={folder}"),
         format!("CLAUDE_CONFIG_DIR={folder}"),
         format!("TMPDIR={folder}"),
+        format!("CLAUDE_CODE_TMPDIR={folder}"),
     ] {
         assert!(given.contains(&line), "{line} is not in {given:?}");
     }

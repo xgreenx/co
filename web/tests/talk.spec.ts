@@ -1,4 +1,4 @@
-import type { Page } from '@playwright/test'
+import type { Locator, Page } from '@playwright/test'
 import type { Said, Talk } from '../answers.js'
 import { joined } from '../talk.js'
 import { type Company, expect, test } from './open.js'
@@ -33,10 +33,10 @@ test('the chat opens over the card with all that was said, the newest last', asy
     'The calendar is ready: acme/site/pull/12 has it.',
     'Print the day on the bill too.',
   ])
-  await expect(talk.locator('.settled')).toHaveText(['DecisionCustomers pay at the door.', 'Decision, replaced by P-0002P-0001, not shown here'])
+  await expect(talk.locator('.settled')).toHaveText(['Decision, replaced by P-0002P-0001, not shown here', 'DecisionCustomers pay at the door.'])
   await expect(talk.locator('.log h3')).toHaveText(['1 May', '2 May', '4 May'])
   await expect(talk.getByText('Read by lead-1')).toBeAttached()
-  await expect(talk.getByText('Not read yet by lead-1')).toBeInViewport()
+  await expect(talk.getByText('Not read yet by lead-1')).toBeAttached()
   expect(company.queries['page.talk']).toBe('?task=T-0001')
   expect(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth)).toBe(false)
   await page.screenshot({ path: info.outputPath('talk.png') })
@@ -58,7 +58,7 @@ test('a sentence says what its reader waits for', async ({ company, page }) => {
 
 test('the card of another task shows its own talk alone', async ({ company, page }) => {
   const talk = await opened(company, page)
-  await expect(talk.locator('li')).toHaveCount(5)
+  await expect(talk.locator('li:is(.yours, .theirs)')).toHaveCount(5)
   company.answers['page.talk'] = { entries: [{ ...said(1), text: 'Where do the buses stop?' }], next: null, hidden: 0 }
   await page.evaluate(() => { location.hash = 'task/T-0002' })
   await expect(page.getByRole('dialog', { name: 'Bus times' })).toBeVisible()
@@ -78,6 +78,8 @@ test('a new sentence comes in by itself, and markup in it shows as text', async 
 })
 
 test('older sentences come by a press, and the reader keeps his place', async ({ company, page: tab }) => {
+  // Without an open question the chat opens at its end.
+  Object.assign(company.answers['page.waits']!, { items: [], blocked: [] })
   company.answers['page.talk'] = page(90, 41, 'p41')
   await opened(company, tab)
   const log = tab.getByRole('region', { name: 'What was said' })
@@ -87,7 +89,7 @@ test('older sentences come by a press, and the reader keeps his place', async ({
   const before = await first.boundingBox()
   company.answers['page.talk'] = page(40, 1)
   await log.getByRole('button', { name: 'Earlier' }).evaluate((button: HTMLElement) => button.click())
-  await expect(log.locator('li')).toHaveCount(90)
+  await expect(log.locator('li:is(.yours, .theirs)')).toHaveCount(90)
   expect(company.queries['page.talk']).toBe('?task=T-0001&before=p41')
   await expect(log.getByRole('button', { name: 'Earlier' })).toHaveCount(0)
   // The button over them went.
@@ -109,13 +111,13 @@ test('a talk without an answer says so and is read again', async ({ company, pag
   await expect(page.locator('#card')).toContainText('The talk has no answer now.')
   company.answers['page.talk'] = talk
   await page.getByRole('button', { name: 'Read again' }).click()
-  await expect(page.locator('#card .log li')).toHaveCount(5)
+  await expect(page.locator('#card .log li:is(.yours, .theirs)')).toHaveCount(5)
   // What was read stays when a later answer does not come.
   delete company.answers['page.talk']
   company.reads()
   company.move('mail')
   await expect.poll(() => company.reads()).toContain('page.talk')
-  await expect(page.locator('#card .log li')).toHaveCount(5)
+  await expect(page.locator('#card .log li:is(.yours, .theirs)')).toHaveCount(5)
 })
 
 test('a script that does not load says so', async ({ company, page }) => {
@@ -131,11 +133,39 @@ test('a script that does not load says so', async ({ company, page }) => {
 
 test('what may be shown has changed: the talk goes with the rest', async ({ company, page }) => {
   await opened(company, page)
-  await expect(page.locator('#card .log li')).toHaveCount(5)
+  await expect(page.locator('#card .log li:is(.yours, .theirs)')).toHaveCount(5)
   company.answers['page.tasks']!.tasks.shift()
   company.move('unnamed')
   await expect(page.locator('#card')).toBeHidden()
-  await expect(page.locator('#card .log li')).toHaveCount(0)
+  await expect(page.locator('#card .log li:is(.yours, .theirs)')).toHaveCount(0)
+})
+
+/** Break: leave the card that stands while the tasks are read anew. */
+test('what may be shown has changed: no sentence stays while the answers are on their way', async ({ company, page }) => {
+  await opened(company, page)
+  await expect(page.locator('#card .log li:is(.yours, .theirs)')).toHaveCount(5)
+  company.held['page.tasks'] = company.held['page.talk'] = new Promise(() => {})
+  company.move('unnamed')
+  await expect(page.locator('#card')).toContainText('Reading the task…')
+  await expect(page.locator('#card li')).toHaveCount(0)
+  await expect(page.locator('#card')).not.toContainText('Garden shop')
+})
+
+/** Break: leave the card that stands while the tasks are read anew. */
+test('what may be shown has changed: an earlier sentence goes too', async ({ company, page: tab }) => {
+  company.answers['page.talk'] = page(90, 41, 'p41')
+  await opened(company, tab)
+  const log = tab.locator('#card .log')
+  await expect(log.getByText('Sentence 90')).toBeVisible()
+  company.answers['page.talk'] = page(40, 1)
+  await log.getByRole('button', { name: 'Earlier' }).click()
+  await expect(log.getByText('Sentence 5', { exact: true })).toHaveCount(1)
+  company.answers['page.talk'] = page(90, 41)
+  company.move('unnamed')
+  await expect(log.getByText('Sentence 5', { exact: true })).toHaveCount(0)
+  await tab.getByRole('button', { name: /^Chat/ }).click()
+  await expect(log.getByText('Sentence 90')).toBeVisible()
+  await expect(log.getByText('Sentence 5', { exact: true })).toHaveCount(0)
 })
 
 test.describe('nine hours ahead', () => {
@@ -155,7 +185,7 @@ test('the keyboard keeps its place when a sentence comes in', async ({ company, 
   Object.assign(talk.entries[2], { text: 'See https://github.com/acme/site/pull/12' })
   company.answers['page.talk'] = talk
   await opened(company, tab)
-  const lines = tab.locator('#card .log li')
+  const lines = tab.locator('#card .log li:is(.yours, .theirs)')
   const earlier = tab.getByRole('button', { name: 'Earlier' })
   const link = lines.getByRole('link')
   for (const [n, place] of [earlier, link].entries()) {
@@ -185,7 +215,7 @@ async function writing(company: Company, page: Page) {
 
 test('what is typed below the talk goes out about its task, and the talk is read anew', async ({ company, page }, info) => {
   const { talk, text, send } = await writing(company, page)
-  await expect(talk.locator('.log li').last()).toContainText('Print the day')
+  await expect(talk.locator('.log > ul > li:is(.yours, .theirs)').last()).toContainText('Print the day')
   await expect(send).toBeDisabled()
   await text.fill('The button is off')
   const picker = page.waitForEvent('filechooser')
@@ -197,7 +227,7 @@ test('what is typed below the talk goes out about its task, and the talk is read
   if (!said) throw new Error('no talk')
   said.entries.unshift({ place: 'g', day: '2026-05-04', at: '2026-05-04T10:00:00Z', kind: 'word', id: 'W-0009', text: 'The button is off', task: 'T-0001', readers: [], settled: [] })
   await send.click()
-  await expect(talk.locator('.log li').last()).toContainText('The button is off')
+  await expect(talk.locator('.log > ul > li:is(.yours, .theirs)').last()).toContainText('The button is off')
   await expect(text).toHaveValue('')
   await expect(talk.locator('.field li')).toHaveCount(0)
   expect(about(company)).toMatchObject([{ word: { says: 'about', task: 'T-0001', text: 'The button is off' }, files: [{ sum: 's1', name: 'notes.txt' }], mark: 'c4' }])
@@ -277,4 +307,31 @@ test('the Enter key sends at a computer and makes a new line on a phone', async 
   if (isMobile) return expect(text).toHaveValue('One\ntwo\n')
   await expect(text).toHaveValue('')
   expect(about(company)).toMatchObject([{ word: { text: 'One\ntwo' } }])
+})
+
+/** Breaks: leave the questions out of the chat; put them at its end; open at the newest sentence. */
+test('the chat opens at the question that waits longest, with its buttons', async ({ company, page }, info) => {
+  await page.clock.setFixedTime('2026-05-04T12:00:00Z')
+  const at = (n: number, hour: string): Said => ({ ...said(n), day: '2026-05-04', at: `2026-05-04T${hour}:00Z` })
+  const [older, newer] = [Array.from({ length: 30 }, (_, i) => at(30 - i, '08:00')), Array.from({ length: 30 }, (_, i) => at(60 - i, '11:00'))]
+  company.answers['page.talk'] = { entries: [...newer, ...older], next: null, hidden: 0 }
+  const talk = await opened(company, page)
+  const [first, second] = [talk.locator('.asked').nth(0), talk.locator('.asked').nth(1)]
+  await expect(first).toContainText('Offer delivery on Sundays?')
+  await expect(second).toContainText('Merge the calendar')
+  await expect(first.locator('.what')).toBeInViewport({ ratio: 1 })
+  await expect(first.getByRole('button', { name: 'Answer: yes' })).toBeInViewport()
+  const top = (one: Locator) => one.evaluate((element) => element.getBoundingClientRect().top)
+  await expect.poll(async () => Math.abs((await top(first)) - (await top(talk.locator('.log'))))).toBeLessThan(4)
+  await page.screenshot({ path: info.outputPath('asked.png') })
+  await expect(talk.getByText('Sentence 60', { exact: true })).not.toBeInViewport()
+  const lines = await talk.locator('.log > ul > li > :first-child').allTextContents()
+  expect(lines.slice(29, 33)).toEqual([
+    'Sentence 30',
+    expect.stringContaining('Offer delivery on Sundays?'),
+    expect.stringContaining('Merge the calendar'),
+    'Sentence 31',
+  ])
+  company.move('mail')
+  await expect(first.locator('.what')).toBeInViewport({ ratio: 1 })
 })

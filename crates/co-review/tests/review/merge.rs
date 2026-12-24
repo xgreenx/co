@@ -10,7 +10,10 @@ use std::sync::Mutex;
 use std::time::Duration;
 
 use co_core::company::OWNER;
-use co_core::{Account, Acts, AskedMethod, At, Decision, Doer, PrLinked, PrState, PrTagged, PullRequestRef, Verdict};
+use co_core::{
+    Account, Acts, AskedMethod, At, Decision, Doer, MergesWithoutOwner, PrLinked, PrState, PrTagged, PullRequestRef,
+    Verdict,
+};
 use co_fixtures::github::{ALL_METHODS, FakeGitHub, ci_at, opened};
 use co_fixtures::pr;
 use co_fixtures::tasks::{AT, HEAD, URL, step, verdict_of};
@@ -18,6 +21,7 @@ use co_github::{
     Act, ActError, Acting, Activity, AskAgain, Association, Before, Ci, GitHubReview, Head, IssueText, Login,
     MergeMethod, MergeMethods, MergeState, MergeStatus, Note, PR_FILES, ReviewDecision, ReviewState, RollupState, Seen,
 };
+use co_messages::queue::HeldPr;
 use co_review::merge::{Attempt, MergeRequest, Merging, StopKind};
 use co_store::roster::Change;
 use co_store::task::{Carries, CarryError, Step, Turn};
@@ -128,6 +132,42 @@ impl Acting for Answers {
             .borrow_mut()
             .pop_front()
             .expect("one look more than the test gave")
+    }
+}
+
+/// Holds PR 9 while its doer takes the last look at it.
+struct HeldAtTheLook<'d> {
+    github: FakeGitHub,
+    holds: &'d Told,
+    hold: HeldPr,
+}
+
+impl Merges for HeldAtTheLook<'_> {
+    fn merging(&self) -> Merging<'_, FakeGitHub, Self> {
+        let Merging {
+            github, acts, again, ..
+        } = self.github.merging();
+        Merging {
+            github,
+            acting: self,
+            acts,
+            again,
+        }
+    }
+}
+
+impl Acting for HeldAtTheLook<'_> {
+    fn before(&self, act: &Act, doer: &Doer) -> Result<Before, ActError> {
+        self.holds.0.replace(Some(vec![self.hold.clone()]));
+        self.github.before(act, doer)
+    }
+
+    fn start(&self, act: &Act, _: &Doer, _: &Before) -> Seen {
+        panic!("a held PR was started: {act:?}")
+    }
+
+    fn seen(&self, act: &Act, _: &Before, _: Option<&str>) -> Seen {
+        panic!("a held PR was looked for: {act:?}")
     }
 }
 
@@ -949,7 +989,8 @@ fn a_routine_change_merges_in_the_owners_repo_and_an_asked_one_once_its_check_is
 }
 
 /// GitHub may show a merge only seconds later. Breaks: start it again while it is not shown, and `starts` is 2; take the
-/// first look for the end, and the one shown next is told as unknown; leave out whose login it shows.
+/// first look for the end, and the one shown next is told as unknown; leave out whose login it shows; tell the last look
+/// alone, and what the start met is lost.
 #[test]
 fn a_merge_is_started_once_and_then_read_until_github_tells() -> Outcome {
     let unknown = |until| Seen::Unknown {
@@ -975,6 +1016,17 @@ fn a_merge_is_started_once_and_then_read_until_github_tells() -> Outcome {
         assert_eq!(never.starts.get(), 1);
         assert!(never.seen.borrow().is_empty(), "it was asked for less often");
     }
+
+    let nothing = Seen::Unknown {
+        why: "GitHub shows nothing of it yet".to_owned(),
+        until: late,
+    };
+    let failed = Answers::of([unknown(late), nothing.clone(), nothing]);
+    let why = failed.merged()?.expect_err("nobody knows");
+    assert!(
+        why.starts_with("GitHub did not answer\nGitHub shows nothing of it yet\n"),
+        "{why}"
+    );
 
     let not = Answers::of([Seen::NotDone {
         why: "it goes into release now, not into main".to_owned(),
@@ -1184,6 +1236,79 @@ fn a_hold_set_while_one_merges_stops_the_next() -> Outcome {
     let refused = second.err().ok_or("a merge of a held PR")?.to_string();
     assert!(
         refused.starts_with("Held while the merges ran: dev-1 holds"),
+        "{refused}"
+    );
+    Ok(())
+}
+
+/// Breaks: ask the one task the pull request belongs to, and the closed one that linked it before is missed; compare the
+/// links as they are spelled, and one in capitals is missed; judge only as
+/// it is read, and a setting written while the first of several merges is missed.
+#[test]
+fn a_task_that_asks_the_owner_merges_nothing_even_once_closed() -> Outcome {
+    let desk = Desk::open()?.approved(URL)?;
+    let github = github();
+    let request = MergeRequest {
+        pr: URL.parse()?,
+        sha: HEAD.parse()?,
+        joint: false,
+        unnamed: None,
+        read: Some(LATER.parse()?),
+    };
+    let requests = [request.clone(), request.clone()];
+    let earlier = desk.open_task("Another")?;
+    let linked = PrLinked {
+        url: URL.replace("/company/", "/Company/"),
+        author: String::new(),
+    };
+    let asks = MergesWithoutOwner {
+        on: false,
+        decision: None,
+        word: None,
+    };
+    desk.write_to(&earlier, "manager", linked)?;
+    let mut co = desk.co("team-lead");
+    let mut attempts = co.merge(github.merging(), &requests, |_, _| ());
+    assert!(attempts.next().ok_or("the first")?.merged.is_ok());
+    desk.write_to(&earlier, "manager", asks)?;
+    let second = attempts.next().ok_or("the second")?.merged;
+    let says = format!("{OWNER} merges {URL}: {earlier} asks {OWNER} about each merge (co task merges).");
+    assert_eq!(second.err().ok_or("a merge")?.to_string(), says);
+
+    desk.write_to(&earlier, "manager", step(Step::Done, "stopped: dry run"))?;
+    let mut co = desk.co("team-lead");
+    let state = co.state(&github, &request.pr)?;
+    let refused = co.mergeable(&github, &request, &state).err().ok_or("a merge")?;
+    let says = format!("{earlier} asks {OWNER} about each merge");
+    assert!(refused.to_string().contains(&says), "{refused}");
+    Ok(())
+}
+
+/// Break: look for a stop before the doer's last look, and one set during it is missed.
+#[test]
+fn a_hold_set_during_the_last_look_stops_the_merge() -> Outcome {
+    let desk = Desk::open()?.approved(URL)?;
+    let doer = HeldAtTheLook {
+        github: github(),
+        holds: &desk.holds,
+        hold: Told::hold()?,
+    };
+    let request = MergeRequest {
+        pr: URL.parse()?,
+        sha: HEAD.parse()?,
+        joint: false,
+        unnamed: None,
+        read: Some(LATER.parse()?),
+    };
+    let mut co = desk.co("team-lead");
+    let attempt = co.merge(doer.merging(), slice::from_ref(&request), |_, _| ()).next();
+    let refused = attempt
+        .ok_or("the attempt")?
+        .merged
+        .err()
+        .ok_or("a merge of a held PR")?;
+    assert!(
+        refused.to_string().starts_with("Held while the merges ran"),
         "{refused}"
     );
     Ok(())
@@ -1453,6 +1578,50 @@ fn a_part_held_while_one_merges_stops_the_joint_request() -> Outcome {
         refused.starts_with(&format!("Held while the merges ran: dev-1 holds {part}")),
         "{refused}"
     );
+    Ok(())
+}
+
+/// Breaks: look for the parts' holds alone, and a part whose task asks for the owner merges with the joint request; look
+/// only as the requests are read, and a setting written while the first of several merges is missed.
+#[test]
+fn a_part_whose_task_asks_the_owner_stops_the_joint_request() -> Outcome {
+    let part = pr!(10);
+    let desk = Desk::open()?.approved(URL)?;
+    let github = joining(&[part])?;
+    let request = |joint| -> Outcome<MergeRequest> {
+        Ok(MergeRequest {
+            pr: URL.parse()?,
+            sha: HEAD.parse()?,
+            joint,
+            unnamed: None,
+            read: None,
+        })
+    };
+    let another = desk.open_task("Another")?;
+    let linked = PrLinked {
+        url: part.to_owned(),
+        author: String::new(),
+    };
+    desk.write_to(&another, "manager", linked)?;
+    let requests = [request(false)?, request(true)?];
+    let says = format!("{OWNER} merges {part}: {another} asks {OWNER} about each merge (co task merges)");
+    let mut co = desk.co("team-lead");
+    let mut attempts = co.merge(github.merging(), &requests, |_, _| ());
+    assert!(attempts.next().ok_or("the first")?.merged.is_ok());
+    let asks = MergesWithoutOwner {
+        on: false,
+        decision: None,
+        word: None,
+    };
+    desk.write_to(&another, "manager", asks)?;
+    let second = attempts.next().ok_or("the second")?.merged.expect_err("a part");
+    assert_eq!(second.to_string(), format!("Held while the merges ran: {says}"));
+
+    let mut co = desk.co("team-lead");
+    let mut attempts = co.merge(github.merging(), &requests[1..], |_, _| ());
+    let refused = attempts.next().ok_or("the attempt")?.merged.expect_err("a part");
+    let joins = format!("{URL} joins a request of {OWNER}'s: {says}.");
+    assert!(refused.to_string().contains(&joins), "{refused}");
     Ok(())
 }
 
