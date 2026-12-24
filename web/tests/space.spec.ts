@@ -4,7 +4,7 @@
 import type { Page } from '@playwright/test'
 import { bend } from '../space/look/creatures/herd.js'
 import { Vector3 } from '../three/three.js'
-import { type Company, drawNothing, expect as soon, test } from './open.js'
+import { type Company, drawNothing, expect as soon, tab, test } from './open.js'
 
 test.use({ viewport: { width: 900, height: 600 } })
 test.beforeEach(() => test.slow())
@@ -294,7 +294,7 @@ test('the keyboard reaches every task and opens it', async ({ company, page }) =
   await company.open()
   await enter(page)
   await title(page, 'T-0004').focus()
-  await page.keyboard.press('Tab')
+  await tab(page)
   await expect(title(page, 'T-0005')).toBeFocused()
   await page.keyboard.press('Enter')
   await expect(page.getByRole('dialog', { name: 'Choir plan' })).toBeVisible()
@@ -1274,3 +1274,22 @@ test('on a phone a finger that moves at once from a planet turns the view', asyn
   await expect(page.locator('.space-carry')).toBeHidden()
   expect(company.sent).toEqual([])
 })
+
+// Break: count an open menu in `edges` of space.js: the sun stands under the menu.
+for (const [press, how] of [['In 3D', 'the space opens'], ['Whole space', 'the whole space comes back']]) {
+  test(`on a phone ${how} in the middle, though the menu it was asked from lies over it`, async ({ company, page }) => {
+    await page.setViewportSize({ width: 390, height: 760 })
+    await company.open()
+    await company.unfold()
+    await page.getByRole('button', { name: 'In 3D' }).click()
+    const words = page.locator('.space-sun:not(.space-unseen)')
+    const high = async () => (await words.boundingBox())?.y ?? 0
+    // The menu is still open while the space is set.
+    await expect.poll(high, { message: 'the words at the sun, from the top' }).toBeGreaterThan(250)
+    if (press === 'Whole space') await page.getByRole('button', { name: press }).click()
+    await expect(page.locator('#rest')).toBeVisible()
+    await page.keyboard.press('Escape')
+    await expect(page.locator('#rest')).toBeHidden()
+    expect(await high()).toBeLessThan(480)
+  })
+}

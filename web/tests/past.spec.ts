@@ -1,5 +1,5 @@
 import type { Page } from '@playwright/test'
-import { expect, test } from './open.js'
+import { expect, stopAt, test } from './open.js'
 
 const past = (page: Page) => page.locator('#card .page .past')
 const status = (page: Page) => page.getByRole('button', { name: 'Open Status' }).click({ position: { x: 20, y: 12 } })
@@ -48,7 +48,7 @@ test('a history that does not come says so, shows none of another task, and is r
   await status(page)
   await expect(past(page)).toContainText('The history has no answer now.')
   // Else the page reads it again by itself, and the button is gone before the press.
-  await page.clock.pauseAt('2026-05-04T12:01:00Z')
+  await stopAt(page, '2026-05-04T12:01:00Z', 'page.history')
   await expect(past(page)).toContainText('The history has no answer now.')
   await expect(past(page).locator('li')).toHaveCount(0)
   company.answers['page.history'] = before

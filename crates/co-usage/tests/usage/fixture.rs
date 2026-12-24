@@ -557,7 +557,7 @@ pub(crate) fn listed(id: &str) -> Listed {
 }
 
 /// When the tasks opened, and each PR was linked.
-fn opened() -> At {
+pub(crate) fn opened() -> At {
     "2026-11-01T11:00:00+00:00".parse().expect("a moment")
 }
 
