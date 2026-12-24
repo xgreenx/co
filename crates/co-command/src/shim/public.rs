@@ -141,7 +141,7 @@ impl Shim<'_> {
         if files.is_empty() {
             return None;
         }
-        let repo = call.repo(self.env).or_else(|| self.folder_repo().ok())?;
+        let repo = self.repo_of(call)?;
         let names: Vec<&str> = files.iter().map(Upload::name).collect();
         public.takes(&repo, call).then(|| {
             format!(
