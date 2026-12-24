@@ -216,6 +216,11 @@ impl Words {
         Ok(self.log()?.said().to_vec())
     }
 
+    /// The number of every word, oldest first.
+    pub fn ids(&self) -> Result<Vec<WordId>, NotSaid> {
+        Ok(self.log()?.said().iter().map(|said| said.id).collect())
+    }
+
     /// The last answer to each item of the owner's list, by the item's number.
     pub fn answers(&self) -> Result<HashMap<u32, Answered>, NotSaid> {
         let log = self.log()?;
@@ -444,7 +449,9 @@ impl Serves for FileRooms {
 
 impl Log {
     fn get(&self, id: WordId) -> Result<&Said, NotSaid> {
-        self.said().iter().find(|said| said.id == id).ok_or(NotSaid::NoWord(id))
+        // The log refuses a line out of order, so the numbers rise.
+        let place = self.said().binary_search_by_key(&id, |said| said.id);
+        place.map(|place| &self.said()[place]).map_err(|_| NotSaid::NoWord(id))
     }
 
     /// How many words `browser` said within the last [`WINDOW`].

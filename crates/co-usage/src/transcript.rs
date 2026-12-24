@@ -3,6 +3,7 @@
 
 use std::borrow::Cow;
 use std::collections::BTreeSet;
+use std::ops::Not;
 
 use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
@@ -324,7 +325,7 @@ pub struct AgentMeta {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub named: Vec<String>,
     /// Its description says it reviews.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[serde(default, skip_serializing_if = "Not::not")]
     pub review: bool,
 }
 
@@ -365,13 +366,13 @@ pub struct AgentRead {
     #[serde(default)]
     pub turn: Turn,
     /// Its first prompt was read.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[serde(default, skip_serializing_if = "Not::not")]
     pub prompted: bool,
     /// What its first prompt names.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub first_named: Vec<String>,
     /// Its first prompt says it reviews.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[serde(default, skip_serializing_if = "Not::not")]
     pub first_review: bool,
     /// Its first stamp.
     #[serde(default, skip_serializing_if = "Option::is_none")]

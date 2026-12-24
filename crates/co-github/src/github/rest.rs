@@ -1,7 +1,7 @@
 //! GitHub's REST answers, each read into the fields co takes from it. A field GitHub leaves null or out where it has
 //! nothing to say is an `Option`; an answer without any other field is refused.
 
-use co_core::{Conclusion, Repo, Sha};
+use co_core::{Conclusion, PrState, Repo, Sha};
 use serde::Deserialize;
 use serde::de::IgnoredAny;
 
@@ -83,18 +83,41 @@ pub(crate) struct Pull {
 /// How a PR stands: what a merge or an approval is judged by.
 #[derive(Debug, Deserialize)]
 pub(crate) struct Pulled {
-    /// `open` or `closed`.
-    pub(crate) state: String,
+    /// Open or closed: [`Pulled::merged`] tells a merged one.
+    pub(crate) state: PrState,
     pub(crate) merged: bool,
     /// None while it isn't merged, and for a deleted account.
     pub(crate) merged_by: Option<Author>,
-    /// What GitHub says of its merge; `unknown` while it works that out.
-    pub(crate) mergeable_state: String,
+    /// What GitHub says of its merge.
+    pub(crate) mergeable_state: MergeableState,
     pub(crate) draft: bool,
     /// Its id for GraphQL.
     pub(crate) node_id: String,
     pub(crate) head: CommitName,
     pub(crate) base: BaseName,
+}
+
+/// What the REST API says of a PR's merge.
+#[derive(Debug, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum MergeableState {
+    /// It merges.
+    Clean,
+    /// It merges, and a hook of the server runs first.
+    HasHooks,
+    /// It merges, with a check failing or running that no rule asks for.
+    Unstable,
+    /// A rule of the branch holds it back.
+    Blocked,
+    /// A rule asks for its base merged in first.
+    Behind,
+    /// It conflicts with its base.
+    Dirty,
+    /// GitHub is working it out.
+    Unknown,
+    /// Any other, as GitHub wrote it.
+    #[serde(untagged)]
+    Other(String),
 }
 
 /// The branch a PR goes into.

@@ -99,7 +99,7 @@ impl Desk {
             started: Some(at("2026-12-20T09:51:00+00:00")),
             ended: None,
         };
-        let waiting = || RunStatus::Open("waiting".to_owned());
+        let waiting = || RunStatus::Waiting;
         github.attempts = BTreeMap::from([(
             (REPO.to_owned(), 7),
             vec![

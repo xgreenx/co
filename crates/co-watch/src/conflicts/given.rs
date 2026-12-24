@@ -4,11 +4,11 @@ use std::fmt;
 
 use co_core::daemon::Route;
 use co_core::{PullRequestRef, Refusal, Sha};
-use co_github::{Gh, GitHubError, MergeMethod, Merging, Mirrors};
+use co_github::{Gh, MergeMethod, Merging, Mirrors};
 use co_messages::answer::{Answer, Asking};
 use serde::{Deserialize, Serialize};
 
-use super::{Conflicts, ConflictsTold};
+use super::{Conflicts, ConflictsTold, Untried};
 use crate::duty::Records;
 
 /// `watch.given`: what a merge would do to the other open requests.
@@ -73,14 +73,11 @@ impl Answer<GivenRoute> for Givens {
 
 impl ConflictsTold {
     /// What `landed` would do to the requests into the same base, tried in `mirrors`.
-    pub fn given(&self, mirrors: &Mirrors, landed: &Landed) -> Result<Given, GitHubError> {
+    pub fn given(&self, mirrors: &Mirrors, landed: &Landed) -> Result<Given, Untried> {
         let Landed { pr, head, how } = landed;
         let mut given = Given::default();
         let Some(base) = self.0.get(pr).map(|request| &request.base) else {
-            return Err(GitHubError::Shape {
-                what: "a pull request whose conflicts are followed".to_owned(),
-                answer: pr.to_string(),
-            });
+            return Err(Untried::NotFollowed(pr.clone()));
         };
         let others = self.0.iter().filter(|(other, request)| {
             *other != pr && other.repo == pr.repo && request.base == *base && request.conflict.is_none()

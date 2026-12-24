@@ -27,7 +27,7 @@ use co_core::{Env, MemberName, RunError};
 use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
-use usage::ReadUsage;
+use usage::{NoUsage, ReadUsage};
 
 /// A vendor CLI a member runs in: `harness` in the member's hire, and `[launcher.adapter.<vendor>]` in
 /// `build/harness.toml`.
@@ -280,7 +280,8 @@ pub enum AdapterError {
         /// The vendor.
         vendor: Vendor,
         /// Why.
-        why: String,
+        #[source]
+        why: NoUsage,
     },
     /// A command of the CLI the adapter runs before a summon gave no answer it reads.
     #[error("{vendor}: {source}")]

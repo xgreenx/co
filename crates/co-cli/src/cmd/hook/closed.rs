@@ -61,8 +61,25 @@ const LISTERS: [&str; 9] = [
 ];
 /// The programs that take the names of files from what is written to them.
 const TAKERS: [&str; 3] = ["parallel", "read", "xargs"];
-/// The options of `xargs` that take a value.
-const HANDED: [&str; 8] = ["-E", "-I", "-J", "-L", "-P", "-d", "-n", "-s"];
+/// The programs that start the command among their arguments, each with its short options that take a value.
+const STARTERS: [(&str, &str); 14] = [
+    ("arch", ""),
+    ("caffeinate", "tw"),
+    ("env", "CPSu"),
+    ("gtimeout", "ks"),
+    ("nice", "n"),
+    ("nohup", ""),
+    ("parallel", "Sajn"),
+    ("setsid", ""),
+    ("stdbuf", "eio"),
+    ("sudo", "CDRTUghprtu"),
+    ("time", "fo"),
+    ("timeout", "ks"),
+    ("watch", "n"),
+    ("xargs", "EIJLPRSadns"),
+];
+/// Their long options that take a value; a number after any other is no program either.
+const HANDED: [&str; 6] = ["--arg-file", "--chdir", "--delimiter", "--group", "--signal", "--user"];
 /// Those whose print a command around them can take for the names of files.
 const NAMERS: [&str; 5] = ["echo", "find", "ls", "printf", "readlink"];
 /// The options that keep a search to files of some names.
@@ -250,6 +267,7 @@ impl Closed {
             depth: 0,
             piped: false,
             hands_on: false,
+            takers: Vec::new(),
             within: false,
             lists: false,
         }
@@ -301,6 +319,14 @@ impl Rule {
         let name = path.rsplit(['/', '(']).next()?;
         let plain = |c: char| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-');
         (self.whole && !name.starts_with('-') && !name.is_empty() && name.chars().all(plain)).then_some(name)
+    }
+
+    fn named(&self) -> Named {
+        Named {
+            path: self.stem.clone(),
+            rule: self.spelled.clone(),
+            mended: None,
+        }
     }
 
     /// `below`, the end of the closed path, in the settings' own letters.
@@ -415,6 +441,8 @@ struct Look<'c> {
     piped: bool,
     /// Whether a command of the line takes names of files from another.
     hands_on: bool,
+    /// The commands that get those names and go through the folders among them.
+    takers: Vec<Ran>,
     /// Whether what the line prints goes into a command around it, as in `cat $(ls)`.
     within: bool,
     /// Whether the command it reads shows names alone: what a wildcard of it can stand for stays unread.
@@ -450,12 +478,29 @@ impl Look<'_> {
         let started = self.folder.clone();
         let mut before = Then::Other;
         let all = Ran::all(filled);
+        let around = (self.hands_on, self.takers.clone());
         self.hands_on = all.iter().any(opens_named);
+        let through = |ran: &Ran| Search::of(ran, false, false).is_some();
+        let mut takers = all
+            .iter()
+            .flat_map(started_on_names)
+            .filter(through)
+            .collect::<Vec<_>>();
+        takers.extend(around.1.iter().cloned());
+        let itself = |ran: &Ran| started_by(ran).unwrap_or_else(|| ran.clone());
+        let mut outer = all.iter().map(itself).filter(through).collect::<Vec<_>>();
+        outer.extend(takers.iter().cloned());
+        self.takers = match all.iter().any(|ran| ran.program == "read") {
+            true => outer.clone(),
+            false => takers,
+        };
         let named = all.into_iter().find_map(|ran| {
             self.piped = mem::replace(&mut before, ran.then) == Then::Pipe;
             self.command(ran)
         });
+        self.takers = outer;
         let named = named.or_else(|| self.inner(&Text::Line.inner(filled), &started));
+        (self.hands_on, self.takers) = around;
         let script = Script::from(line);
         let named = named.or_else(|| script.heredocs.iter().find_map(|heredoc| self.heredoc(heredoc)));
         if named.is_none() && script.unended {
@@ -518,7 +563,10 @@ impl Look<'_> {
                 *word = CURRENT.replace_all(word, NoExpand(&folder)).into_owned();
             }
         }
-        let started = handed_on(&ran);
+        let mut started = handed_on(&ran);
+        if !TAKERS.contains(&ran.program.as_str()) {
+            started.extend(started_by(&ran));
+        }
         let named = self.alone(ran);
         named.or_else(|| started.into_iter().find_map(|ran| self.alone(ran)))
     }
@@ -552,7 +600,8 @@ impl Look<'_> {
         let named = self
             .args(&ran)
             .or_else(|| self.elsewhere(&ran))
-            .or_else(|| self.above(&ran));
+            .or_else(|| self.above(&ran))
+            .or_else(|| self.shown(&ran));
         if named.is_some() {
             return named;
         }
@@ -645,10 +694,51 @@ impl Look<'_> {
                         && !self.leads_nowhere(rule, &spelled)
                 })
             })?;
-            Some(Named {
-                path: rule.stem.clone(),
-                rule: rule.spelled.clone(),
-                mended: None,
+            Some(rule.named())
+        })
+    }
+
+    /// The closed path in a folder that `ran`, a `find`, shows to a command that goes through folders.
+    fn shown(&self, ran: &Ran) -> Option<Named> {
+        if ran.program != "find" || self.takers.is_empty() || !self.goes_on(ran) {
+            return None;
+        }
+        let args = ran.args.iter().map(String::as_str).collect::<Vec<_>>();
+        let find = Find::of(&args);
+        let folders = if find.folders.is_empty() { &["."] } else { find.folders };
+        folders.iter().copied().flat_map(braced).find_map(|spelled| {
+            let folder = at(self.home, &self.folder, start(&spelled));
+            let folder = folder.to_string_lossy();
+            let small = folder.to_lowercase();
+            let printed = if spelled.starts_with('~') { &*folder } else { &spelled };
+            let mut rules = self.closed.0.iter().filter(|rule| rule.reads && rule.whole);
+            rules.find_map(|rule| {
+                let below = rule.below(&small).filter(|below| !below.is_empty())?;
+                let own = rule.spelled_out(below);
+                let mut parts = own.split('/').collect::<Vec<_>>();
+                if !rule.folder {
+                    parts.pop();
+                }
+                let mut shown = printed.trim_end_matches('/').to_owned();
+                let mut parts = parts.into_iter();
+                loop {
+                    if find.shows_folder(&shown) {
+                        if parts.len() == 0 && rule.folder {
+                            return Some(rule.named());
+                        }
+                        if let Some(named) = self
+                            .takers
+                            .iter()
+                            .find_map(|taker| self.above(&on_folder(taker, &shown)))
+                        {
+                            return Some(named);
+                        }
+                    }
+                    if !find.enters_folder(&shown) {
+                        return None;
+                    }
+                    shown = format!("{shown}/{}", parts.next()?);
+                }
             })
         })
     }
@@ -1126,13 +1216,59 @@ impl<'r> Search<'r> {
 /// Whether `ran` takes names of files from what is written to it, to open them: not where it hands them to a program
 /// that shows names alone, as `xargs -n 1 basename` does.
 fn opens_named(ran: &Ran) -> bool {
+    let lists = |started: Ran| LISTERS.contains(&started.program.as_str());
+    TAKERS.contains(&ran.program.as_str()) && (ran.program == "read" || !started_by(ran).is_some_and(lists))
+}
+
+/// Whether `text` counts something or says how long, as `5`, `0.5` and `10m`.
+fn counts(text: &str) -> bool {
+    let number = text.strip_suffix(['s', 'm', 'h', 'd']).unwrap_or(text);
+    !number.is_empty() && number.chars().all(|c| c.is_ascii_digit() || c == '.')
+}
+
+/// The command that `ran` starts, past each program between them, as `grep` of `sudo timeout 5 grep`; none where it is
+/// none of [`STARTERS`] or names no command. An option in the program's place is one of a word read past, as in
+/// `time -p grep`.
+fn started_by(ran: &Ran) -> Option<Ran> {
+    let mut program = ran.program.as_str();
+    let mut at = None;
     let mut before = "";
-    let mut args = ran.args.iter().map(String::as_str).filter(|arg| {
-        let valued = HANDED.contains(&mem::replace(&mut before, arg));
-        !valued && !arg.starts_with('-')
-    });
-    let lists = |program: &str| LISTERS.contains(&program);
-    TAKERS.contains(&ran.program.as_str()) && (ran.program == "read" || !args.next().is_some_and(lists))
+    for (place, arg) in ran.args.iter().enumerate() {
+        let starter = STARTERS.iter().find(|(name, _)| *name == program);
+        let valued = starter.map(|(_, valued)| *valued);
+        let Some(valued) = valued.or(program.starts_with('-').then_some("")) else {
+            break;
+        };
+        let option = mem::replace(&mut before, arg);
+        let short = option.len() == 2 && option.starts_with('-') && option.ends_with(|c| valued.contains(c));
+        if short || HANDED.contains(&option) || counts(arg) || arg.starts_with('-') || arg.contains('=') {
+            continue;
+        }
+        at = Some(place);
+        program = arg.rsplit('/').next().unwrap_or_default();
+    }
+    at.map(|at| Ran {
+        then: ran.then,
+        ..started_at(ran, at)
+    })
+}
+
+/// The commands that `ran`, an `xargs` or a `parallel`, starts on the names written to it.
+fn started_on_names(ran: &Ran) -> Vec<Ran> {
+    let Some(started) = started_by(ran).filter(|_| matches!(ran.program.as_str(), "parallel" | "xargs")) else {
+        return Vec::new();
+    };
+    match started.script() {
+        Some(script) => Ran::all(&started.args[script]),
+        None => vec![started],
+    }
+}
+
+/// `ran` with the folder `path` among its arguments: twice, since the last one of a copy is where it goes.
+fn on_folder(ran: &Ran, path: &str) -> Ran {
+    let mut on = ran.clone();
+    on.args.extend([path.to_owned(), path.to_owned()]);
+    on
 }
 
 /// Whether the text after `code` goes on a path that `code` holds in a variable, as the one after `root + ` does.
@@ -1197,17 +1333,25 @@ fn searched<'r>(mut args: impl Iterator<Item = &'r str> + Clone, valued: &str) -
 /// The shells and interpreters that `ran` starts, as `timeout 5 bash -c …` does: [`DEEPEST`] at most.
 fn handed_on(ran: &Ran) -> Vec<Ran> {
     let program = |at: usize| ran.args[at].rsplit('/').next().unwrap_or_default();
-    let started = |at: usize| Ran {
+    let runs = |at: &usize| is_interpreter(program(*at)) || SHELLS.contains(&program(*at));
+    (0..ran.args.len())
+        .filter(runs)
+        .take(DEEPEST)
+        .map(|at| started_at(ran, at))
+        .collect()
+}
+
+/// The command that `ran` starts, whose program is its argument `at`.
+fn started_at(ran: &Ran, at: usize) -> Ran {
+    Ran {
         set: Vec::new(),
-        program: program(at).to_owned(),
+        program: ran.args[at].rsplit('/').next().unwrap_or_default().to_owned(),
         spelled: ran.args[at].clone(),
         args: ran.args[at + 1..].to_vec(),
         into: Vec::new(),
         from: Vec::new(),
         then: Then::Other,
-    };
-    let runs = |at: &usize| is_interpreter(program(*at)) || SHELLS.contains(&program(*at));
-    (0..ran.args.len()).filter(runs).take(DEEPEST).map(started).collect()
+    }
 }
 
 /// The words that the lists of `word` make, as `a/b` and `a/c` of `a/{b,c}`: [`MOST`] at most, and no more than
