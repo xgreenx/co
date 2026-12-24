@@ -53,12 +53,16 @@ export function touches(ask) {
   const renew = () => {
     if (!document.hidden) for (const { sent } of [...held.values()]) void fetch(sent).catch(() => {})
   }
-  setInterval(renew, RENEW_MS)
-  document.addEventListener('visibilitychange', renew)
+  let renews = false
 
   return {
     /** Asks for what goes with `sent`, which the owner can press now. @param {Sent} sent */
     expect(sent) {
+      if (!renews) {
+        renews = true
+        setInterval(renew, RENEW_MS)
+        document.addEventListener('visibilitychange', renew)
+      }
       if (!held.has(JSON.stringify(sent))) void fetch(sent).catch(() => {})
     },
     /**

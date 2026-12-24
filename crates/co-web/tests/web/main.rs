@@ -573,7 +573,7 @@ fn a_browser_that_is_not_signed_in_sees_the_door_alone() {
         for path in ["/answers/page.tasks", "/answers/page.none"] {
             assert_eq!(get(path).status, "HTTP/1.1 403 Forbidden", "{path} {cookie}");
         }
-        for path in ["/door.js", "/door.css", "/look.css", "/dom.js"] {
+        for path in ["/door.js", "/passkey.js", "/door.css", "/look.css", "/dom.js"] {
             assert_eq!(get(path).body, page.get(path).body, "{path} {cookie}");
         }
     }
