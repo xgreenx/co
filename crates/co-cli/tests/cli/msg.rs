@@ -1498,6 +1498,8 @@ fn an_answer_or_a_mark_that_ends_no_question_names_the_command_that_does() {
         merge: None,
         sha: None,
         joint: false,
+        by_itself: false,
+        after: Vec::new(),
     };
     let member = Member::with(Scripted::new().then(&Resolved::Sent(sent)));
     let ran = member.run(Msg::Send(send)).expect("the answer goes out");
