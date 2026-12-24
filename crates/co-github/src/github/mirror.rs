@@ -27,6 +27,17 @@ const HEADS: &str = "refs/requests/";
 /// Where a base is kept.
 const BASES: &str = "refs/heads/";
 
+/// Who signs in for a fetch.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum SignIn {
+    /// Whoever the home folder's `.netrc` names, which git reads by itself.
+    Home,
+    /// git's credential helper of this name.
+    Helper(String),
+    /// Nobody.
+    Nobody,
+}
+
 /// Where the copies are fetched from.
 #[derive(Clone, Debug)]
 pub struct Source {
@@ -34,17 +45,17 @@ pub struct Source {
     pub address: String,
     /// The one protocol git may speak.
     pub protocol: &'static str,
-    /// git's credential helper; without one, nobody signs in.
-    pub helper: Option<String>,
+    /// Who signs in.
+    pub sign_in: SignIn,
 }
 
 impl Source {
-    /// GitHub over https, signed in by `helper`.
-    pub fn github(helper: Option<String>) -> Source {
+    /// GitHub over https.
+    pub fn github(sign_in: SignIn) -> Source {
         Source {
             address: "https://github.com/".to_owned(),
             protocol: "https",
-            helper,
+            sign_in,
         }
     }
 
@@ -64,7 +75,9 @@ impl Source {
             "credential.useHttpPath=true",
         ]);
         let mut settings: Vec<String> = settings.into_iter().map(str::to_owned).collect();
-        settings.extend(self.helper.iter().map(|helper| format!("credential.helper={helper}")));
+        if let SignIn::Helper(helper) = &self.sign_in {
+            settings.push(format!("credential.helper={helper}"));
+        }
         settings
     }
 }
@@ -83,8 +96,8 @@ impl Mirrors {
     pub fn of(&self, repo: &Repo) -> Mirror<'_> {
         let path = self.folder.join(format!("{repo}.git"));
         let mut git = Tool::own_git().with_deadline(DEADLINE);
-        if self.source.helper.is_none() {
-            // git signs in by itself with what the home folder's .netrc holds. The copy's folder has none.
+        if self.source.sign_in == SignIn::Nobody {
+            // The copy's folder holds no `.netrc`.
             git.env.0.insert("HOME".into(), path.clone().into());
         }
         Mirror {

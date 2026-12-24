@@ -183,7 +183,7 @@ impl ChatTasks {
                 let text = format!("{from} adds{task}, which is not open yet:\n{words}\n{NO_RIGHT}");
                 vec![self.to_managers(text, true)?]
             }
-            Handover::TooMany if handed.is_first_too_many(given) => {
+            Handover::TooMany if given.tells_full => {
                 let text = format!(
                     "{from} wanted to give one task more than Slack may in a day. `tasks_a_day` of `build/slack.toml` \
                      is the limit; each one more until tomorrow is refused in its thread."

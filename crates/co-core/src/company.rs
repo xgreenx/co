@@ -13,6 +13,8 @@ use thiserror::Error;
 use toml::de::Error as TomlError;
 use toml::value::Datetime;
 
+use crate::text::Hex as _;
+
 /// The settings this program was built with.
 const BUILT_IN: &str = include_str!(env!("CO_SETTINGS"));
 /// The folder of tables that belongs to them.
@@ -138,8 +140,7 @@ impl Here {
     /// The build in the name of a program that `co update` installed, `co-<build>`.
     fn build(program: &Path) -> Option<String> {
         let build = program.file_name()?.to_str()?.strip_prefix("co-")?;
-        let hex = build.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'));
-        (hex && (40..=64).contains(&build.len())).then(|| build.to_owned())
+        ((40..=64).contains(&build.len()) && build.is_hex()).then(|| build.to_owned())
     }
 
     fn get() -> &'static Here {

@@ -7,7 +7,9 @@ use clap::Subcommand;
 use co_core::daemon::ask;
 use co_core::{PullRequestRef, Refusal};
 use co_messages::messages::record::MergeLine;
-use co_messages::queue::{LastMergeLinesRoute, QueueCheck};
+use co_messages::queue::{
+    LastMergeLinesRoute, QueueCheck, SelfMerge, SelfMergeRoute, SelfMergeSwitch, SelfMergeSwitchRoute, Stop,
+};
 use co_review::by_itself::{Found, MergeLines};
 use co_review::company::Company;
 
@@ -17,6 +19,10 @@ use crate::{Checked, Command, Context};
 /// Which merge lines merge by themselves.
 #[derive(Clone, Debug, Subcommand)]
 pub enum SelfMergeCommand {
+    /// Lets complete merge lines merge by themselves, those of the repositories in `[gate.merge.self]`: a manager's.
+    On,
+    /// Ends that at once: any member's.
+    Off,
     /// Tells whether a pull request would merge by itself now, and all that keeps it from it. It merges nothing.
     Try {
         /// The pull request's link.
@@ -27,18 +33,34 @@ pub enum SelfMergeCommand {
 impl Command for SelfMergeCommand {
     fn queue(&self) -> QueueCheck {
         match self {
+            SelfMergeCommand::On => QueueCheck::Forward,
+            SelfMergeCommand::Off => QueueCheck::Stop(Stop::Hold),
             SelfMergeCommand::Try { .. } => QueueCheck::Read,
         }
     }
 
     fn run(self, ctx: &mut Context<'_>, checked: Checked<Self>) -> Result<ExitCode, Refusal> {
-        let SelfMergeCommand::Try { url } = self;
         let place = &ctx.company;
         if place.copy_folder().is_some() {
             return Err(Refusal::new(
-                "a merge line is read from the company's own messages, never beside a CO_STORE folder.",
+                "merge lines and their switch are in the company's own messages, never beside a CO_STORE folder.",
             ));
         }
+        let switch = match self {
+            SelfMergeCommand::On => SelfMergeSwitch::On,
+            SelfMergeCommand::Off => SelfMergeSwitch::Off,
+            SelfMergeCommand::Try { url } => return Self::tries(url, ctx, checked),
+        };
+        let stands = ask::<SelfMergeSwitchRoute>(place.daemon()?, &switch, ANSWER)?;
+        ctx.out.print(Stands(stands))?;
+        Ok(ExitCode::SUCCESS)
+    }
+}
+
+impl SelfMergeCommand {
+    /// Runs `co self-merge try`.
+    fn tries(url: PullRequestRef, ctx: &mut Context<'_>, checked: Checked<Self>) -> Result<ExitCode, Refusal> {
+        let place = &ctx.company;
         let github = place.github()?.with_reserve();
         let config = place.gated()?;
         let mut co = Company {
@@ -47,7 +69,9 @@ impl Command for SelfMergeCommand {
             ..place.acting(place.store(&checked)?)?
         };
         let found = co.by_itself(&github, &Told(place), &url)?;
+        let stands = ask::<SelfMergeRoute>(place.daemon()?, &(), ANSWER)?;
         ctx.out.print(Tried { url, found })?;
+        ctx.out.print(Stands(stands))?;
         Ok(ExitCode::SUCCESS)
     }
 }
@@ -59,6 +83,15 @@ impl MergeLines for Told<'_, '_> {
     fn last(&self, pr: &PullRequestRef) -> Result<Vec<MergeLine>, Refusal> {
         let asked = ask::<LastMergeLinesRoute>(self.0.daemon()?, pr, ANSWER);
         asked.map_err(|e| Refusal::new(format!("cannot tell the merge lines on {pr}: {e}")))
+    }
+}
+
+/// The line that tells how the switch stands.
+struct Stands(SelfMerge);
+
+impl fmt::Display for Stands {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        writeln!(f, "merging by itself is {}", self.0)
     }
 }
 

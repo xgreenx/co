@@ -34,7 +34,12 @@ impl Waiter {
 /// the program that started it.
 fn started(path: &Path) -> Child {
     let mut child = Command::new(path)
-        .args(["--ignored", "--exact", "--nocapture", "waits_for_its_input"])
+        .args([
+            "--ignored",
+            "--exact",
+            "--nocapture",
+            "process_entry::waits_for_its_input",
+        ])
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .spawn()

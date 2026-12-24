@@ -40,3 +40,6 @@
 {"v":1,"at":"2026-12-16T10:00:00+00:00","kind":"moved","session":"local_s","to":"now","word":"W-0003"}
 {"v":1,"at":"2026-12-16T10:00:00+00:00","kind":"unplaced","session":"local_s","word":"W-0004"}
 {"v":1,"at":"2026-12-16T10:00:00+00:00","kind":"merges-without-owner","session":"local_s","on":true,"word":"W-0005"}
+{"v":1,"at":"2026-12-16T10:00:00+00:00","kind":"released","session":"local_s"}
+{"v":1,"at":"2026-12-16T10:00:00+00:00","kind":"kept-back","session":"local_s","auditor":"auditor-1"}
+{"v":1,"at":"2026-12-16T10:00:00+00:00","kind":"chatted","session":"local_s","message":{"chat":"slack","conversation":"T0EXAMPLE/C0TEAM","time":"1766000002.000100"},"thread":{"chat":"slack","conversation":"T0EXAMPLE/C0TEAM","time":"1766000001.000100"},"from":{"chat":"slack","person":"T0EXAMPLE/U0ADA"}}

@@ -16,11 +16,10 @@ use std::str::FromStr;
 
 use co_core::company::{OWNER, PROGRAM_REPOSITORY, REPOSITORY};
 use co_core::{
-    At, Blocker, Body, Chatted, Decision, Event, Group, MANAGER, NoteId, Orbit, PrSettled, PrState, PullRequestRef,
-    Refusal, Resolved, Route, RouteName, Row, RunRef, TEAM_LEAD, Verdict, WordId,
+    At, Blocker, Body, Chatted, Decision, Event, Group, MANAGER, Minute, NoteId, Orbit, PrSettled, PrState,
+    PullRequestRef, Refusal, Resolved, Route, RouteName, Row, RunRef, TEAM_LEAD, Verdict, WordId,
 };
 use indexmap::IndexMap;
-use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
@@ -142,13 +141,7 @@ impl FromStr for Step {
     }
 }
 
-impl TryFrom<String> for Step {
-    type Error = StepError;
-
-    fn try_from(text: String) -> Result<Step, StepError> {
-        text.parse()
-    }
-}
+co_core::from_text!(Step);
 
 impl From<Step> for String {
     fn from(step: Step) -> String {
@@ -610,7 +603,7 @@ impl Task {
     /// too.
     pub fn pause_refusal(&self) -> Option<Refusal> {
         let Pause { since, word } = self.paused?;
-        let since = Timestamp::from(since).strftime("%Y-%m-%d %H:%M");
+        let since = Minute::from(since);
         Some(Refusal::new(format!(
             "{OWNER} paused {} at {since} UTC ({word}): nobody starts anything new in it until {OWNER} lets it go on.",
             self.id

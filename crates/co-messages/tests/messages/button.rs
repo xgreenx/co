@@ -2,10 +2,9 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use co_core::Meaning;
 use co_github::MergeMethod;
 use co_messages::button::list::{ListPress, MOST, NoList, Pick};
-use co_messages::button::{Act, Press, Ready, Sent, Shown, ShownPart, Stand, WorkflowFile};
+use co_messages::button::{Act, Meaning, Press, Ready, Sent, Shown, ShownPart, Stand, WorkflowFile};
 use serde::Deserialize;
 
 const HEAD: &str = "5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c";

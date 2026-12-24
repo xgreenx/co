@@ -1,7 +1,6 @@
 //! co-cli's suite: each command as `co` takes it on its command line, on the binary or through the crate's company, and
-//! the crates' layers. Four files are programs of their own, beside this folder: `context`, `daemon` and `hearing` start
-//! their own binary again at a named entry point, and `update` runs a binary it has just written, which Linux refuses
-//! while a child another test started still holds it open.
+//! the crates' layers. `update` is a program of its own, beside this folder: it runs a binary it has just written, which
+//! Linux refuses while a child another test started still holds it open.
 
 mod agent;
 mod awaited;
@@ -11,9 +10,14 @@ mod cli;
 mod closed;
 mod command;
 mod company;
+mod context;
 mod cut;
+#[cfg(target_os = "macos")]
+mod daemon;
+mod deciding;
 mod desk;
 mod heard;
+mod hearing;
 mod hold;
 mod hook;
 mod hook_notes;
