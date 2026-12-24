@@ -457,6 +457,27 @@ fn a_store_that_does_not_read_hears_nothing_and_keeps_the_member() {
     assert!(line.ends_with(&format!(" does not read; wait for {OWNER}")), "{line}");
 }
 
+/// With no session records read, nobody can tell whether a stop stands or a wake runs, so the member is kept from its
+/// mail, `msg.held` is refused, and the safeguard stops duty reads no transcript. Break: take the records for none.
+#[test]
+fn session_records_that_do_not_read_keep_the_member_and_are_told() {
+    let company = Company::new();
+    company.conversation(&format!("{TURN}\n"));
+    let records = company.path(".claude/sessions");
+    fs::remove_dir_all(&records).unwrap();
+    Company::write(&records, "");
+    let hearing = company.hearing();
+    assert!(hearing.look().stopped(&company_session(DEV)));
+    assert!(hearing.look().in_wake(&company_session(DEV)));
+    let line = hearing.stop_line(&company_session(DEV)).unwrap_or_default();
+    assert!(
+        line.starts_with("cannot tell whether a stop of yours stands: the session records in "),
+        "{line}"
+    );
+    assert!(Present::live(&hearing, &BTreeSet::from([DEV.to_owned()])).is_err());
+    assert!(company.staffed().transcripts().is_empty());
+}
+
 /// What `msg.held` reaches the members by: a member a live claude runs for is live, one whose record names no running
 /// process is not, and the ringer's state names the members a wake runs for.
 #[test]

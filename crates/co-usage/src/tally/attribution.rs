@@ -23,6 +23,8 @@ impl Tally {
     /// Attributes every member's kept turns, those from the day it counts from on, to the tasks of `ask`, at `now`.
     pub(crate) fn attribute(&self, inner: &mut Inner, ask: &Ask, now: Timestamp) -> Document {
         let records = self.places.sessions.all();
+        let unlisted = inner.unlisted + usize::from(inner.mail_unread) + usize::from(records.is_err());
+        let records = records.unwrap_or_default();
         self.see(inner, &records);
         let inner = &*inner;
         let answering = self.answering(inner, ask, records, now);
@@ -44,7 +46,7 @@ impl Tally {
             live,
             merged,
             pending: inner.pending.len(),
-            unlisted: inner.unlisted,
+            unlisted,
             ..ledger.document(ask, now)
         }
     }

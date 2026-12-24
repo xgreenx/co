@@ -61,7 +61,8 @@ pub struct Document {
     pub merged: IndexMap<String, String>,
     /// The logs with bytes not read yet.
     pub pending: usize,
-    /// The folders and logs the last listing could not read: the logs under them count as last read.
+    /// The folders and logs the last look could not read, the message log and the session records among them: the logs
+    /// under them count as last read.
     #[serde(default)]
     pub unlisted: usize,
     /// When `tasks`, `untied`, `jobs` and `days` were answered, when they are the last

@@ -35,7 +35,7 @@ use crate::pattern;
 pub use launcher::{LauncherRecord, LauncherRoots, LimitWindow, PlanLimit};
 pub use own::{HoldError, Own, Owned};
 pub use run::{Command, CommandRunner, Done, Exited, RunError, System};
-pub use sessions::{Attendance, Presence, Sessions, Wakes};
+pub use sessions::{Attendance, Presence, Sessions, SessionsError, Wakes};
 pub use start::ProcessStart;
 pub use unwound::{Unwound, Waiting};
 
@@ -218,10 +218,10 @@ impl SessionRecords {
     }
 
     /// The Claude conversations the records of `member`'s processes name ([`SessionRecord::conversations`]).
-    pub fn conversations_of(&self, member: &str) -> BTreeSet<String> {
-        let records = self.all().0;
+    pub fn conversations_of(&self, member: &str) -> Result<BTreeSet<String>, SessionsError> {
+        let records = self.all()?.0;
         let mine = records.iter().filter(|record| record.runs_for(member));
-        mine.flat_map(SessionRecord::conversations).map(str::to_owned).collect()
+        Ok(mine.flat_map(SessionRecord::conversations).map(str::to_owned).collect())
     }
 
     /// The outermost process in `chain` that runs the claude program and whose own record names its pid and the

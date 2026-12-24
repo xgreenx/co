@@ -290,6 +290,10 @@ impl Place {
         record.save(&self.folder()).expect("the record written");
     }
 
+    fn record(&self) -> LauncherRecord {
+        LauncherRecord::read(&self.folder()).expect("the launcher's record")
+    }
+
     fn state(&self, file: &str) -> String {
         fs::read_to_string(self.folder().join("state").join(file)).unwrap_or_default()
     }
@@ -376,7 +380,7 @@ fn each_summon_resumes_the_conversation_the_first_one_named() {
 
     assert_eq!(exit, Exit::Signal(15));
     let starts: Vec<String> = place.state("starts").lines().map(str::to_owned).collect();
-    let first = LauncherRecord::read(&place.folder()).conversation;
+    let first = place.record().conversation;
     assert!(first.starts_with("c-"), "{first:?}");
     assert_eq!(
         starts,
@@ -387,7 +391,7 @@ fn each_summon_resumes_the_conversation_the_first_one_named() {
     assert_eq!(prompts.matches("M-0002").count(), 1, "{prompts}");
     assert_eq!(place.state("agent/card.md"), "the red team's card");
     assert_eq!(place.state("agent/skills/plain-words/SKILL.md"), "plain words");
-    let record = LauncherRecord::read(&place.folder());
+    let record = place.record();
     assert_eq!((record.launcher, record.harness, record.busy), (None, None, false));
     assert!(mailbox.told().is_empty(), "{:?}", mailbox.told());
 }
@@ -411,7 +415,7 @@ fn a_turns_end_keeps_the_plans_limits_read_once_while_fresh() {
         launcher.run()
     });
 
-    let record = LauncherRecord::read(&place.folder());
+    let record = place.record();
     assert_eq!(record.limits, [Plan::limit()]);
     assert!(record.limits_at.is_some(), "{record:?}");
     assert_eq!(place.state("reads"), "[(\"ZV_ENV\", \"set\")]\n");
@@ -435,7 +439,7 @@ fn a_launcher_with_no_mail_keeps_the_plans_limits_before_any_turn() {
         launcher.run()
     });
 
-    let record = LauncherRecord::read(&place.folder());
+    let record = place.record();
     assert_eq!(record.limits, [Plan::limit()]);
     assert_eq!(place.state("prompts"), "");
     assert_eq!(place.state("reads"), "[(\"ZV_ENV\", \"set\")]\n");
@@ -460,7 +464,7 @@ fn a_conversation_named_as_its_turn_ends_is_resumed_and_the_turn_done() {
         launcher.run()
     });
 
-    let first = LauncherRecord::read(&place.folder()).conversation;
+    let first = place.record().conversation;
     assert!(first.starts_with("c-"), "{first:?}");
     let starts: Vec<String> = place.state("starts").lines().map(str::to_owned).collect();
     assert_eq!(starts, ["resume=".to_owned(), format!("resume={first}")]);
@@ -509,6 +513,25 @@ fn a_second_launcher_for_the_member_is_refused() {
         "{second:?}"
     );
     drop(first);
+}
+
+/// A record cut short may name a CLI that still runs, so no second one starts beside it. Break: take a record that does
+/// not parse for one that names no process.
+#[test]
+fn a_launcher_whose_record_does_not_read_is_refused_and_the_record_stays() {
+    let place = Place::new();
+    let mailbox = Mailbox::holding(&[]);
+    let file = place.folder().join(LauncherRecord::FILE);
+    fs::create_dir_all(place.folder()).expect("the launcher's folder");
+    fs::write(&file, r#"{"pid": 4242, "sta"#).expect("a record cut short");
+
+    let refused = place.launch(DONE, &mailbox).open().err().expect("no launcher opens");
+
+    assert!(
+        matches!(refused, LaunchError::Io { ref path, .. } if *path == file),
+        "{refused:?}"
+    );
+    assert_eq!(fs::read_to_string(&file).expect("the record"), r#"{"pid": 4242, "sta"#);
 }
 
 #[test]
@@ -573,7 +596,7 @@ fn a_summon_the_launcher_stops_counts_toward_no_crash_loop() {
         "each summon resumes the conversation the stopped ones kept: {}",
         place.state("starts")
     );
-    assert_eq!(LauncherRecord::read(&place.folder()).conversation, "c-kept");
+    assert_eq!(place.record().conversation, "c-kept");
 }
 
 #[test]

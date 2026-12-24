@@ -2,7 +2,7 @@
 //! leaving `status.md` and a PR's thread, and a log read back only under the id its folder spells.
 
 use std::convert::Infallible;
-use std::fs;
+use std::fs::{self, Permissions};
 use std::os::unix::fs::PermissionsExt;
 
 use co_core::{
@@ -100,7 +100,7 @@ fn a_store_that_cannot_be_listed_opens_no_task_over_one_on_disk() {
     let manager = session("local_m");
     folder.create("One", &manager);
     let log = folder.file("T-0001", CURRENT);
-    fs::set_permissions(folder.root(), fs::Permissions::from_mode(0o300)).expect("unlisted");
+    fs::set_permissions(folder.root(), Permissions::from_mode(0o300)).expect("unlisted");
     let writer = Writer {
         session: &manager,
         routing: folder.routing(),
@@ -111,7 +111,7 @@ fn a_store_that_cannot_be_listed_opens_no_task_over_one_on_disk() {
         .create("Two", &[REPO.into()], writer, &Build::compiled())
         .map(|task| task.id);
     let listed = folder.store().tasks().map(|listing| listing.tasks.len());
-    fs::set_permissions(folder.root(), fs::Permissions::from_mode(0o755)).expect("listed again");
+    fs::set_permissions(folder.root(), Permissions::from_mode(0o755)).expect("listed again");
     assert!(
         matches!(opened, Err(LoadError::Store(StoreError::Io { .. }))),
         "{opened:?}"
@@ -807,7 +807,8 @@ fn two_tasks_one_write_creates_take_the_next_ids_in_turn() {
 }
 
 /// A file is listed only as its folder spells it and through no link: a disk that ignores case opens other
-/// spellings, and a linked folder opens files no git tree holds.
+/// spellings, and a linked folder opens files no git tree holds. A folder that does not list is an error. Break: answer
+/// that the store holds no such file.
 #[test]
 fn the_store_lists_a_file_only_as_its_folder_spells_it_and_through_no_link() {
     let folder = TaskFolder::open();
@@ -817,12 +818,21 @@ fn the_store_lists_a_file_only_as_its_folder_spells_it_and_through_no_link() {
     fs::create_dir(&elsewhere).expect("a folder outside the tasks");
     fs::write(elsewhere.join("intake.md"), "theirs").expect("their file");
     std::os::unix::fs::symlink(&elsewhere, folder.root().join("T-0009")).expect("a linked task folder");
-    let listed = |path: &str| folder.store().listed(path);
+    let listed = |path: &str| folder.store().listed(path).expect("a listing");
     assert!(listed(&format!("{}/intake.md", task.id)));
     assert!(!listed(&format!("{}/Intake.md", task.id)), "another spelling");
     assert!(!listed(&format!("./{}/intake.md", task.id)), "a path through `.`");
     assert!(!listed("T-0009/intake.md"), "a file through a linked folder");
     assert!(!listed(&format!("{}/threat-model.md", task.id)), "a missing file");
+    assert!(!listed(&format!("{}/intake.md/x", task.id)), "a path behind a file");
+    let shut = folder.root().join(&task.id);
+    fs::set_permissions(&shut, Permissions::from_mode(0o000)).expect("a folder nobody lists");
+    let unread = folder.store().listed(&format!("{}/intake.md", task.id));
+    fs::set_permissions(&shut, Permissions::from_mode(0o755)).expect("its mode put back");
+    assert!(
+        matches!(&unread, Err(StoreError::Io { path, .. }) if *path == shut),
+        "{unread:?}"
+    );
 }
 
 /// A write lists a file the store holds as the store does: a spelling the folder does not list, or a path through a
@@ -838,9 +848,9 @@ fn a_write_lists_a_file_only_as_its_folder_spells_it_and_through_no_link() {
     std::os::unix::fs::symlink(&elsewhere, folder.root().join("T-0009")).expect("a linked task folder");
     let seen = folder.store().write(|write| {
         Ok::<_, StoreError>([
-            write.listed(&format!("{}/intake.md", task.id)),
-            write.listed(&format!("{}/Intake.md", task.id)),
-            write.listed("T-0009/intake.md"),
+            write.listed(&format!("{}/intake.md", task.id))?,
+            write.listed(&format!("{}/Intake.md", task.id))?,
+            write.listed("T-0009/intake.md")?,
         ])
     });
     assert_eq!(seen.expect("the write"), [true, false, false]);
@@ -864,9 +874,9 @@ fn a_write_lists_and_reads_the_text_it_added() {
     let folder = TaskFolder::open();
     let path = format!("asides/{CURRENT}");
     let seen = folder.store().write(|write| {
-        let before = (write.listed(&path), write.text("asides", TaskFile::Log)?);
+        let before = (write.listed(&path)?, write.text("asides", TaskFile::Log)?);
         write.add_lines("asides", &["{}".to_owned()], "aside")?;
-        let after = (write.listed(&path), write.text("asides", TaskFile::Log)?);
+        let after = (write.listed(&path)?, write.text("asides", TaskFile::Log)?);
         Ok::<_, StoreError>((before, after))
     });
     assert_eq!(

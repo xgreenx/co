@@ -255,3 +255,17 @@ impl Files for Path {
         Ok(())
     }
 }
+
+/// A file gone from the export is still the commit's. Break: answer from the export alone, and the commit seems to hold
+/// no such file.
+#[test]
+fn a_file_missing_from_the_export_is_still_held_by_its_commit() -> Outcome {
+    let company = Pinned::open()?;
+    let personality = company.personality(&company.catalog()?);
+    personality.sync()?;
+    assert!(personality.has("agents/CORE.md")?);
+    fs::remove_file(personality.export.join("agents/CORE.md"))?;
+    assert!(personality.has("agents/CORE.md")?);
+    assert!(!personality.has("agents/none.md")?);
+    Ok(())
+}

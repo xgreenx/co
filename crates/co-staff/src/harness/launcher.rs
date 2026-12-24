@@ -294,8 +294,10 @@ impl<'m> Launch<'m> {
     }
 
     /// Records this process as the member's launcher, with no CLI running: one a former launcher left is stopped.
+    /// Refused where the record does not read: it may name one that still runs.
     fn record(&self) -> Result<LauncherRecord, LaunchError> {
-        let mut record = LauncherRecord::read(&self.folder);
+        let file = self.folder.join(LauncherRecord::FILE);
+        let mut record = LauncherRecord::read(&self.folder).map_err(LaunchError::io(&file))?;
         if let Some(left) = record.harness.take().filter(ProcessStart::runs) {
             Group(left.pid.0).signal(Signal::KILL);
             tracing::warn!(

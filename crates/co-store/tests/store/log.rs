@@ -6,7 +6,7 @@ use std::io::Write;
 use std::os::unix::fs::symlink;
 
 use co_fixtures::store::GitStore;
-use co_store::store::{CURRENT, MESSAGES};
+use co_store::store::{CURRENT, MESSAGES, StoreError};
 
 #[test]
 fn a_log_at_a_commit_holds_the_lines_committed_by_then_older_files_first() {
@@ -58,5 +58,26 @@ fn a_commit_without_the_log_holds_an_empty_one_and_a_task_log_has_no_older_files
     assert_eq!(
         store.read_log_at("T-0001", &commit).expect("the task's log"),
         "{\"kind\": \"created\"}\n"
+    );
+}
+
+/// The message log's size counts its files alone, and a folder of it that does not list is an error. Break: answer a
+/// size of 0 for it.
+#[test]
+fn the_message_logs_size_is_its_files_and_an_error_where_its_folder_does_not_list() {
+    let fixture = GitStore::open();
+    let (store, folder) = (fixture.store(), fixture.root().join(MESSAGES));
+    assert_eq!(store.message_bytes().expect("no message log"), 0);
+    fs::create_dir(&folder).expect("its folder");
+    fs::write(folder.join("1.jsonl"), "{}\n").expect("an older file");
+    fs::write(folder.join(CURRENT), "{\"n\": 1}\n").expect("its current file");
+    fs::write(folder.join("notes.md"), "a note\n").expect("another file");
+    assert_eq!(store.message_bytes().expect("its size"), 12);
+    fs::remove_dir_all(&folder).expect("no folder");
+    fs::write(&folder, "").expect("a file in the folder's place");
+    let unread = store.message_bytes();
+    assert!(
+        matches!(&unread, Err(StoreError::Io { path, .. }) if *path == folder),
+        "{unread:?}"
     );
 }

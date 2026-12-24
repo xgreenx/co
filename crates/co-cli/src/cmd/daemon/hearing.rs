@@ -11,7 +11,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime};
 
 use co_core::company::OWNER;
-use co_core::{Clock, CompanySession, Home, MANAGER, Refusal, SessionRecords, Sessions};
+use co_core::{Clock, CompanySession, Home, MANAGER, Refusal, SessionRecords, Sessions, SessionsError};
 use co_messages::door::Chats;
 use co_messages::members::{KeptStaff, Members};
 use co_messages::messages::record::Sent;
@@ -50,6 +50,9 @@ enum Untold {
     /// The ringer's state does not read.
     #[error(transparent)]
     Ringer(#[from] StateError),
+    /// The session records do not read.
+    #[error("{0}")]
+    Sessions(String),
 }
 
 /// How long each part of one judgement of a person's stop took, so the daemon's log names the part that held a slow
@@ -204,7 +207,7 @@ impl StoreHearing {
             .company()
             .ok_or_else(|| Refusal::of(Untold::Store(self.staff.root().to_owned())))?;
         let state = RingState::read(&self.ringer)?;
-        let Some(claude) = state.current(&self.records.all(), &company.directory, member) else {
+        let Some(claude) = state.current(&self.records.all()?, &company.directory, member) else {
             return Ok(Vec::new());
         };
         let unread = |e: &dyn fmt::Display| Refusal::new(format!("your conversation does not read: {e}"));
@@ -218,14 +221,26 @@ impl StoreHearing {
 
     /// A person's stop of `member`, judged over the company as it stands now.
     fn stop(&self, member: &CompanySession) -> Stop {
-        self.stop_in(self.company(), &self.records.all(), member)
+        self.stop_in(self.company(), self.records.all().as_ref(), member)
     }
 
     /// A person's stop of `member`, judged over `company`'s standing members and managers, each in its current Claude
-    /// session as `records` name it; unread when `company` did not read.
-    fn stop_in(&self, company: Option<Arc<Members>>, records: &Sessions, member: &CompanySession) -> Stop {
+    /// session as `records` name it; unread when either did not read.
+    fn stop_in(
+        &self,
+        company: Option<Arc<Members>>,
+        records: Result<&Sessions, &SessionsError>,
+        member: &CompanySession,
+    ) -> Stop {
         let Some(company) = company else {
             return Stop::Unread(Untold::Store(self.staff.root().to_owned()));
+        };
+        let records = match records {
+            Ok(records) => records,
+            Err(e) => {
+                tracing::warn!("co daemon: a stop of {member} cannot be told: {e}");
+                return Stop::Unread(Untold::Sessions(e.to_string()));
+            }
         };
         let mut parts = StopParts::start();
         let state = match RingState::read(&self.ringer) {
@@ -299,13 +314,13 @@ impl Hearing for StoreHearing {
 struct Look<'h> {
     hearing: &'h StoreHearing,
     company: Option<Arc<Members>>,
-    records: OnceCell<Sessions>,
+    records: OnceCell<Result<Sessions, SessionsError>>,
 }
 
 impl Look<'_> {
     /// The session records, read at the first ask of this look.
-    fn records(&self) -> &Sessions {
-        self.records.get_or_init(|| self.hearing.records.all())
+    fn records(&self) -> Result<&Sessions, &SessionsError> {
+        self.records.get_or_init(|| self.hearing.records.all()).as_ref()
     }
 }
 
@@ -344,8 +359,15 @@ impl Heard for Look<'_> {
         )
     }
 
+    /// A wake that runs, or one that cannot be told: the member is kept from its mail either way.
     fn in_wake(&self, member: &CompanySession) -> bool {
-        self.hearing.waking(member, self.records())
+        match self.records() {
+            Ok(records) => self.hearing.waking(member, records),
+            Err(error) => {
+                tracing::warn!(%member, %error, "co daemon: whether a wake runs is not told");
+                true
+            }
+        }
     }
 }
 
@@ -354,7 +376,7 @@ impl Present for StoreHearing {
     /// ringer keeps as its last.
     fn live(&self, members: &BTreeSet<String>) -> Result<BTreeSet<String>, Refusal> {
         let state = RingState::read(&self.ringer)?;
-        let records = self.records.all();
+        let records = self.records.all()?;
         let live = members
             .iter()
             .filter(|member| {

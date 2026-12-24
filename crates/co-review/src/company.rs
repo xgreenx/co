@@ -418,7 +418,7 @@ impl Company<'_> {
                 id: old.to_owned(),
                 claude: None,
             };
-            let conversations = records.conversations_of(old);
+            let conversations = records.conversations_of(old).map_err(Refusal::from)?;
             let mut lines = Vec::new();
             for task in tasks {
                 for claude in conversations

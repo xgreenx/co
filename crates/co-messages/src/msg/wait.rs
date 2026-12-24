@@ -50,7 +50,7 @@ pub trait Heard {
     /// Whether a person's stop of `member` stands, or cannot be told.
     fn stopped(&self, member: &CompanySession) -> bool;
 
-    /// Whether a watcher's wake of `member`'s session runs now, which has its messages.
+    /// Whether a watcher's wake of `member`'s session runs now, which has its messages, or cannot be told.
     fn in_wake(&self, member: &CompanySession) -> bool;
 
     /// Whether something keeps `member` from its mail now: a watcher's wake of its session, or a person's stop of it.

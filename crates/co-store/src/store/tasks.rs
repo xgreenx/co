@@ -2,6 +2,7 @@
 
 use std::collections::BTreeSet;
 use std::fs;
+use std::io::ErrorKind;
 
 use co_core::{At, Body, Build, Created, Event, IfThere as _, Routing};
 
@@ -48,21 +49,27 @@ impl Tasks for Store {
     /// Whether the disk holds a file spelt `path`, each part as its folder lists it and none a link: a disk that
     /// ignores case, the Mac's, opens `T-0001/Intake.md` and `./T-0001/intake.md` as `T-0001/intake.md`, and a folder
     /// reached through a link opens its target's files, paths no git tree holds.
-    fn listed(&self, path: &str) -> bool {
+    fn listed(&self, path: &str) -> Result<bool, StoreError> {
         let mut folder = self.root.clone();
         for part in path.split('/') {
-            let Ok(entries) = fs::read_dir(&folder) else {
-                return false;
+            let unread = |source| StoreError::Io {
+                path: folder.clone(),
+                source,
             };
-            if !entries.flatten().any(|entry| entry.file_name() == part) {
-                return false;
+            let mut entries = match fs::read_dir(&folder) {
+                Err(e) if matches!(e.kind(), ErrorKind::NotFound | ErrorKind::NotADirectory) => return Ok(false),
+                entries => entries.map_err(unread)?,
+            };
+            let names = entries.try_fold(false, |found, entry| Ok(found || entry?.file_name() == part));
+            if !names.map_err(unread)? {
+                return Ok(false);
             }
             folder.push(part);
             if folder.is_symlink() {
-                return false;
+                return Ok(false);
             }
         }
-        matches!(self.disk(path), Ok(Some(_)))
+        Ok(self.disk(path)?.is_some())
     }
 }
 
@@ -82,8 +89,8 @@ impl Tasks for Write<'_> {
     }
 
     /// Whether the store lists `path`, as its folder spells it and through no link, or this write adds to it.
-    fn listed(&self, path: &str) -> bool {
-        self.store.listed(path) || self.added(path).is_some()
+    fn listed(&self, path: &str) -> Result<bool, StoreError> {
+        Ok(self.added(path).is_some() || self.store.listed(path)?)
     }
 }
 
