@@ -171,6 +171,10 @@ impl Heard {
             ("message", SlackPlace::Direct) if direct => {}
             _ => return Err(Ignored::Other),
         }
+        // Its first form was pushed before. A list holds a message once, in its newest form.
+        if event.edited.is_some() {
+            return Err(Ignored::Edit);
+        }
         event.heard(&conversation, own)
     }
 }
@@ -192,9 +196,6 @@ impl Event {
     pub(crate) fn heard(self, conversation: &SlackConversation, own: &SlackSelf) -> Result<Heard, Ignored> {
         if self.bot_id.is_some() || self.bot_profile.is_some() || self.app_id.is_some() {
             return Err(Ignored::Program);
-        }
-        if self.edited.is_some() {
-            return Err(Ignored::Edit);
         }
         match self.subtype.as_deref() {
             None | Some("file_share" | "thread_broadcast") => {}
