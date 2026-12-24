@@ -2,8 +2,9 @@
 
 use std::sync::Arc;
 
-use co_core::{Line, PageScreen, Refusal, Repo, Screens};
+use co_core::{Refusal, Repo};
 use co_github::Act;
+use co_shown::{Line, PageScreen, Screens};
 
 use super::routes::Became;
 use crate::button::list::ListItem;

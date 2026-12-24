@@ -5,7 +5,7 @@ use std::sync::Arc;
 use co_core::company::OWNER_WORD;
 use co_core::daemon::Serves as _;
 use co_core::details::{Details, His};
-use co_core::{Blocker, Build, Clock, Config, Created, DecisionId, Line, Way};
+use co_core::{Blocker, Build, Clock, Config, Created, DecisionId, Way};
 use co_ledger::decisions::Draft;
 use co_messages::awaited::Item;
 use co_messages::messages::mailroom::{History, Mailroom};
@@ -14,6 +14,7 @@ use co_messages::messages::room::Room;
 use co_messages::msg::buttons::KeptButtons;
 use co_messages::word::{Came, Form, Word, Words};
 use co_page::waits::{Ended, OnOwner, Owned, OwnerWaits, WaitingHold, WaitingItem};
+use co_shown::Line;
 use co_store::store::Store;
 
 use jiff::Timestamp;

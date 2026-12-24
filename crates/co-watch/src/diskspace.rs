@@ -9,8 +9,6 @@ use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use co_core::{MANAGER, TEAM_LEAD};
-use co_messages::messages::record::Wake;
 use co_sys::{Bytes, FreeSpace as _, OwnSpace as _};
 use jiff::{SignedDuration, Timestamp};
 use serde::{Deserialize, Serialize};
@@ -117,9 +115,7 @@ impl<D: Disk> Duty for DiskSpace<D> {
         for (folder, bytes) in written.largest(NAMED) {
             text += &format!("\n- `{}`: {}", folder.display(), Bytes(bytes));
         }
-        Ok([MANAGER, TEAM_LEAD]
-            .map(|address| Tell::notice(address, &text, Wake::Now))
-            .into())
+        Ok(Tell::leads(&text).into())
     }
 }
 

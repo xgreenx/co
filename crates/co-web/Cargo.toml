@@ -19,6 +19,7 @@ base64.workspace = true
 co-core.workspace = true
 co-messages.workspace = true
 co-page.workspace = true
+co-shown.workspace = true
 # co-watch: how a request is read and answered within a deadline, and the connections served at once.
 co-watch.workspace = true
 # flate2: packs an answer as gzip, which every browser reads.

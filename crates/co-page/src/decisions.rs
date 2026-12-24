@@ -5,10 +5,11 @@ use std::iter;
 use std::sync::Arc;
 
 use co_core::daemon::{Route, Serves};
-use co_core::{Build, DecisionId, Line, PullRequestRef, Refusal, Repo, Screens, TaskId};
+use co_core::{Build, DecisionId, PullRequestRef, Refusal, Repo, TaskId};
 use co_ledger::decisions::{Decision, Ends, Ledger, Level, Reach};
 use co_ledger::{Day, Projects};
 use co_messages::members::KeptStaff;
+use co_shown::{Line, Screens};
 use co_store::index::Index;
 use co_store::store::Store;
 use co_store::task::Task;

@@ -2,10 +2,10 @@
 
 use std::ops::Deref;
 
+use co_core::{Build, CommandRunner, ConfigError, EachWay, Refusal, checked_text};
 use serde::Deserialize;
 
-use crate::EachWay;
-use crate::config::SignIn;
+use crate::page::{FILE, PageFile, SignIn};
 
 /// Where the owner's page stands, and the headers by which its proxy says who asks for what address.
 ///
@@ -28,6 +28,17 @@ pub struct Site {
 }
 
 impl Site {
+    /// The site as `page.toml` says; none where it says nothing of it.
+    pub fn of(build: &Build) -> Result<Option<Site>, ConfigError> {
+        Ok(PageFile::of(build)?.site)
+    }
+
+    /// [`Site::of`] as origin's main last held `page.toml`: a line of the working tree alone names nobody who vouches
+    /// for the owner.
+    pub fn on_main(build: &Build, runner: &dyn CommandRunner) -> Result<Option<Site>, Refusal> {
+        Ok(build.read_on_main::<PageFile>(FILE, runner)?.site)
+    }
+
     /// The page's host at each way in.
     pub fn hosts(&self) -> EachWay<SiteName> {
         EachWay {
@@ -75,14 +86,14 @@ pub enum SiteError {
     },
 }
 
-crate::checked_text!(
+checked_text!(
     SiteName,
     |text| !text.is_empty() && text.bytes().all(|byte| byte.is_ascii_graphic() && byte != b'/'),
     SiteError,
     SiteError::Name
 );
 
-crate::checked_text!(
+checked_text!(
     HeaderName,
     |text| {
         let token = |byte: u8| byte.is_ascii_alphanumeric() || b"!#$%&'*+-.^_`|~".contains(&byte);

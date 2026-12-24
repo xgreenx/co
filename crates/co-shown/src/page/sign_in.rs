@@ -3,11 +3,11 @@
 use std::collections::BTreeMap;
 use std::ops::Deref;
 
+use co_core::{AccountNumber, ProviderId, checked_text};
 use serde::{Deserialize, Serialize};
 
-use crate::config::{SiteError, SiteName};
-use crate::ids::{AccountNumber, ProviderId};
 use crate::line::Line;
+use crate::page::{SiteError, SiteName};
 
 /// How the owner signs in at the page.
 ///
@@ -123,7 +123,7 @@ impl TryFrom<Written> for SignIn {
     }
 }
 
-crate::checked_text!(
+checked_text!(
     HttpsAddress,
     |text| {
         let plain = |byte: u8| byte.is_ascii_alphanumeric() || b"-._~/:%".contains(&byte);

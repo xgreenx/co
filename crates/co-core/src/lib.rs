@@ -29,10 +29,8 @@ mod json;
 mod launchd;
 mod leaving;
 mod lenient;
-mod line;
 mod okapi;
 mod orbit;
-mod passage;
 mod pattern;
 mod plan;
 mod pr_state;
@@ -42,6 +40,7 @@ mod refusal;
 mod replace;
 mod role;
 mod row_id;
+mod seen;
 mod sha;
 pub mod shell;
 pub mod shlex;
@@ -76,10 +75,8 @@ pub use json::StoreJson;
 pub use launchd::LaunchdJob;
 pub use leaving::{Leaving, Proof, Stays};
 pub use lenient::{Lenient, Object};
-pub use line::{Held, Line, WrittenOut};
 pub use okapi::Okapi;
 pub use orbit::Orbit;
-pub use passage::Passage;
 pub use plan::{Label, Plan, Row, TableLine, unmarked};
 pub use pr_state::{PrState, PrStateError};
 pub use process::{
@@ -97,6 +94,7 @@ pub use role::{
     SECURITY_AUDITOR, TEAM_LEAD, WATCHER,
 };
 pub use row_id::{ChatTaskId, DecisionId, NoteId, QuestionId, ReminderId, RowId, RowIdError, WordId};
+pub use seen::{AsSeen, WrittenOut};
 pub use sha::{NotASha, Sha, ShortSha};
 pub use staff::{StaffList, StaffRoute, StaffRow};
 pub use subject::{PullRequestRef, PushRef, ReleaseRef, Repo, RepoError, RunRef, Subject, SubjectError};

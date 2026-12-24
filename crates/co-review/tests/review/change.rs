@@ -226,7 +226,8 @@ fn the_tree_diff_holds_each_changed_file() -> Outcome {
     Ok(())
 }
 
-/// A short or symbolic name resolves to the full sha; a commit the clone lacks is refused with the fetch to run.
+/// A short or symbolic name resolves to the full sha; a commit the clone lacks is refused with the fetch to run, by a
+/// diff too. Break: let git name the commit it can't find.
 #[test]
 fn a_commit_resolves_in_full_or_is_refused() -> Outcome {
     let c = Clone::new()?;
@@ -243,6 +244,10 @@ fn a_commit_resolves_in_full_or_is_refused() -> Outcome {
         said,
         format!("{} has no commit {missing}: fetch it first", c.path().display())
     );
+    for (base, head) in [(&missing, &c.head), (&c.base, &missing)] {
+        let refused = c.checkout().tree_diff(base, head);
+        assert_eq!(refused.err().map(|e| e.to_string()), Some(said.clone()));
+    }
     Ok(())
 }
 
