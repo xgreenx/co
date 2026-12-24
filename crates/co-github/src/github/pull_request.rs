@@ -597,21 +597,21 @@ impl Ci {
         missing.cloned().collect()
     }
 
-    /// How the checks the head must pass stand: those that test the change and those the base branch's rules require;
-    /// where there are none of either, `ci`, or every check of a head that runs no `ci`.
+    /// How the checks the head must pass stand: those the base branch's rules require, or where they require none,
+    /// `ci`, or every check of a head that runs no `ci`; and beside them those that test the change.
     pub fn required_checks(&self) -> RequiredChecks {
         let untested = self.untested();
         if self.state.is_none() && untested.is_empty() {
             return RequiredChecks::Absent(self.required.clone());
         }
         let run = self.run();
-        let named: IndexSet<&String> = self.tests.iter().chain(&self.required).collect();
-        let must: Vec<&String> = if named.is_empty() {
+        let mut must: IndexSet<&String> = if self.required.is_empty() {
             let usual = run.iter().copied().find(|name| *name == Self::USUAL);
-            usual.map_or_else(|| run.into_iter().collect(), |usual| vec![usual])
+            usual.map_or(run, |usual| IndexSet::from([usual]))
         } else {
-            named.into_iter().collect()
+            self.required.iter().collect()
         };
+        must.extend(&self.tests);
         let failed = |name: &String| self.failing.contains(name);
         let open = |name: &String| self.running.contains(name) || !self.passed.contains(name);
         let named = |stands: &dyn Fn(&String) -> bool| -> Vec<String> {

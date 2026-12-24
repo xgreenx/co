@@ -1001,9 +1001,10 @@ fn the_newest_run_of_a_check_speaks_for_it() {
     assert!(script.query(0).contains("workflowRun { event workflow { id } }"));
 }
 
-/// The required checks alone say how a head stands: the ones that test the change and those the rules require; without
-/// either `ci`, or every check of a head that runs no `ci`. Break: read the rollup's own state; or count a check the
-/// head does not run yet as passed, a required one or one that tests the change.
+/// The required checks alone say how a head stands: the ones the rules require; without rules `ci`, or every check of
+/// a head that runs no `ci`; and beside them the ones that test the change. Break: read the rollup's own state; count a
+/// check the head does not run yet as passed, a required one or one that tests the change; or let those that test the
+/// change stand in place of the others.
 #[test]
 fn the_required_checks_of_a_head_decide_how_it_stands() {
     let names = |names: &[&str]| -> Vec<String> { names.iter().map(ToString::to_string).collect() };
@@ -1085,6 +1086,22 @@ fn the_required_checks_of_a_head_decide_how_it_stands() {
             },
             RequiredChecks::Passed,
             "passed",
+        ),
+        (
+            Ci {
+                tests: names(&["whole"]),
+                ..head(&[], &["format"], &[], &["DCO", "whole"])
+            },
+            RequiredChecks::Failed(names(&["format"])),
+            "FAILED: format",
+        ),
+        (
+            Ci {
+                tests: names(&["whole"]),
+                ..head(&["DCO"], &[], &["whole"], &["DCO"])
+            },
+            RequiredChecks::Running(names(&["whole"])),
+            "still running: whole",
         ),
     ] {
         assert_eq!(ci.required_checks(), stands, "{ci:?}");

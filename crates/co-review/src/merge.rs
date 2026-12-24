@@ -616,8 +616,12 @@ impl Company<'_> {
             );
             stops.push(Stop::new(veto, why));
         }
-        if let checks @ RequiredChecks::Untested(_) = ci.required_checks() {
-            stops.push(Stop::company(format!("{pr} is {checks}.")));
+        let untested = ci.untested();
+        if !untested.is_empty() {
+            stops.push(Stop::company(format!(
+                "{pr} is {}.",
+                RequiredChecks::Untested(untested)
+            )));
         }
         if let (Some(_), Some(lacks)) = (&state.reviews, state.approved.lacks()) {
             stops.push(Stop::new(StopKind::Review, format!("{pr} has {lacks}.")));

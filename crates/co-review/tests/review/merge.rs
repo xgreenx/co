@@ -610,8 +610,8 @@ fn a_failed_or_running_check_stops_the_merge_until_read_and_one_billing_refused_
     Ok(())
 }
 
-/// Break: merge a head on which every check passed, though the one that tests it has not started; or let the merger's
-/// read lift that.
+/// Break: merge a head on which every check passed, though the one that tests it has not started; let the merger's
+/// read lift that; or say nothing of it beside a check that failed.
 #[test]
 fn a_head_whose_tests_have_not_started_does_not_merge() -> Outcome {
     let desk = Desk::open()?.approved(URL)?.later();
@@ -632,6 +632,12 @@ fn a_head_whose_tests_have_not_started_does_not_merge() -> Outcome {
         let why = merge(&untested, read)?.unwrap_err();
         assert!(why.contains("is not tested yet: ci."), "{why}");
     }
+    let red = with(|ci, _, _| {
+        ci.state = Some(RollupState::Failure);
+        (ci.failing, ci.tests) = (vec!["format".to_owned()], vec!["ci".to_owned()]);
+    })?;
+    let why = merge(&red, Some(LATER.parse()?))?.unwrap_err();
+    assert!(why.contains("is not tested yet: ci."), "{why}");
     assert!(merge(&checks(&["DCO", "ci"])?, None)?.is_ok());
     Ok(())
 }
