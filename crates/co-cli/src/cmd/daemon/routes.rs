@@ -10,7 +10,7 @@ use co_core::{
 };
 use co_disk::RunLog;
 use co_docker::OwnersMachine;
-use co_github::{Carry, FetchLogin, Gh, KeptCarry, Known, Mirrors, Source};
+use co_github::{Carry, FetchLogin, Gh, KeptCarry, Mirrors, Source};
 use co_ledger::Projects;
 use co_ledger::notes::Showings;
 use co_messages::answer::{Identify, Served};
