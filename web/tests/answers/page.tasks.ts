@@ -22,6 +22,7 @@ export const tasks: Tasks = {
             "dev-1"
           ],
           "taken": "2026-05-04T09:35:00+00:00",
+          "written": null,
           "free_for": null,
           "on_hold": null
         },
@@ -34,6 +35,7 @@ export const tasks: Tasks = {
             "rev-1"
           ],
           "taken": null,
+          "written": null,
           "free_for": null,
           "on_hold": null
         },
@@ -43,6 +45,7 @@ export const tasks: Tasks = {
           "says": null,
           "owners": [],
           "taken": null,
+          "written": null,
           "free_for": "developer",
           "on_hold": null
         },
@@ -52,6 +55,7 @@ export const tasks: Tasks = {
           "says": null,
           "owners": [],
           "taken": null,
+          "written": null,
           "free_for": "developer",
           "on_hold": null
         },
@@ -61,6 +65,7 @@ export const tasks: Tasks = {
           "says": null,
           "owners": [],
           "taken": null,
+          "written": null,
           "free_for": "developer",
           "on_hold": null
         },
@@ -70,6 +75,7 @@ export const tasks: Tasks = {
           "says": null,
           "owners": [],
           "taken": null,
+          "written": null,
           "free_for": "developer",
           "on_hold": null
         },
@@ -79,6 +85,7 @@ export const tasks: Tasks = {
           "says": null,
           "owners": [],
           "taken": null,
+          "written": null,
           "free_for": "developer",
           "on_hold": null
         }
@@ -130,6 +137,7 @@ export const tasks: Tasks = {
             "rev-1"
           ],
           "taken": null,
+          "written": null,
           "free_for": null,
           "on_hold": null
         },
@@ -139,6 +147,7 @@ export const tasks: Tasks = {
           "says": null,
           "owners": [],
           "taken": null,
+          "written": null,
           "free_for": "developer",
           "on_hold": null
         },
@@ -148,6 +157,7 @@ export const tasks: Tasks = {
           "says": null,
           "owners": [],
           "taken": null,
+          "written": null,
           "free_for": "developer",
           "on_hold": null
         },
@@ -157,6 +167,7 @@ export const tasks: Tasks = {
           "says": null,
           "owners": [],
           "taken": null,
+          "written": null,
           "free_for": "developer",
           "on_hold": null
         },
@@ -166,6 +177,7 @@ export const tasks: Tasks = {
           "says": null,
           "owners": [],
           "taken": null,
+          "written": null,
           "free_for": "developer",
           "on_hold": null
         },
@@ -175,6 +187,7 @@ export const tasks: Tasks = {
           "says": null,
           "owners": [],
           "taken": null,
+          "written": null,
           "free_for": "developer",
           "on_hold": null
         },
@@ -184,6 +197,7 @@ export const tasks: Tasks = {
           "says": null,
           "owners": [],
           "taken": null,
+          "written": null,
           "free_for": "developer",
           "on_hold": null
         },
@@ -193,6 +207,7 @@ export const tasks: Tasks = {
           "says": null,
           "owners": [],
           "taken": null,
+          "written": null,
           "free_for": "developer",
           "on_hold": null
         },
@@ -202,6 +217,7 @@ export const tasks: Tasks = {
           "says": null,
           "owners": [],
           "taken": null,
+          "written": null,
           "free_for": "developer",
           "on_hold": null
         },
@@ -211,6 +227,7 @@ export const tasks: Tasks = {
           "says": null,
           "owners": [],
           "taken": null,
+          "written": null,
           "free_for": "developer",
           "on_hold": null
         },
@@ -220,6 +237,7 @@ export const tasks: Tasks = {
           "says": null,
           "owners": [],
           "taken": null,
+          "written": null,
           "free_for": "developer",
           "on_hold": null
         }
@@ -285,6 +303,7 @@ export const tasks: Tasks = {
           "says": null,
           "owners": [],
           "taken": null,
+          "written": null,
           "free_for": "developer",
           "on_hold": null
         },
@@ -294,6 +313,7 @@ export const tasks: Tasks = {
           "says": null,
           "owners": [],
           "taken": null,
+          "written": null,
           "free_for": "developer",
           "on_hold": null
         },
@@ -303,6 +323,7 @@ export const tasks: Tasks = {
           "says": null,
           "owners": [],
           "taken": null,
+          "written": null,
           "free_for": "developer",
           "on_hold": null
         }

@@ -5,8 +5,10 @@ use std::sync::Arc;
 
 use co_core::daemon::Serves as _;
 use co_core::{Body, Build, MergesWithoutOwner, Moved, Orbit, Paused, Resumed};
+use co_fixtures::store::{GitStore, command};
 use co_fixtures::tasks::step;
 use co_page::tasks::{Filled, OpenTask, OpenTasks};
+use co_page::written::Written;
 use co_shown::Line;
 use co_store::log::LogRow as _;
 use co_store::roster::{Change, FOLDER as STAFF};
@@ -62,6 +64,7 @@ impl Page {
             staff: Arc::clone(&self.days.staff),
             screens: Arc::clone(&self.days.screens),
             build: Build::at(self.home.path().join("build")),
+            written: Written::default(),
         }
     }
 }
@@ -275,4 +278,44 @@ fn a_goal_is_read_over_all_its_lines() {
         texts(tasks.iter().map(|task| &task.goal)),
         ["The shop gets a second till.", "-", "-"]
     );
+}
+
+/// Break: keep the lines of a plan for good, or look a row up by its label.
+#[test]
+fn a_row_says_when_its_line_was_last_written() {
+    let page = Page::open();
+    page.hire("local_dev", "dev-1");
+    page.log("T-0001", 1, "local_manager", created());
+    let git = GitStore::open();
+    let route = OpenTasks {
+        store: Arc::new(git.store()),
+        ..page.tasks()
+    };
+    let write = |rows: &[&str], date: &str| {
+        fs::create_dir_all(git.root().join("T-0001")).expect("the folder");
+        fs::write(git.root().join("T-0001/plan.md"), plan(rows)).expect("the plan");
+        for args in [&["add", "T-0001/plan.md"][..], &["commit", "-q", "-m", "plan"]] {
+            let done = command(git.root()).args(args).env("GIT_COMMITTER_DATE", date).status();
+            assert!(done.expect("git").success());
+        }
+    };
+    let written = || {
+        let tasks = route.serve(()).expect("an answer").tasks;
+        tasks[0].rows.iter().map(|row| row.written).collect::<Vec<_>>()
+    };
+
+    write(
+        &["Cart | dev-1 | open", "Till | dev-1 | open"],
+        "2026-05-01T01:00:00+00:00",
+    );
+    let first = written();
+    write(
+        &["Cart | dev-1 | open", "Till | dev-1 | in review"],
+        "2026-05-02T01:00:00+00:00",
+    );
+
+    let days =
+        ["2026-05-01T01:00:00+00:00", "2026-05-02T01:00:00+00:00"].map(|day| Some(day.parse().expect("a moment")));
+    assert_eq!(first, [days[0], days[0]]);
+    assert_eq!(written(), days);
 }

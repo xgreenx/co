@@ -250,7 +250,7 @@ test('the finished pieces are read once their line is opened, and again when one
 test('a task shows its open pieces, and its id where the title may not be shown', async ({ company, page }) => {
   const [, , , maps] = company.answers['page.tasks']!.tasks
   maps.title = null
-  maps.rows.push({ id: null, label: null, says: null, owners: [], taken: null, free_for: null, on_hold: 'the museum' })
+  maps.rows.push({ id: null, label: null, says: null, owners: [], taken: null, written: null, free_for: null, on_hold: 'the museum' })
   await company.open('/#task/T-0004')
   const card = page.getByRole('dialog', { name: 'T-0004' })
   await card.getByRole('button', { name: 'Open Pieces' }).click({ position: { x: 20, y: 12 } })
