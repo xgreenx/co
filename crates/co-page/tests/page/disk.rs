@@ -9,7 +9,7 @@ use std::time::{Duration, Instant};
 
 use co_core::daemon::Serves as _;
 use co_core::{Build, Command, CommandRunner, Done, RunError, System, SystemClock};
-use co_disk::KindName;
+use co_disk::{GaveBack, KindName};
 use co_messages::button::Mark;
 use co_messages::messages::mailroom::{History, Mailroom};
 use co_messages::messages::room::{Part, Room};
@@ -46,6 +46,8 @@ impl CommandRunner for Machine {
                 go.recv_timeout(Duration::from_secs(30)).expect("the test's go");
                 (0, "p1\ncinit\nn/\n")
             }
+            // What `fstrim` says instead of a number.
+            "docker" if command.argv()[1] == "run" => (0, "T-0008 is no disk"),
             "docker" => (self.docker, ""),
             _ => return System::default().run(command),
         };
@@ -284,12 +286,19 @@ fn a_press_is_the_later_word_than_a_stop_before_it_and_a_stop_after_it_ends_the_
     assert!(refused.to_string().contains("stopped"), "{refused}");
 }
 
-/// Break: send a folder's name as it stands.
+/// Breaks: send a folder's name as it stands, or Docker's words.
 #[test]
-fn a_folder_named_after_what_the_page_never_shows_has_no_name_there() {
+fn a_text_with_what_the_page_never_shows_has_a_stand_in_there() {
     let settings = CACHE.replace("\"cache\"", "\"T-0008\"");
     let page = Page::open(&settings, &settings, 0);
     fs::rename(page.home.path().join("cache"), page.home.path().join("T-0008")).expect("another name");
     let looked = page.looked();
     assert_eq!(looked.kinds[1].goes[0].name, "a name the page does not show");
+
+    page.looks.free(&[looked.kinds[1].mark.clone()]).expect("a run");
+    page.go.send(()).expect("a machine");
+    page.go.send(()).expect("a machine");
+    let run = page.settled().run.expect("a run");
+    let stand_in = "a name the page does not show".to_owned();
+    assert_eq!(run.docker, Some(GaveBack::Nothing(stand_in)));
 }

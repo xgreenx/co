@@ -7,14 +7,17 @@ use std::thread;
 use std::time::Duration;
 
 use co_core::details::Details;
-use co_core::{Acts, Clock, Doer, Refusal};
+use co_core::{Acts, Clock, Doer, Refusal, TaskId};
 use co_github::{Act, ActError, Acting, Before, MergeMethod, Seen};
 use co_messages::awaited::Item;
 use co_messages::button::fixed::Look;
 use co_messages::button::{Grade, Press, Ready, Shown, Stand};
 use co_messages::members::{Reach, Staff};
+use co_messages::messages::ended::EndedBy;
 use co_messages::messages::mailroom::{History, Mailroom};
-use co_messages::messages::record::{Awaited, AwaitedDone, AwaitedEdited, Ending, PrHold, PrUnhold, PressSeen, Record};
+use co_messages::messages::record::{
+    Awaited, AwaitedDone, AwaitedEdited, AwaitedRunDone, Ending, PrHold, PrUnhold, PressSeen, Record, RunEnding,
+};
 use co_messages::messages::room::Room;
 use co_messages::msg::press::{Busy, Looks, NotPressed, Pressing};
 use co_messages::queue::HeldPr;
@@ -291,13 +294,18 @@ impl Page {
 
     /// The manager writes the item anew, with a button that does `act`.
     fn is_edited(&self, act: Act) {
+        self.is_edited_as(act, warned());
+    }
+
+    /// The same with `details`.
+    fn is_edited_as(&self, act: Act, details: Details) {
         let edited = AwaitedEdited {
             n: 1,
             by: BOSS.to_owned(),
             at: Noon.now().into(),
             what: "Don't merge: a problem was found".to_owned(),
             recommend: "no".parse().expect("an answer"),
-            details: warned(),
+            details,
             button: Some(act),
         };
         let records = vec![Record::AwaitedEdited(edited)];
@@ -613,6 +621,45 @@ fn an_approval_leaves_the_item_whose_button_merges() {
     };
     assert!(approved(merge(true)));
     assert!(!approved(approval()));
+}
+
+/// Break: take an item off by hand in one of the three ways one ends, and its task forgets that the owner was asked.
+#[test]
+fn a_task_keeps_each_item_that_ended_with_what_ended_it() {
+    let task: TaskId = "T-0007".parse().expect("a task");
+    let ended = |of: Option<&TaskId>, end: &dyn Fn(&Page)| {
+        let page = Page::with(approval(), vec![done()]);
+        let details = Details {
+            task: of.cloned(),
+            ..warned()
+        };
+        page.is_edited_as(approval(), details);
+        let kept = || {
+            page.pressing.room.read(|mailroom| {
+                let ended = mailroom.ended_items(&task);
+                ended.map(|ended| (ended.item.n, ended.by.clone())).collect::<Vec<_>>()
+            })
+        };
+        assert_eq!(kept(), [], "it is on the list");
+        end(&page);
+        assert!(page.item().is_none(), "it left the list");
+        kept()
+    };
+    let at = || Noon.now().into();
+    let logs = |page: &Page, record: Record| page.pressing.room.add(vec![record]).expect("a log");
+    let closed = |page: &Page| {
+        let ending = Ending::Closed;
+        logs(page, Record::AwaitedDone(AwaitedDone { n: 1, at: at(), ending }));
+    };
+    let rejected = || RunEnding::Rejected("ada".to_owned());
+    let run = |page: &Page| {
+        let ending = rejected();
+        logs(page, Record::AwaitedRunDone(AwaitedRunDone { n: 1, at: at(), ending }));
+    };
+    assert_eq!(ended(Some(&task), &closed), [(1, EndedBy::Item(Ending::Closed))]);
+    assert_eq!(ended(Some(&task), &run), [(1, EndedBy::Run(rejected()))]);
+    assert_eq!(ended(Some(&task), &Page::press), [(1, EndedBy::Press(approval()))]);
+    assert_eq!(ended(None, &closed), [], "one of the whole company belongs to no task");
 }
 
 /// Break: press again what nobody can tell the end of, or forget it once the item is written anew, and it may be done

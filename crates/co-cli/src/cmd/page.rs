@@ -216,7 +216,7 @@ impl Company<'_> {
             doors.push((way, listening.bind_private()?));
             tracing::info!(%host, socket = %socket.display(), "co page: listening");
         }
-        let server = Arc::new(Server::new(site, self.socket()?.clone()));
+        let server = Arc::new(Server::new(site, self.socket()?.clone(), self.owners_files()?));
         let (ends, ended) = mpsc::channel();
         for (way, listener) in doors {
             let (server, ends) = (Arc::clone(&server), ends.clone());

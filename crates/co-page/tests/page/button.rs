@@ -24,7 +24,7 @@ use jiff::Timestamp;
 use crate::day::{Page, at};
 use crate::waits::{details, item};
 
-const HEAD: &str = "5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c";
+pub(crate) const HEAD: &str = "5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c";
 
 /// What GitHub tells of each button: what a merge shows beside its own parts, or why it can't be pressed.
 pub(crate) enum Told {
@@ -292,7 +292,8 @@ fn a_part_that_may_not_leave_stops_the_button_alone() {
     );
 }
 
-/// Break: keep the button back until GitHub answers, and the owner has nothing to press while GitHub is silent.
+/// Breaks, each in turn: keep the button back until GitHub answers, and the owner has nothing to press while it is
+/// silent; or say that GitHub told of it, and its first answer looks like a change.
 #[test]
 fn a_button_stands_before_github_says_anything_and_an_item_without_one_has_none() {
     let waits = Page::open().waits_with(
@@ -302,6 +303,8 @@ fn a_button_stands_before_github_says_anything_and_an_item_without_one_has_none(
     let [Some(WaitingStand::Ready(unread)), None] = [&waits.items[0].stand, &waits.items[1].stand] else {
         panic!("the first alone has a button: {waits:?}");
     };
+    assert!(waits.items[0].unread, "{waits:?}");
+    assert!(!waits.items[1].unread, "{waits:?}");
     assert_eq!(
         texts(&unread.shown.notes),
         ["GitHub has not said yet how it stands. A press asks it first."]

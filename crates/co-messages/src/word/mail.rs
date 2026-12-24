@@ -6,6 +6,7 @@ use co_core::company::OWNER_WORD;
 use co_core::{At, Clock, MANAGER, MemberName, Refusal, Routing, StaffLimits};
 
 use super::{Applied, Came, Changes, Form, NotChanged, PauseNotices, Said, Word, Worded, Words};
+use crate::files::Picked;
 use crate::members::Staff;
 use crate::messages::WatcherNotice;
 use crate::messages::mailroom::Mailroom;
@@ -39,21 +40,21 @@ struct Letter<'a> {
 }
 
 impl WordMail {
-    /// The sentence of `word`, for the owner to read.
-    pub fn ask(&self, word: &Word) -> Worded {
+    /// The sentence of `word` with `files`, for the owner to read.
+    pub fn ask(&self, word: &Word, files: &[Picked]) -> Worded {
         self.words
-            .ask(word.clone())
+            .ask(word.clone(), files)
             .map_or_else(|e| Worded::Refused(e.to_string()), Worded::Ask)
     }
 
     /// Writes down the word that the owner sent, as it `came` in, changes what it says, and sends it to who reads it.
     /// One that is done and did not go is said all the same: the next [`WordMail::deliver`] sends it.
-    pub fn say(&self, came: Came<'_>, Form { form, word, mark }: &Form) -> Worded {
-        let said = match self.words.say(came, form.clone(), mark, word.clone()) {
+    pub fn say(&self, came: Came<'_>, form: &Form) -> Worded {
+        let said = match self.words.say(came, form.clone()) {
             Ok(said) => said,
             Err(why) => return Worded::Refused(why.to_string()),
         };
-        if let Word::Answer { .. } = word {
+        if let Word::Answer { .. } = form.word {
             self.room.moved(Part::Answers);
         }
         let done = self.changes().apply(&said);
@@ -61,7 +62,7 @@ impl WordMail {
             Ok(_) => Worded::Said {
                 id: said.id,
                 sentence: said.sentence.clone(),
-                undoable: word.undoable(),
+                undoable: form.word.undoable(),
             },
             Err(why) if why.passes() => Worded::Refused(format!(
                 "{} is written down and not done yet: {why}. co tries again within a minute.",
@@ -147,13 +148,14 @@ impl WordMail {
                 asks: !said.word.as_ref().is_some_and(Word::by_program),
             }],
         };
+        let text = self.words.told(said, text);
         // Asked again under the lock: two calls may have read the same word unsent.
         let staged = |mailroom: &Mailroom| {
             let mut id = mailroom.next_id();
             let mut records = Vec::new();
             if !mailroom.sent_word(said.id) {
                 for letter in letters.into_iter().filter(|letter| !letter.to.is_empty()) {
-                    records.push(Record::Sent(letter.sent(said, text, id, at)));
+                    records.push(Record::Sent(letter.sent(said, &text, id, at)));
                     id = id.next();
                 }
             }
@@ -175,7 +177,7 @@ impl Letter<'_> {
             ..WatcherNotice {
                 address: self.address.to_owned(),
                 to: self.to,
-                text: said.way.tell(text),
+                text: text.to_owned(),
                 at,
                 wake: Wake::Now,
             }

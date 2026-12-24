@@ -1,6 +1,7 @@
 //! `page.waits`: what waits on the owner as it stands now.
 
 use std::collections::HashMap;
+use std::ops::Not;
 use std::sync::Arc;
 
 use co_core::company::OWNER_WORD;
@@ -79,6 +80,9 @@ pub struct WaitingItem {
     pub mark: Mark,
     /// Where its button stands; none for an item without one.
     pub stand: Option<WaitingStand>,
+    /// Whether GitHub has yet to tell of the button, which then stands without what GitHub adds.
+    #[serde(default, skip_serializing_if = "Not::not")]
+    pub unread: bool,
     /// What the owner answered to it; none while it is open, as it is again once a manager writes it anew.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub answered: Option<WaitingAnswer>,
@@ -331,15 +335,9 @@ impl Reader {
         }
     }
 
-    /// `marked` as the page shows it. A bare `#7` is a pull request of one of `repos`, of what the item links or of what
-    /// its button is about.
-    fn awaited(&self, marked: &Marked, mut repos: Vec<Repo>) -> Result<WaitingItem, Held> {
-        let Marked {
-            awaited: item,
-            mark,
-            stand,
-            answered,
-        } = marked;
+    /// Held where `item`, or one of the texts `more` beside it, names what the page never shows. What it links and what its
+    /// button is about join `repos`.
+    pub(crate) fn item(&self, item: &Awaited, more: &[&str], repos: &mut Vec<Repo>) -> Result<(), Held> {
         let by = self.member(&item.by);
         let link = Item::from(item).link;
         let linked = link.as_ref().map(Link::to_string);
@@ -353,8 +351,23 @@ impl Reader {
             .chain(linked.as_deref())
             .chain(by.as_ref().map(MemberName::as_str))
             .chain(item.details.iter().flat_map(Details::texts))
-            .chain(stand.iter().flat_map(|now| now.stand.texts()));
-        self.nameless(texts, &repos)?;
+            .chain(more.iter().copied());
+        self.nameless(texts, repos)
+    }
+
+    /// `marked` as the page shows it. A bare `#7` is a pull request of one of `repos`, of what the item links or of what
+    /// its button is about.
+    fn awaited(&self, marked: &Marked, mut repos: Vec<Repo>) -> Result<WaitingItem, Held> {
+        let Marked {
+            awaited: item,
+            mark,
+            stand,
+            answered,
+        } = marked;
+        let by = self.member(&item.by);
+        let link = Item::from(item).link;
+        let stands: Vec<&str> = stand.iter().flat_map(|now| now.stand.texts()).collect();
+        self.item(item, &stands, &mut repos)?;
         let details = item.details.as_ref().map(|details| self.details(details, &repos));
         let button = stand.as_ref().zip(item.button.as_ref());
         Ok(WaitingItem {
@@ -369,6 +382,7 @@ impl Reader {
             stand: button
                 .map(|(now, act)| self.stand(&now.stand, act, &repos))
                 .transpose()?,
+            unread: button.is_some_and(|(now, _)| !now.told),
             answered: answered.as_ref().map(|answer| WaitingAnswer {
                 at: answer.at,
                 words: self.words(&answer.text, &repos),
