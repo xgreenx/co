@@ -326,7 +326,7 @@ impl Company<'_, Store> {
         let lists = Lists {
             head: &head,
             waits: &waits,
-            reviewer: &settings.reviewer,
+            settings: &settings,
         };
         if settings.mode == Mode::Told {
             weighed.said = format!("{}not held up: {lists}", weighed.said);
@@ -391,7 +391,7 @@ impl AskedHead {
 struct Lists<'h> {
     head: &'h AskedHead,
     waits: &'h Waiting,
-    reviewer: &'h str,
+    settings: &'h OutsideCalls,
 }
 
 impl fmt::Display for Lists<'_> {
@@ -405,10 +405,18 @@ impl fmt::Display for Lists<'_> {
             }
             Waiting::Unjudged(_) => writeln!(
                 f,
-                "judge each answer with \"answers\" in the findings file: held, or the number of a finding.\n{}",
-                self.reviewer.trim()
+                "judge each answer with \"answers\" in the findings file: held, or the number of a finding.\n{}\n",
+                self.settings.reviewer.trim()
             )?,
         }
+        if let Waiting::Unjudged(open) = self.waits {
+            Texts {
+                settings: self.settings,
+                open,
+            }
+            .fmt(f)?;
+        }
+        let mut shape = None;
         for (number, (place, questions)) in (1..).zip(&self.head.points) {
             let mut open = questions.iter().filter(|(question, _)| waiting(question)).peekable();
             if open.peek().is_none() {
@@ -424,13 +432,50 @@ impl fmt::Display for Lists<'_> {
                     for (question, standing) in open {
                         if let Standing::Answered(grounds) = standing {
                             writeln!(f, "   {} of {}: {grounds}", question.question, question.set)?;
+                            shape.get_or_insert(Held {
+                                set: &question.set,
+                                place: number,
+                                question: &question.question,
+                                held: true,
+                            });
                         }
                     }
                 }
             }
         }
-        Ok(())
+        let Some(shape) = shape else { return Ok(()) };
+        let shape = serde_json::to_string(&shape).map_err(|_| fmt::Error)?;
+        writeln!(
+            f,
+            "\nAn entry of \"answers\": {shape}, or with \"finding\":1 in place of \"held\":true."
+        )
     }
+}
+
+/// The text of each question in `open`, a line each.
+struct Texts<'h> {
+    settings: &'h OutsideCalls,
+    open: &'h [Question],
+}
+
+impl fmt::Display for Texts<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        for (name, text) in &self.settings.question {
+            if self.open.iter().any(|question| question.question == *name) {
+                writeln!(f, "{name}: {text}")?;
+            }
+        }
+        writeln!(f)
+    }
+}
+
+/// A judgement as a reviewer writes it.
+#[derive(Serialize)]
+struct Held<'h> {
+    set: &'h SetName,
+    place: usize,
+    question: &'h QuestionName,
+    held: bool,
 }
 
 /// An entry of the list an author fills.
@@ -472,12 +517,11 @@ impl fmt::Display for AskedOfAuthor {
             example.bad,
             example.why
         )?;
-        for (name, text) in &self.settings.question {
-            if open.iter().any(|question| question.question == *name) {
-                writeln!(f, "{name}: {text}")?;
-            }
+        Texts {
+            settings: &self.settings,
+            open: &open,
         }
-        writeln!(f)?;
+        .fmt(f)?;
         let mut blanks = Vec::new();
         for (number, (place, questions)) in (1..).zip(&self.head.points) {
             let mut names = Vec::new();

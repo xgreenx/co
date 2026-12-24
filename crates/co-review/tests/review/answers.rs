@@ -219,8 +219,8 @@ fn places(text: &str) -> Vec<&str> {
     text.lines().filter(numbered).collect()
 }
 
-/// Breaks: let an approve through with an answer unjudged; ask at a later head for what is judged already; keep an
-/// answer whose shown line is gone.
+/// Breaks: let an approve through with an answer unjudged; judge without the questions' texts; ask at a later head for
+/// what is judged already; keep an answer whose shown line is gone.
 #[test]
 fn an_approve_waits_for_the_answers_and_a_later_head_asks_for_what_is_new() -> Outcome {
     let mut case = Case::open("held")?;
@@ -246,6 +246,9 @@ fn an_approve_waits_for_the_answers_and_a_later_head_asks_for_what_is_new() -> O
         why.contains("refusing of calls: cannot: \"the caller sends nothing\""),
         "{why}"
     );
+    assert!(why.contains("silent: It never answers?"), "{why}");
+    let entry = serde_json::to_string(&HELD[0])?;
+    assert!(why.contains(&format!("An entry of \"answers\": {entry}")), "{why}");
     assert_eq!(case.refused(&HELD)?, "");
     assert_eq!(case.refused(&[])?, "", "the judgements stand");
 
