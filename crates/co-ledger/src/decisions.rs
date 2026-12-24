@@ -337,6 +337,11 @@ impl Ledger {
         self.current.values()
     }
 
+    /// Whether `id` is recorded and nothing replaced it.
+    pub fn stands(&self, id: DecisionId) -> bool {
+        self.current.contains_key(&id)
+    }
+
     /// The decisions `id` replaced, the one it superseded first, then the one that one superseded, and so on.
     pub fn replaced(&self, id: DecisionId) -> &[Decision] {
         self.replaced.get(&id).map_or(&[], Vec::as_slice)
