@@ -61,6 +61,8 @@ function whole(role, says) {
 export function roles(place, says) {
   /** @type {Parts['roles']} */
   let shown
+  /** What the roles were called in it. @type {Parts['look']} */
+  let called
   /** @type {string | undefined} */
   let chosen
   const note = el('p', 'none quiet')
@@ -74,11 +76,12 @@ export function roles(place, says) {
      * @param {Parts} parts
      * @param {string} [named] the role to show; the first without one
      */
-    update({ roles }, named) {
+    update({ roles, look }, named) {
       // A long text stays as it is, with the reader's place and what is marked in it.
-      if (roles && roles === shown && named === chosen) return
+      if (roles && roles === shown && look === called && named === chosen) return
       const fresh = named !== chosen
       shown = roles
+      called = look
       chosen = named
       const all = roles?.roles ?? []
       const role = named ? all.find(({ id }) => id === named) : all[0]
