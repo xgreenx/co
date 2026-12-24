@@ -211,7 +211,7 @@ export type Word =
   | { says: 'answer'; item: number; mark: string; text: string }
   | { says: 'task'; text: string }
   | { says: 'line'; to: string; text: string }
-  /** Goes to the task's lead. */
+  /** Something about a task: its team lead gets it, and the manager a copy. */
   | { says: 'about'; task: string; text: string }
   | { says: 'staff'; role: string; more: boolean }
   | { says: 'assign'; member: string; task: string }
@@ -227,6 +227,11 @@ export type Word =
   | { says: 'quiet'; on: boolean }
   /** Sets back what stood there before the named word. */
   | { says: 'undo'; word: string }
+
+/** A file that went with a word. */
+export interface Attached extends Stored {
+  name: string
+}
 
 /** A file for a word, stored before: at most 10 go with one text, and a text may be empty beside them. */
 export interface Picked {
@@ -642,7 +647,7 @@ export interface Talk {
 /** One thing said. `place` is its key in the order; `at` is none where only the day was written down. */
 export type Said = { place: string; day: string; at: string | null } & (
   /** A sentence or a press of the owner's on the page. */
-  | { kind: 'word'; id: string; text: string; task: string | null; readers: WordReader[]; settled: Settled[] }
+  | { kind: 'word'; id: string; text: string; files?: Attached[]; task: string | null; readers: WordReader[]; settled: Settled[] }
   /** What the owner said elsewhere. */
   | { kind: 'said'; text: string; settled: Settled[] }
   /** An answer to a word. */

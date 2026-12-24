@@ -192,8 +192,8 @@
 
 /* The talk */
 .page.chat .inside { display: flex; padding-right: 0; }
-.page .talk { flex: 1; min-width: 0; }
-.log { height: 100%; overflow-y: auto; overscroll-behavior: contain; padding-right: 1rem; }
+.page .talk { display: flex; flex-direction: column; flex: 1; min-width: 0; }
+.log { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding-right: 1rem; }
 .log > .button { display: block; margin: 0 auto 0.8rem; }
 .log > h3 { margin: 1rem 0 0.6rem; text-align: center; }
 .log ul { display: grid; gap: 0.8rem; }
@@ -203,6 +203,28 @@
 .log .theirs > p { background: var(--soft); }
 .log .yours { justify-self: end; justify-items: end; }
 .log .yours > p:first-child { background: color-mix(in srgb, var(--glow) 26%, var(--base)); }
+.log .files { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 0.4rem; min-width: 0; max-width: 100%; }
+.log .files + .files { flex-direction: column; align-items: flex-end; }
+.log .files li { display: block; max-width: 100%; }
+.log .files a { display: flex; align-items: baseline; gap: 0.6rem; padding: 0.5rem 0.8rem; border-radius: 1rem; background: var(--soft); }
+.log .files .picture { padding: 0; height: 11rem; overflow: hidden; }
+.log .files .picture:empty { width: 8rem; }
+.log .files img { max-width: 100%; height: 11rem; object-fit: contain; }
+.log .name { min-width: 0; overflow-wrap: anywhere; unicode-bidi: isolate; }
+.log .files small { flex: none; }
+.write { flex: none; padding: 0.6rem 1rem 0 0; }
+.write fieldset { display: grid; grid-template: "files files files" "told told told" "tools text send" / auto minmax(0, 1fr) auto; align-items: end; gap: 0.5rem; margin: 0; padding: 0; border: 0; min-width: 0; }
+.write .field { display: contents; }
+.write .field > ul { grid-area: files; }
+.write .field > p { grid-area: told; }
+.write .field > label { grid-area: text; display: grid; }
+.write .field > label > span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+.write .tools { grid-area: tools; }
+.write textarea { box-sizing: border-box; width: 100%; min-height: var(--touch); max-height: 9rem; padding: 0.6rem 0.9rem; border: 1px solid var(--line); border-radius: 1.4rem; background: var(--soft); color: inherit; font: inherit; line-height: 1.4; resize: none; field-sizing: content; }
+.write .advise { grid-area: send; display: grid; place-content: center; width: var(--touch); padding: 0; }
+.write .advise svg { width: 1.4rem; fill: none; stroke: currentColor; stroke-width: 2.2; stroke-linecap: round; stroke-linejoin: round; }
+.write .told { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; margin: 0 0 0.5rem; }
+.write .told:empty { display: none; }
 .log .settled { justify-self: stretch; padding: 0.5rem 0.8rem; border-left: 3px solid var(--bright); border-radius: 0.3rem 0.8rem 0.8rem 0.3rem; background: var(--soft); font-weight: 600; }
 .log .settled small { display: block; color: var(--quiet); font-weight: 400; }
 .log .over { border-color: var(--line); color: var(--quiet); font-weight: 400; }

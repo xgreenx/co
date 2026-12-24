@@ -28,6 +28,7 @@ test('a ready answer goes out with one click, and a typed one with one press of 
   const form = expect.stringMatching(/^[0-9a-f]{32}$/)
   expect(company.sent).toEqual([{ send: 'ask', word }, { send: 'word', form, word, mark: 'c4' }])
   await press(page, 'Close')
+  await item.getByRole('button', { name: 'Change it' }).click()
   await item.getByRole('button', { name: 'Another answer' }).click()
   await dialog(page).getByRole('textbox').fill('yes, from July')
   await page.screenshot({ path: info.outputPath('form.png') })

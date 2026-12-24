@@ -1,6 +1,7 @@
 // The forms the owner speaks with, each beside what it is about.
 
 import { called, el, moment, once } from '../dom.js'
+import { sending } from './sending.js'
 
 /** @import { Orbit, Parts, RoleSetup, Task, Word } from '../answers.js' */
 /** @import { fields } from './fields.js' */
@@ -10,11 +11,12 @@ import { called, el, moment, once } from '../dom.js'
 const ORBITS = [['now', 'Now'], ['next', 'Next'], ['later', 'Later']]
 
 /**
- * @param {Parameters<typeof fields>[0]} ask the sentence of a word
- * @param {Parameters<typeof fields>[1]} send
+ * @param {Parameters<typeof sending>[0]} ask
+ * @param {Parameters<typeof sending>[1]} say
  * @param {() => void} draw draws what waits again
  */
-export function forms(ask, send, draw) {
+export function forms(ask, say, draw) {
+  const send = sending(ask, say)
   /** What was answered here, by the question as it was read, with the time of the answer that the list had before it. @type {Map<string, { text: string, before: string | undefined }>} */
   const given = new Map()
   /** @param {Wait} wait */
@@ -44,7 +46,7 @@ export function forms(ask, send, draw) {
       // The click acts, so the second of two quick ones must not act once more.
       if (detail > 1 || opening) return
       opening = true
-      made ??= import('./fields.js').then(({ fields }) => fields(ask, send))
+      made ??= import('./fields.js').then(({ fields }) => fields(send))
       const all = await made.catch(() => null)
       opening = false
       if (all) return press(all)
@@ -79,6 +81,8 @@ export function forms(ask, send, draw) {
   let drawn = ''
 
   return {
+    /** Sends a word that has no form. */
+    send,
     /** The forms about the whole company. */
     company: [create, stop, stopped, goOn],
     /** Draws what stands still or runs slowly. @param {Parts} parts */
