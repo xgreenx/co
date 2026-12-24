@@ -2,34 +2,51 @@
 // sky, below the orbits. A new one falls in and stays; a press shows its words and its day.
 
 import { day, el } from '../dom.js'
+import { within } from '../map/camera.js'
 import { read, reading } from '../source.js'
 import { AdditiveBlending, BufferAttribute, BufferGeometry, DynamicDrawUsage, Points, ShaderMaterial, Vector3 } from '../three/three.js'
 import { colour } from './look/square.js'
 import { numbers } from './numbers.js'
 
-/** @import { OwnerSaid, Task } from '../answers.js' */
+/** @import { OwnerSaid } from '../answers.js' */
+/** @import { Box } from './titles.js' */
 /** @import { view } from './view.js' */
 
 /** @typedef {{ id: string, at: Vector3, px: number, x: number, y: number, seen: boolean, radius: number }} Home */
-/** @typedef {{ said: OwnerSaid, off: Vector3, at: Vector3, bright: number, born: number, x: number, y: number, seen: boolean }} Star born: when it lands, in the seconds of `frame`; 0 for one that was there */
+/** @typedef {{ said: OwnerSaid, off: Vector3, at: Vector3, bright: number, born: number, first: boolean, come: number, x: number, y: number, seen: boolean }} Star born: when it lands, in the seconds of `frame`; 0 for one that was there; first: seen from afar too; come: how much of it is there, 0 to 1 */
 /** @typedef {{ star: Star, from: Vector3 }} Fall */
 
 const MOST = 500
 /** Dots of the trail behind one that falls in. */
-const TRAIL = 28
-const FALLS = 6
+const TRAIL = 72
+const FALLS = 4
 const FALL = 1.7
 const FLASH = 1.8
 /** How far from its planet one may stand, in the space's own length, and how far the rest lie. */
 const ROUND = 320
 const WIDE = 3400
-/** The light of a task's star from afar, against one close by. */
-const FAINT = 1.15
+/** From afar the newest of each task are seen, and the newest of the rest. */
+const NEWEST = 3
+const NEWEST_OF_REST = 10
+/** The others come between these two, as many times closer than the farthest he can go; each takes about so long. */
+const COMES = [2, 4]
+const COMES_S = 1.2
+/** The size of a star seen from afar, against one close by. */
+const LARGER = 1.35
+/** What stands over the space keeps a star's light this far off, px. */
+const CLEAR = 12
 /** From this many px a pointer means a star. */
-const MOUSE = 14
-const FINGER = 22
+const MOUSE = 24
+const FINGER = 44
+/** Between a star and its words. */
+const BESIDE = 18
 const PRESS = 6
 
+/** From 0 at `a` to 1 at `b`, slow at both. @param {number} a @param {number} b @param {number} x */
+function ease(a, b, x) {
+  const k = within((x - a) / (b - a), 0, 1)
+  return k * k * (3 - 2 * k)
+}
 const mix = (/** @type {number} */ a, /** @type {number} */ b, /** @type {number} */ k) => a + (b - a) * k
 
 /** A number that follows from an id, so a star keeps its place on every device. @param {string} id */
@@ -43,9 +60,10 @@ const spot = new Vector3()
  * @param {ReturnType<typeof view>} V
  * @param {(task: string) => Home | undefined} home
  * @param {(task: string) => string} called
+ * @param {(at: { x: number, y: number }, finger: boolean) => boolean} taken whether a planet or a member is meant there
  * @param {() => void} moved something has to be drawn
  */
-export function said(sky, layer, V, home, called, moved) {
+export function said(sky, layer, V, home, called, taken, moved) {
   const off = new AbortController()
   const { signal } = off
   const all = MOST + FALLS * TRAIL
@@ -117,18 +135,24 @@ void main() {
     const its = one.task ? home(one.task) : undefined
     const far = its ? its.radius * 1.35 + ROUND * number() ** 1.15 : mix(300, WIDE, Math.sqrt(number()))
     const deep = its ? mix(10, 380, number() ** 1.5) : mix(700, 2600, number())
-    return { said: one, off: new Vector3(Math.cos(angle) * far, -deep, Math.sin(angle) * far), at: new Vector3(), bright: 1, born: 0, x: 0, y: 0, seen: false }
+    return { said: one, off: new Vector3(Math.cos(angle) * far, -deep, Math.sin(angle) * far), at: new Vector3(), bright: 1, born: 0, first: false, come: 0, x: 0, y: 0, seen: false }
   }
 
   /** @param {OwnerSaid[]} list the newest first */
   function lay(list) {
     const known = new Map(stars.map((one) => [one.said.id, one]))
+    /** @type {Map<string | null, number>} */
+    const counts = new Map()
     stars = list.slice(0, MOST).map((one, i) => {
       const before = known.get(one.id)
       const made = before ?? star(one)
       made.said = one
       // The newer, the brighter; one that another replaced only glimmers.
       made.bright = (one.replaced_by ? 0.4 : 1) * mix(1, 0.5, i / list.length)
+      const its = one.task && home(one.task) ? one.task : null
+      const count = counts.get(its) ?? 0
+      made.first = !one.replaced_by && count < (its ? NEWEST : NEWEST_OF_REST)
+      if (!one.replaced_by) counts.set(its, count + 1)
       if (!before && !first && !still.matches && falls.length < FALLS) {
         made.born = clock + FALL
         falls.push({ star: made, from: spot.set(i % 2 ? 0.34 : -0.34, 0.24, 0.1).applyQuaternion(V.eye.quaternion).clone() })
@@ -153,14 +177,16 @@ void main() {
     if (said.replaced_by) words.append(el('span', 'quiet', 'A later one holds instead.'))
   }
 
-  /** @param {{ clientX: number, clientY: number }} event @param {number} reach */
-  function under({ clientX, clientY }, reach) {
+  /** The star that a pointer on the picture itself means. @param {PointerEvent} event */
+  function under({ clientX, clientY, pointerType, target }) {
+    const finger = pointerType === 'touch'
     const { x: left, y: top } = sky.getBoundingClientRect()
-    const x = clientX - left
-    const y = clientY - top
+    const q = { x: clientX - left, y: clientY - top }
+    if (!shown || !(target instanceof HTMLCanvasElement) || taken(q, finger)) return
     let best = /** @type {Star | undefined} */ (undefined)
-    for (const one of shown ? stars : []) {
-      const away = one.seen ? Math.hypot(one.x - x, one.y - y) : reach
+    let reach = finger ? FINGER : MOUSE
+    for (const one of stars) {
+      const away = one.seen ? Math.hypot(one.x - q.x, one.y - q.y) : reach
       if (away < reach) {
         best = one
         reach = away
@@ -168,18 +194,15 @@ void main() {
     }
     return best
   }
-  /** Whether the pointer is over the picture itself, with no planet there. @param {Event} event */
-  const free = ({ target }) => target instanceof HTMLCanvasElement && !sky.classList.contains('space-over')
   /** Where a press on the picture began, and the star there. @type {{ x: number, y: number, star: Star | undefined } | undefined} */
   let down
   // The sky holds the pointer from then on, so the end of the press no longer says what it was on.
   sky.addEventListener('pointerdown', (event) => {
-    const { target, clientX: x, clientY: y, pointerType, button } = event
-    const star = free(event) ? under(event, pointerType === 'touch' ? FINGER : MOUSE) : undefined
-    down = target instanceof HTMLCanvasElement && !button ? { x, y, star } : undefined
+    const { target, clientX: x, clientY: y, button } = event
+    down = target instanceof HTMLCanvasElement && !button ? { x, y, star: under(event) } : undefined
   }, { signal, capture: true })
   sky.addEventListener('pointermove', (event) => {
-    const one = event.pointerType !== 'touch' && !event.buttons && free(event) ? under(event, MOUSE) : undefined
+    const one = event.pointerType !== 'touch' && !event.buttons ? under(event) : undefined
     if (one === over) return
     over = one
     sky.classList.toggle('space-star', !!one)
@@ -197,8 +220,30 @@ void main() {
     moved()
   }, { signal, capture: true })
 
+  /** How much of a star's light is let through at a place of the screen: none before the sun, a small planet or words. @param {number} x @param {number} y @param {Home | undefined} its @param {{ x: number, y: number, px: number }} sun @param {Box[]} words */
+  function clear(x, y, its, sun, words) {
+    let far = Math.hypot(x - sun.x, y - sun.y) - sun.px * 1.1
+    if (its && its.px < 60) far = Math.min(far, Math.hypot(x - its.x, y - its.y) - its.px * 1.2)
+    for (const box of words) far = Math.min(far, Math.hypot(Math.max(box.x - x, 0, x - box.right), Math.max(box.y - y, 0, y - box.bottom)))
+    return within(far / CLEAR, 0, 1)
+  }
+
   return {
     object,
+    /** Puts the words of the open star beside it, where nothing else stands. @param {Box[]} over @param {{ top: number, foot: number }} edges how far what stays over the space reaches in */
+    write(over, { top, foot }) {
+      if (!open) return
+      const { x, y } = open
+      const { offsetWidth: w, offsetHeight: h } = words
+      const { left, right } = V.room
+      const low = V.size.h - foot - h - 8
+      const beside = Math.max(top + 8, Math.min(y - 20, low))
+      const spots = [[x + BESIDE, beside], [x - BESIDE - w, beside], [x - w / 2, y + BESIDE], [x - w / 2, y - BESIDE - h]]
+      const fits = (/** @type {number[]} */ [a, b]) => a >= left + 8 && a + w <= V.size.w - right - 8 && b >= top && b <= low + 8 && !over.some((box) => a < box.right && a + w > box.x && b < box.bottom && b + h > box.y)
+      const [a, b] = spots.find(fits) ?? [Math.max(left + 8, Math.min(x - w / 2, V.size.w - right - w - 8)), low]
+      words.style.transform = `translate(${Math.round(a)}px, ${Math.round(b)}px)`
+      words.style.visibility = x > 0 && y > 0 && x < V.size.w && y < V.size.h ? '' : 'hidden'
+    },
     /** Something may have been decided since. */
     ask: () => asked.again(),
     /** @param {boolean} on */
@@ -208,8 +253,15 @@ void main() {
       if (!on) show(undefined)
       moved()
     },
-    /** @param {number} seconds @param {number} dots a px @returns {boolean} whether the next picture is wanted at once */
-    frame(seconds, dots) {
+    /**
+     * @param {number} seconds
+     * @param {number} dots a px
+     * @param {{ x: number, y: number, px: number }} sun
+     * @param {Box[]} words what is written over the space
+     * @returns {boolean} whether the next picture is wanted at once
+     */
+    frame(seconds, dots, sun, words) {
+      const dt = Math.max(0, seconds - clock)
       clock = seconds
       if (!shown) return false
       uniforms.dots.value = dots
@@ -220,18 +272,19 @@ void main() {
         if (its) at.add(spot.set(its.at.x, 0, its.at.z))
         const { x, y, deep, unit } = V.seen(at)
         uniforms.tall.value = unit * Math.abs(deep)
-        Object.assign(one, { x, y, seen: deep > V.eye.near && x > 0 && y > 0 && x < V.size.w && y < V.size.h })
-        // Close to a small planet it stays dark, so that a planet and its words stand alone.
-        const by = its && its.px < 60 ? Math.hypot(x - its.x, y - its.y) - its.px * 1.2 : 99
-        const clear = Math.min(1, Math.max(0, by / 26))
-        const near = Math.min(1, Math.max(0, (unit - 0.35) / 2))
+        const chosen = one === over || one === open
+        const goal = one.first || born || chosen ? 1 : ease(COMES[0], COMES[1], V.limit.far / Math.max(deep, 1))
+        one.come = still.matches ? goal : one.come + Math.max(-dt / COMES_S, Math.min(dt / COMES_S, goal - one.come))
+        const inside = deep > V.eye.near && x > 0 && y > 0 && x < V.size.w && y < V.size.h
+        const free = inside && one.come > 0 ? clear(x, y, its, sun, words) : 0
+        Object.assign(one, { x, y, seen: free * one.come > 0.5 })
+        const near = within((unit - 0.35) / 2, 0, 1)
         const age = seconds - born
         const flash = born && age >= 0 ? Math.exp((-age * 3) / FLASH) : 0
         const twinkle = still.matches ? 1 : 1 + 0.14 * Math.sin(seconds * (0.5 + 0.5 * ((off.x * 0.37) % 1)) + off.z)
-        const chosen = one === over || one === open
-        const b = born && age < 0 ? 0 : chosen ? 1.5 : clear * bright * mix(FAINT, 1, near) * twinkle + flash * 1.2
+        const light_ = chosen ? 1.5 : bright * twinkle + flash * 1.2
         place.setXYZ(i, at.x, at.y, at.z)
-        light.setXY(i, b, (chosen ? 1.5 : 1) * (1 + flash * 1.4))
+        light.setXY(i, born && age < 0 ? 0 : free * one.come * light_, (chosen ? 1.5 : 1) * (1 + flash * 1.4) * (one.first ? mix(LARGER, 1, near) : 1))
       })
       let count = stars.length
       falls = falls.filter(({ star }) => seconds < star.born)
@@ -246,12 +299,6 @@ void main() {
       }
       place.needsUpdate = light.needsUpdate = true
       geometry.setDrawRange(0, count)
-      if (open) {
-        const left = open.x + 18 + words.offsetWidth < V.size.w ? open.x + 18 : open.x - 18 - words.offsetWidth
-        const top = Math.min(Math.max(8, open.y - 20), V.size.h - words.offsetHeight - 8)
-        words.style.transform = `translate(${Math.round(Math.max(8, left))}px, ${Math.round(top)}px)`
-        words.style.visibility = open.seen ? '' : 'hidden'
-      }
       return falls.length > 0 || stars.some(({ born }) => born && seconds - born < FLASH)
     },
     close() {

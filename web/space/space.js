@@ -55,6 +55,8 @@ const COMPANY = 12
 const STEP_OUT = 34
 /** What a planet from far takes up at least, px of radius. */
 const LIGHT = 5
+/** A pointer this close to its middle means a planet, however small it is, px. */
+const LEAST = 20
 /** Dots a point, each way: at most, and where a processor draws. */
 const SHARPEST = 1.35
 const COARSE = 0.5
@@ -207,10 +209,14 @@ export function space(place, open, { bar, over, beside = [], put }, lost, look =
     signal,
   )
 
-  const decided = said(sky, layer, V, (task) => bodies.get(task), (task) => called(/** @type {Body} */ (bodies.get(task)).task), moved)
+  /** Whether a planet or a member is meant at a place of the screen. @param {{ x: number, y: number }} q @param {boolean} finger */
+  const meant = (q, finger) => !!carried.under(q, finger) || [sun, ...order].some((one) => one.seen && Math.hypot(one.x - q.x, one.y - q.y) < Math.max(LEAST, one.px))
+  const decided = said(sky, layer, V, (task) => bodies.get(task), (task) => called(/** @type {Body} */ (bodies.get(task)).task), meant, moved)
   decided.show(chooser?.decisions() ?? true)
   scene.add(decided.object)
   let saidOf = ''
+  /** What was written over the last picture. @type {ReturnType<typeof setTitles>} */
+  let written = []
 
   const travels = () => !still.matches && !document.hidden && (front || !!behind)
 
@@ -297,7 +303,7 @@ export function space(place, open, { bar, over, beside = [], put }, lost, look =
     const members = crew.frame(travels() ? dt : 0, still.matches, balls, V.eye, V.size.h, clock)
     const fastest = write(members.drawn)
     carried.frame()
-    if (decided.frame(clock, renderer.getPixelRatio())) lively = true
+    if (decided.frame(clock, renderer.getPixelRatio(), sun, written)) lively = true
     if (ready) renderer.render(scene, V.eye)
     if (lively) {
       watch(gap)
@@ -373,7 +379,8 @@ export function space(place, open, { bar, over, beside = [], put }, lost, look =
       ...named(fliers, V),
     ]
     const covered = [...head, ...covers(beside)]
-    const written = setTitles(shown, covered)
+    written = setTitles(shown, covered)
+    decided.write(covered, edges(head))
     const fastest = signed(fliers, V)
 
     const turn = { cos: Math.cos(V.at.turn), sin: Math.sin(V.at.turn), slant: Math.sin(V.at.slant), flat: Math.cos(V.at.slant) }
