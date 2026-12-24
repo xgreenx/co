@@ -8,6 +8,7 @@ use regex::Regex;
 use thiserror::Error;
 
 use crate::config::Approvals;
+use crate::line::shown;
 use crate::pattern;
 use crate::sha::Sha;
 use crate::subject::{PullRequestRef, Repo};
@@ -16,23 +17,24 @@ use crate::subject::{PullRequestRef, Repo};
 const MOST: usize = 3_000;
 
 /// What finds somebody or something outside: a mail address, a handle after its `@`, a host, an address of a machine,
-/// and a hash, a key or a wallet after its `0x` or without one. An `@` and a dot have wide forms too.
+/// and a hash, a key or a wallet after its `0x` or without one. An `@` and a dot have wide forms too. The last three
+/// start wherever they stand: a `_` or a letter before them hides nothing.
 static NAMES: [LazyLock<Regex>; 6] = [
     pattern!(r"[\w.+-]+[@\u{FF20}][\w-]+(?:\.[\w-]+)+"),
     pattern!(r"[@\u{FF20}]\s?\w[\w.-]*"),
     pattern!(r"\b[\w-]+(?:[.\u{3002}\u{FF0E}\u{FF61}][\w-]+)*[.\u{3002}\u{FF0E}\u{FF61}]\p{L}[\w-]+\b"),
-    pattern!(r"\b\d{1,3}(?:\.\d{1,3}){3}\b|(?i)\b[0-9a-f]{1,4}(?::[0-9a-f]{0,4}){3,7}\b"),
-    pattern!(r"(?i)\b0x[0-9a-f]{4,}"),
-    pattern!(r"\b[A-Za-z0-9]{16,}\b"),
+    pattern!(
+        r"(?i)\d{1,3}(?:\.\d{1,3}){3}|(?:\b|_)[0-9a-f]{1,4}(?:(?::[0-9a-f]{1,4}){3,7}|(?::[0-9a-f]{1,4})*::[0-9a-f:]*)"
+    ),
+    pattern!(r"(?i)0x[0-9a-f]{4,}"),
+    pattern!(r"[A-Za-z0-9]{16,}"),
 ];
 /// A link of the text's own.
 static LINK: LazyLock<Regex> = pattern!(r"(?i)[a-z][a-z0-9+.-]*://|\bwww\.");
-/// Characters nobody sees, which can part a word that the check would find.
-static UNSEEN: LazyLock<Regex> = pattern!(r"[\p{Cc}\p{Cf}--\t\n]");
 
 /// A place that proves a text. The program builds it, so its link leads nowhere a text asks for.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
-pub enum Source {
+pub enum Proof {
     /// A line of a file, as a commit holds it.
     File {
         /// The repository.
@@ -50,11 +52,11 @@ pub enum Source {
     Page(String),
 }
 
-impl fmt::Display for Source {
+impl fmt::Display for Proof {
     /// Its link, or a page's name.
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Source::File { repo, at, path, line } => {
+            Proof::File { repo, at, path, line } => {
                 write!(f, "https://github.com/{repo}/blob/{at}/")?;
                 for byte in path.bytes() {
                     match byte {
@@ -66,8 +68,8 @@ impl fmt::Display for Source {
                 }
                 write!(f, "#L{line}")
             }
-            Source::Request(request) => write!(f, "{request}"),
-            Source::Page(name) => f.write_str(name),
+            Proof::Request(request) => write!(f, "{request}"),
+            Proof::Page(name) => f.write_str(name),
         }
     }
 }
@@ -84,9 +86,6 @@ pub enum Stays {
     /// It holds a link of its own; links stand beside the text.
     #[error("the text holds a link")]
     Link,
-    /// It holds a character nobody sees.
-    #[error("the text holds a character that nobody sees")]
-    Unseen,
     /// It names an address, a host, a handle, a key or a hash that no look-up showed.
     #[error("the text names an address, a host, a handle, a key or a hash that no look-up showed")]
     Unshown,
@@ -96,24 +95,23 @@ pub enum Stays {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Leaving {
     text: String,
-    sources: Vec<Source>,
+    proofs: Vec<Proof>,
 }
 
 impl Leaving {
-    /// `text` with the `sources` that prove it, where nothing in it has to stay. What it names has to stand in `shown`,
-    /// the answers of the look-ups: what somebody wrote in a chat shows nothing.
+    /// `text` with the `proofs` of it, where nothing in it has to stay. What it names has to stand in `looked_up`, the
+    /// answers of the look-ups: what somebody wrote in a chat shows nothing. It leaves without the characters that a
+    /// reader does not see, which could part a word.
     pub fn of<'s>(
         text: &str,
-        sources: Vec<Source>,
-        shown: impl IntoIterator<Item = &'s str>,
+        proofs: Vec<Proof>,
+        looked_up: impl IntoIterator<Item = &'s str>,
         approvals: &Approvals,
     ) -> Result<Leaving, Stays> {
+        let text = shown(text);
         let text = text.trim();
         if text.is_empty() || text.chars().count() > MOST {
             return Err(Stays::Length);
-        }
-        if UNSEEN.is_match(text) {
-            return Err(Stays::Unseen);
         }
         if approvals.note_secret(text).is_some() {
             return Err(Stays::Secret);
@@ -121,11 +119,11 @@ impl Leaving {
         if LINK.is_match(text) {
             return Err(Stays::Link);
         }
-        let shown: BTreeSet<String> = shown.into_iter().flat_map(Leaving::named).collect();
-        match Leaving::named(text).all(|name| shown.contains(&name)) {
+        let known: BTreeSet<String> = looked_up.into_iter().flat_map(Leaving::named).collect();
+        match Leaving::named(text).all(|name| known.contains(&name)) {
             true => Ok(Leaving {
                 text: text.to_owned(),
-                sources,
+                proofs,
             }),
             false => Err(Stays::Unshown),
         }
@@ -140,7 +138,7 @@ impl Leaving {
         NAMES
             .iter()
             .flat_map(move |names| names.find_iter(text))
-            .map(|name| name.as_str().trim_end_matches(['.', '-']))
+            .map(|name| name.as_str().trim_matches(['.', '-', '_']))
             .filter(move |name| word(name))
             .map(str::to_lowercase)
     }
@@ -151,8 +149,8 @@ impl Leaving {
     }
 
     /// The places that prove it, each to be shown as a link of its own.
-    pub fn sources(&self) -> &[Source] {
-        &self.sources
+    pub fn proofs(&self) -> &[Proof] {
+        &self.proofs
     }
 }
 
@@ -161,7 +159,7 @@ impl From<&'static str> for Leaving {
     fn from(text: &'static str) -> Leaving {
         Leaving {
             text: text.to_owned(),
-            sources: Vec::new(),
+            proofs: Vec::new(),
         }
     }
 }

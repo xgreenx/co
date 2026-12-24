@@ -69,7 +69,7 @@ pub use hook_room::HookRoom;
 pub use ids::{AccountNumber, CompanySession, IdError, MemberName, ProviderId, TaskId};
 pub use json::StoreJson;
 pub use launchd::LaunchdJob;
-pub use leaving::{Leaving, Source, Stays};
+pub use leaving::{Leaving, Proof, Stays};
 pub use lenient::{Lenient, Object};
 pub use line::{Held, Line, WrittenOut};
 pub use okapi::Okapi;
