@@ -5,7 +5,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use co_core::daemon::Serves as _;
-use co_core::{Acts, Clock, Doer, Line, PullRequestRef, Refusal, Sha};
+use co_core::{Acts, Clock, Doer, PullRequestRef, Refusal, Sha};
 use co_github::{ActError, Acting, Before, MergeMethod, Seen};
 use co_messages::awaited::Item;
 use co_messages::button::fixed::Look;
@@ -17,6 +17,7 @@ use co_messages::msg::press::{Busy, Looks, NotPressed, Pressing};
 use co_messages::send::Secrets;
 use co_page::waits::button::{WaitingPress, WaitingStand};
 use co_page::waits::{OnOwner, OwnerWaits, WaitingItem};
+use co_shown::Line;
 use co_store::roster::Directory;
 use co_store::store::Store;
 use jiff::Timestamp;

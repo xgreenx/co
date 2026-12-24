@@ -14,7 +14,7 @@ use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
 use co_core::daemon::StoreId;
-use co_core::{Clock, Home};
+use co_core::{Clock, Home, MANAGER, TEAM_LEAD};
 use co_messages::envelope::MessageId;
 use co_messages::messages::record::Wake;
 use co_messages::msg::notices::WatcherSends;
@@ -62,6 +62,11 @@ impl Tell {
             notice: true,
             wake,
         }
+    }
+
+    /// `text` as a notice that wakes the manager and the team leads now.
+    pub(crate) fn leads(text: &str) -> [Tell; 2] {
+        [MANAGER, TEAM_LEAD].map(|address| Tell::notice(address, text, Wake::Now))
     }
 
     /// A message to `address` that waits on an answer, reaching it as `wake` says.

@@ -582,9 +582,16 @@ impl Task {
         self.without_owner.unwrap_or(Task::MERGES_WITHOUT_OWNER)
     }
 
+    /// The link of the PR `url`, in any case, as the task spells it, and who linked it.
+    pub fn linked(&self, url: &str) -> Option<(&str, &str)> {
+        let mut links = self.prs.iter();
+        let (linked, by) = links.find(|(linked, _)| linked.eq_ignore_ascii_case(url))?;
+        Some((linked, by))
+    }
+
     /// Whether it links the PR `url`, in any case, and asks the owner about each of its merges.
     pub fn asks_owner(&self, url: &str) -> bool {
-        !self.merges_without_owner() && self.prs.keys().any(|linked| linked.eq_ignore_ascii_case(url))
+        !self.merges_without_owner() && self.linked(url).is_some()
     }
 
     /// Since when it asks the owner about each merge; none while it does not.

@@ -166,6 +166,11 @@ impl<'de, T: DeserializeOwned> Deserialize<'de> for Word<T> {
 struct Place<'a>(&'a str);
 
 impl Place<'_> {
+    /// Whether `c` stands between two paths.
+    fn separates(c: char) -> bool {
+        c.is_whitespace() || SEPARATORS.contains(c)
+    }
+
     /// Where it first names `path` whole: at the start or after a separator, and before a `:`, a separator, the
     /// sentence's dots or the end, trying every place `path` starts, overlapping ones too. A path with parentheses,
     /// spaces or commas is matched as it stands; an empty path names nothing.
@@ -173,12 +178,11 @@ impl Place<'_> {
         if path.is_empty() {
             return None;
         }
-        let separates = |c: char| c.is_whitespace() || SEPARATORS.contains(c);
         let starts = self.0.char_indices().map(|(at, _)| at);
         starts.filter(|&at| self.0[at..].starts_with(path)).find(|&at| {
             let rest = self.0[at + path.len()..].trim_start_matches('.');
-            self.0[..at].chars().next_back().is_none_or(separates)
-                && rest.chars().next().is_none_or(|c| c == ':' || separates(c))
+            self.0[..at].chars().next_back().is_none_or(Self::separates)
+                && rest.chars().next().is_none_or(|c| c == ':' || Self::separates(c))
         })
     }
 
@@ -190,8 +194,7 @@ impl Place<'_> {
 
     /// Its first word before a `:line`.
     fn word(&self) -> Option<&str> {
-        let separates = |c: char| c.is_whitespace() || SEPARATORS.contains(c);
-        let word = self.0.split(separates).find(|word| !word.is_empty())?;
+        let word = self.0.split(Self::separates).find(|word| !word.is_empty())?;
         Some(
             word.split_once(':')
                 .map_or(word, |(path, _)| path)

@@ -3,8 +3,9 @@
 use std::fs;
 
 use co_core::daemon::Serves;
-use co_core::{Build, PageLook, Refusal};
+use co_core::{Build, Refusal};
 use co_page::look::Looks;
+use co_shown::PageLook;
 
 /// The answer to a company of a developer and a reviewer whose `page.toml` is `page`.
 fn look(page: &str) -> Result<PageLook, Refusal> {

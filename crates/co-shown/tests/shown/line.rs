@@ -8,10 +8,11 @@ use std::path::PathBuf;
 use std::str::FromStr;
 
 use co_core::{
-    Build, Command, CommandRunner, Config, ConfigError, Done, Held, Home, LONGEST_TEXT, Line, PageScreen, Passage,
-    ProviderId, Repo, RunError, Shows, Site, Stored, TaskId, Way,
+    Build, Command, CommandRunner, Config, ConfigError, Done, Home, LONGEST_TEXT, ProviderId, Repo, RunError, TaskId,
+    Way,
 };
 use co_fixtures::logs::Warnings;
+use co_shown::{Held, Line, PageFile, PageList, PageScreen, Passage, Shows, Site, Stored};
 
 /// The pull request a task of the sample's list links.
 const LINKED: &str = "https://github.com/acme/site/pull/41";
@@ -44,7 +45,7 @@ fn stored() -> BTreeMap<TaskId, Stored> {
 fn screen_of(stored: &BTreeMap<TaskId, Stored>) -> PageScreen {
     let build = Build::compiled();
     let approvals = Config::load(&build).expect("the sample loads").approvals;
-    let list = build.unnamed().expect("page.toml reads");
+    let list = PageList::of(&build).expect("page.toml reads");
     list.screen(stored, approvals).expect("the patterns compile")
 }
 
@@ -414,7 +415,7 @@ fn only_a_line_reads_back_as_one() {
 fn the_quiet_file_is_the_one_the_settings_name() {
     let folder = tempfile::tempdir().expect("a folder");
     let build = Build::at(folder.path());
-    assert_eq!(build.quiet_file().expect("no settings"), None);
+    assert_eq!(PageFile::quiet(&build).expect("no settings"), None);
     let home = Home::of_user().expect("a home");
     for (named, file) in [
         ("", None),
@@ -425,7 +426,7 @@ fn the_quiet_file_is_the_one_the_settings_name() {
         ("quiet = \"~/builds/quiet\"", Some(home.path().join("builds/quiet"))),
     ] {
         fs::write(folder.path().join("page.toml"), format!("unnamed = []\n{named}")).expect("the file");
-        assert_eq!(build.quiet_file().expect("the settings read"), file, "{named}");
+        assert_eq!(PageFile::quiet(&build).expect("the settings read"), file, "{named}");
     }
 }
 
@@ -436,7 +437,7 @@ fn the_page_s_site_names_its_owner_and_the_proxy_s_headers() {
     let build = Build::at(folder.path());
     let read = |site: &str| {
         fs::write(folder.path().join("page.toml"), format!("unnamed = []\n{site}")).expect("the file");
-        build.site()
+        Site::of(&build)
     };
     let site = |host: &str, owner: &str, asked: &str, login: &str, outside: &str| {
         read(&format!(
@@ -485,9 +486,7 @@ fn the_page_s_site_says_how_many_proofs_open_it_and_who_vouches() {
     let sign_in = |new: usize, known: usize, provider: &str| {
         let text = format!("{SITE}[site.sign_in]\nnew = {new}\nknown = {known}\n{provider}");
         fs::write(folder.path().join("page.toml"), text).expect("the file");
-        build
-            .site()
-            .map(|site| site.expect("a site").sign_in.expect("a sign-in"))
+        Site::of(&build).map(|site| site.expect("a site").sign_in.expect("a sign-in"))
     };
     let provider = |id: &str, token: &str| {
         format!(
@@ -508,8 +507,7 @@ fn the_page_s_site_says_how_many_proofs_open_it_and_who_vouches() {
     assert_eq!((vouches.shows, vouches.nonce), (Some(Shows::Email), false));
     assert_eq!(sign_in(1, 1, "").expect("a passkey alone").providers.len(), 0);
     assert_eq!(
-        build
-            .site()
+        Site::of(&build)
             .expect("the settings read")
             .expect("a site")
             .hosts()
@@ -517,7 +515,7 @@ fn the_page_s_site_says_how_many_proofs_open_it_and_who_vouches() {
         None
     );
     sign_in(1, 1, "internet = \"mac.example:10000\"\n").expect("the settings read");
-    let hosts = build.site().expect("the settings read").expect("a site").hosts();
+    let hosts = Site::of(&build).expect("the settings read").expect("a site").hosts();
     assert_eq!(&**hosts.at(Way::Inside).expect("a host"), "mac.example");
     assert_eq!(&**hosts.at(Way::Internet).expect("a host"), "mac.example:10000");
 
@@ -568,7 +566,7 @@ impl CommandRunner for OriginMain {
 fn who_vouches_for_the_owner_is_read_from_origin_s_main() {
     let folder = tempfile::tempdir().expect("a folder");
     fs::write(folder.path().join("page.toml"), "unnamed = []\n[site]\n").expect("the file");
-    let site = Build::at(folder.path()).site_on_main(&OriginMain("unnamed = []"));
+    let site = Site::on_main(&Build::at(folder.path()), &OriginMain("unnamed = []"));
     assert_eq!(site.expect("the settings read"), None);
 }
 
@@ -577,7 +575,7 @@ fn who_vouches_for_the_owner_is_read_from_origin_s_main() {
 fn a_missing_or_broken_list_is_refused() {
     let folder = tempfile::tempdir().expect("a folder");
     let build = Build::at(folder.path());
-    assert!(matches!(build.unnamed(), Err(ConfigError::Read { .. })));
+    assert!(matches!(PageList::of(&build), Err(ConfigError::Read { .. })));
     for text in [
         "unnamed = [",
         "",
@@ -590,7 +588,7 @@ fn a_missing_or_broken_list_is_refused() {
         "unnamed = []\nplatforms = \"x\"",
     ] {
         fs::write(folder.path().join("page.toml"), text).expect("the file");
-        assert!(matches!(build.unnamed(), Err(ConfigError::Toml { .. })), "{text}");
+        assert!(matches!(PageList::of(&build), Err(ConfigError::Toml { .. })), "{text}");
     }
 }
 

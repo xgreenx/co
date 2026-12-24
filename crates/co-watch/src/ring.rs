@@ -664,16 +664,27 @@ impl Ringer {
         };
         let ended = self.waker.launch(wake, &mut launched);
         let since = self.kept().state.wakes.get(&wake.member).and_then(|waking| waking.at);
+        self.ended(wake, since, ended)
+    }
+
+    /// Records that `wake`, claimed or launched at `since`, `ended`: hands it over before its record ends, and tells of
+    /// its size after. One whose end is not saved ends all the same.
+    fn ended(
+        &self,
+        wake: &Wake,
+        since: Option<At>,
+        ended: Result<Option<SessionId>, WakeEnd>,
+    ) -> Result<Ran, StateError> {
         self.hand_over(wake, since);
         let continued = matches!(ended, Ok(Some(_)));
         let mut kept = self.kept();
         let ran = kept.end(wake, ended, self.clock.now());
-        kept.save()?;
+        let saved = kept.save();
         drop(kept);
         if continued {
             self.sized(&wake.member);
         }
-        Ok(ran)
+        saved.map(|_| ran)
     }
 
     /// The next time a timed rule changes what a tick does: a failed wake's retry, a running wake's time limit, the
@@ -720,7 +731,6 @@ impl Ringer {
     /// hands it over again rather than never.
     fn settle(&self) {
         let gone = self.stop_left(&mut self.kept());
-        let now = self.clock.now();
         for (member, waking) in gone {
             let wake = waking.wake(member);
             let ended = if waking.pid.is_none() {
@@ -730,26 +740,13 @@ impl Ringer {
             } else {
                 self.waker.ended(&wake.member)
             };
-            self.hand_over(&wake, waking.at);
-            let continued = matches!(ended, Ok(Some(_)));
-            let mut kept = self.kept();
-            let ran = kept.end(&wake, ended, now);
+            let member = wake.member.as_str();
             // Saved here, as the tick may end before its own save.
-            if let Err(error) = kept.save() {
-                tracing::warn!(
-                    member = wake.member.as_str(),
-                    %error,
-                    "co_watch::ring: the earlier wake's end was not saved"
-                );
-            }
-            drop(kept);
-            tracing::info!(
-                member = wake.member.as_str(),
-                ?ran,
-                "co_watch::ring: an earlier ringer's wake ended"
-            );
-            if continued {
-                self.sized(&wake.member);
+            match self.ended(&wake, waking.at, ended) {
+                Ok(ran) => tracing::info!(member, ?ran, "co_watch::ring: an earlier ringer's wake ended"),
+                Err(error) => {
+                    tracing::warn!(member, %error, "co_watch::ring: the earlier wake's end was not saved");
+                }
             }
         }
     }

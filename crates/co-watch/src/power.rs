@@ -6,8 +6,7 @@ use std::io;
 use std::str::FromStr;
 use std::time::Duration;
 
-use co_core::{Command, CommandRunner, MANAGER, RunError, TEAM_LEAD};
-use co_messages::messages::record::Wake;
+use co_core::{Command, CommandRunner, RunError};
 use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 
@@ -210,9 +209,7 @@ impl<S: Supply> Duty for Power<S> {
             ),
             _ => return Ok(Vec::new()),
         };
-        Ok([MANAGER, TEAM_LEAD]
-            .map(|address| Tell::notice(address, &text, Wake::Now))
-            .into())
+        Ok(Tell::leads(&text).into())
     }
 }
 

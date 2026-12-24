@@ -65,6 +65,7 @@ use co_page::waits::OwnerWaits;
 use co_page::wishes::WishList;
 use co_review::company::CompanyError;
 use co_review::decided::holding_counts;
+use co_shown::{PageFile, Site};
 use co_staff::wake::COMPACT_WINDOW;
 use co_store::board::Boards;
 use co_store::publish::LOG;
@@ -313,11 +314,11 @@ impl<'d> Routes<'d> {
 
     fn sign_in_desk(&self) -> Result<Option<SignInDesk>, Refusal> {
         let Daemon { build, home, id, .. } = self.daemon;
-        if !build.page_file().exists() {
+        if !PageFile::path(build).exists() {
             return Ok(None);
         }
         let runner = Arc::new(System::default());
-        let Some(site) = build.site_on_main(&*runner)? else {
+        let Some(site) = Site::on_main(build, &*runner)? else {
             return Ok(None);
         };
         let hosts = site.hosts();

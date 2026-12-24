@@ -9,8 +9,8 @@ use thiserror::Error;
 use unicode_normalization::UnicodeNormalization as _;
 
 use crate::config::Approvals;
-use crate::line::shown;
 use crate::pattern;
+use crate::seen::AsSeen;
 use crate::sha::Sha;
 use crate::subject::{PullRequestRef, Repo};
 
@@ -117,7 +117,7 @@ impl Leaving {
         looked_up: impl IntoIterator<Item = &'s str>,
         approvals: &Approvals,
     ) -> Result<Leaving, Stays> {
-        let text = shown(text);
+        let text = text.shown();
         let text = text.trim();
         if text.is_empty() || text.chars().count() > MOST {
             return Err(Stays::Length);

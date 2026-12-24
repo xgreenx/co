@@ -3,8 +3,9 @@
 use std::sync::Arc;
 
 use co_core::daemon::{Route, Serves};
-use co_core::{Build, Line, Plan, PullRequestRef, Refusal, Repo, Screens, TableLine, TaskId};
+use co_core::{Build, Plan, PullRequestRef, Refusal, Repo, TableLine, TaskId};
 use co_messages::members::KeptStaff;
+use co_shown::{Line, PageFile, Screens};
 use co_store::store::Store;
 use co_store::task::Tasks as _;
 use serde::{Deserialize, Serialize};
@@ -111,7 +112,7 @@ impl Serves for WishList {
     /// The wishes, none where `page.toml` names no list. One that names what the page never shows is missing.
     fn serve(&self, (): ()) -> Result<Wishes, Refusal> {
         let reader = Reader::of(&self.staff, &*self.screens)?;
-        let Some(path) = self.build.wishes()? else {
+        let Some(path) = PageFile::wishes(&self.build)? else {
             return Ok(Wishes {
                 wishes: Vec::new(),
                 unread: 0,

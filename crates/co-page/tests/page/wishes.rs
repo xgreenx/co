@@ -4,10 +4,11 @@ use std::fs;
 use std::sync::Arc;
 
 use co_core::daemon::Serves as _;
-use co_core::{Build, Created, Line};
+use co_core::{Build, Created};
 use co_page::link::PrLink;
 use co_page::plans::RowState;
 use co_page::wishes::{Kind, Wish, WishList, Wishes};
+use co_shown::Line;
 
 use crate::day::{LIST, Page, created};
 use crate::tasks::plan;
