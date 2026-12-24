@@ -191,6 +191,17 @@ impl Sending {
                     offer: matches!(ask.kind, Kind::Offer),
                     wake,
                 };
+                let linked = match merge.as_ref().is_some_and(|merge| merge.by_itself.is_some())
+                    && mailroom.self_merge().is_some()
+                    && to.iter().all(|member| reach.directory.is_manager(member))
+                {
+                    // The daemon merges it, and tells the managers what is left to them.
+                    true => Sent {
+                        wake: Some(Wake::Ride),
+                        ..linked
+                    },
+                    false => linked,
+                };
                 let earlier = mailroom.repeated(&linked);
                 let draft = match holds {
                     Some(true) if line.is_some() => linked.unlinked(line),

@@ -7,10 +7,12 @@ use std::path::PathBuf;
 
 use co_core::daemon::Route;
 use co_core::{At, MemberName, PullRequestRef, Refusal, TaskId};
+use jiff::civil::Date;
 use serde::{Deserialize, Serialize};
 
 use crate::envelope::{MessageId, SentTo};
 use crate::messages::record::{MergeLine, PrHold, Until, Wake};
+use crate::messages::self_merges::StartedMerge;
 
 /// One open item in a member's queue.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -219,6 +221,21 @@ impl Route for SelfMergeRoute {
     const NAME: &'static str = "self_merge.standing";
     type Ask = ();
     type Answer = SelfMerge;
+    const WRITES: bool = false;
+}
+
+/// `self_merge.list`: the merges the daemon started by itself from a UTC day on, or of the last days, in that order.
+pub struct SelfMergesRoute;
+
+impl SelfMergesRoute {
+    /// How many days back it goes when none is asked.
+    pub const DAYS: i64 = 7;
+}
+
+impl Route for SelfMergesRoute {
+    const NAME: &'static str = "self_merge.list";
+    type Ask = Option<Date>;
+    type Answer = Vec<StartedMerge>;
     const WRITES: bool = false;
 }
 

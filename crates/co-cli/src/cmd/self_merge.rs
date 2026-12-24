@@ -6,12 +6,18 @@ use std::process::ExitCode;
 use clap::Subcommand;
 use co_core::daemon::ask;
 use co_core::{PullRequestRef, Refusal};
+use co_github::Seen;
 use co_messages::messages::record::MergeLine;
+use co_messages::messages::self_merges::StartedMerge;
 use co_messages::queue::{
-    LastMergeLinesRoute, QueueCheck, SelfMerge, SelfMergeRoute, SelfMergeSwitch, SelfMergeSwitchRoute, Stop,
+    LastMergeLinesRoute, QueueCheck, SelfMerge, SelfMergeRoute, SelfMergeSwitch, SelfMergeSwitchRoute, SelfMergesRoute,
+    Stop,
 };
 use co_review::by_itself::{Found, MergeLines};
 use co_review::company::Company;
+use jiff::Timestamp;
+use jiff::civil::Date;
+use jiff::tz::TimeZone;
 
 use crate::cmd::msg::{ANSWER, Print};
 use crate::main_head::MainHead;
@@ -29,6 +35,12 @@ pub enum SelfMergeCommand {
         /// The pull request's link.
         url: PullRequestRef,
     },
+    /// Lists what the daemon merged by itself, by UTC day: the last days', where no day is named.
+    List {
+        /// From this UTC day on, as `2026-12-15`.
+        #[arg(long)]
+        since: Option<Date>,
+    },
 }
 
 impl Command for SelfMergeCommand {
@@ -36,7 +48,7 @@ impl Command for SelfMergeCommand {
         match self {
             SelfMergeCommand::On => QueueCheck::Forward,
             SelfMergeCommand::Off => QueueCheck::Stop(Stop::Hold),
-            SelfMergeCommand::Try { .. } => QueueCheck::Read,
+            SelfMergeCommand::Try { .. } | SelfMergeCommand::List { .. } => QueueCheck::Read,
         }
     }
 
@@ -51,6 +63,11 @@ impl Command for SelfMergeCommand {
             SelfMergeCommand::On => SelfMergeSwitch::On,
             SelfMergeCommand::Off => SelfMergeSwitch::Off,
             SelfMergeCommand::Try { url } => return Self::tries(url, ctx, checked),
+            SelfMergeCommand::List { since } => {
+                let merges = ask::<SelfMergesRoute>(place.daemon()?, &since, ANSWER)?;
+                ctx.out.print(Listed(merges))?;
+                return Ok(ExitCode::SUCCESS);
+            }
         };
         let stands = ask::<SelfMergeSwitchRoute>(place.daemon()?, &switch, ANSWER)?;
         ctx.out.print(Stands(stands))?;
@@ -97,6 +114,57 @@ struct Stands(SelfMerge);
 impl fmt::Display for Stands {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         writeln!(f, "merging by itself is {}", self.0)
+    }
+}
+
+/// What `co self-merge list` prints.
+struct Listed(Vec<StartedMerge>);
+
+impl fmt::Display for Listed {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        if self.0.is_empty() {
+            return writeln!(f, "nothing merged by itself");
+        }
+        let day = |merge: &StartedMerge| Timestamp::from(merge.start.at).to_zoned(TimeZone::UTC).date();
+        for merges in self.0.chunk_by(|a, b| day(a) == day(b)) {
+            writeln!(f, "{}", day(&merges[0]))?;
+            for merge in merges {
+                merge.fmt_line(f)?;
+            }
+        }
+        Ok(())
+    }
+}
+
+/// A started merge as its line of the list.
+trait Line {
+    /// The request, its head, the commit, whose account and whose approves counted, or why it did not merge.
+    fn fmt_line(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result;
+}
+
+impl Line for StartedMerge {
+    fn fmt_line(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let StartedMerge { start, ended, commit } = self;
+        if let Some(pr) = start.pr() {
+            write!(f, "- {pr} at {}", start.act.head())?;
+        }
+        match ended.as_ref().map(|ended| &ended.seen) {
+            Some(Seen::Done { by, .. }) => {
+                f.write_str(": merged")?;
+                if let Some(commit) = commit {
+                    write!(f, " as {commit}")?;
+                }
+                if let Some(by) = by {
+                    write!(f, " by {by}")?;
+                }
+            }
+            Some(Seen::NotDone { why }) => write!(f, ": not merged: {}", why.trim_end().replace('\n', "\n  "))?,
+            Some(Seen::Unknown { why, .. }) => {
+                write!(f, ": nobody can tell: {}", why.trim_end().replace('\n', "\n  "))?
+            }
+            Some(Seen::Runs { .. }) | None => f.write_str(": started, and its end is not read yet")?,
+        }
+        writeln!(f, "; approved by {}", start.approved.join(", "))
     }
 }
 

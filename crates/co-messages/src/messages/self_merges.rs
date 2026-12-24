@@ -2,16 +2,19 @@
 
 use co_core::{PullRequestRef, Repo, Sha};
 use co_github::Act;
+use serde::{Deserialize, Serialize};
 
-use crate::messages::record::{SelfMergeEnded, SelfMergeStarted};
+use crate::messages::record::{Merged, SelfMergeEnded, SelfMergeStarted};
 
 /// One merge the daemon started.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct StartedMerge {
     /// Its start.
     pub start: SelfMergeStarted,
     /// How it ended; none while nobody knows, as after a stop of the daemon in the middle.
     pub ended: Option<SelfMergeEnded>,
+    /// The commit it made on its base; none until the pull request's merge at its head is logged.
+    pub commit: Option<String>,
 }
 
 /// Those of the whole log, in the order started.
@@ -23,6 +26,7 @@ impl SelfMerges {
         self.0.push(StartedMerge {
             start: start.clone(),
             ended: None,
+            commit: None,
         });
     }
 
@@ -32,6 +36,18 @@ impl SelfMerges {
         if let Some(last) = last {
             last.ended = Some(ended.clone());
         }
+    }
+
+    /// The pull request of `merged` merged, whoever did it.
+    pub(crate) fn merged(&mut self, merged: &Merged) {
+        let last = self.0.iter_mut().rfind(|merge| merge.start.pr() == Some(&merged.pr));
+        if let Some(last) = last.filter(|last| last.start.act.head().as_str() == merged.head) {
+            last.commit = Some(merged.commit.clone());
+        }
+    }
+
+    pub(crate) fn iter(&self) -> impl Iterator<Item = &StartedMerge> {
+        self.0.iter()
     }
 
     pub(crate) fn open(&self) -> impl Iterator<Item = &StartedMerge> {

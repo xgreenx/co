@@ -570,6 +570,11 @@ impl Mailroom {
         self.index.self_merge.as_ref()
     }
 
+    /// The merges the daemon started by itself, in that order.
+    pub fn self_merges(&self) -> impl Iterator<Item = &StartedMerge> {
+        self.index.self_merges.iter()
+    }
+
     /// The merges the daemon started by itself whose end nobody knows yet.
     pub fn open_self_merges(&self) -> impl Iterator<Item = &StartedMerge> {
         self.index.self_merges.open()
@@ -887,7 +892,7 @@ impl Mailroom {
         self.index.gate.as_ref().map(|gate| gate.since)
     }
 
-    /// Whether the ask `id` keeps its member's turn from ending: logged while the ask gate stands.
+    /// Whether the ask `id` keeps its member's turn from ending: logged while the ask gate stands, and none that rides.
     pub fn gates(&self, id: MessageId) -> bool {
         self.index.gate.as_ref().is_some_and(|gate| gate.asks.contains(&id))
     }
@@ -1243,7 +1248,7 @@ impl Index {
                         inbox.got(sent, place);
                         if asks {
                             inbox.add_ask(sent);
-                            if let Some(gate) = &mut self.gate {
+                            if let Some(gate) = self.gate.as_mut().filter(|_| sent.prompts()) {
                                 gate.asks.insert(sent.id);
                             }
                         }
@@ -1285,7 +1290,9 @@ impl Index {
             }
             Record::Settled(Settled { pr, .. }) => self.came(&Until::Settled(pr.clone())),
             Record::MergeLine(line) => self.merging.entry(line.pr.clone()).or_default().push(line.clone()),
-            Record::Merged(Merged { pr, .. }) => {
+            Record::Merged(merged) => {
+                let pr = &merged.pr;
+                self.self_merges.merged(merged);
                 self.offered.remove(pr);
                 for line in self.merging.remove(pr).unwrap_or_default() {
                     self.closed(line.id);

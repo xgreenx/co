@@ -1,18 +1,22 @@
-//! `self_merge.switch` and `self_merge.standing`: whether complete merge lines merge by themselves. And what the daemon
-//! writes down of each merge it starts so: before the start, and how it ended.
+//! `self_merge.switch`, `self_merge.standing` and `self_merge.list`: whether complete merge lines merge by themselves,
+//! and which did. And what the daemon writes down of each merge it starts so: before the start, and how it ended.
 
 use std::iter;
 
 use co_core::{MANAGER, PullRequestRef, Refusal, WATCHER};
 use co_github::{Act, Before, Seen};
 use co_store::roster::Directory;
+use jiff::civil::Date;
+use jiff::tz::TimeZone;
+use jiff::{Timestamp, ToSpan as _};
 use thiserror::Error;
 
 use crate::answer::{Answer, Asking};
 use crate::messages::WatcherNotice;
 use crate::messages::mailroom::{Mailroom, MailroomError};
 use crate::messages::record::{MergeLine, Record, SelfMergeEnded, SelfMergeOff, SelfMergeStarted, Switch, Wake};
-use crate::queue::{SelfMerge, SelfMergeRoute, SelfMergeSwitch, SelfMergeSwitchRoute};
+use crate::messages::self_merges::StartedMerge;
+use crate::queue::{SelfMerge, SelfMergeRoute, SelfMergeSwitch, SelfMergeSwitchRoute, SelfMergesRoute};
 use crate::send::Sending;
 
 /// A merge line that may merge by itself now.
@@ -152,14 +156,15 @@ impl Sending {
             at,
             seen,
         });
-        let notice = WatcherNotice {
-            address: MANAGER.to_owned(),
-            to: managers,
-            text,
-            at,
-            wake,
-        };
         let staged = |mailroom: &Mailroom| {
+            let left = off.as_ref().and_then(|_| mailroom.left_to_managers(Some(pr)));
+            let notice = WatcherNotice {
+                address: MANAGER.to_owned(),
+                to: managers,
+                text: iter::once(text).chain(left).collect::<Vec<_>>().join("\n"),
+                at,
+                wake,
+            };
             let told = Record::Sent(notice.sent(mailroom.next_id()));
             Ok::<_, Refusal>((iter::once(ended).chain(off).chain([told]).collect(), ()))
         };
@@ -180,15 +185,24 @@ impl Answer<SelfMergeSwitchRoute> for Sending {
             return Err(Refusal::new("a manager alone lets merge lines merge by themselves"));
         }
         let (by, at) = (member.to_owned(), self.clock.now().into());
+        let label = directory.label(member);
         let staged = |mailroom: &Mailroom| {
-            Ok::<_, Refusal>((
-                match (switch, mailroom.self_merge()) {
-                    (SelfMergeSwitch::On, None) => vec![Record::SelfMergeOn(Switch { by, at })],
-                    (SelfMergeSwitch::Off, Some(_)) => vec![Record::SelfMergeOff(SelfMergeOff { by, at, pr: None })],
-                    (SelfMergeSwitch::On, Some(_)) | (SelfMergeSwitch::Off, None) => Vec::new(),
-                },
-                (),
-            ))
+            let records = match (switch, mailroom.self_merge()) {
+                (SelfMergeSwitch::On, None) => vec![Record::SelfMergeOn(Switch { by, at })],
+                (SelfMergeSwitch::Off, Some(_)) => {
+                    let left = mailroom.left_to_managers(None).map(|left| {
+                        let text = format!("{label} turned merging by itself off.\n{left}");
+                        WatcherNotice::to_managers(directory, text, at, Wake::Now)
+                    });
+                    let told = left
+                        .transpose()?
+                        .map(|notice| Record::Sent(notice.sent(mailroom.next_id())));
+                    let off = Record::SelfMergeOff(SelfMergeOff { by, at, pr: None });
+                    iter::once(off).chain(told).collect()
+                }
+                (SelfMergeSwitch::On, Some(_)) | (SelfMergeSwitch::Off, None) => Vec::new(),
+            };
+            Ok::<_, Refusal>((records, ()))
         };
         self.room
             .append(staged, |mailroom, ()| SelfMerge::of(mailroom.self_merge(), directory))
@@ -203,6 +217,34 @@ impl Answer<SelfMergeRoute> for Sending {
         Ok(self
             .room
             .read(|mailroom| SelfMerge::of(mailroom.self_merge(), &reach.directory)))
+    }
+}
+
+impl Answer<SelfMergesRoute> for Sending {
+    /// For any caller, as the merge lines are.
+    fn answer(&self, _asking: &Asking, since: Option<Date>) -> Result<Vec<StartedMerge>, Refusal> {
+        let day = |at: Timestamp| at.to_zoned(TimeZone::UTC).date();
+        let since = since.unwrap_or_else(|| {
+            let today = day(self.clock.now());
+            today.saturating_sub(SelfMergesRoute::DAYS.days())
+        });
+        let is_asked = |merge: &&StartedMerge| day(merge.start.at.into()) >= since;
+        Ok(self
+            .room
+            .read(|mailroom| mailroom.self_merges().filter(is_asked).cloned().collect()))
+    }
+}
+
+impl Mailroom {
+    /// What tells the managers of the merge lines that wait on them from now, which rang nobody; none where none is
+    /// open. The line on `but` is told already.
+    fn left_to_managers(&self, but: Option<&PullRequestRef>) -> Option<String> {
+        let lines: Vec<String> = self
+            .last_lines()
+            .filter(|line| line.by_itself.is_some() && Some(&line.pr) != but)
+            .map(|line| format!("- {} at {}, by {}", line.pr, line.sha, line.id))
+            .collect();
+        (!lines.is_empty()).then(|| format!("These merge lines wait on you:\n{}", lines.join("\n")))
     }
 }
 
