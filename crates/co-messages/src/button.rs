@@ -13,6 +13,7 @@ use sha2::{Digest, Sha256};
 
 use crate::button::list::ListPress;
 use crate::files::Picked;
+use crate::queue::HeldPr;
 use crate::word::{Form, Word};
 
 pub mod fixed;
@@ -314,6 +315,13 @@ pub enum Stand {
         /// Why not, one reason each.
         why: Vec<String>,
     },
+    /// Members hold what it merges: it can be pressed once the last hold is lifted.
+    Held {
+        /// Each hold.
+        by: Vec<HeldPr>,
+        /// What else keeps it from being pressed, one reason each.
+        why: Vec<String>,
+    },
     /// It was pressed in a list and waits for its turn there.
     Listed {
         /// The list's number.
@@ -359,6 +367,10 @@ impl Stand {
         match self {
             Stand::Ready(ready) => ready.shown.texts().collect(),
             Stand::Stopped { why } => why.iter().map(String::as_str).collect(),
+            Stand::Held { by, why } => {
+                let holds = by.iter().flat_map(|hold| [&hold.by, &hold.reason]);
+                holds.chain(why).map(String::as_str).collect()
+            }
             Stand::Listed { .. } => Vec::new(),
             Stand::Pressed { link, .. } => link.iter().map(String::as_str).collect(),
             Stand::Done { link, .. } | Stand::Unanswered { link, .. } => vec![link],
