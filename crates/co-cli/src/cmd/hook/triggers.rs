@@ -37,6 +37,20 @@ const TABLE: &str = "triggers.toml";
 const PERSISTED: &str = "<persisted-output>";
 /// How the text of a failed command opens: its exit code, on a line before all it printed.
 pub(crate) const EXITED: &str = "Exit code ";
+
+/// What a conversation reads of a call that failed.
+pub(crate) struct FailedText<'e>(pub(crate) &'e str);
+
+impl<'e> FailedText<'e> {
+    /// The tool's output in it: all but the line that names a command's exit code.
+    pub(crate) fn output(&self) -> &'e str {
+        match self.0.strip_prefix(EXITED) {
+            Some(exited) => exited.split_once('\n').map_or("", |(_, output)| output),
+            None => self.0,
+        }
+    }
+}
+
 /// What a program does that fills the disk: its name and the subcommands that build.
 const BUILDS: [(&str, &[&str]); 2] = [
     (
@@ -854,10 +868,7 @@ impl Call {
     /// The tool's output; a failed call's is its error, without the line that names a command's exit code.
     fn output(&self) -> &str {
         if let Some(error) = self.tool.error.as_deref() {
-            return match error.strip_prefix(EXITED) {
-                Some(exited) => exited.split_once('\n').map_or("", |(_, output)| output),
-                None => error,
-            };
+            return FailedText(error).output();
         }
         let response = self.tool.tool_response.as_ref();
         response

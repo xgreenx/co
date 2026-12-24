@@ -72,7 +72,7 @@ impl fmt::Display for Shown<'_> {
 }
 
 /// A text with `> ` before each line and each character a reader does not see written out.
-struct Quoted<'a>(&'a str);
+pub(crate) struct Quoted<'a>(pub(crate) &'a str);
 
 impl fmt::Display for Quoted<'_> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {

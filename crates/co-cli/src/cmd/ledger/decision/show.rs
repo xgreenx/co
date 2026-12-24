@@ -4,10 +4,11 @@ use std::fmt;
 
 use clap::Args;
 use co_core::company::OWNER;
-use co_core::{DecisionId, EveryLine as _, Refusal, WrittenOut};
+use co_core::{DecisionId, Refusal};
 use co_ledger::decisions::{self, Decision, Hold, Ledger, Moment};
 
 use crate::cmd::ledger::{LedgerError, Office};
+use crate::cmd::word::Quoted;
 
 /// `co decision show`.
 #[derive(Debug, Args)]
@@ -61,9 +62,7 @@ impl fmt::Display for Whole<'_> {
         }
         if let Some(word) = &decision.word {
             writeln!(f, "{} from the page, in whole:", word.id)?;
-            for line in word.way.tell(&word.sentence).every_line() {
-                writeln!(f, "> {}", WrittenOut(line))?;
-            }
+            write!(f, "{}", Quoted(&word.way.tell(&word.sentence)))?;
         }
         writeln!(f, "Settles: {}", decision.settles)?;
         if let Some(keeps) = &decision.keeps {

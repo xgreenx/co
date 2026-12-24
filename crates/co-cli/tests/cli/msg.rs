@@ -12,7 +12,7 @@ use co_core::daemon::{Daemon, Reply, Request, Route, Socket, Stamp, StoreId, Una
 use co_core::{Build, CompanySession, Config, Group, Home, MergeTable, PullRequestRef, Refusal};
 use co_fixtures::github::{Batch, FakeGitHub, REPO, Repo as _, ci_at};
 use co_fixtures::store::GitStore;
-use co_fixtures::{Program, member_name};
+use co_fixtures::{Program, company_session, member_name};
 use co_github::{Ci, GitHub, RollupState};
 use co_messages::envelope::{
     Arrived, ByItself, Delivery, Envelope, InboxAsk, InboxRoute, Kind, MergeAsk, Message, MessageId, Outgoing,
@@ -141,7 +141,7 @@ impl Member {
         Member {
             daemon,
             home: Home::at(home),
-            session: session(&format!("local_member-{n}")),
+            session: company_session(&format!("local_member-{n}")),
             github: Box::new(|| -> Result<Box<dyn GitHub>, Refusal> {
                 Err(Refusal::new("this member reads no GitHub"))
             }),
@@ -218,14 +218,10 @@ fn id(text: &str) -> MessageId {
     text.parse().expect("a message id")
 }
 
-fn session(text: &str) -> CompanySession {
-    text.parse().expect("a company session")
-}
-
 fn recipient(name: &str, rang: bool) -> Recipient {
     Recipient {
         name: member_name(name),
-        session: session(&format!("local_{name}")),
+        session: company_session(&format!("local_{name}")),
         rang,
         due: None,
         deaf: None,
@@ -238,9 +234,9 @@ fn received(number: &str, kind: Kind, text: &str) -> Received {
         message: Message {
             envelope: Envelope {
                 id: id(number),
-                sender: Sender::Member(session("local_arch")),
+                sender: Sender::Member(company_session("local_arch")),
                 name: member_name("arch-1"),
-                to: vec![session("local_dev")],
+                to: vec![company_session("local_dev")],
                 address: "dev-2".to_owned(),
                 kind,
                 no_deadline: false,
