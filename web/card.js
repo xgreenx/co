@@ -2,7 +2,7 @@
 // the owner acts in place. Its layout follows its own size, so it stands in any place.
 
 import { called, day, el, ending, linked, moment, prLink, swap } from './dom.js'
-import { settled } from './press.js'
+import { opens } from './needs.js'
 import { plan, said } from './source.js'
 import { svg } from './svg.js'
 import { talk } from './talk.js'
@@ -42,9 +42,9 @@ const STATES = {
 /** So many lines a tile holds at most; a small one shows fewer. */
 const SHOWN = 6
 /** How long an answered question shows what became of it before the next one comes, ms. */
-const STAYS = 1_600
+export const STAYS = 1_600
 /** How long the next one takes no press, which was meant for the one before it, ms. */
-const SETTLES = 500
+export const SETTLES = 500
 
 const ICONS = {
   back: 'M15 5l-7 7 7 7',
@@ -253,7 +253,7 @@ function urgent(one, acts, says) {
   /** @type {ReturnType<typeof setTimeout> | undefined} */
   let next
   /** @param {Wait | undefined} wait */
-  const open = (wait) => !!wait && !says.answered(wait) && !(wait.n !== undefined && settled(acts.stand(wait.n)))
+  const open = (wait) => !!wait && opens(acts, says)(wait)
 
   /** The next open one takes the place, and no press for a moment. */
   function turn() {
@@ -489,6 +489,8 @@ export function card(place, acts, says, close) {
     /** Reads what was said since. */
     again: words.again,
     back: shut,
+    /** Whether a page of it is open. */
+    reads: () => !!at,
     /** No text of a task that may no longer be shown stays in the page. */
     clear() {
       first.clear()

@@ -199,3 +199,18 @@ body:has(.playback) .first { display: none; }
   .follows { top: auto; bottom: max(0.75rem, env(safe-area-inset-bottom)); max-height: 45dvh; overflow: auto; }
   dialog.card { width: 100%; height: 100dvh; margin: 0; border-radius: 0; }
 }
+
+/* The button at the edge: how many tasks wait for the owner. */
+.needs-me { position: fixed; z-index: 5; top: 50%; right: 0; min-width: 3.25rem; height: 3.75rem; padding: 0 0.6rem 0 0.8rem; border: 0; border-radius: 1.5rem 0 0 1.5rem; background: var(--you); color: var(--on-you); font-size: 1.5rem; font-weight: 800; box-shadow: 0 0 1.6rem var(--you); transform: translateY(-50%); cursor: pointer; }
+.needs-me[hidden] { display: none; }
+dialog.card[open] { display: flex; flex-direction: column; }
+.stage { flex: 1; min-height: 0; border-radius: inherit; }
+.walk { display: flex; align-items: center; justify-content: space-between; gap: 1rem; padding: 0.5rem 0.75rem max(0.5rem, env(safe-area-inset-bottom)); background: #03140c; color: #f4fffa; }
+.walk[hidden] { display: none; }
+.walk p { margin: 0; font-weight: 600; }
+:is(.walk, .nothing) .button { background: #ffffff1f; color: inherit; }
+.walk .button:disabled { opacity: 0.35; }
+.walk .button { width: 4.5rem; height: 2.75rem; font-size: 1.6rem; line-height: 1; }
+.nothing { display: grid; place-content: center; justify-items: center; gap: 1.25rem; height: 100%; background: #03140c; color: #f4fffa; text-align: center; }
+.nothing h2 { margin: 0; font-size: 1.6rem; }
+.nothing a { color: inherit; }
