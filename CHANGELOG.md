@@ -61,6 +61,7 @@ The first version with a number of its own. "Before" means a program built from 
 - `needs = "docker"` for a check in `checks.toml`: once due, it waits until Docker has answered a member's hold, so that its run is not lost on a machine that is off. Without `docker.toml` it keeps to its pace alone.
 - `lanes.toml`: which builds and tests `co run` may start, one after the other for the whole Mac. `main` lets more long ones run side by side. Set it above 1 only with a script that gives each place, `CO_RUN_PLACE`, a folder and a build output of its own: in one folder two runs write over each other's files. A script that waits for a lock of its own makes the file `CO_RUN_WAITS` names and removes it once it has the lock: `co run list` calls the run waiting meanwhile.
 - `shell.toml`: the members whose Bash commands are put right where zsh would misread them. `closed = true` there refuses a Bash command that names a path your `.claude/settings.json` closes.
+- `slack.toml`: who may ask and who may give tasks through the company's application in Slack. `co settings` names what is wrong in it.
 - `recall.toml`: the texts of your own that `co recall` searches.
 - `page.toml`: what the owner's page never shows. Without it the page gets no answer. It may also hold:
   - `platforms`: sites and words beside which a person's name stands; a text with one stays off the page
