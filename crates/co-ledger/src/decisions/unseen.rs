@@ -2,7 +2,8 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use co_core::{Row, TaskId};
+use co_core::TaskId;
+use co_store::Row;
 use co_store::task::Tasks;
 use serde::{Deserialize, Serialize};
 

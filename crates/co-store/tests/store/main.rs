@@ -11,6 +11,7 @@ mod journal;
 mod log;
 mod orbit;
 mod owners;
+mod plan;
 mod query;
 mod queue;
 mod roster;

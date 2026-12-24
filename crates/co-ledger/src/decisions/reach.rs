@@ -8,8 +8,9 @@ use std::rc::Rc;
 use std::str::FromStr;
 use std::sync::Arc;
 
-use co_core::{DecisionId, OneLine as _, Plan, Refusal, Refuses, Repo, Row, TaskId};
+use co_core::{DecisionId, OneLine as _, Refusal, Refuses, Repo, TaskId};
 use co_store::task::{LoadError, TaskFile, Tasks};
+use co_store::{Plan, Row};
 use jiff::civil::Date;
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
