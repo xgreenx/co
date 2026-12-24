@@ -37,9 +37,12 @@ const faults = (page: Page) =>
     })
   })
 
+/** How long a slow machine without a graphics chip may take to draw what a test waits for. */
+const DRAWN = { timeout: 20_000 }
+
 /** Every planet stands where it belongs. */
 const landed = (page: Page) =>
-  expect.poll(() => page.evaluate(() => document.querySelectorAll('.map-planet').length > 5 && [...document.querySelectorAll('.map-planet')].every((one) => !one.getAnimations().length))).toBe(true)
+  expect.poll(() => page.evaluate(() => document.querySelectorAll('.map-planet').length > 5 && [...document.querySelectorAll('.map-planet')].every((one) => !one.getAnimations().length)), DRAWN).toBe(true)
 
 // Breaks: leave out the walls round the sky, the discs, the red signs or what is covered; cut a name inside a word; or
 // draw no names below a zoom.
@@ -157,14 +160,14 @@ test('a planet that glides to another orbit has its name when it lands', async (
     const before = world.style.transform
     for (let i = 0; i < 5; i++) await new Promise(requestAnimationFrame)
     return world.style.transform === before
-  }), { timeout: 20_000 }).toBe(true)
+  }), DRAWN).toBe(true)
   await expect(names(page).filter({ hasText: 'Trains' })).toBeVisible()
   const planet = page.locator('.map-planet', { hasText: 'Trains' })
   // A glide this long stands still, and is stepped by hand: so nothing depends on how fast pictures come.
   await planet.evaluate((planet: HTMLElement) => { planet.style.transitionDuration = '9999s' })
   company.answers['page.tasks']!.tasks.find(({ title }) => title === 'Trains')!.orbit = 'later'
   company.move('store')
-  await expect.poll(() => planet.evaluate((planet) => planet.getAnimations().length)).toBe(1)
+  await expect.poll(() => planet.evaluate((planet) => planet.getAnimations().length), DRAWN).toBe(1)
   for (const share of [0.1, 0.5, 0.9]) {
     await planet.evaluate(async (planet, share) => {
       const glide = planet.getAnimations()[0]!
