@@ -20,7 +20,7 @@ pub use decisions::Decided;
 pub use prs::{Next, OpenPr};
 
 use crate::decisions::Places;
-use crate::plans::{RowState, ids};
+use crate::plans::{RowState, ids, on_hold, unfinished};
 use crate::reader::{Reader, repos};
 
 /// What the goal's item in an `intake.md` starts with; the item runs over the lines after it to the next item or heading.
@@ -257,7 +257,7 @@ impl Reader {
         let mut open = Vec::new();
         let mut filled = Filled { done: 0, all: 0 };
         let rows = plan.rows();
-        let waiting = plan.open_rows();
+        let waiting = unfinished(plan);
         for (row, id) in rows.iter().zip(ids(&rows)) {
             let names = self.screen.names([head.id.as_str(), &row.line], &head.repos);
             if names {
@@ -282,7 +282,7 @@ impl Reader {
             says: label.and_then(|label| self.line(&label.says?, repos)),
             owners: self.owners(row),
             free_for: row.free_for().and_then(|role| self.line(role, repos)),
-            on_hold: row.on_hold().and_then(|state| self.line(state, repos)),
+            on_hold: on_hold(row).and_then(|state| self.line(state, repos)),
         }
     }
 }

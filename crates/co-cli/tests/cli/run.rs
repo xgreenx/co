@@ -186,7 +186,7 @@ fn a_commit_that_passed_on_github_is_not_queued_unless_only_the_mac_answers() {
     let link = "https://github.com/ada/engine/actions/runs/7";
     assert!(
         said.starts_with(&format!(
-            "not queued: on GitHub, on Linux, with the commit merged into its base, all passed: {link}\n"
+            "not queued: on GitHub, on Linux, with the commit merged into its base, every job passed: {link}\n"
         )),
         "{said}"
     );
