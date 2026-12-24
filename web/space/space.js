@@ -143,8 +143,15 @@ export function space(place, open, { bar, over }, lost, look = plain) {
     V.fly(thing.at, { far, still: still.matches })
     moved()
   }
+  /** How far what lies over the space reaches down from its top, and up from its foot. */
+  function edges() {
+    const boxes = over.filter((one) => one.offsetWidth).map(box)
+    const high = boxes.filter(({ y, bottom }) => y + bottom < V.size.h)
+    const low = boxes.filter((one) => !high.includes(one))
+    return { top: Math.max(0, ...high.map(({ bottom }) => bottom)), foot: Math.max(0, ...low.map(({ y }) => V.size.h - y)) }
+  }
   function whole(quick = false) {
-    V.fly(null, { z: outer * 0.1, far: V.whole(outer), usual: true, still: quick || still.matches })
+    V.fly(null, { ...V.whole(outer, edges()), usual: true, still: quick || still.matches })
     moved()
   }
   /** Whether a thing stands in the last picture with room for its words. @param {Thing} thing */
@@ -431,7 +438,7 @@ export function space(place, open, { bar, over }, lost, look = plain) {
   }
 
   function limits() {
-    V.limit.far = Math.max(V.whole(outer || 1) * 1.2, outer * 4.5)
+    V.limit.far = Math.max(V.whole(outer || 1, edges()).far * 1.2, outer * 4.5)
   }
   function begin() {
     begun = true

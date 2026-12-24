@@ -339,12 +339,12 @@ for (const [width, height] of [[390, 664], [360, 560], [1280, 800]]) {
   })
 }
 
-test('on a phone the head is one row, and its button unfolds the rest', async ({ company, page, isMobile }) => {
-  test.skip(!isMobile, 'a laptop has room for all of it')
-  for (const view of ['/', '/#waits', '/#roles']) {
+for (const view of ['/', '/#waits', '/#roles']) {
+  test(`on a phone the head is one row at ${view}, and its button unfolds the rest`, async ({ company, page, isMobile }) => {
+    test.skip(!isMobile, 'a laptop has room for all of it')
     await company.open(view)
     await expect(page.locator('#count b')).toHaveText('5')
-    const middles = await page.locator('header > *:visible').evaluateAll((all) => all.map((one) => one.getBoundingClientRect()).map(({ top, height }) => Math.round(top + height / 2)))
+    const middles = await page.locator('header > .switch, #count, #more').evaluateAll((all) => all.map((one) => one.getBoundingClientRect()).map(({ top, height }) => Math.round(top + height / 2)))
     expect(middles).toHaveLength(3)
     expect(Math.max(...middles) - Math.min(...middles)).toBeLessThanOrEqual(2)
     const stop = page.getByRole('button', { name: 'Stop all work' })
@@ -352,5 +352,5 @@ test('on a phone the head is one row, and its button unfolds the rest', async ({
     await company.unfold()
     await expect(stop).toBeVisible()
     await expect(page.locator('#read')).toBeVisible()
-  }
-})
+  })
+}

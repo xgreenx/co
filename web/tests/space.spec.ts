@@ -189,7 +189,7 @@ test('one finger turns the space, two shift it and come closer', async ({ compan
   const cdp = await page.context().newCDPSession(page)
   await cdp.send('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 2 })
   const sky = (await page.locator('.space-sky').boundingBox())!
-  const low = sky.y + sky.height - 60
+  const low = sky.y + sky.height - 120
   const touch = async (type: 'touchStart' | 'touchMove' | 'touchEnd', ...at: [number, number][]) => {
     await cdp.send('Input.dispatchTouchEvent', { type, touchPoints: at.map(([x, y], id) => ({ x: sky.x + x, y, id })) })
   }
