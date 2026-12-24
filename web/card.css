@@ -1,21 +1,16 @@
 /* The card of a task: tiles of glass over what lies behind it. Its layout follows its own size, so it stands in any place.
-   Its colours are these values: the ground, the glass, its edge, and the light of what is under way. */
+   Its colours are those of its task's planet, in planets.js; how solid its glass is, `--firm` from 0 to 1, in glass.js. */
 .deck {
-  --base: #03140c;     /* the ground, and what darkens the glass */
-  --lit: #0a5c3c;      /* where the ground is lit */
-  --glass: #c4f7dd;    /* what the glass is tinted with */
-  --edge: #b5ffd8;     /* the bright line at its edge */
-  --glow: #4dffa0;     /* the light that runs around */
-  --bright: #a9ffd2;   /* what is done or decided */
-  --veil: 84%;         /* how much the ground covers of what lies behind the card */
-  --solid: 34%;        /* how solid the glass is */
-  --blur: 9px;
-  --quiet: #cdebdb;
+  --solid: calc(30% + 66% * var(--firm, 0.2));         /* how much of the ground is in the glass */
+  --blur: calc(1px + 17px * var(--firm, 0.2));
+  --dim: calc(0.5 + 0.1 * var(--firm, 0.2));           /* what is left of the light behind it */
   --ink: #f4fffa;
   --work: var(--glow);
   position: relative; height: 100%; container: deck / size; overflow: hidden; color-scheme: dark; color: var(--ink); font-size: 1rem; line-height: 1.35; overflow-wrap: anywhere;
-  background: radial-gradient(70% 45% at 100% 0%, color-mix(in srgb, var(--lit) 80%, transparent), transparent 75%), radial-gradient(90% 50% at 0% 100%, color-mix(in srgb, var(--lit) 70%, transparent), transparent 75%), color-mix(in srgb, var(--base) var(--veil), transparent);
+  background: radial-gradient(70% 45% at 100% 0%, color-mix(in srgb, var(--lit) 80%, transparent), transparent 75%), radial-gradient(90% 50% at 0% 100%, color-mix(in srgb, var(--lit) 70%, transparent), transparent 75%), var(--base);
 }
+.planet { position: absolute; top: 52%; left: 50%; width: max(135cqw, 92cqh); aspect-ratio: 1; transform: translate(-62%, -50%); opacity: 0; mask: radial-gradient(closest-side, #000 78%, transparent); transition: opacity 0.6s; }
+.planet.there { opacity: 0.8; }
 .deck :is(h2, h3, h4, p, ul, dl) { margin: 0; }
 .deck ul { padding: 0; list-style: none; }
 .deck a { color: inherit; }
@@ -25,7 +20,7 @@
 .deck h2:focus-visible { outline: none; }
 .deck [hidden] { display: none; }
 
-.glass { border-radius: 1.25rem; background: linear-gradient(160deg, color-mix(in srgb, var(--glass) 26%, transparent), color-mix(in srgb, var(--glass) 7%, transparent) 42%, color-mix(in srgb, var(--glass) 17%, transparent)), color-mix(in srgb, var(--base) var(--solid), transparent); -webkit-backdrop-filter: blur(var(--blur)) saturate(1.3); backdrop-filter: blur(var(--blur)) saturate(1.3); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--edge) 55%, transparent), inset 0 1.5px 0 var(--edge), 0 0 1rem color-mix(in srgb, var(--glow) 22%, transparent); }
+.glass { border-radius: 1.25rem; background: linear-gradient(160deg, color-mix(in srgb, var(--glass) 26%, transparent), color-mix(in srgb, var(--glass) 7%, transparent) 42%, color-mix(in srgb, var(--glass) 17%, transparent)), color-mix(in srgb, var(--base) var(--solid), transparent); -webkit-backdrop-filter: blur(var(--blur)) saturate(1.3) brightness(var(--dim)); backdrop-filter: blur(var(--blur)) saturate(1.3) brightness(var(--dim)); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--edge) 55%, transparent), inset 0 1.5px 0 var(--edge), 0 0 1rem color-mix(in srgb, var(--glow) 22%, transparent); }
 
 .home, .page { position: absolute; inset: 0; }
 .home { display: grid; gap: 0.625rem; padding: 0.75rem; padding-bottom: max(0.75rem, env(safe-area-inset-bottom)); grid-template: "top top" minmax(3.25rem, auto) "status status" minmax(var(--status, 5.4rem), 1.7fr) "needs needs" minmax(0, max-content) "decisions decisions" minmax(4.6rem, 1.5fr) "parts team" minmax(5.5rem, 0.7fr) / minmax(0, 1fr) minmax(0, 1fr); }
@@ -33,14 +28,18 @@
 /* Under an open page the tiles would shine through its glass. */
 .home[inert] { visibility: hidden; }
 .top { grid-area: top; display: flex; align-items: center; min-height: 3.25rem; gap: 0.625rem; }
-.top > div:not(.ring) { flex: 1; min-width: 0; margin-right: 3.4rem; }
+.top > div:not(.ring) { flex: 1; min-width: 0; margin-right: 6.5rem; }
 .deck h2 { display: -webkit-box; overflow: hidden; font-size: 1.2rem; line-height: 1.15; letter-spacing: -0.02em; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
 .top .round { align-self: start; margin-top: 0.25rem; }
 .ring { position: relative; flex: none; display: grid; place-content: center; width: 3rem; height: 3rem; font-size: 0.8125rem; font-weight: 700; }
 .ring svg { position: absolute; inset: 0; width: 100%; stroke: #ffffff38; stroke-width: 4; transform: rotate(-90deg); }
 .ring .share { stroke: var(--bright); }
-.round, .bubble { flex: none; display: grid; place-content: center; width: 2.75rem; height: 2.75rem; padding: 0; border: 0; border-radius: 50%; color: inherit; cursor: pointer; }
-.bubble { position: absolute; z-index: 3; top: 1rem; right: 4.1rem; }
+.round, .bubble, .drop { flex: none; display: grid; place-content: center; width: 2.75rem; height: 2.75rem; padding: 0; border: 0; border-radius: 50%; color: inherit; cursor: pointer; }
+.bubble, .drop { position: absolute; z-index: 3; top: 1rem; }
+.bubble { right: 4.1rem; }
+.drop { right: 7.2rem; }
+.firm { position: absolute; z-index: 4; top: 4.25rem; right: 0.75rem; display: flex; align-items: center; gap: 0.6rem; width: min(20rem, calc(100% - 1.5rem)); padding: 0.75rem 1rem; background: var(--base); }
+.firm input { flex: 1; min-width: 0; height: 1.75rem; accent-color: var(--bright); }
 .mark { position: absolute; top: -0.35rem; right: -0.35rem; min-width: 1.35rem; padding: 0 0.3rem; border-radius: 1rem; background: var(--you); color: var(--on-you); font-size: 0.8125rem; font-weight: 800; line-height: 1.35rem; text-align: center; box-shadow: 0 0 0.9rem var(--you); }
 
 .tile { position: relative; display: flex; flex-direction: column; min-width: 0; min-height: 0; padding: 0.7rem 0.85rem 0.75rem; }
@@ -221,5 +220,4 @@
   .acts { margin-top: auto; padding-top: 0.6rem; }
   .page .inside > * { width: min(100%, 40rem); margin-inline: auto; }
 }
-@media (prefers-color-scheme: light) { .deck { --veil: 94%; } }
 @media (prefers-reduced-motion: reduce) { .deck .runs { display: none; } .road .goes i::after { animation: none; } }

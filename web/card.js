@@ -1,7 +1,9 @@
 // The card of a task: one screen of tiles, each of which opens over the whole card and goes back. The tile that waits on
 // the owner acts in place. Its layout follows its own size, so it stands in any place.
 
+import { behind } from './behind.js'
 import { COUNTS, deployments } from './deploys.js'
+import { slider } from './glass.js'
 import { held } from './held.js'
 import { crew, everyone, mates } from './team.js'
 import { called, day, el, ending, linked, moment, prLink, swap } from './dom.js'
@@ -41,6 +43,7 @@ const STAYS = 1_600
 const SETTLES = 500
 
 const ICONS = {
+  drop: 'M12 3.5s6.2 6.6 6.2 10.8a6.2 6.2 0 0 1-12.4 0C5.8 10.1 12 3.5 12 3.5zM12 17.2a3 3 0 0 0 3-3',
   back: 'M15 5l-7 7 7 7',
   close: 'M6 6l12 12M18 6L6 18',
   status: 'M12 3.5c3.500 2.300 5 5.500 5 9.500l-2.500 3h-5L7 13c0-4 1.500-7.200 5-9.500zM12 9v.01M9.500 19l-1 2M14.500 19l1 2',
@@ -330,6 +333,22 @@ export function card(place, acts, says, close) {
   const work = edge()
   status.place.append(work)
   const mark = el('span', 'mark')
+  const firm = slider()
+  firm.hidden = true
+  /** Whether the slider was open. */
+  const fold = () => {
+    const was = !firm.hidden
+    firm.hidden = true
+    drop.ariaExpanded = 'false'
+    return was
+  }
+  const drop = button('drop glass', 'Glass', () => {
+    if (fold()) return
+    firm.hidden = false
+    drop.ariaExpanded = 'true'
+    firm.querySelector('input')?.focus()
+  }, icon('drop'))
+  drop.ariaExpanded = 'false'
   const chat = button('bubble glass', 'Chat', () => open('chat'), icon('chat'), mark)
   const unread = el('p', 'tile glass unread', 'What waits on you has no answer now.')
   const home = el('div', 'home', top, ...[status, needs, decisions, pieces, team].map((one) => one.place), unread)
@@ -372,7 +391,13 @@ export function card(place, acts, says, close) {
   const body = el('div', 'inside')
   const page = el('section', 'page glass', el('div', 'head', back, name), body)
   page.hidden = true
-  place.replaceChildren(el('article', 'deck', home, page, chat))
+  const planet = behind(() => deck)
+  const deck = el('article', 'deck', planet.place, home, page, drop, chat, firm)
+  // A touch beside the slider closes it.
+  deck.addEventListener('pointerdown', ({ target }) => {
+    if (target instanceof Node && !firm.contains(target) && !drop.contains(target)) fold()
+  })
+  place.replaceChildren(deck)
 
   /** The page that is open. @type {Name | undefined} */
   let at
@@ -391,7 +416,8 @@ export function card(place, acts, says, close) {
     name.textContent = TITLES[which]
     body.replaceChildren(...inside[which])
     page.hidden = false
-    home.inert = true
+    home.inert = drop.hidden = true
+    fold()
     chat.hidden = which === 'chat'
     body.scrollTop = 0
     if (which === 'chat') words.end()
@@ -404,7 +430,7 @@ export function card(place, acts, says, close) {
     const from = at === 'chat' ? chat : { status, needs, decisions, parts: pieces, team }[at].opener
     at = undefined
     page.hidden = true
-    home.inert = chat.hidden = false
+    home.inert = drop.hidden = chat.hidden = false
     // The tile of an answered question may be gone.
     ;(from.checkVisibility() ? from : title).focus({ preventScroll: true })
     return true
@@ -415,6 +441,7 @@ export function card(place, acts, says, close) {
     const { waits, members } = parts
     if (task.id !== id) {
       id = task.id
+      planet.show(task.id)
       asks = new Map()
       asking.replaceChildren()
       first.clear()
@@ -508,7 +535,8 @@ export function card(place, acts, says, close) {
     },
     /** Reads its deployments anew. */
     deployed: deploys.again,
-    back: shut,
+    /** Closes what is open over the tiles; whether anything was. */
+    back: () => fold() || shut(),
     /** No text of a task that may no longer be shown stays in the page. */
     clear() {
       first.clear()
