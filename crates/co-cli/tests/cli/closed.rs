@@ -649,6 +649,7 @@ fn a_wildcard_is_refused_where_the_disk_holds_the_closed_path_it_can_stand_for()
     let refused = [
         "cat ~/team/*/app",
         "cat ~/t*/vault/app",
+        "cat $(readlink -f ~/team/*/app)",
         "find ~ -name app | xargs cat",
         "cat $(find ~/team -name app -type f)",
         "find ~ -name Key.pem | xargs cat",

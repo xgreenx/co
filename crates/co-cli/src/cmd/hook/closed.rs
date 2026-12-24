@@ -60,7 +60,7 @@ const TAKERS: [&str; 3] = ["parallel", "read", "xargs"];
 /// The options of `xargs` that take a value.
 const HANDED: [&str; 8] = ["-E", "-I", "-J", "-L", "-P", "-d", "-n", "-s"];
 /// Those whose print a command around them can take for the names of files.
-const NAMERS: [&str; 4] = ["echo", "find", "ls", "printf"];
+const NAMERS: [&str; 5] = ["echo", "find", "ls", "printf", "readlink"];
 /// The options that keep a search to files of some names.
 const KEEPERS: [&str; 3] = ["--glob", "--include", "-g"];
 /// The tests of `find` that a name passes, and those that a whole path does.
