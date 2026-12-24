@@ -6,9 +6,9 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use co_core::company::APP_LOGIN;
-use co_core::{PrState, Repo};
+use co_core::{PrLinked, PrState, Repo};
 use co_fixtures::github::{FakeGitHub, Repo as _};
-use co_fixtures::tasks::{HEAD, REPO, TaskFolder, URL};
+use co_fixtures::tasks::{HEAD, REPO, TaskFolder, URL, session};
 use co_github::{Head, Login, Mirrors, Source};
 use co_messages::members::KeptStaff;
 use co_messages::messages::record::Wake;
@@ -189,13 +189,15 @@ fn the_merge_that_breaks_a_request_is_told_to_its_author_once() {
 #[test]
 fn a_conflict_the_request_s_own_push_brings_says_so() {
     let mut desk = Desk::open();
-    desk.put(FILE, "one\nthe base\n");
-    desk.lands("The second line (#10)");
+    desk.put("b.txt", "the base\n");
+    desk.lands("Beside it (#10)");
     assert_eq!(desk.look(), []);
     desk.work().run(&["checkout", "-q", "--detach", "HEAD~"]);
-    desk.put(FILE, "one\nthe request\n");
+    desk.put("b.txt", "the request\n");
     desk.pushes();
-    assert_eq!(desk.look(), [conflict("your last push")]);
+    let mut told = conflict("your last push");
+    told.text = told.text.replace(FILE, "b.txt");
+    assert_eq!(desk.look(), [told]);
 }
 
 /// Break: ring a draft's author, or never tell once it is ready.
@@ -234,6 +236,45 @@ fn a_fetch_that_fails_is_no_conflict_and_is_tried_again() {
     assert_eq!(desk.duty.every(now()), Duration::from_secs(300));
     fs::rename(&away, &origin).expect("the origin is back");
     assert_eq!(desk.look().len(), 1);
+}
+
+/// Break: ask GitHub again only of the requests whose base moved.
+#[test]
+fn a_request_whose_base_is_deleted_holds_up_no_other() {
+    let mut desk = Desk::open();
+    let beside = URL.replace("/9", "/10");
+    let linked = PrLinked {
+        url: beside.clone(),
+        author: String::new(),
+    };
+    desk.tasks
+        .append("T-0001", &session(AUTHOR), linked.into(), None)
+        .expect("a second request");
+    let stacked = Head {
+        base: "next".to_owned(),
+        ..desk.head().clone()
+    };
+    desk.work().run(&["push", "-q", "origin", "HEAD:refs/heads/next"]);
+    let request = desk.head().sha.clone();
+    desk.work()
+        .run(&["push", "-q", "origin", &format!("{request}:refs/pull/10/head")]);
+    let states = |desk: &mut Desk, head: Head| {
+        let github = Arc::get_mut(&mut desk.duty.github).expect("no pass runs");
+        github.head_states.insert(beside.clone(), head);
+    };
+    states(&mut desk, stacked.clone());
+    desk.news.hear(&event(Kind::PullRequest, Some(10), None));
+    assert_eq!(desk.look(), []);
+    desk.work().run(&["push", "-q", "origin", ":refs/heads/next"]);
+    let moved = Head {
+        base: "main".to_owned(),
+        ..stacked
+    };
+    states(&mut desk, moved);
+    desk.put(FILE, "the base\ntwo\n");
+    desk.lands("The first line (#11)");
+    assert_eq!(desk.look(), [], "the fetch asks for the deleted base");
+    assert_eq!(desk.look().len(), 2);
 }
 
 /// Break: take what a pass found for told, whether or not its messages went out.

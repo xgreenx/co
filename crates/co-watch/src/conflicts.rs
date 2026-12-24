@@ -390,6 +390,9 @@ impl<G: GitHub> Conflicts<G> {
                 Ok(found) => tells.extend(found),
                 Err(error) => {
                     tracing::warn!(%error, %repo, "co daemon: the requests of a repository were not tried");
+                    // One whose base is deleted fails the fetch of all, so GitHub is asked anew where each stands.
+                    let held = told.0.keys().filter(|pr| pr.repo == repo);
+                    requests.extend(held.cloned());
                 }
             }
             due.requests.extend(requests);
