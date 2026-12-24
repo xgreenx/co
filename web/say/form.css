@@ -9,6 +9,7 @@
 .say fieldset { display: grid; gap: 0.8rem; margin: 0.8rem 0 0; padding: 0; border: 0; }
 .say label { display: grid; gap: 0.3rem; }
 .say :is(textarea, select, input) { box-sizing: border-box; width: 100%; min-height: var(--touch); padding: 0.6rem 0.8rem; border: 1px solid var(--rim); border-radius: 0.8rem; background-color: var(--ground); color: var(--ink); font: inherit; font-size: 1rem; }
+.say select { padding-right: 2.2rem; }
 .again .line .button { flex: none; min-height: var(--touch); font-size: 1rem; }
 .say small { display: block; margin-top: 0.9rem; }
 .say .goes { margin: 0.4rem 0 0; overflow-wrap: anywhere; white-space: pre-wrap; unicode-bidi: isolate; }
