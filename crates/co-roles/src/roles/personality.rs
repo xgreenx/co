@@ -17,7 +17,7 @@ use std::sync::LazyLock;
 use std::time::Duration;
 
 use co_core::{Command, CommandRunner, Env, Replace as _, RunError, StoreJson, System, pattern};
-use globset::{Glob, GlobBuilder, GlobMatcher};
+use globset::{GlobBuilder, GlobMatcher};
 use indexmap::IndexMap;
 use regex::Regex;
 use serde::Serialize;
@@ -67,6 +67,14 @@ pub enum PersonalityError {
         short: String,
         /// The heading.
         heading: String,
+    },
+    /// A pattern of the working set that does not read as one.
+    #[error("the pin's path {pattern:?} is not a pattern: {source}")]
+    Pattern {
+        /// The pattern.
+        pattern: String,
+        /// Why.
+        source: globset::Error,
     },
     /// An entry of the commit that is no file: a link or a submodule.
     #[error("{path} at {short} is not a file, so it cannot be exported")]
@@ -563,7 +571,7 @@ impl Personality {
         let inside = !path
             .split('/')
             .any(|part| part.is_empty() || part == "." || part == "..");
-        Ok((self.reads_export && inside && self.exported(path) && self.in_sync()?).then(|| self.export.join(path)))
+        Ok((self.reads_export && inside && self.exported(path)? && self.in_sync()?).then(|| self.export.join(path)))
     }
 
     /// Whether the commit holds `path`.
@@ -763,27 +771,36 @@ impl Personality {
     }
 
     /// The working set's patterns: a glob matches a whole path, its `*` within one folder.
-    fn globs(&self) -> &[GlobMatcher] {
-        self.globs.get_or_init(|| {
-            self.pin
-                .paths
-                .iter()
-                .filter(|p| p.contains('*'))
-                .filter_map(|p| GlobBuilder::new(p).literal_separator(true).build().ok())
-                .map(|glob: Glob| glob.compile_matcher())
-                .collect()
-        })
+    fn globs(&self) -> Result<&[GlobMatcher], PersonalityError> {
+        if let Some(globs) = self.globs.get() {
+            return Ok(globs);
+        }
+        let globs = self
+            .pin
+            .paths
+            .iter()
+            .filter(|p| p.contains('*'))
+            .map(|pattern| {
+                let glob = GlobBuilder::new(pattern).literal_separator(true).build();
+                glob.map(|glob| glob.compile_matcher())
+                    .map_err(|source| PersonalityError::Pattern {
+                        pattern: pattern.clone(),
+                        source,
+                    })
+            })
+            .collect::<Result<_, _>>()?;
+        Ok(self.globs.get_or_init(|| globs))
     }
 
     /// Whether the working set holds `path`: a glob that matches it whole, or a path it is or lies under.
-    fn exported(&self, path: &str) -> bool {
-        self.globs().iter().any(|g| g.is_match(path))
+    fn exported(&self, path: &str) -> Result<bool, PersonalityError> {
+        Ok(self.globs()?.iter().any(|g| g.is_match(path))
             || self
                 .pin
                 .paths
                 .iter()
                 .filter(|p| !p.contains('*'))
-                .any(|p| path == p || path.strip_prefix(p.as_str()).is_some_and(|rest| rest.starts_with('/')))
+                .any(|p| path == p || path.strip_prefix(p.as_str()).is_some_and(|rest| rest.starts_with('/'))))
     }
 
     /// Mode and blob id per path of the working set at the pin.
@@ -797,7 +814,7 @@ impl Personality {
             };
             let fields: Vec<&str> = meta.split_whitespace().collect();
             if let [mode, _, id] = fields.as_slice()
-                && self.exported(path)
+                && self.exported(path)?
             {
                 tree.insert(path.to_owned(), ((*mode).to_owned(), (*id).to_owned()));
             }

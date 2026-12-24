@@ -17,6 +17,8 @@ test = false
 # co-command: a value as curl's config takes it.
 co-command.workspace = true
 co-core.workspace = true
+# co-reader: what a message wants, and the answer to a question.
+co-reader.workspace = true
 jiff.workspace = true
 percent-encoding.workspace = true
 # rustls: the connection to Slack, with the cryptography of ring.
@@ -35,6 +37,7 @@ test-helpers = []
 [dev-dependencies]
 co-slack = { workspace = true, features = ["test-helpers"] }
 tempfile.workspace = true
+tracing-subscriber.workspace = true
 
 [lints]
 workspace = true

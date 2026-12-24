@@ -455,3 +455,17 @@ fn check_names_each_drift_once_however_many_pins_share_a_personality() -> Outcom
     assert!(!problems.iter().any(|p| p.contains(&first_prompts)), "{problems:#?}");
     Ok(())
 }
+
+/// Break: leave the pattern out, and the export lacks the files it names while the drift check passes.
+#[test]
+fn a_pattern_it_cannot_read_is_refused() -> Outcome {
+    let company = Pinned::open()?;
+    let mut catalog = company.catalog()?;
+    catalog.pin.paths.push("roles/*.{md".to_owned());
+    let refused = company.personality(&catalog).sync().map_err(|e| e.to_string());
+    assert!(
+        refused.as_ref().is_err_and(|why| why.contains("roles/*.{md")),
+        "{refused:?}"
+    );
+    Ok(())
+}

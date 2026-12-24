@@ -9,7 +9,7 @@ use std::time::Duration;
 
 use co_core::company::OWNER;
 use co_core::{Command, CommandRunner, Env, RunError};
-use co_usage::Tokens;
+use co_usage::{Headless, HeadlessEnd, Tokens};
 use serde::de::{DeserializeOwned, IgnoredAny};
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
@@ -27,26 +27,43 @@ pub(crate) const TOOLS: &str = "mcp__look";
 const DEADLINE: Duration = Duration::from_secs(10 * 60);
 /// The caller's variables the session keeps: its PATH, home and user, so it signs in as the user does, and its locale.
 const KEPT: [&str; 4] = ["PATH", "HOME", "USER", "LANG"];
-/// What it runs with besides: none of the company's context, and the
-/// five-minute cache, whose writes cost 1.25 times the input and not twice: a reading's
-/// turns follow one another at once.
-const SET: [(&str, &str); 4] = [
-    ("CLAUDE_CODE_DISABLE_AUTO_MEMORY", "1"),
-    ("CLAUDE_CODE_DISABLE_CLAUDE_MDS", "1"),
-    ("CLAUDE_CODE_DISABLE_GIT_INSTRUCTIONS", "1"),
-    ("FORCE_PROMPT_CACHING_5M", "1"),
-];
 
-/// The environment a session runs with: [`KEPT`] of `caller`, and [`SET`].
+/// The environment a session runs with: [`KEPT`] of `caller`, and the five-minute cache, whose writes cost 1.25 times the
+/// input and not twice: a reading's turns follow one another at once.
 pub(crate) fn bare(caller: &Env) -> Env {
-    let kept = KEPT.iter().filter_map(|name| {
-        let (name, value) = caller.0.get_key_value(&OsString::from(name))?;
-        Some((name.clone(), value.clone()))
-    });
-    let set = SET
-        .iter()
-        .map(|(name, value)| (OsString::from(name), OsString::from(value)));
-    Env(kept.chain(set).collect()).attaching_nothing()
+    let mut env = Headless::env(caller, &KEPT);
+    env.0.insert("FORCE_PROMPT_CACHING_5M".into(), "1".into());
+    env
+}
+
+/// What a session that answers in a schema is held to.
+pub(crate) struct Bounds<'b> {
+    /// The answer's schema.
+    pub(crate) schema: &'b str,
+    /// The most it may cost, in dollars at list price.
+    pub(crate) dollars: &'b str,
+    /// The look-ups it is served, as [`served`] writes them; none for a session without a tool.
+    pub(crate) looks: Option<&'b str>,
+}
+
+impl<'b> Bounds<'b> {
+    /// Its flags. With look-ups it prints each step, as [`Heard`] reads them, else its [`HeadlessEnd`] alone.
+    pub(crate) fn flags(&self) -> Vec<&'b str> {
+        let mut flags = vec![
+            "--max-budget-usd",
+            self.dollars,
+            "--json-schema",
+            self.schema.trim_end(),
+        ];
+        match self.looks {
+            Some(servers) => {
+                flags.extend(["--allowedTools", TOOLS, "--mcp-config", servers]);
+                flags.extend(["--output-format", "stream-json", "--verbose"]);
+            }
+            None => flags.extend(["--output-format", "json"]),
+        }
+        flags
+    }
 }
 
 /// The key of an API account, which pays for a session in place of the user's sign-in. It is never printed.
@@ -82,7 +99,7 @@ impl ApiKey {
     pub(crate) fn session(&self, caller: &Env, home: &Path) -> Env {
         let mut env = bare(caller);
         env.0.remove(&OsString::from("USER"));
-        for name in ["HOME", "CLAUDE_CONFIG_DIR", "TMPDIR"] {
+        for name in ["HOME", "CLAUDE_CONFIG_DIR", "TMPDIR", "CLAUDE_CODE_TMPDIR"] {
             env.0.insert(name.into(), home.into());
         }
         env.0.insert("ANTHROPIC_API_KEY".into(), self.0.clone().into());
@@ -248,7 +265,7 @@ enum Line<A> {
     User {
         message: Message,
     },
-    Result(Box<Ending<A>>),
+    Result(Box<HeadlessEnd<A>>),
     #[serde(other)]
     Other,
 }
@@ -299,7 +316,7 @@ pub(crate) struct Heard<A> {
     /// Whether the look-ups reached the model.
     pub(crate) served: bool,
     /// Its last line; none where it printed none.
-    pub(crate) ending: Option<Ending<A>>,
+    pub(crate) ending: Option<HeadlessEnd<A>>,
 }
 
 impl<A: DeserializeOwned> Heard<A> {
@@ -323,45 +340,6 @@ impl<A: DeserializeOwned> Heard<A> {
             }
         }
         Ok(heard)
-    }
-}
-
-/// claude's last line.
-#[derive(Deserialize)]
-pub(crate) struct Ending<A> {
-    #[serde(default)]
-    result: Option<String>,
-    /// The answer in its schema.
-    #[serde(default = "Option::default")]
-    pub(crate) structured_output: Option<A>,
-    #[serde(default)]
-    total_cost_usd: f64,
-    #[serde(rename = "modelUsage", default)]
-    models: BTreeMap<String, Used>,
-}
-
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct Used {
-    input_tokens: u64,
-    output_tokens: u64,
-    cache_read_input_tokens: u64,
-    cache_creation_input_tokens: u64,
-}
-
-impl<A> Ending<A> {
-    /// What the session cost.
-    pub(crate) fn spent(&self) -> Tokens {
-        let used = || self.models.values();
-        Tokens {
-            usd: self.total_cost_usd,
-            ..Tokens::counted(
-                used().map(|u| u.input_tokens).sum(),
-                used().map(|u| u.cache_creation_input_tokens).sum(),
-                used().map(|u| u.cache_read_input_tokens).sum(),
-                used().map(|u| u.output_tokens).sum(),
-            )
-        }
     }
 }
 
@@ -442,37 +420,18 @@ impl Reader<'_> {
         })?;
         let dollars = self.config.dollars.to_string();
         let prompt = PROMPT.replace("{owner}", &OWNER);
-        let program = self.program.display().to_string();
-        Ok([
-            program.as_str(),
-            "-p",
-            "--model",
-            &self.config.model,
-            "--effort",
-            "high",
-            "--system-prompt",
-            &prompt,
-            "--tools",
-            "",
-            "--allowedTools",
-            TOOLS,
-            "--setting-sources",
-            "",
-            "--strict-mcp-config",
-            "--mcp-config",
-            &servers,
-            "--disable-slash-commands",
-            "--no-session-persistence",
-            "--max-budget-usd",
-            &dollars,
-            "--json-schema",
-            SCHEMA.trim_end(),
-            "--output-format",
-            "stream-json",
-            "--verbose",
-        ]
-        .map(str::to_owned)
-        .to_vec())
+        let bounds = Bounds {
+            schema: SCHEMA,
+            dollars: &dollars,
+            looks: Some(&servers),
+        };
+        let session = Headless {
+            program: &self.program,
+            model: &self.config.model,
+            prompt: &prompt,
+            tools: "",
+        };
+        Ok(session.argv(&[&["--effort", "high"], &bounds.flags()[..]].concat()))
     }
 
     fn session(&self) -> Env {
