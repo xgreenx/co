@@ -26,7 +26,9 @@ import { MIXED, square, unstretch } from './square.js'
 /** @import { Planet } from '../look.js' */
 
 /** Dots along a side of a painted cube, with a graphics chip and without. */
-const SIDE = 224
+const SIDE = 192
+/** The mist has no fine lines. */
+const SOFT = 96
 const COARSE = 48
 /** How often a ray through the cloud looks at it. */
 const STEPS = 9
@@ -197,7 +199,7 @@ function skin(renderer, kind) {
   skins.set(renderer, all)
   const known = all.get(kind)
   if (known) return known
-  const cube = new WebGLCubeRenderTarget(chipless(renderer) ? COARSE : SIDE, {
+  const cube = new WebGLCubeRenderTarget(chipless(renderer) ? COARSE : kind === 'mist' ? SOFT : SIDE, {
     generateMipmaps: true,
     minFilter: LinearMipmapLinearFilter,
     magFilter: LinearFilter,
