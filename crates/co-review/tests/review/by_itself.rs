@@ -3,7 +3,7 @@
 use std::collections::BTreeMap;
 
 use co_core::company::OWNER_LOGIN;
-use co_core::{Decision, PrState, PrTagged, PullRequestRef, Refusal, Verdict};
+use co_core::{Decision, MergesWithoutOwner, PrState, PrTagged, PullRequestRef, Refusal, Verdict};
 use co_fixtures::github::FakeGitHub;
 use co_fixtures::pr;
 use co_fixtures::tasks::{HEAD, REPO, URL, verdict_of};
@@ -255,6 +255,14 @@ fn each_reason_alone_keeps_a_complete_request_from_merging_by_itself() -> Outcom
         ("has no approve", |request| {
             request.desk = Complete::on(Desk::open()?)?;
             Ok(())
+        }),
+        ("about each merge (co task merges)", |request| {
+            let asks = MergesWithoutOwner {
+                on: false,
+                decision: None,
+                word: None,
+            };
+            request.desk.write_as("manager", asks)
         }),
         ("no task links it", |request| {
             request.pr = SECOND;
