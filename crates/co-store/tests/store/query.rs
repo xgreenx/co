@@ -130,3 +130,19 @@ fn a_line_was_written_when_its_last_commit_wrote_it() -> Outcome {
     assert_eq!(lines.len(), 3);
     Ok(())
 }
+
+/// Each line of a file that no commit holds yet is as old as the file's last change. Break: ask git alone.
+#[test]
+fn a_line_of_a_file_no_commit_holds_was_written_at_its_last_change() -> Outcome {
+    let store = GitStore::open();
+    store.ask(&format!("{ASKED}\n"), "2026-12-01T10:00:00+00:00")?;
+    let plan = store.root().join("T-0001/plan.md");
+    fs::write(&plan, format!("{LATER}\n"))?;
+    touch(&plan, "2026-12-09T12:00:00Z")?;
+
+    let lines = store.store().lines_written("T-0001", TaskFile::Plan)?;
+
+    assert_eq!(lines.get(LATER), Some(&"2026-12-09T12:00:00Z".parse()?));
+    assert_eq!(lines.len(), 1);
+    Ok(())
+}
