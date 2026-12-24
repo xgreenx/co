@@ -942,8 +942,9 @@ impl<'r> Search<'r> {
                 (named(valued), true)
             }
             ("find", None) => {
-                // What it prints is taken for files only where files are among it.
-                if !has(&RUNNERS) && (!goes_on || !has(&EITHER) && Search::finds_no_file(ran)) {
+                // What it prints is taken for files only where files are among it, or links, which may lead to one.
+                let no_file = |test: &str, kind: &str| test == "-type" && !kind.contains(['f', 'l']);
+                if !has(&RUNNERS) && (!goes_on || Search::each_half(&args().collect::<Vec<_>>(), no_file)) {
                     return None;
                 }
                 let option = |arg: &&str| {
@@ -963,9 +964,10 @@ impl<'r> Search<'r> {
             _ => Search::chosen(ran),
         };
         // One made of wildcards alone keeps to nothing.
-        let named = !names.is_empty() && names.iter().all(|name| !name.trim_matches(['*', '?', '.']).is_empty());
+        let named = Search::each_half(&args().collect::<Vec<_>>(), Search::keeps_to_name)
+            && names.iter().all(|name| !name.trim_matches(['*', '?', '.']).is_empty());
         Some(Search {
-            by_name: program == "find" && named && !has(&RUNNERS) && !has(&EITHER),
+            by_name: program == "find" && named && !has(&RUNNERS),
             program,
             folders,
             hidden,
@@ -1055,20 +1057,50 @@ impl<'r> Search<'r> {
         (names, left)
     }
 
-    /// Whether a test of a `find`, turned round by nothing and in no brackets, keeps it to what is neither a file nor a
-    /// link, which may lead to one.
-    fn finds_no_file(ran: &Ran) -> bool {
-        let (mut not, mut test, mut brackets) = ("", "", 0);
-        ran.args.iter().map(String::as_str).any(|arg| {
-            match arg {
-                "(" => brackets += 1,
-                ")" => brackets -= 1,
+    /// Whether each half of a `find`'s tests, split at its `-o`, has one that `holds` with the word behind it and that
+    /// nothing turns round. Tests in brackets count as one.
+    fn each_half(tests: &[&str], holds: fn(&str, &str) -> bool) -> bool {
+        let (mut held, mut turned, mut rest) = (false, false, tests);
+        while let [test, after @ ..] = rest {
+            rest = after;
+            let straight = !mem::take(&mut turned);
+            match (*test, after) {
+                ("-not" | "!", _) => turned = true,
+                (either, _) if EITHER.contains(&either) => {
+                    if !mem::take(&mut held) {
+                        return false;
+                    }
+                }
+                ("(", _) => {
+                    let mut depth = 1;
+                    let end = after.iter().position(|arg| {
+                        depth += match *arg {
+                            "(" => 1,
+                            ")" => -1,
+                            _ => 0,
+                        };
+                        depth == 0
+                    });
+                    let (inner, behind) = after.split_at(end.unwrap_or(after.len()));
+                    rest = behind.get(1..).unwrap_or_default();
+                    held |= straight && Search::each_half(inner, holds);
+                }
+                (test, [value, behind @ ..]) if holds(test, value) => {
+                    rest = behind;
+                    held |= straight;
+                }
                 _ => {}
             }
-            let no_file = test == "-type" && !matches!(not, "-not" | "!") && !arg.contains(['f', 'l']);
-            (not, test) = (test, arg);
-            no_file && brackets == 0
-        })
+        }
+        held
+    }
+
+    /// Whether `test` keeps a `find` to the last name of `pattern`: a path does where nothing before the end of that can
+    /// stand for a `/`.
+    fn keeps_to_name(test: &str, pattern: &str) -> bool {
+        let last = pattern.rsplit('/').next().unwrap_or_default();
+        let plain = !last.trim_start_matches('*').contains(['*', '?', '[']) && !last.ends_with('*');
+        NAMES.contains(&test) || PATHS.contains(&test) && plain
     }
 
     /// The names that the tests of a `find` keep it to, and what they leave out.
@@ -1113,11 +1145,7 @@ impl<'r> Search<'r> {
             }
         }
         names.append(&mut tested);
-        // A path keeps to its last name where nothing before the end of that can stand for a `/`.
-        names.retain(|(test, pattern)| {
-            let last = pattern.rsplit('/').next().unwrap_or_default();
-            NAMES.contains(test) || !last.trim_start_matches('*').contains(['*', '?', '[']) && !last.ends_with('*')
-        });
+        names.retain(|(test, pattern)| Search::keeps_to_name(test, pattern));
         (
             names.into_iter().flat_map(|(_, name)| Search::last(name)).collect(),
             left,
