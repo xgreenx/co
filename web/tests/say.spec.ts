@@ -309,7 +309,7 @@ test('what was answered before stands as answered on the card, and open once it 
   waits.items = [first]
   first.answered = { at: '2026-05-04T10:00:00Z', words: 'yes, from June' }
   await company.open('/#task/T-0001')
-  const tile = page.locator('#card .needs')
+  const tile = page.locator('#card .tile.needs')
   await expect(tile).toContainText('Answered')
   await expect(tile).toContainText('You answered: yes, from June')
   await expect(tile).toHaveClass(/landed/)
