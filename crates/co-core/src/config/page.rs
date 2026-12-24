@@ -62,6 +62,8 @@ pub(crate) struct PageFile {
     #[serde(default)]
     creatures: BTreeMap<String, String>,
     #[serde(default)]
+    sigils: BTreeMap<String, String>,
+    #[serde(default)]
     orbits: BTreeMap<Orbit, String>,
     /// The file that keeps this machine's builds quiet while it stands.
     pub(crate) quiet: Option<String>,
@@ -77,29 +79,28 @@ pub(crate) struct PageFile {
 pub struct PageLook {
     /// The kind of creature the members of a role are, by role: a word the page looks up in its own list.
     pub creatures: BTreeMap<String, String>,
+    /// The emblem that stands for a role, by role: a word of the page's own list too.
+    pub sigils: BTreeMap<String, String>,
     /// What an orbit is called.
     pub orbits: BTreeMap<Orbit, String>,
 }
 
 impl PageLook {
-    /// The look `file` gives a company of `roles`; a creature for any other role is refused.
+    /// The look `file` gives a company of `roles`; a creature or an emblem for any other role is refused.
     pub(crate) fn of(file: PageFile, roles: impl IntoIterator<Item = String>) -> Result<PageLook, ConfigError> {
         let known: Vec<String> = roles.into_iter().collect();
-        let named: Vec<String> = file
-            .creatures
-            .keys()
-            .filter(|role| !known.contains(role))
-            .cloned()
-            .collect();
-        if !named.is_empty() {
-            return Err(ConfigError::Unknown {
-                what: "role in page.toml's creatures",
-                named,
-                known,
-            });
+        for (table, what) in [
+            (&file.creatures, "role in page.toml's creatures"),
+            (&file.sigils, "role in page.toml's sigils"),
+        ] {
+            let named: Vec<String> = table.keys().filter(|role| !known.contains(role)).cloned().collect();
+            if !named.is_empty() {
+                return Err(ConfigError::Unknown { what, named, known });
+            }
         }
         Ok(PageLook {
             creatures: file.creatures,
+            sigils: file.sigils,
             orbits: file.orbits,
         })
     }
