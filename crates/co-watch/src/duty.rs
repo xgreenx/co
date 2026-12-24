@@ -270,7 +270,7 @@ impl Duties {
 
     fn pass<D: Duty>(&self, duty: &mut D) -> Passed {
         let now = self.clock.now();
-        match Roster::of(&self.store) {
+        match Roster::of(&*self.store) {
             Ok(roster) if roster.hold.is_some() => return Passed::Held,
             Ok(_) => {}
             Err(error) => {

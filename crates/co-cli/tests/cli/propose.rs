@@ -26,6 +26,7 @@ use co_ledger::decisions::Decision;
 use co_ledger::decisions::{Ledger, Unit};
 use co_ledger::notes::{Needed, Notes, Place, Shown, Source, State, Without};
 use co_reader::Screen;
+use co_store::log::LogRow as _;
 use serde_json::value::RawValue;
 use tempfile::TempDir;
 
@@ -159,7 +160,7 @@ impl Member {
                 word: None,
                 asked: None,
             };
-            decision.log_line() + "\n"
+            decision.log_line().line().expect("a line") + "\n"
         });
         let log: String = added.collect();
         let ledger: Ledger = log.parse().expect("a ledger");
@@ -169,7 +170,9 @@ impl Member {
         };
         let over = "P-0002".parse().expect("an id");
         let ended = ledger.end(over, "it was pushed", signature, &self.config.approvals);
-        (log + &ended.expect("an end")).parse().expect("a ledger")
+        (log + &ended.expect("an end").line().expect("a line"))
+            .parse()
+            .expect("a ledger")
     }
 
     fn notes(&self) -> Result<Notes, Box<dyn Error>> {

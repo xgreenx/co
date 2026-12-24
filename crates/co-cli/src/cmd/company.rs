@@ -236,7 +236,7 @@ impl Command for ForwardArgs {
                 if let Some(stands) = ask::<StandsRoute>(place.daemon()?, &(), ANSWER)? {
                     return Err(Refusal::new(format!("a stopped member takes no row: {stands}")));
                 }
-                let roster = Roster::of(store)?;
+                let roster = Roster::of(&**store)?;
                 let (task, row) = co.take(&id, &row.join(" "))?;
                 let questions = Question::open(store, &[&task])?;
                 let taker = task.member_of(&co.session).unwrap_or(&co.session.id);
@@ -313,7 +313,7 @@ impl Command for ForwardArgs {
                 out.print(dated.iter().map(|line| format!("{id}: {line}\n")).collect::<String>())?;
                 if file == HandFile::Plan && !diff.is_empty() {
                     let task = store.load(id.as_str())?;
-                    let roster = Roster::of(store)?;
+                    let roster = Roster::of(&**store)?;
                     let undone = planned.undone(&task, &roster);
                     out.print(undone.iter().map(|line| format!("{id}: {line}\n")).collect::<String>())?;
                     let mut post = Post { place, out };

@@ -20,6 +20,7 @@ use co_messages::queue::HeldPr;
 use co_review::company::{Company, CompanyError};
 use co_review::holds::Holds;
 use co_review::plan::{HandFile, Rewrite};
+use co_store::log::LogRow as _;
 use co_store::raised::{Raised, RaisedId, Stands, TaskQuestions, TellsQuestions};
 use co_store::roster::{Change, FOLDER, Session};
 use co_store::store::{Store, StoreError, Writer, Writers};

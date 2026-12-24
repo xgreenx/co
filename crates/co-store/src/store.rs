@@ -99,6 +99,14 @@ const TRIES: usize = 3;
 /// Why the store refused or failed a read or a write.
 #[derive(Debug, Error)]
 pub enum StoreError {
+    /// A row is no line of its log.
+    #[error("a row of {folder} is no line of its log, so nothing was written: {source}")]
+    Unwritten {
+        /// The log's folder.
+        folder: &'static str,
+        /// Why.
+        source: serde_json::Error,
+    },
     /// A hand file changed between the read a write decided from and its write.
     #[error("{} was edited while this write decided from it; nothing was written: run the command again", path.display())]
     EditedWhileDeciding {
@@ -640,6 +648,7 @@ impl Store {
 
     /// `write` of the lines `lines` makes from `folder`'s log as it stands under the store lock; a refusal from
     /// `lines` writes nothing.
+    #[cfg(feature = "test-helpers")]
     pub fn log<E: From<StoreError>>(
         &self,
         folder: &str,

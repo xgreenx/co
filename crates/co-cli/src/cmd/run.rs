@@ -149,7 +149,7 @@ impl StaffHold {
 
 impl Stop for StaffHold {
     fn holds(&self) -> bool {
-        Roster::of(&self.store)
+        Roster::of(&*self.store)
             .inspect_err(|error| tracing::warn!(%error, "co run: the staff log did not read, so the queue holds"))
             .map_or(true, |roster| roster.hold.is_some())
     }
@@ -157,7 +157,7 @@ impl Stop for StaffHold {
     fn lifted(&self) -> Result<(), Refusal> {
         // The run's log says why nothing happens. A roster that does not read has its warning there.
         if !self.said.get()
-            && let Some(hold) = Roster::of(&self.store).ok().and_then(|roster| roster.hold)
+            && let Some(hold) = Roster::of(&*self.store).ok().and_then(|roster| roster.hold)
         {
             self.said.set(true);
             writeln!(io::stdout(), "{hold}; the run starts by itself after the lift")

@@ -20,6 +20,7 @@ use co_fixtures::roles::{ORG, REVIEWER, ROLES, THINKING};
 use co_fixtures::tasks::{TaskFolder, commit_id, session};
 use co_fixtures::{Prepared, Program};
 use co_roles::roles::{Catalog, Checkout, Compose, EXPORT, PROMPTS, Personality};
+use co_store::log::LogRow as _;
 use co_store::roster::{Change, FOLDER};
 use tempfile::TempDir;
 

@@ -33,6 +33,10 @@ sha1.workspace = true
 thiserror.workspace = true
 tracing.workspace = true
 
+[features]
+# test-helpers: what only the suites call: a log's lines as text, a damaged one among them.
+test-helpers = []
+
 [dev-dependencies]
 co-fixtures = { workspace = true, features = ["test-helpers"] }
 

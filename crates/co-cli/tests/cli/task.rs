@@ -8,6 +8,7 @@ use co_core::Orbit;
 use co_core::daemon::Request;
 use co_fixtures::tasks::{REPO, TaskFolder, session};
 use co_messages::queue::Item;
+use co_store::log::LogRow as _;
 use co_store::roster::{Change, FOLDER};
 use co_store::store::StoreError;
 use co_store::task::Tasks;

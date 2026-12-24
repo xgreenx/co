@@ -14,6 +14,7 @@ use co_ledger::decisions::{
 };
 use co_ledger::{Day, Projects, Signature};
 use co_store::Plan;
+use co_store::log::LogRow as _;
 use co_store::store::CURRENT;
 use co_store::task::{Step, Task};
 
@@ -95,7 +96,7 @@ impl Office {
         };
         let checked = draft.checked(&self.approvals, self.folder.store())?;
         let (decision, line) = self.ledger()?.add(checked, AT.parse()?)?;
-        self.write(&line);
+        self.write(&line.line()?);
         Ok(decision)
     }
 
@@ -110,7 +111,7 @@ impl Office {
             },
             &self.approvals,
         )?;
-        self.write(&line);
+        self.write(&line.line()?);
         Ok(())
     }
 
@@ -124,7 +125,7 @@ impl Office {
             },
             &self.approvals,
         )?;
-        self.write(&line);
+        self.write(&line.line()?);
         Ok(())
     }
 

@@ -20,17 +20,15 @@ pub use quotation::Quotation;
 pub use showing::{Showing, Showings};
 
 use co_core::{Approvals, At, NoteId, Refusal, blank};
+use co_store::log::LogRow;
 use co_store::task::Tasks;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::fmt;
 use std::str::FromStr;
 
-use crate::log::{Log, LogError, Version};
+use crate::log::{LogError, Rows, Version};
 use crate::signature::Signature;
-
-/// The notes log.
-pub const LOG: Log = Log { folder: "notes" };
 
 /// A note as its row in the log holds it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -154,16 +152,24 @@ pub struct Notes {
     partial: bool,
 }
 
-/// A line of the notes log.
+/// A line of the notes log, which only a change of the [`Notes`] makes.
 #[derive(Debug, Serialize, Deserialize)]
-struct Line {
+pub struct Line {
     v: Version,
     #[serde(flatten)]
     row: Row,
 }
 
+impl LogRow for Line {
+    const FOLDER: &'static str = "notes";
+}
+
+impl Rows for Line {
+    const LOG: &'static str = Self::FOLDER;
+}
+
 /// What a line of the notes log records.
-#[derive(Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "lowercase")]
 enum Row {
     /// A note written.
@@ -235,7 +241,7 @@ impl FromStr for Notes {
     /// The notes the log's text records.
     fn from_str(log: &str) -> Result<Self, Self::Err> {
         let mut notes = Notes::default();
-        for Line { row, .. } in LOG.rows(log)? {
+        for Line { row, .. } in Line::rows(log)? {
             notes.take(row)?;
         }
         Ok(notes)
@@ -245,7 +251,7 @@ impl FromStr for Notes {
 impl Notes {
     /// The notes the store's log records.
     pub fn of(tasks: &(impl Tasks + ?Sized)) -> Result<Notes, LogError> {
-        LOG.text(tasks)?.parse()
+        Line::log_text(tasks)?.parse()
     }
 
     /// The notes `log` records, and why each line it left out does not read: a line damaged or of a later co costs its
@@ -253,7 +259,7 @@ impl Notes {
     pub fn readable(log: &str) -> (Notes, Vec<LogError>) {
         let mut notes = Notes::default();
         let mut unread = Vec::new();
-        for line in LOG.each::<Line>(log) {
+        for line in Line::each(log) {
             if let Err(error) = line.and_then(|Line { row, .. }| notes.take(row)) {
                 unread.push(error);
             }
@@ -304,7 +310,7 @@ impl Notes {
 
     /// The note `by` writes at `now` while it works on `task`, which waits for a reader, and the line that records it.
     /// Refused when it extends a note that is over, or replaces one that is not live.
-    pub fn add(&self, form: Checked, by: &str, task: Option<String>, now: At) -> Result<(Standing, String), Refusal> {
+    pub fn add(&self, form: Checked, by: &str, task: Option<String>, now: At) -> Result<(Standing, Line), Refusal> {
         let form = Form::from(form);
         for touch in &form.touches {
             let Known::Note(old) = touch.what else { continue };
@@ -337,7 +343,7 @@ impl Notes {
         moving: Moving<'_>,
         signature: Signature<'_>,
         approvals: &Approvals,
-    ) -> Result<(Standing, String), Refusal> {
+    ) -> Result<(Standing, Line), Refusal> {
         let Moving { to, because } = moving;
         let Standing { state, note, .. } = self.note(id)?;
         if !state.allows(&to) {
@@ -373,17 +379,15 @@ impl Notes {
     }
 
     /// The note `id` once `row` is read, and the line that records the row.
-    fn with(&self, id: NoteId, row: Row) -> Result<(Standing, String), Refusal> {
+    fn with(&self, id: NoteId, row: Row) -> Result<(Standing, Line), Refusal> {
         if self.partial {
             return Err(Refusal::new(
                 "the notes log holds a line that does not read: mend it first",
             ));
         }
-        let line = Line { v: Version, row };
-        let text = LOG.line(&line);
         let mut notes = self.clone();
-        notes.take(line.row)?;
-        Ok((notes.note(id)?.clone(), text))
+        notes.take(row.clone())?;
+        Ok((notes.note(id)?.clone(), Line { v: Version, row }))
     }
 
     /// Reads one more row. One about a note the log lacks changes nothing; one that adds a note it holds is refused.
@@ -392,7 +396,7 @@ impl Notes {
             Row::Added(note) => {
                 if self.held.contains_key(&note.id) {
                     return Err(LogError::Repeated {
-                        folder: LOG.folder,
+                        folder: Line::FOLDER,
                         id: note.id.to_string(),
                     });
                 }

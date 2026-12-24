@@ -12,6 +12,7 @@ use co_ledger::decisions::PAGE;
 use co_ledger::decisions::{Decision, Ends, Level, Reach};
 use co_review::decided::Holdings as _;
 use co_review::plan::HandFile;
+use co_store::log::LogRow as _;
 use co_store::task::Step;
 
 use crate::fixture::{Desk, Outcome};
@@ -42,7 +43,7 @@ impl Desk {
                 word: None,
                 asked: None,
             };
-            lines += &(decision.log_line() + "\n");
+            lines += &(decision.log_line().line()? + "\n");
         }
         fs::write(folder.join("events.jsonl"), lines)?;
         Ok(())

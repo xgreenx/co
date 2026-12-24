@@ -10,6 +10,7 @@ use co_core::{At, Home};
 use co_fixtures::Program as _;
 use co_fixtures::github::Repo;
 use co_fixtures::tasks::{TaskFolder, session};
+use co_store::log::LogRow as _;
 use co_store::roster::{Change, FOLDER};
 use co_store::store::StoreError;
 use nix::sys::stat::Mode;

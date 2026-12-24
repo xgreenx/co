@@ -5,7 +5,8 @@ use std::fmt;
 
 use co_core::company::OWNER;
 use co_ledger::Projects;
-use co_ledger::decisions::{Holding, LOG, Ledger, Level, Moment, PAGE};
+use co_ledger::decisions::{Holding, Ledger, Level, Line, Moment, PAGE};
+use co_store::log::LogRow as _;
 use co_store::store::{Store, Write};
 use co_store::task::{Task, Tasks};
 use jiff::Timestamp;
@@ -47,7 +48,7 @@ impl Company<'_> {
     /// the page as it stands: the write
     /// matters more.
     pub fn print_decisions(&self, write: &mut Write<'_>, task_id: &str) -> Result<(), CompanyError> {
-        let ledger: Ledger = match write.read_log(LOG.folder)?.parse() {
+        let ledger: Ledger = match Line::log_text(write)?.parse() {
             Ok(ledger) => ledger,
             Err(error) => {
                 tracing::warn!(%task_id, %error, "co-review: the decision log does not read; the task's page stays as it was");

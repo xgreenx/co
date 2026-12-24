@@ -4,7 +4,7 @@ use std::collections::BTreeSet;
 
 use clap::Args;
 use co_core::{DecisionId, Refusal};
-use co_ledger::decisions::{self, Ends, Ledger, Level, Reach, Settles as _, Sorting};
+use co_ledger::decisions::{Ends, Ledger, Level, Reach, Settles as _, Sorting};
 use co_ledger::{Projects, Signature};
 use serde::Deserialize;
 
@@ -70,8 +70,7 @@ impl DecisionSort {
         office.store.write(|write| {
             office.managers("the decision ledger belongs")?;
             let by = office.caller()?;
-            let log = write.read_log(decisions::LOG.folder)?;
-            let ledger = log.parse::<Ledger>()?;
+            let ledger = Ledger::of(write)?;
             let mut refused = Vec::new();
             let mut lines = Vec::new();
             let mut seen = BTreeSet::new();
@@ -112,17 +111,14 @@ impl DecisionSort {
             if !refused.is_empty() {
                 return Err(Refusal::new(format!("nothing is written:\n{}", refused.join("\n"))));
             }
-            let mut after = log;
-            for line in &lines {
-                after.push_str(line.trim_end());
-                after.push('\n');
-            }
-            let after = after.parse::<Ledger>()?;
+            write.add_rows(&lines, "decisions sorted")?;
+            let after = Ledger::of(write)?;
+            let mut ended = Vec::new();
             for Sorted { id, replaced_by, .. } in &sorted {
                 if !replaced_by.is_empty() && after.replacing(*id).is_empty() {
                     let news: Vec<String> = replaced_by.iter().map(ToString::to_string).collect();
                     let why = format!("replaced by {}", news.join(", "));
-                    lines.push(after.end(
+                    ended.push(after.end(
                         *id,
                         &why,
                         Signature {
@@ -133,7 +129,7 @@ impl DecisionSort {
                     )?);
                 }
             }
-            write.add_lines(decisions::LOG.folder, &lines, "decisions sorted")?;
+            write.add_rows(&ended, "replaced decisions ended")?;
             let touched = sorted
                 .iter()
                 .flat_map(|one| [ledger.recorded(one.id), after.recorded(one.id)]);

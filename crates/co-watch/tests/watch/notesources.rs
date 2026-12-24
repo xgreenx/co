@@ -7,8 +7,8 @@ use co_core::{Approvals, At, Build, Config, NoteId, WATCHER};
 use co_fixtures::github::FakeGitHub;
 use co_fixtures::store::Clones;
 use co_ledger::Signature;
-use co_ledger::notes::{self, Form, Move, Moving, Needed, Notes, Place, Source, State, Topic, Without};
-use co_store::store::{Store, StoreError, Writers};
+use co_ledger::notes::{Form, Move, Moving, Needed, Notes, Place, Source, State, Topic, Without};
+use co_store::store::{Store, Writers};
 use co_watch::duty::Duty;
 use co_watch::notesources::{NoteSources, SourcesTold};
 use jiff::Timestamp;
@@ -73,7 +73,7 @@ impl Desk {
         };
         let now: At = NOW.parse()?;
         let (added, line) = Notes::of(store)?.add(form.checked(&Desk::approvals()?)?, "dev-1", None, now)?;
-        store.log(notes::LOG.folder, "note", |_| Ok::<_, StoreError>(vec![line]))?;
+        store.write(|write| write.add_rows(&[line], "note"))?;
         Desk::moved(
             store,
             added.note.id,
@@ -96,7 +96,7 @@ impl Desk {
             },
             &Desk::approvals()?,
         )?;
-        store.log(notes::LOG.folder, "note", |_| Ok::<_, StoreError>(vec![line]))?;
+        store.write(|write| write.add_rows(&[line], "note"))?;
         Ok(())
     }
 

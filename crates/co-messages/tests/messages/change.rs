@@ -14,6 +14,7 @@ use co_messages::messages::mailroom::{History, Mailroom};
 use co_messages::messages::record::{Awaited, AwaitedDone, Ending, Record};
 use co_messages::messages::room::Room;
 use co_messages::word::{Applied, Changes, Company, NotChanged, NotSaid, PauseNotices, Said, Word, Words};
+use co_store::log::LogRow as _;
 use co_store::roster::{Change, FOLDER, Roster};
 use co_store::store::StoreError;
 use co_store::task::{Step, Task, Tasks as _};

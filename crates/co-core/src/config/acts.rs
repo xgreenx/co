@@ -310,6 +310,14 @@ impl Doers {
         }
         .of(repo)
     }
+
+    fn programs(&self) -> impl Iterator<Item = &ProgramFile> {
+        let kinds = [&self.merge, &self.approve, &self.apply, &self.release];
+        kinds.into_iter().flat_map(ByRepo::sets).filter_map(|doer| match doer {
+            Doer::Account(_) => None,
+            Doer::Program { file, .. } => Some(file),
+        })
+    }
 }
 
 /// Who does each kind of act.
@@ -357,6 +365,11 @@ impl Acts {
         let mut name: OsString = program.into();
         name.push(FOLDER);
         name.into()
+    }
+
+    /// The company's own programs that do some act, one named twice listed twice.
+    pub fn programs(&self) -> impl Iterator<Item = &ProgramFile> {
+        [&self.members, &self.press].into_iter().flat_map(Doers::programs)
     }
 
     /// The tables in `folder`, for a company that has an App or none.
