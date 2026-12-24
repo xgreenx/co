@@ -99,12 +99,12 @@ test('no arrow at the edge lies under the button of what waits', async ({ compan
   await needs.evaluate((button, top) => { button.style.top = `${top}px`; button.style.transform = 'none' }, y + 10)
   await page.getByRole('button', { name: 'Smaller' }).click()
   await page.getByRole('button', { name: 'Larger' }).click()
-  const under = () => page.evaluate(() => {
+  // An arrow that is not there yet is not clear either.
+  const clear = () => page.evaluate(() => {
     const [a, b] = ['.map-right', '#needs'].map((one) => document.querySelector(one)!.getBoundingClientRect()) as [DOMRect, DOMRect]
-    return a.width > 0 && a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom
+    return a.width > 0 && (a.left >= b.right || b.left >= a.right || a.top >= b.bottom || b.top >= a.bottom)
   })
-  await expect.poll(under).toBe(false)
-  await expect(page.locator('.map-right')).toBeVisible()
+  await expect.poll(clear).toBe(true)
 })
 
 // Break: cut the names when their tasks come, not when the map is drawn.
