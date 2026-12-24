@@ -7,8 +7,6 @@ const PRESS_MS = 65_000
 /** Where the pass stays that goes with each press. */
 const PRESS = 'press'
 
-import { touches } from './passkey.js'
-
 /** @import { AskedWord, Marks, Moves, Press, PressedList, Refused, Routes, SaidWord, Sent, Stand, Word, WordSent } from './answers.js' */
 
 /**
@@ -90,14 +88,23 @@ async function post(path, sent, signed) {
   return answer.json()
 }
 
-const touch = touches((sent) => post('/press/challenge', sent))
+/** What signs the presses, loaded for the first one that takes the passkey. @type {Promise<ReturnType<typeof import('./passkey.js').touches>> | undefined} */
+let touch
+const signs = () =>
+  (touch ??= import('./passkey.js').then(
+    ({ touches }) => touches((sent) => post('/press/challenge', sent)),
+    (failed) => {
+      touch = undefined
+      throw failed
+    },
+  ))
 
 /** Gets ready for a press that takes the passkey over the internet. @param {Sent} sent */
-export const expectPress = (sent) => touch.expect(sent)
+export const expectPress = (sent) => void signs().then((touch) => touch.expect(sent), () => {})
 
 /** @param {Sent} sent @param {boolean} [passkey] whether it takes the passkey over the internet */
 async function send(sent, passkey = false) {
-  const signed = passkey ? await touch.of(sent) : ''
+  const signed = passkey ? await (await signs()).of(sent) : ''
   return signed === null ? { refused: 'your passkey was not shown' } : post('/press', sent, signed)
 }
 
