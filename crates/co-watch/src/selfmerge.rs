@@ -1,0 +1,343 @@
+//! Complete merge lines that merge by themselves: the oldest first, one at a time, each written down before it starts and
+//! read back after. What somebody has to clear first is told to the managers.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::io;
+use std::mem;
+use std::sync::Arc;
+use std::time::Duration;
+
+use co_core::{Acts, MANAGER, PrState, PullRequestRef, Refusal, Repo, Sha};
+use co_github::{Acting, AskAgain, GitHub, Seen};
+use co_messages::members::KeptStaff;
+use co_messages::messages::mailroom::Mailroom;
+use co_messages::messages::record::Wake;
+use co_messages::messages::self_merges::StartedMerge;
+use co_messages::msg::self_merge::{Complete, MergeEnd, NotStarted, Standing};
+use co_messages::send::Sending;
+use jiff::{SignedDuration, Timestamp};
+use serde::{Deserialize, Serialize};
+
+use crate::duty::{Duty, News, Tell};
+use crate::offers::{Moved, Named, OfferNews, Subject};
+
+/// The shortest sleep, and how soon a merge whose end nobody knows is read again.
+const PAUSE: Duration = Duration::from_secs(60);
+/// How long the duty sleeps while no time brings a read: its news wakes it.
+const IDLE: Duration = Duration::from_secs(24 * 60 * 60);
+/// How long after a read that failed the next one is.
+const RETRY: SignedDuration = SignedDuration::from_mins(5);
+/// How many reads in a row may fail before a person hears of it.
+const TRIES: u32 = 3;
+/// How long after a read a line that only waits is read again without an event, since one may be lost.
+const AGAIN: SignedDuration = SignedDuration::from_mins(10);
+
+/// Judges merge lines.
+pub trait Judges: Send + 'static {
+    /// What becomes of the merge line on `pr`, everything read anew: GitHub, the store, and the settings as they are on
+    /// the company's main branch. An error is a read that failed.
+    fn standing(&self, pr: &PullRequestRef) -> Result<Standing, Refusal>;
+}
+
+/// The last judgement of a line.
+struct Read {
+    subject: Subject,
+    /// When it is judged again though nothing was heard; none for one that a member clears first.
+    again: Option<Timestamp>,
+    /// Whether the branch it goes into keeps it.
+    base: bool,
+    /// How many reads failed since one did not.
+    failed: u32,
+}
+
+/// What the managers were told of a request's head.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Told {
+    head: String,
+    why: BTreeSet<String>,
+}
+
+/// The duty.
+pub struct SelfMerging<G, J, A> {
+    /// The staff, whose tasks hold the verdicts.
+    pub staff: Arc<KeptStaff>,
+    /// What writes the merges down, over the log that holds the lines and the switch.
+    pub sending: Sending,
+    /// GitHub, which tells whether a request merged that was not merged as started.
+    pub github: Arc<G>,
+    /// What judges each line.
+    pub judge: J,
+    /// What merges.
+    pub acting: A,
+    /// Whose account does.
+    pub acts: Acts,
+    /// How often GitHub is asked right after a merge that it does not show yet.
+    pub again: AskAgain,
+    /// What the routes heard.
+    pub news: OfferNews,
+    /// The last judgement of each line.
+    pub judged: Judged,
+}
+
+/// The last judgement of each line, and how often in a row the end of a merge did not read.
+#[derive(Default)]
+pub struct Judged {
+    reads: BTreeMap<PullRequestRef, Read>,
+    unread: BTreeMap<PullRequestRef, u32>,
+}
+
+impl Read {
+    /// Whether the line on `pr` is to be judged at `now`, after the events that `named` it.
+    fn is_due(&self, pr: &PullRequestRef, subject: &Subject, named: &Named, now: Timestamp) -> bool {
+        // The news of a branch's checks name its commit alone.
+        let base = || self.base && named.commits.iter().any(|(repo, _)| *repo == pr.repo);
+        self.subject != *subject
+            || subject.is_named(pr, named)
+            || self.again.is_some_and(|again| again <= now)
+            || base()
+    }
+}
+
+/// A line that says it may merge by itself, and has not been started at its head.
+struct Line {
+    pr: PullRequestRef,
+    head: String,
+}
+
+impl Line {
+    /// Those of the log, the oldest first.
+    fn all(mailroom: &Mailroom) -> Vec<Line> {
+        let mut lines: Vec<_> = mailroom
+            .last_lines()
+            .filter_map(|last| {
+                let line = mailroom
+                    .last_merge_lines(&last.pr)
+                    .find(|line| line.by_itself.is_some())?;
+                let started = |head: Sha| mailroom.was_self_merged(&line.pr, &head);
+                let started = line.sha.parse().is_ok_and(started);
+                let of = || Line {
+                    pr: line.pr.clone(),
+                    head: line.sha.clone(),
+                };
+                (!started).then(|| (line.id, of()))
+            })
+            .collect();
+        lines.sort_by_key(|(id, _)| *id);
+        lines.into_iter().map(|(_, line)| line).collect()
+    }
+}
+
+impl<G: GitHub, J: Judges, A: Acting> SelfMerging<G, J, A> {
+    fn is_on(&self) -> bool {
+        self.sending.room.read(|mailroom| mailroom.self_merge().is_some())
+    }
+
+    /// Reads what became of each merge that was started and has not ended, and starts none.
+    fn read_back(&mut self) -> Result<(), Refusal> {
+        let open: Vec<StartedMerge> = self
+            .sending
+            .room
+            .read(|mailroom| mailroom.open_self_merges().cloned().collect());
+        for StartedMerge { start, .. } in open {
+            let seen = self.acting.seen(&start.act, &start.before, None);
+            if let Some(pr) = start.pr() {
+                self.ends(pr, seen)?;
+            }
+        }
+        Ok(())
+    }
+
+    /// Writes down the end of the merge started on `pr` that GitHub shows as `seen`; nothing while more is to come.
+    fn ends(&mut self, pr: &PullRequestRef, seen: Seen) -> Result<(), Refusal> {
+        let end = match &seen {
+            Seen::Done { .. } => MergeEnd::Merged,
+            Seen::Unknown { until: None, .. } => MergeEnd::Otherwise,
+            Seen::Unknown { until: Some(_), .. } | Seen::Runs { .. } => return Ok(()),
+            // GitHub's refusal and a merge by somebody else read alike there.
+            Seen::NotDone { .. } => match self.github.pr_states(std::slice::from_ref(pr)) {
+                Ok(states) if states.get(pr).is_some_and(|state| *state != PrState::Merged) => MergeEnd::Refused,
+                Ok(states) if states.contains_key(pr) => MergeEnd::Otherwise,
+                unread => {
+                    tracing::warn!(%pr, ?unread, "co_watch::selfmerge: GitHub does not say whether it merged");
+                    let tries = self.judged.unread.entry(pr.clone()).or_default();
+                    *tries += 1;
+                    if *tries < TRIES {
+                        return Ok(());
+                    }
+                    MergeEnd::Otherwise
+                }
+            },
+        };
+        self.judged.unread.remove(pr);
+        self.sending.self_merge_ended(pr, seen, end)
+    }
+
+    /// Merges `complete`, or tells what stopped it in the last moment.
+    fn merge(&mut self, complete: &Complete) -> Result<Standing, Refusal> {
+        let Complete { line, act, .. } = complete;
+        let doer = self.acts.of_member(act.kind(), act.repo()).clone();
+        let before = self.acting.before(act, &doer);
+        let before = before.map_err(|why| Refusal::new(why.to_string()))?;
+        // The merge would mark it ready, and its author has just said that it is not.
+        if before.draft {
+            return Ok(Standing::Waits);
+        }
+        match self.sending.starts_self_merge(complete, before.clone()) {
+            Ok(()) => {}
+            // Each is a change of the log since the line was judged, and brings the next judgement.
+            Err(NotStarted::Off | NotStarted::Moved | NotStarted::Held | NotStarted::Before | NotStarted::Busy) => {
+                return Ok(Standing::Waits);
+            }
+            Err(NotStarted::Unlogged(error)) => return Err(Refusal::new(error.to_string())),
+        }
+        let mut seen = self.acting.start(act, &doer, &before);
+        let untold = |seen: &Seen| matches!(seen, Seen::Unknown { until: Some(_), .. });
+        if untold(&seen) {
+            self.again.until(|| {
+                seen = self.acting.seen(act, &before, None);
+                !untold(&seen)
+            });
+        }
+        self.ends(&line.pr, seen)?;
+        Ok(Standing::Waits)
+    }
+
+    /// Judges the line on `pr`, and merges it where nothing is missing at a second look either.
+    fn look(&mut self, pr: &PullRequestRef) -> Result<Standing, Refusal> {
+        match self.judge.standing(pr)? {
+            Standing::Merges(_) => match self.judge.standing(pr)? {
+                Standing::Merges(complete) => self.merge(&complete),
+                other => Ok(other),
+            },
+            other => Ok(other),
+        }
+    }
+}
+
+impl<G, J, A> SelfMerging<G, J, A> {
+    /// Keeps what `looked` at `line` found, and gives what a member has to clear.
+    fn keep(
+        &mut self,
+        line: &Line,
+        subject: Subject,
+        looked: Result<Standing, Refusal>,
+        now: Timestamp,
+    ) -> Vec<String> {
+        let before = self.judged.reads.get(&line.pr).map_or(0, |read| read.failed);
+        let (again, base, failed, why) = match looked {
+            Ok(Standing::ByHand) => (None, false, 0, Vec::new()),
+            Ok(Standing::Waits | Standing::Merges(_)) => (Some(now + AGAIN), false, 0, Vec::new()),
+            Ok(Standing::Left { why, base }) => (None, base, 0, why),
+            Err(error) => {
+                tracing::warn!(%error, pr = %line.pr, "co_watch::selfmerge: a merge line was not judged");
+                let failed = before + 1;
+                match failed < TRIES {
+                    true => (Some(now + RETRY), false, failed, Vec::new()),
+                    false => (None, false, failed, vec![format!("it can't be judged: {error}")]),
+                }
+            }
+        };
+        let read = Read {
+            subject,
+            again,
+            base,
+            failed,
+        };
+        self.judged.reads.insert(line.pr.clone(), read);
+        why
+    }
+}
+
+impl Told {
+    /// What of `why` the managers have not been told of `line`'s head, which `told` holds from here.
+    fn news(told: &mut BTreeMap<PullRequestRef, Told>, line: &Line, why: Vec<String>) -> Vec<String> {
+        let told = told.entry(line.pr.clone()).or_insert_with(|| Told {
+            head: line.head.clone(),
+            why: BTreeSet::new(),
+        });
+        if told.head != line.head {
+            told.head.clone_from(&line.head);
+            told.why.clear();
+        }
+        why.into_iter().filter(|why| told.why.insert(why.clone())).collect()
+    }
+}
+
+impl<G, J, A> Duty for SelfMerging<G, J, A>
+where
+    G: GitHub + Send + Sync + 'static,
+    J: Judges,
+    A: Acting + Send + 'static,
+{
+    const NAME: &'static str = "selfmerge";
+    type Told = BTreeMap<PullRequestRef, Told>;
+    type Error = Refusal;
+
+    fn every(&self, now: Timestamp) -> Duration {
+        let open = self
+            .sending
+            .room
+            .read(|mailroom| mailroom.open_self_merges().next().is_some());
+        if open {
+            return PAUSE;
+        }
+        let next = self.judged.reads.values().filter_map(|read| read.again).min();
+        next.map_or(IDLE, |next| {
+            Duration::try_from(next.duration_since(now)).map_or(PAUSE, |left| left.max(PAUSE))
+        })
+    }
+
+    fn news(&self) -> io::Result<Option<Box<dyn News>>> {
+        Ok(Some(Box::new(Moved::of(self.news.clone()))))
+    }
+
+    fn pass(&mut self, told: &mut Self::Told, now: Timestamp) -> Result<Vec<Tell>, Refusal> {
+        self.read_back()?;
+        let named = mem::take(&mut *self.news.named());
+        if !self.is_on() {
+            self.judged.reads.clear();
+            told.clear();
+            return Ok(Vec::new());
+        }
+        let mut followed = Subject::followed(&self.sending.room, &self.staff)?;
+        let lines = self.sending.room.read(Line::all);
+        let stands = |pr: &PullRequestRef| lines.iter().any(|line| line.pr == *pr);
+        self.judged.reads.retain(|pr, _| stands(pr));
+        told.retain(|pr, _| stands(pr));
+        let mut left = Vec::new();
+        for line in lines {
+            let Some(subject) = followed.remove(&line.pr) else {
+                continue;
+            };
+            let read = self.judged.reads.get(&line.pr);
+            if read.is_some_and(|read| !read.is_due(&line.pr, &subject, &named, now)) {
+                continue;
+            }
+            if self.is_busy(&line.pr.repo) {
+                // What was heard of it is spent by now.
+                self.judged.reads.remove(&line.pr);
+                continue;
+            }
+            let looked = self.look(&line.pr);
+            if !self.is_on() {
+                break;
+            }
+            let why = self.keep(&line, subject, looked, now);
+            for why in Told::news(told, &line, why) {
+                left.push(format!("- {} at {}: {why}", line.pr, line.head));
+            }
+        }
+        if left.is_empty() {
+            return Ok(Vec::new());
+        }
+        let text = format!("These merge lines do not merge by themselves:\n{}", left.join("\n"));
+        Ok(vec![Tell::notice(MANAGER, self.sending.secrets.clean(text), Wake::Now)])
+    }
+}
+
+impl<G, J, A> SelfMerging<G, J, A> {
+    /// Whether a merge in `repo` was started and has not ended.
+    fn is_busy(&self, repo: &Repo) -> bool {
+        self.sending.room.read(|mailroom| mailroom.self_merges_in(repo))
+    }
+}

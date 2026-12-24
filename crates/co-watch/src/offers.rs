@@ -38,9 +38,9 @@ pub trait Judges: Send + 'static {
 
 /// The requests and the commits that GitHub's events named since the duty last looked.
 #[derive(Default)]
-struct Named {
-    requests: BTreeSet<PullRequestRef>,
-    commits: BTreeSet<(Repo, Sha)>,
+pub(crate) struct Named {
+    pub(crate) requests: BTreeSet<PullRequestRef>,
+    pub(crate) commits: BTreeSet<(Repo, Sha)>,
 }
 
 /// What hears of the requests with an open merge line.
@@ -62,7 +62,7 @@ impl OfferNews {
         }
     }
 
-    fn named(&self) -> MutexGuard<'_, Named> {
+    pub(crate) fn named(&self) -> MutexGuard<'_, Named> {
         self.named.lock().unwrap_or_else(PoisonError::into_inner)
     }
 }
@@ -95,9 +95,16 @@ impl Hears for OfferNews {
 
 /// What wakes the duty: an event of a request with a line, another line, hold or merge on the owner's list, or a change
 /// of the tasks, whose verdicts and switches it reads.
-struct Moved {
+pub(crate) struct Moved {
     news: OfferNews,
-    seen: Option<(BTreeMap<PullRequestRef, Subject>, [u64; 2])>,
+    seen: Option<(BTreeMap<PullRequestRef, Subject>, bool, [u64; 2])>,
+}
+
+impl Moved {
+    /// One whose first wait ends at once.
+    pub(crate) fn of(news: OfferNews) -> Moved {
+        Moved { news, seen: None }
+    }
 }
 
 impl News for Moved {
@@ -107,6 +114,7 @@ impl News for Moved {
             let now = room.wait(Instant::now() + IDLE, |mailroom| {
                 let now = (
                     Subject::logged(mailroom),
+                    mailroom.self_merge().is_some(),
                     [heard.load(Ordering::SeqCst), room.moves(Part::Store)],
                 );
                 (seen.as_ref() != Some(&now)).then_some(now)
@@ -121,7 +129,7 @@ impl News for Moved {
 
 /// What GitHub's answer about a request was read for: another line, another verdict or another hold makes it old.
 #[derive(Clone, Debug, PartialEq, Eq)]
-struct Subject {
+pub(crate) struct Subject {
     /// Its last open merge line; none for one that was answered once its merge stood on the owner's list.
     line: Option<MergeLine>,
     /// How many entries the request's thread has.
@@ -147,6 +155,29 @@ impl Subject {
             .last_lines()
             .map(|line| (line.pr.clone(), subject(&line.pr, Some(line))));
         listed.chain(asked).collect()
+    }
+
+    /// The same with what the tasks that `staff` holds say of each.
+    pub(crate) fn followed(room: &Room, staff: &KeptStaff) -> Result<BTreeMap<PullRequestRef, Subject>, Refusal> {
+        let mut followed = room.read(Subject::logged);
+        staff.read(|index, _| {
+            for (pr, subject) in &mut followed {
+                let url = pr.to_string();
+                let task = index.task_of(&url).ok().flatten();
+                subject.said = task.map_or(0, |task| task.thread(&url).len());
+                subject.asks = task.is_some_and(|task| !task.merges_without_owner());
+            }
+        })?;
+        Ok(followed)
+    }
+
+    /// Whether one of GitHub's events that `named` holds is about the request `pr`, its line's head or what merges first.
+    pub(crate) fn is_named(&self, pr: &PullRequestRef, named: &Named) -> bool {
+        let commit = |sha: Sha| named.commits.contains(&(pr.repo.clone(), sha));
+        let of_line = |line: &MergeLine| {
+            line.first().any(|first| named.requests.contains(first)) || line.sha.parse().is_ok_and(commit)
+        };
+        named.requests.contains(pr) || self.line.as_ref().is_some_and(of_line)
     }
 }
 
@@ -197,32 +228,12 @@ impl<G, J> Offers<G, J> {
         }
     }
 
-    /// The requests followed, each with what it is to be read for.
-    fn followed(&self) -> Result<BTreeMap<PullRequestRef, Subject>, Refusal> {
-        let mut followed = self.sending.room.read(Subject::logged);
-        self.staff.read(|index, _| {
-            for (pr, subject) in &mut followed {
-                let url = pr.to_string();
-                let task = index.task_of(&url).ok().flatten();
-                subject.said = task.map_or(0, |task| task.thread(&url).len());
-                subject.asks = task.is_some_and(|task| !task.merges_without_owner());
-            }
-        })?;
-        Ok(followed)
-    }
-
     /// Whether GitHub is to be read for `pr` at `now`, after the events that `named` it.
     fn is_due(&self, pr: &PullRequestRef, subject: &Subject, named: &Named, now: Timestamp) -> bool {
         let Some(read) = self.read.get(pr).filter(|read| read.subject == *subject) else {
             return true;
         };
-        let commit = |sha: Sha| named.commits.contains(&(pr.repo.clone(), sha));
-        let line = subject.line.as_ref();
-        let first = |line: &MergeLine| line.first().any(|first| named.requests.contains(first));
-        let heard = named.requests.contains(pr)
-            || line.is_some_and(first)
-            || line.is_some_and(|line| line.sha.parse().is_ok_and(commit));
-        !read.company && (heard || now.duration_since(read.at) >= AGAIN)
+        !read.company && (subject.is_named(pr, named) || now.duration_since(read.at) >= AGAIN)
     }
 }
 
@@ -265,14 +276,11 @@ impl<G: GitHub + Send + Sync + 'static, J: Judges> Duty for Offers<G, J> {
     }
 
     fn news(&self) -> io::Result<Option<Box<dyn News>>> {
-        Ok(Some(Box::new(Moved {
-            news: self.news.clone(),
-            seen: None,
-        })))
+        Ok(Some(Box::new(Moved::of(self.news.clone()))))
     }
 
     fn pass(&mut self, (): &mut (), now: Timestamp) -> Result<Vec<Tell>, OffersError> {
-        let mut due = self.followed()?;
+        let mut due = Subject::followed(&self.sending.room, &self.staff)?;
         let named = mem::take(&mut *self.news.named());
         self.read.retain(|pr, _| due.contains_key(pr));
         due.retain(|pr, subject| self.is_due(pr, subject, &named, now));

@@ -45,6 +45,7 @@ pub mod runends;
 pub mod runqueue;
 pub mod runwatch;
 pub mod safeguards;
+pub mod selfmerge;
 pub mod slots;
 pub mod state;
 pub mod storelink;

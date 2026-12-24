@@ -693,6 +693,34 @@ impl PressSeen {
     }
 }
 
+/// The merge of a complete merge line's pull request, written down before the daemon starts it by itself.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SelfMergeStarted {
+    /// The merge line.
+    pub line: MessageId,
+    /// When.
+    pub at: At,
+    /// The merge.
+    pub act: Act,
+    /// Whose approves counted, each as its role and name.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub approved: Vec<String>,
+    /// What stood on GitHub then.
+    pub before: Before,
+}
+
+/// How a merge that the daemon started by itself ended.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SelfMergeEnded {
+    /// The pull request.
+    pub pr: PullRequestRef,
+    /// When it was read.
+    pub at: At,
+    /// What GitHub showed; for an end this co does not know, that nobody can tell.
+    #[serde(deserialize_with = "PressSeen::known")]
+    pub seen: Seen,
+}
+
 /// One line of the messages log.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "lowercase")]
@@ -724,6 +752,12 @@ pub enum Record {
     /// None does from here.
     #[serde(rename = "self_merge_off")]
     SelfMergeOff(Switch),
+    /// A merge the daemon starts by itself, before it starts.
+    #[serde(rename = "self_merge_started")]
+    SelfMergeStarted(SelfMergeStarted),
+    /// How it ended.
+    #[serde(rename = "self_merge_ended")]
+    SelfMergeEnded(SelfMergeEnded),
     /// A pull request held back from its merge.
     #[serde(rename = "pr_held")]
     PrHeld(PrHold),

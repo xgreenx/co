@@ -9,10 +9,11 @@ use co_fixtures::github::{FakeGitHub, TRUNK};
 use co_fixtures::pr;
 use co_fixtures::tasks::{HEAD, REPO, URL, verdict_of};
 use co_github::{
-    Committed, IssueText, JobAttempt, Login, MergeStatus, Note, RollupState, RunStatus, Touched, WorkflowRun,
+    Act, Committed, IssueText, JobAttempt, Login, MergeStatus, Note, RollupState, RunStatus, Touched, WorkflowRun,
 };
 use co_messages::messages::record::{ByItself, MergeLine};
-use co_review::by_itself::{Leaves, MergeLines};
+use co_messages::msg::self_merge::Standing;
+use co_review::by_itself::{Found, Leaves, MergeLines};
 use co_store::roster::Change;
 
 use crate::fixture::{Desk, Outcome, RUN, Told};
@@ -155,10 +156,13 @@ impl Complete {
     }
 
     /// What keeps it from merging by itself, each in words.
-    fn leaves(&self) -> Outcome<Vec<String>> {
+    fn found(&self) -> Outcome<Found> {
         let mut co = self.desk.co("manager");
-        let found = co.by_itself(&self.github, &self.lines, &self.mains, &self.pr.parse()?)?;
-        Ok(found.leaves.iter().map(Leaves::to_string).collect())
+        Ok(co.by_itself(&self.github, &self.lines, &self.mains, &self.pr.parse()?)?)
+    }
+
+    fn leaves(&self) -> Outcome<Vec<String>> {
+        Ok(self.found()?.leaves.iter().map(Leaves::to_string).collect())
     }
 }
 
@@ -514,6 +518,66 @@ fn a_line_waits_until_each_request_it_names_is_merged() -> Outcome {
     assert_eq!(told(PrState::Open, &[(SECOND, &[THIRD]), (THIRD, &[URL])])?, circle);
     let beside = told(PrState::Open, &[(SECOND, &[THIRD]), (THIRD, &[SECOND])])?;
     assert_eq!(beside, [format!("it merges after {SECOND}, which is open")]);
+    Ok(())
+}
+
+/// Breaks: name another head or base than were judged; tell a member of what only takes time; let what takes time hide
+/// for good behind what somebody clears; or take a repository that merges none by itself for one with something to clear.
+#[test]
+fn a_line_merges_waits_for_time_or_for_somebody_or_is_merged_by_hand() -> Outcome {
+    let Standing::Merges(complete) = Complete::open()?.found()?.standing() else {
+        return Err("a complete one merges".into());
+    };
+    assert_eq!(complete.line, line(URL, &[])?);
+    assert!(
+        matches!(&complete.act, Act::Merge { pr, head, base, approves: false, .. }
+            if pr.to_string() == URL && head.as_str() == HEAD && base == TRUNK),
+        "{:?}",
+        complete.act
+    );
+    assert!(!complete.approved.is_empty());
+
+    let waits: [Edit; 3] = [
+        |request| {
+            request.line()?.by_itself = line(URL, &[SECOND])?.by_itself;
+            request.github.states.insert(SECOND.to_owned(), PrState::Open);
+            Ok(())
+        },
+        |request| {
+            request.github.ci.get_mut(URL).ok_or("PR 9's checks")?.state = Some(RollupState::Pending);
+            Ok(())
+        },
+        |request| {
+            let merge = request.github.merge_state.get_mut(URL).ok_or("PR 9's merge state")?;
+            merge.status = MergeStatus::Unknown;
+            Ok(())
+        },
+    ];
+    for (at, change) in waits.into_iter().enumerate() {
+        let mut request = Complete::open()?;
+        change(&mut request)?;
+        assert_eq!(request.found()?.standing(), Standing::Waits, "wait {at}");
+    }
+
+    let mut closed = Complete::open()?;
+    closed.line()?.by_itself = line(URL, &[SECOND])?.by_itself;
+    closed.github.states.insert(SECOND.to_owned(), PrState::Closed);
+    let why = format!("it merges after {SECOND}, which was closed unmerged (its author clears it)");
+    let left = Standing::Left {
+        why: vec![why],
+        base: false,
+    };
+    assert_eq!(closed.found()?.standing(), left);
+
+    let mut red = Complete::open()?;
+    red.pushes("ci.yml", vec![pushed(2, "ci.yml", Conclusion::Failure)?]);
+    red.runs_jobs(2, vec![job("ci", true, Conclusion::Failure)]);
+    let standing = red.found()?.standing();
+    assert!(matches!(&standing, Standing::Left { base: true, .. }), "{standing:?}");
+
+    let mut unlisted = Complete::open()?;
+    unlisted.desk = Desk::open()?.approved(URL)?;
+    assert_eq!(unlisted.found()?.standing(), Standing::ByHand);
     Ok(())
 }
 

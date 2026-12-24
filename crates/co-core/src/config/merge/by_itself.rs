@@ -127,6 +127,11 @@ impl AfterMerge {
 }
 
 impl MergeTable {
+    /// Whether a complete merge line in `repo` may merge by itself at all.
+    pub fn merges_by_itself(&self, repo: &Repo) -> bool {
+        self.by_itself.as_ref().is_some_and(|table| table.repos.contains(repo))
+    }
+
     /// Whether a change of `files` may merge by itself while `job` is red on the default branch of `repo`: the job runs
     /// after a merge alone, and tests none of them.
     pub fn spares(&self, repo: &Repo, job: &str, files: &[Changed<'_>]) -> bool {

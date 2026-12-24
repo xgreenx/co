@@ -1,13 +1,168 @@
-//! `self_merge.switch` and `self_merge.standing`: whether complete merge lines merge by themselves.
+//! `self_merge.switch` and `self_merge.standing`: whether complete merge lines merge by themselves. And what the daemon
+//! writes down of each merge it starts so: before the start, and how it ended.
 
-use co_core::Refusal;
+use std::iter;
+
+use co_core::{MANAGER, PullRequestRef, Refusal, WATCHER};
+use co_github::{Act, Before, Seen};
 use co_store::roster::Directory;
+use thiserror::Error;
 
 use crate::answer::{Answer, Asking};
-use crate::messages::mailroom::Mailroom;
-use crate::messages::record::{Record, Switch};
+use crate::messages::WatcherNotice;
+use crate::messages::mailroom::{Mailroom, MailroomError};
+use crate::messages::record::{MergeLine, Record, SelfMergeEnded, SelfMergeStarted, Switch, Wake};
 use crate::queue::{SelfMerge, SelfMergeRoute, SelfMergeSwitch, SelfMergeSwitchRoute};
 use crate::send::Sending;
+
+/// A merge line that may merge by itself now.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Complete {
+    /// The line.
+    pub line: MergeLine,
+    /// The merge, at the head the line names.
+    pub act: Act,
+    /// Whose approves count there.
+    pub approved: Vec<String>,
+}
+
+/// What becomes of a merge line that says it may merge by itself.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Standing {
+    /// Its repository merges none by itself: a manager merges it, as every other line.
+    ByHand,
+    /// Only time or another request's merge is missing.
+    Waits,
+    /// Somebody has to clear something first.
+    Left {
+        /// What, and who clears it, a line each.
+        why: Vec<String>,
+        /// Whether some of it is the branch it goes into, which no event of the request changes.
+        base: bool,
+    },
+    /// Nothing is missing.
+    Merges(Box<Complete>),
+}
+
+/// Why a merge was not started, though GitHub and the store hold nothing against it.
+#[derive(Debug, Error)]
+pub enum NotStarted {
+    /// The switch is off.
+    #[error("merging by itself is off")]
+    Off,
+    /// The line was answered, or a later one of its author stands.
+    #[error("its merge line no longer stands")]
+    Moved,
+    /// A member holds it.
+    #[error("a member holds it")]
+    Held,
+    /// It was started once at this head.
+    #[error("its merge was started at this head before")]
+    Before,
+    /// Another merge in its repository has not ended.
+    #[error("another merge of its repository has not ended")]
+    Busy,
+    /// The start was not written down.
+    #[error(transparent)]
+    Unlogged(#[from] MailroomError),
+}
+
+/// How a started merge ended.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MergeEnd {
+    /// As it was started.
+    Merged,
+    /// Not at all: the request stands as it did, and a person merges it.
+    Refused,
+    /// Otherwise than started, or nobody can tell: nothing merges by itself from here.
+    Otherwise,
+}
+
+impl Sending {
+    /// Writes down the merge of `complete` before it starts, from what stood `before` on GitHub. Refused, with nothing
+    /// written, where the log says by now that it may not: what was read of the line, the holds and the switch may be
+    /// older than a member's word against it.
+    pub fn starts_self_merge(&self, complete: &Complete, before: Before) -> Result<(), NotStarted> {
+        let Complete { line, act, approved } = complete;
+        let start = SelfMergeStarted {
+            line: line.id,
+            at: self.clock.now().into(),
+            act: act.clone(),
+            approved: approved.clone(),
+            before,
+        };
+        let staged = |mailroom: &Mailroom| {
+            let stands = |last: &MergeLine| last.id == line.id && last.by_itself.is_some();
+            let against = match mailroom.self_merge() {
+                None => Some(NotStarted::Off),
+                Some(_) if !mailroom.last_merge_lines(&line.pr).any(stands) => Some(NotStarted::Moved),
+                Some(_) if !mailroom.pr_holds(&line.pr).is_empty() => Some(NotStarted::Held),
+                Some(_) if mailroom.was_self_merged(&line.pr, act.head()) => Some(NotStarted::Before),
+                Some(_) if mailroom.self_merges_in(act.repo()) => Some(NotStarted::Busy),
+                Some(_) => None,
+            };
+            match against {
+                Some(why) => Err(why),
+                None => Ok((vec![Record::SelfMergeStarted(start)], ())),
+            }
+        };
+        self.room
+            .append(staged, |_, ()| ())
+            .map_err(|e| e.or(NotStarted::Unlogged))
+    }
+
+    /// Writes down that the merge of `pr` that was started last ended as `seen`, which is `end`, and tells the managers in
+    /// the same write. An end that nobody meant turns the switch off with it.
+    pub fn self_merge_ended(&self, pr: &PullRequestRef, seen: Seen, end: MergeEnd) -> Result<(), Refusal> {
+        let managers = self.staff.reach()?.directory.resolve(MANAGER)?;
+        let at = self.clock.now().into();
+        let seen = self.secrets.without_secrets(seen);
+        let why = match &seen {
+            Seen::Done { by: Some(by), .. } => format!(" by {by}"),
+            Seen::NotDone { why } | Seen::Unknown { why, .. } => format!(": {why}"),
+            Seen::Done { by: None, .. } | Seen::Runs { .. } => String::new(),
+        };
+        let (text, wake) = match end {
+            MergeEnd::Merged => (format!("{pr} merged by itself{why}"), Wake::Ride),
+            MergeEnd::Refused => (
+                format!("{pr} was to merge by itself and did not{why}\nIt merges by hand at this head."),
+                Wake::Now,
+            ),
+            MergeEnd::Otherwise => (
+                format!(
+                    "Merging by itself is off: {pr} was started, and GitHub shows something else{why}\n`co self-merge \
+                     on` turns it on again."
+                ),
+                Wake::Now,
+            ),
+        };
+        let off = (end == MergeEnd::Otherwise).then(|| {
+            Record::SelfMergeOff(Switch {
+                by: WATCHER.to_owned(),
+                at,
+            })
+        });
+        let ended = Record::SelfMergeEnded(SelfMergeEnded {
+            pr: pr.clone(),
+            at,
+            seen,
+        });
+        let notice = WatcherNotice {
+            address: MANAGER.to_owned(),
+            to: managers,
+            text,
+            at,
+            wake,
+        };
+        let staged = |mailroom: &Mailroom| {
+            let told = Record::Sent(notice.sent(mailroom.next_id()));
+            Ok::<_, Refusal>((iter::once(ended).chain(off).chain([told]).collect(), ()))
+        };
+        self.room
+            .append(staged, |_, ()| ())
+            .map_err(|e| e.or(|e| Refusal::new(format!("the end of a merge did not log: {e}"))))
+    }
+}
 
 impl Answer<SelfMergeSwitchRoute> for Sending {
     /// Turns it on for a manager, as the daemon knows the caller, and off for any member. A switch to what stands

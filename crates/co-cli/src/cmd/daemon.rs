@@ -318,6 +318,8 @@ struct Shared {
     conflicts: ConflictsHeard,
     /// What the routes heard of the pull requests with a merge line, and what puts a merge on the owner's list.
     offers: OfferNews,
+    /// The same for the lines that merge by themselves.
+    merges: OfferNews,
     sending: Sending,
     /// What is heard of Docker; none without its keeper.
     docker: Option<DockerHeard>,
@@ -419,12 +421,14 @@ impl Daemon {
         let (news, runs) = RunNews::of(&deploys, Arc::clone(&underway));
         let (conflicts, conflicts_heard) = ConflictNews::of();
         let offers = OfferNews::of(Arc::clone(&room));
+        let merges = OfferNews::of(Arc::clone(&room));
         let docker = self.docker(&room, &kept)?;
         let followed = Followed {
             runs: Arc::new(news),
             underway: Arc::clone(&underway),
             conflicts: Arc::new(conflicts),
             offers: offers.clone(),
+            merges: merges.clone(),
             docker: docker.as_ref().map(DockerKeep::desk),
         };
         let staff = Arc::clone(&kept);
@@ -440,6 +444,7 @@ impl Daemon {
             underway,
             conflicts: conflicts_heard,
             offers,
+            merges,
             sending: routes.sending(),
             docker: docker.as_ref().map(DockerKeep::heard),
         };
@@ -746,6 +751,7 @@ impl Daemon {
             underway,
             conflicts,
             offers,
+            merges,
             sending,
             docker,
         } = shared;
@@ -852,6 +858,10 @@ impl Daemon {
         let mirrors = self.mirrors();
         let conflicts = Conflicts::of(self.github(), Arc::clone(&kept), mirrors, conflicts, Arc::clone(room));
         running.start(&duties, conflicts).map_err(started)?;
+        match self.self_merging(room, &kept, sending.clone(), merges) {
+            Ok(merging) => running.start(&duties, merging).map_err(started)?,
+            Err(error) => tracing::error!(%error, "co daemon: no merge line merges by itself"),
+        }
         let judge = self.looks(room, &self.github());
         let offers = Offers::of(Arc::clone(&kept), sending, self.github(), judge, offers);
         running.start(&duties, offers).map_err(started)?;
