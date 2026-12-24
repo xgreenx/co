@@ -5,12 +5,13 @@ use std::fs::File;
 use std::io::{Read, Seek, SeekFrom};
 use std::os::unix::fs::MetadataExt;
 use std::path::PathBuf;
+use std::sync::Arc;
 
-use co_core::{Event, Subject, TaskId, json_lines};
+use co_core::{Event, FileStamp, Subject, TaskId, json_lines};
 use thiserror::Error;
 
 use crate::store::{CURRENT, OnDisk, Store, StoreError};
-use crate::task::{LoadError, Task, TaskError, Tasks};
+use crate::task::{Listing, LoadError, Task, TaskError, Tasks};
 
 /// More than one open task holds the subject.
 #[derive(Debug, Error)]
@@ -33,7 +34,7 @@ struct Kept {
     last: Vec<u8>,
     /// The file read: git and a write by rename put a new file in its place, which is folded again.
     file: FileId,
-    task: Task,
+    task: Arc<Task>,
 }
 
 /// What reading on from where a log was last read found.
@@ -61,8 +62,7 @@ impl Kept {
             self.lines += 1;
             let number = self.task.events.len() + 1;
             let applied = log.event(line, self.lines).and_then(|event| match event {
-                Some(event) => self
-                    .task
+                Some(event) => Arc::make_mut(&mut self.task)
                     .apply(event)
                     .map_err(|source| log.fold_error(TaskError::Step { number, source })),
                 None => Ok(()),
@@ -84,9 +84,42 @@ impl Kept {
 pub struct Index {
     tasks: BTreeMap<String, Kept>,
     broken: BTreeMap<String, String>,
+    /// How each task's log stood when [`Index::follow`] last read it.
+    stamps: BTreeMap<String, FileStamp>,
 }
 
 impl Index {
+    /// Brings `index` to what `store` holds now, by a look at each log's stamp: a log that grew is read on from where
+    /// it was left, one that changed otherwise is folded again whole, and one that is gone is dropped. Whoever holds
+    /// the index from before keeps it as it was, and shares each task that did not change.
+    pub(crate) fn follow(index: &mut Arc<Index>, store: &Store) -> Result<(), StoreError> {
+        let stamps = store.stamps()?;
+        if stamps == index.stamps {
+            return Ok(());
+        }
+        let index = Arc::make_mut(index);
+        let gone = index.stamps.keys().filter(|id| !stamps.contains_key(*id));
+        for id in gone.cloned().collect::<Vec<_>>() {
+            index.update(store, &id)?;
+            index.stamps.remove(&id);
+        }
+        for (id, stamp) in stamps {
+            let before = index.stamps.get(&id);
+            if before == Some(&stamp) {
+                continue;
+            }
+            if !before.is_some_and(|before| stamp.length > before.length) {
+                index.tasks.remove(&id);
+            }
+            index.update(store, &id)?;
+            if !index.tasks.contains_key(&id) && !index.broken.contains_key(&id) {
+                index.broken.insert(id.clone(), store.no_task(&id).to_string());
+            }
+            index.stamps.insert(id, stamp);
+        }
+        Ok(())
+    }
+
     /// Every task of `store`, each log folded whole.
     pub fn of(store: &Store) -> Result<Index, StoreError> {
         let mut index = Index::default();
@@ -149,7 +182,7 @@ impl Index {
                     lines: lines.len(),
                     last,
                     file: log.id,
-                    task,
+                    task: Arc::new(task),
                 };
                 self.tasks.insert(task_id.to_owned(), kept);
             }
@@ -162,12 +195,20 @@ impl Index {
 
     /// Every task that loads, in id order.
     pub fn tasks(&self) -> impl Iterator<Item = &Task> {
-        self.tasks.values().map(|kept| &kept.task)
+        self.tasks.values().map(|kept| &*kept.task)
     }
 
     /// The task `id`; none where there is none or its log does not load.
     pub fn task(&self, id: &TaskId) -> Option<&Task> {
-        self.tasks.get(id.as_str()).map(|kept| &kept.task)
+        self.tasks.get(id.as_str()).map(|kept| &*kept.task)
+    }
+
+    /// Every task that loads, shared, and why each other one does not load.
+    pub(crate) fn listing(&self) -> Listing {
+        Listing {
+            tasks: self.tasks.values().map(|kept| Arc::clone(&kept.task)).collect(),
+            broken: self.broken.clone(),
+        }
     }
 
     /// The id of each task.

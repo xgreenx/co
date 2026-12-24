@@ -1,6 +1,7 @@
 //! Task folders to read: the store on disk, a write in progress, or one commit of the store's branch.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Arc;
 
 use co_core::{Event, EventError, Refuses, Subject, json_lines};
 use thiserror::Error;
@@ -56,17 +57,22 @@ impl Refuses for LoadError {}
 /// Every readable task, by id, and why each unreadable one does not load.
 #[derive(Debug, Default)]
 pub struct Listing {
-    /// The tasks that load, in id order.
-    pub tasks: Vec<Task>,
+    /// The tasks that load, in id order; a store's own are shared with its index.
+    pub tasks: Vec<Arc<Task>>,
     /// Each task whose log does not load, with why.
     pub broken: BTreeMap<String, String>,
 }
 
 impl Listing {
+    /// The tasks that load, in id order.
+    pub fn iter(&self) -> impl Iterator<Item = &Task> {
+        self.tasks.iter().map(|task| &**task)
+    }
+
     /// The task that links a PR or holds verdicts on `subject`: the first open one, else the first closed one, since a
     /// PR only closed tasks hold may link to a new task.
     pub fn task_of(&self, subject: &Subject) -> Option<&Task> {
-        let mut holding = self.tasks.iter().filter(|task| task.holds(subject));
+        let mut holding = self.iter().filter(|task| task.holds(subject));
         let first = holding.next()?;
         if first.open() {
             return Some(first);
@@ -144,7 +150,7 @@ pub trait Tasks {
         let mut listing = Listing::default();
         for task_id in self.folders()?.into_iter().filter(|name| Task::is_id(name)) {
             match self.load(&task_id) {
-                Ok(task) => listing.tasks.push(task),
+                Ok(task) => listing.tasks.push(Arc::new(task)),
                 Err(LoadError::Store(error)) => return Err(error),
                 Err(error) => {
                     listing.broken.insert(task_id, error.to_string());

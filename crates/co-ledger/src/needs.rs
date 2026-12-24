@@ -184,7 +184,7 @@ impl Needs {
         owner_merges: impl Fn(&PullRequestRef, &Said) -> Result<bool, GitHubError>,
     ) -> Result<Needs, NeedsError> {
         let searches = Searches::of(reads)?;
-        let every = reads.store.tasks()?.tasks;
+        let every = reads.store.tasks()?;
         let company = Company::of(now, searches.ours.into_iter().flatten(), &every);
         let at_merge = company.at_merge();
         let approved = company.approved(searches.approved);

@@ -22,7 +22,7 @@ use std::io::{self, Write as _};
 use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 use std::str::Utf8Error;
-use std::sync::{Mutex, MutexGuard};
+use std::sync::{Arc, Mutex, MutexGuard};
 use std::thread::{self, ThreadId};
 use std::time::{Duration, Instant};
 
@@ -34,6 +34,7 @@ use co_sys::FileLock;
 use jiff::Timestamp;
 use thiserror::Error;
 
+use crate::index::Index;
 use crate::publish::Spawn;
 use crate::task::{Task, TaskFile};
 
@@ -319,6 +320,8 @@ pub struct Store {
     publish: Option<Box<Spawn>>,
     /// The company's store, when this store is a copy beside it: each write that would land there is refused.
     beside: Option<LiveStore>,
+    /// Every task, as the last ask for all of them found it.
+    index: Mutex<Arc<Index>>,
 }
 
 impl fmt::Debug for Store {
@@ -400,6 +403,7 @@ impl Store {
             writing: Mutex::default(),
             publish: None,
             beside: None,
+            index: Mutex::default(),
         }
     }
 
@@ -418,6 +422,7 @@ impl Store {
             writing: Mutex::default(),
             publish: None,
             beside: None,
+            index: Mutex::default(),
         }
     }
 

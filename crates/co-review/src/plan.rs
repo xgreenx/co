@@ -617,7 +617,7 @@ impl Company<'_> {
     pub fn busy(&self, roster: &Roster, github: Option<&dyn GitHub>) -> Result<BTreeSet<String>, CompanyError> {
         let snapshot = self.store.snapshot()?;
         let listing = snapshot.tasks()?;
-        let open: Vec<&Task> = listing.tasks.iter().filter(|task| task.open()).collect();
+        let open: Vec<&Task> = listing.iter().filter(|task| task.open()).collect();
         let linked: Vec<(&PullRequestRef, &str)> = open.iter().flat_map(|task| task.unsettled_links()).collect();
         let links = github.and_then(|github| {
             let prs: Vec<PullRequestRef> = linked.iter().map(|(pr, _)| (*pr).clone()).collect();

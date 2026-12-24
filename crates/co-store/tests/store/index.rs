@@ -2,10 +2,12 @@
 //! after any appends.
 
 use std::error::Error;
-use std::fs::{self, OpenOptions};
+use std::fs::{self, OpenOptions, Permissions};
 use std::io::Write as _;
+use std::os::unix::fs::{PermissionsExt as _, symlink};
 use std::path::PathBuf;
 use std::process::Command;
+use std::sync::Arc;
 
 use co_core::{Assigned, Body, Created, Decision, Event, Joined, StepTaken, Unassigned, Verdict, WindowGranted};
 use co_fixtures::Suite;
@@ -13,7 +15,7 @@ use co_fixtures::tasks::linked;
 use co_fixtures::tasks::{commit_id, pull, subject};
 use co_store::index::{Index, Shared};
 use co_store::store::Store;
-use co_store::task::Task;
+use co_store::task::{Listing, Task, Tasks as _};
 
 type Outcome = Result<(), Box<dyn Error>>;
 
@@ -72,10 +74,20 @@ impl Logs {
         self.add(task_id, &text)
     }
 
-    /// `index` taken current with `task_id`'s log, and checked equal to a whole fold of the store.
+    /// `index` taken current with `task_id`'s log, and checked equal to a whole fold of the store, as is the index the
+    /// store keeps itself.
     fn updated(&self, index: &mut Index, task_id: &str) -> Outcome {
         index.update(&self.store, task_id)?;
-        assert_eq!(*index, Index::of(&self.store)?, "after an append to {task_id}");
+        let whole = Index::of(&self.store)?;
+        assert_eq!(*index, whole, "after an append to {task_id}");
+        let kept = self.store.index()?;
+        assert!(
+            kept.tasks().eq(whole.tasks()),
+            "the store's own, after an append to {task_id}"
+        );
+        for (id, why) in whole.broken() {
+            assert_eq!(kept.broken().get(id), Some(why), "after an append to {task_id}");
+        }
         Ok(())
     }
 }
@@ -203,7 +215,7 @@ fn a_log_that_is_a_link_or_a_named_pipe_is_no_log() -> Outcome {
     let mut index = Index::of(&logs.store)?;
     let (linked, piped) = (logs.root.join("T-0005"), logs.root.join("T-0006"));
     fs::create_dir_all(&linked)?;
-    std::os::unix::fs::symlink(
+    symlink(
         logs.root.join("T-0001").join("events.jsonl"),
         linked.join("events.jsonl"),
     )?;
@@ -213,6 +225,57 @@ fn a_log_that_is_a_link_or_a_named_pipe_is_no_log() -> Outcome {
     logs.updated(&mut index, "T-0005")?;
     logs.updated(&mut index, "T-0006")?;
     assert_eq!(ids(index.tasks()), ["T-0001", "T-0002", "T-0003"]);
+    Ok(())
+}
+
+/// Break: fold every log at each ask, and no task is shared; or look at no stamp, and the write stays unseen.
+#[test]
+fn the_store_reads_again_only_the_task_whose_log_changed() -> Outcome {
+    let logs = readers()?;
+    let before = logs.store.tasks()?;
+    logs.write("T-0003", &[("local_manager", created())])?;
+    let after = logs.store.tasks()?;
+    let shared = before
+        .tasks
+        .iter()
+        .zip(&after.tasks)
+        .map(|(old, new)| Arc::ptr_eq(old, new));
+    assert_eq!(shared.collect::<Vec<_>>(), [true, true, false]);
+    // Who listed the tasks before the write keeps them as they were.
+    let open = |listing: &Listing| listing.iter().map(Task::open).collect::<Vec<_>>();
+    assert_eq!(
+        (open(&before), open(&after)),
+        (vec![true, false, false], vec![true, false, true])
+    );
+    Ok(())
+}
+
+/// Break: read on from the old end whatever the log's length, and an edit by hand that leaves the last line stays unseen.
+#[test]
+fn an_edit_that_leaves_the_last_line_is_read() -> Outcome {
+    let logs = readers()?;
+    let log = logs.root.join("T-0002").join("events.jsonl");
+    assert_eq!(logs.store.tasks()?.tasks[1].title, "Scan");
+    let edited = fs::read_to_string(&log)?.replacen("Scan", "Span", 1);
+    fs::write(&log, edited)?;
+    assert_eq!(logs.store.tasks()?.tasks[1].title, "Span");
+    fs::remove_file(&log)?;
+    assert_eq!(ids(logs.store.tasks()?.iter()), ["T-0001", "T-0003"]);
+    Ok(())
+}
+
+/// Break: answer with the index as it was when a log does not read, and the old task stands for the new one.
+#[test]
+fn a_log_that_cannot_be_read_is_an_error_and_never_the_old_task() -> Outcome {
+    let logs = readers()?;
+    logs.store.tasks()?;
+    logs.write("T-0003", &[("local_manager", created())])?;
+    let log = logs.root.join("T-0003").join("events.jsonl");
+    fs::set_permissions(&log, Permissions::from_mode(0o000))?;
+    assert!(logs.store.tasks().is_err());
+    assert!(logs.store.tasks().is_err(), "the next ask");
+    fs::set_permissions(&log, Permissions::from_mode(0o644))?;
+    assert!(logs.store.tasks()?.tasks[2].open());
     Ok(())
 }
 

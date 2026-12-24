@@ -1,15 +1,17 @@
 //! Tasks on the store's disk, and the writes that open a task and append its events.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::io::ErrorKind;
+use std::sync::Arc;
 
-use co_core::{At, Body, Build, Created, Event, IfThere as _, Routing};
+use co_core::{At, Body, Build, Created, Event, FileStamp, IfThere as _, Routing, Whole as _};
 
 use super::{CURRENT, Store, StoreError, Write};
 use crate::Template;
+use crate::index::Index;
 use crate::roster::Session;
-use crate::task::{Carries, Entry, Judged, LoadError, Task, Tasks};
+use crate::task::{Carries, Entry, Judged, Listing, LoadError, Task, Tasks};
 
 /// The folder of the templates a new task's hand-written files start from, in the build folder.
 const TEMPLATES: &str = "templates/task";
@@ -44,6 +46,12 @@ impl Tasks for Store {
             .into_iter()
             .filter(|name| self.root.join(name).join(CURRENT).is_file())
             .collect())
+    }
+
+    /// Each task as the store's index has it, so only a log that changed since the last ask is read. A last line cut
+    /// short, which [`Tasks::load`] refuses, is left out until its write ends; a log that cannot be read is an error.
+    fn tasks(&self) -> Result<Listing, StoreError> {
+        Ok(self.index()?.listing())
     }
 
     /// Whether the disk holds a file spelt `path`, each part as its folder lists it and none a link: a disk that
@@ -95,6 +103,28 @@ impl Tasks for Write<'_> {
 }
 
 impl Store {
+    /// The index of every task as the store holds it now.
+    pub fn index(&self) -> Result<Arc<Index>, StoreError> {
+        let mut index = self.index.lock().whole();
+        Index::follow(&mut index, self)?;
+        Ok(Arc::clone(&index))
+    }
+
+    /// How each task's log stands, by the task's id.
+    pub(crate) fn stamps(&self) -> Result<BTreeMap<String, FileStamp>, StoreError> {
+        if self.git {
+            self.check_out()?;
+        }
+        let mut stamps = BTreeMap::new();
+        for id in self.names()?.into_iter().filter(|name| Task::is_id(name)) {
+            let path = self.root.join(&id).join(CURRENT);
+            if let Some(stamp) = FileStamp::of(&path).map_err(|source| StoreError::Io { path, source })? {
+                stamps.insert(id, stamp);
+            }
+        }
+        Ok(stamps)
+    }
+
     /// The names the store's folder lists; none while the folder does not exist. Any other failure to list it is an
     /// error, so a reader never takes an unreadable store for an empty one.
     fn names(&self) -> Result<Vec<String>, StoreError> {

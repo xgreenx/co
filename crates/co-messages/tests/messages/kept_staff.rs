@@ -116,14 +116,9 @@ impl Logs {
     /// The members `kept` names now, checked equal to a read of the whole store.
     fn names(&self, kept: &KeptStaff) -> Vec<String> {
         let reach = kept.reach().unwrap_or_else(|e| panic!("{e}"));
-        let whole = self.store.reach().unwrap_or_else(|e| panic!("{e}"));
+        let whole = Store::folder(self.store.root());
+        let whole = whole.reach().unwrap_or_else(|e| panic!("{e}"));
         assert_eq!(reach.directory, whole.directory);
-        reach.directory.names.keys().cloned().collect()
-    }
-
-    /// The members `kept` names now.
-    fn named(kept: &KeptStaff) -> Vec<String> {
-        let reach = kept.reach().unwrap_or_else(|e| panic!("{e}"));
         reach.directory.names.keys().cloned().collect()
     }
 
@@ -312,11 +307,10 @@ fn a_member_any_write_adds_after_an_ask_counts_at_the_next() {
     );
 }
 
-/// Rescan: an ask after a write reads again the log the write landed and no other, so a line put into another log by
-/// hand counts only at a read of every log, as a daemon's start makes. Break: read every log once the journal names a
-/// write, and the member put by hand into T-0002 is named at once.
+/// An ask after a write takes each log as it stands then, a line put into another log by hand among them. Break: read
+/// only the log the write landed, and the member put by hand into T-0002 is named by a new start alone.
 #[test]
-fn an_ask_after_a_write_reads_only_the_log_it_landed() {
+fn an_ask_after_a_write_takes_what_was_put_by_hand_too() {
     let logs = Logs::open();
     logs.task("T-0001", "local_dev");
     logs.task("T-0002", "local_peer");
@@ -327,12 +321,7 @@ fn an_ask_after_a_write_reads_only_the_log_it_landed() {
     logs.assign("T-0001", "local_new");
 
     assert_eq!(
-        Logs::named(&kept),
-        ["local_dev", "local_lead", "local_new", "local_peer"]
-    );
-    let started = KeptStaff::of(Arc::clone(&logs.store));
-    assert_eq!(
-        logs.names(&started),
+        logs.names(&kept),
         ["local_dev", "local_hand", "local_lead", "local_new", "local_peer"]
     );
 }
