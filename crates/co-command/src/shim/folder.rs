@@ -38,20 +38,20 @@ impl Remotes<'_> {
 
 impl Shim<'_> {
     /// The one repository git's remotes name in this folder; after a rename they may still hold the old name.
-    pub(super) fn remotes_repo(&self) -> Option<Repo> {
+    pub(crate) fn remotes_repo(&self) -> Option<Repo> {
         let config = ["git", "config", "--get-regexp", Remotes::KEYS].map(str::to_owned);
         let done = self.run(config, Some(self.cwd)).ok()?;
         Remotes(&String::from_utf8_lossy(&done.stdout)).repo()
     }
 
     /// `argv` run in this folder with gh on the owner's login.
-    pub(super) fn run_as_owner(&self, argv: impl IntoIterator<Item = String>) -> Result<Done, ShimError> {
+    pub(crate) fn run_as_owner(&self, argv: impl IntoIterator<Item = String>) -> Result<Done, ShimError> {
         let owner = self.env.clone().for_gh(None);
         Shim { env: &owner, ..*self }.run(argv, Some(self.cwd))
     }
 
     /// The repository `call` is on: the one it names, else this folder's; none where neither tells.
-    pub(super) fn repo_of(&self, call: GhCall<'_>) -> Option<String> {
+    pub(crate) fn repo_of(&self, call: GhCall<'_>) -> Option<String> {
         call.repo(self.env).or_else(|| self.folder_repo().ok())
     }
 

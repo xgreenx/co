@@ -244,7 +244,7 @@ impl Words {
     }
 
     /// The session of the team lead at work on `task`, as [`Company::lead`] finds it.
-    pub(super) fn lead(&self, task: &TaskId) -> Result<Option<String>, Refusal> {
+    pub(crate) fn lead(&self, task: &TaskId) -> Result<Option<String>, Refusal> {
         self.company.lead(task)
     }
 
@@ -315,7 +315,7 @@ impl Words {
     }
 
     /// `text`, which `said` became, as a member gets it: below it each file with the path to read it at.
-    pub(super) fn told(&self, said: &Said, text: &str) -> String {
+    pub(crate) fn told(&self, said: &Said, text: &str) -> String {
         let mut told = said.way.tell(text);
         for file in &said.files {
             let path = self.files.path(&file.sum).unwrap_or_else(|error| {
