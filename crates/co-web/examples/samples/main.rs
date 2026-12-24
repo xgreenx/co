@@ -95,35 +95,35 @@ fn main() -> Outcome<ExitCode> {
     let empty = Company::of(&[])?;
     let mut stale = false;
     for (route, sample) in [
-        (MembersRoute::NAME, Sample::of("members", "Members", &company.crew()?)?),
-        (TasksRoute::NAME, Sample::of("tasks", "Tasks", &company.standing()?)?),
-        (RowsRoute::NAME, Sample::of("rows", "Rows", &company.plan()?)?),
-        (MergesRoute::NAME, Sample::of("merges", "Merges", &merges::sample()?)?),
+        (MembersRoute::NAME, Answer::of("members", "Members", &company.crew()?)?),
+        (TasksRoute::NAME, Answer::of("tasks", "Tasks", &company.standing()?)?),
+        (RowsRoute::NAME, Answer::of("rows", "Rows", &company.plan()?)?),
+        (MergesRoute::NAME, Answer::of("merges", "Merges", &merges::sample()?)?),
         (
             MergeTitlesRoute::NAME,
-            Sample::of("titles", "MergeTitles", &merges::titles()?)?,
+            Answer::of("titles", "MergeTitles", &merges::titles()?)?,
         ),
-        (RunsRoute::NAME, Sample::of("runs", "TestRuns", &runs::sample()?)?),
-        (NotesRoute::NAME, Sample::of("notes", "Notes", &company.learned()?)?),
-        (DayRoute::NAME, Sample::of("day", "Day", &day::sample()?)?),
-        (HistoryRoute::NAME, Sample::of("past", "Past", &history::sample()?)?),
-        (TalkRoute::NAME, Sample::of("talk", "Talk", &talk::sample()?)?),
-        (WishesRoute::NAME, Sample::of("wishes", "Wishes", &wishes::sample()?)?),
-        (TrafficRoute::NAME, Sample::of("traffic", "Moves", &traffic::sample()?)?),
+        (RunsRoute::NAME, Answer::of("runs", "TestRuns", &runs::sample()?)?),
+        (NotesRoute::NAME, Answer::of("notes", "Notes", &company.learned()?)?),
+        (DayRoute::NAME, Answer::of("day", "Day", &day::sample()?)?),
+        (HistoryRoute::NAME, Answer::of("past", "Past", &history::sample()?)?),
+        (TalkRoute::NAME, Answer::of("talk", "Talk", &talk::sample()?)?),
+        (WishesRoute::NAME, Answer::of("wishes", "Wishes", &wishes::sample()?)?),
+        (TrafficRoute::NAME, Answer::of("traffic", "Moves", &traffic::sample()?)?),
         (
             DeploysRoute::NAME,
-            Sample::of("deploys", "Deploys", &deploys::sample()?)?,
+            Answer::of("deploys", "Deploys", &deploys::sample()?)?,
         ),
-        (DiskRoute::NAME, Sample::of("disk", "DiskLook", &disk::sample()?)?),
-        (RolesRoute::NAME, Sample::of("roles", "Roles", &roles::sample()?)?),
+        (DiskRoute::NAME, Answer::of("disk", "DiskLook", &disk::sample()?)?),
+        (RolesRoute::NAME, Answer::of("roles", "Roles", &roles::sample()?)?),
         (
             VersionsRoute::NAME,
-            Sample::of("versions", "Versions", &versions::sample()?)?,
+            Answer::of("versions", "Versions", &versions::sample()?)?,
         ),
-        (WaitsRoute::NAME, Sample::of("waits", "Waits", &waits::sample()?)?),
+        (WaitsRoute::NAME, Answer::of("waits", "Waits", &waits::sample()?)?),
         (
             SwitchesRoute::NAME,
-            Sample::of("switches", "Switches", &empty.switches()?)?,
+            Answer::of("switches", "Switches", &empty.switches()?)?,
         ),
     ] {
         for (file, text) in [
@@ -149,22 +149,22 @@ fn main() -> Outcome<ExitCode> {
 }
 
 /// An answer, as JSON and as the page's tests take it.
-struct Sample {
+struct Answer {
     name: &'static str,
     kind: &'static str,
     json: String,
 }
 
-impl Sample {
+impl Answer {
     /// `answer`, which the page's tests call `name`, of the type `kind` there.
-    fn of(name: &'static str, kind: &'static str, answer: &impl Serialize) -> Outcome<Sample> {
+    fn of(name: &'static str, kind: &'static str, answer: &impl Serialize) -> Outcome<Answer> {
         let json = serde_json::to_string_pretty(answer)? + "\n";
-        Ok(Sample { name, kind, json })
+        Ok(Answer { name, kind, json })
     }
 
     /// The answer as a constant of its type, so that the page's type check compares each value.
     fn typescript(&self) -> String {
-        let Sample { name, kind, json } = self;
+        let Answer { name, kind, json } = self;
         format!(
             "// `cargo run -p co-web --example samples` writes this file.\n\n\
              import type {{ {kind} }} from '../../answers.js'\n\n\
