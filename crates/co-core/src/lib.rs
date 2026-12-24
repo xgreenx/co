@@ -22,6 +22,7 @@ pub mod details;
 mod event;
 mod file_stamp;
 mod git_dir;
+mod git_object;
 mod globs;
 mod home;
 mod hook_room;
@@ -71,6 +72,7 @@ pub use event::{
 };
 pub use file_stamp::{FileStamp, LastChange};
 pub use git_dir::GitDir;
+pub use git_object::{GitObject, GitObjectError, GitObjects, TreeEntry};
 pub use globs::Globs;
 pub use home::Home;
 pub use hook_room::HookRoom;

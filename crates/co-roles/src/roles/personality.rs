@@ -17,7 +17,8 @@ use std::sync::LazyLock;
 use std::time::Duration;
 
 use co_core::{
-    Command, CommandRunner, Env, Globs, IfThere as _, Replace as _, RunError, Sha, StoreJson, System, pattern,
+    Command, CommandRunner, Env, GitDir, GitObject, GitObjects, Globs, IfThere as _, Replace as _, RunError, Sha,
+    StoreJson, System, pattern,
 };
 use co_sys::FileLock;
 use indexmap::IndexMap;
@@ -186,92 +187,29 @@ pub(crate) fn blob_id(data: &[u8]) -> String {
     hex::encode(hash.finalize())
 }
 
-/// Bytes of a SHA-1 object id inside a tree object; the company's repositories use git's default SHA-1 format.
-const OID_BYTES: usize = 20;
-
-/// One object `git cat-file --batch` printed.
-pub(crate) struct Object {
-    /// Its id.
-    pub id: String,
-    /// `blob`, `tree`, `commit` or `tag`.
-    pub kind: String,
-    /// Its bytes.
-    pub data: Vec<u8>,
-}
-
-/// One entry of a tree object.
-pub(crate) struct Entry {
-    /// The file name.
-    pub name: String,
-    /// Its blob or tree id.
-    pub id: String,
-}
-
-impl Object {
-    /// The object each of `names` names (`<rev>:<path>` or an id), in order, read in one `git cat-file --batch` run
-    /// with `args` before `cat-file`; none for a name git has no object for.
-    pub(crate) fn batch(
-        args: &[&str],
-        cwd: Option<&Path>,
-        names: &[String],
-    ) -> Result<Vec<Option<Object>>, PersonalityError> {
-        if names.is_empty() {
-            return Ok(Vec::new());
-        }
-        let input: String = names.iter().map(|name| format!("{name}\n")).collect();
-        let argv: Vec<&str> = args.iter().copied().chain(["cat-file", "--batch"]).collect();
-        let out = git(&argv, cwd, Some(input.as_bytes()))?;
-        let cut = |name: &str, why: &str| PersonalityError::Git {
-            command: "cat-file --batch".to_owned(),
-            why: format!("{name}: {why}"),
-        };
-        let mut rest = out.as_slice();
-        let mut objects = Vec::with_capacity(names.len());
-        for name in names {
-            let end = rest
-                .iter()
-                .position(|b| *b == b'\n')
-                .ok_or_else(|| cut(name, "no header"))?;
-            let header = String::from_utf8_lossy(&rest[..end]).into_owned();
-            rest = &rest[end + 1..];
-            match header.split(' ').collect::<Vec<_>>().as_slice() {
-                [_, "missing" | "ambiguous"] => objects.push(None),
-                [id, kind, size] => {
-                    let size: usize = size.parse().map_err(|_| cut(name, &header))?;
-                    let data = rest.get(..size).ok_or_else(|| cut(name, "cut short"))?.to_vec();
-                    rest = rest.get(size + 1..).unwrap_or_default();
-                    objects.push(Some(Object {
-                        id: (*id).to_owned(),
-                        kind: (*kind).to_owned(),
-                        data,
-                    }));
-                }
-                _ => return Err(cut(name, &header)),
-            }
-        }
-        Ok(objects)
+/// The object each of `names` names (`<rev>:<path>` or an id), in order, read in one `git cat-file --batch` run with
+/// `args` before `cat-file`; none for a name git has no object for.
+pub(crate) fn objects(
+    args: &[&str],
+    cwd: Option<&Path>,
+    names: &[String],
+) -> Result<Vec<Option<GitObject>>, PersonalityError> {
+    if names.is_empty() {
+        return Ok(Vec::new());
     }
-
-    /// The entries of a tree object, in git's order; none when its bytes are not a whole tree.
-    pub(crate) fn entries(&self) -> Option<Vec<Entry>> {
-        if self.kind != "tree" {
-            return None;
-        }
-        let mut rest = self.data.as_slice();
-        let mut entries = Vec::new();
-        while !rest.is_empty() {
-            let space = rest.iter().position(|b| *b == b' ')?;
-            let nul = rest.iter().position(|b| *b == 0)?;
-            let name = rest.get(space + 1..nul)?;
-            let id = rest.get(nul + 1..nul + 1 + OID_BYTES)?;
-            entries.push(Entry {
-                name: String::from_utf8_lossy(name).into_owned(),
-                id: hex::encode(id),
-            });
-            rest = &rest[nul + 1 + OID_BYTES..];
-        }
-        Some(entries)
-    }
+    let input: String = names.iter().map(|name| format!("{name}\n")).collect();
+    let argv: Vec<&str> = args.iter().copied().chain(["cat-file", "--batch"]).collect();
+    let out = git(&argv, cwd, Some(input.as_bytes()))?;
+    let mut answers = GitObjects::of(&out);
+    names
+        .iter()
+        .map(|name| {
+            answers.read().map_err(|why| PersonalityError::Git {
+                command: "cat-file --batch".to_owned(),
+                why: format!("{name}: {why}"),
+            })
+        })
+        .collect()
 }
 
 /// A company checkout: where its exports, keep list and the machine's personality cache are.
@@ -295,8 +233,11 @@ impl Checkout {
 
     /// The machine's personality cache, in the repository's common git directory.
     pub fn cache(&self) -> Result<PathBuf, PersonalityError> {
-        let common = self.git(&["rev-parse", "--path-format=absolute", "--git-common-dir"])?;
-        Ok(PathBuf::from(common.trim()).join("personality.git"))
+        let common = GitDir::shared(&self.0, &System::default()).map_err(|e| PersonalityError::Git {
+            command: "rev-parse --git-common-dir".to_owned(),
+            why: e.to_string(),
+        })?;
+        Ok(common.join("personality.git"))
     }
 
     /// The machine's writer lock over the cache and every checkout's exports, once no other writer has it.
@@ -832,9 +773,9 @@ impl Personality {
         }
         let ids: Vec<String> = tree.values().map(|(_, id)| id.clone()).collect();
         let dir = format!("--git-dir={}", self.cache()?.display());
-        let objects = Object::batch(&[&dir], None, &ids)?;
+        let objects = objects(&[&dir], None, &ids)?;
         for ((path, (mode, id)), object) in tree.iter().zip(objects) {
-            let Some(Object { data, .. }) = object.filter(|o| o.kind == "blob" && o.id == *id) else {
+            let Some(GitObject { data, .. }) = object.filter(|o| o.kind == "blob" && o.id == *id) else {
                 return Err(PersonalityError::Git {
                     command: "cat-file --batch".to_owned(),
                     why: format!("no blob {id} for {path}"),

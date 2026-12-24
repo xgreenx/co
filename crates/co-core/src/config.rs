@@ -351,18 +351,9 @@ impl Build {
             .is_some_and(|brief| !brief.is_empty()))
     }
 
-    /// The company's main checkout, shared by every worktree of it: read from the checkout's git files, and asked of
-    /// git only in a layout they do not answer.
+    /// The company's main checkout, shared by every worktree of it: the folder that holds their git folder.
     pub fn main_checkout(&self, runner: &impl CommandRunner) -> Result<PathBuf, RunError> {
-        if let Some(git) = GitDir::of(&self.root) {
-            return Ok(git.main_checkout());
-        }
-        let argv = ["git", "rev-parse", "--path-format=absolute", "--git-common-dir"].map(String::from);
-        let command = Command::new(argv, GIT_DEADLINE)
-            .cwd(&self.root)
-            .env(Env::current().real().for_repo());
-        let done = runner.run(&command)?.checked()?;
-        let common = PathBuf::from(String::from_utf8_lossy(&done.stdout).trim());
+        let common = GitDir::shared(&self.root, runner)?;
         Ok(common.parent().map_or(common.clone(), Path::to_path_buf))
     }
 }

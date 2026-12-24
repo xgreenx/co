@@ -34,7 +34,7 @@ pub(crate) use judged::Judged;
 pub use missing::{MissingError, OwnChecks};
 pub use owners::{Merger, Merges, Moves, Owners, Staffing};
 pub use read::{Listing, LoadError, Tasks};
-pub use turn::{Cast, Entry, Round, Seat, Seated, SeatedError, SinceSize, Turn, Turns, Who};
+pub use turn::{Cast, Entry, Round, Seat, Seated, SinceSize, Turn, Turns, Who};
 
 /// A task's step in the company's flow (docs/flow.md).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
