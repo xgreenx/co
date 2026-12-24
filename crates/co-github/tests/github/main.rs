@@ -9,6 +9,7 @@ mod doers;
 mod fake;
 mod form;
 mod gh;
+mod mirror;
 mod pin;
 mod queries;
 mod reader;

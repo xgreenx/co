@@ -4,13 +4,13 @@
 use std::sync::Arc;
 use std::thread;
 
-use co_core::Way;
 use co_core::daemon::{Route, Serves};
+use co_core::{At, Refusal, Way};
 use serde::{Deserialize, Serialize};
 
 use super::{Begun, NotPressed, Pressing};
 use crate::button::list::{NotNow, PressedList};
-use crate::button::{Sent, Stand};
+use crate::button::{Mark, Sent, Stand};
 use crate::door::{Browser, Pass, SignInError, SignIns, Through};
 use crate::msg::buttons::KeptButtons;
 use crate::word::{Came, WordMail, Worded};
@@ -35,6 +35,11 @@ pub enum Became {
     List(PressedList),
     /// What the owner's word became. A press that is not taken is [`Worded::Refused`] too.
     Word(Worded),
+    /// Things go from the disk.
+    Freeing {
+        /// When that began.
+        freeing: At,
+    },
 }
 
 /// The owner presses a button or several, says how a list goes on, or says a word; none for a pass that no browser holds.
@@ -44,6 +49,13 @@ impl Route for PressRoute {
     const NAME: &'static str = "press.send";
     type Ask = Through<FromBrowser>;
     type Answer = Option<Became>;
+}
+
+/// What deletes from the machine's disk.
+pub trait FreesDisk: Send + Sync {
+    /// Begins to delete what the owner read under `marks`, and answers when it began. While one run goes on, that one
+    /// answers.
+    fn free(&self, marks: &[Mark]) -> Result<At, Refusal>;
 }
 
 /// The presses of the browsers that signed in.
@@ -57,6 +69,8 @@ pub struct Presses {
     pub buttons: Arc<KeptButtons>,
     /// Where the owner's words go.
     pub words: Arc<WordMail>,
+    /// What deletes from the disk.
+    pub disk: Arc<dyn FreesDisk>,
 }
 
 impl Presses {
@@ -101,6 +115,12 @@ impl Presses {
                     way,
                 };
                 return Ok(Became::Word(self.words.say(came, form)));
+            }
+            Sent::FreeDisk { marks } => {
+                return Ok(match self.disk.free(marks) {
+                    Ok(freeing) => Became::Freeing { freeing },
+                    Err(why) => Became::Word(Worded::Refused(why.to_string())),
+                });
             }
             Sent::Press(press) => {
                 let begun = self.pressing.press(press, &browser.name.to_string())?;

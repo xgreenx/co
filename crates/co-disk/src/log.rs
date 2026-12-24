@@ -107,6 +107,9 @@ pub struct Kept {
 }
 
 impl RunLog {
+    /// Its name in the folder of the daemon's records.
+    pub const FILE: &'static str = "disk-runs.jsonl";
+
     /// The log at `path`, whose folder is there. It may not be there yet.
     pub fn at(path: PathBuf) -> RunLog {
         RunLog { path }
