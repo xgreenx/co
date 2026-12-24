@@ -36,12 +36,12 @@ impl FileStamp {
 }
 
 /// A file's last change as an instant.
-pub trait Changed {
+pub trait LastChange {
     /// When it last changed; none where the system keeps no such time.
     fn changed(&self) -> Option<Timestamp>;
 }
 
-impl Changed for Metadata {
+impl LastChange for Metadata {
     fn changed(&self) -> Option<Timestamp> {
         Timestamp::try_from(self.modified().ok()?).ok()
     }

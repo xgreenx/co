@@ -5,7 +5,7 @@ use std::fs;
 use std::io::Read as _;
 use std::path::{Path, PathBuf};
 
-use co_core::{Changed as _, LauncherRecord};
+use co_core::{LastChange as _, LauncherRecord};
 use co_sys::PlainFile as _;
 use jiff::{SignedDuration, Timestamp};
 use serde::Deserialize;

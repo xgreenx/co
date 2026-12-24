@@ -9,7 +9,7 @@ use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 
 use super::{Pid, SessionRecord, SessionRecords, lstart};
-use crate::{At, Changed as _, Home};
+use crate::{At, Home, LastChange as _};
 
 /// The session records read at one moment, live or not.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]

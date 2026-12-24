@@ -6,7 +6,7 @@ use std::fs;
 use std::io::{self, ErrorKind};
 use std::path::{Path, PathBuf};
 
-use co_core::Changed as _;
+use co_core::LastChange as _;
 use jiff::Timestamp;
 
 use super::Places;
