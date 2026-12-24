@@ -62,6 +62,16 @@ impl<'m> MainHead<'m> {
         String::from_utf8(done.stdout).map_err(|e| unread(&e))
     }
 
+    /// The files in `folder` of the checkout's root, and in the folders below it, as `head` holds them.
+    pub fn files(&self, head: &str, folder: &str) -> Result<Vec<String>, Refusal> {
+        let argv = ["git", "ls-tree", "-r", "-z", "--name-only", "--full-tree", head, folder].map(String::from);
+        let list = Command::new(argv, FETCH).cwd(self.main).env(self.env.clone());
+        let unread = |why: &dyn Display| Refusal::new(format!("cannot list {folder} in origin/main: {why}"));
+        let done = System::default().run(&list).and_then(|done| done.checked());
+        let names = String::from_utf8(done.map_err(|e| unread(&e))?.stdout).map_err(|e| unread(&e))?;
+        Ok(names.split_terminator('\0').map(str::to_owned).collect())
+    }
+
     /// `config` with the merge gate that the newest commit of origin/main holds. Who may merge is what reviewers let
     /// into main: an edit in the main checkout's folder gives no one a merge.
     pub fn gated(&self, config: &Config) -> Result<Config, Refusal> {

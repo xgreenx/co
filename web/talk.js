@@ -1,18 +1,23 @@
 // A talk: all that was said, the newest last. It stands in any place and reads any talk.
 
-import { clock, day, el, linked, term } from './dom.js'
+import { clock, day, el, linked, moment, term } from './dom.js'
 import { attached } from './files.js'
 import { nameOf } from './named.js'
 import { field } from './say/field.js'
 import { reading as reads } from './source.js'
 import { svg } from './svg.js'
 
-/** @import { Said, Settled, Talk, Word, WordReader } from './answers.js' */
+/** @import { Said, Settled, Stands, Talk, Word, WordReader } from './answers.js' */
 /** @import { sending, Went } from './say/sending.js' */
 
 /** Reads a talk, below `before` where that is given. @typedef {(before: string | undefined, signal: AbortSignal) => Promise<Talk>} Read */
 
 const SENDING = 'Sent. Waiting for the answer\u2026'
+/** A member reads a word within seconds, or at the end of the step it is in. */
+const LATE_MS = 2 * 60_000
+
+/** How long until a word that nobody has read is late, in ms; none for any other. @param {Said} entry */
+const patience = (entry) => (entry.kind === 'word' && (entry.stands?.is === 'sent' || entry.stands?.is === 'unsent') ? Date.parse(entry.stands.since) + LATE_MS - Date.now() : undefined)
 
 /** The decisions that stand on a sentence. @param {Settled[]} settled */
 const outcome = (settled) =>
@@ -30,6 +35,24 @@ function reading(readers) {
   return asked.length ? `Not read yet by ${names(asked)}` : 'On its way'
 }
 
+/** Who has a word that is not answered yet, and what they wait for. @param {Extract<Stands, { by: string | null }>} stands @param {WordReader[]} readers */
+function having({ is, by, since }, readers) {
+  const until = readers.find((reader) => reader.member === by && reader.until)?.until
+  const has = [by ? nameOf(by) : 'A member', is === 'writing' ? 'is on it' : 'has it', ...(since ? [`since ${moment(since)}`] : [])].join(' ') + (until ? `, waits ${term(until)}` : '')
+  const said = el('strong', is, has)
+  // Three dots that move, as where somebody writes.
+  if (is === 'writing') said.prepend(el('span', 'dots', el('i', ''), el('i', ''), el('i', '')))
+  return said
+}
+
+/** @param {Extract<Stands, { is: 'unsent' | 'sent' }>} stands @param {boolean} late */
+const sent = (stands, late) => {
+  if (stands.is === 'unsent') return late ? 'Not sent to anybody yet' : 'On its way'
+  const to = stands.to && nameOf(stands.to)
+  if (late) return `Nobody has read it yet${to ? `, it waits for ${to}` : ''}`
+  return to ? `Sent to ${to}` : 'Sent'
+}
+
 /** @param {Said} entry */
 function line(entry) {
   const time = entry.at ? clock(new Date(entry.at)) : ''
@@ -38,7 +61,11 @@ function line(entry) {
   if (entry.kind === 'answer') {
     return el('li', 'theirs', el('p', '', ...(entry.text === null ? ['An answer that is not shown here'] : linked(entry.text))), foot(entry.by ? nameOf(entry.by) : 'A member'))
   }
-  const words = entry.kind === 'word' ? foot(reading(entry.readers)) : foot()
+  const words = entry.kind === 'word' && !entry.stands ? foot(reading(entry.readers)) : foot()
+  if (entry.kind === 'word' && entry.stands) {
+    const { stands, readers } = entry
+    words.prepend(stands.is === 'sent' || stands.is === 'unsent' ? el('strong', 'sent', sent(stands, Number(patience(entry)) <= 0)) : having(stands, readers), ...(time ? [' · '] : []))
+  }
   return el('li', 'yours', el('p', '', ...linked(entry.text)), ...attached((entry.kind === 'word' && entry.files) || []), words, ...outcome(entry.settled))
 }
 
@@ -170,6 +197,8 @@ export function talk(send) {
   let hand
   /** How far down the log stood when he last saw it. */
   let stood = 0
+  /** Until the next word that nobody has read is late. @type {ReturnType<typeof setTimeout> | undefined} */
+  let ages
   /** What came below while he read, and he has not seen. @type {Set<string | HTMLElement>} */
   const unseen = new Set()
   /** What waits on the owner in it, the oldest first. @type {Asked[]} */
@@ -285,7 +314,7 @@ export function talk(send) {
     }
     for (const [date, own] of Map.groupBy(all, (one) => day('since' in one ? one.since : (one.at ?? one.day)))) {
       const list = own.map((entry) => {
-        const from = 'since' in entry ? '' : JSON.stringify(entry)
+        const from = 'since' in entry ? '' : JSON.stringify([entry, Number(patience(entry)) <= 0])
         const stood = lines.get(entry.place)
         const one = stood?.from === from ? stood : { from, line: 'since' in entry ? waits(entry) : line(entry) }
         // A question grows, and a picture that does not come leaves its name alone.
@@ -297,6 +326,9 @@ export function talk(send) {
       fill(body, list)
       dated.set(date, [head, body])
     }
+    clearTimeout(ages)
+    const soon = entries.map(patience).filter((ms) => ms !== undefined && ms > 0)
+    if (soon.length) ages = setTimeout(draw, Math.min(...soon.map(Number)) + 50)
     const order = [...drawn.keys()]
     const last = Math.max(...[...lines.keys()].map((key) => order.indexOf(key)))
     /** What came at the end. */
@@ -335,6 +367,7 @@ export function talk(send) {
     lines = new Map()
     days = new Map()
     tops = []
+    clearTimeout(ages)
     unseen.clear()
     sign.hidden = true
   }
@@ -393,6 +426,8 @@ export function talk(send) {
     },
     /** Reads what was said since. */
     again: () => void (id && newest.again()),
+    /** A member began or ended a turn, which only changes what stands at a word without an answer. */
+    turned: () => void (id && held?.entries.some((one) => one.kind === 'word' && one.stands) && newest.again()),
     /** No text of a talk that may no longer be shown stays in the page. */
     clear() {
       newest.stop()

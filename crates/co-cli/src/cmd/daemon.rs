@@ -27,12 +27,13 @@ use std::time::{Duration, Instant};
 use clap::Args;
 use co_command::ghapp::{App, AppConfig, Asked, Signals, Waits};
 use co_command::git::GitValue;
-use co_core::daemon::{Socket, StoreId, StoreKind};
+use co_core::company::LAUNCHD_PREFIX;
+use co_core::daemon::{Handler, Socket, StoreId, StoreKind};
 use co_core::{
     At, Build, Clock, Command, CommandRunner, Config, Env, Home, PrState, PullRequestRef, Refusal, SessionRecords,
     StaffLimits, System, SystemClock, Unwound, WATCHER, Wakes,
 };
-use co_github::{Carry, Gh, Known, Mirrors, Source};
+use co_github::{Carry, FetchLogin, Gh, Known, Mirrors, Source};
 use co_messages::members::KeptStaff;
 use co_messages::messages::mailroom::{History, Mailroom, Writer};
 use co_messages::messages::room::Room;
@@ -40,7 +41,7 @@ use co_messages::msg::begun::Begun;
 use co_messages::msg::notices::WatcherSends;
 use co_messages::queue::QueueCheck;
 use co_messages::send::Sending;
-use co_messages::server::Server;
+use co_messages::server::{Limits, Server};
 use co_messages::underway::Underway;
 use co_reader::ReportReader;
 use co_review::company::Company;
@@ -49,6 +50,7 @@ use co_review::step::Seen;
 use co_run::Runs as Queue;
 use co_session::conversation::Reads;
 use co_shown::PageFile;
+use co_slack::Doorkeeper;
 use co_staff::harness::Launchers;
 use co_staff::staff::Standings;
 use co_store::called;
@@ -91,7 +93,14 @@ use co_watch::weekly::WeeklyRuns;
 
 use super::listening::Listening;
 use super::msg::ring::Machine;
+use super::slack::handed::HandedFile;
+use super::slack::members::Members;
+use super::slack::merged::{Merged, RULES, SETTINGS, TellsRules, TellsSettings};
+use super::slack::released::ReleasedTasks;
+use super::slack::shelf::{ShelfSources, TellsShelf};
+use super::slack::tasks::{CancelsTasks, ChatTasks, TakesTasks, TellsNews};
 use hearing::StoreHearing;
+use now::Now;
 use parts::Parts;
 use present::Present;
 use pressing::Tended;
@@ -188,10 +197,29 @@ struct Missed {
     signals: Signals,
 }
 
+/// The door of the company's application in Slack: a socket that answers it alone.
+struct SlackDoor {
+    server: Arc<Server>,
+    listener: UnixListener,
+    /// What is handed in there.
+    tasks: Arc<ChatTasks>,
+}
+
+/// `handler`, for the company's application in Slack alone.
+fn kept(handler: impl Handler + 'static) -> Arc<dyn Handler> {
+    Arc::new(Doorkeeper {
+        label: format!("{LAUNCHD_PREFIX}.slack"),
+        runner: System::default(),
+        handler,
+    })
+}
+
 /// A daemon that holds its mailroom's writer lock and its socket bound, until it is dropped; it opens its log once it
 /// serves.
 pub struct Started {
     server: Arc<Server>,
+    /// The door of the company's application in Slack; the company's daemon's alone.
+    slack: Option<SlackDoor>,
     /// The room every answer reads, which the log opens into.
     room: Arc<Room>,
     log: Log,
@@ -222,6 +250,7 @@ impl Started {
     pub fn serve(self, unwound: &Unwound) -> Result<(), Refusal> {
         let Started {
             server,
+            slack,
             room,
             log,
             listener,
@@ -287,6 +316,23 @@ impl Started {
                 let _ = ended.send(served);
             })
             .map_err(|e| Refusal::new(format!("co daemon: the server's thread: {e}")))?;
+        if let Some(SlackDoor {
+            server,
+            listener,
+            tasks,
+        }) = slack
+        {
+            thread::Builder::new()
+                .name("co slack door".to_owned())
+                .spawn(move || {
+                    // What the last daemon took and did not send.
+                    tasks.tend();
+                    if let Err(e) = server.serve(&listener) {
+                        tracing::error!("co daemon: the door of the application in Slack is shut: {e}");
+                    }
+                })
+                .map_err(|e| Refusal::new(format!("co daemon: the thread of Slack's door: {e}")))?;
+        }
         let served = end
             .recv()
             .unwrap_or_else(|_| Err(Refusal::new("co daemon: the server and the log's open ended unheard")));
@@ -446,7 +492,11 @@ impl Daemon {
         };
         let staff = Arc::clone(&kept);
         let routes = Routes::of(self, Arc::clone(&room), staff, Arc::clone(&screens), followed)?;
-        let (server, tended) = routes.server(Arc::clone(&tally), arriving, missing)?;
+        let chat = self.company.then(|| self.chat(routes.now()));
+        let members = chat.as_ref().map(|tasks| Members {
+            tasks: Arc::clone(tasks),
+        });
+        let (server, tended) = routes.server(Arc::clone(&tally), arriving, missing, members)?;
         let shared = Shared {
             kept,
             screens,
@@ -470,9 +520,13 @@ impl Daemon {
             socket: self.socket(),
         }
         .bind()?;
+        let slack = chat
+            .map(|tasks| self.slack_door(routes.slack_sources(), routes.released(), tasks))
+            .transpose()?;
         tracing::debug!("co daemon: bound {} ms after its start", began.elapsed().as_millis());
         Ok(Started {
             server: Arc::new(server),
+            slack,
             room,
             log: Log {
                 folder: self.folder(),
@@ -489,6 +543,55 @@ impl Daemon {
             tally,
             missed: self.missed(Signals { arrived, missed }),
             tended,
+        })
+    }
+
+    /// The tasks from the chat, for the company as it is `now`.
+    fn chat(&self, now: Now) -> Arc<ChatTasks> {
+        Arc::new(ChatTasks {
+            file: HandedFile::of(&self.home.state_dir(&self.id)),
+            settings: Arc::new(Merged::of(Env::current(), self.main.clone(), SETTINGS)),
+            approvals: self.config.approvals.clone(),
+            now,
+            clock: Arc::new(SystemClock),
+        })
+    }
+
+    /// The door of the company's application in Slack, bound beside the daemon's socket, where it answers from
+    /// `sources` and what is `released`, and takes `tasks`.
+    fn slack_door(
+        &self,
+        sources: ShelfSources<Gh>,
+        released: ReleasedTasks,
+        tasks: Arc<ChatTasks>,
+    ) -> Result<SlackDoor, Refusal> {
+        let settings = Arc::clone(&tasks.settings);
+        let rules = Merged::of(Env::current(), self.main.clone(), RULES);
+        let shelf = TellsShelf::of(
+            Arc::clone(&settings),
+            sources,
+            Arc::new(released),
+            Arc::new(SystemClock),
+        );
+        let handlers = [
+            kept(TellsSettings(settings)),
+            kept(TellsRules(rules)),
+            kept(shelf),
+            kept(TakesTasks(Arc::clone(&tasks))),
+            kept(CancelsTasks(Arc::clone(&tasks))),
+            kept(TellsNews(Arc::clone(&tasks))),
+        ];
+        let server = Server::of(handlers, Limits::DAEMON).map_err(|e| Refusal::new(format!("co daemon: {e}")))?;
+        let listener = Listening {
+            command: "co daemon",
+            another: "another daemon",
+            socket: self.home.slack_socket(&self.id),
+        }
+        .bind()?;
+        Ok(SlackDoor {
+            server: Arc::new(server),
+            listener,
+            tasks,
         })
     }
 
@@ -907,10 +1010,14 @@ impl Daemon {
 
     /// The copies of the repositories in which git tries merges, signed in as the App where it is installed.
     pub fn mirrors(&self) -> Mirrors {
-        let helper = AppConfig::named(&self.build).then(|| GitValue::AppHelper.to_string());
+        let login = if AppConfig::named(&self.build) {
+            FetchLogin::Helper(GitValue::AppHelper.to_string())
+        } else {
+            FetchLogin::Home
+        };
         Mirrors {
             folder: self.home.state_dir(&self.id).join(MIRRORS),
-            source: Source::github(helper),
+            source: Source::github(login),
         }
     }
 

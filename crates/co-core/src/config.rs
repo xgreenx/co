@@ -48,8 +48,9 @@ use routing::RoutingFile;
 pub use routing::{PathRule, Question, Route, Routing};
 pub use runs::MainRow;
 pub use slack::{
-    SlackAnswers, SlackChannel, SlackConversation, SlackGrant, SlackIdError, SlackLevel, SlackLimits, SlackPerson,
-    SlackPlace, SlackRevision, SlackRight, SlackSettings, SlackSource, SlackStanding, SlackTime, SlackWorkspace,
+    SlackAnswers, SlackChannel, SlackConversation, SlackGrant, SlackIdError, SlackLevel, SlackLimits, SlackLink,
+    SlackPerson, SlackPlace, SlackRevision, SlackRight, SlackSettings, SlackSource, SlackStanding, SlackTime,
+    SlackWorkspace,
 };
 
 /// One group of roles: an approval from any of them satisfies it.

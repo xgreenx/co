@@ -4,7 +4,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::io;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use co_core::{Command, CommandRunner as _, Done, PullRequestRef, Repo, RunError, Sha};
@@ -29,6 +29,17 @@ const HEADS: &str = "refs/requests/";
 /// Where a base is kept.
 const BASES: &str = "refs/heads/";
 
+/// Who signs in for a fetch.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum FetchLogin {
+    /// Whoever the home folder's `.netrc` names, which git reads by itself.
+    Home,
+    /// git's credential helper of this name.
+    Helper(String),
+    /// Nobody.
+    Nobody,
+}
+
 /// Where the copies are fetched from.
 #[derive(Clone, Debug)]
 pub struct Source {
@@ -36,17 +47,17 @@ pub struct Source {
     pub address: String,
     /// The one protocol git may speak.
     pub protocol: &'static str,
-    /// git's credential helper; without one, nobody signs in.
-    pub helper: Option<String>,
+    /// Who signs in.
+    pub login: FetchLogin,
 }
 
 impl Source {
-    /// GitHub over https, signed in by `helper`.
-    pub fn github(helper: Option<String>) -> Source {
+    /// GitHub over https.
+    pub fn github(login: FetchLogin) -> Source {
         Source {
             address: "https://github.com/".to_owned(),
             protocol: "https",
-            helper,
+            login,
         }
     }
 
@@ -66,7 +77,9 @@ impl Source {
             "credential.useHttpPath=true",
         ]);
         let mut settings: Vec<String> = settings.into_iter().map(str::to_owned).collect();
-        settings.extend(self.helper.iter().map(|helper| format!("credential.helper={helper}")));
+        if let FetchLogin::Helper(helper) = &self.login {
+            settings.push(format!("credential.helper={helper}"));
+        }
         settings
     }
 }
@@ -83,11 +96,17 @@ pub struct Mirrors {
 impl Mirrors {
     /// The copy of `repo`, which its first fetch makes.
     pub fn of(&self, repo: &Repo) -> Mirror<'_> {
+        let path = self.folder.join(format!("{repo}.git"));
+        let mut git = Tool::own_git().with_deadline(DEADLINE);
+        if self.source.login == FetchLogin::Nobody {
+            // The copy's folder holds no `.netrc`.
+            git.env.0.insert("HOME".into(), path.clone().into());
+        }
         Mirror {
             source: &self.source,
             repo: repo.clone(),
-            path: self.folder.join(format!("{repo}.git")),
-            git: Tool::own_git().with_deadline(DEADLINE),
+            path,
+            git,
         }
     }
 }
@@ -143,6 +162,11 @@ impl Mirror<'_> {
             fs::write(&first, self.size()?.to_string()).map_err(|error| self.unmade(&error))?;
         }
         Ok(())
+    }
+
+    /// The git folder that holds it.
+    pub fn git_dir(&self) -> &Path {
+        &self.path
     }
 
     /// The commit `base` stood at when it was fetched last.

@@ -33,12 +33,12 @@ pub use github::gate::{Ended, Gate, NO_MACHINE, Tested};
 pub use github::gh::{COMPARE_FILES, Gh, PR_FILES};
 pub use github::login::Login;
 pub use github::merging::Merging;
-pub use github::mirror::{Mirror, Mirrors, Source};
+pub use github::mirror::{FetchLogin, Mirror, Mirrors, Source};
 pub use github::object::{GitObject, GitObjectError, GitObjects, TreeEntry};
 pub use github::pull_request::{
-    Activity, Asked, Association, Base, CheckStands, Ci, Compare, FileDiff, GitHubReview, Head, HeadCheck, LinkState,
-    Look, MergeMethod, MergeMethods, MergeState, Merged, Note, Outcome, PinState, PostId, PrText, PullRequest,
-    RequiredChecks, SearchHit, SearchKind, Settlement, Tips, Title, WrittenBy,
+    Activity, Asked, Association, Base, CheckStands, Ci, Compare, FileDiff, GitHubReview, Head, HeadCheck, Headline,
+    LinkState, Look, MergeMethod, MergeMethods, MergeState, Merged, Note, Outcome, PinState, PostId, PrText,
+    PullRequest, RequiredChecks, SearchHit, SearchKind, Settlement, Tips, Title, WrittenBy,
 };
 pub use github::reader::ReadTokens;
 pub use github::state::{MergeStatus, ReviewDecision, ReviewState, RollupState};

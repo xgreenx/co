@@ -60,7 +60,7 @@ fn touched(files: &[(&str, &str, &str)]) -> Vec<(String, String, Option<usize>)>
         .iter()
         .map(|&(path, patch, text)| ChangedFile { path, patch, text })
         .collect();
-    let shown = |Touched { scope, file, line }: Touched| (scope.to_string(), file, line);
+    let shown = |Touched { scope, id, line }: Touched| (scope.to_string(), id.file, line);
     scopes.scopes(&changed).into_iter().map(shown).collect()
 }
 

@@ -10,7 +10,7 @@ use std::process::ExitCode;
 use clap::{Args, Subcommand};
 use co_adapters::config::HarnessToml;
 use co_command::ghapp::AppConfig;
-use co_core::{Acts, Build, Config, MainRow, Refusal};
+use co_core::{Acts, Build, Config, MainRow, Refusal, SlackSettings};
 use co_disk::DiskRules;
 use co_docker::DockerRules;
 use co_github::Runnable as _;
@@ -21,6 +21,7 @@ use co_messages::queue::QueueCheck;
 use co_reader::ReaderToml;
 use co_review::outside::OutsideCalls;
 use co_review::scope::Scopes;
+use co_review::sets::Questions;
 use co_run::Lanes;
 use co_shown::{PageList, PageLook};
 use co_staff::servers::WakeServers;
@@ -163,6 +164,8 @@ pub enum Setting {
     Page,
     /// The repositories of each project.
     Projects,
+    /// The questions about a whole change.
+    Questions,
     /// The model that reads a report.
     Reader,
     /// The company's own texts that `co recall` searches.
@@ -179,6 +182,8 @@ pub enum Setting {
     Scopes,
     /// The members whose Bash lines are put right where zsh would misread them.
     Shell,
+    /// Who may ask and give tasks through the application in Slack, and what an answer may draw on and cost.
+    Slack,
     /// The hints a session gets at a certain command or output.
     Triggers,
     /// The tool servers of a woken member.
@@ -187,7 +192,7 @@ pub enum Setting {
 
 impl Setting {
     /// Every one of them.
-    pub const ALL: [Setting; 29] = [
+    pub const ALL: [Setting; 31] = [
         Setting::Acts,
         Setting::Alerts,
         Setting::App,
@@ -207,6 +212,7 @@ impl Setting {
         Setting::Outside,
         Setting::Page,
         Setting::Projects,
+        Setting::Questions,
         Setting::Reader,
         Setting::Recall,
         Setting::Reviews,
@@ -215,6 +221,7 @@ impl Setting {
         Setting::Runs,
         Setting::Scopes,
         Setting::Shell,
+        Setting::Slack,
         Setting::Triggers,
         Setting::Wake,
     ];
@@ -241,6 +248,7 @@ impl Setting {
             Setting::Outside => "outside.toml",
             Setting::Page => "page.toml",
             Setting::Projects => "projects.toml",
+            Setting::Questions => "questions.toml",
             Setting::Reader => "reader.toml",
             Setting::Recall => "recall.toml",
             Setting::Reviews => "reviews.toml",
@@ -249,6 +257,7 @@ impl Setting {
             Setting::Runs => "runs.toml",
             Setting::Scopes => "scopes.toml",
             Setting::Shell => "shell.toml",
+            Setting::Slack => "slack.toml",
             Setting::Triggers => "triggers.toml",
             Setting::Wake => "wake.toml",
         }
@@ -267,9 +276,11 @@ impl Setting {
                 | Setting::Notes
                 | Setting::Outside
                 | Setting::Projects
+                | Setting::Questions
                 | Setting::Recall
                 | Setting::Scopes
                 | Setting::Shell
+                | Setting::Slack
                 | Setting::Triggers
         )
     }
@@ -339,12 +350,14 @@ impl Setting {
                 PageLook::of(build)?;
             }
             Setting::Projects => drop(Projects::of(build)?),
+            Setting::Questions => drop(Questions::of(build)?),
             Setting::Reader => drop(ReaderToml::of(build)?),
             Setting::Recall => drop(Guide::all(build)?),
             Setting::Reviews => drop(build.review_task()?),
             Setting::Roles => drop(WeeklyRuns::schedules(build)?),
             Setting::Runs => drop((Watched::all(build)?, MainRow::all(build)?)),
             Setting::Shell => drop(ShellToml::of(build)?),
+            Setting::Slack => drop(build.read::<SlackSettings>(self.file())?),
             Setting::Triggers => drop(Table::of(build)?),
             Setting::Wake => drop(WakeServers::of(build)?),
         }

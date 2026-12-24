@@ -1,0 +1,277 @@
+//! What the author of a change is asked: about each of its calls to other services (`outside.toml`), and about the
+//! whole of it by what it touches (`questions.toml`, whose scopes `scopes.toml` tells).
+
+use std::collections::HashSet;
+
+use co_core::{Build, ConfigError, Refuses, checked_text};
+use indexmap::IndexSet;
+use serde::Deserialize;
+use thiserror::Error;
+
+use crate::answers::{AskedPlace, AskedPoint, SetName, TouchedLine};
+use crate::outside::{ChangedFile, Mode, OutsideCalls, OutsideCallsError, QuestionName};
+use crate::scope::{ScopeName, Scopes, Touched};
+
+/// The settings' name in the build folder.
+const QUESTIONS: &str = "questions.toml";
+
+/// `questions.toml`: sets of questions about a whole change, asked in the file's order.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct QuestionSets {
+    /// What an author reads above the sets' questions.
+    pub author: String,
+    /// How many questions stand before an author at one time, those about calls among them.
+    asked_at_once: AtOnce,
+    /// The sets.
+    #[serde(default)]
+    set: Vec<QuestionSet>,
+}
+
+/// How many questions are asked at one time.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct AtOnce {
+    /// Of a change of fewer than `lines` lines.
+    small: usize,
+    /// Of any other.
+    large: usize,
+    /// The added and removed lines from which a change is no small one.
+    lines: u64,
+}
+
+/// Questions asked together, once for a change.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct QuestionSet {
+    /// Its name.
+    name: SetName,
+    /// It is asked of a change in one of these.
+    #[serde(default)]
+    scopes: Vec<ScopeName>,
+    /// Or of any change.
+    #[serde(default)]
+    any: bool,
+    /// Its questions.
+    question: Vec<SetQuestion>,
+}
+
+/// A question of a set.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SetQuestion {
+    /// Its name.
+    pub name: QuestionName,
+    /// Its words.
+    pub text: String,
+    /// The rule it asks for, a line of a file such as `<path>:<line>`.
+    pub card: CardLine,
+}
+
+/// A line of a file that holds a rule.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq)]
+#[serde(try_from = "String")]
+pub struct CardLine(String);
+
+checked_text!(
+    CardLine,
+    |text| {
+        text.rsplit_once(':').is_some_and(|(file, line)| {
+            let number = line.parse::<usize>();
+            !file.is_empty() && number.is_ok_and(|number| number > 0)
+        })
+    },
+    String,
+    |text| format!("a card's line is `<path>:<line>`: {text:?}")
+);
+
+/// Settings of questions that do not read together.
+#[derive(Debug, Error)]
+pub enum QuestionsError {
+    /// The settings of the calls.
+    #[error(transparent)]
+    Calls(#[from] OutsideCallsError),
+    /// A file is missing or does not parse.
+    #[error(transparent)]
+    Config(#[from] ConfigError),
+    /// Two questions have one name, or one text.
+    #[error("{QUESTIONS}: {set} asks {question}, whose name or text another question has")]
+    Twice {
+        /// The set of the second.
+        set: SetName,
+        /// The second.
+        question: QuestionName,
+    },
+    /// Two sets have one name, or a set has that of the calls.
+    #[error("{QUESTIONS}: two sets are called {0}")]
+    SameSet(SetName),
+    /// It isn't said, or said twice, which changes a set is asked of.
+    #[error("{QUESTIONS}: {0} names either scopes or `any = true`")]
+    When(SetName),
+    /// A set names a scope that is not there.
+    #[error("{QUESTIONS}: {set} names the scope {scope}, which scopes.toml does not hold")]
+    NoScope {
+        /// The set.
+        set: SetName,
+        /// The scope.
+        scope: ScopeName,
+    },
+}
+
+impl Refuses for QuestionsError {}
+
+/// The questions that a company's settings ask of a change.
+#[derive(Debug)]
+pub struct Questions {
+    /// Those about its calls to other services; none where they are off.
+    pub(crate) calls: Option<OutsideCalls>,
+    /// Those about the whole of it.
+    pub(crate) sets: Option<QuestionSets>,
+    scopes: Option<Scopes>,
+}
+
+impl Questions {
+    /// The settings of the build folder, each checked against the others; none where they ask nothing.
+    pub fn of(build: &Build) -> Result<Option<Questions>, QuestionsError> {
+        let calls = OutsideCalls::of(build)?;
+        let sets = build.read_if_there::<QuestionSets>(QUESTIONS)?;
+        let scopes = match &sets {
+            Some(_) => Scopes::of(build)?,
+            None => None,
+        };
+        if let Some(sets) = &sets {
+            sets.check(calls.as_ref(), scopes.as_ref())?;
+        }
+        let calls = calls.filter(|calls| calls.mode != Mode::Off);
+        let sets = sets.filter(|sets| !sets.set.is_empty());
+        Ok((calls.is_some() || sets.is_some()).then_some(Questions { calls, sets, scopes }))
+    }
+
+    /// Whether an approve waits for the answers about calls.
+    pub(crate) fn held(&self) -> bool {
+        self.calls.as_ref().is_some_and(|calls| calls.mode == Mode::Held)
+    }
+
+    /// Whether the file at `path` is read for a question.
+    pub(crate) fn reads(&self, path: &str) -> bool {
+        self.calls.as_ref().is_some_and(|calls| calls.reads(path))
+            || self.scopes.as_ref().is_some_and(|scopes| scopes.reads(path))
+    }
+
+    /// The words of the question `name`.
+    pub(crate) fn text(&self, name: &QuestionName) -> Option<&str> {
+        let of_calls = self.calls.as_ref().and_then(|calls| calls.question.get(name));
+        let mut of_sets = self
+            .sets
+            .iter()
+            .flat_map(|sets| &sets.set)
+            .flat_map(|set| &set.question);
+        of_calls
+            .or_else(|| {
+                of_sets
+                    .find(|question| question.name == *name)
+                    .map(|question| &question.text)
+            })
+            .map(String::as_str)
+    }
+
+    /// How many questions a change of `lines` added and removed lines is asked at one time; none for no limit.
+    pub(crate) fn at_once(&self, lines: u64) -> Option<usize> {
+        let AtOnce {
+            small,
+            large,
+            lines: from,
+        } = self.sets.as_ref()?.asked_at_once;
+        Some(if lines < from { small } else { large })
+    }
+
+    /// What the change of `files` is asked: about each call first, then the sets that fit it.
+    pub(crate) fn points(&self, files: &[ChangedFile<'_>]) -> Vec<AskedPoint> {
+        let calls = self.calls.iter().flat_map(|settings| {
+            let calls = files.iter().flat_map(|file| settings.calls(file));
+            calls.map(|call| AskedPoint {
+                set: SetName::calls(),
+                questions: settings.asks(&call.kind).to_vec(),
+                place: call.into(),
+            })
+        });
+        let mut points: Vec<AskedPoint> = calls.collect();
+        let touched = self
+            .scopes
+            .as_ref()
+            .map(|scopes| scopes.scopes(files))
+            .unwrap_or_default();
+        let sets = self.sets.iter().flat_map(|sets| &sets.set);
+        points.extend(sets.filter_map(|set| {
+            Some(AskedPoint {
+                set: set.name.clone(),
+                questions: set.question.iter().map(|question| question.name.clone()).collect(),
+                place: set.fits(&touched)?,
+            })
+        }));
+        points
+    }
+}
+
+impl QuestionSets {
+    /// Refuses what a set can't mean beside the others, the questions of `calls` and `scopes`.
+    fn check(&self, calls: Option<&OutsideCalls>, scopes: Option<&Scopes>) -> Result<(), QuestionsError> {
+        let of_calls = calls.iter().flat_map(|calls| &calls.question);
+        let (mut names, mut texts): (HashSet<&QuestionName>, HashSet<&str>) =
+            of_calls.map(|(name, text)| (name, text.trim())).unzip();
+        let mut sets = HashSet::from([SetName::calls()]);
+        for set in &self.set {
+            if !sets.insert(set.name.clone()) {
+                return Err(QuestionsError::SameSet(set.name.clone()));
+            }
+            if set.any != set.scopes.is_empty() {
+                return Err(QuestionsError::When(set.name.clone()));
+            }
+            let held = |scope: &&ScopeName| scopes.is_some_and(|scopes| scopes.holds(scope));
+            if let Some(scope) = set.scopes.iter().find(|scope| !held(scope)) {
+                return Err(QuestionsError::NoScope {
+                    set: set.name.clone(),
+                    scope: scope.clone(),
+                });
+            }
+            for question in &set.question {
+                if !names.insert(&question.name) || !texts.insert(question.text.trim()) {
+                    return Err(QuestionsError::Twice {
+                        set: set.name.clone(),
+                        question: question.name.clone(),
+                    });
+                }
+            }
+        }
+        Ok(())
+    }
+}
+
+impl QuestionSet {
+    /// The change as this set asks about it, by the lines of `touched` in its scopes; none where it doesn't fit.
+    fn fits(&self, touched: &[Touched]) -> Option<AskedPlace> {
+        let mine: Vec<&Touched> = touched
+            .iter()
+            .filter(|line| self.scopes.contains(&line.scope))
+            .collect();
+        if mine.is_empty() && !self.any {
+            return None;
+        }
+        let scopes = self
+            .scopes
+            .iter()
+            .filter(|scope| mine.iter().any(|line| line.scope == **scope));
+        let lines: IndexSet<TouchedLine> = mine
+            .iter()
+            .map(|touched| TouchedLine {
+                id: touched.id.clone(),
+                line: touched.line,
+            })
+            .collect();
+        Some(AskedPlace::Change {
+            scopes: scopes.cloned().collect(),
+            lines: lines.len(),
+            touched: lines.into_iter().collect(),
+        })
+    }
+}

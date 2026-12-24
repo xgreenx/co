@@ -26,7 +26,7 @@ use co_messages::doubles::{NoSecret, Unasked};
 use co_messages::envelope::{Kind, MergeAsk, MessageId, Outgoing, ReadRoute, SendRoute, SentTo};
 use co_messages::members::{Reach, Staff};
 use co_messages::messages::mailroom::{History, Mailroom};
-use co_messages::messages::record::{Awaited, Ending, Record, RunNow, Until, Wake};
+use co_messages::messages::record::{Awaited, Ending, Record, RunNow, Settling, Until, Wake};
 use co_messages::messages::room::Room;
 use co_messages::msg::awaited::{Blockers, Following};
 use co_messages::msg::delivered::Deliveries;
@@ -1334,7 +1334,7 @@ fn a_park_returns_the_ask_at_its_moment_its_awaited_answer_or_its_pr_s_settle() 
     desk.resolved(OTHER, re);
     assert_eq!(desk.open(ME), [lead_s(waits, desk.at())]);
 
-    assert!(desk.room.settle(&pr, desk.at(), None).expect("a settle"));
+    assert!(desk.room.settle(&pr, desk.at(), Settling::Closed).expect("a settle"));
     assert_eq!(desk.open(ME), [lead_s(waits, desk.at()), lead_s(settles, desk.at())]);
 
     desk.wind(SignedDuration::from_hours(1));

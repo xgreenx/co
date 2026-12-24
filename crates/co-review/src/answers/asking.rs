@@ -9,6 +9,7 @@ use co_github::GitHub;
 use co_store::called::called;
 use co_store::store::{ReadStore, Store};
 use co_store::task::Tasks as _;
+use indexmap::IndexSet;
 use serde::Serialize;
 
 use super::given::Says;
@@ -17,7 +18,8 @@ use super::{
     Judged, Judgement, Question, RowBody, SetName, Standing, Waiting,
 };
 use crate::company::{Company, CompanyError};
-use crate::outside::{CallId, ChangedFile, Mode, OutsideCalls, QuestionName};
+use crate::outside::{CallId, ChangedFile, OutsideCalls, QuestionName};
+use crate::sets::Questions;
 use crate::verdict::Judgment;
 
 /// A pull request at the head its change is asked about, on the task that links it.
@@ -56,35 +58,50 @@ impl<'a, G: GitHub> HeadTexts<'a, G> {
         Ok(self.read.get(file).and_then(Option::as_deref))
     }
 
-    /// What the change asks at the head, with the answers of `log` whose shown line is gone from it.
-    fn asked(&mut self, settings: &OutsideCalls, log: &AnswerLog) -> Result<AskedHere, CompanyError> {
+    /// What the change asks at the head, with the answers of `log` that end there.
+    fn asked(&mut self, questions: &Questions, log: &AnswerLog) -> Result<AskedHere, CompanyError> {
         let mut asked = AskedHere::default();
         let Some(files) = self.github.whole_files(self.at.pr)? else {
             asked.unread.push("the files past the end of GitHub's list".to_owned());
             return Ok(asked);
         };
-        let read = files
+        let mut read = Vec::new();
+        for file in files
             .iter()
-            .filter(|file| file.status != "removed" && file.moved().is_none() && settings.reads(&file.filename));
-        for file in read {
+            .filter(|file| file.moved().is_none() && questions.reads(&file.filename))
+        {
             let path = file.filename.as_str();
-            let (Some(patch), Some(text)) = (file.patch.as_deref(), self.text(path)?) else {
-                asked.unread.push(path.to_owned());
-                continue;
+            // A file that the change removes has no text at the head.
+            let removed = file.status == "removed";
+            let text = match removed {
+                true => Some(String::new()),
+                false => self.text(path)?.map(str::to_owned),
             };
-            for call in settings.calls(&ChangedFile { path, patch, text }) {
-                asked.points.push(AskedPoint {
-                    set: SetName::calls(),
-                    questions: settings.asks(&call.kind).to_vec(),
-                    place: call.into(),
-                });
+            match (file.patch.as_deref(), text) {
+                (Some(patch), Some(text)) => read.push((path, patch, text)),
+                _ if removed => {}
+                _ => asked.unread.push(path.to_owned()),
             }
         }
+        let read: Vec<ChangedFile<'_>> = read
+            .iter()
+            .map(|(path, patch, text)| ChangedFile { path, patch, text })
+            .collect();
+        asked.points = questions.points(&read);
+        for AskedPoint { set, place, .. } in &mut asked.points {
+            place.keep_new(&log.touched(set));
+        }
+        asked.limit = questions.at_once(files.iter().map(|file| file.changes).sum());
         for (question, (grounds, _)) in log.answers(self.at.sha) {
-            if let Grounds::Shown { at, .. } = grounds
-                && asked.points.iter().any(|point| point.place.id == question.place)
-                && !self.text(&at.file)?.is_some_and(|text| at.stands_in(text))
-            {
+            let same = |point: &&AskedPoint| point.set == question.set && point.place.id() == question.place;
+            let Some(point) = asked.points.iter().find(same) else {
+                continue;
+            };
+            let gone = match grounds {
+                Grounds::Shown { at, .. } => !self.text(&at.file)?.is_some_and(|text| at.stands_in(text)),
+                Grounds::Cannot(_) => false,
+            };
+            if gone || !point.place.touched().is_empty() {
                 asked.lost.push(question.clone());
             }
         }
@@ -116,21 +133,21 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
     }
 
     /// The settings of the questions; none where no build file holds them or they are off.
-    fn questions_asked(&self) -> Result<Option<OutsideCalls>, CompanyError> {
-        Ok(OutsideCalls::of(self.build)?.filter(|settings| settings.mode != Mode::Off))
+    fn questions_asked(&self) -> Result<Option<Questions>, CompanyError> {
+        Ok(Questions::of(self.build)?)
     }
 
     /// The answers' log of the pull request, and what its head asks where no line of it says so yet.
     fn asked_at<G: GitHub>(
         &self,
         texts: &mut HeadTexts<'_, G>,
-        settings: &OutsideCalls,
+        questions: &Questions,
     ) -> Result<(AnswerLog, Option<AskedHere>), CompanyError> {
         let AskedAt { task_id, pr, sha } = texts.at;
         let log = AnswerLog::of(self.store.as_ref(), task_id, pr)?;
         let asked = match log.at(sha) {
             Some(_) => None,
-            None => Some(texts.asked(settings, &log)?),
+            None => Some(texts.asked(questions, &log)?),
         };
         Ok((log, asked))
     }
@@ -138,10 +155,10 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
     /// Why the change at `at` can't merge yet: an answer its reviewer has not judged. None unless the settings hold
     /// approves back.
     pub(crate) fn unjudged(&self, github: &impl GitHub, at: AskedAt<'_>) -> Result<Option<String>, CompanyError> {
-        let Some(settings) = self.questions_asked()?.filter(|settings| settings.mode == Mode::Held) else {
+        let Some(questions) = self.questions_asked()?.filter(Questions::held) else {
             return Ok(None);
         };
-        let (mut log, asked) = self.asked_at(&mut HeadTexts::new(github, at), &settings)?;
+        let (mut log, asked) = self.asked_at(&mut HeadTexts::new(github, at), &questions)?;
         log.0.extend(asked.map(|asked| self.row(at, RowBody::Asked(asked))));
         let waits = log.at(at.sha).and_then(|head| head.waits());
         Ok(waits.map(|waits| match waits {
@@ -171,9 +188,9 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
 
 impl Company<'_, Store> {
     /// What the change at `at` is asked, from its log or from GitHub, and then in its log.
-    fn ask<G: GitHub>(&self, texts: &mut HeadTexts<'_, G>, settings: &OutsideCalls) -> Result<AskedHead, CompanyError> {
+    fn ask<G: GitHub>(&self, texts: &mut HeadTexts<'_, G>, questions: &Questions) -> Result<AskedHead, CompanyError> {
         let at = texts.at;
-        if let (_, Some(asked)) = self.asked_at(texts, settings)? {
+        if let (_, Some(asked)) = self.asked_at(texts, questions)? {
             self.store.write(|write| {
                 // Another command may have asked at this head since.
                 if AnswerLog::of(&*write, at.task_id, at.pr)?.at(at.sha).is_none() {
@@ -200,22 +217,24 @@ impl Company<'_, Store> {
     }
 
     /// What the author of the pull request at `at` is asked, once `given` is recorded: only the author answers. Empty
-    /// where no questions are on. In `told` a head that can't be asked is a line of it, unless `given` would be lost.
+    /// where no questions are on. The questions past the limit come with `all`. In `told` a head that can't be asked is
+    /// a line of it, unless `given` would be lost.
     pub fn ask_author(
         &self,
         github: &impl GitHub,
         at: AskedAt<'_>,
         given: Option<&GivenAnswers>,
+        all: bool,
     ) -> Result<String, CompanyError> {
-        let Some(settings) = self.questions_asked()? else {
+        let Some(questions) = self.questions_asked()? else {
             return match given {
                 Some(_) => Err(Refusal::new("no questions are on, so no answer is recorded.").into()),
                 None => Ok(String::new()),
             };
         };
         let mut texts = HeadTexts::new(github, at);
-        let mut head = match self.ask(&mut texts, &settings) {
-            Err(why) if settings.mode == Mode::Told && given.is_none() => return Ok(NotAsked(&why).to_string()),
+        let mut head = match self.ask(&mut texts, &questions) {
+            Err(why) if !questions.held() && given.is_none() => return Ok(NotAsked(&why).to_string()),
             asked => asked?,
         };
         if let Some(given) = given {
@@ -249,8 +268,9 @@ impl Company<'_, Store> {
         let asked = AskedOfAuthor {
             task_id: at.task_id,
             pr: at.pr,
-            settings: &settings,
+            questions: &questions,
             head: &head,
+            all,
         };
         Ok(asked.to_string())
     }
@@ -259,7 +279,10 @@ impl Company<'_, Store> {
     /// where a review group is the auditor's alone, else a developer that isn't the author. The verdict records its
     /// judgements. Nothing for any other verdict, and for one that does not stand at the live head.
     pub fn weigh(&self, github: &impl GitHub, asked: &Judgment<'_>) -> Result<Weighed, CompanyError> {
-        let Some(settings) = self.questions_asked()? else {
+        let Some(questions) = self.questions_asked()? else {
+            return Ok(Weighed::default());
+        };
+        let Some(calls) = &questions.calls else {
             return Ok(Weighed::default());
         };
         let (Some(pr), Some(sha)) = (asked.subject.pull_request(), asked.sha) else {
@@ -292,8 +315,8 @@ impl Company<'_, Store> {
             pr,
             sha,
         };
-        let mut head = match self.ask(&mut HeadTexts::new(github, at), &settings) {
-            Err(why) if settings.mode == Mode::Told => {
+        let mut head = match self.ask(&mut HeadTexts::new(github, at), &questions) {
+            Err(why) if !questions.held() => {
                 return Ok(Weighed {
                     said: NotAsked(&why).to_string(),
                     ..Weighed::default()
@@ -342,9 +365,10 @@ impl Company<'_, Store> {
         let lists = Lists {
             head: &head,
             waits: &waits,
-            settings: &settings,
+            calls,
+            questions: &questions,
         };
-        if settings.mode == Mode::Told {
+        if !questions.held() {
             weighed.said = format!("{}not held up: {lists}", weighed.said);
             return Ok(weighed);
         }
@@ -395,20 +419,20 @@ impl fmt::Display for NotAsked<'_> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         writeln!(
             f,
-            "not asked about its calls to other services, and no judgement of them is recorded: {}",
+            "no question about this change is asked, and no judgement of its answers is recorded: {}",
             self.0
         )
     }
 }
 
-/// The files nobody read for calls, a line each.
+/// The files nobody read for the questions, a line each.
 struct Unread<'h>(&'h [String]);
 
 impl fmt::Display for Unread<'_> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         self.0
             .iter()
-            .try_for_each(|file| writeln!(f, "not read for calls: {file}, GitHub gives no patch"))
+            .try_for_each(|file| writeln!(f, "not read for the questions: {file}, GitHub gives no patch"))
     }
 }
 
@@ -422,7 +446,8 @@ impl AskedHead {
 struct Lists<'h> {
     head: &'h AskedHead,
     waits: &'h Waiting,
-    settings: &'h OutsideCalls,
+    calls: &'h OutsideCalls,
+    questions: &'h Questions,
 }
 
 impl fmt::Display for Lists<'_> {
@@ -437,12 +462,12 @@ impl fmt::Display for Lists<'_> {
             Waiting::Unjudged(_) => writeln!(
                 f,
                 "judge each answer with \"answers\" in the findings file: held, or the number of a finding.\n{}\n",
-                self.settings.reviewer.trim()
+                self.calls.reviewer.trim()
             )?,
         }
         if let Waiting::Unjudged(open) = self.waits {
             Texts {
-                settings: self.settings,
+                questions: self.questions,
                 open,
             }
             .fmt(f)?;
@@ -486,14 +511,15 @@ impl fmt::Display for Lists<'_> {
 
 /// The text of each question in `open`, a line each.
 struct Texts<'h> {
-    settings: &'h OutsideCalls,
+    questions: &'h Questions,
     open: &'h [Question],
 }
 
 impl fmt::Display for Texts<'_> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        for (name, text) in &self.settings.question {
-            if self.open.iter().any(|question| question.question == *name) {
+        let names: IndexSet<&QuestionName> = self.open.iter().map(|question| &question.question).collect();
+        for name in names {
+            if let Some(text) = self.questions.text(name) {
                 writeln!(f, "{name}: {text}")?;
             }
         }
@@ -523,40 +549,56 @@ struct Blank<'h> {
 struct AskedOfAuthor<'h> {
     task_id: &'h str,
     pr: &'h PullRequestRef,
-    settings: &'h OutsideCalls,
+    questions: &'h Questions,
     head: &'h AskedHead,
+    /// Whether the questions past the limit are printed too.
+    all: bool,
 }
 
 impl fmt::Display for AskedOfAuthor<'_> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         self.head.unread().fmt(f)?;
         let open = self.head.questions(|standing| *standing == Standing::Open);
+        let (later, open): (Vec<_>, Vec<_>) = open
+            .into_iter()
+            .partition(|question| !self.all && self.head.is_later(question));
+        let later = Later {
+            task_id: self.task_id,
+            pr: self.pr,
+            names: later.iter().map(|question| &question.question).collect(),
+        };
         if open.is_empty() {
-            return match self.head.points.is_empty() {
-                true => Ok(()),
-                false => writeln!(f, "each question on {} is answered.", self.pr),
-            };
+            if !self.head.points.is_empty() {
+                writeln!(f, "each question on {} is answered.", self.pr)?;
+            }
+            return later.fmt(f);
         }
-        let example = &self.settings.example;
-        writeln!(
-            f,
-            "{}\n\nExample, {} for {}:\n  {}\n  not: {}\n  {}\n",
-            self.settings.author.trim(),
-            example.question,
-            example.call,
-            example.good,
-            example.bad,
-            example.why
-        )?;
+        let of_calls = |question: &Question| question.set == SetName::calls();
+        if let Some(calls) = self.questions.calls.as_ref().filter(|_| open.iter().any(of_calls)) {
+            let example = &calls.example;
+            writeln!(
+                f,
+                "{}\n\nExample, {} for {}:\n  {}\n  not: {}\n  {}\n",
+                calls.author.trim(),
+                example.question,
+                example.call,
+                example.good,
+                example.bad,
+                example.why
+            )?;
+        }
+        if let Some(sets) = self.questions.sets.as_ref().filter(|_| !open.iter().all(of_calls)) {
+            writeln!(f, "{}\n", sets.author.trim())?;
+        }
         Texts {
-            settings: self.settings,
+            questions: self.questions,
             open: &open,
         }
         .fmt(f)?;
         let mut blanks: Vec<Blank<'_>> = Vec::new();
         for (number, (place, questions)) in (1..).zip(&self.head.points) {
             let mut names = Vec::new();
-            for (question, _) in questions.iter().filter(|(_, standing)| *standing == Standing::Open) {
+            for (question, _) in questions.iter().filter(|(question, _)| open.contains(question)) {
                 names.push(question.question.to_string());
                 match blanks
                     .iter_mut()
@@ -589,6 +631,31 @@ impl fmt::Display for AskedOfAuthor<'_> {
             self.task_id,
             self.pr,
             blanks.join(",\n")
+        )?;
+        later.fmt(f)
+    }
+}
+
+/// The open questions past the limit, by their names; nothing for none.
+struct Later<'h> {
+    task_id: &'h str,
+    pr: &'h PullRequestRef,
+    names: IndexSet<&'h QuestionName>,
+}
+
+impl fmt::Display for Later<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        if self.names.is_empty() {
+            return Ok(());
+        }
+        let names: Vec<String> = self.names.iter().map(|name| name.to_string()).collect();
+        writeln!(
+            f,
+            "{} more not asked: {}. `co pr link {} {} --all` prints them.",
+            names.len(),
+            names.join(", "),
+            self.task_id,
+            self.pr
         )
     }
 }

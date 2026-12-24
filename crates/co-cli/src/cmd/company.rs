@@ -718,6 +718,9 @@ pub enum PrArgs {
         /// Your answers to the questions the link printed, a JSON file of the list it printed; - reads standard input.
         #[arg(long)]
         answers: Option<BodyFile>,
+        /// Print the questions past the limit too.
+        #[arg(long)]
+        all: bool,
     },
     /// Add an importance's review groups to a PR, by what it touches (team lead): security for auth, proofs, keys or
     /// outside input; design for several modules or a public interface; performance for a hot path or a limit table.
@@ -1035,6 +1038,7 @@ impl PrArgs {
                 head,
                 branch,
                 answers,
+                all,
             } => {
                 let answers = answers.as_ref().map(BodyFile::read).transpose()?;
                 let answers: Option<GivenAnswers> = answers
@@ -1053,7 +1057,8 @@ impl PrArgs {
                             pr: &url,
                             sha: &sha,
                         };
-                        post.ask_author(co, github.as_ref(), at, answers.as_ref())?;
+                        let asked = co.ask_author(github.as_ref(), at, answers.as_ref(), all)?;
+                        post.out.print(asked)?;
                     }
                     return Ok(());
                 }
@@ -1114,7 +1119,8 @@ impl PrArgs {
                     pr: &url,
                     sha: &sha,
                 };
-                post.ask_author(co, github.as_ref(), at, answers.as_ref())?;
+                let asked = co.ask_author(github.as_ref(), at, answers.as_ref(), all)?;
+                post.out.print(asked)?;
             }
             PrArgs::Hold { url, reason } => {
                 let hold = HoldPr { pr: url, reason };
@@ -1327,17 +1333,6 @@ impl Post<'_, '_> {
             merge: None,
         };
         Ok(ask::<SendRoute>(self.place.daemon()?, &outgoing, ANSWER)?)
-    }
-
-    /// Records `given` as the author's answers and prints what the change at `at` still asks.
-    fn ask_author(
-        &mut self,
-        co: &Company<'_>,
-        github: &impl GitHub,
-        at: AskedAt<'_>,
-        given: Option<&GivenAnswers>,
-    ) -> Result<(), Refusal> {
-        self.out.print(co.ask_author(github, at, given)?)
     }
 
     /// Sends `text` to `member` as `kind` and prints who got it.
