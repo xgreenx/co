@@ -166,6 +166,7 @@ export function clouds({ sun, time }) {
   let closed = false
   return {
     object,
+    tile: tile.texture,
     /** @param {WebGLRenderer} renderer @param {number} side of the tile, px */
     async paint(renderer, side) {
       tile.setSize(side, side)
