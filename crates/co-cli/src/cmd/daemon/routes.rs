@@ -549,6 +549,7 @@ impl<'d> Routes<'d> {
             store: store.clone(),
             staff: self.staff.clone(),
             screens: self.screens.clone(),
+            build: self.daemon.build.clone(),
         };
         let rows = TaskPlan {
             store: store.clone(),

@@ -56,7 +56,10 @@ export type Step =
 export interface Row {
   /** The first word of its label. */
   id: string | null
+  /** Its name. */
   label: string | null
+  /** The first sentence on it, where that is short. */
+  says: string | null
   owners: string[]
   /** The role it is free for. */
   free_for: string | null
@@ -73,6 +76,8 @@ export interface PlanRow {
   /** The first word of its label, with `~2` behind it for the second row of that word. */
   id: string | null
   label: string | null
+  /** All that its label says. */
+  text: string | null
   owners: string[]
   /** Since when the member that took it holds it; none where the plan names its owner itself. */
   taken: string | null

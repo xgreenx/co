@@ -254,6 +254,7 @@ impl Company {
         let build = company.home.path().join("build");
         fs::create_dir(&build)?;
         fs::write(build.join("page.toml"), "unnamed = []\n")?;
+        fs::write(build.join("projects.toml"), "shop = [\"acme/shop\"]\n")?;
         company.hire()?;
         for (n, task) in TASKS.iter().enumerate() {
             company.open(task, n)?;
@@ -541,6 +542,7 @@ impl Company {
         let route = OpenTasks {
             staff: Arc::new(KeptStaff::of(Arc::clone(&store))),
             screens: Arc::new(Open(Build::at(self.home.path().join("build")))),
+            build: Build::at(self.home.path().join("build")),
             store,
         };
         Ok(route.serve(())?)

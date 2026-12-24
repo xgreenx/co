@@ -17,6 +17,7 @@ export const tasks: Tasks = {
         {
           "id": "Calendar",
           "label": "Calendar: days without delivery",
+          "says": null,
           "owners": [
             "dev-1"
           ],
@@ -26,6 +27,7 @@ export const tasks: Tasks = {
         {
           "id": "Basket",
           "label": "Basket: seeds by weight",
+          "says": null,
           "owners": [
             "dev-2",
             "rev-1"
@@ -36,6 +38,7 @@ export const tasks: Tasks = {
         {
           "id": "Receipt",
           "label": "Receipt",
+          "says": null,
           "owners": [],
           "free_for": "developer",
           "on_hold": null
@@ -43,6 +46,7 @@ export const tasks: Tasks = {
         {
           "id": "Search",
           "label": "Search",
+          "says": null,
           "owners": [],
           "free_for": "developer",
           "on_hold": null
@@ -50,6 +54,7 @@ export const tasks: Tasks = {
         {
           "id": "Labels",
           "label": "Labels",
+          "says": null,
           "owners": [],
           "free_for": "developer",
           "on_hold": null
@@ -57,6 +62,7 @@ export const tasks: Tasks = {
         {
           "id": "Opening",
           "label": "Opening",
+          "says": null,
           "owners": [],
           "free_for": "developer",
           "on_hold": null
@@ -64,6 +70,7 @@ export const tasks: Tasks = {
         {
           "id": "Stock",
           "label": "Stock",
+          "says": null,
           "owners": [],
           "free_for": "developer",
           "on_hold": null
@@ -111,6 +118,7 @@ export const tasks: Tasks = {
         {
           "id": "Stops",
           "label": "Stops: the next three buses",
+          "says": null,
           "owners": [
             "rev-1"
           ],
@@ -120,6 +128,7 @@ export const tasks: Tasks = {
         {
           "id": "Routes",
           "label": "Routes",
+          "says": null,
           "owners": [],
           "free_for": "developer",
           "on_hold": null
@@ -127,6 +136,7 @@ export const tasks: Tasks = {
         {
           "id": "Delays",
           "label": "Delays",
+          "says": null,
           "owners": [],
           "free_for": "developer",
           "on_hold": null
@@ -134,6 +144,7 @@ export const tasks: Tasks = {
         {
           "id": "Holidays",
           "label": "Holidays",
+          "says": null,
           "owners": [],
           "free_for": "developer",
           "on_hold": null
@@ -141,6 +152,7 @@ export const tasks: Tasks = {
         {
           "id": "Night",
           "label": "Night",
+          "says": null,
           "owners": [],
           "free_for": "developer",
           "on_hold": null
@@ -148,6 +160,7 @@ export const tasks: Tasks = {
         {
           "id": "Map",
           "label": "Map",
+          "says": null,
           "owners": [],
           "free_for": "developer",
           "on_hold": null
@@ -155,6 +168,7 @@ export const tasks: Tasks = {
         {
           "id": "Screen",
           "label": "Screen",
+          "says": null,
           "owners": [],
           "free_for": "developer",
           "on_hold": null
@@ -162,6 +176,7 @@ export const tasks: Tasks = {
         {
           "id": "Sound",
           "label": "Sound",
+          "says": null,
           "owners": [],
           "free_for": "developer",
           "on_hold": null
@@ -169,6 +184,7 @@ export const tasks: Tasks = {
         {
           "id": "Tickets",
           "label": "Tickets",
+          "says": null,
           "owners": [],
           "free_for": "developer",
           "on_hold": null
@@ -176,6 +192,7 @@ export const tasks: Tasks = {
         {
           "id": "Colours",
           "label": "Colours",
+          "says": null,
           "owners": [],
           "free_for": "developer",
           "on_hold": null
@@ -183,6 +200,7 @@ export const tasks: Tasks = {
         {
           "id": "Print",
           "label": "Print",
+          "says": null,
           "owners": [],
           "free_for": "developer",
           "on_hold": null
@@ -246,6 +264,7 @@ export const tasks: Tasks = {
         {
           "id": "Scans",
           "label": "Scans: sorted by year",
+          "says": null,
           "owners": [],
           "free_for": "developer",
           "on_hold": null
@@ -253,6 +272,7 @@ export const tasks: Tasks = {
         {
           "id": "Names",
           "label": "Names",
+          "says": null,
           "owners": [],
           "free_for": "developer",
           "on_hold": null
@@ -260,6 +280,7 @@ export const tasks: Tasks = {
         {
           "id": "Paper",
           "label": "Paper",
+          "says": null,
           "owners": [],
           "free_for": "developer",
           "on_hold": null

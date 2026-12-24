@@ -1,10 +1,11 @@
-// The orbits in words: each task and the orbit it is on. Another choice shows what would follow; nothing is saved.
+// The orbits in words: each task and the orbit it is on. Another choice moves the task at once and shows what follows.
 
 import { called, el } from './dom.js'
 import { after, firstTasks, ORBITS } from './orbits.js'
 import { waiting } from './waiting.js'
 
-/** @import { Orbit, Parts, Task } from './answers.js' */
+/** @import { Orbit, Parts, Task, Word } from './answers.js' */
+/** @import { Went } from './say/sending.js' */
 
 /** The heading of the tasks that are on no orbit. */
 const UNPLACED = 'Not placed yet'
@@ -13,14 +14,29 @@ const UNPLACED = 'Not placed yet'
 const named = (orbit) => ORBITS.find(([one]) => one === orbit)?.[1] ?? UNPLACED
 
 /**
+ * A move and how far it is. `said`: the word that it was written down as, none for one that can't be undone.
+ * @typedef {{
+ *   id: string, name: string, from: Orbit | null, to: Orbit | null, switches: [string, Task][],
+ *   is: 'going' | 'said' | 'refused' | 'lost', why?: string, said?: string, again?: () => Promise<Went>,
+ * }} Move
+ */
+
+/**
  * @param {HTMLElement} place
  * @param {(task: string) => void} open
+ * @param {(word: Word, files: []) => Promise<Went>} send
  */
-export function priorities(place, open) {
+export function priorities(place, open, send) {
   /** @type {Parts} */
   let parts = {}
-  /** The orbits tried, by task, the latest last. @type {Map<string, Orbit>} */
-  const tried = new Map()
+  /** The orbits of the tasks he moved, until the answers have them, the latest last. @type {Map<string, Orbit | null>} */
+  const moved = new Map()
+  /** The moves that were written down, or may have been, since the tasks were last read. @type {Set<Move>} */
+  const written = new Set()
+  /** The latest move. @type {Move | undefined} */
+  let last
+  /** One word goes after the other, so the latest choice is the one that stands. @type {Promise<void>} */
+  let line = Promise.resolve()
   /** @type {Map<string, ReturnType<typeof make>>} */
   const drawn = new Map()
 
@@ -36,9 +52,52 @@ export function priorities(place, open) {
   const undo = el('button', 'button', 'Undo')
   undo.type = 'button'
   undo.addEventListener('click', () => {
-    tried.clear()
-    draw()
+    const move = last
+    if (move?.again) return go(move, move.again)
+    if (!move?.said) return
+    const { id, name, from, to, said: word } = move
+    start(id, name, to, from, { says: 'undo', word })
   })
+
+  /**
+   * Shows the task on its new orbit and sends the word that puts it there.
+   * @param {string} id @param {string} name @param {Orbit | null} from @param {Orbit | null} to @param {Word} word
+   */
+  function start(id, name, from, to, word) {
+    // The next move takes the button that sends an unanswered one again, so that task goes back to where the answers have it.
+    if (last?.is === 'lost') moved.delete(last.id)
+    const real = parts.tasks?.tasks ?? []
+    const before = firstTasks(after(real, moved))
+    moved.delete(id)
+    moved.set(id, to)
+    const switches = [...firstTasks(after(real, moved))].filter(([member, first]) => before.get(member)?.id !== first.id)
+    go({ id, name, from, to, switches, is: 'going' }, () => send(word, []))
+  }
+
+  /** @param {Move} move @param {() => Promise<Went>} sends */
+  function go(move, sends) {
+    last = move
+    move.is = 'going'
+    move.again = undefined
+    draw()
+    line = line.then(sends).then((went) => {
+      if ('refused' in went) {
+        Object.assign(move, { is: 'refused', why: went.refused })
+        // A later choice for the same task stands.
+        if (moved.get(move.id) === move.to) moved.delete(move.id)
+      } else if ('said' in went) {
+        Object.assign(move, { is: 'said', said: went.said.undoable ? went.said.id : undefined })
+        written.add(move)
+      } else {
+        Object.assign(move, { is: 'lost', again: went.again })
+        // It may have been written down all the same: the next answers say it.
+        written.add(move)
+      }
+      // What went wrong is told, also once he has moved another task.
+      if (move.is !== 'said' && last?.id !== move.id) last = move
+      draw()
+    })
+  }
   const follows = el('aside', 'follows', said, undo)
   const note = el('p', 'none quiet')
   place.append(list, follows, note)
@@ -56,9 +115,8 @@ export function priorities(place, open) {
     choice.addEventListener('change', () => {
       const orbit = ORBITS.find(([one]) => one === choice.value)?.[0]
       const task = parts.tasks?.tasks.find((one) => one.id === id)
-      tried.delete(id)
-      if (orbit && orbit !== task?.orbit) tried.set(id, orbit)
-      draw()
+      const from = moved.get(id) ?? task?.orbit ?? null
+      if (task && orbit && orbit !== from) start(id, called(task), from, orbit, { says: 'orbit', task: id, to: orbit })
       // The row now stands in another list, which takes the focus from it.
       choice.focus({ preventScroll: true })
     })
@@ -68,11 +126,7 @@ export function priorities(place, open) {
   function draw() {
     const { tasks, waits } = parts
     const real = tasks?.tasks ?? []
-    for (const [id, orbit] of tried) {
-      const task = real.find((one) => one.id === id)
-      if (!task || task.orbit === orbit) tried.delete(id)
-    }
-    const shown = after(real, tried)
+    const shown = after(real, moved)
     for (const [id, { row }] of drawn) {
       if (!shown.some((task) => task.id === id)) {
         row.remove()
@@ -88,16 +142,15 @@ export function priorities(place, open) {
         drawn.set(task.id, made)
         const { row, name, signs, choice, unplaced } = made
         const asks = waiting(waits).filter((wait) => wait.task === task.id).length
-        const was = real.find((one) => one.id === task.id)?.orbit ?? null
+        const was = real.find((one) => one.id === task.id)?.orbit
         name.textContent = called(task)
         signs.textContent = [
-          ...(tried.has(task.id) ? [`was: ${named(was)}`] : []),
           ...(asks ? [`${asks} ${asks === 1 ? 'waits' : 'wait'} on you`] : []),
           ...(task.rows.some(({ owners }) => owners.length) ? [] : ['nobody on it']),
         ].join(' · ')
-        row.classList.toggle('moved', tried.has(task.id))
+        row.classList.toggle('moved', last?.id === task.id && last.is !== 'refused')
         // A task that was placed once can't become one that never was.
-        if (was) unplaced.remove()
+        if (was || task.orbit) unplaced.remove()
         else choice.prepend(unplaced)
         choice.value = task.orbit ?? ''
         choice.ariaLabel = `Orbit of ${called(task)}`
@@ -112,43 +165,47 @@ export function priorities(place, open) {
         ? 'The tasks have no answer now.'
         : 'Reading the tasks…'
     follows.hidden = !real.length
-    const words = real.length ? consequences(real, shown) : []
+    const words = real.length ? consequences() : []
     // Words that stay the same are not spoken again.
     if (words.map((one) => one.textContent).join() !== [...said.children].map((one) => one.textContent).join())
       said.replaceChildren(...words)
-    undo.hidden = !tried.size
-    undo.textContent = tried.size > 1 ? 'Undo all' : 'Undo'
+    undo.hidden = !last?.said && !last?.again
+    undo.disabled = last?.is === 'going'
+    undo.textContent = last?.again ? 'Send it again' : 'Undo'
   }
 
-  /**
-   * @param {Task[]} real
-   * @param {Task[]} shown
-   */
-  function consequences(real, shown) {
-    const moved = shown.filter((task) => tried.has(task.id))
-    if (!moved.length) {
+  /** What the latest move brings. */
+  function consequences() {
+    if (!last) {
       return [
         el('h3', '', 'Give a task another orbit'),
-        el('p', 'quiet', 'Here you see who would switch. Nothing is saved.'),
+        el('p', 'quiet', 'It moves at once, and here you see who switches.'),
       ]
     }
-    const before = firstTasks(after(real, new Map()))
-    const switches = [...firstTasks(shown)].filter(([member, first]) => before.get(member)?.id !== first.id)
+    const { name, to, is, why, switches } = last
+    if (is === 'refused') return [el('h3', '', `${name} was not moved`), el('p', '', why ?? '')]
     return [
-      ...moved.map((task) => el('h3', '', `${called(task)} to ${named(task.orbit)}`)),
-      el('h4', '', 'Would switch'),
+      el('h3', '', `${name} to ${named(to)}`),
+      el('p', 'quiet', { going: 'On its way…', said: 'Moved.', lost: 'No answer came. Sent again, it still counts once.' }[is]),
+      el('h4', '', 'Who switches'),
       switches.length
         ? el('ul', '', ...switches.map(([member, first]) => el('li', '', `${member} to ${called(first)}`)))
         : el('p', '', 'Nobody: everyone keeps their first task.'),
-      el('p', 'quiet', 'Reckoned from the open pieces of each member. Nothing is saved.'),
     ]
   }
 
   return {
     /** @param {Parts} next */
     update(next) {
+      if (!next.tasks) {
+        moved.clear()
+        last = undefined
+      } else if (next.tasks !== parts.tasks) {
+        // Tasks read after a move was written down say themselves where it stands.
+        for (const { id, to } of written) if (moved.get(id) === to) moved.delete(id)
+        written.clear()
+      }
       parts = next
-      if (!parts.tasks) tried.clear()
       draw()
     },
   }
