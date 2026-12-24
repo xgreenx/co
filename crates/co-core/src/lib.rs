@@ -94,7 +94,7 @@ pub use refusal::Refusal;
 pub use regex;
 pub use replace::Replace;
 pub use role::{
-    ARCHITECT, CODE_OWNER, DEVELOPER, MANAGER, PANEL, PERFORMANCE_ENGINEER, RELEASE_OPERATOR, REVIEWER,
+    ARCHITECT, CODE_OWNER, DEVELOPER, MANAGER, PANEL, PERFORMANCE_ENGINEER, RELEASE_OPERATOR, REVIEWER, RoleNames,
     SECURITY_AUDITOR, TEAM_LEAD, WATCHER,
 };
 pub use row_id::{ChatTaskId, DecisionId, NoteId, QuestionId, ReminderId, RowId, RowIdError, WordId};

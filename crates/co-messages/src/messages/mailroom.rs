@@ -16,7 +16,7 @@ use std::sync::{Arc, Mutex};
 use crate::messages::WatcherNotice;
 use crate::queue::SelfMergeSwitch;
 use co_core::details::Details;
-use co_core::{At, PullRequestRef, QuestionId, Repo, RunRef, TaskId, WATCHER, WordId};
+use co_core::{At, PullRequestRef, QuestionId, Repo, RunRef, Sha, TaskId, WATCHER, WordId};
 use co_github::Act;
 use co_store::store::CURRENT;
 use co_sys::{FileLock, OwnFolder as _};
@@ -527,13 +527,24 @@ impl Mailroom {
         lines.iter().filter(|line| !self.answered(line.id))
     }
 
-    /// The last merge line of each member naming `pr`, in the order sent, but for an answered one: its author's line
-    /// before it does not count again.
+    /// The last merge line of each member naming `pr`, in the order sent, but for an answered one, by a notice too: its
+    /// author's line before it does not count again.
     pub fn last_merge_lines(&self, pr: &PullRequestRef) -> impl Iterator<Item = &MergeLine> {
         let lines = self.index.merging.get(pr).map(Vec::as_slice).unwrap_or_default();
         let last = |at: usize, line: &MergeLine| lines.iter().skip(at + 1).all(|later| later.by != line.by);
         let lasts = lines.iter().enumerate().filter(move |&(at, line)| last(at, line));
-        lasts.map(|(_, line)| line).filter(|line| !self.answered(line.id))
+        let stands = |id| !self.answered(id) && !self.index.noted.contains(&self.index.latest(id));
+        lasts.map(|(_, line)| line).filter(move |line| stands(line.id))
+    }
+
+    /// The last merge line of each member naming each pull request, but for an answered one.
+    pub fn last_lines(&self) -> impl Iterator<Item = &MergeLine> {
+        self.index.merging.keys().flat_map(|pr| self.last_merge_lines(pr))
+    }
+
+    /// Whether the owner's list has or had a button that merges or approves `pr` at `head`.
+    pub fn was_offered(&self, pr: &PullRequestRef, head: &Sha) -> bool {
+        self.index.offered.get(pr).is_some_and(|heads| heads.contains(head))
     }
 
     /// The holds that stand on `pr`, one a member, in the order set.
@@ -542,7 +553,7 @@ impl Mailroom {
     }
 
     /// The holds that stand on the pull requests of `repo`, by pull request, each one's in the order set.
-    pub(crate) fn repo_holds(&self, repo: &Repo) -> Vec<PrHold> {
+    pub fn repo_holds(&self, repo: &Repo) -> Vec<PrHold> {
         let mut holds: Vec<_> = self.index.holds.iter().filter(|(pr, _)| pr.repo == *repo).collect();
         holds.sort_by_key(|(pr, _)| pr.number);
         holds.into_iter().flat_map(|(_, holds)| holds.clone()).collect()
@@ -1151,6 +1162,8 @@ struct Index {
     asking: bool,
     /// The messages answered.
     answered: HashSet<MessageId>,
+    /// The messages a notice answered and left open, as it does a merge line, and the asks they were handed on as.
+    noted: HashSet<MessageId>,
     /// The messages that ask one of their recipients for an answer.
     asked: HashSet<MessageId>,
     /// Each ask handed on, and the ask its hand logged: an answer to that one settles both.
@@ -1160,6 +1173,8 @@ struct Index {
     waiting: HashMap<Until, Vec<String>>,
     /// The merge lines not yet answered by their pull request's merge, by that pull request.
     merging: HashMap<PullRequestRef, Vec<MergeLine>>,
+    /// The heads whose merge or approval the owner's list ever had a button for, by their pull request, until it merged.
+    offered: HashMap<PullRequestRef, BTreeSet<Sha>>,
     /// The holds that stand, by their pull request.
     holds: HashMap<PullRequestRef, Vec<PrHold>>,
     /// The ask gate, while it stands.
@@ -1250,6 +1265,9 @@ impl Index {
                         }
                     }
                 }
+                if sent.notice {
+                    self.noted.extend(sent.follows);
+                }
                 match sent.reply {
                     Some(reply) if sent.answer => {
                         self.answered.insert(reply);
@@ -1258,6 +1276,9 @@ impl Index {
                     // A hand: the handed ask is answered when the ask it logged is, so a park waits for that one.
                     Some(reply) if self.asking => {
                         self.handed.insert(reply, sent.id);
+                        if self.noted.contains(&reply) {
+                            self.noted.insert(sent.id);
+                        }
                         self.passed(&Until::Answer(reply), Until::Answer(sent.id));
                     }
                     Some(_) | None => {}
@@ -1281,6 +1302,7 @@ impl Index {
             Record::Settled(Settled { pr, .. }) => self.came(&Until::Settled(pr.clone())),
             Record::MergeLine(line) => self.merging.entry(line.pr.clone()).or_default().push(line.clone()),
             Record::Merged(Merged { pr, .. }) => {
+                self.offered.remove(pr);
                 for line in self.merging.remove(pr).unwrap_or_default() {
                     self.closed(line.id);
                 }
@@ -1310,10 +1332,12 @@ impl Index {
                 self.last_item = self.last_item.max(item.n);
                 self.list_changes += 1;
                 self.items.insert(item.n, item.clone());
+                self.offers(item.button.as_ref());
                 self.places(item.n, item.details.as_ref());
             }
             Record::AwaitedEdited(edited) => {
                 self.list_changes += 1;
+                self.offers(edited.button.as_ref());
                 if let Some(item) = self.items.get_mut(&edited.n) {
                     edited.write_on(item);
                     self.rewritten.insert(edited.n, edited.at);
@@ -1491,6 +1515,13 @@ impl Index {
             to,
             switch: switch.clone(),
         });
+    }
+
+    /// Notes the head that `button` merges or approves.
+    fn offers(&mut self, button: Option<&Act>) {
+        if let Some(Act::Merge { pr, head, .. } | Act::Approve { pr, head }) = button {
+            self.offered.entry(pr.clone()).or_default().insert(head.clone());
+        }
     }
 
     /// Notes the task that `details` puts the item `n` in.

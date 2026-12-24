@@ -1,5 +1,6 @@
 //! The queue's folder. Each run has `<id>.json`, which says what it is; `<id>.lock`, which its process holds while it
-//! lives; `<id>.build`, which what it started holds; `<id>.log`, the output; and `<id>.out` once somebody took it out.
+//! lives; `<id>.build`, which what it started holds; `<id>.log`, the output; `<id>.waits` while
+//! its repository's script waits for a lock of its own; and `<id>.out` once somebody took it out.
 
 use std::collections::BTreeSet;
 use std::fs::{self, File, TryLockError};
@@ -224,7 +225,7 @@ impl Runs {
             return Ok(());
         }
         // Its own file goes last: it is what the folder lists a run by.
-        for kind in ["log", "build", "out", "lock", "json"] {
+        for kind in ["log", "waits", "build", "out", "lock", "json"] {
             let path = self.file(id, kind);
             fs::remove_file(&path).if_there().map_err(RunsError::io(&path))?;
         }
@@ -289,6 +290,11 @@ impl Runs {
         Runs::held(&self.file(id, "lock"))
     }
 
+    /// The file that stands while the script of run `id` waits for a lock of its own.
+    pub(crate) fn waits(&self, id: u64) -> PathBuf {
+        self.file(id, "waits")
+    }
+
     /// Who took run `id` out.
     pub(crate) fn taken_out(&self, id: u64) -> Result<Option<Out>, RunsError> {
         Runs::read(&self.file(id, "out"))
@@ -308,8 +314,9 @@ impl Runs {
                 building: lives || building,
             },
             (None, None) if !lives => State::Died { building },
-            (None, None) if entry.started.is_some() => State::Running,
-            (None, None) => State::Waiting,
+            (None, None) if entry.started.is_none() => State::Waiting,
+            (None, None) if self.waits(id).exists() => State::AtLock,
+            (None, None) => State::Running,
         };
         Ok(Seen {
             entry,

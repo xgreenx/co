@@ -137,6 +137,7 @@ impl Post {
             unopened: Vec::new(),
             passed_over: Vec::new(),
             question: None,
+            line: None,
         }
     }
 

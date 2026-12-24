@@ -200,6 +200,8 @@ struct RawRole {
     #[serde(default)]
     text: String,
     // Read here for their types alone; `co_core::Build` gives them to those who use them.
+    #[serde(rename = "called")]
+    _called: Option<String>,
     #[serde(rename = "every")]
     _every: Option<String>,
     #[serde(rename = "effort")]

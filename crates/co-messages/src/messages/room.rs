@@ -195,7 +195,7 @@ impl Room {
 
     /// Wakes every waiter to look at what changed outside the mailroom. Before the open nobody waits here, and the
     /// caller goes on: whoever waits for the open looks after it.
-    pub(crate) fn wake(&self) {
+    pub fn wake(&self) {
         let opening = self.opening.lock().unwrap_or_else(|_| Room::poisoned());
         let opened = self.mailroom.get();
         drop(opening);

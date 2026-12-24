@@ -2,6 +2,7 @@
 //! revokes.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::fs;
 use std::time::SystemTime;
 
 use co_core::company::{OWNER, OWNER_LOGIN, OWNER_WORD};
@@ -536,6 +537,37 @@ fn a_hire_takes_a_free_name_and_a_known_role() {
         refused("local_dev-9", "dev-1", "developer"),
         "session local_dev-9 is dev-9 on the staff: first run `co staff fire dev-9`"
     );
+}
+
+/// A company hires for a role by what it calls it, and the log holds the role's key. Break: write down the role as it was
+/// given, and a role called otherwise tomorrow loses its members.
+#[test]
+fn a_hire_for_a_role_called_otherwise_is_logged_by_its_key() {
+    let suite = Suite::open().expect("a folder");
+    let roles = "[role.manager]\ncalled = \"chef\"\n[role.developer]\ncalled = \"cook\"\n[role.waiter]\n";
+    fs::write(suite.root().join("roles.toml"), roles).expect("the roles are written");
+    let build = Build::at(suite.root());
+    let hire = |name, role| {
+        let session = "local_a1";
+        [].roster()
+            .hire(Hire { session, name, role }, &build, moment("2026-12-17T10:33:00Z"))
+    };
+    for role in ["cook", "developer"] {
+        let hired = hire("dev-1", role).expect("a hire");
+        assert!(matches!(hired, Change::Hired { role, .. } if role == "developer"));
+    }
+    let refused = |name, role| hire(name, role).expect_err("a refusal").to_string();
+    for role in ["chef", "boss"] {
+        let expected = format!("no member of the staff has the role {role:?}; roles: cook, waiter");
+        assert_eq!(refused("dev-1", role), expected);
+    }
+    for name in ["cook", "chef", "developer"] {
+        let refused = refused(name, "cook");
+        assert!(
+            refused.starts_with(&format!("{name} is the name of a role")),
+            "{refused}"
+        );
+    }
 }
 
 /// A member fired is off the staff; a name no member has is refused.

@@ -19,6 +19,7 @@ mod link;
 mod merge;
 mod merges;
 mod new;
+mod offer;
 mod orbit;
 mod plan;
 mod press;

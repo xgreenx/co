@@ -277,7 +277,7 @@ fn an_item_says_what_makes_it_the_owners_to_decide() {
     let kept = page.says([keeping("each new colour"), keeping("the till of T-0008")]);
     let decisions = kept.into_iter().map(His::Decision);
     let items = decisions
-        .chain([His::Topic("prices".into())])
+        .chain([His::Topic("prices".into()), His::Act("merge a contract".into())])
         .zip(1..)
         .map(|(his, n)| Awaited {
             details: Some(Details {
@@ -297,11 +297,15 @@ fn an_item_says_what_makes_it_the_owners_to_decide() {
         Some(Owned::Decision { id: _, keeps }),
         Some(Owned::Earlier),
         Some(Owned::Topic(topic)),
+        Some(Owned::Act(act)),
     ] = his[..]
     else {
-        panic!("a decision, one unnamed and a topic: {his:?}");
+        panic!("a decision, one unnamed, a topic and an act: {his:?}");
     };
-    assert_eq!((keeps.as_str(), topic.as_str()), ("each new colour", "prices"));
+    assert_eq!(
+        (keeps.as_str(), topic.as_str(), act.as_str()),
+        ("each new colour", "prices", "merge a contract")
+    );
 }
 
 /// Break: leave the answer out, or read it from anything else than the log.
