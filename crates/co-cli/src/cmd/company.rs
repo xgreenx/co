@@ -46,7 +46,7 @@ use co_store::Row;
 use co_store::called::{self, called};
 use co_store::raised::{TaskQuestions, TellsQuestions};
 use co_store::roster::{Directory, Member, Roster};
-use co_store::store::Store;
+use co_store::store::{ReadStore, Store};
 use co_store::task::{Carries, CarryError, Entry, Step, Task, Tasks};
 use co_watch::conflicts::given::{GivenRoute, Landed};
 use co_watch::event::{GitHubEvent, GitHubRoute};
@@ -958,26 +958,41 @@ impl Command for PrArgs {
             Some(config) => config,
             None => place.config()?,
         };
-        let mut co = Company {
-            config,
-            carry: Box::new(place.carry(github.as_ref())?),
-            ..place.acting(place.store(&checked)?)?
+        let acting = || {
+            Ok(Company {
+                config,
+                carry: Box::new(place.carry(github.as_ref())?),
+                ..place.acting(place.store(&checked)?)?
+            })
         };
         let out = &mut *ctx.out;
-        self.act(&mut co, Post { place, out }, &github, &cwd)?;
+        self.act(acting, Post { place, out }, &github, &cwd)?;
         Ok(ExitCode::SUCCESS)
     }
 }
 
 impl PrArgs {
-    /// Runs it in `co`, reading the PR through `github` from the checkout in the folder `cwd`, and sending its messages
+    /// Runs it, one that writes in what `acting` gives, reading the PR through `github` from the checkout in the folder `cwd`, and sending its messages
     /// through `post`, which prints too.
-    fn act(self, co: &mut Company<'_>, mut post: Post<'_, '_>, github: &Arc<Gh>, cwd: &Path) -> Result<(), Refusal> {
+    fn act<'c>(
+        self,
+        acting: impl FnOnce() -> Result<Company<'c>, Refusal>,
+        mut post: Post<'_, '_>,
+        github: &Arc<Gh>,
+        cwd: &Path,
+    ) -> Result<(), Refusal> {
         match self {
-            PrArgs::Diff(diff) => post.out.print(diff.diff(co, github.as_ref(), cwd)?)?,
-            PrArgs::State { url } => post.out.print(co.state(github.as_ref(), &url)?)?,
-            PrArgs::Merge(merge) => merge.act(co, post, github)?,
+            PrArgs::Diff(diff) => {
+                let co = post.place.reviewing(github.as_ref())?;
+                post.out.print(diff.diff(&co, github.as_ref(), cwd)?)?;
+            }
+            PrArgs::State { url } => {
+                let mut co = post.place.reviewing(github.as_ref())?;
+                post.out.print(co.state(github.as_ref(), &url)?)?;
+            }
+            PrArgs::Merge(merge) => merge.act(&mut acting()?, post, github)?,
             PrArgs::Link { id, url, head, branch } => {
+                let co = &mut acting()?;
                 let linking = co.may_link(id.as_str(), &url)?;
                 if linking == Linking::Again {
                     post.out
@@ -1051,6 +1066,7 @@ impl PrArgs {
                 }
             }
             PrArgs::Tag { url, importance, off } => {
+                let mut co = acting()?;
                 let task = match off {
                     true => co.untag(&url, &importance)?,
                     false => co.tag(&url, &importance)?,
@@ -1064,7 +1080,7 @@ impl PrArgs {
 
 impl DiffArgs {
     /// The PR's change as `co pr diff` prints it, the PR read from `github` in the folder `cwd`.
-    pub fn diff(self, co: &Company<'_>, github: &impl GitHub, cwd: &Path) -> Result<String, Refusal> {
+    pub fn diff(self, co: &Company<'_, ReadStore>, github: &impl GitHub, cwd: &Path) -> Result<String, Refusal> {
         let DiffArgs {
             pr,
             clone,
@@ -1122,6 +1138,23 @@ impl crate::Company<'_> {
     /// verdicts, which only a verdict and a PR's commands read; the status.md each other write leaves asks the carry
     /// about none.
     pub(crate) fn acting<'s>(&'s self, store: &'s Store) -> Result<Company<'s>, Refusal> {
+        self.over(store)
+    }
+
+    /// [`Company::acting`] for who only looks.
+    pub(crate) fn looking(&self) -> Result<Company<'_, ReadStore>, Refusal> {
+        self.over(&**self.reader()?)
+    }
+
+    /// [`crate::Company::looking`] with the verdicts that count read from `github`.
+    pub(crate) fn reviewing<'s>(&'s self, github: &'s Gh) -> Result<Company<'s, ReadStore>, Refusal> {
+        Ok(Company {
+            carry: Box::new(self.carry(github)?),
+            ..self.looking()?
+        })
+    }
+
+    fn over<'s, S>(&'s self, store: &'s S) -> Result<Company<'s, S>, Refusal> {
         Ok(Company {
             config: self.config()?,
             build: self.build(),
@@ -1518,7 +1551,7 @@ impl Post<'_, '_> {
 
     /// The ids of the decisions the owner took in the last [`ASKED`], with those they replaced. A ledger that does not
     /// read marks no offer and is said, since the offers matter more than their order.
-    fn asked(&self, store: &Store) -> BTreeSet<DecisionId> {
+    fn asked(&self, store: &ReadStore) -> BTreeSet<DecisionId> {
         let now = self.place.now();
         match Ledger::of(store) {
             Ok(ledger) => ledger.said_between(now.checked_sub(ASKED).unwrap_or(Timestamp::MIN), now),

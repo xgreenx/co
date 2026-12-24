@@ -7,7 +7,7 @@ use co_core::PullRequestRef;
 use co_github::{Carry, KeptCarry};
 
 use super::{Task, Tasks as _};
-use crate::store::{Store, StoreError};
+use crate::store::{ReadStore, StoreError};
 
 /// How many PRs one read ahead looks at together.
 const AT_ONCE: usize = 8;
@@ -17,11 +17,11 @@ pub trait Ahead {
     /// Reads which earlier verdicts count on each open PR of the open tasks of `store`, unless a read ahead began within
     /// [`co_github::carry::FRESH`]: then the store is not read either. A PR that fails is met again, and told, by the
     /// pass itself.
-    fn read_ahead(&self, store: &Store) -> Result<(), StoreError>;
+    fn read_ahead(&self, store: &ReadStore) -> Result<(), StoreError>;
 }
 
 impl Ahead for KeptCarry {
-    fn read_ahead(&self, store: &Store) -> Result<(), StoreError> {
+    fn read_ahead(&self, store: &ReadStore) -> Result<(), StoreError> {
         self.ahead(|| {
             let listing = store.tasks()?;
             let open = listing.iter().filter(|task| task.open());

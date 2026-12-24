@@ -114,7 +114,7 @@ impl Company {
         let store = Arc::new(Store::folder(self.path("tasks")));
         StoreHearing::of(
             &Home::at(self.home.path()),
-            Arc::new(KeptStaff::of(store)),
+            Arc::new(KeptStaff::of(Arc::clone(store.reading()))),
             Arc::new(SystemClock),
         )
     }
@@ -124,8 +124,8 @@ impl Company {
         let store = Arc::new(Store::folder(self.path("tasks")));
         StoreStaffed::of(
             &Home::at(self.home.path()),
-            Arc::new(KeptStaff::of(Arc::clone(&store))),
-            store,
+            Arc::new(KeptStaff::of(Arc::clone(store.reading()))),
+            Arc::clone(store.reading()),
         )
     }
 
@@ -557,8 +557,8 @@ fn a_member_s_open_rows_name_their_task_s_team_lead() {
     let store = Arc::clone(folder.shared());
     let staffed = StoreStaffed::of(
         &Home::at(folder.suite().root()),
-        Arc::new(KeptStaff::of(Arc::clone(&store))),
-        store,
+        Arc::new(KeptStaff::of(Arc::clone(store.reading()))),
+        Arc::clone(store.reading()),
     );
     let row = |id: &str| Row {
         task: task.id.clone(),

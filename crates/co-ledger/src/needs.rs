@@ -16,7 +16,7 @@ use co_core::company::{APP_LOGIN, BLOCKING_LABEL, OWNER_LOGIN, Setting};
 use co_core::{At, PullRequestRef, Refuses, ScopedAnswer, SubjectError, pattern};
 use co_github::{GitHub, GitHubError, SearchKind};
 use co_store::roster::RosterError;
-use co_store::store::{Store, StoreError};
+use co_store::store::{ReadStore, StoreError};
 use co_store::task::{Said, Tasks};
 use jiff::Timestamp;
 use regex::Regex;
@@ -67,7 +67,7 @@ impl Refuses for NeedsError {}
 /// What `co needs` reads: the company's store, GitHub and the accounts it searches.
 pub struct Reads<'r> {
     /// The company's store.
-    pub store: &'r Store,
+    pub store: &'r ReadStore,
     /// GitHub, asked from several threads at once.
     pub github: &'r (dyn GitHub + Sync),
     /// The accounts searched.

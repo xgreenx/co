@@ -11,7 +11,7 @@ use co_core::daemon::Route;
 use co_core::{At, Clock, CompanySession, FileStamp, HookRoom, Refusal, TaskId, Whole as _};
 use co_ledger::decisions::{Held, Ledger, Level, Line, Moment, OwnRows, Since, WORDS_DECIDE};
 use co_store::log::LogRow as _;
-use co_store::store::{CURRENT, Store};
+use co_store::store::{CURRENT, ReadStore};
 use co_store::task::{TaskFile, Tasks};
 use co_store::{Plan, Row};
 use jiff::Timestamp;
@@ -66,7 +66,7 @@ pub trait Decisions: Send + Sync {
 /// The decisions of the company's store, their log and each plan read again only once it changed.
 pub struct StoreDecisions {
     /// The store, for the log and the plans.
-    store: Arc<Store>,
+    store: Arc<ReadStore>,
     /// The tasks each member is on.
     staff: Arc<KeptStaff>,
     /// The daemon's mailroom, which keeps how far each member was shown them.
@@ -114,7 +114,7 @@ struct Look {
 impl StoreDecisions {
     /// Those of `store`, for the members `staff` keeps, shown as `room` records.
     pub fn of(
-        store: Arc<Store>,
+        store: Arc<ReadStore>,
         staff: Arc<KeptStaff>,
         room: Arc<Room>,
         clock: Arc<dyn Clock + Send + Sync>,

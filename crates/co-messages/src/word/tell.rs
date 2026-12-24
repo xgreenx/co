@@ -6,7 +6,7 @@ use std::sync::{Arc, Mutex};
 use co_core::company::OWNER;
 use co_core::{Body, Clock, MANAGER, Refusal, TEAM_LEAD, Whole as _, WordId};
 use co_store::Plan;
-use co_store::store::Store;
+use co_store::store::ReadStore;
 use co_store::task::{Task, TaskFile, Tasks as _};
 
 use super::Said;
@@ -23,7 +23,7 @@ pub struct PauseNotices {
     /// Who the members are, and which of them manage.
     pub staff: Arc<dyn Staff>,
     /// The tasks.
-    pub store: Arc<Store>,
+    pub store: Arc<ReadStore>,
     /// The daemon's clock.
     pub clock: Arc<dyn Clock + Send + Sync>,
     /// One word at a time: nothing else logs these texts, so the log's answer stays true until the post.

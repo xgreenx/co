@@ -113,7 +113,7 @@ impl Desk {
             rows: vec![row],
             github: Arc::clone(&github),
             staffed: Rows(BTreeMap::from([(ADA.to_owned(), rows.to_vec())])),
-            staff: Arc::new(KeptStaff::of(Arc::clone(tasks.shared()))),
+            staff: Arc::new(KeptStaff::of(Arc::clone(tasks.shared().reading()))),
             store: Arc::clone(tasks.shared()),
             routing: tasks.routing().clone(),
             heard,

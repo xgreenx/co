@@ -36,7 +36,7 @@ impl Page {
         fs::create_dir(&build).expect("the settings folder");
         let store = Arc::clone(folder.shared());
         let approvals = Config::load(&Build::compiled()).expect("the sample loads").approvals;
-        let staff = Arc::new(KeptStaff::of(Arc::clone(&store)));
+        let staff = Arc::new(KeptStaff::of(Arc::clone(store.reading())));
         let room = room(&folder.suite().root().join("messages"));
         let page = Page {
             list: build.join("page.toml"),
@@ -44,7 +44,7 @@ impl Page {
                 Build::at(build),
                 approvals,
                 staff,
-                store,
+                Arc::clone(store.reading()),
                 Arc::clone(&room),
             )),
             room,

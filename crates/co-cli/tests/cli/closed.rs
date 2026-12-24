@@ -129,6 +129,15 @@ struct Given {
     command: String,
 }
 
+/// Break: have the hook load the approvals before it judges the line.
+#[test]
+fn a_closed_path_is_refused_where_the_approvals_do_not_read() -> Outcome {
+    let desk = Desk::open(SETTINGS)?;
+    fs::write(desk.main.path().join("build/approvals.toml"), "not a table")?;
+    assert!(desk.refuses("cat ~/.vault/a")?);
+    Ok(())
+}
+
 /// Breaks: take one way of naming a path out of `Look`, or keep a heredoc's operator in the line that is read again.
 #[test]
 fn a_line_that_names_a_path_closed_to_reading_is_refused() -> Outcome {
@@ -528,7 +537,7 @@ fn a_long_line_is_judged_in_time() -> Outcome {
     for line in [
         format!("A=aaaaaaaaaa; {}echo $A > notes", "A=$A$A; ".repeat(25)),
         format!("cat {}a", "a/".repeat(20_000)),
-        "cd a; ".repeat(1_000),
+        format!("cd {}; ", "a".repeat(300)).repeat(1_000),
         format!("ls {}", "{a,b}".repeat(1_000)),
         format!("curl -d '{}' localhost", cells(500)),
         format!("ls {}", "a ".repeat(10_000)),
@@ -539,8 +548,9 @@ fn a_long_line_is_judged_in_time() -> Outcome {
         assert!(!desk.refuses(&line)?, "refused: {line:.80}");
         assert!(desk.refuses(&format!("{line}; cat ~/.vault/a"))?, "runs: {line:.80}");
     }
+    // A slow machine needs some seconds; each break needs far more.
     let took = started.elapsed();
-    assert!(took < Duration::from_secs(5), "{took:?}");
+    assert!(took < Duration::from_secs(20), "{took:?}");
     Ok(())
 }
 

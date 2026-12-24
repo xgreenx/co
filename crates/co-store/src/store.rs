@@ -19,6 +19,7 @@ use std::collections::{BTreeMap, HashMap};
 use std::fmt;
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Write as _};
+use std::ops::Deref;
 use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 use std::str::Utf8Error;
@@ -178,12 +179,6 @@ pub enum StoreError {
         /// The store.
         root: PathBuf,
     },
-    /// The store was opened to read.
-    #[error("{} is open to read only, so nothing writes through it", root.display())]
-    ReadOnly {
-        /// The store.
-        root: PathBuf,
-    },
     /// A log's files were renamed or rewritten at each read of them.
     #[error("{}: its log files change faster than they can be read", log.display())]
     Churning {
@@ -275,8 +270,6 @@ pub enum Writers {
     Any,
     /// The checkout the approvals name; none when they name none, and then nothing writes.
     Only(Option<PathBuf>),
-    /// No checkout: the store is open to read, as [`Store::read_only`] leaves it.
-    Nobody,
 }
 
 /// The commits origin's branch does not have: how many, and when the oldest was made.
@@ -306,29 +299,71 @@ impl fmt::Display for Unpublished {
     }
 }
 
-/// Task folders under one root; every write goes through [`Store::write`].
-pub struct Store {
+/// Task folders under one root, open to read. It has no way to write and becomes no [`Store`], so whoever holds one
+/// needs none of the settings a write is checked with:
+///
+/// ```compile_fail,E0599
+/// use co_store::store::{ReadStore, StoreError};
+///
+/// fn write(store: &ReadStore) {
+///     store.log("reminders", "reminder", |_| Ok::<_, StoreError>(Vec::new())).ok();
+/// }
+/// ```
+pub struct ReadStore {
     root: PathBuf,
     git: bool,
-    writers: Writers,
-    process: Box<dyn CommandRunner + Send + Sync>,
+    process: Arc<dyn CommandRunner + Send + Sync>,
     /// What tells the time an event records.
-    clock: Box<dyn Clock + Send + Sync>,
-    /// Each thread's write in progress, with the store lock once it holds it.
+    clock: Arc<dyn Clock + Send + Sync>,
+    /// Each thread's write in progress, with the store lock once it holds it, for the git that a write runs.
     writing: Mutex<HashMap<ThreadId, Option<File>>>,
+    /// Every task, as the last ask for all of them found it.
+    index: Mutex<Arc<Index>>,
+}
+
+impl fmt::Debug for ReadStore {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("ReadStore")
+            .field("root", &self.root)
+            .field("git", &self.git)
+            .finish_non_exhaustive()
+    }
+}
+
+/// The store open to write; every write goes through [`Store::write`], and every read through the [`ReadStore`] it is.
+pub struct Store {
+    read: Arc<ReadStore>,
+    writers: Writers,
     /// What starts a publisher once a write leaves commits origin's branch lacks; none publishes nothing.
     publish: Option<Box<Spawn>>,
     /// The company's store, when this store is a copy beside it: each write that would land there is refused.
     beside: Option<LiveStore>,
-    /// Every task, as the last ask for all of them found it.
-    index: Mutex<Arc<Index>>,
+}
+
+impl Deref for Store {
+    type Target = ReadStore;
+
+    fn deref(&self) -> &ReadStore {
+        &self.read
+    }
+}
+
+impl AsRef<ReadStore> for Store {
+    fn as_ref(&self) -> &ReadStore {
+        &self.read
+    }
+}
+
+impl AsRef<ReadStore> for ReadStore {
+    fn as_ref(&self) -> &ReadStore {
+        self
+    }
 }
 
 impl fmt::Debug for Store {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("Store")
-            .field("root", &self.root)
-            .field("git", &self.git)
+            .field("read", &self.read)
             .field("writers", &self.writers)
             .field("beside", &self.beside)
             .finish_non_exhaustive()
@@ -391,20 +426,46 @@ impl Drop for Writing<'_> {
     }
 }
 
+impl ReadStore {
+    /// A plain folder of tasks, no git.
+    pub fn folder(root: impl Into<PathBuf>) -> ReadStore {
+        ReadStore {
+            root: root.into(),
+            git: false,
+            process: Arc::new(System::default()),
+            clock: Arc::new(SystemClock),
+            writing: Mutex::default(),
+            index: Mutex::default(),
+        }
+    }
+
+    /// The `tasks` branch's work tree at `root`, its git run by `process`.
+    pub fn branch(root: impl Into<PathBuf>, process: impl CommandRunner + Send + Sync + 'static) -> ReadStore {
+        ReadStore {
+            git: true,
+            process: Arc::new(process),
+            ..ReadStore::folder(root)
+        }
+    }
+
+    /// The company's store in the main checkout `main`, which reads without the approvals.
+    pub fn company(main: &Path, process: impl CommandRunner + Send + Sync + 'static) -> ReadStore {
+        ReadStore::branch(Store::company_folder(main), process)
+    }
+
+    /// This store with its times told by `clock`.
+    pub fn with_clock(self, clock: impl Clock + Send + Sync + 'static) -> ReadStore {
+        ReadStore {
+            clock: Arc::new(clock),
+            ..self
+        }
+    }
+}
+
 impl Store {
     /// A plain folder of tasks: no git, every write lands on disk alone.
     pub fn folder(root: impl Into<PathBuf>) -> Store {
-        Store {
-            root: root.into(),
-            git: false,
-            writers: Writers::Any,
-            process: Box::new(System::default()),
-            clock: Box::new(SystemClock),
-            writing: Mutex::default(),
-            publish: None,
-            beside: None,
-            index: Mutex::default(),
-        }
+        Store::over(ReadStore::folder(root), Writers::Any)
     }
 
     /// The `tasks` branch's work tree at `root`, written from `writers`, its git run by `process`.
@@ -413,17 +474,22 @@ impl Store {
         writers: Writers,
         process: impl CommandRunner + Send + Sync + 'static,
     ) -> Store {
+        Store::over(ReadStore::branch(root, process), writers)
+    }
+
+    /// A new store's two halves joined.
+    fn over(read: ReadStore, writers: Writers) -> Store {
         Store {
-            root: root.into(),
-            git: true,
+            read: Arc::new(read),
             writers,
-            process: Box::new(process),
-            clock: Box::new(SystemClock),
-            writing: Mutex::default(),
             publish: None,
             beside: None,
-            index: Mutex::default(),
         }
+    }
+
+    /// This store to read, for who writes nothing.
+    pub fn reading(&self) -> &Arc<ReadStore> {
+        &self.read
     }
 
     /// The company's store, `.tasks/` in the main checkout `main`, written from the checkout the approvals name.
@@ -444,25 +510,27 @@ impl Store {
     pub fn company_file(main: &Path, task: &str, file: TaskFile) -> PathBuf {
         Store::company_folder(main).join(task).join(file.name())
     }
+}
 
-    /// This store, open to read only: every write is refused before it takes the store lock, and no method makes it
-    /// writable again.
-    pub fn read_only(self) -> Store {
-        Store {
-            writers: Writers::Nobody,
-            ..self
-        }
-    }
-
+impl ReadStore {
     /// Now, as the store's clock tells it for each event.
     pub fn now(&self) -> Timestamp {
         self.clock.now()
     }
+}
 
+impl Store {
     /// This store with its events' times told by `clock`.
     pub fn with_clock(self, clock: impl Clock + Send + Sync + 'static) -> Store {
         Store {
-            clock: Box::new(clock),
+            read: Arc::new(ReadStore {
+                root: self.read.root.clone(),
+                git: self.read.git,
+                process: Arc::clone(&self.read.process),
+                clock: Arc::new(clock),
+                writing: Mutex::default(),
+                index: Mutex::default(),
+            }),
             ..self
         }
     }
@@ -483,7 +551,9 @@ impl Store {
             ..self
         }
     }
+}
 
+impl ReadStore {
     /// Its folder.
     pub fn root(&self) -> &Path {
         &self.root
@@ -499,7 +569,9 @@ impl Store {
         }
         Ok(true)
     }
+}
 
+impl Store {
     /// Whether only co writes `path`, in any spelling a disk that ignores case finds it by.
     pub fn owned(path: &str) -> bool {
         let folded = path.fold();
@@ -509,7 +581,9 @@ impl Store {
             pattern.len() == parts.len() && pattern.iter().zip(&parts).all(|(p, part)| matches(p, part))
         })
     }
+}
 
+impl ReadStore {
     /// A regular file's content: git lists no named pipe, so nothing drops one, and a link's target is not ours. No
     /// file is read as absent from a store that is gone.
     pub fn disk(&self, path: &str) -> Result<Option<Vec<u8>>, StoreError> {
@@ -566,7 +640,7 @@ impl Store {
 
     /// `folder`'s log, its current file as `read` has it. The current file is read first and left out when an older
     /// one begins with it, so a rename between the two reads neither hides a line nor doubles one; one taken back
-    /// starts the read again, [`Store::uncrossed`] bounding how often.
+    /// starts the read again, [`ReadStore::uncrossed`] bounding how often.
     fn read_log_through(
         &self,
         folder: &str,
@@ -626,7 +700,9 @@ impl Store {
         }
         Ok(bytes)
     }
+}
 
+impl Store {
     /// Holds the store lock over one write: what `decide` adds through its [`Write`], and whatever it decides from,
     /// lands in one commit, or nothing does, and the folders it changed go to the journal. An error from
     /// `decide` writes nothing.
@@ -665,7 +741,9 @@ impl Store {
             Ok(write.add_lines(folder, &lines, kind)?)
         })
     }
+}
 
+impl ReadStore {
     /// What origin's branch, as this clone last saw it, does not have yet; none when it has everything.
     pub fn unpublished(&self) -> Result<Option<Unpublished>, StoreError> {
         if !self.git || !self.present()? {
@@ -687,7 +765,9 @@ impl Store {
             since,
         }))
     }
+}
 
+impl Store {
     /// Commits one write: the files only co writes, each with its content before and after, and the hand files it
     /// added to. The commit holds exactly that: what was staged is compared with it, so an edit made meanwhile is put
     /// back, and a file that was not its last commit's when the write added to it stops the write.
@@ -831,7 +911,9 @@ impl Store {
             publish.start();
         }
     }
+}
 
+impl ReadStore {
     /// git in the store's work tree with `env` alone, however it ended, holding no store lock: the publisher's.
     pub(crate) fn git_as(&self, env: Env, args: &[&str]) -> Result<Done, RunError> {
         self.git_in(&self.root).with_env(env).ask(args)
@@ -841,17 +923,14 @@ impl Store {
     pub(crate) fn own_git_folder(&self) -> Result<PathBuf, StoreError> {
         self.git_folder()
     }
+}
 
-    /// Whether this store may write: one open to read never does, and the company's is written from one checkout,
-    /// since two clones that both wrote would give out the same ids.
+impl Store {
+    /// Whether this store may write: the company's is written from one checkout, since two clones that both wrote would
+    /// give out the same ids.
     fn may_write(&self) -> Result<(), StoreError> {
         let allowed = match &self.writers {
             Writers::Any => return Ok(()),
-            Writers::Nobody => {
-                return Err(StoreError::ReadOnly {
-                    root: self.root.clone(),
-                });
-            }
             Writers::Only(allowed) => allowed.as_ref().ok_or(StoreError::NoWriter)?,
         };
         let here = self.checkout();
@@ -867,12 +946,16 @@ impl Store {
         }
         Ok(())
     }
+}
 
+impl ReadStore {
     /// The checkout whose `.tasks` this store is.
     fn checkout(&self) -> PathBuf {
         self.root.parent().map_or_else(|| PathBuf::from("/"), Path::to_path_buf)
     }
+}
 
+impl Store {
     /// Makes the store writable: a plain folder, the branch, or a new branch when origin has none. The work tree is made
     /// under the checkout's start lock, so two writers of a new clone make it once. Nothing is made where this store may
     /// not write.
@@ -930,7 +1013,9 @@ impl Store {
             String::new(),
         )?)
     }
+}
 
+impl ReadStore {
     /// Whether the store's work tree stands: only "not found" means that it does not, so a store this process may not
     /// read is an error.
     fn present(&self) -> Result<bool, StoreError> {
@@ -1049,14 +1134,18 @@ impl Store {
     pub(crate) fn common_dir(&self) -> Result<PathBuf, StoreError> {
         Ok(GitDir::shared(&self.checkout(), &*self.process)?)
     }
+}
 
+impl Store {
     /// The lock a writer holds while it makes the store's work tree: a `flock` in the main checkout's git folder, since
     /// the store lock lives in the work tree it makes.
     fn start_lock(&self) -> Result<FileLock, StoreError> {
         let path = self.common_dir()?.join("co-store-start.lock");
         FileLock::open(&path).map_err(|source| StoreError::Io { path, source })
     }
+}
 
+impl ReadStore {
     /// Keeps the store's folder out of the main checkout's own changes, on a line of its own.
     fn exclude(&self) -> Result<(), StoreError> {
         let exclude = self.common_dir()?.join("info").join("exclude");
@@ -1087,7 +1176,9 @@ impl Store {
             .and_then(|mut file| file.write_all(format!("{parted}{entry}\n").as_bytes()))
             .map_err(io)
     }
+}
 
+impl Store {
     /// The store lock: one writer at a time across the store, which also orders its git commits. It is a `flock`, so a
     /// git that inherited it keeps it after its writer is killed. Its file is closed and never unlocked: an unlock would
     /// free the store under a git the writer gave up on.
@@ -1101,7 +1192,9 @@ impl Store {
         lock.lock().map_err(|source| StoreError::Io { path, source })?;
         Ok(lock)
     }
+}
 
+impl ReadStore {
     /// Where git keeps this store's `HEAD`: a work tree's `.git` is a file that names it.
     fn git_folder(&self) -> Result<PathBuf, StoreError> {
         let link = self.root.join(".git");
@@ -1144,7 +1237,9 @@ impl Store {
             })
             .collect())
     }
+}
 
+impl Store {
     /// Takes everything out of the next commit; best effort, since it follows a git that failed.
     fn unstage(&self) {
         if self.git
@@ -1153,7 +1248,9 @@ impl Store {
             tracing::debug!(%error, "unstaging after a failed write");
         }
     }
+}
 
+impl ReadStore {
     /// git in the store's work tree, holding the store lock while this thread's write holds it.
     fn run(&self, args: &[&str], paths: Option<&[String]>) -> Result<String, RunError> {
         let held = self
@@ -1177,7 +1274,9 @@ impl Store {
     fn git_in<'a>(&'a self, cwd: &'a Path) -> Git<'a> {
         Git::new(&*self.process, cwd)
     }
+}
 
+impl Store {
     /// Appends to a file of the store.
     fn append_bytes(&self, path: &str, data: &[u8]) -> Result<(), StoreError> {
         OnDisk(&self.writable(path)?).append(data).map_err(|e| self.io(path, e))
@@ -1198,7 +1297,9 @@ impl Store {
             false => Ok(file),
         }
     }
+}
 
+impl ReadStore {
     /// `task_id` when it is spelt as task folders are (`T-` and at least four digits);
     /// else no task. A disk that ignores
     /// case, the Mac's, opens `t-0001` as T-0001's folder, so a lookup under another spelling would read or write

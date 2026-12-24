@@ -27,7 +27,6 @@ use co_core::daemon::{Daemon, Socket, StoreId, StoreKind};
 use co_core::{Build, CompanySession, Env, Group, Home, MergeTable, PullRequestRef, QuestionId, Refusal, Sha};
 use co_github::GitHub;
 use co_messages::queue::QueueCheck;
-use co_review::company::Company as Reviews;
 use co_roles::knowledge::Checkout;
 use co_staff::wake::CLAUDE_CHILD;
 use co_store::roster::Session;
@@ -87,10 +86,7 @@ impl Command for MsgArgs {
                 let merges = || company.config().map(|config| config.approvals.merge.clone());
                 let places = |pr: &PullRequestRef, head: &Sha| {
                     let github = company.github()?;
-                    let mut co = Reviews {
-                        carry: Box::new(company.carry(&github)?),
-                        ..company.acting(company.reader()?)?
-                    };
+                    let mut co = company.reviewing(&github)?;
                     Ok(co.empty_places(&github, pr, head)?)
                 };
                 let daemon = desk.daemon()?;

@@ -207,7 +207,7 @@ impl Daemon {
         Ok(Pressing {
             room: Arc::clone(room),
             staff: Arc::clone(staff),
-            store: Arc::clone(&self.store),
+            store: Arc::clone(self.store.reading()),
             clock: Arc::new(SystemClock),
             acts: Arc::new(Acts::installed(&self.build)?),
             looks: Arc::new(self.looks(room, github)),
@@ -264,7 +264,10 @@ impl Takes {
     fn tend(&self) {
         match self {
             Takes::All(presses) => presses.tend(),
-            Takes::Words(alone) => alone.words.tend(),
+            Takes::Words(alone) => {
+                alone.door.tend();
+                alone.words.tend();
+            }
         }
     }
 

@@ -5,10 +5,10 @@ use std::fs;
 
 use jiff::Timestamp;
 
-use super::{Store, StoreError};
+use super::{ReadStore, StoreError};
 use crate::task::{TaskFile, Tasks as _};
 
-impl Store {
+impl ReadStore {
     /// When `line` first came into the task's `name`: its first commit on the tasks branch, else the file's last
     /// change, in a store without git or before a commit holds the line.
     pub fn line_added(&self, task_id: &str, name: TaskFile, line: &str) -> Result<Timestamp, StoreError> {

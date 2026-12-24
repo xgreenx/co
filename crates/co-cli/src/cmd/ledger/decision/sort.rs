@@ -9,7 +9,7 @@ use co_ledger::{Projects, Signature};
 use serde::Deserialize;
 
 use super::{ForRows, ReachFlags, Until, Whom};
-use crate::cmd::ledger::Office;
+use crate::cmd::ledger::Pen;
 use crate::cmd::msg::BodyFile;
 
 /// `co decision sort`.
@@ -63,7 +63,7 @@ enum LevelName {
 impl DecisionSort {
     /// Records each under one store lock, the caller checked as the manager first. Every refusal is named at once, and
     /// then nothing is written.
-    pub fn run(self, office: &Office<'_>) -> Result<String, Refusal> {
+    pub fn run(self, office: &Pen<'_>) -> Result<String, Refusal> {
         let sorted = self.sorted()?;
         let projects = Projects::of(office.build)?;
         let approvals = &office.config.approvals;

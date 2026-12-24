@@ -80,3 +80,21 @@ test('on the map the keyboard hears what each member on a planet does, until Esc
   await tab(page)
   await expect(page.locator('.map-planet[data-task="T-0002"]')).toHaveAccessibleDescription(/^rev-1 .*Holds 2 pieces/)
 })
+
+// Break: load the note as the map stands, or at any touch.
+test('the note comes with the first mouse on the map, and never on a phone', async ({ company, page }, info) => {
+  const asked: string[] = []
+  page.on('request', (request) => asked.push(new URL(request.url()).pathname))
+  const { planet, note } = await map(company, page)
+  expect(asked).toContain('/map/map.js')
+  expect(asked).not.toContain('/map/note.js')
+  if (info.project.name === 'android') {
+    await planet.tap()
+    await expect(page.getByRole('dialog')).toBeVisible()
+    expect(asked).not.toContain('/map/note.js')
+    return
+  }
+  await planet.getByText('dev-1', { exact: true }).hover()
+  await expect(note).toBeVisible()
+  expect(asked).toContain('/map/note.js')
+})

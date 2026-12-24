@@ -105,14 +105,30 @@ pub struct Code(String);
 #[error("not a provider's code: 1 to {} visible ASCII characters", Code::LONGEST)]
 pub struct NotACode;
 
-/// An account that its provider vouches for.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+/// An account that its provider vouches for. [`Providers::account`] alone makes one.
+///
+/// ```compile_fail,E0451
+/// let vouched = co_messages::door::Vouched {
+///     account: serde_json::from_str("{}").expect("an account"),
+///     called: None,
+/// };
+/// ```
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Vouched {
+    account: Identity,
+    called: Option<Line>,
+}
+
+impl Vouched {
     /// The account.
-    pub account: Identity,
+    pub fn account(&self) -> &Identity {
+        &self.account
+    }
+
     /// What the provider calls it, for the owner to know it by; none at a sign-in. It is kept nowhere.
-    pub called: Option<Line>,
+    pub fn called(&self) -> Option<&Line> {
+        self.called.as_ref()
+    }
 }
 
 /// Why an account is not vouched for.

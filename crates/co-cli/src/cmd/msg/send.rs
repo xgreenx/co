@@ -340,7 +340,7 @@ impl HeadChecks {
             HeadChecks::Read { checks, .. } => match checks {
                 RequiredChecks::Passed => false,
                 RequiredChecks::Absent(required) => !required.is_empty(),
-                RequiredChecks::Failed(_) | RequiredChecks::Running(_) => true,
+                RequiredChecks::Failed(_) | RequiredChecks::Untested(_) | RequiredChecks::Running(_) => true,
             },
             HeadChecks::Moved(_) | HeadChecks::Unshown | HeadChecks::Unread(_) => true,
         }

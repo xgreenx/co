@@ -108,9 +108,9 @@ impl Company {
         };
         let room = Arc::new(Room::of(mailroom));
         let store = Arc::clone(self.folder.shared());
-        let staff = Arc::new(KeptStaff::of(Arc::clone(&store)));
+        let staff = Arc::new(KeptStaff::of(Arc::clone(store.reading())));
         let clock = Arc::new(StoppedAt(at.into()));
-        let decisions = StoreDecisions::of(store, staff, Arc::clone(&room), clock);
+        let decisions = StoreDecisions::of(Arc::clone(store.reading()), staff, Arc::clone(&room), clock);
         Ok(Daemon { decisions, room })
     }
 }

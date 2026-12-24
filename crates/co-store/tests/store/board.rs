@@ -23,7 +23,7 @@ use co_store::page::Page;
 use co_store::publish::LOG;
 use co_store::raised::{Raised, RaisedId, Stands, TaskQuestions, TellsQuestions};
 use co_store::roster::{Change, Seating, Session, Sitter};
-use co_store::store::{Store, StoreError, Writer};
+use co_store::store::{ReadStore, Store, StoreError, Writer};
 use co_store::task::{LoadError, NoCarry, Round, Seated, Step, Tasks as _, Turn, Who};
 use serde::Deserialize;
 
@@ -524,7 +524,7 @@ fn the_board_lists_the_questions_that_hold_a_task() -> Outcome {
     let task = folder.create("Gate dry run")?;
     let printed = |questions: Asked| -> Result<_, BoardError> {
         let boards = Boards {
-            store: Arc::new(Store::folder(folder.store.root().to_owned())),
+            store: Arc::new(ReadStore::folder(folder.store.root().to_owned())),
             github: Arc::new(FakeGitHub::new()),
             publish_log: LOG.into(),
             limits: StaffLimits::default(),

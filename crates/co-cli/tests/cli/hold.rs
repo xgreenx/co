@@ -177,7 +177,7 @@ impl Case {
         let store = Arc::new(Store::folder(self.folder.root()));
         StoreHearing::of(
             &Home::at(self.home.path()),
-            Arc::new(KeptStaff::of(store)),
+            Arc::new(KeptStaff::of(Arc::clone(store.reading()))),
             Arc::new(SystemClock),
         )
     }
@@ -189,9 +189,13 @@ impl Case {
     /// The ringer's view of the company: whether it reads the owner's hold, as it does before ending each running wake.
     fn ringer_held(&self) -> Option<bool> {
         let store = Arc::new(Store::folder(self.folder.root()));
-        Company::of(store.clone(), Arc::new(KeptStaff::of(store)), StaffLimits::default())
-            .read()
-            .held()
+        Company::of(
+            Arc::clone(store.reading()),
+            Arc::new(KeptStaff::of(Arc::clone(store.reading()))),
+            StaffLimits::default(),
+        )
+        .read()
+        .held()
     }
 }
 
@@ -283,7 +287,7 @@ fn the_typed_words_are_heard_under_the_records_home() {
             .map(|(key, value)| (OsString::from(key), value.as_os_str().to_owned()))
             .collect::<BTreeMap<_, _>>());
         let company = co_cli::Company::new(&env, Build::compiled(), SystemClock);
-        let hearing = company.hearing(&store).expect("a hearing");
+        let hearing = company.hearing(store.reading()).expect("a hearing");
         let typed = hearing.typed("local_manager").expect("the manager's typed words");
         typed.into_iter().map(|prompted| prompted.words).collect()
     };

@@ -73,9 +73,18 @@ export function map(place, open, beside = []) {
   corner.prepend(overview.drawing)
   place.classList.add('map')
   place.append(sky, ...arrows.buttons, corner, none)
-  /** Comes after the map; without it the map stays whole. @type {ReturnType<typeof import('./note.js').noted> | undefined} */
+  /** Comes with the first mouse or keyboard on the map; without it the map stays whole. @type {ReturnType<typeof import('./note.js').noted> | undefined} */
   let note
-  import('./note.js').then(({ noted }) => { if (!signal.aborted) note = noted(place, () => parts, signal) }, () => {})
+  const wanted = new AbortController()
+  /** @param {Event} event */
+  const want = (event) => {
+    const mouse = event instanceof PointerEvent && event.pointerType === 'mouse'
+    const keyboard = event.type === 'focusin' && event.target instanceof Element && event.target.matches(':focus-visible')
+    if (!mouse && !keyboard) return
+    wanted.abort()
+    import('./note.js').then(({ noted }) => { if (!signal.aborted) note = noted(place, () => parts, signal) }, () => {})
+  }
+  for (const type of ['pointerover', 'focusin']) place.addEventListener(type, want, { signal: AbortSignal.any([signal, wanted.signal]) })
   hands(sky, view, signal)
 
   /** @type {Parts} */
