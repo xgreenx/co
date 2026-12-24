@@ -19,7 +19,7 @@ header p { margin: 0; }
   /* The number alone; without one its words take a row. */
   #count:has(b) :is(span, small) { display: none; }
   #count b { font-size: 2rem; }
-  header:has(#count:not(:has(b), :empty)) { flex-wrap: wrap; }
+  header:has(#count:not(:empty)):not(:has(#count b)) { flex-wrap: wrap; }
   #count:not(:has(b)) { order: 3; flex: 1 0 100%; }
   #more { order: 2; margin: 0; flex: none; position: relative; padding: 0 0.9rem; }
   .under:popover-open { inset: calc(max(0.75rem, env(safe-area-inset-top)) + 4rem) max(0.75rem, env(safe-area-inset-right)) auto auto; }
@@ -90,6 +90,7 @@ dialog.card { touch-action: pan-y; }
 /* On a phone it stands under the thumb. The map and the space keep their size, and their own buttons make room. Over a list it stands in the head, in the count's place, and the head stays. */
 @media (max-width: 37.5rem) {
   :root { scroll-padding-top: calc(5.25rem + env(safe-area-inset-top)); }
+  :root:has(#count:not(:empty)):not(:has(#count b)) { scroll-padding-top: calc(8rem + env(safe-area-inset-top)); }
   .needs-me { top: auto; bottom: max(0.75rem, env(safe-area-inset-bottom)); transform: none; }
   body:has(.needs-me:not([hidden])) .map-corner { right: 4.25rem; }
   body:has(.playback) .needs-me { display: none; }

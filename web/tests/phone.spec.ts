@@ -115,13 +115,33 @@ test('over a list on a phone the number of what waits stands in the head, and op
   await expect(page.getByRole('dialog')).toBeVisible()
 })
 
+/** What is opened stands whole below the head, which keeps its place while the page scrolls. */
+async function below(page: Page, item: Locator) {
+  await expect.poll(() => page.evaluate(() => scrollY)).toBeGreaterThan(0)
+  const head = (await page.locator('header').boundingBox())!
+  expect((await item.boundingBox())!.y).toBeGreaterThanOrEqual(head.y + head.height)
+}
+
 // Break: leave out the room that the head takes from what is scrolled to.
 test('an item that is opened by its link stands below the head on a phone', async ({ company, page }) => {
   await page.setViewportSize(TYPING)
   await company.open('/#waits/3')
   const item = page.locator('#waits details[open]')
   await expect(item).toBeVisible()
-  await expect.poll(() => page.evaluate(() => scrollY)).toBeGreaterThan(0)
-  const head = (await page.locator('header').boundingBox())!
-  expect((await item.boundingBox())!.y).toBeGreaterThanOrEqual(head.y + head.height)
+  await below(page, item)
+})
+
+// Breaks: leave the words in the menu's row; leave out the room for their own.
+test('a role stands below the head on a phone while the count has no answer', async ({ company, page }) => {
+  delete company.answers['page.waits']
+  // Lower than the role, whose begin is then what the page scrolls to.
+  await page.setViewportSize({ width: 393, height: 240 })
+  await company.open('/#roles')
+  await expect(page.locator('#count')).toHaveText('What waits on you has no answer now')
+  await page.getByRole('navigation', { name: 'Roles' }).getByRole('link').last().click()
+  await expect(page).toHaveURL(/#roles\/.+/)
+  expect((await page.locator('header .switch').boundingBox())!.width).toBeGreaterThan(200)
+  const role = page.locator('#roles article')
+  expect((await role.boundingBox())!.height).toBeGreaterThan(240)
+  await below(page, role)
 })
