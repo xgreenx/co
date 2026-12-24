@@ -136,7 +136,7 @@ impl WordMail {
         let mut managers = reach.directory.resolve(MANAGER)?;
         let reader = match &said.word {
             Some(Word::About { task, .. }) => self.words.lead(task)?,
-            Some(Word::AskBack { item, .. }) => self.questions.asker(*item)?,
+            Some(Word::AskBack { item, .. }) => self.questions.asker(*item)?.filter(String::is_empty),
             _ => said.reader().map(MemberName::to_string),
         };
         let member = reader.as_deref().and_then(|name| {

@@ -610,7 +610,7 @@ impl Questioning {
             Sent {
                 to: self.reachable(scene, told),
                 notice: true,
-                wake: Some(Wake::Ride),
+                wake: Some(Wake::Now),
                 ..self.message(by, TEAM_LEAD, line, at)
             },
         ];
@@ -668,7 +668,7 @@ impl Questioning {
         let Question { id, about, what, .. } = &open.question;
         let at = self.now();
         // The managers put it to the owner, so they hear that the owner has it no more.
-        let to = open.item.map_or(open.to.as_str(), |_| MANAGER);
+        let to = open.to.as_str();
         let told = Sent {
             to: self.reachable(scene, scene.holding(to)),
             notice: true,
@@ -896,7 +896,7 @@ impl Answer<AnswerRoute> for Questioning {
                 recommend,
             } => {
                 let bare = *details == Draft::default() && recommend.is_none();
-                match (open.to == MANAGER || manages && !bare, bare) {
+                match (open.to == MANAGER || !bare, bare) {
                     (true, _) => {
                         let details = *details;
                         self.to_owner(

@@ -53,7 +53,7 @@ impl Decides for LedgerDecides {
         self.store.write(|write| {
             let log = write.read_log(LOG.folder).map_err(|e| refused(&e))?;
             let ledger: Ledger = log.parse().map_err(|e| refused(&e))?;
-            if let Some(recorded) = ledger.on_word(said.id) {
+            if let Some(recorded) = ledger.on_word(said.id).filter(|_| settles.is_empty()) {
                 return Ok(recorded);
             }
             let draft = Draft {

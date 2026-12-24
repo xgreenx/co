@@ -61,7 +61,7 @@ export function fields(send) {
     }
     const make = () => (own.ready() ? says(own.text()) : null)
     /** A question back, which leaves the item where it is. @returns {Word | null} */
-    const back = () => (own.ready() && n !== undefined && mark ? { says: 'ask_back', item: n, mark, text: own.text() } : null)
+    const back = () => (own.ready() && n !== undefined && mark ? { says: 'answer', item: n, mark, text: own.text() } : null)
     const other = n === undefined || !mark ? undefined : { words: 'Ask back', make: back, said: own.clear }
     open({ title: what, fields: [own.place], files: own.files, tools: own.tools, make, waits: true, brief, said, other })
   }

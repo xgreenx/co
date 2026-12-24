@@ -199,7 +199,7 @@ impl Questioning {
             ),
         });
         let text = match said.typed() {
-            Some(_) => settled.to_string(),
+            Some(_) => settled.to_string().lines().next().unwrap_or_default().to_owned(),
             None => said.sentence.clone(),
         };
         let word = said.id.to_string();
@@ -249,7 +249,7 @@ impl Questioning {
         let asked = Timestamp::from(question.at).saturating_sub(SignedDuration::from_mins(1));
         let asked = asked.unwrap_or(question.at.into());
         let now = self.sending.clock.now();
-        if !taken.said.between(asked, now) {
+        if !taken.said.between(asked, now) && taken.settles.is_empty() {
             return Err(refused(format!("{OWNER} said it before the question was asked")).into());
         }
         let task = question.about.task.as_str();
@@ -314,7 +314,7 @@ impl Questioning {
 
     /// Tells the managers once that `one` became no decision, for `why`.
     fn tell_undecided(&self, one: &Undecided, why: &Refusal) -> Result<(), Refusal> {
-        let mut told = self.deciding.told.lock().unwrap_or_else(PoisonError::into_inner);
+        let told = self.deciding.told.lock().unwrap_or_else(PoisonError::into_inner);
         if told.contains(&one.id) {
             return Ok(());
         }
@@ -329,7 +329,6 @@ impl Questioning {
             wake: Wake::Now,
         };
         self.append(|mailroom| Ok((vec![Record::Sent(notice.sent(mailroom.next_id()))], ())))?;
-        told.insert(*id);
         Ok(())
     }
 }

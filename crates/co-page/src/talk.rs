@@ -216,9 +216,8 @@ impl TaskTalk {
             for said in all {
                 let Some(word) = &said.word else { continue };
                 let of = match word {
-                    Word::Answer { item, .. } | Word::AskBack { item, .. } | Word::Later { item, .. } => {
-                        mailroom.task_of_item(*item).cloned()
-                    }
+                    Word::Answer { item, .. } | Word::Later { item, .. } => mailroom.task_of_item(*item).cloned(),
+                    Word::AskBack { .. } => None,
                     Word::Undo { word } => tasks.get(word).cloned(),
                     named => named.task().cloned(),
                 };
