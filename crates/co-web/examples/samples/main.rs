@@ -1,5 +1,5 @@
 //! Writes the answers of a made-up company that the page's own tests read, each by its route from the company's logs:
-//! `cargo run -p co-page --example samples`. With `--check` it writes nothing and fails when a file is not what the
+//! `cargo run -p co-web --example samples`. With `--check` it writes nothing and fails when a file is not what the
 //! routes answer now.
 
 use std::error::Error;
@@ -65,7 +65,7 @@ fn main() -> Outcome<ExitCode> {
         } else if fs::read_to_string(&file)? != sample {
             stale = true;
             eprintln!(
-                "{} is not what `{route}` answers: run `cargo run -p co-page --example samples`",
+                "{} is not what `{route}` answers: run `cargo run -p co-web --example samples`",
                 file.display()
             );
         }
@@ -76,7 +76,7 @@ fn main() -> Outcome<ExitCode> {
 /// `answer` as the constant `name` of the type `kind` the page reads, so that the page's type check compares each value.
 fn typescript(name: &str, kind: &str, answer: &impl Serialize) -> Outcome<String> {
     Ok(format!(
-        "// `cargo run -p co-page --example samples` writes this file.\n\n\
+        "// `cargo run -p co-web --example samples` writes this file.\n\n\
          import type {{ {kind} }} from '../../answers.js'\n\n\
          export const {name}: {kind} = {}\n",
         serde_json::to_string_pretty(answer)?
