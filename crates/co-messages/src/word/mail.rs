@@ -177,7 +177,7 @@ impl WordMail {
                     address: MANAGER,
                     to: managers,
                     asks: false,
-                    head: format!("From co: {address} answers this, and you read along.\n"),
+                    head: String::new(),
                     note: String::new(),
                 };
                 vec![

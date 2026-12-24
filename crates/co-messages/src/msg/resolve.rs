@@ -116,7 +116,7 @@ impl Sending {
                     "{item} is no word of the owner's to you, and he reads nothing else"
                 ))
             })?;
-        if let Some(name) = self.answers_instead(asking.member.as_str(), word)? {
+        if let Some(name) = self.answers_instead(asking.member.as_str(), word)?.filter(String::is_empty) {
             return Err(Refusal::new(format!(
                 "{name} answers {word}, and the owner gets one answer: write to {name} what it should say"
             )));
