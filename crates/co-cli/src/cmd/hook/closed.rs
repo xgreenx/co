@@ -195,15 +195,16 @@ impl Closed {
     pub fn named(&self, line: &str, folder: &Path, home: &Path) -> Option<Named> {
         let disk = Disk::default();
         let mut named = self.first(line, folder, home, &disk)?;
-        named.mended = self.mended(line, &named, folder, home, &disk);
+        named.mended = self.mended(line, &named, |line| self.first(line, folder, home, &disk));
         Some(named)
     }
 
-    /// `line` with each closed path left out that its one search reaches, `named` first; none where it stays refused.
-    fn mended(&self, line: &str, named: &Named, folder: &Path, home: &Path, disk: &Disk) -> Option<String> {
+    /// `line` with each closed path left out that its one search reaches, `named` and then each that `first` still
+    /// finds; none where it stays refused.
+    fn mended(&self, line: &str, named: &Named, first: impl Fn(&str) -> Option<Named>) -> Option<String> {
         let mut left = vec![named.rule.clone()];
         let mut line = self.without(line, named)?;
-        while let Some(named) = self.first(&line, folder, home, disk) {
+        while let Some(named) = first(&line) {
             if left.contains(&named.rule) {
                 return None;
             }
