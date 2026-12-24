@@ -9,23 +9,25 @@ import { sigil } from './sigils.js'
 /** What a member does who has nothing in hand, in words. */
 const RESTS = { working: 'At work', idle: 'At rest', headless: 'Wakes for messages', down: 'Not running', off: 'Held by its limits' }
 
-/** @typedef {{ name: string, member?: Member, row?: Row, works: boolean, waits?: string, since: string | null }} Mate */
+/** @typedef {{ name: string, member?: Member, row?: Row, works: boolean, sure: boolean, waits?: string, since: string | null }} Mate `sure`: the row is what they work on now */
 
 /**
  * Those of a task: at work first, the longest first, then who waits, then the others.
  * @param {Task} task @param {Parts} parts @param {Map<string | null, string | null>} taken since when each row is taken
  * @returns {Mate[]}
  */
-export function mates(task, { members, traffic }, taken) {
+export function mates(task, { members, tasks, traffic }, taken) {
   const at = (/** @type {Row} */ row) => taken.get(row.id) ?? ''
   const all = [...new Set(task.rows.flatMap(({ owners }) => owners))].map((name) => {
     const member = members?.members.find((one) => one.name === name)
     const works = !task.paused && member?.state === 'working'
     // Who took two has the later one in hand.
     const [row] = task.rows.filter(({ owners }) => owners.includes(name)).sort((a, b) => at(b).localeCompare(at(a)))
+    // One with pieces of several tasks may work on any of them.
+    const sure = works && !tasks?.tasks.some((other) => other.id !== task.id && other.rows.some(({ owners }) => owners.includes(name)))
     const asks = traffic?.asks.filter((ask) => ask.from === name && ask.task === task.id && ask.state === 'waiting') ?? []
     const [ask] = works ? [] : asks.sort((a, b) => a.since.localeCompare(b.since))
-    return { name, member, row, works, waits: ask?.to, since: ask?.since ?? (works && row ? at(row) || null : null) }
+    return { name, member, row, works, sure, waits: ask?.to, since: ask?.since ?? (sure && row ? at(row) || null : null) }
   })
   const place = (/** @type {Mate} */ { works, waits }) => (works ? 0 : waits ? 1 : 2)
   return all.sort((a, b) => place(a) - place(b) || (a.since ?? '~').localeCompare(b.since ?? '~'))
@@ -62,9 +64,9 @@ export function everyone(all, parts) {
   const under = (/** @type {Mate} */ { waits }) => all.find(({ name, works }) => works && name === waits)
   const list = all.filter((mate) => !under(mate)).flatMap((mate) => [mate, ...all.filter((one) => under(one) === mate)])
   return el('ul', '', ...list.map((mate) => {
-    const { name, member, row, works, waits, since } = mate
-    const now = works ? (row?.label ?? row?.id ?? 'At work') : waits ? `Waits for ${waits}` : member ? RESTS[member.state] : 'Not known here'
-    const has = !works && row ? `has ${row.label ?? row.id ?? 'a piece not shown here'}` : ''
+    const { name, member, row, works, sure, waits, since } = mate
+    const now = works ? ((sure && (row?.label ?? row?.id)) || 'At work') : waits ? `Waits for ${waits}` : member ? RESTS[member.state] : 'Not known here'
+    const has = !sure && row ? `has ${row.label ?? row.id ?? 'a piece not shown here'}` : ''
     const from = since ? `since ${moment(since)}` : ''
     return el('li', `${state(mate)}${under(mate) ? ' under' : ''}`,
       emblem(mate, parts, 40),
