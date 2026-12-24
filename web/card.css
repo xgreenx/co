@@ -151,7 +151,7 @@
 .head { flex: none; display: flex; align-items: center; gap: 0.7rem; padding: 1rem 0.75rem 0.75rem; }
 .page h3 { font-size: 1.3rem; }
 .head h2 { flex: 1; }
-.page .inside { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: 0 1rem max(1rem, env(safe-area-inset-bottom)); }
+.page .inside { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior-y: contain; padding: 0 1rem max(1rem, env(safe-area-inset-bottom)); }
 .page .inside > * + * { margin-top: 1.4rem; }
 .page .inside h3 { margin-bottom: 0.4rem; color: var(--quiet); font-size: var(--t-small); font-weight: 400; }
 .page .goal { font-size: 1.0625rem; }
@@ -198,7 +198,7 @@
 /* The talk */
 .page.chat .inside { display: flex; padding-right: 0; }
 .page .talk { display: flex; flex-direction: column; flex: 1; min-width: 0; }
-.log { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding-right: 1rem; }
+.log { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior-y: contain; padding-right: 1rem; }
 .log > .button { display: block; margin: 0 auto 0.8rem; }
 .log > h3 { margin: 1rem 0 0.6rem; text-align: center; }
 .log > ul { display: grid; gap: 0.8rem; }

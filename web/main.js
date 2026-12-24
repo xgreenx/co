@@ -471,6 +471,9 @@ let shown
 /** The card of what waits without a task, while it stands. @type {ReturnType<typeof import('./card.js').rest> | undefined} */
 let rests
 
+/** What waits as a row of cards, while its button opened it. @type {ReturnType<typeof import('./row.js').row> | undefined} */
+let rowing
+
 /** Shows the card of the task that the address names. */
 async function drawCard() {
   const named = () => {
@@ -508,6 +511,11 @@ async function drawCard() {
     side = made.beside(dialog, under, (covers, held) => shape.cover?.(covers, held), close)
     side.turns(() => void drawCard())
   }
+  if (made && hand && inRound()) {
+    rowing ??= made.row(hand.acts, hand.says, { close, over: () => { close(); nothing() }, stands: (stop) => history.replaceState(history.state, '', `#task/${stop}`) })
+    return rowing.show(parts, location.hash.slice('#task/'.length))
+  }
+  rowing?.hide()
   const task = named()
   if (!task) {
     shown?.clear()

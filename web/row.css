@@ -1,0 +1,16 @@
+/* What waits on the owner as a row of cards: one in front, the edges of the others beside it. */
+dialog.row { width: 100%; max-width: none; height: 100dvh; max-height: none; margin: 0; padding: 0; border: 0; overflow: hidden; background: none; color: #f4fffa; }
+dialog.row[open] { display: flex; flex-direction: column; }
+dialog.row::backdrop { background: color-mix(in srgb, #020a07 92%, transparent); }
+.cards { --wide: min(30rem, 86vw); flex: 1; min-height: 0; display: flex; align-items: center; gap: 0.75rem; padding-inline: calc((100% - var(--wide)) / 2); overflow: auto hidden; scroll-snap-type: x mandatory; overscroll-behavior: contain; scrollbar-width: none; }
+.slot { flex: none; width: var(--wide); height: min(100% - 1.5rem, 50rem); scroll-snap-align: center; scroll-snap-stop: always; border-radius: var(--r-card); overflow: clip; position: relative; cursor: pointer; }
+.slot::after { content: ''; position: absolute; inset: 0; background: #020a07; opacity: 0.55; pointer-events: none; transition: opacity 0.25s; }
+.slot.front { cursor: auto; }
+.slot.front::after { opacity: 0; }
+.foot { display: flex; align-items: center; justify-content: center; gap: 0.9rem; padding: 0.35rem 1rem max(0.9rem, env(safe-area-inset-bottom)); }
+.foot p { margin: 0; font-weight: 600; }
+.dots { display: flex; gap: 0.4rem; }
+.dots i { width: 0.55rem; height: 0.55rem; border-radius: 1rem; background: var(--you); opacity: 0.5; transition: width 0.25s, opacity 0.25s; }
+.dots .here { width: 1.4rem; opacity: 1; }
+.dots .done { background: #ffffff66; }
+@media (prefers-reduced-motion: reduce) { .slot::after, .dots i { transition: none; } }
