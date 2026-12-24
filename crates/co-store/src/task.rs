@@ -141,13 +141,7 @@ impl FromStr for Step {
     }
 }
 
-impl TryFrom<String> for Step {
-    type Error = StepError;
-
-    fn try_from(text: String) -> Result<Step, StepError> {
-        text.parse()
-    }
-}
+co_core::from_text!(Step);
 
 impl From<Step> for String {
     fn from(step: Step) -> String {

@@ -52,6 +52,7 @@ mod text;
 mod tool_use;
 mod verdict;
 mod way;
+mod written;
 
 pub use at::{At, AtError, Minute};
 pub use chat::{ChatMessage, ChatPerson, ChatRecord, ChatRecordError, ChatStep, ChatWords};
@@ -100,7 +101,7 @@ pub use sha::{NotASha, Sha, ShortSha};
 pub use staff::{StaffList, StaffRoute, StaffRow};
 pub use subject::{PullRequestRef, PushRef, ReleaseRef, Repo, RepoError, RunRef, Subject, SubjectError};
 pub use template::{Template, TemplateError};
-pub use text::{Beginning, EveryLine, Fold, Headed, LONGEST_TEXT, OneLine, STOPWORDS, TooLong};
+pub use text::{Beginning, EveryLine, Fold, Headed, Hex, LONGEST_TEXT, OneLine, STOPWORDS, TooLong};
 pub use tool_use::ToolUseId;
 pub use verdict::VerdictText;
 pub use way::{EachWay, Way};

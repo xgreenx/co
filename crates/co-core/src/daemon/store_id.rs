@@ -1,15 +1,13 @@
 //! A company store's id, which names its daemon's socket and state.
 
-use std::fmt;
 use std::fs;
 use std::io;
 use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
-use std::str::FromStr;
 
 use sha2::{Digest, Sha256};
 
-use crate::Refusal;
+use crate::{Hex as _, Refusal};
 
 /// A store's id: 32 lowercase hex digits, the first half of the SHA-256 of the store folder's real path. The id is
 /// the path's, never a file in the store: the store's folder is a published branch, so a file there would travel to
@@ -63,20 +61,9 @@ impl StoreId {
     }
 }
 
-impl FromStr for StoreId {
-    type Err = BadStoreId;
-
-    fn from_str(text: &str) -> Result<StoreId, BadStoreId> {
-        if text.len() == StoreId::LEN && text.bytes().all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f')) {
-            Ok(StoreId(text.to_owned()))
-        } else {
-            Err(BadStoreId { text: text.to_owned() })
-        }
-    }
-}
-
-impl fmt::Display for StoreId {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(&self.0)
-    }
-}
+crate::checked_text!(
+    StoreId,
+    |text| text.len() == StoreId::LEN && text.is_hex(),
+    BadStoreId,
+    |text| BadStoreId { text }
+);

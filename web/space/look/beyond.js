@@ -34,7 +34,7 @@ vec3 system(float r, float round_) {
   for (int i = 0; i < 5; i++) {
     float far = .24 + .155 * float(i), turn = l.y * 40. + float(i) * 2.3 + time * .05 / pow(far * 4., 1.5);
     vec2 d = q - far * vec2(cos(turn), sin(turn));
-    c += h * .042 * smoothstep(1.5 * w, 0., abs(r - far)) + mix(vec3(1.), h.zxy, .55) * .75 * exp(-dot(d, d) * (3200. - 500. * float(i)));
+    c += h * .042 * (1. - smoothstep(0., 1.5 * w, abs(r - far))) + mix(vec3(1.), h.zxy, .55) * .75 * exp(-dot(d, d) * (3200. - 500. * float(i)));
   }
   return c;
 }`
@@ -104,7 +104,7 @@ ${SYSTEM}
 void main() {
   float r = length(q), round_ = length(seen);
   vec3 c = l.x < .5 ? spiral(r, atan(q.y, q.x) * l.z, round_) : system(r, round_);
-  gl_FragColor = vec4(c * smoothstep(1., .62, r) * l.w, 1.);
+  gl_FragColor = vec4(c * (1. - smoothstep(.62, 1., r)) * l.w, 1.);
   #include <colorspace_fragment>
 }`,
   })

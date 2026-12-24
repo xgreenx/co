@@ -52,16 +52,4 @@ impl fmt::Display for Sha {
     }
 }
 
-impl TryFrom<String> for Sha {
-    type Error = NotASha;
-
-    fn try_from(sha: String) -> Result<Sha, NotASha> {
-        sha.parse()
-    }
-}
-
-impl From<Sha> for String {
-    fn from(sha: Sha) -> String {
-        sha.0
-    }
-}
+crate::as_text!(Sha);

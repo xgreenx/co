@@ -76,6 +76,18 @@ impl Beginning for str {
     }
 }
 
+/// A text of hex digits, as a digest or an id is written.
+pub trait Hex {
+    /// Whether each character is `0` to `9` or `a` to `f`; a capital is none. How many there are, its caller asks.
+    fn is_hex(&self) -> bool;
+}
+
+impl Hex for str {
+    fn is_hex(&self) -> bool {
+        self.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+    }
+}
+
 /// A text whose file may open with a head: the `---` block that names and describes it for a listing.
 pub trait Headed {
     /// The text without its head, if it has one, and without the empty lines before its first.

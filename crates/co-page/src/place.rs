@@ -142,16 +142,4 @@ impl FromStr for Place {
     }
 }
 
-impl TryFrom<String> for Place {
-    type Error = PlaceError;
-
-    fn try_from(text: String) -> Result<Place, PlaceError> {
-        text.parse()
-    }
-}
-
-impl From<Place> for String {
-    fn from(place: Place) -> String {
-        place.to_string()
-    }
-}
+co_core::as_text!(Place);

@@ -47,10 +47,4 @@ impl FromStr for PrState {
     }
 }
 
-impl TryFrom<String> for PrState {
-    type Error = PrStateError;
-
-    fn try_from(text: String) -> Result<Self, Self::Error> {
-        text.parse()
-    }
-}
+crate::from_text!(PrState);

@@ -21,7 +21,7 @@ use cargo_metadata::Message;
 use clap::{Args, CommandFactory};
 use co_core::company::{LAUNCHD_PREFIX, Settings, SettingsError};
 use co_core::daemon::{Route, Socket, StoreId, StoreKind, ask};
-use co_core::{Command, CommandRunner, Done, Env, Refusal, Replace, RunError, System};
+use co_core::{Command, CommandRunner, Done, Env, Hex as _, Refusal, Replace, RunError, System};
 use co_github::github::checkout::ORIGIN_MAIN;
 use co_github::{Ancestry, GitHub, Holds};
 use co_messages::queue::QueueCheck;
@@ -208,38 +208,9 @@ impl Tree {
     }
 }
 
-impl FromStr for Tree {
-    type Err = Refusal;
-
-    fn from_str(id: &str) -> Result<Tree, Refusal> {
-        let hex = id.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'));
-        if hex && (40..=64).contains(&id.len()) {
-            Ok(Tree(id.to_owned()))
-        } else {
-            Err(Refusal::new(format!("{id:?} names no build")))
-        }
-    }
-}
-
-impl TryFrom<String> for Tree {
-    type Error = Refusal;
-
-    fn try_from(id: String) -> Result<Tree, Refusal> {
-        id.parse()
-    }
-}
-
-impl From<Tree> for String {
-    fn from(tree: Tree) -> String {
-        tree.0
-    }
-}
-
-impl fmt::Display for Tree {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(&self.0)
-    }
-}
+co_core::checked_text!(Tree, |id| (40..=64).contains(&id.len()) && id.is_hex(), Refusal, |id| {
+    Refusal::new(format!("{id:?} names no build"))
+});
 
 /// A file of `bin` an update writes: a binary, its settings, or the staging copy a killed update leaves.
 enum Built {

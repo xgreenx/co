@@ -133,13 +133,7 @@ impl FromStr for At {
     }
 }
 
-impl TryFrom<String> for At {
-    type Error = AtError;
-
-    fn try_from(text: String) -> Result<Self, Self::Error> {
-        text.parse()
-    }
-}
+crate::as_text!(At);
 
 impl fmt::Display for At {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -152,12 +146,6 @@ impl fmt::Display for At {
             "{}",
             self.instant.to_zoned(TimeZone::fixed(self.offset)).strftime(written)
         )
-    }
-}
-
-impl From<At> for String {
-    fn from(at: At) -> Self {
-        at.to_string()
     }
 }
 

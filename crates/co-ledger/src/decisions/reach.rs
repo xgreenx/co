@@ -245,19 +245,7 @@ impl FromStr for RowName {
     }
 }
 
-impl TryFrom<String> for RowName {
-    type Error = RowNameError;
-
-    fn try_from(text: String) -> Result<Self, Self::Error> {
-        text.parse()
-    }
-}
-
-impl From<RowName> for String {
-    fn from(name: RowName) -> String {
-        name.0
-    }
-}
+co_core::as_text!(RowName);
 
 impl FromStr for Level {
     type Err = LevelError;

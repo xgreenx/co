@@ -791,14 +791,25 @@ test('a space closed while its colours change keeps the ones chosen', async ({ c
   chosen.forEach((part, i) => expect(closed[i]).toBeCloseTo(part))
 })
 
-// Break: give the bar's buttons their wide ends again in space.css.
-test('the bar with the look in it stays one row', async ({ company, page }) => {
+// Break: let the bar wrap again in space.css.
+test('the bar with the look in it stays one row, with wider letters too', async ({ company, page }) => {
   await company.open()
   await enter(page)
-  await expect(page.locator('#rest')).toContainText('Read at')
-  const bar = (await page.locator('#rest').boundingBox())!
-  const button = (await page.getByRole('button', { name: 'Look', exact: true }).boundingBox())!
-  expect(bar.height).toBeLessThan(button.height * 1.5)
+  await expect(page.locator('#read')).toContainText('Read at')
+  const look = page.getByRole('button', { name: 'Look', exact: true })
+  for (const letters of ['0', '0.06em', '0.12em']) {
+    await page.evaluate((letters) => {
+      const wider = new CSSStyleSheet()
+      wider.replaceSync(`body, button { letter-spacing: ${letters} !important }`)
+      document.adoptedStyleSheets = [wider]
+    }, letters)
+    const bar = (await page.locator('#rest').boundingBox())!
+    expect(bar.height).toBeLessThan((await look.boundingBox())!.height * 1.5)
+    expect(bar.x + bar.width).toBeLessThanOrEqual(900)
+    // Every button is whole; only the words beside them give way.
+    for (const button of await page.locator('#rest button:visible').all())
+      expect(await button.evaluate((one) => one.scrollWidth - one.clientWidth)).toBeLessThanOrEqual(0)
+  }
 })
 
 // Break: leave out the listener for a click on `opener` in chooser.js: the menu stays over the space.
