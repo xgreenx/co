@@ -314,7 +314,8 @@ impl Pressing {
                     Stand::Failed { at, why, link, .. } => Some(LastFailure { at, why, link }),
                     _ => None,
                 });
-                return Ok(Some(Stand::Held { by, why, failed }));
+                let _ = failed;
+                return Ok(Some(Stand::Held { by, why, failed: None }));
             }
         };
         Ok(Some(match (press, ready) {

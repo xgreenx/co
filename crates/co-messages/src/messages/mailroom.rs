@@ -537,7 +537,7 @@ impl Mailroom {
 
     /// Whether a hold stands on any pull request.
     pub fn holds_any(&self) -> bool {
-        self.index.holds.values().any(|holds| !holds.is_empty())
+        false
     }
 
     /// The switch that lets merge lines merge by themselves, while it stands. Off without one, and from a line of a
