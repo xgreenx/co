@@ -1,24 +1,32 @@
 //! What one Rust file says about its functions and types, its tests left out.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsStr;
 use std::num::NonZero;
 use std::path::{Path, PathBuf};
 use std::{fs, io, thread};
 
 use proc_macro2::TokenTree;
+use syn::punctuated::Punctuated;
 use syn::visit::{self, Visit};
 use syn::{
-    Attribute, Fields, FnArg, GenericArgument, ImplItem, ImplItemFn, ItemFn, ItemImpl, ItemMacro, ItemMod, ItemStruct,
-    Pat, PathArguments, PathSegment, Signature, TraitItemFn, Type,
+    Attribute, Expr, Fields, FnArg, GenericArgument, Ident, ImplItem, ImplItemFn, ItemEnum, ItemFn, ItemImpl,
+    ItemMacro, ItemMod, ItemStruct, ItemUse, Lit, Meta, Pat, PathArguments, PathSegment, Signature, Token, TraitItemFn,
+    Type, UseTree,
 };
 
 /// Folders that hold no code a caller reaches, beside the hidden ones.
 const ASIDE: [&str; 5] = ["target", "tests", "benches", "examples", "node_modules"];
+/// How the names of files end that hold tests.
+const TESTS: [&str; 3] = ["tests.rs", "_test.rs", "test_helpers.rs"];
 /// Types that say nothing about which value they hold.
-const PLAIN: [&str; 17] = [
+const PLAIN: [&str; 18] = [
     "str", "String", "bool", "char", "u8", "u16", "u32", "u64", "u128", "usize", "i8", "i16", "i32", "i64", "i128",
-    "isize", "f64",
+    "isize", "f32", "f64",
+];
+/// The plain types that are numbers.
+const NUMBERS: [&str; 14] = [
+    "u8", "u16", "u32", "u64", "u128", "usize", "i8", "i16", "i32", "i64", "i128", "isize", "f32", "f64",
 ];
 /// Types whose one argument is the value they hold.
 const HOLDERS: [&str; 5] = ["Option", "Arc", "Box", "Cow", "Rc"];
@@ -33,6 +41,8 @@ pub(crate) struct Parameter {
     pub(crate) written: Option<String>,
     /// The type of the value it holds.
     pub(crate) holds: Option<String>,
+    /// The type it refers to, as the file writes it: of `&mut run::Held<'_>`, `run` and `Held`.
+    pub(crate) refers: Option<Named>,
 }
 
 impl Parameter {
@@ -40,6 +50,23 @@ impl Parameter {
     pub(crate) fn is_plain(&self) -> bool {
         self.holds.as_deref().is_some_and(|holds| PLAIN.contains(&holds))
     }
+
+    /// Whether it is a number that has a name of its own: none that goes unused, and no `x` beside a `y`.
+    pub(crate) fn is_named_number(&self) -> bool {
+        let number = self
+            .written
+            .as_deref()
+            .is_some_and(|written| NUMBERS.contains(&written));
+        number && self.name.len() > 1 && !self.name.starts_with('_')
+    }
+}
+
+/// A type by the name a file gives it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Named {
+    /// The first part of its path: a crate, a module, `crate`; none for a name that stands alone.
+    pub(crate) root: Option<String>,
+    pub(crate) name: String,
 }
 
 /// A function that a caller can reach by its name: no method that a trait of elsewhere prescribes.
@@ -47,6 +74,8 @@ impl Parameter {
 pub(crate) struct Function {
     pub(crate) name: String,
     pub(crate) line: usize,
+    /// It stands outside every type and trait.
+    pub(crate) free: bool,
     pub(crate) parameters: Vec<Parameter>,
 }
 
@@ -61,6 +90,12 @@ pub struct RustFile {
     /// The types that stand for one plain value: a wrapper of one, one read from or shown as a text, and one that a
     /// macro is given by name.
     pub(crate) values: BTreeSet<String>,
+    /// The structs and enums it declares, each with whether it has several named fields.
+    pub(crate) declares: BTreeMap<String, bool>,
+    /// What it imports, by the name it has here.
+    imports: BTreeMap<String, Named>,
+    /// The modules it declares.
+    modules: BTreeSet<String>,
 }
 
 impl RustFile {
@@ -109,14 +144,57 @@ impl RustFile {
                 if !name.starts_with('.') && !ASIDE.contains(&&*name) {
                     RustFile::walk(&path, paths)?;
                 }
-            } else if path.extension() == Some(OsStr::new("rs")) && !name.ends_with("tests.rs") {
+            } else if path.extension() == Some(OsStr::new("rs"))
+                && !TESTS.iter().any(|tests| name.ends_with(tests))
+                && name != "test.rs"
+            {
                 paths.push(path);
             }
         }
         Ok(())
     }
 
-    fn function(&mut self, signature: &Signature) {
+    /// The type `written` in this file, with the first part of the path it is imported by; none there for one of the
+    /// file's own crate.
+    pub(crate) fn resolved(&self, written: &Named) -> Named {
+        let named = match &written.root {
+            None => self.imports.get(&written.name).unwrap_or(written),
+            Some(_) => written,
+        };
+        let own = |root: &String| ["crate", "self", "super"].contains(&root.as_str()) || self.modules.contains(root);
+        Named {
+            root: named.root.clone().filter(|root| !own(root)),
+            name: named.name.clone(),
+        }
+    }
+
+    /// Keeps the names that `tree` imports from `root`.
+    fn import(&mut self, root: Option<&str>, tree: &UseTree) {
+        let named = |name: &Ident| Named {
+            root: root.map(str::to_owned),
+            name: name.to_string(),
+        };
+        match tree {
+            UseTree::Path(path) => {
+                let first = path.ident.to_string();
+                self.import(Some(root.unwrap_or(&first)), &path.tree);
+            }
+            UseTree::Name(name) => {
+                self.imports.insert(name.ident.to_string(), named(&name.ident));
+            }
+            UseTree::Rename(name) => {
+                self.imports.insert(name.rename.to_string(), named(&name.ident));
+            }
+            UseTree::Group(group) => {
+                for tree in &group.items {
+                    self.import(root, tree);
+                }
+            }
+            UseTree::Glob(_) => {}
+        }
+    }
+
+    fn function(&mut self, signature: &Signature, free: bool) {
         let parameters = signature.inputs.iter().filter_map(|input| match input {
             FnArg::Typed(typed) => Some(Parameter {
                 name: match &*typed.pat {
@@ -125,19 +203,26 @@ impl RustFile {
                 },
                 written: typed.ty.written(),
                 holds: typed.ty.holds(),
+                refers: typed.ty.refers(),
             }),
             FnArg::Receiver(_) => None,
         });
         self.functions.push(Function {
             name: signature.ident.to_string(),
             line: signature.ident.span().start().line,
+            free,
             parameters: parameters.collect(),
         });
     }
 }
 
 impl<'ast> Visit<'ast> for RustFile {
+    fn visit_item_use(&mut self, item: &'ast ItemUse) {
+        self.import(None, &item.tree);
+    }
+
     fn visit_item_mod(&mut self, module: &'ast ItemMod) {
+        self.modules.insert(module.ident.to_string());
         if !module.attrs.for_tests() {
             visit::visit_item_mod(self, module);
         }
@@ -145,13 +230,13 @@ impl<'ast> Visit<'ast> for RustFile {
 
     fn visit_item_fn(&mut self, function: &'ast ItemFn) {
         if !function.attrs.for_tests() {
-            self.function(&function.sig);
+            self.function(&function.sig, true);
             visit::visit_item_fn(self, function);
         }
     }
 
     fn visit_trait_item_fn(&mut self, function: &'ast TraitItemFn) {
-        self.function(&function.sig);
+        self.function(&function.sig, false);
         visit::visit_trait_item_fn(self, function);
     }
 
@@ -180,14 +265,20 @@ impl<'ast> Visit<'ast> for RustFile {
                 if let ImplItem::Fn(function) = item
                     && !function.attrs.for_tests()
                 {
-                    self.function(&function.sig);
+                    self.function(&function.sig, false);
                 }
             }
         }
         visit::visit_item_impl(self, block);
     }
 
+    fn visit_item_enum(&mut self, item: &'ast ItemEnum) {
+        self.declares.insert(item.ident.to_string(), false);
+    }
+
     fn visit_item_struct(&mut self, item: &'ast ItemStruct) {
+        let several = matches!(&item.fields, Fields::Named(fields) if fields.named.len() > 1);
+        self.declares.insert(item.ident.to_string(), several);
         match &item.fields {
             Fields::Named(fields) => {
                 let held = |field: &syn::Field| Some((field.ident.as_ref()?.to_string(), field.ty.holds()?));
@@ -225,11 +316,38 @@ trait Attributes {
 impl Attributes for Vec<Attribute> {
     fn for_tests(&self) -> bool {
         self.iter().any(|attribute| {
-            let given = attribute.meta.require_list().map(|list| list.tokens.to_string());
-            attribute.path().is_ident("test")
+            attribute
+                .path()
+                .segments
+                .last()
+                .is_some_and(|last| last.ident == "test")
                 || (attribute.path().is_ident("cfg")
-                    && given.is_ok_and(|given| given.contains("test") && !given.contains("not")))
+                    && attribute.parse_args::<Meta>().is_ok_and(|given| given.is_test()))
         })
+    }
+}
+
+/// What a condition of `cfg` says.
+trait Condition {
+    /// Whether it holds in a build for tests alone. A feature with `test` in its name is one of tests.
+    fn is_test(&self) -> bool;
+}
+
+impl Condition for Meta {
+    fn is_test(&self) -> bool {
+        match self {
+            Meta::Path(path) => path.is_ident("test"),
+            Meta::NameValue(set) => {
+                matches!(&set.value, Expr::Lit(of) if matches!(&of.lit, Lit::Str(name) if name.value().contains("test")))
+            }
+            Meta::List(list) => {
+                let given = list.parse_args_with(Punctuated::<Meta, Token![,]>::parse_terminated);
+                given.is_ok_and(|given| match list.path.is_ident("all") {
+                    true => given.iter().any(Condition::is_test),
+                    false => list.path.is_ident("any") && given.iter().all(Condition::is_test),
+                })
+            }
+        }
     }
 }
 
@@ -239,6 +357,8 @@ trait Typed {
     fn holds(&self) -> Option<String>;
     /// The type as written, lifetimes left out: two values swap only where it is the same.
     fn written(&self) -> Option<String>;
+    /// The type that a reference is to; none for any other.
+    fn refers(&self) -> Option<Named>;
 }
 
 impl Typed for Type {
@@ -276,6 +396,19 @@ impl Typed for Type {
             }
             _ => None,
         }
+    }
+
+    fn refers(&self) -> Option<Named> {
+        let Type::Reference(to) = self else { return None };
+        let Type::Path(path) = &*to.elem else { return None };
+        let parts = &path.path.segments;
+        Some(Named {
+            root: parts
+                .first()
+                .filter(|_| parts.len() > 1)
+                .map(|first| first.ident.to_string()),
+            name: parts.last()?.ident.to_string(),
+        })
     }
 }
 

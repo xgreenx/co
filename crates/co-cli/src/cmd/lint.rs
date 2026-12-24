@@ -1,4 +1,4 @@
-//! `co lint`: places in a repository's Rust source where a type would keep a caller from a mistake.
+//! `co lint`: places in a repository's Rust source where a type would keep a caller from a mistake or hold a function.
 
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -8,7 +8,7 @@ use std::{fmt, fs};
 
 use clap::Args;
 use co_core::{Command as Process, CommandRunner as _, Done, Env, GitDir, Refusal, RunError, System};
-use co_lint::{Names, RustFile, Swap};
+use co_lint::{Place, Repository, RustFile};
 use co_messages::queue::QueueCheck;
 
 use crate::{Checked, Command, Context};
@@ -30,12 +30,12 @@ pub struct LintArgs {
 /// One place, as it is told.
 struct Told<'p> {
     path: &'p Path,
-    swap: Swap,
+    place: Place,
 }
 
 impl fmt::Display for Told<'_> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        writeln!(f, "{}:{}: {}", self.path.display(), self.swap.line, self.swap)
+        writeln!(f, "{}:{}: {}", self.path.display(), self.place.line, self.place)
     }
 }
 
@@ -92,26 +92,26 @@ impl LintArgs {
         let path = fs::canonicalize(&self.path).map_err(unread)?;
         let checkout = GitDir::of(&path).map_or_else(|| path.clone(), |git| git.checkout().to_path_buf());
         let sources = RustFile::under(&checkout).map_err(unread)?;
-        let names = Names::of(&sources);
+        let repository = Repository::of(&sources);
         let before = match &self.since {
             Some(commit) => Some(Before::at(&checkout, commit).map_err(Refusal::of)?),
             None => None,
         };
         let mut text = String::new();
         for source in &sources {
-            let mut swaps = names.swaps(source);
-            if swaps.is_empty() || !checkout.join(&source.path).starts_with(&path) {
+            let mut places = repository.places(source);
+            if places.is_empty() || !checkout.join(&source.path).starts_with(&path) {
                 continue;
             }
             if let Some(before) = &before {
                 let old = before.source(&source.path).map_err(Refusal::of)?;
-                let old = old.map(|old| names.swaps(&old)).unwrap_or_default();
-                swaps.retain(|swap| !old.iter().any(|old| old.same(swap)));
+                let old = old.map(|old| repository.places(&old)).unwrap_or_default();
+                places.retain(|place| !old.iter().any(|old| old.same(place)));
             }
-            for swap in swaps {
+            for place in places {
                 text += &Told {
                     path: &source.path,
-                    swap,
+                    place,
                 }
                 .to_string();
             }

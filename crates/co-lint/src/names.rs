@@ -1,8 +1,8 @@
 //! Neighbouring parameters that a caller can swap without an error, though the repository has a type for each.
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::fmt;
 
+use crate::place::{Finding, Place};
 use crate::rust_file::RustFile;
 
 /// How often a name stands beside its type before it is known, and before it is sure.
@@ -18,45 +18,6 @@ struct Known<'s> {
     named: &'s str,
     /// The name nearly always means it.
     sure: bool,
-}
-
-/// Two neighbouring parameters of one plain type that stand for values of two other types.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Swap {
-    /// The line of the function's name.
-    pub line: usize,
-    /// The function.
-    pub function: String,
-    /// The two parameters' names.
-    pub names: [String; 2],
-    /// The type both are written with.
-    pub written: String,
-    /// The types their values have elsewhere.
-    pub types: [String; 2],
-}
-
-impl Swap {
-    /// Whether `other` is the same finding, wherever in the file it stands.
-    pub fn same(&self, other: &Swap) -> bool {
-        self.function == other.function && self.names == other.names
-    }
-}
-
-impl fmt::Display for Swap {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let Swap {
-            function,
-            names: [first, second],
-            written,
-            types: [one, two],
-            ..
-        } = self;
-        write!(
-            f,
-            "`{function}({first}, {second}: {written})`: a caller can swap the two and it compiles; elsewhere they are \
-             `{one}` and `{two}`"
-        )
-    }
 }
 
 impl<'s> Names<'s> {
@@ -101,7 +62,7 @@ impl<'s> Names<'s> {
 
     /// The neighbours in `source` that a caller can swap: both names are known, at least one of them is sure, and they
     /// stand for two types. Two values of one type, as `base` and `head`, are none: a type would not tell them apart.
-    pub fn swaps(&self, source: &RustFile) -> Vec<Swap> {
+    pub fn swaps(&self, source: &RustFile) -> Vec<Place> {
         let mut swaps = Vec::new();
         for function in &source.functions {
             for pair in function.parameters.windows(2) {
@@ -114,12 +75,14 @@ impl<'s> Names<'s> {
                     && one.named != two.named
                     && (one.sure || two.sure)
                 {
-                    swaps.push(Swap {
+                    swaps.push(Place {
                         line: function.line,
                         function: function.name.clone(),
-                        names: [first.name.clone(), second.name.clone()],
-                        written: written.clone(),
-                        types: [one.named.to_owned(), two.named.to_owned()],
+                        finding: Finding::Swap {
+                            names: [first.name.clone(), second.name.clone()],
+                            written: written.clone(),
+                            types: [one.named.to_owned(), two.named.to_owned()],
+                        },
                     });
                 }
             }
