@@ -102,12 +102,12 @@ pub enum ForwardArgs {
         #[arg(long)]
         reviews: Option<String>,
     },
-    /// Take an open plan row whose owner cell reads `free (<your role>)`.
+    /// Take an open plan row whose owner cell reads `free (<your role>)`; with no row, list those you can take now.
     Take {
         /// The task.
-        id: TaskId,
+        #[arg(requires = "row")]
+        id: Option<TaskId>,
         /// The row's short name, the first word of its first cell; where rows share it, more of the cell's first words.
-        #[arg(required = true, num_args = 1..)]
         row: Vec<String>,
     },
     /// End one member's role on a running task (manager).
@@ -232,7 +232,13 @@ impl Command for ForwardArgs {
                 let task = co.assign(&assignment)?;
                 Post { place, out }.joined(&co, &task, &assignment);
             }
-            ForwardArgs::Take { id, row } => {
+            ForwardArgs::Take { id: None, .. } => {
+                let roster = Roster::of(&**store)?;
+                let member = co.standing(&roster)?;
+                let asked = Post { place, out: &mut *out }.asked(store);
+                out.print(format_args!("{}\n", co.free_rows(member, &asked)?))?;
+            }
+            ForwardArgs::Take { id: Some(id), row } => {
                 if let Some(stands) = ask::<StandsRoute>(place.daemon()?, &(), ANSWER)? {
                     return Err(Refusal::new(format!("a stopped member takes no row: {stands}")));
                 }
@@ -1387,6 +1393,10 @@ impl Post<'_, '_> {
         let Some(last) = co.last_row(id, member, ended)? else {
             return Ok(());
         };
+        // One whose rows ended hears the free ones with that.
+        if ended.is_empty() {
+            self.tell_free(co, member, format!("{id}: no other row of yours is left to work on."))?;
+        }
         let text = format!("{id}: {last}");
         if leads {
             return self.out.print(format_args!("{text}\n"));
@@ -1395,6 +1405,22 @@ impl Post<'_, '_> {
             self.tell(lead, text.clone(), Kind::Notice)?;
         }
         Ok(())
+    }
+
+    /// Tells `member` `first` and the free rows it can take now, which wakes it; the writer reads it as a line of this
+    /// command's output.
+    fn tell_free(&mut self, co: &Company<'_>, member: &str, first: String) -> Result<(), Refusal> {
+        let roster = Roster::of(co.store)?;
+        let Some(standing) = roster.by_session(member) else {
+            return Ok(());
+        };
+        let free = co.free_rows(standing, &self.asked(co.store))?;
+        let text = format!("{first} {free}");
+        match (member == co.session.id, free.0.is_empty()) {
+            (true, _) => self.out.print(format_args!("{text}\n")),
+            (false, true) => self.tell(member, text, Kind::Notice),
+            (false, false) => self.tell(member, text, Kind::Offer),
+        }
     }
 
     /// Prints the route `url`'s link gave `task`, which had none, and tells its team leads, else its managers, but
@@ -1458,17 +1484,22 @@ impl Post<'_, '_> {
         Ok(())
     }
 
-    /// Asks each owner of a row the write ended as done for a note and its clean-up, and names the rows free for it:
-    /// in a notice, or in a line of this command's output for the writer. The leads of one left without a row hear it.
+    /// Asks each owner of a row the write ended as done for a note and its clean-up, in a notice, or in a line of this
+    /// command's output for the writer. One with no row to work on now hears the free ones too ([`Post::tell_free`]), and
+    /// the leads of one left without a row hear it.
     fn rows_ended(&mut self, co: &mut Company<'_>, id: &TaskId, planned: &Planned) -> Result<(), Refusal> {
-        let task = co.store.load(id.as_str())?;
         let roster = Roster::of(co.store)?;
-        let limits = co.build.limits()?;
-        for ended in planned.ended(&task, &roster, &limits) {
+        let ended = planned.ended(&roster);
+        if ended.is_empty() {
+            return Ok(());
+        }
+        let busy = co.busy(&roster)?;
+        for ended in ended {
             let text = format!("{id} {ended}");
-            match ended.member == co.session.id {
-                true => self.out.print(format_args!("{text}\n"))?,
-                false => self.tell(&ended.member, text, Kind::Notice)?,
+            match (busy.contains(&ended.member), ended.member == co.session.id) {
+                (false, _) => self.tell_free(co, &ended.member, text)?,
+                (true, true) => self.out.print(format_args!("{text}\n"))?,
+                (true, false) => self.tell(&ended.member, text, Kind::Notice)?,
             }
             self.last_row(co, id, &ended.member, &ended.rows);
         }

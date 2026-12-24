@@ -18,6 +18,7 @@ pub mod decided;
 pub mod diff;
 pub mod fence;
 pub mod findings;
+pub mod free;
 pub mod holds;
 pub mod last_row;
 pub mod learned;

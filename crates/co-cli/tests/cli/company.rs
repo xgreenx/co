@@ -372,6 +372,59 @@ impl Case {
     }
 }
 
+/// Breaks: ask for a row as before, and the command is refused; list by the task alone, and the architect reads the
+/// developer's row; take the task without a row, and it lists nothing it was asked for.
+#[test]
+fn a_take_without_a_row_lists_the_rows_the_member_can_take() {
+    let case = Case::new();
+    case.hire("dev-9", "developer");
+    case.hire("arch-9", "architect");
+    fs::write(case.path("plan.md"), PLAN).expect("a plan");
+    let ran = case.co("dev-9", &["take"], "");
+    assert_eq!((ran.code, ran.err.as_str()), (Some(0), ""));
+    let line = format!("\n- co take {} A: the docs\n", case.task);
+    assert!(
+        ran.out.starts_with("Free for you") && ran.out.contains(&line),
+        "{}",
+        ran.out
+    );
+    let ran = case.co("arch-9", &["take"], "");
+    assert_eq!((ran.code, ran.out.as_str()), (Some(0), "No row is free for you now.\n"));
+    let ran = case.co("dev-9", &["take", &case.task], "");
+    assert_eq!(ran.code, Some(2), "a task needs its row: {}", ran.err);
+}
+
+/// A member whose last row ends is woken with the rows it can take next. Breaks: send it as a notice, and the member
+/// sleeps on; send it to one with a row left, and a member at work is woken.
+#[test]
+fn a_member_whose_last_row_ends_is_offered_the_free_ones() {
+    let case = Case::new();
+    let post = case.daemon();
+    case.hire("dev-ring", "developer");
+    let plan = |a: &str, b: &str| {
+        format!(
+            "| task | owner | state |\n|---|---|---|\n| C. ring | free (developer) | open |\n| A. lock | dev-ring | {a} \
+             |\n| B. bell | dev-ring | {b} |\n"
+        )
+    };
+    case.plan(&plan("open", "open"));
+    post.mail("dev-ring");
+    let list = format!(
+        "Free for you, the one to take first at the top:\n- co take {} C: ring",
+        case.task
+    );
+    let mut heard = |a: &str, b: &str| {
+        case.plan(&plan(a, b));
+        let mail = post.mail("dev-ring").into_iter();
+        let ended = mail.filter(|(_, text)| text.contains(" done. Did you learn"));
+        ended
+            .map(|(kind, text)| (kind, text.ends_with(&list)))
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(heard("done", "open"), [(Kind::Notice, false)], "B is left");
+    assert_eq!(heard("done", "done: merged"), [(Kind::Offer, true)], "none is left");
+}
+
 /// Breaks: print nothing on a take, and the taker reads neither its row nor who agrees the route; write no name in the
 /// owner cell, and the row stays free; print no open question, and the taker codes past what waits on the owner; ask for
 /// no decision, and it codes past what holds for the row; tell

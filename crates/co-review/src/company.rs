@@ -17,7 +17,7 @@ use co_ledger::decisions::{Ledger, Moment};
 use co_messages::button::fixed::FixedError;
 use co_store::called::called;
 use co_store::raised::TellsQuestions;
-use co_store::roster::{Directory, DirectoryError, Roster, RosterError, Session};
+use co_store::roster::{Directory, DirectoryError, Member, Roster, RosterError, Session};
 use co_store::store::{ReadStore, Store, StoreError, Write, Writer};
 use co_store::task::{Carries, CarryError, LoadError, MissingError, Task, TaskFile, Tasks, Telling};
 use co_store::{Plan, Row};
@@ -163,6 +163,16 @@ pub struct Company<'a, S = Store> {
 }
 
 impl<S: AsRef<ReadStore>> Company<'_, S> {
+    /// The member of `roster` this session is, refused to one that is none.
+    pub fn standing<'r>(&self, roster: &'r Roster) -> Result<&'r Member, Refusal> {
+        roster.by_session(&self.session.id).ok_or_else(|| {
+            Refusal::new(format!(
+                "session {} is no standing Claude Code member, and only a standing member takes a row.",
+                self.session.id
+            ))
+        })
+    }
+
     /// The staff as its log stands, refused when this session left it: whatever task still lists it, it writes to none.
     pub(crate) fn staff(&self) -> Result<Roster, CompanyError> {
         let roster = Roster::of(self.store.as_ref())?;
@@ -474,13 +484,7 @@ impl Company<'_> {
         let words: Vec<&str> = named.split_whitespace().collect();
         let wanted = words.iter().map(|w| Row::id_of(w)).collect::<Vec<_>>().join(" ");
         let roster = self.staff()?;
-        let Some(standing) = roster.by_session(&self.session.id) else {
-            return Err(Refusal::new(format!(
-                "session {} is no standing Claude Code member, and only a standing member takes a row.",
-                self.session.id
-            ))
-            .into());
-        };
+        let standing = self.standing(&roster)?;
         let rows_named = |plan: &Plan| plan.named(&words);
         let count = |found: Vec<Row>| match found.len() {
             0 | 1 => Refusal::new(format!(

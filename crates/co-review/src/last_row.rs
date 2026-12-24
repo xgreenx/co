@@ -5,14 +5,14 @@ use std::collections::BTreeSet;
 use std::fmt;
 use std::sync::Arc;
 
-use co_core::{Body, LastRows, TaskId};
+use co_core::{Body, LastRows, StaffLimits, TaskId};
 use co_store::roster::{Member, Roster};
 use co_store::store::{ReadStore, StoreError};
 use co_store::task::{Listing, Task, TaskFile, Tasks};
 use co_store::{Plan, Row};
 
 use crate::company::{Company, CompanyError};
-use crate::plan::Freed;
+use crate::free::FreeRow;
 
 /// Why nobody can start a row now.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -55,7 +55,7 @@ pub struct LastRow {
     /// Its rows that wait, each with why.
     pub waiting: Vec<(String, Wait)>,
     /// The free rows it can take now.
-    pub free: Vec<String>,
+    pub free: Vec<FreeRow>,
 }
 
 /// How many of `what` there are, `no` for none.
@@ -83,7 +83,10 @@ impl fmt::Display for LastRow {
         }
         let free = match self.free.is_empty() {
             true => "none".to_owned(),
-            false => self.free.join(", "),
+            false => {
+                let free = self.free.iter().map(|free| format!("{} {}", free.task, free.row.id()));
+                free.collect::<Vec<_>>().join(", ")
+            }
         };
         write!(f, " Free rows that fit: {free}.")
     }
@@ -137,21 +140,22 @@ impl Share<'_> {
     }
 }
 
-/// The open tasks as one read has them.
-struct Board<'r> {
+/// The open tasks as one read has them, in the order of the company's list.
+pub(crate) struct Board<'r> {
     tasks: Vec<OpenTask<'r>>,
 }
 
 impl<'r> Board<'r> {
-    /// The open ones of `listing`, each with the plan that `text` reads for its id and the owners `roster` knows.
-    fn of(
-        roster: &'r Roster,
-        listing: Listing,
+    /// The open ones of `listing`, each with the plan that `text` reads for its id and the owners among `members`.
+    pub(crate) fn of(
+        members: &'r [Member],
+        mut listing: Listing,
         text: impl Fn(&str) -> Result<String, StoreError>,
     ) -> Result<Board<'r>, StoreError> {
+        listing.tasks.sort_by(|one, other| one.by_orbit(other));
         let open = listing.tasks.into_iter().filter(|task| task.open());
         let sole = |row: &Row| {
-            let mut owners = roster.members().iter().filter(|one| row.owned_by(&one.name));
+            let mut owners = members.iter().filter(|one| row.owned_by(&one.name));
             owners.next().filter(|_| owners.next().is_none())
         };
         let read = |task: Arc<Task>| {
@@ -162,6 +166,19 @@ impl<'r> Board<'r> {
         Ok(Board {
             tasks: open.map(read).collect::<Result<_, StoreError>>()?,
         })
+    }
+
+    /// The free rows that `co take` gives `member` and that wait for nothing.
+    pub(crate) fn free(&self, member: &Member, limits: &StaffLimits) -> Vec<FreeRow> {
+        let of = |open: &OpenTask<'_>| {
+            let rows = FreeRow::among(member, &open.rows, &open.task, limits);
+            let free = rows.into_iter().map(|row| FreeRow {
+                task: open.task.id.clone(),
+                row: row.clone(),
+            });
+            free.collect::<Vec<_>>()
+        };
+        self.tasks.iter().flat_map(of).collect()
     }
 
     /// Whether the leads heard already that `member` has no row after `rows`.
@@ -181,7 +198,7 @@ impl<S: AsRef<ReadStore>> Company<'_, S> {
     /// [`Company::last_row`] counts them.
     pub fn busy(&self, roster: &Roster) -> Result<BTreeSet<String>, CompanyError> {
         let snapshot = self.store.as_ref().snapshot()?;
-        let board = Board::of(roster, snapshot.tasks()?, |id| snapshot.planned(id))?;
+        let board = Board::of(roster.members(), snapshot.tasks()?, |id| snapshot.planned(id))?;
         let at_work = |member: &&Member| board.tasks.iter().any(|planned| planned.share(member).to_start() > 0);
         let busy = roster.members().iter().filter(at_work);
         Ok(busy.map(|member| member.session.clone()).collect())
@@ -208,7 +225,7 @@ impl Company<'_> {
         let limits = self.build.limits()?;
         let store = self.store;
         store.write(|write| {
-            let board = Board::of(&roster, write.tasks()?, |id| write.text(id, TaskFile::Plan))?;
+            let board = Board::of(roster.members(), write.tasks()?, |id| write.text(id, TaskFile::Plan))?;
             let here = |planned: &&OpenTask<'_>| planned.task.id == task_id.as_str();
             let owns_here = board.tasks.iter().find(here);
             if ended.is_empty() && owns_here.is_none_or(|planned| planned.share(member).rows.is_empty()) {
@@ -220,7 +237,7 @@ impl Company<'_> {
                 rows: 0,
                 prs: 0,
                 waiting: Vec::new(),
-                free: Vec::new(),
+                free: board.free(member, &limits),
             };
             let (mut to_start, mut had_one) = (0, ended.is_empty());
             for planned in &board.tasks {
@@ -231,9 +248,6 @@ impl Company<'_> {
                 last.rows += share.rows.len();
                 last.prs += if share.rows.is_empty() { 0 } else { share.prs };
                 last.waiting.extend(share.waiting);
-                let free = Freed::fitting(member, &planned.rows, task, &limits);
-                last.free
-                    .extend(free.iter().map(|row| format!("{} {}", task.id, row.id())));
             }
             if to_start > 0 || !had_one || board.said(member, &held) {
                 return Ok(None);

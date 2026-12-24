@@ -170,46 +170,30 @@ fn a_freed_row_goes_to_the_members_co_take_accepts() -> Outcome {
 }
 
 /// Breaks: ask of a row that was done before the write, and an edit asks again; read the bare word alone, and the owner
-/// of a row done with a note hears nothing; leave the takers' check out, and an owner is sent to a row `co take`
-/// refuses it; leave the hold out, and it is sent to one nobody can start.
+/// of a row done with a note hears nothing.
 #[test]
-fn a_row_closed_as_done_asks_its_owner_once_and_names_the_rows_free_for_it() -> Outcome {
+fn a_row_closed_as_done_asks_its_owner_once() -> Outcome {
     let desk = Desk::open()?;
     desk.hire("dev-a", "developer", "claude")?;
     desk.hire("arch-a", "architect", "claude")?;
-    let task = desk.store().load(&desk.task)?;
     let roster = Roster::of(desk.store())?;
     let head = "| Part | Owner | State |\n|---|---|---|\n";
-    let free = "| C. ring | free (developer) | open |\n";
-    let plan = |a: &str, b: &str| format!("{head}| A. lock | dev-a | {a} |\n| B. shape | arch-a | {b} |\n{free}");
-    let ended = |before: &str, after: &str| planned(before, after).ended(&task, &roster, &StaffLimits::default());
-    let texts: Vec<String> = ended(&plan("open", "open"), &plan("done", "done"))
-        .iter()
-        .map(ToString::to_string)
-        .collect();
+    let plan = |a: &str, b: &str| format!("{head}| A. lock | dev-a | {a} |\n| B. shape | arch-a | {b} |\n");
+    let ended = |before: &str, after: &str| planned(before, after).ended(&roster);
+    let texts = |before: &str, after: &str| ended(before, after).iter().map(ToString::to_string).collect::<Vec<_>>();
     let asked = |row: &str| {
         format!(
             "row {row} done. Did you learn what the next one needs? `co memory propose`; nothing is a good answer. Clean \
              up: remove its worktrees, `cargo clean` each clone and each `--target-dir`."
         )
     };
-    assert_eq!(texts, [format!("{} Free for you: C.", asked("A")), asked("B")]);
-    let noted: Vec<String> = ended(&plan("open", "open"), &plan("done: merged", "open"))
-        .iter()
-        .map(ToString::to_string)
-        .collect();
-    assert_eq!(noted, [format!("{} Free for you: C.", asked("A"))], "with a note");
+    let open = plan("open", "open");
+    assert_eq!(texts(&open, &plan("done", "done")), [asked("A"), asked("B")]);
+    assert_eq!(texts(&open, &plan("done: merged", "open")), [asked("A")], "with a note");
     assert_eq!(
         ended(&plan("done: merged", "open"), &plan("done", "open")),
         [],
         "the note goes, and it was done before"
-    );
-    let held = |text: String| text.replace(free, "| C. ring | free (developer) | parked (P-1) |\n");
-    let on_hold = ended(&held(plan("open", "open")), &held(plan("done", "open")));
-    assert_eq!(
-        on_hold.first().map(|ended| ended.free.len()),
-        Some(0),
-        "a row on hold is none to take"
     );
     for state in ["done", "dropped", "open, PR up"] {
         let (before, after) = (plan("done", "open"), plan("done", state).replace("lock", "the lock"));

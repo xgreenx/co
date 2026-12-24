@@ -337,6 +337,11 @@ fn a_link_for_a_members_last_row_tells_its_team_lead() {
     );
     assert_eq!(case.inbox("team-lead"), [last]);
     assert_eq!((case.inbox("developer"), case.inbox("manager")), (vec![], vec![]));
+    let none = format!(
+        "{}: no other row of yours is left to work on. No row is free for you now.\n",
+        case.task
+    );
+    assert!(ran.out.contains(&none), "{}", ran.out);
 }
 
 /// A refusal the store decides reads nothing from GitHub. Break: read the PR before the store's checks.
