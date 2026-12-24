@@ -173,6 +173,8 @@ pub struct WaitingDetails {
 pub enum Owned {
     /// Its topic.
     Topic(Line),
+    /// Its act, for this reason.
+    Act(Line),
     /// A decision that the page may show.
     Decision {
         /// Its number.
@@ -257,7 +259,7 @@ impl OwnerWaits {
             .flat_map(|details| {
                 let keeps = match details.his {
                     Some(His::Decision(id)) => Some(id),
-                    Some(His::Topic(_)) | None => None,
+                    Some(His::Topic(_) | His::Act(_)) | None => None,
                 };
                 details.choices.iter().filter_map(|choice| choice.replaces).chain(keeps)
             })
@@ -563,6 +565,7 @@ impl Reader {
         let his = details.his.as_ref().map(|his| {
             Ok(match his {
                 His::Topic(topic) => Owned::Topic(line(topic)?),
+                His::Act(why) => Owned::Act(line(why)?),
                 His::Decision(id) => self.keeps(ended.get(id), details.task.as_ref(), repos),
             })
         });

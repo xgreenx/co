@@ -57,7 +57,7 @@ impl Sending {
     }
 
     /// Refused when a text of `button` holds a credential.
-    fn pressable(&self, button: &Act) -> Result<(), Refusal> {
+    pub(crate) fn pressable(&self, button: &Act) -> Result<(), Refusal> {
         let text =
             serde_json::to_string(button).map_err(|e| Refusal::new(format!("the button does not write: {e}")))?;
         self.check(&text)
@@ -66,7 +66,7 @@ impl Sending {
     /// Reads `link` once more after an item on it logged, and takes the item off when `link` ended meanwhile: its
     /// webhook came before any item waited on it. One that does not read is left to the next webhook or the daemon's
     /// next start.
-    fn ended_meanwhile(&self, link: &Link) {
+    pub(crate) fn ended_meanwhile(&self, link: &Link) {
         let at: At = self.clock.now().into();
         let logged = match link {
             Link::PullRequest(pr) => self.settlements.settled(pr).map(|ending| match ending {

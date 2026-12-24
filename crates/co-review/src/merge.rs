@@ -651,11 +651,7 @@ impl Company<'_> {
         state: &State,
     ) -> Result<(), CompanyError> {
         let MergeRequest { pr, .. } = request;
-        let judge = Judge {
-            table: &self.config.approvals.merge,
-            github,
-        };
-        match judge.ruling(pr, &state.approved.said)? {
+        match self.ruling(github, pr, state)? {
             Ruling::Company => Ok(()),
             Ruling::Owner(why) => {
                 let table = match why {
@@ -665,6 +661,20 @@ impl Company<'_> {
                 Err(Refusal::new(format!("{OWNER} merges {pr}{table}: {why}.")).into())
             }
         }
+    }
+
+    /// Whose merge `pr` is by the merge table, with what the approves in `state` say.
+    pub(crate) fn ruling(
+        &self,
+        github: &impl GitHub,
+        pr: &PullRequestRef,
+        state: &State,
+    ) -> Result<Ruling, CompanyError> {
+        let judge = Judge {
+            table: &self.config.approvals.merge,
+            github,
+        };
+        Ok(judge.ruling(pr, &state.approved.said)?)
     }
 
     /// Refused while the owner's stop of all work stands, and unless this session holds a position in the PR's task that

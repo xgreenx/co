@@ -10,8 +10,10 @@ use co_github::{Act, AskAgain, Carry, Gh, Known};
 use co_messages::button::Buttons;
 use co_messages::button::fixed::Look;
 use co_messages::members::Staff;
+use co_messages::messages::record::MergeLine;
 use co_messages::messages::room::Room;
 use co_messages::msg::buttons::KeptButtons;
+use co_messages::msg::merge::Whose;
 use co_messages::msg::press::routes::Presses;
 use co_messages::msg::press::words_alone::WordsAlone;
 use co_messages::msg::press::{Busy, Looks, Pressing};
@@ -21,13 +23,14 @@ use co_review::holds::Holds;
 use co_store::roster::Session;
 use co_store::store::Store;
 use co_watch::event::GitHubEvent;
+use co_watch::offers::Judges;
 use co_watch::prs::Hears;
 
 use super::{Daemon, RoomQuestions};
 use crate::cmd::doers::CompanyDoers;
 
-/// An act as GitHub and the store tell of it, read anew for each look.
-struct LiveLooks {
+/// An act or a merge line as GitHub and the store tell of it, read anew for each look.
+pub struct LiveLooks {
     github: Arc<Gh>,
     config: Config,
     build: Build,
@@ -46,9 +49,10 @@ impl Holds for RoomHolds<'_> {
     }
 }
 
-impl Looks for LiveLooks {
-    fn look(&self, act: &Act) -> Result<Look, Refusal> {
-        let mut company = Company {
+impl LiveLooks {
+    /// The company over the daemon's own mailroom.
+    fn company(&self) -> Company<'_> {
+        Company {
             config: &self.config,
             build: &self.build,
             store: &self.store,
@@ -56,17 +60,36 @@ impl Looks for LiveLooks {
                 id: WATCHER.to_owned(),
                 claude: None,
             },
-            carry: Box::new(None::<Carry<'_>>),
+            carry: Box::new(Some(self.carry())),
             holds: Box::new(RoomHolds(self)),
             questions: Box::new(RoomQuestions(&self.room)),
-        };
-        let carry = Carry::new(&*self.github, self.known.clone(), Carry::monotonic());
-        // A sentence that can't be read is left out; the act stays what it is.
-        let buttons = Buttons::of(&self.build).unwrap_or_else(|error| {
+        }
+    }
+
+    /// Which approves count at a head.
+    fn carry(&self) -> Carry<'_> {
+        Carry::new(&*self.github, self.known.clone(), Carry::monotonic())
+    }
+
+    /// What the buttons do. A sentence that can't be read is left out; the act stays what it is.
+    fn buttons(&self) -> Buttons {
+        Buttons::of(&self.build).unwrap_or_else(|error| {
             tracing::error!(%error, "co daemon: the page's buttons say nothing of what they do");
             Buttons::default()
-        });
-        Ok(company.look_at(&self.github, Some(carry), &buttons, act)?)
+        })
+    }
+}
+
+impl Judges for LiveLooks {
+    fn whose(&self, line: &MergeLine) -> Result<Whose, Refusal> {
+        Ok(self.company().whose(&*self.github, &self.buttons(), line)?)
+    }
+}
+
+impl Looks for LiveLooks {
+    fn look(&self, act: &Act) -> Result<Look, Refusal> {
+        let mut company = self.company();
+        Ok(company.look_at(&self.github, Some(self.carry()), &self.buttons(), act)?)
     }
 
     fn after_a_step(&self, act: &Act) -> Result<Look, Refusal> {
@@ -88,25 +111,29 @@ impl Daemon {
             .ok()
     }
 
-    fn pressing(&self, room: &Arc<Room>, github: &Arc<Gh>, staff: &Arc<dyn Staff>) -> Result<Pressing, ActsError> {
-        let approvals = &self.config.approvals;
-        let folder = self.home.state_dir(&self.id);
-        let doers = CompanyDoers::installed(github, &self.build, approvals, &self.home, &folder)?;
-        let looks = LiveLooks {
+    /// What reads an act or a merge line over `room` and from `github`.
+    pub fn looks(&self, room: &Arc<Room>, github: &Arc<Gh>) -> LiveLooks {
+        LiveLooks {
             github: Arc::clone(github),
             config: self.config.clone(),
             build: self.build.clone(),
             store: Arc::clone(&self.store),
             known: Known::home(&self.home),
             room: Arc::clone(room),
-        };
+        }
+    }
+
+    fn pressing(&self, room: &Arc<Room>, github: &Arc<Gh>, staff: &Arc<dyn Staff>) -> Result<Pressing, ActsError> {
+        let approvals = &self.config.approvals;
+        let folder = self.home.state_dir(&self.id);
+        let doers = CompanyDoers::installed(github, &self.build, approvals, &self.home, &folder)?;
         Ok(Pressing {
             room: Arc::clone(room),
             staff: Arc::clone(staff),
             store: Arc::clone(&self.store),
             clock: Arc::new(SystemClock),
             acts: Arc::new(Acts::installed(&self.build)?),
-            looks: Arc::new(looks),
+            looks: Arc::new(self.looks(room, github)),
             acting: Arc::new(doers),
             secrets: Arc::new(self.config.approvals.clone()),
             busy: Busy::default(),

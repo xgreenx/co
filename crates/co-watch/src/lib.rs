@@ -29,6 +29,7 @@ pub mod kernel;
 pub mod moves;
 pub mod next;
 pub mod notesources;
+pub mod offers;
 pub mod pace;
 mod plain;
 pub mod power;
