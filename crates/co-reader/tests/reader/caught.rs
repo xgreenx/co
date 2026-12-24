@@ -34,6 +34,12 @@ impl Caught {
         Env([("PATH".into(), path), ("GH_TOKEN".into(), OsString::from("secret"))].into())
     }
 
+    /// The lines of the environment the session ran in.
+    pub(crate) fn environment(&self) -> io::Result<Vec<String>> {
+        let env = fs::read_to_string(self.0.path().join("env"))?;
+        Ok(env.lines().map(str::to_owned).collect())
+    }
+
     /// Asserts that what the session was given holds `text` after an escaped `@`, and that it attaches no files and has
     /// no secret of the caller's.
     pub(crate) fn escaped(&self, text: &str) -> io::Result<()> {

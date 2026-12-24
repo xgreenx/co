@@ -1,11 +1,13 @@
 //! What a message wants, against a `claude` that answers what a test wrote.
 
-use std::ffi::OsString;
+use std::io;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
-use co_core::{Command, CommandRunner, Done, Env, RunError};
+use co_core::{Command, CommandRunner, Done, Env, RunError, System};
 use co_reader::{Answerer, ApiKey, Ask, AskError, NoApiKey};
+
+use crate::caught::Caught;
 
 const KEY: &str = "made-up-key";
 
@@ -47,20 +49,13 @@ fn sort(message: &str, answer: &'static str) -> (Result<Ask, AskError>, Vec<Seen
         answer,
         seen: Mutex::default(),
     });
-    let env = [
-        ("PATH", "/bin"),
-        ("HOME", "/home/the-user"),
-        ("USER", "the-user"),
-        ("CLAUDE_CODE_OAUTH_TOKEN", "a-sign-in"),
-        ("HTTPS_PROXY", "http://other:1"),
-    ];
     let answerer = Answerer {
         runner: Arc::<Claude>::clone(&claude),
         program: PathBuf::from("claude"),
         model: "a-model".to_owned(),
         key: KEY.parse().expect("a key"),
         home: PathBuf::from("/answers"),
-        env: Env(env.map(|(name, value)| (name.into(), OsString::from(value))).into()),
+        env: Env::default(),
     };
     let sorted = answerer.sort(message);
     drop(answerer);
@@ -102,22 +97,55 @@ fn an_answer_of_no_kind_is_an_error_that_quotes_nothing() {
     }
 }
 
-/// Breaks: leave out `--tools` or `--bare`; keep the caller's HOME; put the message or the key among the arguments.
+/// Breaks: leave out `--tools` or `--bare`; put the message or the key among the arguments; print an environment's
+/// values.
 #[test]
-fn the_session_has_no_tool_and_the_key_is_its_only_sign_in() {
+fn the_session_has_no_tool_and_its_command_shows_no_key() {
     let (_, seen) = sort("The login fails", r#"{"kind":"question"}"#);
     let [Seen { argv, command }] = &seen[..] else {
         panic!("one session, not {}", seen.len());
     };
     assert!(argv.windows(2).any(|pair| pair == ["--tools", ""]), "{argv:?}");
     assert!(argv.iter().any(|word| word == "--bare"), "{argv:?}");
-    for kept_out in [KEY, "The login fails"] {
-        assert!(!argv.iter().any(|word| word.contains(kept_out)), "{argv:?}");
-    }
     assert!(command.contains("ANTHROPIC_API_KEY"), "{command}");
-    for foreign in ["the-user", "a-sign-in", "other:1"] {
-        assert!(!command.contains(foreign), "{foreign}: {command}");
+    for kept_out in [KEY, "The login fails"] {
+        assert!(!command.contains(kept_out), "{command}");
     }
+}
+
+/// Break: keep the caller's HOME, and the session finds the user's sign-in there.
+#[test]
+fn the_key_is_the_session_s_only_sign_in_and_its_home_the_folder_given() -> io::Result<()> {
+    let claude = Caught::printing(r#"{"total_cost_usd":0,"structured_output":{"kind":"question"}}"#)?;
+    let home = tempfile::tempdir()?;
+    let mut env = claude.env();
+    env.0.insert("HOME".into(), "/home/the-user".into());
+    env.0.insert("CLAUDE_CODE_OAUTH_TOKEN".into(), "a-sign-in".into());
+    let answerer = Answerer {
+        runner: Arc::new(System::default()),
+        program: claude.program(),
+        model: "a-model".to_owned(),
+        key: KEY.parse().expect("a key"),
+        home: home.path().to_owned(),
+        env,
+    };
+
+    assert_eq!(answerer.sort("The login fails").expect("a kind"), Ask::Question);
+
+    let given = claude.environment()?;
+    let folder = home.path().display();
+    for line in [
+        format!("ANTHROPIC_API_KEY={KEY}"),
+        format!("HOME={folder}"),
+        format!("CLAUDE_CONFIG_DIR={folder}"),
+        format!("TMPDIR={folder}"),
+    ] {
+        assert!(given.contains(&line), "{line} is not in {given:?}");
+    }
+    for foreign in ["the-user", "a-sign-in", "secret"] {
+        assert!(!given.iter().any(|line| line.contains(foreign)), "{foreign}: {given:?}");
+    }
+    Ok(())
 }
 
 #[test]
