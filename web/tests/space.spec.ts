@@ -762,6 +762,16 @@ test('colours change by themselves only once asked, and never where less motion 
   expect(kept.asked).not.toContain('blue')
 })
 
+// Break: give the bar's buttons their wide ends again in space.css.
+test('the bar with the look in it stays one row', async ({ company, page }) => {
+  await company.open()
+  await enter(page)
+  await expect(page.locator('#rest')).toContainText('Read at')
+  const bar = (await page.locator('#rest').boundingBox())!
+  const button = (await page.getByRole('button', { name: 'Look', exact: true }).boundingBox())!
+  expect(bar.height).toBeLessThan(button.height * 1.5)
+})
+
 // Break: leave out `bar.hidePopover()` in chooser.js: the menu stays over the space.
 test('in a narrow window the look leaves two thirds of the space to see', async ({ company, page }, info) => {
   await page.setViewportSize({ width: 390, height: 700 })

@@ -24,7 +24,7 @@ body:has(.space:not([hidden])).stopped #say > .quiet { color: var(--you); font-w
   body:has(.space:not([hidden])) header { flex-wrap: nowrap; gap: 0.6rem; padding: 0.9rem; }
   body:has(.space:not([hidden])) #count { flex: none; }
   body:has(.space:not([hidden])) .rest { position: fixed; inset: auto auto 0.9rem 0.9rem; display: flex; flex-wrap: wrap; align-items: center; gap: 0.55rem; width: max-content; max-width: calc(100% - 1.8rem); margin: 0; padding: 0.25rem 1.1rem 0.25rem 0.25rem; border: 0; overflow: visible; }
-  body:has(.space:not([hidden])) .rest > .button { order: 0; }
+  body:has(.space:not([hidden])) .rest > .button { order: 0; padding-inline: 1rem; }
   body:has(.space:not([hidden])):has(.playback) .rest { bottom: 6rem; }
   /* What the card leaves is theirs, and it is too little for words. */
   :root[data-card] body .rest > .quiet { display: none; }
