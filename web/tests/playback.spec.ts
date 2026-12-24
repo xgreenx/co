@@ -33,6 +33,8 @@ async function away(page: Page, open: () => Promise<void>) {
   await page.clock.install({ time: new Date('2026-05-04T10:00:00Z') })
   await page.addInitScript(() => localStorage.setItem('visit', JSON.stringify({ left: '2026-05-04T06:00:00.000Z' })))
   await open()
+  // A read on its way would end with the minute that the clock jumps, and wait for ever to go out again.
+  await expect(page.locator('#read')).toContainText('Read at')
   await page.clock.pauseAt(new Date('2026-05-04T10:01:00Z'))
 }
 
