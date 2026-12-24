@@ -5,7 +5,7 @@ use std::fmt;
 use std::sync::Mutex;
 use std::time::Duration;
 
-use co_core::{Changed, Critical, Decision, MergeTable, PullRequestRef, Repo, Ruling, Sha, Verdict};
+use co_core::{Changed, Critical, Decision, MergeTable, PullRequestRef, Repo, Ruling, Sha, Verdict, Whole as _};
 use co_github::{FileDiff, GitHub, GitHubError};
 use indexmap::IndexMap;
 use jiff::Timestamp;
@@ -123,7 +123,7 @@ impl KeptFiles {
         said: &Said,
         now: Timestamp,
     ) -> Result<Ruling, GitHubError> {
-        let mut kept = self.0.lock().unwrap_or_else(|p| p.into_inner());
+        let mut kept = self.0.lock().whole();
         kept.retain(|_, listed| now.duration_since(listed.at).unsigned_abs() < KEPT);
         if let Some(listed) = kept.get(pr).filter(|listed| listed.head.as_ref() == head) {
             return Ok(judge.over(pr, said, listed.files.as_deref()));

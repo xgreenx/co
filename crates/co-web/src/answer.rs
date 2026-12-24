@@ -104,16 +104,23 @@ impl Answer {
     }
 }
 
-/// The head of the answer that is a file of the owner's. Its type is the kind the daemon found, never a name's.
-pub(crate) fn file_head(stored: &Stored) -> Vec<u8> {
-    let Stored { kind, size, .. } = stored;
-    let saved = match kind.shows() {
-        true => "",
-        false => "Content-Disposition: attachment\r\n",
-    };
-    format!(
+/// A file of the owner's as an answer.
+pub(crate) trait Answers {
+    /// The head of the answer. Its type is the kind the daemon found, never a name's.
+    fn head(&self) -> Vec<u8>;
+}
+
+impl Answers for Stored {
+    fn head(&self) -> Vec<u8> {
+        let Stored { kind, size, .. } = self;
+        let saved = match kind.shows() {
+            true => "",
+            false => "Content-Disposition: attachment\r\n",
+        };
+        format!(
         "HTTP/1.1 200 OK\r\nContent-Type: {}\r\nContent-Length: {size}\r\nContent-Security-Policy: {SENT}\r\n{HEADERS}{saved}\r\n",
         kind.content_type()
     )
     .into_bytes()
+    }
 }

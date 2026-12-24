@@ -5,8 +5,10 @@ use std::collections::BTreeMap;
 use std::fmt;
 use std::io;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex, OnceLock, PoisonError};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::thread::{self, JoinHandle};
+
+use crate::Whole as _;
 
 use signal_hook::consts::{SIGHUP, SIGTERM};
 use signal_hook::flag::register_conditional_default;
@@ -74,7 +76,7 @@ impl Unwound {
             }
         };
         let mut signals = Signals::new(Self::SIGNALS)?;
-        let mut holding = HOLDING.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut holding = HOLDING.lock().whole();
         *holding += 1;
         outside.store(false, Ordering::SeqCst);
         drop(holding);
@@ -102,7 +104,7 @@ impl Unwound {
     /// Tells `wake` the first signal heard, at once when one already was, while the answer lives.
     pub fn notify(&self, wake: impl FnOnce(i32) + Send + 'static) -> Waiting {
         let heard = self.0.heard.clone();
-        let mut waiting = heard.waiting.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut waiting = heard.waiting.lock().whole();
         let number = match self.caught() {
             Some(signal) => {
                 wake(signal);
@@ -129,7 +131,7 @@ impl Heard {
 
     /// Keeps the first signal and wakes each waiter with it; a later one changes nothing.
     fn record(&self, signal: i32) {
-        let mut waiting = self.waiting.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut waiting = self.waiting.lock().whole();
         let first = usize::try_from(signal).is_ok_and(|signal| {
             self.caught
                 .compare_exchange(0, signal, Ordering::SeqCst, Ordering::SeqCst)
@@ -146,7 +148,7 @@ impl Heard {
 impl Drop for Waiting {
     fn drop(&mut self) {
         if let Some(number) = self.number {
-            let mut waiting = self.heard.waiting.lock().unwrap_or_else(PoisonError::into_inner);
+            let mut waiting = self.heard.waiting.lock().whole();
             waiting.each.remove(&number);
         }
     }
@@ -155,7 +157,7 @@ impl Drop for Waiting {
 impl Drop for Holding {
     fn drop(&mut self) {
         // The last block gives the signals their defaults before its hooks go, so one arriving between is not lost.
-        let mut holding = HOLDING.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut holding = HOLDING.lock().whole();
         *holding -= 1;
         if *holding == 0
             && let Some(outside) = OUTSIDE.get()
@@ -173,7 +175,7 @@ impl Drop for Holding {
 
 impl fmt::Debug for Heard {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let waiting = self.waiting.lock().unwrap_or_else(PoisonError::into_inner).each.len();
+        let waiting = self.waiting.lock().whole().each.len();
         f.debug_struct("Heard")
             .field("caught", &self.caught())
             .field("waiting", &waiting)

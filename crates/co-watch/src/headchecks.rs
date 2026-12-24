@@ -6,11 +6,11 @@
 use crate::event::{GitHubEvent, PrChange};
 use crate::hook::Kind;
 use crate::prs::Hears;
-use co_core::{PullRequestRef, Sha};
+use co_core::{PullRequestRef, Sha, Whole as _};
 use co_github::{ByPr, Ci, GitHub, GitHubError, RollupState};
 use jiff::Timestamp;
 use std::collections::HashMap;
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 /// How long an answer stands with no event: a commit status, and a repository no webhook covers, announce nothing.
@@ -91,7 +91,7 @@ impl<G> HeadChecks<G> {
             return Vec::new();
         }
         let head = event.head.as_ref();
-        let mut kept = self.kept.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut kept = self.kept.lock().whole();
         if let Some(number) = event.number {
             let repo = event.repo.clone();
             kept.entry(PullRequestRef { repo, number }).or_default();
@@ -122,7 +122,7 @@ impl<G: GitHub> HeadChecks<G> {
     /// How the checks of each of `prs` stand at `now`: GitHub is read, once for all of them, for those no answer stands
     /// for. A PR GitHub names no commit of is left out.
     pub fn read(&self, prs: &[PullRequestRef], now: Timestamp) -> Result<ByPr<Ci>, GitHubError> {
-        let reading = self.reading.lock().unwrap_or_else(PoisonError::into_inner);
+        let reading = self.reading.lock().whole();
         let (mut found, due) = self.standing(prs, now);
         if !due.is_empty() {
             let read = self.github.checks(&due);
@@ -135,7 +135,7 @@ impl<G: GitHub> HeadChecks<G> {
 
     /// The answers that stand for `prs` at `now`, and the PRs without one, each marked as being read.
     fn standing(&self, prs: &[PullRequestRef], now: Timestamp) -> (ByPr<Ci>, Vec<PullRequestRef>) {
-        let mut kept = self.kept.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut kept = self.kept.lock().whole();
         let mut found = ByPr::new();
         let mut due = Vec::new();
         for pr in prs {
@@ -153,7 +153,7 @@ impl<G: GitHub> HeadChecks<G> {
     /// Keeps what the read of `due` told at `at`, but for a PR an event moved since the read began. One it told nothing
     /// of, or a read that failed, is read again at the next ask.
     fn keep(&self, due: &[PullRequestRef], read: Option<&ByPr<Ci>>, at: Timestamp) {
-        let mut kept = self.kept.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut kept = self.kept.lock().whole();
         for pr in due {
             let one = kept.entry(pr.clone()).or_default();
             let told = read.and_then(|read| read.get(pr));

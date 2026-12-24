@@ -4,10 +4,10 @@
 
 use std::collections::{BTreeSet, HashSet};
 use std::fmt;
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex};
 
 use co_core::company::OWNER;
-use co_core::{At, Clock, MANAGER, Refusal};
+use co_core::{At, Clock, MANAGER, Refusal, Whole as _};
 use co_store::called::called;
 use co_store::roster::Roster;
 use co_store::store::Store;
@@ -83,7 +83,7 @@ impl HoldNotices {
         let text: &str = if held { &HELD } else { &LIFTED };
         let unread = |e: &dyn fmt::Display| Refusal::new(format!("the daemon cannot read its log: {e}"));
         // The whole log is read outside the mailroom's lock: the read takes seconds, which every send would wait out.
-        let turn = self.turn.lock().unwrap_or_else(PoisonError::into_inner);
+        let turn = self.turn.lock().whole();
         let told = self
             .room
             .read(|mailroom| mailroom.written())

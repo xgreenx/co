@@ -11,6 +11,7 @@
 )]
 
 mod at;
+pub mod blank;
 mod chat;
 mod clock;
 pub mod company;
@@ -50,6 +51,7 @@ mod there;
 mod tool_use;
 mod url_path;
 mod way;
+mod whole;
 mod written;
 
 pub use at::{At, AtError, Minute};
@@ -102,4 +104,5 @@ pub use there::IfThere;
 pub use tool_use::ToolUseId;
 pub use url_path::{UrlPath, UrlWord};
 pub use way::{EachWay, Way};
+pub use whole::Whole;
 pub use written::named;

@@ -10,7 +10,7 @@ use std::sync::Mutex;
 #[cfg(feature = "test-helpers")]
 use std::time::Duration;
 
-use co_core::{PrState, PullRequestRef, Repo, RunRef, Sha, UrlWord};
+use co_core::{PrState, PullRequestRef, Repo, RunRef, Sha, UrlWord, Whole as _};
 use serde::Serialize;
 use serde::de::IgnoredAny;
 use tempfile::TempDir;
@@ -312,7 +312,7 @@ impl GitHub for Gh {
         let base = pr.base_sha.as_ref().filter(|_| open);
         let heads = base.map(|base| (base.clone(), pr.head_sha.clone()));
         if let Some(heads) = &heads {
-            let kept = self.files.lock().unwrap_or_else(|p| p.into_inner());
+            let kept = self.files.lock().whole();
             if let Some((at, paths)) = kept.get(&url)
                 && at == heads
             {
@@ -335,10 +335,7 @@ impl GitHub for Gh {
         }
         let paths: Vec<String> = files.iter().flat_map(FileDiff::paths).map(str::to_owned).collect();
         if let Some(heads) = heads {
-            self.files
-                .lock()
-                .unwrap_or_else(|p| p.into_inner())
-                .insert(url, (heads, paths.clone()));
+            self.files.lock().whole().insert(url, (heads, paths.clone()));
         }
         Ok(paths)
     }

@@ -9,7 +9,7 @@ use co_messages::underway::{self, Running, Underway};
 use co_shown::{Line, Screens};
 use serde::{Deserialize, Serialize};
 
-use crate::reader::{Reader, repos};
+use crate::reader::{Links as _, Reader};
 
 /// `page.deploys`: a task's deployments.
 pub struct DeploysRoute;
@@ -143,7 +143,7 @@ impl Serves for TaskDeploys {
                 Body::Deployed(deployed) => Some(deployed.clone()),
                 _ => None,
             });
-            Some((known.title.clone(), repos(known), ended))
+            Some((known.title.clone(), known.repos(), ended))
         })?;
         let (title, repos, ended) =
             found.map_or_else(Default::default, |(title, repos, ended)| (Some(title), repos, ended));

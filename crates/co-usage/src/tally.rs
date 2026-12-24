@@ -11,11 +11,11 @@ use std::mem;
 use std::path::{Path, PathBuf};
 #[cfg(feature = "test-helpers")]
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{Mutex, MutexGuard, PoisonError};
+use std::sync::{Mutex, MutexGuard};
 
 use co_core::company::USAGE_HISTORY_TASK;
 use co_core::daemon::Serves;
-use co_core::{Build, Home, SessionRecords, Sessions};
+use co_core::{Build, Home, SessionRecords, Sessions, Whole as _};
 use co_store::store::Store;
 use co_store::task::TaskFile;
 use jiff::Timestamp;
@@ -158,7 +158,7 @@ impl Tally {
     }
 
     fn lock(&self) -> MutexGuard<'_, Inner> {
-        self.inner.lock().unwrap_or_else(PoisonError::into_inner)
+        self.inner.lock().whole()
     }
 
     /// The bytes its read buffer holds: none between answers once the first pass ended.
@@ -169,7 +169,7 @@ impl Tally {
 
     /// The read buffer. Taken after the state's lock when both are held, never before it.
     fn reader(&self) -> MutexGuard<'_, Reader> {
-        self.reader.lock().unwrap_or_else(PoisonError::into_inner)
+        self.reader.lock().whole()
     }
 
     /// Reads every log to its end the first time, a piece at a time, each piece kept as it is read: answers meanwhile

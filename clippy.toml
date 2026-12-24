@@ -4,6 +4,7 @@ disallowed-macros = [
     { path = "serde_json::json", reason = "a serde type owns each JSON document" },
 ]
 disallowed-methods = [
+    { path = "std::sync::PoisonError::into_inner", reason = "`co_core::Whole` says it: `lock().whole()`" },
     { path = "std::thread::sleep", reason = "wait on the event that means it happened" },
     { path = "std::thread::yield_now", reason = "wait on the event that means it happened" },
 ]

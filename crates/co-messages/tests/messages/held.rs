@@ -3,13 +3,13 @@
 
 use std::collections::BTreeSet;
 use std::fs;
-use std::sync::{Arc, Condvar, Mutex, PoisonError};
+use std::sync::{Arc, Condvar, Mutex};
 use std::thread;
 use std::time::Duration;
 
 use co_core::company::OWNER;
 use co_core::daemon::{Caller, Handler, Reply, Route};
-use co_core::{At, Clock, Refusal};
+use co_core::{At, Clock, Refusal, Whole as _};
 use co_fixtures::member_name;
 use co_messages::answer::{Asking, Identify, Served};
 use co_messages::envelope::{HeldRoute, MessageId, Told};
@@ -132,13 +132,13 @@ impl Together {
 
 impl Present for Together {
     fn live(&self, members: &BTreeSet<String>) -> Result<BTreeSet<String>, Refusal> {
-        let mut reached = self.reached.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut reached = self.reached.lock().whole();
         *reached += 1;
         self.met.notify_all();
         let (met, _) = self
             .met
             .wait_timeout_while(reached, Together::WAIT, |reached| *reached < self.asks)
-            .unwrap_or_else(PoisonError::into_inner);
+            .whole();
         drop(met);
         Ok(members.clone())
     }

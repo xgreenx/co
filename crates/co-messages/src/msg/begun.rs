@@ -2,9 +2,9 @@
 //! its queue that links it. Kept in the daemon's memory alone.
 
 use std::collections::{BTreeSet, HashSet};
-use std::sync::{Mutex, MutexGuard, PoisonError};
+use std::sync::{Mutex, MutexGuard};
 
-use co_core::{CompanySession, PullRequestRef};
+use co_core::{CompanySession, PullRequestRef, Whole as _};
 
 use crate::messages::inbox::Inbox;
 use crate::messages::record::MessageId;
@@ -37,6 +37,6 @@ impl Begun {
     }
 
     fn asks(&self) -> MutexGuard<'_, HashSet<(String, MessageId)>> {
-        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+        self.0.lock().whole()
     }
 }

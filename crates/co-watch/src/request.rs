@@ -4,8 +4,10 @@
 use std::io::{self, Read, Write};
 use std::net::{Shutdown, TcpStream};
 use std::os::unix::net::UnixStream;
-use std::sync::{Mutex, PoisonError};
+use std::sync::Mutex;
 use std::time::{Duration, Instant};
+
+use co_core::Whole as _;
 
 use co_core::Deadline as _;
 
@@ -331,7 +333,7 @@ impl Reserved<'_> {
     /// Holds `bytes` in all, or `Busy` when the bodies being read leave fewer.
     fn hold(&mut self, bytes: usize) -> Result<(), RequestError> {
         let more = bytes.saturating_sub(self.held);
-        let mut held = self.bodies.held.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut held = self.bodies.held.lock().whole();
         *held = held
             .checked_add(more)
             .filter(|total| *total <= self.bodies.max)
@@ -343,6 +345,6 @@ impl Reserved<'_> {
 
 impl Drop for Reserved<'_> {
     fn drop(&mut self) {
-        *self.bodies.held.lock().unwrap_or_else(PoisonError::into_inner) -= self.held;
+        *self.bodies.held.lock().whole() -= self.held;
     }
 }
