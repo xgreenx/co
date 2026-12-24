@@ -73,6 +73,10 @@ body {
 .switch button { min-height: 2.25rem; padding: 0 1.05rem; border: 0; border-radius: 2rem; background: none; color: var(--quiet); font: inherit; font-weight: 600; cursor: pointer; }
 .switch [aria-selected="true"] { background: var(--soft); color: var(--ink); }
 
+/* Glass over what lies behind it, in the card and in the head of the page while that stands over the space. Its place
+   sets --base, --glass, --edge, --glow, --solid and --blur, 0 where what lies behind moves. */
+.glass, body:has(.space:not([hidden])) header > :is(.switch, .count, .rest) { border-radius: 1.25rem; background: linear-gradient(160deg, color-mix(in srgb, var(--glass) 26%, transparent), color-mix(in srgb, var(--glass) 7%, transparent) 42%, color-mix(in srgb, var(--glass) 17%, transparent)), color-mix(in srgb, var(--base) var(--solid), transparent); -webkit-backdrop-filter: blur(var(--blur)) saturate(1.3); backdrop-filter: blur(var(--blur)) saturate(1.3); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--edge) 55%, transparent), inset 0 1.5px 0 var(--edge), 0 0 1rem color-mix(in srgb, var(--glow) 22%, transparent); }
+
 /* Buttons: .advise is the answer we advise, .later one that can't be pressed yet */
 .button { min-height: var(--touch); padding: 0 1.3rem; border: 0; border-radius: 2rem; background: var(--soft); color: var(--ink); font: inherit; font-weight: 600; cursor: pointer; transition: transform var(--quick); }
 .button.advise { background: var(--press); color: var(--on-press); }

@@ -1,8 +1,35 @@
 /* The space: dark in both themes. Its words are HTML over the picture and keep their size at every depth. */
 body:has(.space:not([hidden])) { display: flex; flex-direction: column; min-height: 100dvh; }
+/* The space fills the window, and the head of the page floats over it. */
+:root:has(.space:not([hidden])) { scrollbar-color: #56606c #05070c; }
+body:has(.space:not([hidden])) header {
+  --base: #05070c;
+  --glass: #6f93b3;
+  --edge: #b9d6ee;
+  --glow: #0000;
+  --solid: 78%;
+  --blur: 0;
+  --quiet: #c6d2de;
+  --you: #ff7585;
+  position: absolute; z-index: 2; inset: 0 0 auto; color: var(--ink); color-scheme: dark; pointer-events: none;
+}
+body:has(.space:not([hidden])) header > * { pointer-events: auto; }
+body:has(.space:not([hidden])) #count { padding: 0.35rem 1.1rem 0.35rem 0.9rem; color: var(--ink); font-size: 1rem; }
+body:has(.space:not([hidden])) #count b { color: var(--you); font-size: 2.25rem; }
+body:has(.space:not([hidden])) #more { background: color-mix(in srgb, var(--base) var(--solid), transparent); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--edge) 55%, transparent); }
+/* What it covers would shine through. */
+body:has(.space:not([hidden])) .rest:popover-open { --solid: 94%; }
+body:has(.space:not([hidden])).stopped #say > .quiet { color: var(--you); font-weight: 600; }
+@media (min-width: 37.51rem) {
+  body:has(.space:not([hidden])) header { flex-wrap: nowrap; gap: 0.6rem; padding: 0.9rem; }
+  body:has(.space:not([hidden])) #count { flex: none; }
+  body:has(.space:not([hidden])) .rest { position: fixed; inset: auto auto 0.9rem 0.9rem; display: flex; flex-wrap: wrap; align-items: center; gap: 0.55rem; width: max-content; max-width: calc(100% - 1.8rem); margin: 0; padding: 0.25rem 1.1rem 0.25rem 0.25rem; border: 0; overflow: visible; }
+  body:has(.space:not([hidden])) .rest > .button { order: 0; }
+  body:has(.space:not([hidden])):has(.playback) .rest { bottom: 6rem; }
+}
 main:has(> .space:not([hidden])) { display: grid; grid-template-rows: minmax(0, 1fr); flex: 1; padding: 0; }
 .space { position: relative; min-height: 26rem; overflow: hidden; background: #05070c; color: var(--ink); color-scheme: dark; }
-.space > .none { position: absolute; inset: auto 0 1rem; margin: 0; }
+.space > .none { position: absolute; inset: auto 0 5rem; margin: 0; }
 .space-sky { position: absolute; inset: 0; overflow: hidden; outline: none; touch-action: none; user-select: none; -webkit-user-select: none; }
 .space-sky canvas { position: absolute; inset: 0; }
 .space-over { cursor: pointer; }
@@ -30,7 +57,7 @@ main:has(> .space:not([hidden])) { display: grid; grid-template-rows: minmax(0, 
 .space-arrow.space-asks { color: #ff7585; font-weight: 700; }
 .space-arrow.space-right { flex-direction: row-reverse; }
 .space-arrow i { width: 0.55rem; height: 0.55rem; border: solid currentColor; border-width: 2px 2px 0 0; }
-.space-home { position: absolute; bottom: 1.2rem; left: 1.2rem; }
+body:not(:has(.space:not([hidden]))) .space-home { display: none; }
 .space-telling .space-title:not([data-told]) { opacity: 0.5; }
 .space-title[data-told] strong { font-size: 1.25rem; font-weight: 700; }
 /* Over the space the number stands in the sun and on the button at the edge. */
