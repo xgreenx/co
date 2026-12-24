@@ -89,7 +89,7 @@ pub use role::{
     ARCHITECT, CODE_OWNER, DEVELOPER, MANAGER, PANEL, PERFORMANCE_ENGINEER, RELEASE_OPERATOR, REVIEWER,
     SECURITY_AUDITOR, TEAM_LEAD, WATCHER,
 };
-pub use row_id::{DecisionId, NoteId, ReminderId, RowId, RowIdError, WordId};
+pub use row_id::{DecisionId, NoteId, QuestionId, ReminderId, RowId, RowIdError, WordId};
 pub use sha::{NotASha, Sha};
 pub use staff::{StaffList, StaffRoute, StaffRow};
 pub use subject::{PullRequestRef, PushRef, ReleaseRef, Repo, RepoError, RunRef, Subject, SubjectError};

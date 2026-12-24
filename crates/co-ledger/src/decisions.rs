@@ -14,6 +14,7 @@ mod reach;
 mod recall;
 mod said;
 mod saying;
+mod settles;
 mod source;
 mod spoken;
 mod unseen;
@@ -24,6 +25,7 @@ pub use reach::{Ends, EndsError, Hold, Level, LevelError, Moment, Over, Reach, R
 pub use recall::{Hits, Numbered, Recall, Tier, Unit};
 pub use said::{Said, SaidError};
 pub use saying::Saying;
+pub use settles::Settles;
 pub use source::{Source, SourceError};
 pub use spoken::Spoken;
 pub use unseen::{OwnRows, Since};

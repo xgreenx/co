@@ -22,7 +22,7 @@ pub use wait::{Timeout, Wait};
 use crate::Company;
 use clap::Subcommand;
 use co_core::daemon::{Daemon, Socket, StoreId, StoreKind};
-use co_core::{Build, CompanySession, Env, Group, Home, MergeTable, PullRequestRef, Refusal, System};
+use co_core::{Build, CompanySession, Env, Group, Home, MergeTable, PullRequestRef, QuestionId, Refusal, System};
 use co_github::GitHub;
 use co_messages::queue::QueueCheck;
 use co_review::company::Company as Reviews;
@@ -38,6 +38,15 @@ use std::time::Duration;
 
 use crate::{CO_STORE, COMPANY_TASKS, Checked, Command, Context};
 use filtered::Filtered as _;
+
+/// What a member reads whose message or mark ended a question's ask, but not the question.
+struct StaysOpen(QuestionId);
+
+impl fmt::Display for StaysOpen {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{0} stays open: `co answer {0}` ends it", self.0)
+    }
+}
 
 /// `msg`: the company's messages.
 #[derive(Debug, Subcommand)]

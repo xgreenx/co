@@ -5,7 +5,7 @@ import { map } from './map/map.js'
 import { opens, REST, stops, walk } from './needs.js'
 import { buttons } from './press.js'
 import { forms } from './say/say.js'
-import { askWord, expectPress, follow, lately, press, pressList, read, say } from './source.js'
+import { askWord, expectPress, follow, freeDisk, lately, press, pressList, read, say } from './source.js'
 import { arrive, leave, readTo } from './visit.js'
 import { waiting } from './waiting.js'
 
@@ -73,6 +73,27 @@ const acts = buttons(
 const says = forms(askWord, (sent) => answered(say(sent)), draw)
 byId('say').append(...says.company)
 
+/** Has the disk measured anew; its mark tells when that is done. */
+function measure() {
+  if (asked?.part === 'disk') asked.stop.abort()
+  readBeside('disk', 'disk.look', { again: 'true' })
+}
+
+/** Deletes from the disk. A look that began before the press doesn't know of it. @param {string[]} marks */
+async function free(marks) {
+  if (asked?.part === 'disk') asked.stop.abort()
+  try {
+    const answer = await freeDisk(marks)
+    if ('freeing' in answer && parts.disk) parts = { ...parts, disk: { ...parts.disk, ...answer } }
+    draw()
+    return answer
+  } finally {
+    // The run may be further than its answer, or have begun without one.
+    diskAsked = undefined
+    readOpened()
+  }
+}
+
 /**
  * A view draws the answers, and the roles' view the one that the address names. One that holds a list can show an entry.
  * @typedef {{ update(parts: Parts, role?: string): void, show?(key: string): void }} View
@@ -89,6 +110,7 @@ const VIEWS = /** @type {const} */ ([
   ['notes', 'to-notes'],
   ['roles', 'to-roles'],
   ['wishes', 'to-wishes'],
+  ['disk', 'to-disk'],
 ])
 /**
  * The views whose scripts load when they are opened. One with a large style brings it along; the others' stand in the
@@ -99,7 +121,14 @@ const LATER = {
   waits: async (place) => {
     const [{ waits }, { together }] = await Promise.all([import('./waits.js'), import('./together.js')])
     const several = el('div', 'several')
-    const lists = together(several, { press: (sent, passkey) => answered(pressList(sent, passkey)), expect: expectPress }, look, draw, sending, acts.stand)
+    const lists = together(
+      several,
+      { press: (sent, passkey) => answered(pressList(sent, passkey)), expect: expectPress },
+      look,
+      draw,
+      sending,
+      acts.stand,
+    )
     const list = waits(place, acts, several, says)
     return {
       update(parts) {
@@ -117,6 +146,7 @@ const LATER = {
   notes: async (place) => (await import('./notes.js')).notes(place),
   roles: async (place) => (await import('./roles.js')).roles(place, says),
   wishes: async (place) => (await import('./wishes.js')).wishes(place),
+  disk: async (place) => (await import('./disk.js')).disk(place, measure, free),
 }
 /** Those of them that were opened, `null` until their files are there. @type {Map<string, View | null>} */
 const opened = new Map()
@@ -490,13 +520,14 @@ addEventListener('popstate', () => {
  * @param {keyof Parts} part
  * @param {keyof Routes} route
  * @param {AbortSignal} signal
+ * @param {Record<string, string>} [fields] of its ask
  */
-async function take(part, route, signal) {
+async function take(part, route, signal, fields) {
   const mine = ++began
-  const answer = await (part === 'traffic' ? lately(signal) : read(route, signal)).catch(() => null)
+  const answer = await (part === 'traffic' ? lately(signal) : read(route, signal, fields)).catch(() => null)
   signal.throwIfAborted()
   if (part === 'waits') {
-    if (mine <= old) return take(part, route, signal)
+    if (mine <= old) return take(part, route, signal, fields)
     old = mine
     awaitNext(/** @type {Parts['waits']} */ (answer))
   }
@@ -540,6 +571,7 @@ function readOpened(opens = false) {
   if (view === 'versions') readBeside('versions', 'versions.read')
   if (view === 'notes') readBeside('notes', 'page.notes')
   if (view === 'wishes') readBeside('wishes', 'page.wishes')
+  if (view === 'disk' && (opens || !parts.disk || told?.disk !== diskAsked)) readBeside('disk', 'disk.look')
   if (view === 'roles' && (opens || !parts.roles || told?.staff !== staffAsked)) readBeside('roles', 'page.roles')
   if (view === 'missed' && !parts.missed) void readMissed()
 }
@@ -548,6 +580,8 @@ function readOpened(opens = false) {
 let told
 /** The staff's mark when the roles were last asked. @type {Marks['staff'] | undefined} */
 let staffAsked
+/** The disk's mark when the disk was last asked. @type {Marks['disk'] | undefined} */
+let diskAsked
 /** The ask under way beside the others. @type {{ part: keyof Parts, stop: AbortController, signal: AbortSignal } | undefined} */
 let asked
 
@@ -556,8 +590,9 @@ let asked
  * view asks along with the others, and the daemon keeps its answer. An ask for the same part that is under way stays.
  * @param {keyof Parts} part
  * @param {keyof Routes} route
+ * @param {Record<string, string>} [fields] of its ask
  */
-function readBeside(part, route) {
+function readBeside(part, route, fields) {
   if (!running || (asked?.part === part && !asked.signal.aborted)) return
   asked?.stop.abort()
   const stop = new AbortController()
@@ -565,7 +600,8 @@ function readBeside(part, route) {
   const then = told
   asked = mine
   if (part === 'roles') staffAsked = told?.staff
-  take(part, route, mine.signal)
+  if (part === 'disk') diskAsked = told?.disk
+  take(part, route, mine.signal, fields)
     .catch(() => {})
     .finally(() => {
       if (asked !== mine) return

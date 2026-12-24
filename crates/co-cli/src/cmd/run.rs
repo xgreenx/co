@@ -3,6 +3,7 @@
 use std::cell::Cell;
 use std::fmt;
 use std::io::{self, Write as _};
+use std::num::NonZeroUsize;
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode};
 use std::sync::Arc;
@@ -191,7 +192,7 @@ impl<'c, 'e> Queue<'c, 'e> {
     fn process(&self, place: Place) -> io::Result<()> {
         let entry = serde_json::to_string(place.entry())?;
         let mut command = Command::new(std::env::current_exe()?);
-        place.hand_to(command.args(["run", TURN]).arg(entry))
+        place.hand_to(command.args(["run", TURN]).arg(entry)).map(drop)
     }
 
     /// What GitHub's jobs say of the run; none where only this machine answers it, as it does a run that goes alone: its
@@ -344,16 +345,17 @@ impl fmt::Display for Listed<'_> {
             what,
             added,
             started,
+            place,
             ended,
             ..
         } = &self.seen.entry;
         let since = ended.or(*started).unwrap_or(*added);
         let minutes = (Timestamp::from(self.now).as_second() - Timestamp::from(since).as_second()) / 60;
-        write!(
-            f,
-            "{id} {} {minutes} min, {} lane, {}",
-            self.seen.state, what.lane, what.owner
-        )?;
+        write!(f, "{id} {} {minutes} min, {} lane", self.seen.state, what.lane)?;
+        if let Some(place) = place.filter(|place| *place > 1) {
+            write!(f, ", place {place}")?;
+        }
+        write!(f, ", {}", what.owner)?;
         if let Some(task) = &what.task {
             write!(f, ", {task}")?;
         }
@@ -437,15 +439,20 @@ impl TurnArgs {
         let entry: Entry =
             serde_json::from_str(&self.entry).map_err(|error| Refusal::new(format!("co run turn: no run: {error}")))?;
         let what = entry.what.clone();
-        if !what.command.is_empty() {
-            queue.company.build().lanes()?.admits(&what.command)?;
-        }
+        // A hold goes alone, so it needs no settings, and starts where they do not read.
+        let places = if what.command.is_empty() {
+            NonZeroUsize::MIN
+        } else {
+            let lanes = queue.company.build().lanes()?;
+            lanes.admits(&what.command)?;
+            lanes.main()
+        };
         let stop = StaffHold {
             store: Arc::clone(queue.company.reader()?),
             said: Cell::new(false),
         };
         let mut turn = Turn::take(queue.runs.clone(), entry, io::stdin())?;
-        if turn.wait(&stop, &SystemClock)? {
+        if turn.wait(places, &stop, &SystemClock)? {
             match queue.github(&what) {
                 Ok(Some(Said::Answered(answer))) => {
                     turn.answered(answer.to_string(), &SystemClock)?;

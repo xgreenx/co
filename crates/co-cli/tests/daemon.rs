@@ -1347,7 +1347,7 @@ fn a_mods_call_in_an_idle_session_leaves_the_message_for_its_wake() {
 #[test]
 fn the_post_hook_leaves_a_message_that_does_not_fit_beside_the_rules_to_the_next_result() {
     let lab = Lab::open();
-    let rules = lab.home.path().join(".claude/skills/rust-code-quality/SKILL.md");
+    let rules = lab.home.path().join(".claude/skills/rust-rules/SKILL.md");
     fs::create_dir_all(rules.parent().unwrap_or_else(|| panic!("the skill's folder")))
         .unwrap_or_else(|e| panic!("{e}"));
     fs::write(&rules, "- No `unwrap`.\n".repeat(400)).unwrap_or_else(|e| panic!("{e}"));
@@ -1480,10 +1480,10 @@ struct PostToolUse<'a> {
 #[test]
 fn a_developer_s_conversation_reads_a_rule_s_file_at_its_first_rust_call() {
     let lab = Lab::open();
-    let skill = lab.home.path().join(".claude/skills/rust-code-quality/SKILL.md");
+    let skill = lab.home.path().join(".claude/skills/rust-rules/SKILL.md");
     fs::create_dir_all(skill.parent().unwrap_or_else(|| panic!("the skill's folder")))
         .unwrap_or_else(|e| panic!("{e}"));
-    fs::write(&skill, "---\nname: rust-code-quality\n---\n- No `unwrap`.\n").unwrap_or_else(|e| panic!("{e}"));
+    fs::write(&skill, "---\nname: rust-rules\n---\n- No `unwrap`.\n").unwrap_or_else(|e| panic!("{e}"));
     let serving = lab.serving_by_home();
     // co in the session `session`, whose process walk finds a conversation no hook input names, as a resumed or
     // cleared conversation's process does.
@@ -1532,7 +1532,7 @@ fn a_developer_s_conversation_reads_a_rule_s_file_at_its_first_rust_call() {
     let (first, _) = added("local_peer", "c0de-01");
     let first = first.unwrap_or_else(|| panic!("the rules at the first Rust call"));
     assert!(first.ends_with("\n\n- No `unwrap`.\n"), "{first}");
-    assert!(!first.contains("name: rust-code-quality"), "{first}");
+    assert!(!first.contains("name: rust-rules"), "{first}");
     assert_eq!(added("local_peer", "c0de-01").0, None);
     assert_eq!(added("local_stranger", "6eea-01").0, None);
     assert_eq!(added("local_boss", "b055-01").0, None);

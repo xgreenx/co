@@ -5,7 +5,7 @@ use std::fmt;
 
 use co_core::company::{OWNER, OWNER_WORD};
 use co_core::daemon::Route;
-use co_core::{At, Refusal};
+use co_core::{At, QuestionId, Refusal};
 use serde::{Deserialize, Serialize};
 
 use crate::answer::{Answer, Asking};
@@ -15,19 +15,29 @@ use crate::messages::taken::Taken;
 use crate::msg::reads::Reading;
 use crate::send::Sending;
 
-/// `msg.taken`: the caller has a message; answers its sender's name.
+/// `msg.taken`: the caller has a message.
 pub struct TakenRoute;
+
+/// What a mark on a message answers.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Marked {
+    /// The name of the message's sender.
+    pub sender: String,
+    /// The open question it carries. A mark ends no question, so it stays open.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub question: Option<QuestionId>,
+}
 
 impl Route for TakenRoute {
     const NAME: &'static str = "msg.taken";
     type Ask = MessageId;
-    type Answer = String;
+    type Answer = Marked;
 }
 
 impl Answer<TakenRoute> for Sending {
     /// Marks the message, and ends it where it is an open ask of the caller's. Refused are a message that did not reach
     /// the caller, the owner's word, whose sender reads answers alone, and a merge line, which its merge answers.
-    fn answer(&self, asking: &Asking, id: MessageId) -> Result<String, Refusal> {
+    fn answer(&self, asking: &Asking, id: MessageId) -> Result<Marked, Refusal> {
         let member = asking.member.as_str();
         let sent = self
             .message(id)?
@@ -55,7 +65,10 @@ impl Answer<TakenRoute> for Sending {
         self.room
             .append(|_| Ok::<_, Refusal>((vec![Record::Taken(taken)], ())), |_, ()| ())
             .map_err(|e| e.or(|e| Refusal::new(format!("the mark did not log: {e}"))))?;
-        Ok(reach.directory.label(to).to_owned())
+        Ok(Marked {
+            sender: reach.directory.label(to).to_owned(),
+            question: self.room.read(|mailroom| mailroom.question_of(id)),
+        })
     }
 }
 

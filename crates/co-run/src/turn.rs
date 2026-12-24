@@ -1,21 +1,27 @@
 //! A run's own process: it waits for its turn, runs its command and records how that ended.
 
+use std::collections::BTreeSet;
 use std::fs::File;
 use std::io;
+use std::num::NonZeroUsize;
 use std::os::fd::AsFd;
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
-use std::sync::mpsc;
+use std::sync::mpsc::{self, Receiver, Sender};
+use std::thread;
 
-use co_core::{Clock, Pid, Refusal};
+use co_core::{Clock, Lane, Pid, Refusal};
 use jiff::Timestamp;
 
 use crate::entry::{End, Entry};
-use crate::runs::{Runs, RunsError};
+use crate::runs::{Runs, RunsError, Standing};
 use crate::tree::Files;
 
 /// The exit code by which a repository's script says that it ran nothing: sysexits' `EX_TEMPFAIL`.
 const NOT_NOW: i32 = 75;
+
+/// The variable that tells a repository's script which of its lane's places the run has.
+const PLACE: &str = "CO_RUN_PLACE";
 
 /// The owner's stop of all work, which holds the queue too.
 pub trait Stop {
@@ -23,6 +29,42 @@ pub trait Stop {
     fn holds(&self) -> bool;
     /// Waits until it may have been lifted.
     fn lifted(&self) -> Result<(), Refusal>;
+}
+
+/// The ends of the runs a waiting one is behind. Each is waited for in a thread of its own, which ends with the process.
+struct Ends {
+    runs: Runs,
+    told: Sender<(u64, Result<(), RunsError>)>,
+    heard: Receiver<(u64, Result<(), RunsError>)>,
+    watched: BTreeSet<u64>,
+}
+
+impl Ends {
+    fn of(runs: Runs) -> Ends {
+        let (told, heard) = mpsc::channel();
+        Ends {
+            runs,
+            told,
+            heard,
+            watched: BTreeSet::new(),
+        }
+    }
+
+    /// Waits until one of `ahead` is gone.
+    fn next(&mut self, ahead: &[u64]) -> Result<(), TurnError> {
+        for &id in ahead {
+            if self.watched.insert(id) {
+                let (told, runs) = (self.told.clone(), self.runs.clone());
+                thread::spawn(move || told.send((id, runs.gone(id))));
+            }
+        }
+        // This value holds a sender itself, so an end always comes.
+        if let Ok((id, gone)) = self.heard.recv() {
+            self.watched.remove(&id);
+            gone?;
+        }
+        Ok(())
+    }
 }
 
 /// Why a run's process gave up.
@@ -76,15 +118,20 @@ impl Turn {
         Ok(turn)
     }
 
-    /// Waits for the run's turn: until none it takes turns with runs or goes first, and no stop holds. False when
-    /// somebody took it out meanwhile.
-    pub fn wait(&mut self, stop: &impl Stop, clock: &impl Clock) -> Result<bool, TurnError> {
+    /// Waits for the run's turn: until its lane has a place for it and no stop holds. The main lane has `places`, the
+    /// short one has one. False when somebody took it out meanwhile.
+    pub fn wait(&mut self, places: NonZeroUsize, stop: &impl Stop, clock: &impl Clock) -> Result<bool, TurnError> {
+        let places = match self.entry.what.lane {
+            Lane::Main => places,
+            Lane::Short => NonZeroUsize::MIN,
+        };
+        let mut ends = Ends::of(self.runs.clone());
         loop {
             if self.runs.taken_out(self.entry.id)?.is_some() {
                 return Ok(false);
             }
-            if let Some(other) = self.runs.ahead(&self.entry)? {
-                self.runs.gone(other)?;
+            if let Standing::Behind(ahead) = self.runs.standing(&self.entry, places)? {
+                ends.next(&ahead)?;
                 continue;
             }
             if stop.holds() {
@@ -92,10 +139,13 @@ impl Turn {
                 continue;
             }
             let order = self.runs.order()?;
-            let first = self.runs.ahead(&self.entry)?.is_none() && !stop.holds();
-            if first && self.runs.taken_out(self.entry.id)?.is_none() {
+            if let Standing::First(place) = self.runs.standing(&self.entry, places)?
+                && !stop.holds()
+                && self.runs.taken_out(self.entry.id)?.is_none()
+            {
                 self.build = Some(self.runs.build(self.entry.id)?);
                 self.entry.started = Some(clock.now().into());
+                self.entry.place = Some(place);
                 self.runs.write(&self.entry)?;
                 return Ok(true);
             }
@@ -153,7 +203,8 @@ impl Turn {
                     .arg(tree.as_str())
                     .arg(&what.clone)
                     .arg("--")
-                    .args(&what.command);
+                    .args(&what.command)
+                    .env(PLACE, self.entry.place.unwrap_or(1).to_string());
                 command
             }
             _ => {
