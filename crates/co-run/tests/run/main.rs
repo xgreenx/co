@@ -344,7 +344,10 @@ fn only_the_runs_asked_for_are_read() {
     }
     let [first, second, third] = ids;
     let read = machine.runs.only(|id| id != second).expect("the runs");
-    assert_eq!(read.iter().map(|seen| seen.entry.id).collect::<Vec<_>>(), [first, third]);
+    assert_eq!(
+        read.iter().map(|seen| seen.entry.id).collect::<Vec<_>>(),
+        [first, third]
+    );
 }
 
 #[test]
