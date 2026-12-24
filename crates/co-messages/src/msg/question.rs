@@ -332,7 +332,7 @@ impl Asking {
         for Choice { say, then } in &self.choices {
             then.as_str()
                 .decided()
-                .or(Ok(()))
+                .or(Ok::<(), Refusal>(()))
                 .map_err(|error| Refusal::new(format!("what follows {say:?}: {error}", say = say.as_str())))?;
         }
         Ok(())
