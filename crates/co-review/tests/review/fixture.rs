@@ -9,13 +9,12 @@ use std::path::{Path, PathBuf};
 
 use co_core::company::OWNER_WORD;
 use co_core::{
-    At, Body, Build, Clock, Config, Decision, MergeTable, PullRequestRef, Refusal, ReposAdded, TaskId, Verdict,
+    At, Blocker, Body, Build, Clock, Config, Decision, MergeTable, PullRequestRef, Refusal, ReposAdded, TaskId, Verdict,
 };
 use co_fixtures::store::Clones;
 use co_fixtures::tasks::{REPO, TaskFolder, URL, verdict_of};
 use co_github::Carry;
 use co_messages::queue::HeldPr;
-use co_review::block::Block;
 use co_review::company::{Company, CompanyError};
 use co_review::holds::Holds;
 use co_review::plan::{HandFile, Rewrite};
@@ -29,14 +28,18 @@ use serde::Serialize;
 /// The repo a two-repo task adds to the company's: the owner merges there and moves its bases.
 pub(crate) const SECOND_REPO: &str = "acme/infra";
 
-/// A question with no options, for whom the asking role escalates to.
-pub(crate) const STUCK: Block<'static> = Block {
-    what: "stuck",
-    options: &[],
-    recommend: "wait",
-    topic: None,
-    details: None,
-};
+/// The developer's blocker `B1`, which `to` answers.
+pub(crate) fn stuck(to: &str) -> Blocker {
+    Blocker {
+        id: "B1".to_owned(),
+        role: "developer".to_owned(),
+        what: "stuck".to_owned(),
+        to: to.to_owned(),
+        options: Vec::new(),
+        recommend: "wait".to_owned(),
+        details: None,
+    }
+}
 
 /// A test's result: any error fails it with its message.
 pub(crate) type Outcome<T = ()> = Result<T, Box<dyn Error>>;

@@ -550,7 +550,7 @@ fn a_read_gets_a_store_that_refuses_its_writes() {
     assert_eq!(case.notes(), "");
 }
 
-/// Break: hand a stop or a resolution the store open to read, and `co block` or `co resolve` cannot write.
+/// Break: hand a stop or a resolution the store open to read, and `co task keep-back` or `co resolve` cannot write.
 #[test]
 fn a_stop_and_a_resolution_write() {
     let case = Case::new("local_developer");
@@ -806,7 +806,7 @@ fn each_command_meets_the_queue_as_it_says() {
         (QueueCheck::Stop(Stop::Gate), &["msg gate on"][..]),
         (
             QueueCheck::Stop(Stop::Block),
-            &["block T-0001 w --recommend r", "ask T-0001 w --why r"][..],
+            &["block T-0001 w --why r", "ask T-0001 w --why r"][..],
         ),
         (
             QueueCheck::Stop(Stop::Changes),
