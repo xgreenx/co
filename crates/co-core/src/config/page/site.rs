@@ -6,6 +6,7 @@ use std::str::FromStr;
 
 use serde::Deserialize;
 
+use crate::EachWay;
 use crate::config::SignIn;
 
 /// Where the owner's page stands, and the headers by which its proxy says who asks for what address.
@@ -14,7 +15,7 @@ use crate::config::SignIn;
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Site {
-    /// The page's host as a browser sends it, with its port where the address has one.
+    /// The page's host in the owner's own network, as a browser sends it, with its port where the address has one.
     pub host: SiteName,
     /// The owner's login, as the proxy writes it.
     pub owner: SiteName,
@@ -26,6 +27,16 @@ pub struct Site {
     pub outside: HeaderName,
     /// How the owner signs in; none for a page that nobody opens.
     pub sign_in: Option<SignIn>,
+}
+
+impl Site {
+    /// The page's host at each way in.
+    pub fn hosts(&self) -> EachWay<SiteName> {
+        EachWay {
+            inside: self.host.clone(),
+            internet: self.sign_in.as_ref().and_then(|sign_in| sign_in.internet.clone()),
+        }
+    }
 }
 
 /// A host or a login: visible ASCII with no `/`, never empty.
