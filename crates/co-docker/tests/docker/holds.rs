@@ -1,7 +1,6 @@
 //! Who holds the machine, and what a moment asks for.
 
-use co_core::DockerRules;
-use co_docker::{Because, Due, HoldError, Holder, Holds};
+use co_docker::{Because, DockerRules, Due, HoldError, Holder, Holds};
 use jiff::{SignedDuration, Timestamp};
 
 fn rules() -> DockerRules {

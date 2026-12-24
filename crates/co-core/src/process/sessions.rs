@@ -1,7 +1,6 @@
 //! What the session records say of the members: which Claude conversations are a member's, which one a wake
 //! continues, and whether a member's session works, idles or runs only in the watcher's wakes.
 
-use std::fmt;
 use std::fs;
 use std::iter;
 use std::path::PathBuf;
@@ -175,18 +174,7 @@ impl Sessions {
     }
 }
 
-/// The state as `co staff list` writes it.
-impl fmt::Display for Presence {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.pad(match self {
-            Presence::Working => "working",
-            Presence::Idle => "idle",
-            Presence::Headless => "headless",
-            Presence::Down => "down",
-            Presence::Off => "off",
-        })
-    }
-}
+crate::named!(Presence);
 
 impl Wakes {
     /// The folder the wakes of the ringer under `home` print into, `ring-wakes` in the watcher's.
