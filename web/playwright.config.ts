@@ -4,8 +4,6 @@ export default defineConfig({
   testDir: 'tests',
   forbidOnly: true,
   fullyParallel: true,
-  // One for each processor; by itself Playwright takes half of them.
-  workers: '100%',
   reporter: 'list',
   projects: [
     // 3D is drawn by the processor here, so a phone's bigger picture stays out.
