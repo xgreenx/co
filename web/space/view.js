@@ -1,13 +1,21 @@
-// Where the viewer stands and how he flies: a point of the plane, a distance, a turn and a slant. What he is near to,
-// he travels with.
+// Where the viewer stands and how he flies: a point of the space that he looks at, a distance, a turn and a slant, from
+// below too. What he is near to, he travels with.
 
 import { PerspectiveCamera, Plane, Raycaster, Vector2, Vector3 } from '../three/three.js'
 import { within } from '../map/camera.js'
 
-/** @typedef {{ x: number, z: number }} Spot a point of the plane */
+/** @typedef {{ x: number, y?: number, z: number }} Spot a point of the space, in the planets' plane without `y` */
 
-const LOW = Math.PI / 6
-const HIGH = 1.5
+const STEEPEST = 1.5
+/** The point he looks at goes this many times as far from the sun as the outermost orbit, and half of that up and down. */
+const ROOM = 3
+/** Seen flat from the side, the plane under the hand would run away: it counts as at least this steep. */
+const FLATTEST = 0.34
+/** With a key held he covers this part of his distance in a second, and has that speed after so many seconds. */
+const KEYS = 0.85
+const LAG = 0.14
+/** What a short tap of a key gives of that speed. */
+const TAP = 0.6
 const USUAL = { turn: 0, slant: 0.92 }
 const ANGLE = 32
 const HALF = Math.tan((ANGLE * Math.PI) / 360)
@@ -23,13 +31,16 @@ const DRAWN_IN = 1.45
 
 export function view() {
   const eye = new PerspectiveCamera(ANGLE, 1, 1, 40_000)
-  const at = { x: 0, z: 0, far: 2000, ...USUAL }
+  const at = { x: 0, y: 0, z: 0, far: 2000, ...USUAL }
   const size = { w: 1, h: 1 }
-  const limit = { reach: 1000, far: 8000 }
+  const limit = { outer: 1000, far: 8000 }
   const ray = new Raycaster()
   const ground = new Plane(new Vector3(0, 1, 0), 0)
   const point = new Vector2()
   const v = new Vector3()
+  /** To the right, up and ahead, 1 at full speed: what the keys ask for, and how he goes. */
+  const wish = new Vector3()
+  const speed = new Vector3()
   /** @type {{ to: Spot, at: Spot } | undefined} what he travels with, and where it was in the last picture */
   let company
   /** @type {((now: number) => boolean) | undefined} a flight; it says whether it goes on */
@@ -38,9 +49,11 @@ export function view() {
   let zoom
 
   function place() {
-    at.slant = within(at.slant, LOW, HIGH)
+    at.slant = within(at.slant, -STEEPEST, STEEPEST)
     at.far = Math.min(at.far, limit.far)
-    const out = Math.hypot(at.x, at.z) / limit.reach
+    const room = limit.outer * ROOM
+    at.y = within(at.y, -room / 2, room / 2)
+    const out = Math.hypot(at.x, at.z) / room
     if (out > 1) {
       at.x /= out
       at.z /= out
@@ -51,8 +64,8 @@ export function view() {
       eye.updateProjectionMatrix()
     }
     const flat = at.far * Math.cos(at.slant)
-    eye.position.set(at.x + flat * Math.sin(at.turn), at.far * Math.sin(at.slant), at.z + flat * Math.cos(at.turn))
-    eye.lookAt(at.x, 0, at.z)
+    eye.position.set(at.x + flat * Math.sin(at.turn), at.y + at.far * Math.sin(at.slant), at.z + flat * Math.cos(at.turn))
+    eye.lookAt(at.x, at.y, at.z)
     eye.updateMatrixWorld()
   }
 
@@ -62,19 +75,31 @@ export function view() {
     return ray.ray
   }
 
-  /** The point of the plane under a point of the screen. @param {number} x @param {number} y @returns {Spot | null} */
+  /** What lies under a point of the screen as high as the point he looks at; nothing far behind that. @param {number} x @param {number} y */
   function under(x, y) {
+    ground.constant = -at.y
     const hit = aim(x, y).intersectPlane(ground, v)
-    return hit && { x: hit.x, z: hit.z }
+    return hit && hit.distanceTo(eye.position) < at.far * 4 ? { x: hit.x, y: at.y, z: hit.z } : null
   }
 
-  /** Keeps a point of the plane under a point of the screen. @param {Spot | null} from @param {number} x @param {number} y */
-  function drag(from, x, y) {
-    const to = under(x, y)
-    if (!from || !to) return
-    at.x += from.x - to.x
-    at.z += from.z - to.z
+  /** Over the plane, as he sees it. @param {number} right @param {number} ahead @param {number} [up] */
+  function shift(right, ahead, up = 0) {
+    const sin = Math.sin(at.turn)
+    const cos = Math.cos(at.turn)
+    at.x += cos * right - sin * ahead
+    at.y += up
+    at.z -= sin * right + cos * ahead
     place()
+  }
+
+  /** @param {number} dt seconds @returns {boolean} whether the keys still move him */
+  function go(dt) {
+    speed.lerp(wish, 1 - Math.exp(-dt / LAG))
+    if (!wish.lengthSq() && speed.lengthSq() < 1e-4) speed.set(0, 0, 0)
+    if (!speed.lengthSq()) return false
+    const way = at.far * KEYS * dt
+    shift(speed.x * way, speed.z * way, speed.y * way)
+    return true
   }
 
   /** @param {number} dt seconds */
@@ -87,10 +112,15 @@ export function view() {
     if (to) {
       const left = factor ** -DRAWN_IN
       at.x = to.x + (at.x - to.x) * left
+      at.y *= left
       at.z = to.z + (at.z - to.z) * left
     } else {
       place()
-      drag(held, x, y)
+      const now = under(x, y)
+      if (held && now) {
+        at.x += held.x - now.x
+        at.z += held.z - now.z
+      }
     }
     if (Math.abs(at.far / goal - 1) < 0.002) zoom = undefined
   }
@@ -102,7 +132,17 @@ export function view() {
     limit,
     aim,
     under,
-    drag,
+    /** What lies under the hand stays under it. @param {number} right px @param {number} down px */
+    pull(right, down) {
+      const unit = (at.far * HALF * 2) / size.h
+      const steep = Math.sin(at.slant)
+      shift(-right * unit, (down * unit) / (Math.max(Math.abs(steep), FLATTEST) * (steep < 0 ? -1 : 1)))
+    },
+    /** The keys that are held; a new one moves him also when it is only tapped. @param {[number, number, number]} way @param {boolean} tapped */
+    keys(way, tapped) {
+      wish.fromArray(way).clampLength(0, 1)
+      if (tapped) speed.lerp(wish, TAP)
+    },
     /** @param {number} w @param {number} h */
     resize(w, h) {
       size.w = w
@@ -141,27 +181,31 @@ export function view() {
       const wish = (zoom?.goal ?? at.far) / factor
       const goal = factor > 1 ? Math.max(wish, Math.min(least, at.far)) : Math.min(wish, limit.far)
       zoom = { goal, x, y, to: factor > 1 ? to : null }
+      // Else it would leave on its orbit while he comes.
+      if (zoom.to) this.follow(to)
     },
     /**
      * Flies in one smooth curve: out first when the way is long, then down.
      * @param {Spot | null} to what the flight ends at, none for the sun
-     * @param {{ x?: number, z?: number, far: number, usual?: boolean, still: boolean }} goal seen from there
+     * @param {{ x?: number, y?: number, z?: number, far: number, usual?: boolean, still: boolean }} goal seen from there
      */
-    fly(to, { x = 0, z = 0, far, usual = false, still }) {
+    fly(to, { x = 0, y = 0, z = 0, far, usual = false, still }) {
       zoom = undefined
       flight = undefined
+      wish.set(0, 0, 0)
+      speed.set(0, 0, 0)
       this.follow(to)
       const middle = to ?? { x: 0, z: 0 }
-      const from = { x: at.x - middle.x, z: at.z - middle.z, far: at.far, turn: at.turn, slant: at.slant }
+      const from = { x: at.x - middle.x, y: at.y, z: at.z - middle.z, far: at.far, turn: at.turn, slant: at.slant }
       const round = 2 * Math.PI
       const end = usual
-        ? { x, z, far, turn: Math.round(at.turn / round) * round, slant: USUAL.slant }
-        : { x, z, far, turn: at.turn, slant: at.slant }
+        ? { x, y, z, far, turn: Math.round(at.turn / round) * round, slant: USUAL.slant }
+        : { x, y, z, far, turn: at.turn, slant: at.slant }
       if (still) {
         Object.assign(at, end, { x: middle.x + x, z: middle.z + z })
         return place()
       }
-      const { long, path } = curve(from.far, far, Math.hypot(x - from.x, z - from.z))
+      const { long, path } = curve(from.far, far, Math.hypot(x - from.x, y - from.y, z - from.z))
       const ms = within((long / SPEED) * 1000, SHORTEST_MS, LONGEST_MS)
       let start = 0
       flight = (now) => {
@@ -170,6 +214,7 @@ export function view() {
         const eased = run ** 3 * (run * (6 * run - 15) + 10)
         const { share, wide } = run < 1 ? path(eased * long) : { share: 1, wide: far }
         at.x = middle.x + from.x + (x - from.x) * share
+        at.y = from.y + (y - from.y) * share
         at.z = middle.z + from.z + (z - from.z) * share
         at.far = wide
         at.turn = from.turn + (end.turn - from.turn) * eased
@@ -191,8 +236,9 @@ export function view() {
       }
       if (flight && !flight(now)) flight = undefined
       zoomed(dt)
+      const goes = go(dt)
       place()
-      return !!(flight || zoom)
+      return !!(flight || zoom || goes)
     },
   }
 }

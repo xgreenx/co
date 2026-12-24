@@ -4,9 +4,10 @@ use std::fs;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use co_core::Way;
 use co_core::daemon::Serves as _;
 use co_messages::button::{Sent, Stand};
-use co_messages::door::{Let, Pass};
+use co_messages::door::{Let, Pass, Through};
 use co_messages::messages::mailroom::Mailroom;
 use co_messages::msg::buttons::KeptButtons;
 use co_messages::msg::press::routes::{Became, FromBrowser, Presses};
@@ -54,7 +55,9 @@ impl Office {
             pass: pass.clone(),
             sent,
         };
-        self.presses().serve(ask).expect("an answer")
+        self.presses()
+            .serve(Through { way: Way::Inside, ask })
+            .expect("an answer")
     }
 
     /// The browser that presses with `pass` presses the items 1 and 2 together.
@@ -99,7 +102,7 @@ fn a_daemon_that_starts_runs_the_list_of_a_browser_that_is_still_in() {
         office.presses_two(&press);
         if out {
             let door = &office.desk.page;
-            let browser = door.press(&press).expect("an answer").expect("it is in");
+            let browser = door.press(Way::Inside, &press).expect("an answer").expect("it is in");
             door.end(&browser).expect("ended");
             office.desk.wind(SignedDuration::from_mins(1));
             office.desk.inside("Safari");

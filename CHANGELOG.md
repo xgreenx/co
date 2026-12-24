@@ -15,7 +15,7 @@ The first version with a number of its own. "Before" means a program built from 
 - **Give these settings their new names,** or `co` refuses the file:
   - `approvals.toml`: `positions` is now `roles`
   - `reviews.toml`: `seats` is now `roles`
-  - `memory.toml`: the table `[intake]` is gone, and its switch `only_way` stands at the top
+  - `memory.toml`: the table `[intake]` is gone, and its switch `only_way` stands at the top; without it `co` refuses the file, and a write into a memory folder with it
   - `approvals.toml` and `routing.toml`: the owner is `owner`, not a name
 - **Say in `roles.toml` what a role may do.** `records = true` for each role that writes a knowledge record, `effort` where `medium` is not enough, `user_servers = true` for a role whose sessions load your own MCP servers.
 - **Place your tasks anew.** `co task rank` is gone, and old ranks are read no more. A task stands on one of three orbits: `co task move <task> now|next|later`. In `co task list --json`, `orbit` and `placed` stand in place of `rank`.
@@ -47,6 +47,6 @@ The first version with a number of its own. "Before" means a program built from 
   - `[creatures]` and `[orbits]`: how each role looks on the page, and what each orbit is called
   - `[versions]`: the check that reports the versions pinned for testnet and mainnet
   - `[site]`: the page's address, its owner's login and the headers of the proxy before it; `co page` serves the page there
-  - `[site.sign_in]`: how many proofs open that page and who vouches for the owner's accounts; `co page take-new` and `co page add` put the first ones on its list, by the code the page shows
+  - `[site.sign_in]`: how many proofs open that page and who vouches for the owner's accounts; `co page take-new` and `co page add` put the first ones on its list, by the code the page shows; with `internet`, the page's address there, `co page` also serves whoever comes over the open internet, on a socket of its own and only once signed in
 - `buttons.toml`: what each button of that page does, in a sentence.
 - No file, but a command: `co msg taken <id>` says that you have a message and nothing more. It ends the ask and sends nothing; the sender finds it in `co next` for an hour.

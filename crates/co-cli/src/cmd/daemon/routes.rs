@@ -5,11 +5,11 @@ use std::sync::mpsc::SyncSender;
 use std::sync::{Arc, Mutex};
 
 use co_core::daemon::Handler;
-use co_core::{Build, Clock, LauncherRoots, Refusal, SessionRecords, Site, StaffLimits, System, SystemClock};
+use co_core::{Build, Clock, LauncherRoots, Refusal, SessionRecords, StaffLimits, System, SystemClock};
 use co_github::{Gh, KeptCarry, Known};
 use co_messages::answer::{Identify, Served};
 use co_messages::awaited;
-use co_messages::door::{Company as SignInCompany, DoorNews, Passkeys, Providers, SignInDesk, SignIns};
+use co_messages::door::{Company as SignInCompany, DoorNews, Passkeys, Providers, SignInDesk, SignIns, Turns};
 use co_messages::envelope::{
     EndedRoute, HeldRoute, InboxRoute, PostRoute, PromptRoute, ReadRoute, SendRoute, ShowRoute, StandsRoute,
     UnreadRoute, WaitRoute, WhoamiRoute,
@@ -223,17 +223,20 @@ impl<'d> Routes<'d> {
             return Ok(None);
         }
         let runner = Arc::new(System::default());
-        let Some(Site { host, sign_in, .. }) = build.site_on_main(&*runner)? else {
+        let Some(site) = build.site_on_main(&*runner)? else {
             return Ok(None);
         };
-        let Some(sign_in) = sign_in else { return Ok(None) };
-        let passkeys = Passkeys::new(&host, self.clock.clone())
+        let hosts = site.hosts();
+        let Some(sign_in) = site.sign_in else { return Ok(None) };
+        let passkeys = hosts
+            .try_map(|host| Passkeys::new(host, self.clock.clone()))
             .map_err(|error| Refusal::new(format!("no random bytes: {error}")))?;
         let providers = Providers {
             all: sign_in.providers.clone(),
-            host,
+            hosts,
             secrets: home.provider_secrets(),
             runner,
+            turns: Turns::default(),
             clock: self.clock.clone(),
         };
         let company = SignInCompany {
