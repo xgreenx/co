@@ -72,7 +72,8 @@ test('a press flies to a planet, a second one opens its task', async ({ company,
   await expect(seen(page, 'T-0001')).toBeVisible()
   // None lies under the button of what waits, wherever that stands.
   const { x, y } = (await arrows.first().boundingBox())!
-  await page.addStyleTag({ content: `#needs { inset: ${y}px auto auto ${x}px !important; transform: none !important; }` })
+  const needs = page.locator('#needs')
+  await needs.evaluate((button, inset) => { Object.assign(button.style, { inset, transform: 'none' }) }, `${y}px auto auto ${x}px`)
   await expect
     .poll(() => page.evaluate(() => {
       const button = document.querySelector('#needs')!.getBoundingClientRect()
@@ -80,7 +81,7 @@ test('a press flies to a planet, a second one opens its task', async ({ company,
       return [...document.querySelectorAll('.space-arrow:not([hidden])')].filter((one) => under(one.getBoundingClientRect())).length
     }))
     .toBe(0)
-  await page.addStyleTag({ content: '#needs { visibility: hidden; }' })
+  await needs.evaluate((button) => button.removeAttribute('style'))
   await expect(page.getByRole('dialog')).toBeHidden()
   const sky = await middle(page, '.space-sky')
   await expect
@@ -555,8 +556,9 @@ test('a thin limb far away is as wide as a dot, and as much fainter', async ({ c
 
 /** How red and how blue the middle of the sun is, each against the third colour. */
 async function hue(page: Page) {
-  const box = (await page.locator('.space-sky canvas').boundingBox())!
-  const picture = await page.screenshot({ clip: { x: box.x + box.width / 2 - 7, y: box.y + box.height / 2 - 7, width: 14, height: 14 } })
+  // It stands over its words, clear of what lies over the space, so not in the middle of the window.
+  const words = (await page.locator('.space-sun').boundingBox())!
+  const picture = await page.screenshot({ clip: { x: words.x + words.width / 2 - 7, y: words.y - 35, width: 14, height: 14 } })
   return page.evaluate(async (from) => {
     const image = await createImageBitmap(new Blob([Uint8Array.from(atob(from), (one) => one.charCodeAt(0))]))
     const canvas = new OffscreenCanvas(image.width, image.height)

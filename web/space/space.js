@@ -29,6 +29,12 @@ import { view } from './view.js'
 /** @import { Named } from './names.js' */
 /** @import { Title } from './titles.js' */
 
+// The style comes with the script. It is no sheet by a link: one that comes late makes Safari scroll to the view that the
+// address names, whenever the page grows.
+const style = await fetch('/space.css')
+if (!style.ok) throw new Error(`the style of the space did not load: ${style.status}`)
+document.adoptedStyleSheets.push(await new CSSStyleSheet().replace(await style.text()))
+
 /**
  * @typedef {Thing & {
  *   id: string, task: Task, asks: number, share: number, awake: boolean, title: HTMLButtonElement, deep: number,
