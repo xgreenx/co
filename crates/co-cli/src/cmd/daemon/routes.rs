@@ -498,6 +498,7 @@ impl<'d> Routes<'d> {
         };
         let waits = OwnerWaits {
             room: self.room.clone(),
+            words: self.words.clone(),
             buttons,
             staff: self.staff.clone(),
             screens: self.screens.clone(),
