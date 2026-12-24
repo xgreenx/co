@@ -11,10 +11,10 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::thread;
 use std::time::Duration;
 
-use co_core::{Clock, CommandRunner, DockerRules, Home, MANAGER, MemberName, Refusal, TaskId};
+use co_core::{Clock, CommandRunner, Home, MANAGER, MemberName, Refusal, TaskId};
 use co_docker::{
-    AskExtend, AskHold, Because, Container, Docker, DoneRoute, Due, ExtendRoute, Given, Held, Hold, HoldRoute, Holder,
-    Holds, LookRoute, Machine, NotHeld, OwnersMachine, Power, Stands, Wish,
+    AskExtend, AskHold, Because, Container, Docker, DockerRules, DoneRoute, Due, ExtendRoute, Given, Held, Hold,
+    HoldRoute, Holder, Holds, LookRoute, Machine, NotHeld, OwnersMachine, Power, Stands, Wish,
 };
 use co_messages::answer::Answer;
 use co_messages::envelope::Asking;
