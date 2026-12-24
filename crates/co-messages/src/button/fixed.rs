@@ -2,8 +2,10 @@
 //! attempt of a run, the approval of one that waits, and a release's publication. An act that GitHub no longer shows as
 //! it stands is stopped.
 
+use std::collections::BTreeMap;
+
 use co_core::{Buttons, Doing, Repo, RunRef, Sha};
-use co_github::{ActionsRun, Gh, GitHubError, Placed, Publication};
+use co_github::{ActionsRun, FormError, Gh, GitHub as _, GitHubError, Placed, Publication, StartForm, WorkflowRef};
 
 use crate::button::{Act, Shown, ShownPart};
 
@@ -43,6 +45,25 @@ pub enum FixedError {
         /// The environments, with commas between them.
         names: String,
     },
+    /// The repository has no such branch.
+    #[error("{repo} has no branch {branch}")]
+    NoBranch {
+        /// The repository.
+        repo: Repo,
+        /// The branch.
+        branch: String,
+    },
+    /// The branch has no such workflow.
+    #[error("{branch} has no workflow {workflow}")]
+    NoWorkflow {
+        /// The workflow.
+        workflow: WorkflowRef,
+        /// The branch.
+        branch: String,
+    },
+    /// The workflow doesn't start with those inputs.
+    #[error(transparent)]
+    Form(#[from] FormError),
     /// GitHub did not answer.
     #[error(transparent)]
     GitHub(#[from] GitHubError),
@@ -92,6 +113,36 @@ impl<'r> Origin<'r> {
 }
 
 impl Fixed<'_> {
+    /// The act that starts `workflow` with `inputs` on `branch`, or on the repository's default one where none is named.
+    /// It holds the defaults of the inputs left out too.
+    pub fn start_of(
+        &self,
+        workflow: &WorkflowRef,
+        branch: Option<&str>,
+        inputs: BTreeMap<String, String>,
+    ) -> Result<Act, FixedError> {
+        let repo = &workflow.repo;
+        let branch = match branch {
+            Some(branch) => branch.to_owned(),
+            None => self.github.repo_default_branch(repo)?,
+        };
+        let Some(head) = self.github.branch_head(repo, &branch)? else {
+            let repo = repo.clone();
+            return Err(FixedError::NoBranch { repo, branch });
+        };
+        let Some(text) = self.github.file_text(repo, &workflow.path(), head.as_str())? else {
+            let workflow = workflow.clone();
+            return Err(FixedError::NoWorkflow { workflow, branch });
+        };
+        Ok(Act::StartWorkflow {
+            repo: repo.clone(),
+            workflow: workflow.file.clone(),
+            branch,
+            head,
+            inputs: StartForm::read(&text)?.filled(inputs)?,
+        })
+    }
+
     /// The act that lets `run` go on as it waits now: for `environment`, or for the one it waits for where none is named.
     pub fn approval_of(&self, run: &RunRef, environment: Option<&str>) -> Result<Act, FixedError> {
         let mut waits = self.github.waits(run)?;

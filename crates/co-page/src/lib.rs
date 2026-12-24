@@ -13,11 +13,15 @@
 
 pub mod day;
 pub mod decisions;
+pub mod deploys;
+pub mod disk;
 pub mod follow;
+pub mod history;
 pub mod link;
 pub mod look;
 pub mod members;
 pub mod notes;
+pub mod place;
 pub mod plans;
 mod reader;
 pub mod roles;

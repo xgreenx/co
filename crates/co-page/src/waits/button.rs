@@ -1,23 +1,29 @@
 //! Where an item's button stands, as the page shows it.
 
+use std::slice;
+
 use co_core::{At, Held, Line, Repo};
 use co_messages::button::{Act, Mark, Ready, Shown, Stand};
-use co_messages::msg::buttons::LastStand;
 use serde::{Deserialize, Serialize};
 
 use crate::reader::Reader;
 
-/// Where a button stands, as the page shows [`LastStand`].
+/// Where a button stands, as the page shows [`Stand`].
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "is", rename_all = "snake_case")]
 pub enum WaitingStand {
-    /// GitHub has not said yet, or not for long.
-    Unread,
     /// It can be pressed.
     Ready(WaitingPress),
     /// It can't be pressed.
     Stopped {
         /// Why not, one reason each.
+        why: Vec<Line>,
+    },
+    /// Members hold what it merges: it can be pressed once the last hold is lifted.
+    Held {
+        /// Each hold.
+        by: Vec<WaitingHolder>,
+        /// What else keeps it from being pressed, one reason each.
         why: Vec<Line>,
     },
     /// It was pressed in a list and waits for its turn there.
@@ -91,33 +97,17 @@ pub struct WaitingFact {
     pub text: Line,
 }
 
-/// Why what a press does is not shown.
-enum Unshown {
-    /// A text of it may not leave.
-    Held(Held),
-    /// A text that has one place on the page is too long for it.
-    Long,
+/// A member's hold on what a button merges.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WaitingHolder {
+    /// Who holds it.
+    pub by: Line,
+    /// Since when.
+    pub since: At,
+    /// Why, in the member's words.
+    pub reason: Vec<Line>,
 }
 
-impl From<Held> for Unshown {
-    fn from(held: Held) -> Unshown {
-        Unshown::Held(held)
-    }
-}
-
-impl Unshown {
-    /// What the owner reads in place of the press; none where its item stays out whole.
-    fn said(self) -> Result<&'static str, Held> {
-        match self {
-            Unshown::Held(Held::Unnamed) => Err(Held::Unnamed),
-            Unshown::Held(_) => Ok(HELD),
-            Unshown::Long => Ok(LONG),
-        }
-    }
-}
-
-/// What the owner reads in place of a press whose words do not fit.
-const LONG: &str = "Its words are too long to show here whole: do it on GitHub.";
 /// What the owner reads in place of a press of which a part may not leave.
 const HELD: &str = "A part of what it does is not shown here: do it on GitHub.";
 /// What stands in place of a text that may not leave.
@@ -127,26 +117,35 @@ const GITHUB: &str = "https://github.com/";
 impl Reader {
     /// Where the button of `act` stands as the page shows it, a bare `#7` being a pull request of one of `repos`. Held
     /// where a text names what the page never shows; any other text that may not leave has words in its place.
-    pub(super) fn stand(&self, stand: &LastStand, act: &Act, repos: &[Repo]) -> Result<WaitingStand, Held> {
+    pub(super) fn stand(&self, stand: &Stand, act: &Act, repos: &[Repo]) -> Result<WaitingStand, Held> {
         let line = |text: &str| Line::of(text, &self.screen, repos);
         let page = |link: &str| match line(link) {
             Err(held) if held != Held::Unnamed => line(&format!("{GITHUB}{}", act.repo())),
             shown => shown,
         };
         let link = |link: &Option<String>| link.as_deref().map(page).transpose();
-        let LastStand::Read(stand) = stand else {
-            return Ok(WaitingStand::Unread);
-        };
         Ok(match stand {
             Stand::Ready(ready) => match self.press(ready, repos) {
                 Ok(press) => WaitingStand::Ready(press),
-                Err(unshown) => WaitingStand::Stopped {
-                    why: vec![line(unshown.said()?)?],
-                },
+                Err(Held::Unnamed) => return Err(Held::Unnamed),
+                Err(_) => WaitingStand::Stopped { why: vec![line(HELD)?] },
             },
             Stand::Stopped { why } => WaitingStand::Stopped {
                 why: self.each(why, repos)?,
             },
+            Stand::Held { by, why } => {
+                let holds = by.iter().map(|hold| {
+                    Ok(WaitingHolder {
+                        by: line(&hold.by)?,
+                        since: hold.at,
+                        reason: self.each(slice::from_ref(&hold.reason), repos)?,
+                    })
+                });
+                WaitingStand::Held {
+                    by: holds.collect::<Result<_, Held>>()?,
+                    why: self.each(why, repos)?,
+                }
+            }
             Stand::Listed { list } => WaitingStand::Listed { list: *list },
             Stand::Pressed { at, link: page } => WaitingStand::Pressed {
                 at: *at,
@@ -168,7 +167,8 @@ impl Reader {
                 };
                 let (why, next) = match next.as_ref().map(|next| self.press(next, repos)).transpose() {
                     Ok(next) => (why, next),
-                    Err(unshown) => (line(&format!("{} {why}", unshown.said()?))?, None),
+                    Err(Held::Unnamed) => return Err(Held::Unnamed),
+                    Err(_) => (line(&format!("{HELD} {why}"))?, None),
                 };
                 WaitingStand::Failed {
                     at: *at,
@@ -185,7 +185,8 @@ impl Reader {
     }
 
     /// What a press on `ready` does, whole.
-    fn press(&self, ready: &Ready, repos: &[Repo]) -> Result<WaitingPress, Unshown> {
+    fn press(&self, ready: &Ready, repos: &[Repo]) -> Result<WaitingPress, Held> {
+        let line = |text: &str| Line::of(text, &self.screen, repos);
         let Shown {
             words,
             facts: parts,
@@ -196,10 +197,21 @@ impl Reader {
         } = &*ready.shown;
         let mut facts = Vec::new();
         for part in parts {
-            let name = self.only(&part.name, repos)?;
+            let mut names = Line::whole(&part.name, &self.screen, repos)?;
+            let name = match names.len() {
+                1 => names.remove(0),
+                _ => {
+                    let name = line("A long name")?;
+                    facts.extend(names.into_iter().map(|text| WaitingFact {
+                        name: name.clone(),
+                        text,
+                    }));
+                    line("What has it")?
+                }
+            };
             let mut texts = Line::whole(&part.text, &self.screen, repos)?;
             if texts.is_empty() {
-                texts.push(self.only("empty", repos)?);
+                texts.push(line("empty")?);
             }
             facts.extend(texts.into_iter().map(|text| WaitingFact {
                 name: name.clone(),
@@ -208,22 +220,13 @@ impl Reader {
         }
         Ok(WaitingPress {
             shown: WaitingShown {
-                words: self.only(words, repos)?,
+                words: line(words)?,
                 facts,
                 notes: self.each(notes, repos)?,
                 failed: *failed,
             },
             mark: ready.mark.clone(),
         })
-    }
-
-    /// `text`, which has one line on the page.
-    fn only(&self, text: &str, repos: &[Repo]) -> Result<Line, Unshown> {
-        let mut lines = Line::whole(text, &self.screen, repos)?.into_iter();
-        match (lines.next(), lines.next()) {
-            (Some(line), None) => Ok(line),
-            _ => Err(Unshown::Long),
-        }
     }
 
     /// Each of `texts` whole, with words in the place of a line that may not leave.

@@ -182,7 +182,6 @@ test('each stand says itself, and a failed one can be pressed again', async ({ c
   const again = { shown: ready(company).shown, mark: ready(company).mark }
   await company.open('/#waits/2')
   const stands: [Stand, string][] = [
-    [{ is: 'unread' }, 'Its button comes once GitHub says how it stands'],
     [{ is: 'stopped', why: ['A check is red.'] }, 'A check is red.'],
     [{ is: 'listed', list: 4 }, 'It waits for its turn.'],
     [{ is: 'unanswered', at: AT, link: RUN }, 'nothing says what became of it'],
@@ -198,6 +197,24 @@ test('each stand says itself, and a failed one can be pressed again', async ({ c
   company.press = () => pressed
   await button(page).click()
   await expect(open(page)).toContainText('It runs.')
+})
+
+test('a held merge has its button, grey, with who holds it and why, until the hold is lifted', async ({ company, page }, info) => {
+  const free = ready(company)
+  const by = [{ by: 'lead-1', since: AT, reason: ['The index is missing.', 'It comes today.'] }]
+  stand(company, { is: 'held', by, why: [] })
+  await company.open('/#waits/2')
+  const grey = open(page).getByRole('button', { name: 'On hold' })
+  await expect(grey).toBeDisabled()
+  await expect(button(page)).toHaveCount(0)
+  await expect(open(page)).toContainText(/lead-1 holds it since .*The index is missing\.It comes today\./)
+  await expect(open(page)).not.toContainText('This stops it too')
+  await page.screenshot({ path: info.outputPath('held.png') })
+  stand(company, { is: 'held', by, why: ['A check is red.'] })
+  await expect(open(page)).toContainText('This stops it tooA check is red.')
+  stand(company, { is: 'ready', ...free })
+  await expect(button(page)).toBeEnabled()
+  await expect(grey).toHaveCount(0)
 })
 
 test('the card at a task leads to the button on the list', async ({ company, page }) => {

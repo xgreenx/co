@@ -15,6 +15,7 @@ pub mod carry;
 pub mod github;
 
 pub use act::doers::{AppSignIn, Doers};
+pub use act::form::{FormError, NotAWorkflow, StartForm, WorkflowRef};
 pub use act::program::Programs;
 pub use act::{Act, ActError, Acting, Before, NotAWorkflowFile, RunApproval, Seen, WorkflowFile};
 pub use carry::{Carries, Carry, CarryError, KeptCarry, Known, Lines, NoCarry};
