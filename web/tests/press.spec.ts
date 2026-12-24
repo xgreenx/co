@@ -56,6 +56,39 @@ test('what changed while it was open is marked and takes no press for a moment; 
   expect(company.sent).toEqual([{ send: 'press', item: 2, mark: 'a902' }])
 })
 
+test('what GitHub tells first is no change, and what differs from it later is one', async ({ company, page }) => {
+  const whole = ready(company)
+  const bare = structuredClone(whole)
+  bare.shown.facts = whole.shown.facts.filter(({ name }) => name !== 'Title')
+  bare.shown.notes = ['GitHub has not said yet how it stands.']
+  /** @param unread whether GitHub has yet to tell of it */
+  const tells = (now: Ready, unread: boolean) => {
+    Object.assign(merge(company), { unread })
+    stand(company, { is: 'ready', ...now })
+  }
+  tells(bare, true)
+  await company.open('/#waits/2')
+  await expect(open(page)).toContainText('GitHub has not said yet')
+  tells(whole, false)
+  await expect(open(page).locator('dl')).toContainText('Title')
+  await expect(open(page)).not.toContainText('This changed while it was open')
+  // It forgets what GitHub told after a while.
+  tells(bare, true)
+  await expect(open(page)).toContainText('GitHub has not said yet')
+  await expect(open(page)).not.toContainText('This changed while it was open')
+  tells({ ...whole, shown: { ...whole.shown, notes: ['A check is red.'] } }, false)
+  await expect(open(page)).toContainText('This changed while it was open: a note.')
+})
+
+test('a commit that changed before GitHub told of it is marked', async ({ company, page }) => {
+  merge(company).unread = true
+  await company.open('/#waits/2')
+  await expect(button(page)).toHaveText('Merge')
+  merge(company).unread = false
+  stand(company, changed(company))
+  await expect(open(page)).toContainText('This changed while it was open: Commit.')
+})
+
 test('a press on its way is the only one, though its item changes meanwhile', async ({ company, page }) => {
   const answer = Promise.withResolvers<Stand>()
   company.press = () => answer.promise

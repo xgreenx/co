@@ -1,6 +1,7 @@
 //! `page.waits`: what waits on the owner as it stands now.
 
 use std::collections::HashMap;
+use std::ops::Not;
 use std::sync::Arc;
 
 use co_core::company::OWNER_WORD;
@@ -79,6 +80,9 @@ pub struct WaitingItem {
     pub mark: Mark,
     /// Where its button stands; none for an item without one.
     pub stand: Option<WaitingStand>,
+    /// Whether GitHub has yet to tell of the button, which then stands without what GitHub adds.
+    #[serde(default, skip_serializing_if = "Not::not")]
+    pub unread: bool,
     /// What the owner answered to it; none while it is open, as it is again once a manager writes it anew.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub answered: Option<WaitingAnswer>,
@@ -369,6 +373,7 @@ impl Reader {
             stand: button
                 .map(|(now, act)| self.stand(&now.stand, act, &repos))
                 .transpose()?,
+            unread: button.is_some_and(|(now, _)| !now.told),
             answered: answered.as_ref().map(|answer| WaitingAnswer {
                 at: answer.at,
                 words: self.words(&answer.text, &repos),
