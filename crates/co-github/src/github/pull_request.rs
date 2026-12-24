@@ -359,14 +359,14 @@ impl GitHubReview {
 
     /// GitHub's changes-requested state, or a first line that starts "Changes requested", whoever wrote it, until
     /// the review is dismissed.
-    pub fn vetoes(&self) -> bool {
+    pub(crate) fn vetoes(&self) -> bool {
         self.state != ReviewState::Dismissed
             && (self.state == ReviewState::ChangesRequested || FirstLine::of(&self.body).requests_changes())
     }
 
     /// Whether it states or withdraws its author's opinion: an approval, a veto or a dismissal. A thread reply is an
     /// empty COMMENTED review and changes nothing.
-    pub fn opinionated(&self) -> bool {
+    pub(crate) fn opinionated(&self) -> bool {
         matches!(self.state, ReviewState::Approved | ReviewState::Dismissed) || self.vetoes()
     }
 

@@ -38,7 +38,7 @@ use crate::github::{ByPr, GitHub, Result};
 /// The open issues one read of a watched label lists, newest first.
 const ISSUES: usize = 100;
 /// The most files GitHub's compare lists; a longer list is cut short with no page to follow.
-pub const COMPARE_FILES: usize = 300;
+pub(crate) const COMPARE_FILES: usize = 300;
 /// The most files GitHub lists for a PR across all pages.
 pub const PR_FILES: usize = 3000;
 /// How many of a workflow's newest runs one read lists.
