@@ -518,6 +518,15 @@ impl Mailroom {
         lines.iter().filter(|line| !self.answered(line.id))
     }
 
+    /// The last merge line of each member naming `pr`, in the order sent, but for an answered one: its author's line
+    /// before it does not count again.
+    pub fn last_merge_lines(&self, pr: &PullRequestRef) -> impl Iterator<Item = &MergeLine> {
+        let lines = self.index.merging.get(pr).map(Vec::as_slice).unwrap_or_default();
+        let last = |at: usize, line: &MergeLine| lines.iter().skip(at + 1).all(|later| later.by != line.by);
+        let lasts = lines.iter().enumerate().filter(move |&(at, line)| last(at, line));
+        lasts.map(|(_, line)| line).filter(|line| !self.answered(line.id))
+    }
+
     /// The holds that stand on `pr`, one a member, in the order set.
     pub fn pr_holds(&self, pr: &PullRequestRef) -> &[PrHold] {
         self.index.holds.get(pr).map(Vec::as_slice).unwrap_or_default()

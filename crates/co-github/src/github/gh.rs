@@ -33,6 +33,7 @@ use crate::github::rest::{
     self, Approval, Comment, CommitName, Compared, GitCommit, ListedIssue, MergeBase, Pull, Pulled, Repository, Review,
     Runs, Side, Standing, Written,
 };
+use crate::github::touched::{Touched, TouchedRaw};
 use crate::github::{ByPr, GitHub, Result};
 
 /// The open issues one read of a watched label lists, newest first.
@@ -228,6 +229,15 @@ impl GitHub for Gh {
             .into_iter()
             .map(|(pr, raw)| (pr, raw.into()))
             .collect())
+    }
+
+    fn touched(&self, pr: &PullRequestRef) -> Result<Touched> {
+        let read = self.api.pull_requests::<TouchedRaw>(slice::from_ref(pr))?.remove(pr);
+        let unshown = || GitHubError::Shape {
+            what: format!("who touched {pr}"),
+            answer: "no such pull request".to_owned(),
+        };
+        read.ok_or_else(unshown)?.whole(pr)
     }
 
     fn checks(&self, prs: &[PullRequestRef]) -> Result<ByPr<Ci>> {
