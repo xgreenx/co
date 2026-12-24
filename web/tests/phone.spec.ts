@@ -9,13 +9,14 @@ const TYPING = { width: 393, height: 340 }
 /** Each button is what a finger meets at its four corners and its middle: nothing cuts or covers it. */
 async function whole(buttons: Locator, high = Infinity) {
   for (const button of await buttons.all()) {
-    const hidden = await button.evaluate((one, high) => {
+    const hidden = () => button.evaluate((one, high) => {
       const { left, right, top, bottom, width, height } = one.getBoundingClientRect()
       const round = 0.3 * Math.min(width, height)
       const points = [[left + round, top + round], [right - round, top + round], [left + round, bottom - round], [right - round, bottom - round], [left + width / 2, top + height / 2]]
       return points.filter(([x, y]) => y! > high || !one.contains(document.elementFromPoint(x!, y!))).length
     }, high)
-    expect(hidden, `${await button.textContent()} is hidden`).toBe(0)
+    // The page hears of another window a moment later.
+    await expect.poll(hidden, { message: `${await button.textContent()} is hidden` }).toBe(0)
   }
 }
 
