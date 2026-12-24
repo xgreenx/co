@@ -84,6 +84,7 @@ impl DiskStands {
                 .flat_map(|kept| Self::texts(&mut kept.stay))
                 .chain(docker)
         });
+        self.docker = self.docker.map(|machine| machine.screened(screen));
         let docker = self.docker.iter_mut().flat_map(ShownMachine::texts);
         let failed = self.failed.iter_mut().chain(&mut self.run_failed);
         let texts = shown.chain(ran).chain(docker).chain(failed);

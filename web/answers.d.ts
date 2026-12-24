@@ -629,8 +629,8 @@ export interface DockerMachine {
 }
 
 export interface DockerHold {
-  /** The member and its task; none for the owner. */
-  by: [string, string] | null
+  /** The member and its task, each null where the page does not show it; none for the owner. */
+  by: { name: string | null; task: string | null } | null
   because: string | null
   until: string
 }

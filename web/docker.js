@@ -12,7 +12,7 @@ function head({ power, on_since }) {
 
 /** @param {DockerHold} hold */
 const holder = ({ by, because, until }) =>
-  el('li', '', el('strong', '', by ? by[0] : 'You'), `${by ? ` for ${by[1]}` : ''}, until ${moment(until)}${because ? `: ${because}` : ''}`)
+  el('li', '', el('strong', '', by ? (by.name ?? 'A member') : 'You'), `${by?.task ? ` for ${by.task}` : ''}, until ${moment(until)}${because ? `: ${because}` : ''}`)
 
 /**
  * @param {(wish: DockerWish['wish']) => Promise<DockerAsked | Refused>} press

@@ -162,10 +162,11 @@ test('the machine of Docker says who holds it, and the owner holds it too', asyn
   await expect(view(page).getByRole('heading', { name: 'Docker starts' })).toBeVisible()
   await expect(button(page, 'Hold it 30 minutes from now')).toBeDisabled()
 
-  const holds = [...look(company).docker!.holds, { by: ['ada', 'T-0001'] as [string, string], because: 'the tests', until: '2026-05-04T10:20:00Z' }]
+  const holds = [...look(company).docker!.holds, { by: { name: 'ada', task: 'T-0001' }, because: 'the tests', until: '2026-05-04T10:20:00Z' }, { by: { name: 'joe', task: null }, because: null, until: '2026-05-04T10:25:00Z' }]
   look(company).docker = { ...machine, power: 'on', on_since: '2026-05-04T10:00:00Z', holds }
   company.move('disk')
   await expect(view(page).getByRole('listitem').filter({ hasText: 'ada for T-0001, until ' })).toContainText(': the tests')
+  await expect(view(page).getByRole('listitem').filter({ hasText: 'joe, until ' })).toBeVisible()
   await expect(view(page).getByRole('listitem').filter({ hasText: 'You, until ' })).toBeVisible()
   await page.screenshot({ path: info.outputPath('docker.png'), fullPage: true })
 

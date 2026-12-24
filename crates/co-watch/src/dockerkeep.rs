@@ -548,6 +548,7 @@ impl Keeper {
         }
         match Docker::of_machine(&self.machine()).running() {
             Ok(ids) => {
+                self.refused = None;
                 let running = self.described(&ids);
                 Ok(Held {
                     until,

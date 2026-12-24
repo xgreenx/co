@@ -500,6 +500,21 @@ fn the_owner_holds_it_and_reads_what_became_of_it() {
     assert_eq!(bench.power(), Power::Off);
 }
 
+/// Break: keep a wish's failure once the machine runs for somebody else.
+#[test]
+fn a_wish_that_failed_is_told_until_the_machine_runs() {
+    let bench = Bench::new();
+    bench.mac.break_at(&[Fault::Start]);
+    bench.asks().wish(Wish::Hold).expect("the keeper hears it");
+    bench.settle();
+    assert!(bench.asks().stands().refused.is_some());
+
+    bench.mac.break_at(&[]);
+    bench.hold("dry-developer").expect("a hold");
+    let stands = bench.asks().stands();
+    assert_eq!((stands.power, stands.refused), (Power::On, None));
+}
+
 /// Break: give up after the first stop; or tell the manager at each try.
 #[test]
 fn a_stop_that_ends_nothing_is_forced_and_then_told_once() {

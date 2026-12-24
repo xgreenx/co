@@ -16,6 +16,7 @@ use co_messages::messages::mailroom::{History, Mailroom};
 use co_messages::messages::room::{Part, Room};
 use co_messages::msg::press::routes::FreesDisk as _;
 use co_page::disk::{AskDisk, DiskLooker, DiskLooks, DiskStands};
+use co_page::machine::ShownHolder;
 use co_store::roster::{Change, FOLDER, Hold};
 use co_store::store::Store;
 use jiff::SignedDuration;
@@ -85,7 +86,7 @@ impl OwnersMachine for Held {
             on_since: Some(moment("10:00")),
             holds: vec![
                 hold(member("T-0001"), Some("the tests")),
-                hold(member("T-0002"), Some("as T-0008 asks")),
+                hold(member("T-0008"), Some("as T-0008 asks")),
                 hold(Holder::Owner, None),
             ],
             off_at: None,
@@ -243,7 +244,7 @@ fn the_last_look_is_answered_until_the_next_is_ready() {
     page.go.send(()).expect("a machine");
 }
 
-/// Break: leave a hold's reason unscreened, and the page names what it never shows.
+/// Break: leave a hold's reason or its task unscreened, and the page names what it never shows.
 #[test]
 fn the_machine_stands_beside_the_disk_with_who_holds_it() {
     let page = Page::open(CACHE, CACHE, 0);
@@ -255,7 +256,14 @@ fn the_machine_stands_beside_the_disk_with_who_holds_it() {
         because,
         [Some("the tests"), Some("a name the page does not show"), None]
     );
-    assert_eq!(docker.holds[2].by, None);
+    let holder = |task: Option<&str>| {
+        Some(ShownHolder {
+            name: Some("dev-1".parse().expect("a name")),
+            task: task.map(|task| task.parse().expect("a task")),
+        })
+    };
+    let by: Vec<Option<ShownHolder>> = docker.holds.into_iter().map(|hold| hold.by).collect();
+    assert_eq!(by, [holder(Some("T-0001")), holder(None), None]);
 }
 
 /// Break: read the settings from the working tree.
