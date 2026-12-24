@@ -384,6 +384,12 @@ impl Build {
         self.toml(DISK)
     }
 
+    /// What may go from the machine's disk, as origin's main last held `disk.toml`: a line of the working tree alone
+    /// lets nothing go.
+    pub fn disk_on_main(&self, runner: &dyn CommandRunner) -> Result<DiskRules, Refusal> {
+        self.on_main(DISK, runner)
+    }
+
     /// What the machine's queue of builds and tests may start, as `lanes.toml` lists it.
     pub fn lanes(&self) -> Result<Lanes, ConfigError> {
         self.toml(LANES)
@@ -526,13 +532,15 @@ impl Config {
         Ok(config)
     }
 
-    /// These tables with the merge gate of `approvals`, the text of an approvals.toml at another commit. `routing`, the
-    /// text of that commit's routing.toml, gives the paths of the importances its rows name, and nothing else.
+    /// These tables with the merge gate of `approvals`, the text of an approvals.toml at another commit, and with
+    /// `routing`, the text of that commit's routing.toml: the paths of an importance, and which reviews a path asks for
+    /// beyond those every PR needs. The reviews a PR needs are those its verdicts recorded.
     pub fn with_merge_gate(&self, approvals: &str, routing: &str) -> Result<Config, ConfigError> {
         let file = Build::parse::<MergeFile>(APPROVALS, approvals)?;
         let (gate, mut merge) = file.gate.merge.split();
-        merge.route(&Routing::try_from(Build::parse::<RoutingFile>(ROUTING, routing)?)?)?;
         let mut config = self.clone();
+        config.routing = Routing::try_from(Build::parse::<RoutingFile>(ROUTING, routing)?)?;
+        merge.route(&config.routing)?;
         config.approvals.gates.insert(GateName::Merge, gate);
         config.approvals.merge = merge;
         config.check()?;

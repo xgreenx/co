@@ -660,6 +660,11 @@ impl Task {
         (if named.is_empty() { found } else { named }, paths_only)
     }
 
+    /// Whether `member` is a manager of the task.
+    pub fn managed_by(&self, member: &str) -> bool {
+        self.members.get(member).is_some_and(|role| role == MANAGER)
+    }
+
     /// Who fixes a PR's findings: its author, else, when the author is among `gone`, the task's lead; none for a PR
     /// the task does not link.
     pub fn developer(&self, url: &str, gone: &BTreeSet<String>) -> Option<&str> {
