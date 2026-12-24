@@ -5,12 +5,13 @@
 //! words, in a conversation the owner reads, name a pull request without its link is told at the next prompt or tool
 //! result, each time.
 
-use std::fs::{self, DirBuilder, OpenOptions};
+use std::fs::{self, OpenOptions};
 use std::io::{self, Write as _};
-use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
+use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
 
 use co_core::{Build, Home, HookRoom, MANAGER, Refusal};
+use co_sys::OwnFolder as _;
 use co_watch::power::PowerTold;
 use serde::Deserialize;
 use thiserror::Error;
@@ -326,11 +327,7 @@ impl Lines {
     /// Writes `text` as `conversation`'s new file `name`, a `0600` file in its `0700` folder: false when it is there.
     fn write(&self, conversation: &Conversation, name: &str, text: &str) -> Result<bool, LinesError> {
         let folder = self.folder(conversation);
-        DirBuilder::new()
-            .recursive(true)
-            .mode(0o700)
-            .create(&folder)
-            .map_err(LinesError::at(&folder))?;
+        folder.make_own().map_err(LinesError::at(&folder))?;
         let path = folder.join(name);
         match OpenOptions::new().write(true).create_new(true).mode(0o600).open(&path) {
             Ok(mut file) => file
