@@ -207,7 +207,7 @@ impl Sent {
             || self.word().is_some()
             || self.answer
             || self.sender == WATCHER && (self.text == *HELD || self.text == *LIFTED)
-            || directory.holds(MANAGER, &self.sender)
+            || directory.held_by(&self.sender).any(|role| role == MANAGER)
     }
 
     /// Whether it starts a harness member's turn: an answer that asks none back never does, so two launchers never

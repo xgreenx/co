@@ -333,13 +333,13 @@ impl HireArgs {
                 called(MANAGER)
             )));
         }
-        if let Some(holder) = directory.loses(name, session) {
+        let hire = Hire { session, name, role };
+        if let Some(holder) = directory.loses(&hire) {
             return Err(Refusal::new(format!(
                 "{name} is session {holder} in an open task, whose messages the member would get: give another name"
             )));
         }
         store.write(|write| {
-            let hire = Hire { session, name, role };
             let hired = Roster::of(write)?.hire(hire, company.build(), company.now())?;
             Ok::<_, Refusal>(write.add_rows(&[hired], HIRE)?)
         })?;

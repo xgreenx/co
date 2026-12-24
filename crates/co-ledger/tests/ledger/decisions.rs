@@ -253,7 +253,7 @@ impl Records {
                         .filter_map(|&file| {
                             files
                                 .get(file.name())
-                                .map(|text| Unit::of_file(task, &title, file, text))
+                                .map(|text| Unit::of_file(&task.parse().expect("a task id"), &title, file, text))
                         })
                         .flatten()
                         .collect::<Vec<_>>()
@@ -266,7 +266,7 @@ impl Records {
             for (task, files) in &self.tasks {
                 for (name, text) in files {
                     if let Some(thread) = name.strip_prefix("threads/") {
-                        units.extend(Unit::of_thread(task, thread, text));
+                        units.extend(Unit::of_thread(&task.parse().expect("a task id"), thread, text));
                     }
                 }
             }

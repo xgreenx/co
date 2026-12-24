@@ -3,7 +3,9 @@
 
 use std::fmt;
 
-use co_core::{At, Beginning as _, Decision, Group, MANAGER, PrState, PullRequestRef, Refusal, Sha, ShortSha, Verdict};
+use co_core::{
+    At, Beginning as _, Decision, Group, MANAGER, PrState, PullRequestRef, Refusal, RoleKey, Sha, ShortSha, Verdict,
+};
 use co_github::{Activity, Ci, GitHub, MergeState, MergeStatus, Note, RequiredChecks, RollupState};
 use co_ledger::needs::Blocked;
 use co_messages::queue::HeldPr;
@@ -31,7 +33,7 @@ pub struct Standing {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct LastVerdict {
     /// The position it was given in.
-    pub role: String,
+    pub role: RoleKey,
     /// Who gave it.
     pub by: String,
     /// The decision.
@@ -331,7 +333,7 @@ impl fmt::Display for State {
                         sha,
                         ..
                     } = verdict;
-                    let (role, sha) = (called(role), sha.as_ref());
+                    let (role, sha) = (called(role.as_str()), sha.as_ref());
                     match sha == Some(&ci.head) {
                         true => writeln!(f, "- {role} {by}: {decision} at this head")?,
                         false => writeln!(

@@ -299,7 +299,7 @@ fn a_since_read_measures_its_step_and_the_whole_patch_from_where_the_head_left_t
     path.put("d.txt", &"on the base branch\n".repeat(50))?;
     let tip = path.commit("the base moves on")?;
     let read = SinceRead {
-        role: "developer",
+        role: &"developer".into(),
         since: &commit_id(&c.head),
         head: &commit_id(&later),
         base_sha: &commit_id(&tip),
@@ -338,7 +338,7 @@ impl Clone {
     /// The step to `head` as a reviewer of the PR's first head reads it, the base's tip at `tip`.
     fn step(&self, head: &str, tip: &str) -> Outcome<(Option<String>, String, String)> {
         let read = SinceRead {
-            role: "developer",
+            role: &"developer".into(),
             since: &commit_id(&self.head),
             head: &commit_id(head),
             base_sha: &commit_id(tip),
@@ -436,7 +436,7 @@ fn a_merge_git_cannot_make_leaves_the_step_whole() -> Outcome {
     path.git(&["merge", "-q", "--no-edit", &tip])?;
     let head = path.git(&["rev-parse", "HEAD"])?.trim().to_owned();
     let since = SinceRead {
-        role: "developer",
+        role: &"developer".into(),
         since: &commit_id(&read),
         head: &commit_id(&head),
         base_sha: &commit_id(&tip),
@@ -457,7 +457,7 @@ fn a_since_read_of_a_commit_the_clone_lacks_names_the_fetch() -> Outcome {
     let c = Clone::new()?;
     let missing = "f".repeat(40);
     let read = SinceRead {
-        role: "developer",
+        role: &"developer".into(),
         since: &commit_id(&missing),
         head: &commit_id(&c.head),
         base_sha: &commit_id(&c.base),
@@ -489,7 +489,7 @@ fn a_since_read_from_a_head_the_pr_left_is_refused() -> Outcome {
     path.put("e.txt", "a head the PR left\n")?;
     let left = path.commit("rewritten away")?;
     let read = SinceRead {
-        role: "security-auditor",
+        role: &"security-auditor".into(),
         since: &commit_id(&left),
         head: &commit_id(&c.head),
         base_sha: &commit_id(&c.base),
@@ -517,7 +517,7 @@ fn a_read_since_a_verdict_on_another_base_is_refused() -> Outcome {
     let (base, first) = (commit_id(&c.base), commit_id(&c.head));
     let since = |read_on| {
         let read = SinceRead {
-            role: "developer",
+            role: &"developer".into(),
             since: &first,
             head: &commit_id(&head),
             base_sha: &commit_id(&tip),
