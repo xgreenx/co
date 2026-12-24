@@ -7,10 +7,9 @@ use std::convert::Infallible;
 use std::error::Error;
 use std::fs;
 use std::io;
-use std::mem;
 use std::num::NonZeroUsize;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, LazyLock, Mutex};
+use std::sync::{Arc, LazyLock, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
 use co_core::{Home, NotASha, PullRequestRef, Refusal, Replace as _, Repo, Sha, Verdict};
@@ -34,6 +33,18 @@ static JUDGED: LazyLock<Mutex<HashMap<Judged, Option<Sha>>>> = LazyLock::new(|| 
 
 /// A merge judged: its repository, base branch and merge commit.
 type Judged = (Repo, String, Sha);
+
+/// A lock whose holder may have panicked: what it guards is written whole, or not at all.
+trait Entered<T> {
+    /// What it guards, once nobody else has it.
+    fn enter(&self) -> MutexGuard<'_, T>;
+}
+
+impl<T> Entered<T> for Mutex<T> {
+    fn enter(&self) -> MutexGuard<'_, T> {
+        self.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+}
 
 /// What a `Carry` reads the time from, monotonic.
 pub type Clock<'a> = Box<dyn Fn() -> Duration + 'a>;
@@ -194,26 +205,37 @@ pub struct Carry<'a> {
     known: Known,
     /// The PRs the caller goes on to ask about ([`Carry::expect`]).
     expected: Vec<PullRequestRef>,
-    read: Read,
+    read: Arc<Read>,
     /// Whether each answer already read is reused whatever its age ([`Carry::hold`]).
     held: bool,
 }
 
-/// What a carry has read of GitHub, by the clock it was read on.
+/// When an answer was read, and the answer.
+type Timed<T> = (Duration, T);
+
+/// What a carry has read of GitHub, by the clock it was read on. Each lock but [`Read::looks`]' and [`Read::bases`]' is
+/// held for no read of GitHub.
 struct Read {
-    /// Each PR's base branch and that branch's tip, from one read, or why that read did not tell them.
-    bases: HashMap<PullRequestRef, (Duration, Result<Base, Arc<GitHubError>>)>,
-    heads: HashMap<(String, String), (Duration, Vec<String>)>,
+    /// The look at each PR that is under way, one at a time: the next finds what it read, a failure too.
+    looks: Mutex<HashMap<String, Arc<Mutex<()>>>>,
+    /// Each PR's base branch and that branch's tip, from one read, or why that read did not tell them. Its lock is held
+    /// through the read, which is one for all the PRs a caller expects.
+    bases: Mutex<HashMap<PullRequestRef, Timed<Result<Base, Arc<GitHubError>>>>>,
+    heads: Mutex<HashMap<(String, String), Timed<Vec<String>>>>,
     /// The last failed read of each PR at a commit: until it is asked again, both questions there fail with it.
-    failed: HashMap<(String, String), (Duration, CarryError)>,
-    compares: LruCache<(Repo, String, String), Compare>,
+    failed: Mutex<HashMap<(String, String), Timed<CarryError>>>,
+    /// Each compare of two commits, or why GitHub's list of its files is no whole one.
+    compares: Mutex<LruCache<(Repo, String, String), Compared>>,
     /// The merged PRs a PR stood on, by the PR, its head and its base's tip: a PR merges only as the tip moves.
-    below: LruCache<(PullRequestRef, String, String), Vec<Below>>,
+    below: Mutex<LruCache<(PullRequestRef, String, String), Vec<Below>>>,
     /// Each commit found in a branch or below a head, by repository and that branch or head: it stays there.
-    held: LruCache<(Repo, String, Sha), ()>,
+    held: Mutex<LruCache<(Repo, String, Sha), ()>>,
     /// Each commit a branch or a head lacked, by repository and its last commit then: a commit's history never changes.
-    lacked: LruCache<(Repo, String, Sha), ()>,
+    lacked: Mutex<LruCache<(Repo, String, Sha), ()>>,
 }
+
+/// GitHub's answer about two commits, which stays as it is.
+type Compared = Result<Arc<Compare>, Arc<GitHubError>>;
 
 /// A merged PR another one stood on.
 #[derive(Debug, Clone)]
@@ -229,24 +251,26 @@ struct Below {
 impl Default for Read {
     fn default() -> Read {
         Read {
-            bases: HashMap::new(),
-            heads: HashMap::new(),
-            failed: HashMap::new(),
-            compares: LruCache::new(KEPT_COMPARES),
-            below: LruCache::new(KEPT_COMPARES),
-            held: LruCache::new(KEPT_COMPARES),
-            lacked: LruCache::new(KEPT_COMPARES),
+            looks: Mutex::default(),
+            bases: Mutex::default(),
+            heads: Mutex::default(),
+            failed: Mutex::default(),
+            compares: Mutex::new(LruCache::new(KEPT_COMPARES)),
+            below: Mutex::new(LruCache::new(KEPT_COMPARES)),
+            held: Mutex::new(LruCache::new(KEPT_COMPARES)),
+            lacked: Mutex::new(LruCache::new(KEPT_COMPARES)),
         }
     }
 }
 
-/// What a long-running process has read of GitHub, lent to one [`Carry`] at a time: a second caller waits for the
-/// first and finds its answers. It is in no file, so no other process writes it.
+/// What a long-running process has read of GitHub, lent to each [`Carry`] that asks: one that looks at a PR
+/// waits for another's look at the same PR and finds its answers, and for no other look. It is in no file, so no other
+/// process writes it.
 pub struct KeptCarry {
     github: Arc<dyn GitHub + Send + Sync>,
     known: Known,
     start: Instant,
-    read: Mutex<Read>,
+    read: Arc<Read>,
 }
 
 impl KeptCarry {
@@ -256,21 +280,20 @@ impl KeptCarry {
             github,
             known,
             start: Instant::now(),
-            read: Mutex::default(),
+            read: Arc::default(),
         }
     }
 
-    /// `ask`'s answer from a carry that knows what the ones before it read. An `ask` that panics leaves nothing read.
+    /// `ask`'s answer from a carry that knows what the ones before it read.
     pub fn lend<T>(&self, ask: impl FnOnce(&mut Carry<'_>) -> T) -> T {
-        let mut kept = self.read.lock().unwrap_or_else(|p| p.into_inner());
-        let mut carry = Carry {
-            read: mem::take(&mut *kept),
-            ..Carry::new(&*self.github, self.known.clone(), Box::new(|| self.start.elapsed()))
-        };
-        let answer = ask(&mut carry);
-        *kept = carry.read;
-        drop(kept);
-        answer
+        ask(&mut Carry {
+            github: &*self.github,
+            clock: Box::new(|| self.start.elapsed()),
+            known: self.known.clone(),
+            expected: Vec::new(),
+            read: self.read.clone(),
+            held: false,
+        })
     }
 }
 
@@ -282,7 +305,7 @@ impl<'a> Carry<'a> {
             clock,
             known,
             expected: Vec::new(),
-            read: Read::default(),
+            read: Arc::default(),
             held: false,
         }
     }
@@ -320,24 +343,41 @@ impl<'a> Carry<'a> {
     /// The earlier heads whose verdicts count at `sha` of the PR at `url`, nearest first; read again after `FRESH`
     /// unless held ([`Carry::hold`]).
     pub fn heads(&mut self, url: &str, sha: &str) -> Result<Vec<String>, CarryError> {
-        let now = (self.clock)();
-        let key = (url.to_owned(), sha.to_owned());
-        if let Some((at, heads)) = self.read.heads.get(&key)
-            && self.fresh(*at, now)
-        {
-            return Ok(heads.clone());
-        }
-        self.unfailed(url, sha)?;
-        let heads = self.chain(url, sha).map_err(|error| self.fail(url, sha, error))?;
-        let kept = self.kept_at((self.clock)());
-        self.read.heads.retain(|_, (at, _)| kept(*at));
-        self.read.heads.insert(key, (now, heads.clone()));
-        Ok(heads)
+        self.alone(url, |carry| {
+            let now = (carry.clock)();
+            let key = (url.to_owned(), sha.to_owned());
+            if let Some((at, heads)) = carry.read.heads.enter().get(&key)
+                && carry.fresh(*at, now)
+            {
+                return Ok(heads.clone());
+            }
+            carry.unfailed(url, sha)?;
+            let heads = carry.chain(url, sha).map_err(|error| carry.fail(url, sha, error))?;
+            let kept = carry.kept_at((carry.clock)());
+            let mut read = carry.read.heads.enter();
+            read.retain(|_, (at, _)| kept(*at));
+            read.insert(key, (now, heads.clone()));
+            drop(read);
+            Ok(heads)
+        })
+    }
+
+    /// `look`'s answer about the PR at `url`, once no other look at that PR is under way.
+    fn alone<T>(&mut self, url: &str, look: impl FnOnce(&mut Self) -> T) -> T {
+        let under_way = {
+            let mut looks = self.read.looks.enter();
+            looks.retain(|_, look| Arc::strong_count(look) > 1);
+            looks.entry(url.to_owned()).or_default().clone()
+        };
+        let turn = under_way.enter();
+        let answer = look(self);
+        drop(turn);
+        answer
     }
 
     /// The failure already read for the PR at `url` at `sha`, reused as an answer is.
     fn unfailed(&self, url: &str, sha: &str) -> Result<(), CarryError> {
-        match self.read.failed.get(&(url.to_owned(), sha.to_owned())) {
+        match self.read.failed.enter().get(&(url.to_owned(), sha.to_owned())) {
             Some((at, error)) if self.fresh(*at, (self.clock)()) => Err(error.clone()),
             _ => Ok(()),
         }
@@ -352,10 +392,10 @@ impl<'a> Carry<'a> {
         };
         let at = (self.clock)();
         let kept = self.kept_at(at);
-        self.read.failed.retain(|_, (at, _)| kept(*at));
-        self.read
-            .failed
-            .insert((url.to_owned(), sha.to_owned()), (at, error.clone()));
+        let mut failed = self.read.failed.enter();
+        failed.retain(|_, (at, _)| kept(*at));
+        failed.insert((url.to_owned(), sha.to_owned()), (at, error.clone()));
+        drop(failed);
         error
     }
 
@@ -417,8 +457,9 @@ impl<'a> Carry<'a> {
         held: impl FnOnce(&mut Self) -> Result<bool>,
     ) -> Result<bool, CarryError> {
         let given = verdict.sha.as_deref().unwrap_or_default();
-        self.unfailed(url, given)?;
-        match held(self) {
+        self.alone(url, |carry| {
+        carry.unfailed(url, given)?;
+        match held(carry) {
             Ok(held) => Ok(held),
             Err(error) if error.answered() => {
                 tracing::warn!(
@@ -430,25 +471,26 @@ impl<'a> Carry<'a> {
                 );
                 Ok(false)
             }
-            Err(error) => Err(self.fail(url, given, error)),
+            Err(error) => Err(carry.fail(url, given, error)),
         }
+        })
     }
 
     /// Whether `line`, a branch or a head whose last commit is `tip`, holds `sha`.
     fn holds(&mut self, repo: &Repo, line: &str, tip: &str, sha: &Sha) -> Result<bool> {
         let key = (repo.clone(), line.to_owned(), sha.clone());
-        if sha.as_str() == tip || self.read.held.get(&key).is_some() {
+        if sha.as_str() == tip || self.read.held.enter().get(&key).is_some() {
             return Ok(true);
         }
         let lacked = (repo.clone(), tip.to_owned(), sha.clone());
-        if self.read.lacked.get(&lacked).is_some() {
+        if self.read.lacked.enter().get(&lacked).is_some() {
             return Ok(false);
         }
         let held = self.github.contains(repo, sha, tip)?;
         if held {
-            self.read.held.put(key, ());
+            self.read.held.enter().put(key, ());
         } else {
-            self.read.lacked.put(lacked, ());
+            self.read.lacked.enter().put(lacked, ());
         }
         Ok(held)
     }
@@ -462,7 +504,7 @@ impl<'a> Carry<'a> {
         };
         let base = self.base(pr)?.branch;
         let key = (repo.to_owned(), base.clone(), merge.clone());
-        if let Some(judged) = JUDGED.lock().unwrap_or_else(|p| p.into_inner()).get(&key) {
+        if let Some(judged) = JUDGED.enter().get(&key) {
             return Ok(judged.clone());
         }
         if !self.github.contains(repo, merged, &format!("refs/heads/{base}"))? {
@@ -473,10 +515,7 @@ impl<'a> Carry<'a> {
             && self.lines(repo, head.as_str(), merge.as_str(), false)?
                 == self.lines(repo, head.as_str(), merged.as_str(), false)?;
         let judged = kept.then(|| head.clone());
-        JUDGED
-            .lock()
-            .unwrap_or_else(|p| p.into_inner())
-            .insert(key, judged.clone());
+        JUDGED.enter().insert(key, judged.clone());
         Ok(judged)
     }
 
@@ -490,25 +529,27 @@ impl<'a> Carry<'a> {
         let Ok(pr) = url.parse::<PullRequestRef>() else {
             return Ok(false);
         };
-        self.unfailed(url, sha)?;
-        let kept = self.base(&pr).and_then(|base| {
-            Ok(self.same(&pr.repo, &base.tip, sha, verdict)? || self.landed(&pr, &base, sha, verdict)?)
-        });
-        match kept {
-            Ok(same) => Ok(same),
-            Err(error) if error.answered() => {
-                tracing::warn!(
-                    pr = url,
-                    sha,
-                    given = verdict.sha.as_deref(),
-                    %error,
-                    "co_github::Carry::kept: GitHub's answer does not show the PR's lines, so the verdict given at \
-                     another commit does not count at this one"
-                );
-                Ok(false)
+        self.alone(url, |carry| {
+            carry.unfailed(url, sha)?;
+            let kept = carry.base(&pr).and_then(|base| {
+                Ok(carry.same(&pr.repo, &base.tip, sha, verdict)? || carry.landed(&pr, &base, sha, verdict)?)
+            });
+            match kept {
+                Ok(same) => Ok(same),
+                Err(error) if error.answered() => {
+                    tracing::warn!(
+                        pr = url,
+                        sha,
+                        given = verdict.sha.as_deref(),
+                        %error,
+                        "co_github::Carry::kept: GitHub's answer does not show the PR's lines, so the verdict given at \
+                         another commit does not count at this one"
+                    );
+                    Ok(false)
+                }
+                Err(error) => Err(carry.fail(url, sha, error)),
             }
-            Err(error) => Err(self.fail(url, sha, error)),
-        }
+        })
     }
 
     /// Whether the PR's patch from base tip `tip` to `head` is the one from the base tip the verdict recorded to the
@@ -574,7 +615,7 @@ impl<'a> Carry<'a> {
     /// The other PRs merged into `base` that commits of `pr` belong to: a PR holds the commits of one it stood on.
     fn below(&mut self, pr: &PullRequestRef, base: &Base, head: &str) -> Result<Vec<Below>> {
         let key = (pr.clone(), head.to_owned(), base.tip.clone());
-        if let Some(kept) = self.read.below.get(&key) {
+        if let Some(kept) = self.read.below.enter().get(&key) {
             return Ok(kept.clone());
         }
         let mut below = Vec::new();
@@ -590,7 +631,7 @@ impl<'a> Carry<'a> {
                 });
             }
         }
-        self.read.below.put(key, below.clone());
+        self.read.below.enter().put(key, below.clone());
         Ok(below)
     }
 
@@ -608,19 +649,21 @@ impl<'a> Carry<'a> {
     /// The read takes the bases of the expected PRs along, and one that fails or leaves a PR out is kept as an answer is,
     /// so a pass asks a GitHub that refuses once and not for each PR.
     fn base(&mut self, pr: &PullRequestRef) -> Result<Base> {
+        let read = self.read.clone();
+        let mut bases = read.bases.enter();
         let now = (self.clock)();
-        let kept = |pr: &PullRequestRef| self.read.bases.get(pr).filter(|(at, _)| self.fresh(*at, now));
+        let kept = |pr: &PullRequestRef| bases.get(pr).filter(|(at, _)| self.fresh(*at, now));
         if let Some((_, base)) = kept(pr) {
             return base.clone().map_err(GitHubError::Kept);
         }
         let due = self.expected.iter().filter(|pr| kept(pr).is_none());
         let asked: BTreeSet<&PullRequestRef> = due.chain([pr]).collect();
         let asked: Vec<PullRequestRef> = asked.into_iter().cloned().collect();
-        let read = self.github.bases(&asked).map_err(Arc::new);
+        let answer = self.github.bases(&asked).map_err(Arc::new);
         let at = (self.clock)();
-        let told = |pr: &PullRequestRef| match &read {
+        let told = |pr: &PullRequestRef| match &answer {
             // GitHub also names none to a login that does not see the repository, and in a part of an answer.
-            Ok(bases) => bases.get(pr).cloned().ok_or_else(|| {
+            Ok(named) => named.get(pr).cloned().ok_or_else(|| {
                 Arc::new(GitHubError::Failed {
                     command: "gh api graphql".to_owned(),
                     stderr: format!("GitHub names no base of {pr}"),
@@ -629,10 +672,9 @@ impl<'a> Carry<'a> {
             Err(error) => Err(error.clone()),
         };
         let kept = self.kept_at(at);
-        self.read.bases.retain(|_, (at, _)| kept(*at));
-        self.read
-            .bases
-            .extend(asked.iter().map(|asked| (asked.clone(), (at, told(asked)))));
+        bases.retain(|_, (at, _)| kept(*at));
+        bases.extend(asked.iter().map(|asked| (asked.clone(), (at, told(asked)))));
+        drop(bases);
         told(pr).map_err(GitHubError::Kept)
     }
 
@@ -640,18 +682,23 @@ impl<'a> Carry<'a> {
         Lines::of(&self.compare(repo, base, head)?, whole)
     }
 
-    /// A compare between two commits never changes, so it is kept; one naming a branch is read each time.
-    fn compare(&mut self, repo: &Repo, base: &str, head: &str) -> Result<Compare> {
+    /// A compare between two commits never changes, so it is kept, and so is the answer that its list of files is cut
+    /// short; one naming a branch is read each time.
+    fn compare(&mut self, repo: &Repo, base: &str, head: &str) -> Result<Arc<Compare>> {
         if base.parse::<Sha>().is_err() || head.parse::<Sha>().is_err() {
-            return self.github.compare(repo, base, head);
+            return self.github.compare(repo, base, head).map(Arc::new);
         }
         let key = (repo.to_owned(), base.to_owned(), head.to_owned());
-        if let Some(kept) = self.read.compares.get(&key) {
-            return Ok(kept.clone());
+        if let Some(kept) = self.read.compares.enter().get(&key) {
+            return kept.clone().map_err(GitHubError::Kept);
         }
-        let compare = self.github.compare(repo, base, head)?;
-        self.read.compares.put(key, compare.clone());
-        Ok(compare)
+        let compared = match self.github.compare(repo, base, head) {
+            Ok(compare) => Ok(Arc::new(compare)),
+            Err(cut @ GitHubError::Capped { .. }) => Err(Arc::new(cut)),
+            Err(error) => return Err(error),
+        };
+        self.read.compares.enter().put(key, compared.clone());
+        compared.map_err(GitHubError::Kept)
     }
 }
 

@@ -5,14 +5,18 @@ use std::cell::Cell;
 use std::collections::BTreeSet;
 use std::fs;
 use std::path::Path;
+use std::sync::Arc;
+use std::thread;
 use std::time::Duration;
 
 use co_core::{Decision, Home, Verdict};
-use co_fixtures::github::{Asked, Batch, FakeGitHub, REPO, Repo, TRUNK};
+use co_fixtures::github::{Asked, Batch, FakeGitHub, REPO, Read, Repo, TRUNK, Together};
 use co_fixtures::pr;
 use co_fixtures::tasks::URL;
 use co_github::carry::{FRESH, KEPT_COMPARES};
-use co_github::{Carry, CarryError, Compare, FileDiff, GitHub as _, GitHubError, Known, Lines, Merged};
+use co_github::{
+    COMPARE_FILES, Carry, CarryError, Compare, FileDiff, GitHub as _, GitHubError, KeptCarry, Known, Lines, Merged,
+};
 use tempfile::TempDir;
 
 use crate::{repo, sha};
@@ -1030,6 +1034,72 @@ mod compares {
             merge_base: String::new(),
         });
         github
+    }
+
+    /// `github` with an open PR at each of `urls`, on a base branch whose tip is a commit.
+    fn based(mut github: FakeGitHub, urls: &[&str]) -> FakeGitHub {
+        for url in urls {
+            github.add(url, &"d".repeat(40), &[GATE_PY]);
+        }
+        for pr in github.prs.values_mut() {
+            pr.base_sha = "f".repeat(40);
+        }
+        github
+    }
+
+    /// GitHub's answer that a compare lists as many files as it lists at most stays for the two commits. Break: keep a
+    /// whole list alone, and each look has GitHub compare them again.
+    #[test]
+    fn a_list_github_cut_short_is_read_once() {
+        let file = FileDiff {
+            filename: GATE_PY.to_owned(),
+            status: "modified".to_owned(),
+            previous_filename: None,
+            blob: None,
+            patch: Some("+x".to_owned()),
+            changes: 1,
+        };
+        let mut github = based(github(), &[URL]);
+        github.compare_any = Some(Compare {
+            files: vec![file; COMPARE_FILES],
+            merge_base: String::new(),
+        });
+        let github = Arc::new(github);
+        let cache = TempDir::new().expect("a folder");
+        let carry = KeptCarry::new(github.clone(), Known::new(cache.path()));
+        let given = verdict(&"e".repeat(40), Some(&"a".repeat(40)));
+        for look in ["first", "second"] {
+            let kept = carry.lend(|carry| carry.kept(URL, &"d".repeat(40), &given));
+            assert!(!kept.expect("GitHub answers"), "{look}");
+            assert_eq!(github.reads(), 1, "{look}");
+        }
+    }
+
+    /// Two callers who look at different PRs at once are read at once, and a third finds the answers. Break: hold one
+    /// lock through each caller's look, and a compare is asked alone.
+    #[test]
+    fn looks_at_two_prs_do_not_wait_for_each_other() {
+        let second = format!("https://github.com/{REPO}/pull/10");
+        let looks = [(URL, "b"), (&second, "c")];
+        let mut github = based(github(), &[URL, &second]);
+        github.together = vec![Together::new(vec![Read::Compare], 2)];
+        let github = Arc::new(github);
+        let cache = TempDir::new().expect("a folder");
+        let carry = KeptCarry::new(github.clone(), Known::new(cache.path()));
+        let look = |(url, given): (&str, &str)| {
+            let given = verdict(&given.repeat(40), Some(&"a".repeat(40)));
+            carry.lend(|carry| carry.kept(url, &"d".repeat(40), &given))
+        };
+        thread::scope(|scope| {
+            for asked in looks.map(|one| scope.spawn(move || look(one))) {
+                assert!(asked.join().expect("no panic").expect("GitHub answers"));
+            }
+        });
+        let reads = github.reads();
+        for one in looks {
+            assert!(look(one).expect("GitHub answers"));
+        }
+        assert_eq!(github.reads(), reads);
     }
 
     /// A working set larger than `KEPT_COMPARES` keeps keys read again and evicts the oldest unread key. Break: FIFO

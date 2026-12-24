@@ -30,7 +30,7 @@ pub use github::ancestry::{Ancestry, Holds};
 pub use github::checkout::{Git, GitReads};
 pub use github::error::GitHubError;
 pub use github::gate::{Gate, NO_MACHINE, Tested};
-pub use github::gh::{Gh, PR_FILES};
+pub use github::gh::{COMPARE_FILES, Gh, PR_FILES};
 pub use github::login::Login;
 pub use github::merging::Merging;
 pub use github::mirror::{Landing, Mirror, Mirrors, Source};
