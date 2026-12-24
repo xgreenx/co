@@ -115,7 +115,7 @@ dialog.card { touch-action: pan-y; }
   .needs-me { top: auto; bottom: max(0.75rem, env(safe-area-inset-bottom)); transform: none; }
   body:has(.needs-me:not([hidden])) .map-corner { right: 4.25rem; }
   body:has(.playback) .needs-me { display: none; }
-  header:not(:has(~ main > :is(.map, .space):not([hidden]))) { position: sticky; z-index: 4; top: 0; background: color-mix(in srgb, var(--ground) 94%, transparent); }
+  header:not(:has(~ main > :is(.map, .space):not([hidden]))) { position: sticky; z-index: 4; top: 0; background: var(--ground); }
   header:not(:has(~ main > :is(.map, .space):not([hidden]))) .needs-me { position: static; order: 1; min-width: 0; height: var(--touch); padding: 0 0.8rem; border-radius: 2rem; box-shadow: none; }
   header:not(:has(~ main > :is(.map, .space):not([hidden]))) #count:has(b) { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
 }
