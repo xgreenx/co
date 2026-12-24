@@ -472,7 +472,8 @@ pub struct Verdict {
     /// The reviewer's session name.
     #[serde(default)]
     pub name: String,
-    /// The tip of a PR verdict's base branch as GitHub held it at the head; none where not read.
+    /// The commit of the base branch GitHub last compared a PR verdict's PR with, read with the head; it can lag behind
+    /// the tip. None where not read.
     #[serde(
         default,
         deserialize_with = "none_when_empty",
