@@ -93,6 +93,8 @@ test('no arrow at the edge lies under the button of what waits', async ({ compan
   await company.open()
   const needs = page.locator('#needs')
   await expect(needs).toBeVisible()
+  // A zoom of the sky before the tasks are there is undone by their first view.
+  await expect.poll(() => names(page).count()).toBeGreaterThan(5)
   for (let i = 0; i < 3; i++) await page.getByRole('button', { name: 'Larger' }).click()
   await expect(page.locator('.map-right')).toBeVisible()
   const { y } = (await page.locator('.map-right').boundingBox())!
