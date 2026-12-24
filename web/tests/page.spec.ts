@@ -4,7 +4,7 @@ const garden = /^Garden shop/
 
 test('shows every task with its share, its people and what waits', async ({ company, page }, info) => {
   await company.open()
-  await expect(page.locator('#count')).toHaveText('5things wait on you1 of them not shown here')
+  await expect(page.locator('#count')).toHaveText('5things wait on you1 of them kept off this page; ask in the chat')
   const tasks = page.locator('.map-planet')
   await expect(tasks).toHaveCount(5)
   await expect(tasks.nth(0)).toHaveAccessibleName(
