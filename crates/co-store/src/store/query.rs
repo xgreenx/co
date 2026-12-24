@@ -6,7 +6,7 @@ use std::fs;
 use jiff::Timestamp;
 
 use super::{Store, StoreError};
-use crate::task::TaskFile;
+use crate::task::{TaskFile, Tasks as _};
 
 impl Store {
     /// When `line` first came into the task's `name`: its first commit on the tasks branch, else the file's last
@@ -49,6 +49,25 @@ impl Store {
             }
         }
         Ok(lines)
+    }
+
+    /// The lines of the task's `name` as they are now, once those of an earlier look are `known`: a line that is not among
+    /// them was written since, by the file's last change at the latest. It asks no git.
+    pub fn lines_since(
+        &self,
+        task_id: &str,
+        name: TaskFile,
+        known: &BTreeMap<String, Timestamp>,
+    ) -> Result<BTreeMap<String, Timestamp>, StoreError> {
+        if !self.git {
+            return Ok(BTreeMap::new());
+        }
+        let text = self.text(task_id, name)?;
+        let changed = self.changed(&format!("{task_id}/{name}"))?;
+        let lines = text.lines().map(str::trim);
+        Ok(lines
+            .map(|line| (line.to_owned(), known.get(line).copied().unwrap_or(changed)))
+            .collect())
     }
 
     /// When the file at `path` in the store last changed.

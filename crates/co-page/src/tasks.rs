@@ -163,6 +163,9 @@ impl Serves for OpenTasks {
         let shown = heads
             .into_iter()
             .filter(|head| !reader.screen.names([head.id.as_str(), &head.title], &head.repos));
+        let shown: Vec<Head> = shown.collect();
+        self.written
+            .begin(&self.store, &shown.iter().map(|head| &head.id).collect::<Vec<_>>());
         let ledger = Ledger::of(&*self.store)
             .inspect_err(|error| tracing::warn!(%error, "co-page: the page shows no decision"))
             .ok();
@@ -171,7 +174,7 @@ impl Serves for OpenTasks {
             .as_ref()
             .map(|ledger| ledger.standing_by_task(&moment))
             .zip(places);
-        let read = shown.map(|head| {
+        let read = shown.into_iter().map(|head| {
             let decided = standing.as_ref().map(|(standing, places)| {
                 let own = standing.get(head.id.as_str()).map_or(&[][..], Vec::as_slice);
                 reader.decided(own, places)
