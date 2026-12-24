@@ -92,7 +92,7 @@ impl Page {
         let store = Arc::new(Store::folder(home.path().join("tasks")));
         let page = Page {
             days: Days {
-                staff: Arc::new(KeptStaff::of(store)),
+                staff: Arc::new(KeptStaff::of(Arc::clone(store.reading()))),
                 screens: Arc::new(Listed(Build::at(build))),
             },
             home,

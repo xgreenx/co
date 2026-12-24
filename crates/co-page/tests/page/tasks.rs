@@ -61,7 +61,7 @@ impl Page {
     pub(crate) fn tasks(&self) -> OpenTasks {
         OpenTasks {
             questions: self.questions.clone(),
-            store: self.store(),
+            store: Arc::clone(self.store().reading()),
             staff: Arc::clone(&self.days.staff),
             screens: Arc::clone(&self.days.screens),
             build: Build::at(self.home.path().join("build")),
@@ -290,7 +290,7 @@ fn a_row_says_when_its_line_was_last_written() {
     page.log("T-0001", 1, "local_manager", created());
     let git = GitStore::open();
     let route = OpenTasks {
-        store: Arc::new(git.store()),
+        store: Arc::clone(git.store().reading()),
         ..page.tasks()
     };
     let file = git.root().join("T-0001/plan.md");

@@ -55,7 +55,7 @@ impl Decides for Book {
 pub(crate) fn questioning(sending: Sending, folder: &TaskFolder, decides: Arc<dyn Decides>) -> Questioning {
     Questioning {
         sending,
-        store: Arc::clone(folder.shared()),
+        store: Arc::clone(folder.shared().reading()),
         routing: folder.routing().clone(),
         deciding: Arc::new(Deciding::by(decides)),
         build: Build::compiled(),
@@ -110,6 +110,7 @@ impl Office {
         let approvals = Config::load(&Build::compiled()).expect("the settings").approvals;
         let company = Arc::new(Listed(Arc::clone(&sending.room)));
         let mail = WordMail {
+            store: Arc::clone(kitchen.folder.shared()),
             words: Arc::new(Words::open(words.path(), company, approvals, sending.clock.clone())),
             room: Arc::clone(&sending.room),
             staff: Arc::clone(&sending.staff),
@@ -117,7 +118,7 @@ impl Office {
             pause: PauseNotices {
                 room: Arc::clone(&sending.room),
                 staff: Arc::clone(&sending.staff),
-                store: Arc::clone(kitchen.folder.shared()),
+                store: Arc::clone(kitchen.folder.shared().reading()),
                 clock: sending.clock.clone(),
                 turn: Mutex::default(),
             },

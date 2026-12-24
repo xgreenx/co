@@ -206,7 +206,7 @@ impl Bench {
             runner: Arc::<Mac>::clone(mac),
             home: Home::at(home.path()),
             file: mac.file.clone(),
-            store: Arc::clone(&desk.store),
+            store: Arc::clone(desk.store.reading()),
             sends: desk.duties.sends.clone(),
             secrets: Arc::new(Planted),
             clock: Arc::clone(&desk.duties.clock),

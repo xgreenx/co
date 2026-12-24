@@ -15,7 +15,7 @@ use co_core::{Build, Exited, HOST_SESSION, Home};
 use co_messages::envelope::COMPACT_WINDOW;
 use co_session::summon::Summon;
 use co_store::roster::{Roster, RosterError};
-use co_store::store::Store;
+use co_store::store::ReadStore;
 use co_sys::{NewSession, OwnFolder as _};
 use rustix::io::Errno;
 use rustix::process::{Pid as RawPid, Signal, kill_process_group};
@@ -138,7 +138,7 @@ pub struct Resume {
 impl Resume {
     /// The flags of the wake of the member whose session is `session`, as `store`'s staff has it; none for a session the
     /// staff does not hold.
-    fn flags(&self, store: &Store, session: &str) -> Result<Vec<OsString>, RosterError> {
+    fn flags(&self, store: &ReadStore, session: &str) -> Result<Vec<OsString>, RosterError> {
         let roster = Roster::of(store)?;
         Ok(roster
             .by_session(session)
@@ -152,7 +152,7 @@ impl Resume {
     /// the spawn; its error stops the wake. A claude that refuses [`THINKING`] runs again without it.
     pub fn launch(
         &self,
-        store: &Store,
+        store: &ReadStore,
         wake: &Woken<'_>,
         launched: &mut dyn FnMut(u32) -> io::Result<()>,
     ) -> Result<Option<String>, WakeError> {

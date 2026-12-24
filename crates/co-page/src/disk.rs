@@ -16,7 +16,7 @@ use co_messages::messages::room::{Part, Room};
 use co_messages::msg::press::routes::FreesDisk;
 use co_shown::{Line, PageScreen, Screens};
 use co_store::roster::Roster;
-use co_store::store::Store;
+use co_store::store::ReadStore;
 use co_sys::FreeSpace as _;
 use serde::{Deserialize, Serialize};
 
@@ -207,7 +207,7 @@ pub struct DiskLooker {
     /// Who hears that a look is ready.
     pub room: Arc<Room>,
     /// The staff's log, which says whether the owner stopped all work.
-    pub store: Arc<Store>,
+    pub store: Arc<ReadStore>,
     /// Where a run writes each step down first.
     pub log: PathBuf,
     /// What the page never shows.

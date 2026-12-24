@@ -15,7 +15,7 @@ use co_ledger::notes::{
 use co_page::notes::{Learned, LiveNotes};
 use co_shown::Line;
 use co_store::log::LogRow as _;
-use co_store::store::{CURRENT, Store};
+use co_store::store::{CURRENT, ReadStore, Store};
 
 use crate::day::{OPEN, Page, at};
 
@@ -118,7 +118,7 @@ impl Page {
 
     fn learned(&self) -> Learned {
         let route = LiveNotes {
-            store: Arc::new(Store::folder(self.home.path().join("tasks"))),
+            store: Arc::new(ReadStore::folder(self.home.path().join("tasks"))),
             staff: Arc::clone(&self.days.staff),
             screens: Arc::clone(&self.days.screens),
             shown: Showings::log(&Home::at(self.home.path())),

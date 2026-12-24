@@ -241,10 +241,10 @@ impl Desk {
             Mailroom::start(&state.path().join("messages"), &history, started).unwrap(),
         ));
         let duties = Arc::new(Duties {
-            store: Arc::clone(&store),
+            store: Arc::clone(store.reading()),
             sends: WatcherSends {
                 room: Arc::clone(&room),
-                staff: store.clone(),
+                staff: Arc::clone(store.reading()) as Arc<_>,
                 clock: Arc::new(now.clone()),
                 limits: Arc::default(),
             },

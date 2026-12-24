@@ -21,7 +21,7 @@ use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
-use crate::store::{HEADS, SEEN, Store, StoreError, UNSEEN, Unpublished};
+use crate::store::{HEADS, ReadStore, SEEN, StoreError, UNSEEN, Unpublished};
 
 /// One push carries at most this many commits: a push given up on sends nothing, and 300 commits took 13 s.
 pub const AT_ONCE: usize = 500;
@@ -383,7 +383,7 @@ pub trait Pause {
 
 /// Pushes the store's unpublished commits to origin's branch as the App.
 pub struct Publisher<'s> {
-    store: &'s Store,
+    store: &'s ReadStore,
     login: AppLogin,
     /// Origin's branch as this clone saw it at a refused push; empty when the store lacked it then.
     refused: Option<String>,
@@ -393,7 +393,7 @@ pub struct Publisher<'s> {
 
 impl<'s> Publisher<'s> {
     /// The publisher of `store`, pushing with `login`.
-    pub fn new(store: &'s Store, login: AppLogin) -> Publisher<'s> {
+    pub fn new(store: &'s ReadStore, login: AppLogin) -> Publisher<'s> {
         Publisher {
             store,
             login,
