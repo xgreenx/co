@@ -1,10 +1,11 @@
 //! `prs.read`: where each pull request the board draws stands, and its title where the ask wants titles. A PR its task
 //! records as merged or closed is answered from the store, and its title read from GitHub once. The rest are kept from
 //! GitHub: read again once an event names one or its last read is [`PERIOD`] old, all of them in one read, and a read
-//! that fails leaves the last answer standing with its time. An event of CI has the checks alone read, and none where
-//! CI goes on as it did.
+//! that fails leaves the last answer standing with its time. An event that moves the checks ([`HeadChecks`]) has them
+//! alone read.
 
 use crate::event::GitHubEvent;
+use crate::headchecks::{HeadChecks, PERIOD};
 use crate::hook::Kind;
 use co_core::daemon::{Route, Serves};
 use co_core::{At, Clock, Line, PageScreen, PrState, PullRequestRef, Refusal, Screens};
@@ -17,12 +18,9 @@ use serde::{Deserialize, Serialize, Serializer};
 use std::collections::{BTreeMap, HashMap};
 use std::slice;
 use std::sync::{Arc, Mutex, PoisonError};
-use std::time::Duration;
 
 /// The document's version.
 pub const VERSION: u32 = 1;
-/// How long a read stands with no event: a commit status, and a repository no webhook covers, announce nothing.
-pub const PERIOD: Duration = Duration::from_secs(5 * 60);
 /// Why there is no answer, to an ask with titles: GitHub's own words can name each PR of the read, and stand in the log.
 const UNANSWERED: &str = "GitHub did not answer";
 /// The most PRs one ask gets titles for.
@@ -207,17 +205,13 @@ impl Kept {
         }
     }
 
-    /// What `event`, which names this PR, may have moved of it: CI moves nothing of a PR not open, and nothing while it
-    /// goes on where it went on before.
-    fn moved_by(&self, event: &GitHubEvent) -> Option<Extent> {
-        if event.kind == Kind::PullRequest {
-            return Some(Extent::Whole);
+    /// What an event of `kind`, which moves this PR or its checks, has read again of it: nothing of the checks of a PR
+    /// not open.
+    fn moved_by(&self, kind: Kind) -> Option<Extent> {
+        match &self.told {
+            Some(told) if kind != Kind::PullRequest => (told.standing.state == PrState::Open).then_some(Extent::Checks),
+            Some(_) | None => Some(Extent::Whole),
         }
-        let Some(told) = &self.told else {
-            return Some(Extent::Whole);
-        };
-        let goes_on = event.going && told.standing.ci == Checks::Pending;
-        (told.standing.state == PrState::Open && !goes_on).then_some(Extent::Checks)
     }
 }
 
@@ -244,7 +238,8 @@ impl Due {
 /// The `prs.read` route's handler, and what it keeps of the PRs asked about.
 pub struct Prs<G> {
     staff: Arc<KeptStaff>,
-    github: Arc<G>,
+    /// The checks of the open ones, and the GitHub all is read from.
+    checks: Arc<HeadChecks<G>>,
     screens: Arc<dyn Screens>,
     clock: Arc<dyn Clock + Send + Sync>,
     /// Told of each event that may move a PR kept here.
@@ -255,18 +250,18 @@ pub struct Prs<G> {
 }
 
 impl<G: GitHub> Prs<G> {
-    /// The PRs the tasks of `staff` record as settled, and the rest as `github` tells them, their titles as `screens`
-    /// judges them; `room` counts what an event moves.
+    /// The PRs the tasks of `staff` record as settled, and the rest as the GitHub of `checks` tells them, their titles
+    /// as `screens` judges them; `room` counts what an event moves.
     pub fn of(
         staff: Arc<KeptStaff>,
-        github: Arc<G>,
+        checks: Arc<HeadChecks<G>>,
         screens: Arc<dyn Screens>,
         clock: Arc<dyn Clock + Send + Sync>,
         room: Arc<Room>,
     ) -> Prs<G> {
         Prs {
             staff,
-            github,
+            checks,
             screens,
             clock,
             room,
@@ -324,7 +319,7 @@ impl<G: GitHub> Prs<G> {
     fn read(&self, due: Due, at: Timestamp) -> Result<ByPr<Told>, GitHubError> {
         let settlements = match due.whole.as_slice() {
             [] => ByPr::new(),
-            whole => self.github.settlements(whole)?,
+            whole => self.checks.github().settlements(whole)?,
         };
         let open = |pr: &&PullRequestRef| {
             let settlement = settlements.get(*pr);
@@ -340,7 +335,7 @@ impl<G: GitHub> Prs<G> {
         let checks = if open.is_empty() {
             ByPr::new()
         } else {
-            self.github.checks(&open)?
+            self.checks.read(&open, at)?
         };
         let told = |pr: &PullRequestRef, state: PrState, title: Title, head: String| {
             let ci = checks.get(pr);
@@ -438,23 +433,19 @@ impl<G: GitHub + Send + Sync> Serves for Prs<G> {
 
 impl<G: Send + Sync> Hears for Prs<G> {
     /// Has the next ask read the PR `event` names, by its number or by its head, where the event may move its state
-    /// or its checks, and counts it in the room once.
+    /// or moves its checks, and counts it in the room once.
     fn hear(&self, event: &GitHubEvent) {
-        if !matches!(
-            event.kind,
-            Kind::PullRequest | Kind::CheckSuite | Kind::CheckRun | Kind::WorkflowRun
-        ) {
-            return;
-        }
+        let checks = self.checks.hear(event);
         let head = event.head.as_ref().map(ToString::to_string);
         let mut kept = self.kept.lock().unwrap_or_else(PoisonError::into_inner);
         let mut named = false;
         for (pr, one) in kept.iter_mut().filter(|(pr, _)| pr.repo == event.repo) {
             let at_head = one.told.as_ref().is_some_and(|told| Some(&told.head) == head.as_ref());
-            if event.number != Some(pr.number) && !at_head {
+            let itself = event.kind == Kind::PullRequest && (event.number == Some(pr.number) || at_head);
+            if !itself && !checks.contains(pr) {
                 continue;
             }
-            let moved = one.moved_by(event);
+            let moved = one.moved_by(event.kind);
             one.moved = one.moved.max(moved);
             named |= moved.is_some();
         }
