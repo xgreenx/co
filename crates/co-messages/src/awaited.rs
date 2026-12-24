@@ -167,22 +167,13 @@ impl Link {
     }
 }
 
-impl From<&Awaited> for Item {
-    fn from(item: &Awaited) -> Item {
-        Item {
-            n: item.n,
-            what: item.what.clone(),
-            recommend: item.recommend.clone(),
-            link: match (&item.link, &item.run) {
-                (Some(pr), _) => Some(Link::PullRequest(pr.clone())),
-                (None, Some(run)) => Some(Link::Run(run.link.clone())),
-                (None, None) => None,
-            },
-            since: item.at,
-            details: item.details.clone(),
-            button: item.button.clone(),
-            until: None,
-            question: None,
+impl Awaited {
+    /// What ends it, as a link.
+    pub fn ends(&self) -> Option<Link> {
+        match (&self.link, &self.run) {
+            (Some(pr), _) => Some(Link::PullRequest(pr.clone())),
+            (None, Some(run)) => Some(Link::Run(run.link.clone())),
+            (None, None) => None,
         }
     }
 }

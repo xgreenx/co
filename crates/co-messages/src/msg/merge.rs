@@ -95,7 +95,7 @@ impl Sending {
                 at,
                 wake: Wake::Ride,
             };
-            let added = Item::from(&item);
+            let added = mailroom.item(&item);
             records.extend([Record::from(item), Record::Sent(told.sent(mailroom.next_id()))]);
             Ok((records, Some(added)))
         };

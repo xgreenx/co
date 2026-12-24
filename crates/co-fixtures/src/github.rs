@@ -4,6 +4,7 @@
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::slice;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Condvar, Mutex};
 use std::time::Duration;
@@ -13,8 +14,8 @@ use co_github::github::Result;
 use co_github::{
     Act, ActError, Acting, ActionsRun, Activity, Annotation, Base, Before, ByPr, COMPARE_FILES, Ci, Compare, FileDiff,
     Gh, GitHub, GitHubError, GitHubReview, GitReads, Head, Issue, IssueText, JobAttempt, Landed, LinkState, Login,
-    MergeMethod, MergeMethods, MergeState, Merged, Note, PR_FILES, PinState, PostId, PrText, PullRequest, RollupState,
-    RunStand, SearchHit, SearchKind, Seen, Settlement, Touched, WorkflowRun,
+    Look, MergeMethod, MergeMethods, MergeState, Merged, Note, PR_FILES, PinState, PostId, PrText, PullRequest,
+    RollupState, RunStand, SearchHit, SearchKind, Seen, Settlement, Tips, Touched, WorkflowRun,
 };
 use tempfile::TempDir;
 
@@ -66,6 +67,7 @@ pub fn ci_at(head: impl AsRef<str>, state: Option<RollupState>, branch: &str, ba
         base: base.into(),
         cross: false,
         passed: Vec::new(),
+        checks: Vec::new(),
     }
 }
 
@@ -120,7 +122,14 @@ pub struct FakeGitHub {
     /// How CI stands on each PR by its link.
     pub ci: BTreeMap<String, Ci>,
     /// How it stood at the first read, for PRs whose CI ran again before the second.
-    pub ci_first: Mutex<Option<BTreeMap<String, Ci>>>,
+    pub ci_first: Option<BTreeMap<String, Ci>>,
+    /// How often `checks` was asked.
+    pub checks_asked: AtomicUsize,
+    /// How often `look` was asked.
+    pub looks_asked: AtomicUsize,
+    /// The heads the first looks show, one each, for a PR pushed to between a look and its checks. Any other look shows
+    /// the head its checks have.
+    pub looked_heads: Vec<Sha>,
     /// Each PR's head by its link.
     pub head_states: BTreeMap<String, Head>,
     /// How each PR was settled by its link.
@@ -429,6 +438,31 @@ impl FakeGitHub {
         Ok(self.clone.as_deref())
     }
 
+    /// How CI stands on each PR at the `nth` read.
+    fn ci_at(&self, nth: usize) -> &BTreeMap<String, Ci> {
+        self.ci_first.as_ref().filter(|_| nth == 0).unwrap_or(&self.ci)
+    }
+
+    /// The base branch of `pr` and its tip: its branch's own where `pr` names none.
+    fn base(&self, pr: &PullRequest) -> Base {
+        Base {
+            branch: pr.base.clone(),
+            tip: pr.base_sha.clone().unwrap_or_else(|| self.tip(&pr.base)),
+        }
+    }
+
+    /// The parents of `sha`: the ones a test gave, or else the clone's; none without either.
+    fn parents_at(&self, sha: &Sha) -> Result<Vec<Sha>> {
+        match (self.parents_of.get(sha.as_str()), &self.clone) {
+            (Some(parents), _) => parents.iter().map(|sha| Self::sha(sha)).collect(),
+            (None, Some(repo)) => {
+                let line = repo.git(&["rev-list", "--parents", "-n", "1", sha.as_str()])?;
+                line.split_whitespace().skip(1).map(Self::sha).collect()
+            }
+            (None, None) => Ok(Vec::new()),
+        }
+    }
+
     /// The tip of `branch` in the clone; [`BASE_TIP`] without one.
     fn tip(&self, branch: &str) -> Sha {
         let clone = self.clone.as_deref();
@@ -646,8 +680,8 @@ impl GitHub for FakeGitHub {
     }
 
     fn checks(&self, prs: &[PullRequestRef]) -> Result<ByPr<Ci>> {
-        let first = self.ci_first.lock().whole().take();
-        self.by_pr(Batch::Checks, first.as_ref().unwrap_or(&self.ci), prs)
+        let ci = self.ci_at(self.checks_asked.fetch_add(1, Ordering::Relaxed));
+        self.by_pr(Batch::Checks, ci, prs)
     }
 
     fn merge_states(&self, prs: &[PullRequestRef]) -> Result<ByPr<MergeState>> {
@@ -660,11 +694,7 @@ impl GitHub for FakeGitHub {
     /// The branch and tip of each of `prs`, a PR with no tip given at its branch's own.
     fn bases(&self, prs: &[PullRequestRef]) -> Result<ByPr<Base>> {
         self.pull_reads.fetch_add(1, Ordering::Relaxed);
-        let base = |pr: &PullRequest| Base {
-            branch: pr.base.clone(),
-            tip: pr.base_sha.clone().unwrap_or_else(|| self.tip(&pr.base)),
-        };
-        let bases = self.prs.iter().map(|(url, pr)| (url.clone(), base(pr))).collect();
+        let bases = self.prs.iter().map(|(url, pr)| (url.clone(), self.base(pr))).collect();
         self.by_pr(Batch::Bases, &bases, prs)
     }
 
@@ -698,6 +728,28 @@ impl GitHub for FakeGitHub {
             .into_iter()
             .map(|(pr, state)| (pr.clone(), link(&pr, state)))
             .collect())
+    }
+
+    fn look(&self, pr: &PullRequestRef) -> Result<Option<Look>> {
+        let nth = self.looks_asked.fetch_add(1, Ordering::Relaxed);
+        let (asked, url) = (slice::from_ref(pr), pr.to_string());
+        let (mut merges, mut activities) = (self.merge_states(asked)?, self.activity(asked)?);
+        let (Some(merge), Some(activity), Some(ci)) =
+            (merges.remove(pr), activities.remove(pr), self.ci_at(nth).get(&url))
+        else {
+            return Ok(None);
+        };
+        let head = self.looked_heads.get(nth).unwrap_or(&ci.head).clone();
+        let base = self.prs.get(&url).map_or_else(
+            || Base {
+                branch: ci.base.clone(),
+                tip: commit_id(BASE_TIP),
+            },
+            |pr| self.base(pr),
+        );
+        let parents = self.parents_at(&head)?;
+        let tips = Tips { base, head, parents };
+        Ok(Some(Look { merge, activity, tips }))
     }
 
     fn settlements(&self, prs: &[PullRequestRef]) -> Result<ByPr<Settlement>> {
@@ -754,19 +806,8 @@ impl GitHub for FakeGitHub {
                 stderr: "HTTP 502".into(),
             });
         }
-        match self.read(Asked::Parents(sha.to_string()))? {
-            Some(repo) if !self.parents_of.contains_key(sha.as_str()) => {
-                let line = repo.git(&["rev-list", "--parents", "-n", "1", sha.as_str()])?;
-                line.split_whitespace().skip(1).map(Self::sha).collect()
-            }
-            _ => self
-                .parents_of
-                .get(sha.as_str())
-                .into_iter()
-                .flatten()
-                .map(|sha| Self::sha(sha))
-                .collect(),
-        }
+        self.read(Asked::Parents(sha.to_string()))?;
+        self.parents_at(sha)
     }
 
     fn compare(&self, repo: &RepoName, base: &str, head: &str) -> Result<Compare> {

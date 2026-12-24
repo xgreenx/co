@@ -9,13 +9,14 @@ use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::Duration;
 
-use co_core::{Decision, Home, Sha, Verdict};
+use co_core::{Decision, Home, Sha, Verdict, Whole as _};
 use co_fixtures::github::{Asked, Batch, FakeGitHub, REPO, Read, Repo, TRUNK, Together};
 use co_fixtures::pr;
 use co_fixtures::tasks::{URL, commit_id, pull, subject};
 use co_github::carry::{FRESH, KEPT_COMPARES};
 use co_github::{
-    COMPARE_FILES, Carry, CarryError, Compare, FileDiff, GitHub as _, GitHubError, KeptCarry, Known, Lines, Merged,
+    Base, COMPARE_FILES, Carry, CarryError, Compare, FileDiff, GitHub as _, GitHubError, KeptCarry, Known, Lines,
+    Merged, Tips,
 };
 use tempfile::TempDir;
 
@@ -383,6 +384,17 @@ mod on_base {
         }
     }
 
+    /// Break: ask for the second compare of a pair once the first has answered.
+    #[test]
+    fn the_two_compares_that_tell_two_patches_apart_go_out_together() {
+        let mut case = Case::new("the_two_compares_that_tell_two_patches_apart_go_out_together");
+        let given = case.change(GATE_PY, 9, "x = 1", "the PR's line");
+        let head = case.change(GATE_PY, 5, "y = 1", "one more line of the PR's");
+        case.based(&head, &case.fork.clone());
+        case.github.together = vec![Together::new(vec![Read::Compare], 2)];
+        assert!(!case.kept(&head, &verdict(&given, Some(&case.fork))));
+    }
+
     /// Break: `Carry::on_base` false.
     #[test]
     fn a_verdict_given_before_the_base_moved_on_is_on_it() {
@@ -448,6 +460,123 @@ mod on_base {
         let asked = Asked::Contains(REPO.to_owned(), read_on, tip);
         assert_eq!(case.github.count(&asked), 1);
         assert!(carry.on_base(&pull(LATER), &given).expect("GitHub answers"));
+    }
+}
+
+/// What an answer of GitHub told of a PR.
+mod told {
+    use super::*;
+
+    /// Its base and its head's parents are asked for no more. Break: keep either one out of `Carry::told`.
+    #[test]
+    fn a_carry_asks_for_nothing_it_was_told() {
+        let mut case = Case::new("a_carry_asks_for_nothing_it_was_told");
+        let head = case.change(GATE_PY, 9, "x = 1", "the PR's line");
+        let tip = case.main_moves("main moved");
+        case.based(&head, &tip);
+        let mut carry = Carry::new(&case.github, case.known(), Carry::monotonic());
+        carry.told(&pull(URL), &tips(&head, &case.fork, &tip), Duration::ZERO);
+        assert!(
+            carry
+                .heads(&pull(URL), &commit_id(&head))
+                .expect("GitHub answers")
+                .is_empty()
+        );
+        let given = verdict(&head, Some(&tip));
+        assert!(carry.on_base(&pull(URL), &given).expect("GitHub answers"));
+        assert_eq!(case.github.count(&Asked::Parents(head)), 0);
+        assert!(!case.github.batched.lock().whole().contains_key(&Batch::Bases));
+    }
+
+    /// A tip read a moment ago stays the one of its pass, and an answer as old as [`FRESH`] is asked for again. Break: let
+    /// the told tip replace it, or date it from when it was told.
+    #[test]
+    fn a_told_tip_replaces_no_fresh_one_and_ages_from_when_it_was_asked() {
+        let mut case = Case::new("a_told_tip_replaces_no_fresh_one_and_ages_from_when_it_was_asked");
+        let head = case.change(GATE_PY, 9, "x = 1", "the PR's line");
+        let old = case.fork.clone();
+        let tip = case.main_moves("main moved");
+        case.based(&head, &tip);
+        let on_tip = verdict(&head, Some(&tip));
+        let holds = |first: Option<&str>, age: Duration| {
+            let mut carry = Carry::new(&case.github, case.known(), Box::new(|| FRESH));
+            for tip in first.into_iter().chain([old.as_str()]) {
+                carry.told(&pull(URL), &tips(&head, &case.fork, tip), age);
+            }
+            carry.on_base(&pull(URL), &on_tip).expect("GitHub answers")
+        };
+        assert!(!holds(None, Duration::ZERO));
+        assert!(holds(Some(&tip), Duration::ZERO));
+        assert!(holds(None, FRESH));
+    }
+
+    /// A PR moved to another branch within the minute is judged by that one. Break: keep a fresh base whatever its
+    /// branch, and a verdict on the old one still counts.
+    #[test]
+    fn a_told_branch_replaces_a_fresh_one_of_another_name() {
+        let mut case = Case::new("a_told_branch_replaces_a_fresh_one_of_another_name");
+        let head = case.change(GATE_PY, 9, "x = 1", "the PR's line");
+        let old = case.fork.clone();
+        let tip = case.main_moves("main moved");
+        case.based(&head, &tip);
+        let mut carry = Carry::new(&case.github, case.known(), Carry::monotonic());
+        let first = tips(&head, &case.fork, &tip);
+        carry.told(&pull(URL), &first, Duration::ZERO);
+        let mut moved = tips(&head, &case.fork, &old);
+        moved.base.branch = "release".to_owned();
+        carry.told(&pull(URL), &moved, Duration::ZERO);
+        let on_tip = verdict(&head, Some(&tip));
+        assert!(!carry.on_base(&pull(URL), &on_tip).expect("GitHub answers"));
+    }
+
+    /// Earlier heads are judged by the present base. Break: keep them when the branch changes.
+    #[test]
+    fn earlier_heads_are_judged_by_the_present_base() {
+        let mut case = Case::new("earlier_heads_are_judged_by_the_present_base");
+        let a = case.change(GATE_PY, 3, "x = 1", "the PR's line");
+        let m = case.main_moves("main moved");
+        let b = case.merge_base(&[]);
+        case.head(&b);
+        case.git(&["branch", "release", &case.fork]);
+        let mut carry = Carry::new(&case.github, case.known(), Carry::monotonic());
+        let mut now = tips(&b, &a, &m);
+        now.parents.push(commit_id(&m));
+        carry.told(&pull(URL), &now, Duration::ZERO);
+        let heads = |carry: &mut Carry<'_>| carry.heads(&pull(URL), &commit_id(&b)).expect("GitHub answers");
+        assert_eq!(heads(&mut carry), [commit_id(&a)]);
+        now.base = Base {
+            branch: "release".to_owned(),
+            tip: commit_id(&case.fork),
+        };
+        carry.told(&pull(URL), &now, Duration::ZERO);
+        assert!(heads(&mut carry).is_empty());
+    }
+
+    /// An answer asked for before the kept one was read tells of an older moment. Break: let it replace the newer one.
+    #[test]
+    fn a_branch_asked_for_before_the_kept_one_was_read_replaces_nothing() {
+        let mut case = Case::new("a_branch_asked_for_before_the_kept_one_was_read_replaces_nothing");
+        let head = case.change(GATE_PY, 9, "x = 1", "the PR's line");
+        let tip = case.main_moves("main moved");
+        case.based(&head, &tip);
+        let mut carry = Carry::new(&case.github, case.known(), Box::new(|| FRESH));
+        carry.told(&pull(URL), &tips(&head, &case.fork, &tip), Duration::ZERO);
+        let mut older = tips(&head, &case.fork, &case.fork);
+        older.base.branch = "release".to_owned();
+        carry.told(&pull(URL), &older, Duration::from_secs(1));
+        let on_tip = verdict(&head, Some(&tip));
+        assert!(carry.on_base(&pull(URL), &on_tip).expect("GitHub answers"));
+    }
+
+    fn tips(head: &str, parent: &str, tip: &str) -> Tips {
+        Tips {
+            base: Base {
+                branch: TRUNK.to_owned(),
+                tip: commit_id(tip),
+            },
+            head: commit_id(head),
+            parents: vec![commit_id(parent)],
+        }
     }
 }
 
@@ -1067,8 +1196,9 @@ mod compares {
         github
     }
 
-    /// GitHub's answer that a compare lists as many files as it lists at most stays for the two commits. Break: keep a
-    /// whole list alone, and each look has GitHub compare them again.
+    /// GitHub's answer that a compare lists as many files as it lists at most stays for the two commits. The
+    /// first look asks for the pair of compares at once, the second for none. Break: keep a whole list alone, and each
+    /// look has GitHub compare them again.
     #[test]
     fn a_list_github_cut_short_is_read_once() {
         let file = FileDiff {
@@ -1091,7 +1221,7 @@ mod compares {
         for look in ["first", "second"] {
             let kept = carry.lend(|carry| carry.kept(&pull(URL), &commit_id(&"d".repeat(40)), &given));
             assert!(!kept.expect("GitHub answers"), "{look}");
-            assert_eq!(github.reads(), 1, "{look}");
+            assert_eq!(github.reads(), 2, "{look}");
         }
     }
 

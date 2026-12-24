@@ -259,9 +259,7 @@ impl Page {
     }
 
     pub(crate) fn item(&self) -> Option<Item> {
-        self.pressing
-            .room
-            .read(|mailroom| mailroom.awaited_items().next().map(Item::from))
+        self.pressing.room.read(|mailroom| mailroom.items().next())
     }
 
     fn stand(&self) -> Stand {

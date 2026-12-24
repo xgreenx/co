@@ -145,7 +145,7 @@ impl Answer<AddRoute> for Sending {
                 details: Some(details.clone()),
                 button: add.button.clone(),
             };
-            let added = Item::from(&item);
+            let added = mailroom.item(&item);
             Ok::<_, Refusal>((vec![Record::from(item)], added))
         };
         let added = self
@@ -198,7 +198,7 @@ impl Answer<EditRoute> for Sending {
                 }
             }
             if let Some(button) = &edit.button {
-                Link::fits(Item::from(&item).link.as_ref(), button)?;
+                Link::fits(item.ends().as_ref(), button)?;
             }
             let recommend = edit.recommend.as_ref().unwrap_or(&item.recommend).clone();
             let edited = AwaitedEdited {

@@ -152,7 +152,7 @@ pub struct PullRequest {
     pub state: PrState,
     /// Its head branch.
     pub head_branch: String,
-    /// The base branch's tip as GitHub holds it for the PR; none where it was not read.
+    /// The base as [`Base::tip`] tells it; none where it was not read.
     pub base_sha: Option<Sha>,
 }
 
@@ -519,6 +519,33 @@ pub struct Ci {
     /// The name of each check that passed: a run that succeeded, was skipped or was neutral, a status that
     /// succeeded.
     pub passed: Vec<String>,
+    /// How each check stands, two of one name included.
+    pub checks: Vec<HeadCheck>,
+}
+
+/// A check of a head.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HeadCheck {
+    /// Its name.
+    pub name: String,
+    /// How its newest run stands.
+    pub stands: CheckStands,
+}
+
+/// How a check stands, with each time that GitHub gives.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CheckStands {
+    /// It waits to start, such as for a machine, since then.
+    Waits(Option<At>),
+    /// It runs since then; a commit status that is not settled was set then.
+    Runs(Option<At>),
+    /// It ended, passed or failed.
+    Ended {
+        /// When it started; none for a commit status.
+        started: Option<At>,
+        /// When it ended.
+        ended: Option<At>,
+    },
 }
 
 /// How the checks a head must pass to merge stand.
@@ -660,13 +687,35 @@ impl Head {
     }
 }
 
-/// The branch a PR merges into, and the commit at its tip.
+/// The branch a PR merges into, and the commit GitHub compares the PR with.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Base {
     /// The branch.
     pub branch: String,
-    /// Its tip.
+    /// The commit of that branch GitHub last compared the PR with; it can lag behind the branch's tip.
     pub tip: Sha,
+}
+
+/// Where a PR's two ends stood in one answer of GitHub.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Tips {
+    /// The branch it merges into, with the commit GitHub compares the PR with.
+    pub base: Base,
+    /// Its head commit.
+    pub head: Sha,
+    /// All parents of that commit, in their order.
+    pub parents: Vec<Sha>,
+}
+
+/// A PR as one answer of GitHub shows it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Look {
+    /// Whether it merges now.
+    pub merge: MergeState,
+    /// Its newest commits, comments and reviews.
+    pub activity: Activity,
+    /// Its head and base.
+    pub tips: Tips,
 }
 
 /// A PR that was merged.

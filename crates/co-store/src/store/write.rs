@@ -302,6 +302,8 @@ impl<'s> Write<'s> {
         if let Err(undo) = self.undo(&before, &after) {
             tracing::warn!(%undo, "taking back a failed write left part of it on disk; the next write restores it");
         }
+        // Whoever read the store meanwhile has the lines that are gone again.
+        store.journal_folders(&self.folders());
         Err(error)
     }
 

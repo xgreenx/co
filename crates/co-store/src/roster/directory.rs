@@ -115,7 +115,7 @@ impl Directory {
     pub fn load(store: &Store) -> Result<Directory, DirectoryError> {
         let listing = store.tasks()?;
         let roster = Roster::of(store)?;
-        Ok(Directory::of(&listing.tasks, &roster))
+        Ok(Directory::of(listing.iter(), &roster))
     }
 
     /// These members, in a company that calls its roles as `called` says.

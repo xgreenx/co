@@ -51,7 +51,7 @@ struct LeftOut<'c> {
 impl<'c> ManagerCard<'c> {
     /// The card over `store` for a manager of whom the daemon tells `stands`.
     pub(crate) fn of(store: &Store, stands: &dyn Stands, co: &'c str) -> Result<ManagerCard<'c>, Refusal> {
-        let every = store.tasks()?.tasks;
+        let every = store.tasks()?;
         let tasks: Vec<&Task> = every.iter().filter(|task| task.open()).collect();
         let mut open = match stands.items() {
             Ok(items) => items.iter().map(|item| Queued(item).to_string()).collect(),

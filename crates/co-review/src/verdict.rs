@@ -177,7 +177,7 @@ pub struct Since<'a> {
     pub role: &'a RoleKey,
     /// The PR's head now.
     pub head: &'a Sha,
-    /// The base branch's tip, as GitHub read it with the head.
+    /// The commit of the base branch GitHub last compared the PR with, read with the head; it can lag behind the tip.
     pub base_sha: &'a Sha,
 }
 
@@ -569,7 +569,7 @@ impl Company<'_> {
     pub fn reviewer(&self, pr: &PullRequestRef, on_behalf: Option<&str>) -> Result<Reviewer, CompanyError> {
         let listing = self.store.tasks()?;
         let subject = pr.into();
-        let holders: Vec<&Task> = listing.tasks.iter().filter(|task| task.holds(&subject)).collect();
+        let holders: Vec<&Task> = listing.iter().filter(|task| task.holds(&subject)).collect();
         // An open task before a closed one, since a PR only closed tasks hold may link to a new task.
         let Some(task) = holders.iter().find(|task| task.open()).or(holders.first()) else {
             return Err(Refusal::new(format!("{pr} belongs to no task.")).into());
