@@ -1,9 +1,13 @@
 //! `page.steps`: the time of each step a task went through, and what it keeps off the page.
 
+use std::sync::Arc;
+
 use co_core::company::OWNER_WORD;
 use co_core::daemon::Serves as _;
 use co_core::{Blocker, Body, Refusal, Resolved, RouteName, Routed};
+use co_messages::members::KeptStaff;
 use co_page::steps::{Ask, Span, TaskSteps, Walk, Walked};
+use co_store::store::Store;
 use co_store::task::Step;
 
 use crate::day::{Page, at, blocker, step};
@@ -17,8 +21,10 @@ impl Page {
     }
 
     fn walked(&self, task: &str) -> Result<Walked, Refusal> {
+        // A kept index reads only what the store's journal names, which these lines are not in.
+        let store = Arc::new(Store::folder(self.home.path().join("tasks")));
         let route = TaskSteps {
-            staff: self.days.staff.clone(),
+            staff: Arc::new(KeptStaff::of(store)),
             screens: self.days.screens.clone(),
         };
         let task = task.parse().expect("a task");
