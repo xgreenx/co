@@ -2,7 +2,7 @@
 
 import { called, el } from '../dom.js'
 import { nameOf, titleOf } from '../named.js'
-import { ended } from '../waiting.js'
+import { over } from '../waiting.js'
 
 /** @import { Orbit, Parts, RoleSetup, Task, Word } from '../answers.js' */
 /** @import { forms } from './say.js' */
@@ -96,8 +96,8 @@ export function ways({ send, button, turn }, draw) {
         : n === undefined ? [] : [button('Later', ({ later }) => later(n, wait))]
       const all = at(el('div', 'buttons says', ...choices, own, ...last))
       // The list says it beside what follows each answer.
-      const over = brief ? (details?.choices ?? []).flatMap(({ say, ends }) => (ends ? [el('p', 'ends', `“${say}” ends ${ended(ends)}`)] : [])) : []
-      return [...(answer === undefined ? [] : said), ...over, all]
+      const ends = brief ? (details?.choices ?? []).flatMap(({ say, ends }) => (ends ? over(ends).map((text, at) => el('p', 'ends', at ? text : `“${say}” ends ${text}`)) : [])) : []
+      return [...(answer === undefined ? [] : said), ...ends, all]
     },
     /** The forms at a role. @param {RoleSetup} role */
     role(role) {

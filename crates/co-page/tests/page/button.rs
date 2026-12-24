@@ -182,7 +182,7 @@ fn texts<'l>(lines: impl IntoIterator<Item = &'l Line>) -> Vec<&'l str> {
 fn a_button_says_all_that_its_press_does() {
     let told = ready(
         &[("Opened by", "ada"), ("Text", "")],
-        &["No reviewer approved this commit."],
+        &["No approve counts at this commit."],
     );
     let WaitingStand::Ready(WaitingPress { shown, .. }) = stand(told) else {
         panic!("it can be pressed");
@@ -203,7 +203,7 @@ fn a_button_says_all_that_its_press_does() {
             ("What it does", "Nobody wrote down what this does."),
         ]
     );
-    assert_eq!(texts(&shown.notes), ["No reviewer approved this commit."]);
+    assert_eq!(texts(&shown.notes), ["No approve counts at this commit."]);
 }
 
 /// Break: shorten a text of a button as the page shortens others, and the mark says that the owner read its end.

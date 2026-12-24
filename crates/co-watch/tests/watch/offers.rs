@@ -282,6 +282,17 @@ impl Desk {
         }));
     }
 
+    /// GitHub refuses what the press of the item `n` asked for.
+    fn fails(&self, n: u32) {
+        self.add(Record::PressSeen(PressSeen {
+            n,
+            at: self.now.into(),
+            seen: Seen::NotDone {
+                why: "GitHub refused it.".to_owned(),
+            },
+        }));
+    }
+
     fn takes_off(&self, n: u32) {
         self.add(Record::AwaitedDone(AwaitedDone {
             n,
@@ -373,18 +384,11 @@ fn a_new_commit_takes_the_older_merge_off_the_list() {
 
     let mut pressed = Desk::open(owners(HEAD));
     let item = pressed.passes(0).1.remove(0);
-    let at = pressed.now.into();
     pressed.presses(&item);
     pressed.head().sha = commit_id(LATER);
     pressed.hears();
     assert_eq!(pressed.passes(1).1.len(), 1);
-    pressed.add(Record::PressSeen(PressSeen {
-        n: item.n,
-        at,
-        seen: Seen::NotDone {
-            why: "GitHub refused it.".to_owned(),
-        },
-    }));
+    pressed.fails(item.n);
     assert_eq!(pressed.passes(1).1, []);
 }
 
@@ -423,7 +427,7 @@ fn a_held_or_listed_request_is_not_offered() {
 }
 
 /// Breaks, each in turn: leave the older one there, and the newer merge is never offered; take one off whose press
-/// runs, one for the same commit, or one that does something else; or tell the managers of no number.
+/// runs, or miss that it failed; one for the same commit, or one that does something else; or tell the managers of no number.
 #[test]
 fn a_new_merge_takes_the_place_of_a_members_button_for_an_older_commit() {
     let of = |act: Option<Act>| Awaited {
@@ -474,6 +478,9 @@ fn a_new_merge_takes_the_place_of_a_members_button_for_an_older_commit() {
     pressed.add(Record::from(own.clone()));
     pressed.presses(&own);
     assert_eq!(pressed.passes(0).1, [own]);
+    pressed.fails(7);
+    let listed = pressed.passes(1).1;
+    assert_eq!(listed.iter().map(|item| item.n).collect::<Vec<_>>(), [8]);
 }
 
 /// GitHub is asked again for what can have changed the answer. Breaks: ask at each pass; hear no event, or none that
