@@ -8,6 +8,7 @@ use co_core::daemon::Handler;
 use co_core::{Build, Clock, LauncherRoots, Refusal, SessionRecords, StaffLimits, System, SystemClock};
 use co_disk::RunLog;
 use co_github::{Gh, KeptCarry, Known};
+use co_ledger::Projects;
 use co_messages::answer::{Identify, Served};
 use co_messages::awaited;
 use co_messages::door::{Company as SignInCompany, DoorNews, Passkeys, Providers, SignInDesk, SignIns, Turns};
@@ -563,7 +564,7 @@ impl<'d> Routes<'d> {
             publish_log: home.state_dir(id).join(LOG),
             limits: StaffLimits::clone(&self.limits),
             decisions: Box::new(move |store| {
-                let counts = build.projects().map_err(CompanyError::from);
+                let counts = Projects::of(&build).map_err(CompanyError::from);
                 let counts = counts.and_then(|projects| holding_counts(store, &projects));
                 counts.unwrap_or_else(|error| {
                     tracing::warn!(%error, "co daemon: the board shows no count of decisions");

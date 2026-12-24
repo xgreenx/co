@@ -24,12 +24,10 @@ mod acts;
 mod approvals;
 mod buttons;
 mod docker;
-mod guides;
 mod limits;
 mod merge;
 mod notes;
 mod page;
-mod projects;
 mod roles;
 mod routing;
 mod slack;
@@ -40,7 +38,6 @@ use approvals::ApprovalsFile;
 pub use approvals::{Approvals, Gate, GateName};
 pub use buttons::{Buttons, Doing, Meaning};
 pub use docker::{DockerRules, Mount, MountError, MountPath};
-pub use guides::Guide;
 use guides::RecallFile;
 pub use limits::{Limit, Never, PassedOver, StaffLimits, Work};
 use merge::MergeFile;
@@ -52,7 +49,6 @@ pub use page::{
     HeaderName, HttpsAddress, Identity, PageList, PageLook, PageScreen, Provider, Screens, Shows, SignIn, Site,
     SiteError, SiteName, Stored, Unnamed, UnnamedError, VersionsReport,
 };
-pub use projects::{ProjectName, ProjectNameError, Projects};
 use roles::Roles;
 pub use roles::{Effort, RoleSettings};
 use routing::RoutingFile;
@@ -84,12 +80,8 @@ const NOTES: &str = "notes.toml";
 const PAGE: &str = "page.toml";
 /// The virtual machine Docker runs in.
 const DOCKER: &str = "docker.toml";
-/// The repositories that make each project.
-const PROJECTS: &str = "projects.toml";
 /// What the members never take.
 const LIMITS: &str = "limits.toml";
-/// The company's own texts that `co recall` searches.
-const RECALL: &str = "recall.toml";
 /// The roles and gates.
 const APPROVALS: &str = "approvals.toml";
 /// The table of who reviews which path.
@@ -377,21 +369,10 @@ impl Build {
         Ok(Build::parse(name, &String::from_utf8_lossy(&shown.stdout))?)
     }
 
-    /// The company's own texts that `co recall` searches, as `recall.toml` lists them; none without the file.
-    pub fn guides(&self) -> Result<Vec<Guide>, ConfigError> {
-        let listed: RecallFile = self.read_if_there(RECALL)?.unwrap_or_default();
-        Ok(listed.read(&self.checkout()))
-    }
-
     /// The virtual machine Docker runs in, as `docker.toml` describes it; none without the file, and then co neither
     /// starts nor stops one.
     pub fn docker(&self) -> Result<Option<DockerRules>, ConfigError> {
         self.read_if_there(DOCKER)
-    }
-
-    /// The projects and their repositories, as `projects.toml` lists them.
-    pub fn projects(&self) -> Result<Projects, ConfigError> {
-        Projects::of(PROJECTS, self.read(PROJECTS)?)
     }
 
     /// What the members never take, as `limits.toml` lists it.

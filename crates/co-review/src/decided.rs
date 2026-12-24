@@ -3,8 +3,8 @@
 use std::collections::BTreeMap;
 use std::fmt;
 
-use co_core::Projects;
 use co_core::company::OWNER;
+use co_ledger::Projects;
 use co_ledger::decisions::{Holding, LOG, Ledger, Level, Moment, PAGE};
 use co_store::store::{Store, Write};
 use co_store::task::{Task, Tasks};
@@ -49,7 +49,11 @@ impl Company<'_> {
         };
         let task = write.load(task_id)?;
         let page = {
-            let holding = ledger.holding(&task, &self.build.projects()?, &Moment::at(&*write, day(write.now())));
+            let holding = ledger.holding(
+                &task,
+                &Projects::of(&self.build)?,
+                &Moment::at(&*write, day(write.now())),
+            );
             if holding == Holding::default() {
                 return Ok(());
             }
@@ -68,7 +72,7 @@ impl Company<'_> {
                 "{OWNER}'s decisions are not counted here: their log does not read now.\n"
             ));
         };
-        let projects = self.build.projects()?;
+        let projects = Projects::of(&self.build)?;
         let holding = ledger.holding(task, &projects, &Moment::at(self.store, day(self.store.now())));
         Ok(Wider(&holding).to_string())
     }

@@ -6,6 +6,7 @@ use std::fs;
 use co_core::company::OWNER;
 use co_fixtures::logs::Warnings;
 use co_fixtures::tasks::REPO;
+use co_ledger::Projects;
 use co_ledger::decisions::PAGE;
 use co_review::decided::holding_counts;
 use co_review::plan::HandFile;
@@ -96,7 +97,7 @@ fn the_page_moves_a_decision_to_over_as_its_row_and_its_task_close() -> Outcome 
     let done = PLAN.replace("| dry-developer | open |", "| dry-developer | done |");
     co.plan(&desk.rewrite(HandFile::Plan, &done, Some(PLAN)))?;
     assert_eq!(over(&desk.file(PAGE.name())), ["P-0001"]);
-    let counts = || Ok::<_, Box<dyn std::error::Error>>(holding_counts(desk.store(), &co.build.projects()?)?);
+    let counts = || Ok::<_, Box<dyn std::error::Error>>(holding_counts(desk.store(), &Projects::of(&co.build)?)?);
     assert_eq!(counts()?, BTreeMap::from([(desk.task.clone(), 2)]));
     desk.co("manager").step(&desk.task, Step::Done, "stopped: dry run")?;
     assert_eq!(over(&desk.file(PAGE.name())), ["P-0001", "P-0002", "P-0003"]);
@@ -118,7 +119,7 @@ fn a_decision_ends_by_the_day_the_store_tells() -> Outcome {
         ("P-0001", "the lock is brass", Some(&until("2026-12-16"))),
         ("P-0002", "the door is open", Some(&until("2026-12-17"))),
     ])?;
-    let projects = desk.co("manager").build.projects()?;
+    let projects = Projects::of(&desk.co("manager").build)?;
     assert_eq!(
         holding_counts(desk.store(), &projects)?,
         BTreeMap::from([(desk.task.clone(), 1)])

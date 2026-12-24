@@ -11,6 +11,7 @@ use co_adapters::config::HarnessToml;
 use co_command::ghapp::AppConfig;
 use co_core::{Build, Config, Refusal, System};
 use co_disk::DiskRules;
+use co_ledger::{Guide, Projects};
 use co_memory::config::MemoryToml;
 use co_messages::queue::QueueCheck;
 use co_reader::ReaderToml;
@@ -271,9 +272,9 @@ impl Setting {
                 build.unnamed()?;
                 build.page_look()?;
             }
-            Setting::Projects => drop(build.projects()?),
+            Setting::Projects => drop(Projects::of(build)?),
             Setting::Reader => drop(ReaderToml::of(build)?),
-            Setting::Recall => drop(build.guides()?),
+            Setting::Recall => drop(Guide::all(build)?),
             Setting::Reviews => drop(build.review_task()?),
             Setting::Roles => drop(WeeklyRuns::schedules(build)?),
             Setting::Runs => drop((Watched::load(&path)?, MainRow::load(&path)?)),

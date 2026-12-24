@@ -4,11 +4,12 @@
 use std::sync::LazyLock;
 
 use co_core::company::OWNER;
-use co_core::{Guide, pattern};
+use co_core::pattern;
 use co_store::task::TaskFile;
 use regex::Regex;
 use serde::Deserialize;
 
+use crate::guides::Guide;
 use crate::log::{Log, LogError};
 use crate::text::Words;
 
