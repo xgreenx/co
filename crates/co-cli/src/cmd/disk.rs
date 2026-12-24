@@ -5,7 +5,8 @@ use std::process::ExitCode;
 
 use clap::Args;
 use co_core::{Clock as _, Refusal, System, SystemClock};
-use co_disk::{Disk, DockerDisk, Kind, KindName, Look, Users};
+use co_disk::{Disk, Kind, KindName, Look, Users};
+use co_docker::{Docker, UNHURRIED};
 use co_messages::queue::QueueCheck;
 use co_sys::Bytes;
 
@@ -25,7 +26,7 @@ pub struct DiskArgs {
 impl DiskArgs {
     /// What Docker gave back, once it did.
     fn given() -> Result<String, Refusal> {
-        let given = DockerDisk(&System::default()).give_back();
+        let given = Docker::of_account(&System::default()).give_back(UNHURRIED);
         let bytes = given.map_err(|error| Refusal::new(format!("co disk: {error}")))?;
         Ok(format!("Docker gave {} back.\n", Bytes(bytes)))
     }
