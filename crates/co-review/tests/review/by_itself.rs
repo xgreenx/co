@@ -391,6 +391,20 @@ fn a_red_default_branch_keeps_every_request_until_the_same_workflow_passes() -> 
     Ok(())
 }
 
+/// Break: read the first row of the branch alone.
+#[test]
+fn a_red_workflow_in_a_second_row_of_the_branch_keeps_the_request() -> Outcome {
+    let mut request = Complete::open()?;
+    let mut second = request.mains[0].clone();
+    request.mains[0].workflows.remove("macos.yml");
+    second.workflows.remove("ci.yml");
+    request.mains.push(second);
+    request.pushes("macos.yml", vec![pushed(7, "macos.yml", Conclusion::Failure)?]);
+    request.runs_jobs(7, vec![job("Tests on macOS", true, Conclusion::Failure)]);
+    assert_eq!(request.leaves()?, red("Tests on macOS", 7));
+    Ok(())
+}
+
 /// Break: take a list without an answer for a pass.
 #[test]
 fn a_workflow_whose_last_runs_all_say_nothing_leaves_the_request_to_a_person() -> Outcome {

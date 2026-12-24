@@ -132,12 +132,13 @@ impl Leaves {
         spared: impl Fn(&str) -> bool,
     ) -> Result<Vec<Leaves>, GitHubError> {
         let branch = github.repo_default_branch(repo)?;
-        let row = mains.iter().find(|row| row.repo == *repo && row.branch == branch);
-        let Some(row) = row.filter(|row| !row.workflows.is_empty()) else {
+        let rows = mains.iter().filter(|row| row.repo == *repo && row.branch == branch);
+        let workflows: Vec<_> = rows.flat_map(|row| &row.workflows).collect();
+        if workflows.is_empty() {
             return Ok(vec![Leaves::Unwatched(branch)]);
-        };
+        }
         let mut leaves = Vec::new();
-        for (workflow, gate) in &row.workflows {
+        for (workflow, gate) in workflows {
             let mut runs = github.runs(repo, workflow, "push", Some(&branch))?;
             runs.sort_by_key(|run| Reverse(run.id));
             let mut said = Some(Leaves::Unsaid {
