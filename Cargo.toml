@@ -16,6 +16,7 @@ co-adapters = { path = "crates/co-adapters" }
 co-command = { path = "crates/co-command" }
 co-core = { path = "crates/co-core" }
 co-disk = { path = "crates/co-disk" }
+co-docker = { path = "crates/co-docker" }
 co-fixtures = { path = "crates/co-fixtures" }
 co-github = { path = "crates/co-github" }
 co-ledger = { path = "crates/co-ledger" }
@@ -57,14 +58,14 @@ memchr = "2.8.4"
 memmap2 = "0.9.12"
 # nix: the user database (`user`), the process at the other end of a daemon connection (`socket`), and a socket's
 # close-on-exec flag where `socket()` cannot set it (`fs`), and a signal to a process group (`signal`).
-nix = { version = "0.32.0", features = ["fs", "signal", "socket", "user"] }
+nix = { version = "0.32.0", features = ["event", "fs", "signal", "socket", "user"] }
 p256 = { version = "0.14.0", default-features = false, features = ["ecdsa", "pkcs8"] }
 percent-encoding = "2.3.2"
 # rand: a seeded generator for tests. Its default features turn on `getrandom`'s for the whole workspace, and then
 # `tempfile` and every crate above it, candle too, is built once for `--workspace` and once more for `-p <crate>`.
 rand = { version = "0.10.3", default-features = false, features = ["std_rng"] }
 regex = "1.13.2"
-rustix = { version = "1.1.6", features = ["event", "fs", "param", "process", "stdio", "termios"] }
+rustix = { version = "1.1.6", features = ["event", "fs", "param", "process", "stdio", "termios", "time"] }
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = { version = "1.0.157", features = ["raw_value"] }
