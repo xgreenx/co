@@ -1,4 +1,8 @@
 # The sample company's routing: the triage questions, the reviews by path and importance, and who is asked next.
+
+# Whether a plan's save asks what each row it opens needs from the open rows it waits for.
+ask_waits = false
+
 [[triage.question]]
 key = "multi-repo"
 ask = "Do two repositories or more change together?"

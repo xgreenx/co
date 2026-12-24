@@ -101,7 +101,7 @@ pub struct ShownKind {
     pub name: String,
     /// Whether it stands chosen before the owner said anything.
     pub ticked: bool,
-    /// Whether less may come back than `bytes`: a package manager can share one file's space between folders.
+    /// Whether less may come back than `bytes`: packages share files between folders, and images share layers.
     pub up_to: bool,
     /// The bytes that would go.
     pub bytes: u64,
@@ -121,6 +121,7 @@ impl ShownKind {
             KindName::Builds => ("Build folders", true, false),
             KindName::Caches => ("Downloaded packages", true, false),
             KindName::Packages => ("Installed packages", true, true),
+            KindName::Images => ("Docker images", false, true),
         };
         let names: Vec<&str> = kind.goes.iter().map(|thing| thing.name.as_str()).collect();
         Ok(ShownKind {

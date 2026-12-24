@@ -395,6 +395,7 @@ fn a_conflict_greys_its_button_with_who_fixes_it_until_it_is_gone() {
     let by = |why: &[&str]| Stand::Conflict {
         by: "dev-2".to_owned(),
         why: why.iter().map(|why| (*why).to_owned()).collect(),
+        failed: None,
     };
     assert_eq!(mending(head.clone()), 1);
     assert_eq!(mending(head.clone()), 1, "the same again is no change");

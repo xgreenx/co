@@ -42,9 +42,10 @@ export function said(stand) {
           el('div', '', el('h4', '', `${by} holds it since ${moment(since)}`), ...reason.map((text) => el('p', '', text))),
         ),
         ...(stand.why.length ? [el('h4', '', 'This stops it too'), lines(stand.why)] : []),
+        ...(stand.failed ? failure('Its last press failed', stand.failed) : []),
       ]
     case 'conflict':
-      return [grey(`Conflict, ${stand.by} is fixing it`), ...(stand.why.length ? [lines(stand.why)] : [])]
+      return [grey(`Conflict, ${stand.by} is fixing it`), ...(stand.why.length ? [lines(stand.why)] : []), ...(stand.failed ? failure('Its last press failed', stand.failed) : [])]
     case 'listed':
       return [el('h4', '', 'Pressed with others'), el('p', '', 'It waits for its turn.')]
     case 'pressed':
@@ -52,7 +53,7 @@ export function said(stand) {
     case 'done':
       return [el('h4', '', `Done, ${moment(stand.at)}`), ...link(stand.link)]
     case 'failed':
-      return [el('h4', '', `Failed, ${moment(stand.at)}`), el('p', '', stand.why), ...link(stand.link)]
+      return failure('Failed', stand)
     case 'unanswered':
       return [
         el('h4', '', `Pressed, ${moment(stand.at)}, and nothing says what became of it`),
@@ -60,6 +61,13 @@ export function said(stand) {
       ]
   }
 }
+
+/**
+ * When and why a press failed, and where to look.
+ * @param {string} head
+ * @param {{ at: string, why: string, link: string | null }} press
+ */
+const failure = (head, { at, why, link: page }) => [el('h4', '', `${head}, ${moment(at)}`), el('p', '', why), ...link(page)]
 
 /** The button of a merge that waits for a member, in the place of the one that can be pressed. @param {string} words */
 function grey(words) {

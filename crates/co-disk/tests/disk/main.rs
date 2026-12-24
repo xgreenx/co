@@ -1,5 +1,6 @@
 //! co-disk's suite: what a look lets go, and each reason for which a folder stays.
 
+mod images;
 mod run;
 
 use std::fs::{self, File};
@@ -31,6 +32,7 @@ impl Home {
                 clones: vec!["work/ada".into()],
                 builds: Vec::new(),
                 caches: Vec::new(),
+                images: Vec::new(),
                 keep: Vec::new(),
             },
         };
@@ -177,13 +179,13 @@ fn a_folder_in_use_stays() {
     };
     let runs = Users {
         open: vec![open],
-        mounted: Vec::new(),
+        ..Users::default()
     };
     home.stays_beside(&Ok(runs), "engine uses it (process 7)");
     for mounted in [target.join("debug"), target.parent().expect("the clone").to_owned()] {
         let mounts = Users {
-            open: Vec::new(),
             mounted: vec![mounted],
+            ..Users::default()
         };
         home.stays_beside(&Ok(mounts), "a container mounts it");
     }
@@ -307,7 +309,7 @@ fn packages_go_only_where_a_committed_lockfile_installs_them_again() {
     };
     let users = Users {
         open: vec![works],
-        mounted: Vec::new(),
+        ..Users::default()
     };
     let packages = home.look(&Ok(users)).kinds.swap_remove(2);
     assert_eq!(packages.stays[0].why, "node uses it (process 7)");

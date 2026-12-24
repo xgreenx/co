@@ -159,9 +159,15 @@ export type Stand =
   | { is: 'listed'; list: number }
   | { is: 'stopped'; why: string[] }
   /** Members hold what it merges, and `why` is what else stops it. A press can be taken once the last hold is lifted. */
-  | { is: 'held'; by: { by: string; since: string; reason: string[] }[]; why: string[] }
+  | {
+      is: 'held'
+      by: { by: string; since: string; reason: string[] }[]
+      why: string[]
+      /** How its last press failed. */
+      failed?: { at: string; why: string; link: string | null }
+    }
   /** What it merges conflicts with its base, `by` mends that, and `why` is what else is known to stop it. */
-  | { is: 'conflict'; by: string; why: string[] }
+  | { is: 'conflict'; by: string; why: string[]; failed?: { at: string; why: string; link: string | null } }
   | { is: 'pressed'; at: string; link: string | null }
   | { is: 'done'; at: string; link: string }
   | { is: 'failed'; at: string; why: string; link: string | null; next: Ready | null }

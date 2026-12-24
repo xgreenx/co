@@ -16,7 +16,7 @@ use thiserror::Error;
 use crate::awaited::{Item, NotListed};
 use crate::button::fixed::Look;
 use crate::button::list::{NoList, NotNow};
-use crate::button::{Press, Ready, Shown, Stand};
+use crate::button::{LastFailure, Press, Ready, Shown, Stand};
 use crate::members::{Reach, Staff};
 use crate::messages::WatcherNotice;
 use crate::messages::mailroom::{Mailroom, MailroomError};
@@ -231,20 +231,25 @@ impl Pressing {
         if held.is_empty() && conflict.is_none() {
             return Ok(stand);
         }
-        let why = match stand {
-            Some(Stand::Ready(_)) => Vec::new(),
-            Some(Stand::Stopped { why }) => why,
-            Some(Stand::Failed { why, next: Some(_), .. }) => vec![format!("Its last press failed: {why}")],
+        let (why, failed) = match stand {
+            Some(Stand::Ready(_)) => (Vec::new(), None),
+            Some(Stand::Stopped { why }) => (why, None),
+            Some(Stand::Failed {
+                at,
+                why,
+                link,
+                next: Some(_),
+            }) => (Vec::new(), Some(LastFailure { at, why, link })),
             stand => return Ok(stand),
         };
         Ok(Some(match conflict {
-            Some(by) if held.is_empty() => Stand::Conflict { by, why },
+            Some(by) if held.is_empty() => Stand::Conflict { by, why, failed },
             Some(by) => {
                 let conflict = iter::once(format!("Conflict, {by} is fixing it."));
                 let why = conflict.chain(why).collect();
-                Stand::Held { by: held, why }
+                Stand::Held { by: held, why, failed }
             }
-            None => Stand::Held { by: held, why },
+            None => Stand::Held { by: held, why, failed },
         }))
     }
 
