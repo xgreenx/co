@@ -7,7 +7,7 @@ use co_core::{Refusal, Repo};
 use co_messages::messages::record::{PrHold, Record, Switch};
 use co_page::merges::{Merges, MergesAlone, RequestMerges};
 
-use crate::{Company, LEAD, Outcome};
+use crate::{Company, LEAD, MEMBERS, Outcome};
 
 /// The settings' one repository.
 struct Site;
@@ -20,7 +20,7 @@ impl MergesAlone for Site {
 }
 
 pub fn sample() -> Outcome<Merges> {
-    let company = Company::of(&[])?;
+    let company = Company::of(&MEMBERS)?;
     let hold = |url: &str, by: &str, at: &str, reason: &str| -> Outcome<Record> {
         Ok(Record::PrHeld(PrHold {
             pr: url.parse()?,
