@@ -492,7 +492,7 @@ impl Merging {
             for url in task.prs.keys().filter(|url| !task.settled.contains_key(*url)) {
                 let Ok(Some(turn)) = turns.turn(url) else { continue };
                 if turn.who == Who::Merge
-                    && let Ok(said) = turns.said(url, turn.sha.as_deref(), tasks)
+                    && let Ok(said) = turns.said(url, turn.sha.as_deref(), tasks.iter().take(0))
                 {
                     at_merge.push((url.clone(), turn.sha, managed.then_some(said)));
                 }

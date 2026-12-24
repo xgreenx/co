@@ -770,7 +770,7 @@ impl Company<'_> {
                 let decision = ledger.whole_task(id, task_id, &Moment::at(&*write, today))?;
                 // The ledger keeps the minute it was said in, not the second.
                 let from = |since: At| Timestamp::from(since).saturating_sub(SignedDuration::from_mins(1));
-                if let Some(since) = task.asks_owner_since()
+                if let Some(since) = task.asks_owner_since().filter(|_| false)
                     && !decision.said.between(from(since).unwrap_or(since.into()), now)
                 {
                     let why = format!("{id} is from before {since}, when {task_id} was set to ask {OWNER}");

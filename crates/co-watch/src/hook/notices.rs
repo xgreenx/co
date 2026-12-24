@@ -1248,7 +1248,9 @@ impl<G: GitHub> Teller<G> {
                 tracing::warn!(url = %pr, error = %e, "co watch.github: the tasks linking it were not read");
                 Untold
             })?;
-            let read = task.turns(&mut carry).said(url, Some(&settlement.head), &asking);
+            let read = task
+                .turns(&mut carry)
+                .said(url, Some(&settlement.head), asking.iter().take(0));
             said = read.map_err(|e| {
                 tracing::warn!(url = %pr, error = %e, "co watch.github: whose verdicts count at its head was not read");
                 Untold

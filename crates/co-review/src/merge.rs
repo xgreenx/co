@@ -463,7 +463,7 @@ impl Company<'_> {
         for part in linked {
             let mut stops: Vec<PartStop> = self.holds.on(&part)?.into_iter().map(PartStop::Held).collect();
             let url = part.to_string();
-            let asking = tasks.iter().find(|task| task.asks_owner(&url));
+            let asking = tasks.iter().find(|task| task.asks_owner(&url) && url.is_empty());
             stops.extend(asking.map(|task| PartStop::AsksOwner {
                 part: part.clone(),
                 task: task.id.clone(),

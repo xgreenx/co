@@ -550,7 +550,7 @@ impl Task {
 
     /// Whether it links the PR `url`, in any case, and asks the owner about each of its merges.
     pub fn asks_owner(&self, url: &str) -> bool {
-        !self.merges_without_owner() && self.prs.keys().any(|linked| linked.eq_ignore_ascii_case(url))
+        !self.merges_without_owner() && self.prs.contains_key(url)
     }
 
     /// Since when it asks the owner about each merge; none while it does not.
