@@ -4,7 +4,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::time::Duration;
 
-use co_core::{ClosedTasks, CompanySession, MANAGER, MemberName, Refusal, SessionRecord, SessionRecords};
+use co_core::{ClosedTasks, CompanySession, MANAGER, MemberName, Refusal, RoleNames, SessionRecord, SessionRecords};
 use indexmap::IndexMap;
 use thiserror::Error;
 
@@ -33,6 +33,8 @@ pub struct Directory {
     pub staff: BTreeSet<String>,
     /// The sessions that left the staff, each by the name it was last hired under.
     pub former: BTreeMap<String, String>,
+    /// What the company calls its roles.
+    pub called: RoleNames,
 }
 
 /// The store could not say who the members are.
@@ -115,6 +117,23 @@ impl Directory {
         let listing = store.tasks()?;
         let roster = Roster::of(store)?;
         Ok(Directory::of(&listing.tasks, &roster))
+    }
+
+    /// These members, in a company that calls its roles as `called` says.
+    pub fn calling(self, called: RoleNames) -> Directory {
+        Directory { called, ..self }
+    }
+
+    /// `typed` as a message keeps it: the key of the role it names, whatever the company calls that one; a member's or
+    /// session's name as it is.
+    pub fn address<'a>(&'a self, typed: &'a str) -> &'a str {
+        let member = self.names.contains_key(typed)
+            || self.former.contains_key(typed)
+            || self.names.values().any(|name| name == typed);
+        match self.called.key(typed) {
+            Some(key) if !member => key,
+            _ => typed,
+        }
     }
 
     /// Whether `address` names a role, and no member or session name.
@@ -216,15 +235,19 @@ impl Directory {
         if !by_name.is_empty() {
             return Ok(by_name);
         }
-        if let Some(members) = self.roles.get(address).filter(|members| !members.is_empty()) {
+        if let Some(members) = self
+            .roles
+            .get(self.address(address))
+            .filter(|members| !members.is_empty())
+        {
             return Ok(members.iter().cloned().collect());
         }
         let known: BTreeSet<&str> = self
             .names
             .values()
             .filter(|name| !name.is_empty())
-            .chain(self.roles.keys())
             .map(String::as_str)
+            .chain(self.roles.keys().map(|role| self.called.called(role)))
             .collect();
         let known: Vec<&str> = known.into_iter().collect();
         Err(Refusal::new(format!(

@@ -2,12 +2,14 @@
 //! a task no answer on what they learned, and who a task's moves skip or add.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::fs;
 use std::time::Duration;
 
 use co_core::{
     Assigned, At, Blocker, Body, Build, CompanySession, Created, Decision, Event, Joined, PrLinked, Resolved,
     StepTaken, Verdict,
 };
+use co_fixtures::Suite;
 use co_store::raised::{Raised, RaisedId, Stands, TaskQuestions};
 use co_store::roster::{CLAUDE, Change, Directory, Roster, Session};
 use co_store::task::Task;
@@ -469,4 +471,22 @@ fn an_address_that_is_a_member_id_or_a_session_name_is_no_role() {
         ..Directory::default()
     };
     assert!(!directory.is_role("developer"));
+}
+
+/// A message to a role goes to its holders by its key and by what the company calls it, and is kept under the key; a
+/// member that already had the name a role is called gets what is sent to it. Break: keep the address as it was typed,
+/// or look for the role before the member.
+#[test]
+fn a_role_called_otherwise_is_addressed_by_both_names_and_a_member_comes_first() {
+    let suite = Suite::open().expect("a folder");
+    let roles = "[role.manager]\ncalled = \"chef\"\n[role.architect]\ncalled = \"ruby-1\"\n";
+    fs::write(suite.root().join("roles.toml"), roles).expect("the roles are written");
+    let called = Build::at(suite.root()).role_names().expect("the names read");
+    let directory = directory().calling(called);
+    for typed in ["chef", "manager"] {
+        assert_eq!(directory.address(typed), "manager");
+        assert_eq!(directory.resolve(typed).expect("the role"), [MGR]);
+    }
+    assert_eq!(directory.address("ruby-1"), "ruby-1");
+    assert_eq!(directory.resolve("ruby-1").expect("the member"), [RED]);
 }
