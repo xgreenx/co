@@ -19,7 +19,7 @@ use serde::{Deserialize, Deserializer, Serialize};
 use thiserror::Error;
 
 use crate::raised::TaskQuestions;
-use crate::store::{Store, StoreError};
+use crate::store::{Store, StoreError, Write};
 use crate::task::{Staffing, Task};
 use proof::{Proven, Unlifted};
 
@@ -347,6 +347,11 @@ impl Roster {
     /// The roster of `store`.
     pub fn of(store: &Store) -> Result<Roster, RosterError> {
         store.read_log(FOLDER)?.parse()
+    }
+
+    /// The roster as `write` has it.
+    pub fn in_write(write: &Write<'_>) -> Result<Roster, RosterError> {
+        write.read_log(FOLDER)?.parse()
     }
 
     fn apply(&mut self, change: Change) {

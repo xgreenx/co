@@ -2,6 +2,7 @@
 
 use std::path::Path;
 use std::time::Duration;
+use std::{fs, io};
 
 use crate::github::Result;
 use crate::github::process::{Run, Tool};
@@ -22,7 +23,14 @@ impl Merging {
     /// The `info/attributes` of a repository merges are tried in, which outranks every `.gitattributes`: each file is
     /// stored as its bytes and diffs as text, so no attribute turns its lines into "Binary files differ", a textconv or
     /// a filter's output, and merges by git's three-way merge, so none settles a conflict.
-    pub const ATTRIBUTES: &'static str = "* diff merge -text -eol -filter -ident -working-tree-encoding\n";
+    const ATTRIBUTES: &'static str = "* diff merge -text -eol -filter -ident -working-tree-encoding\n";
+
+    /// Gives the bare repository at `repo` the `info/attributes` merges are tried under, over any `.gitattributes`.
+    pub fn prepare(repo: &Path) -> io::Result<()> {
+        let info = repo.join("info");
+        fs::create_dir_all(&info)?;
+        fs::write(info.join("attributes"), Merging::ATTRIBUTES)
+    }
 
     /// Merges `theirs` into `ours` in the bare repository at `repo`, under no setting of the user's. A git that cannot
     /// make the merge is an error, never a conflict.

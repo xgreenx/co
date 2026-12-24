@@ -148,9 +148,7 @@ impl GitHubError {
     /// call it refused because it holds no such commit, PR, repo or log, or no longer.
     pub fn answered(&self) -> bool {
         match self {
-            Self::Failed { stderr, .. } => ["(HTTP 404)", "(HTTP 410)", "(HTTP 422)"]
-                .iter()
-                .any(|gone| stderr.contains(gone)),
+            Self::Failed { .. } => self.refused(|status| matches!(status, 404 | 410 | 422)),
             Self::Kept(error) => error.answered(),
             Self::Run { .. } | Self::Paused { .. } => false,
             _ => true,
@@ -162,7 +160,16 @@ impl GitHubError {
     /// Whether GitHub does not show what was asked, or does not know the login that asked: it says neither which of
     /// the two, nor whether another login would see it.
     pub(crate) fn hidden(&self) -> bool {
-        matches!(self, Self::Failed { stderr, .. } if ["(HTTP 401)", "(HTTP 404)"].iter().any(|no| stderr.contains(no)))
+        self.refused(|status| matches!(status, 401 | 404))
+    }
+
+    /// Whether `gh` failed over an answer of GitHub's whose HTTP status is one of `statuses`.
+    pub(crate) fn refused(&self, statuses: impl Fn(u16) -> bool) -> bool {
+        let Self::Failed { stderr, .. } = self else {
+            return false;
+        };
+        let named = stderr.split("(HTTP ").skip(1);
+        named.filter_map(|rest| rest.get(..3)?.parse().ok()).any(statuses)
     }
 
     /// Whether a rate limit is used up, as GitHub said just now or a moment ago.

@@ -3,6 +3,7 @@
 //! read from GitHub, whatever the doer said.
 
 use std::collections::BTreeMap;
+use std::error::Error;
 use std::path::PathBuf;
 
 use co_core::{At, Doer, Kind, Lenient, PullRequestRef, Repo, RunRef, Sha};
@@ -355,7 +356,7 @@ pub enum ActError {
     Stands(String),
     /// The account that does it can't sign in.
     #[error("no sign-in for it: {0}")]
-    SignIn(String),
+    SignIn(#[source] Box<dyn Error + Send + Sync>),
     /// No doer can start it, or it is several acts, each with a doer of its own.
     #[error("no single start does it")]
     NoStart,

@@ -1,6 +1,7 @@
 // How each role is set up: the list of roles, and one of them in full.
 
 import { el, moment, prLink, style } from './dom.js'
+import { nameOf, titleOf } from './named.js'
 
 /** @import { Parts, PromptPart, RoleReview, RoleSetup } from './answers.js' */
 /** @import { ways } from './say/ways.js' */
@@ -10,7 +11,7 @@ await style('roles.css')
 
 /** @param {RoleReview} review */
 function asks({ asked, any_of, paths }) {
-  const who = any_of.length > 1 ? `, by any of ${any_of.join(', ')}` : ''
+  const who = any_of.length > 1 ? `, by any of ${any_of.map(nameOf).join(', ')}` : ''
   const where = paths.map(({ repo, globs }) => `${repo}: ${globs.join(', ')}`)
   return el('li', '', `${asked}${who}`, ...where.map((line) => el('small', 'quiet', line)))
 }
@@ -25,14 +26,14 @@ function prompt({ depth, title, text }) {
 
 /** @param {RoleSetup} role @param {HTMLElement} says the forms at it */
 function whole(role, says) {
-  const { title, description, model, effort, tools, skills, opens, members, reviews, changed } = role
+  const { description, model, effort, tools, skills, opens, members, reviews, changed } = role
   /** @param {string} name @param {...(Node | string)} children */
   const fact = (name, ...children) => [el('dt', '', name), el('dd', '', ...children)]
   /** @param {string[]} texts */
   const names = (texts) => texts.join(', ') || 'none'
-  const held = members.map(({ name, current }) => (current === false ? `${name}, runs an earlier prompt` : name))
+  const held = members.map(({ name, current }) => (current === false ? `${nameOf(name)}, runs an earlier prompt` : nameOf(name)))
   return [
-    el('h2', '', title),
+    el('h2', '', titleOf(role)),
     ...(description ? [el('p', '', description)] : []),
     el(
       'dl',
@@ -94,7 +95,9 @@ export function roles(place, says) {
       // The list is built anew, and the keyboard stays at the role it was at.
       const at = list.contains(document.activeElement) ? document.activeElement?.getAttribute('href') : null
       list.replaceChildren(
-        ...all.map(({ id, title, members }) => {
+        ...all.map((one) => {
+          const { id, members } = one
+          const title = titleOf(one)
           const link = el('a', '', title, el('small', 'quiet', `${members.length}`))
           link.href = `#roles/${id}`
           link.ariaLabel = `${title}, held by ${members.length}`

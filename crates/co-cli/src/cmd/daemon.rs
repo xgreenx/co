@@ -70,7 +70,9 @@ use co_watch::drillwatch::DrillWatch;
 use co_watch::duerows::DueRows;
 use co_watch::duty::{Duties, Records, Running};
 use co_watch::headchecks::HeadChecks;
-use co_watch::hook::{GitHubPorts, Ledgers, Notices, Reports, Reviews, RoomNotices, TaskSettles, Unlinked, Wakeable};
+use co_watch::hook::{
+    GitHubPorts, Ledgers, Notices, Reports, Reviews, RoomNotices, TaskSettles, Unlinked, Wakeable, WorkerReads,
+};
 use co_watch::moves::{Moves, Sources};
 use co_watch::notesources::NoteSources;
 use co_watch::offers::{OfferNews, Offers};
@@ -547,19 +549,21 @@ impl Daemon {
             room: Arc::clone(room),
         });
         let ports = GitHubPorts {
-            staff,
-            limits: self.limits()?,
-            checks,
-            merges: self.config.approvals.merge.clone(),
-            roles: self.config.roles.clone(),
+            reads: WorkerReads {
+                staff,
+                limits: self.limits()?,
+                checks,
+                merges: self.config.approvals.merge.clone(),
+                roles: self.config.roles.clone(),
+                reach,
+                clock,
+            },
             ledgers: Ledgers {
                 notices: notify.clone(),
                 settles: notify,
                 records,
             },
             unlinked,
-            reach,
-            clock,
         };
         Notices::start(ports, &self.home)
             .map_err(|e| Refusal::new(format!("co daemon: the watch.github worker did not start: {e}")))

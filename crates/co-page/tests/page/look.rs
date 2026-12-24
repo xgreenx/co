@@ -4,11 +4,10 @@ use std::fs;
 
 use co_core::daemon::Serves;
 use co_core::{Build, Refusal};
-use co_page::look::Looks;
-use co_shown::PageLook;
+use co_page::look::{Look, Looks};
 
 /// The answer to a company of a developer and a reviewer whose `page.toml` is `page`.
-fn look(page: &str) -> Result<PageLook, Refusal> {
+fn look(page: &str) -> Result<Look, Refusal> {
     let folder = tempfile::tempdir().expect("a folder");
     let roles = "[role.developer]\n[role.reviewer]\n";
     fs::write(folder.path().join("roles.toml"), roles).expect("the roles");
@@ -24,14 +23,14 @@ fn a_company_names_its_creatures_emblems_and_orbits() {
     let answer = serde_json::to_string(&look(page).expect("an answer")).expect("it writes");
     assert_eq!(
         answer,
-        r#"{"creatures":{"developer":"dart"},"sigils":{"reviewer":"eye"},"orbits":{"now":"This week"}}"#
+        r#"{"creatures":{"developer":"dart"},"sigils":{"reviewer":"eye"},"orbits":{"now":"This week"},"names":{}}"#
     );
 }
 
 /// Break: ask for either table.
 #[test]
 fn a_company_that_names_none_has_a_look() {
-    assert_eq!(look("unnamed = []\n").expect("an answer"), PageLook::default());
+    assert_eq!(look("unnamed = []\n").expect("an answer"), Look::default());
 }
 
 /// Break: take a creature or an emblem for any role, or an orbit of any name.

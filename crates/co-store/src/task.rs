@@ -144,13 +144,7 @@ impl FromStr for Step {
     }
 }
 
-co_core::from_text!(Step);
-
-impl From<Step> for String {
-    fn from(step: Step) -> String {
-        step.name().to_owned()
-    }
-}
+co_core::as_text!(Step);
 
 /// A step the task took: when, by which session, to which step, and the note it was taken with.
 #[derive(Clone, Debug, PartialEq, Eq)]

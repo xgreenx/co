@@ -1203,10 +1203,13 @@ fn each_view_that_loads_by_itself_gets_its_answer() {
         report: None,
         failed: Some(Failed { why: None }),
     };
-    let look = PageLook {
-        creatures: BTreeMap::from([("writer".to_owned(), "moth".to_owned())]),
-        sigils: BTreeMap::from([("writer".to_owned(), "flag".to_owned())]),
-        orbits: BTreeMap::new(),
+    let look = look::Look {
+        drawn: PageLook {
+            creatures: BTreeMap::from([("writer".to_owned(), "moth".to_owned())]),
+            sigils: BTreeMap::from([("writer".to_owned(), "flag".to_owned())]),
+            orbits: BTreeMap::new(),
+        },
+        names: BTreeMap::from([("writer".to_owned(), "author".to_owned())]),
     };
     let wishes = Wishes {
         wishes: Vec::new(),
@@ -1268,7 +1271,7 @@ fn each_view_that_loads_by_itself_gets_its_answer() {
 
     let answer = page.get("/answers/page.look");
     assert_eq!(
-        serde_json::from_str::<PageLook>(&answer.body).expect("the answer"),
+        serde_json::from_str::<look::Look>(&answer.body).expect("the answer"),
         look
     );
     assert_eq!(company.asked::<look::LookRoute>(), [()]);

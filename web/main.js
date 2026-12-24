@@ -2,6 +2,7 @@
 
 import { called, clock, el, SETTLES, style } from './dom.js'
 import { map } from './map/map.js'
+import { learn } from './named.js'
 import { opens, REST, stops, walk } from './needs.js'
 import { forms } from './say/say.js'
 import { askWord, expectMerges, expectPress, follow, freeDisk, lately, press, pressList, read, say, switchMerges, wishDocker } from './source.js'
@@ -17,7 +18,6 @@ const PARTS = /** @type {const} */ ([
   ['members', 'page.members', ['staff']],
   ['traffic', 'msg.traffic', ['mail']],
   ['switches', 'page.switches', ['store', 'quiet']],
-  ['look', 'page.look', []],
 ])
 /** The tasks are long and move with every write. The first change is read at once; what follows it waits, longer behind another window. */
 const PACE_MS = 10_000
@@ -568,6 +568,9 @@ addEventListener('popstate', () => {
   showNamed()
 })
 
+/** Settles once the page knows what the roles are called: no other part is drawn before. */
+let naming = Promise.resolve()
+
 /**
  * Reads a part and draws it. What waits is read again when a newer read was drawn or a press was answered meanwhile.
  * @param {keyof Parts} part
@@ -578,6 +581,7 @@ addEventListener('popstate', () => {
 async function take(part, route, signal, fields) {
   const mine = ++began
   const answer = await (part === 'traffic' ? lately(signal) : read(route, signal, fields)).catch(() => null)
+  if (part !== 'look') await naming
   signal.throwIfAborted()
   if (part === 'waits') {
     if (mine <= old) return take(part, route, signal, fields)
@@ -588,6 +592,7 @@ async function take(part, route, signal, fields) {
   // marked in it and a press that has begun.
   const same = !PARTS.some(([one]) => one === part) && JSON.stringify(answer) === JSON.stringify(parts[part])
   if (!same) parts = { ...parts, [part]: answer }
+  if (part === 'look') learn(parts.look?.names ?? {})
   draw()
   if (part === 'traffic') play()
 }
@@ -766,10 +771,12 @@ async function live(signal) {
       late = changed && left() > 0
       if (changed && !late) paced = performance.now()
       const now = PARTS.filter((one) => (changed && one[0] === 'tasks' ? !late : moved.includes(one)))
+      if (!parts.look) naming = take('look', 'page.look', signal).catch(() => {})
       readOpened()
       if (marks?.store !== next.store || marks?.mail !== next.mail) shown?.again()
       if (marks?.deploys !== next.deploys) shown?.deployed()
       await Promise.all([
+        naming,
         ...now.map(([part, route]) => take(part, route, signal)),
         takeDay(signal, marks?.store !== next.store),
       ])
