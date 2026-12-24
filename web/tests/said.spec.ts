@@ -168,7 +168,8 @@ test('close to a task of a thousand decisions all that floats keeps to 3,000 poi
   expect(DUST + near.length).toBe(3000)
   company.answers['page.decisions'] = { decisions: [one(3001, 'T-0001'), ...thousand], next: null, unread: 0 }
   await stars.ask()
-  await expect.poll(async () => Math.max(...(await stars.frame(13.1, 100)))).toBe(1)
+  // The trail is drawn last, and it ends in nothing.
+  await expect.poll(async () => (await stars.frame(13.1, 100)).at(-1)).toBeLessThan(0.001)
   expect(DUST + (await stars.frame(13.2, 100)).length).toBe(3000)
 })
 
