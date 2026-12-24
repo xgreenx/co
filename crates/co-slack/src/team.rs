@@ -163,6 +163,17 @@ pub enum TaskNewsKind {
     },
 }
 
+impl TaskNewsKind {
+    /// Whether the thread of a task kept back hears it only once the task is released. That the task is open or over it
+    /// hears all the same.
+    pub fn waits_for_release(&self) -> bool {
+        match self {
+            TaskNewsKind::RequestOpened { .. } | TaskNewsKind::RequestMerged { .. } | TaskNewsKind::Says { .. } => true,
+            TaskNewsKind::Opened { .. } | TaskNewsKind::Done | TaskNewsKind::Dropped => false,
+        }
+    }
+}
+
 /// Why the team did not answer. Whatever was asked is asked again.
 #[derive(Debug, thiserror::Error)]
 #[error("the team does not answer: {0}")]

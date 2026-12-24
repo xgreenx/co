@@ -484,7 +484,6 @@ impl Daemon {
         let chat = self.company.then(|| self.chat(routes.now()));
         let members = chat.as_ref().map(|tasks| Members {
             tasks: Arc::clone(tasks),
-            approvals: Arc::new(self.config.approvals.clone()),
         });
         let (server, tended) = routes.server(Arc::clone(&tally), arriving, missing, members)?;
         let shared = Shared {

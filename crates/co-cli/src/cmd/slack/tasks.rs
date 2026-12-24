@@ -85,7 +85,13 @@ impl ChatTasks {
                 .staff
                 .read(|index, _| index.tasks().flat_map(Happened::all).collect())?;
             let now = self.clock.now().into();
-            let news = self.change(|handed| handed.tell(&happened, after, now))?;
+            let opened = Self::opened(&self.now.staff)?;
+            let held: Vec<_> = opened
+                .into_iter()
+                .filter(|there| there.kept_back)
+                .map(|there| there.chatted.thread)
+                .collect();
+            let news = self.change(|handed| handed.tell(&happened, &held, after, now))?;
             if !news.is_empty() {
                 return Ok(news);
             }

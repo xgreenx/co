@@ -7,7 +7,7 @@ use std::sync::Arc;
 
 use clap::Args;
 use co_core::daemon::{Handler, Route, ask};
-use co_core::{Approvals, ChatTaskId, IdError, Leaving, Refusal, RowIdError, SlackLink, TaskId};
+use co_core::{ChatTaskId, IdError, Leaving, Refusal, RowIdError, SlackLink, TaskId};
 use co_messages::answer::{Answer, Asking, Identify, Served};
 use co_messages::members::Staff as _;
 use co_messages::messages::room::Part;
@@ -107,9 +107,14 @@ impl Drops {
 impl Forgets {
     /// Runs it.
     pub fn run(self, ctx: &mut Context<'_>) -> Result<ExitCode, Refusal> {
-        ask::<ForgetRoute>(ctx.company.daemon()?, &self.message, ANSWER)?;
+        let quoted = ask::<ForgetRoute>(ctx.company.daemon()?, &self.message, ANSWER)?;
         ctx.out
             .print("its words are let go; the application takes its answer out of the chat and deletes its record\n")?;
+        for id in quoted {
+            ctx.out.print(format!(
+                "the message from {id}, which brought it to the team, still quotes it\n"
+            ))?;
+        }
         Ok(ExitCode::SUCCESS)
     }
 }
@@ -148,7 +153,8 @@ pub struct ForgetRoute;
 impl Route for ForgetRoute {
     const NAME: &'static str = "slack.forget";
     type Ask = SlackLink;
-    type Answer = ();
+    /// The numbers under which the team's own messages still quote it.
+    type Answer = Vec<ChatTaskId>;
 }
 
 /// What the daemon does in the chat for its members.
@@ -156,8 +162,6 @@ impl Route for ForgetRoute {
 pub struct Members {
     /// The tasks from the chat.
     pub tasks: Arc<ChatTasks>,
-    /// What no text that leaves may hold.
-    pub approvals: Arc<Approvals>,
 }
 
 impl Members {
@@ -234,7 +238,7 @@ impl Members {
 impl Answer<SayRoute> for Members {
     /// Has the words said in the task's thread. The application reads them again before they leave.
     fn answer(&self, asking: &Asking, Said { task, words }: Said) -> Result<(), Refusal> {
-        Leaving::of(&words, Vec::new(), [], &self.approvals)
+        Leaving::of(&words, Vec::new(), [], &self.tasks.approvals)
             .map_err(|why| Refusal::new(format!("these words do not leave: {why}.")))?;
         let news = self.news(asking, &task, TaskNewsKind::Says { words })?;
         let now = self.tasks.clock.now().into();
@@ -269,7 +273,7 @@ impl Answer<DropRoute> for Members {
 impl Answer<ForgetRoute> for Members {
     /// A link does not say whose workspace its address is, so each one of ours is told: a conversation's id stands in
     /// one alone.
-    fn answer(&self, asking: &Asking, link: SlackLink) -> Result<(), Refusal> {
+    fn answer(&self, asking: &Asking, link: SlackLink) -> Result<Vec<ChatTaskId>, Refusal> {
         self.only_manager(asking, "has a message forgotten")?;
         // Words that did not reach the team yet go there first.
         self.tasks.deliver()?;
@@ -279,8 +283,10 @@ impl Answer<ForgetRoute> for Members {
             .map(|workspace| link.in_workspace(workspace))
             .collect();
         let now = self.tasks.clock.now().into();
-        self.tasks.file.change(|handed| handed.forget(messages, now))?;
+        let mut quoted = self.tasks.file.change(|handed| handed.forget(messages, now))?;
         self.announced();
-        Ok(())
+        let room = &self.tasks.now.room;
+        quoted.retain(|id| room.read(|mailroom| mailroom.sent_chat(*id)));
+        Ok(quoted)
     }
 }
