@@ -38,7 +38,7 @@ impl Desk {
     fn shown(&self, act: &Act) -> Shown {
         match self.look(act) {
             Look::Ready(shown) => *shown,
-            Look::Stopped(why) => panic!("stopped: {why:?}"),
+            closed => panic!("closed: {closed:?}"),
         }
     }
 }
