@@ -18,7 +18,7 @@ use jiff::SignedDuration;
 
 use crate::press_list::{Page, done, pages, runs};
 use crate::signed_in::Desk;
-use crate::word::{Press as _, inside};
+use crate::word::Press as _;
 use crate::word_mail::{Post, line, pause};
 
 /// How long a list has to end.
