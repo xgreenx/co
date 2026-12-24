@@ -33,7 +33,8 @@ export function shift(sky, V, words, planets, radii, move) {
   light.classList.add('space-lit')
   const ring = document.createElementNS(SVG, 'path')
   light.append(ring)
-  sky.prepend(light)
+  // Over the picture, under every word.
+  sky.querySelector('canvas')?.after(light)
   const spot = new Vector3()
 
   /** The number of the orbit nearest to a place; none far outside. @param {number} far from the sun */

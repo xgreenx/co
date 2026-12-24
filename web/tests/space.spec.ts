@@ -1185,10 +1185,10 @@ async function still(company: Company, page: Page) {
 
 const written = (company: Company) => company.sent.flatMap((sent) => (sent.send === 'word' ? [sent.word] : []))
 
-// Breaks: let a planet come along at the first move; send the word before it is let go; or leave its title and mark where the line lies.
+// Breaks, each alone: let a planet come along at the first move; or put the light under the canvas.
 test('a planet pulled onto another orbit is moved there, and one that is only nudged stays', async ({ company, page }) => {
   await still(company, page)
-  const [line, lit] = [page.locator('.space-carry'), page.locator('.space-lit path[d]')]
+  const [line, lit] = [page.locator('.space-carry'), page.locator('canvas ~ .space-lit:has(~ .space-titles) path[d]')]
   const mouse = hand(page, 'mouse')
   const from = await planet(page, 'Garden shop')
   await mouse.down(from)
