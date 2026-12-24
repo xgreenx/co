@@ -152,7 +152,7 @@ fn nothing_is_told_twice_once_an_older_event_is_read() -> Outcome {
     let mut task = given.office.company.store().load(given.id.as_str())?;
     let first = task.events.first().ok_or("no event")?.clone();
     task.events.insert(0, first);
-    let (file, now) = (&given.office.tasks.file, given.office.clock.now());
+    let (file, now) = (&given.office.tasks.file, given.office.clock.now().into());
     let told = file.change(|handed| handed.tell(&Happened::all(&task), last, now))?;
     assert_eq!(told, []);
     Ok(())
