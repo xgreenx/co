@@ -66,5 +66,6 @@ test('many answers stand whole on a phone while a deployment runs', async ({ com
   const tile = page.locator('#card .needs')
   await expect(page.locator('#card .status .now')).toHaveText('Roll out')
   for (const name of ['Another answer', 'Later']) await expect(tile.getByRole('button', { name })).toBeInViewport({ ratio: WHOLE })
+  await expect(page.locator('#card .status .steps')).toBeHidden()
   await page.screenshot({ path: info.outputPath('answers.png') })
 })
