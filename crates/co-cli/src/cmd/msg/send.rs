@@ -129,7 +129,7 @@ impl Send {
             Some(merge) => {
                 let table = (mail.merges)()?;
                 let unnamed = Unnamed::of(&table, mail.github, &merge.pr, &text)?;
-                merge.unnamed = None;
+                merge.unnamed = unnamed.asked().map(|_| Vec::new());
                 Some(Landing {
                     tested_on: merge.tested_on.clone(),
                     method: match merge.joint {
