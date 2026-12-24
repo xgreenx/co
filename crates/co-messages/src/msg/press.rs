@@ -192,8 +192,8 @@ struct Step {
 }
 
 impl Pressing {
-    /// Where the button of `item` stands, GitHub asked; none for an item without one. A merge that a member holds can't be
-    /// pressed.
+    /// Where the button of `item` stands, GitHub asked; none for an item without one. A merge that a member holds, or whose
+    /// pull request conflicts with its base, can't be pressed.
     pub fn stand(&self, item: &Item) -> Result<Option<Stand>, NotPressed> {
         self.stand_by(item, |act| self.look(act))
     }
@@ -222,6 +222,7 @@ impl Pressing {
         }
         let names = self.staff.reach();
         let held = self.room.read(|mailroom| Self::held(mailroom, &names, item))?;
+        let held: Vec<String> = Self::conflict(&self.room, item).into_iter().chain(held).collect();
         Ok(match self.ready_or_not(item, look)? {
             Some(Stand::Ready(_)) if !held.is_empty() => Some(Stand::Stopped { why: held }),
             Some(Stand::Stopped { why }) => Some(Stand::Stopped {
@@ -243,6 +244,15 @@ impl Pressing {
             }
             stand => stand,
         })
+    }
+
+    /// Who mends the conflict of what `item` merges, as its button says it; none where none is known.
+    pub(super) fn conflict(room: &Room, item: &Item) -> Option<String> {
+        let Some(Act::Merge { pr, head, .. }) = &item.button else {
+            return None;
+        };
+        let by = room.mended_by(pr, head)?;
+        Some(format!("Conflict, {by} is fixing it."))
     }
 
     /// Why the members' holds keep `item` from being pressed, one line for each hold of what it merges. `names` were read
