@@ -32,12 +32,18 @@ fn plain_words_and_what_a_look_up_showed_leave() {
         "It is __shop.example__, says _@shopkeeper_.",
         "Look at chat.example/shop, or at shop.example/pay.",
         "At 12:30:45 it called std::fs::read.",
+        "1 + 200 is a sum, and so is 3+4.",
+        "可以。请在页面上取消链接。然后再试一次。",
+        "リンクは解除できます。もう一度お試しください。",
+        "请打开shop.example查看，或者问@shopkeeper吧。",
+        "可以。OK。可以。",
+        "shop.example에서 확인하세요.",
     ] {
         assert_eq!(stays(text), None, "{text}");
     }
 }
 
-/// Break: let what a look-up never showed pass, by any of the patterns.
+/// Break: let what a look-up never showed pass, by any of the patterns, or part no letters of two scripts.
 #[test]
 fn what_no_look_up_showed_stays() {
     for text in [
@@ -62,6 +68,18 @@ fn what_no_look_up_showed_stays() {
         "Its hash is 4b825dc642cb6eb9a060e54bf8d69288fbee4904.",
         "Pay to 4Nd1mBQtrMJVYVfKf2PJy9NZUZdTAsp7D4xWLs4gDB4T.",
         "The machine is 10.0.0.7.",
+        "Call +44 20 7946 0958.",
+        "Call + (44) 20-7946.0958.",
+        "请拨打+442079460958。",
+        "请打开evil\u{3002}example查看。",
+        "请打开evil.example查看。",
+        "请打开café\u{3002}example查看。",
+        "It is on пример\u{3002}рф now.",
+        "It is on evil\u{3002}рф now.",
+        "It is on 🍕\u{3002}example now.",
+        "请打开evil.中国查看。",
+        "请问@somebody吧。",
+        "钱包是0x1111111111111111111111111111111111111111。",
         "The machine is 10\u{3002}0\u{3002}0\u{3002}7.",
         "Send it to \u{FF10}\u{FF58}\u{FF11}\u{FF11}\u{FF11}\u{FF11}.",
         "The machine is fe80:0:0:0:1:2:3:4.",
