@@ -455,6 +455,7 @@ export function space(place, open, { bar, over, beside = [] }, lost, look = plai
     spread = shown.length ? now : undefined
     const radii = [...ORBITS.map(([name]) => name), null].map((name) => now.rings.get(name) ?? 0)
     floor.orbits(radii)
+    heaven.orbits?.(radii)
     const inner = Math.min(...radii.filter((radius) => radius > 0))
     laps = radii.map((radius) => (radius > 0 ? LAP * (radius / inner) ** 1.5 : LAP))
     outer = shown.some((task) => !task.orbit) ? radii[3] : radii[2]

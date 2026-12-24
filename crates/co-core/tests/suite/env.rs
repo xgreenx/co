@@ -3,7 +3,7 @@
 use std::collections::BTreeMap;
 use std::ffi::{OsStr, OsString};
 use std::os::unix::ffi::OsStrExt;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::Command as Spawn;
 use std::time::Duration;
 use std::{env, fs};
@@ -76,7 +76,8 @@ fn a_path_stays_as_it_is_where_no_tools_git_or_no_system_folder_stands() {
 }
 
 /// A company shim is no gh: its folder leaves the PATH of the gh co runs itself, and the search goes on to the program
-/// behind it. Break: taking any program of that name.
+/// behind it, or its bare name. Breaks: take any program of that name; answer the
+/// bare name always.
 #[test]
 fn a_company_shim_is_never_the_real_tool() {
     let dir = tempfile::tempdir().expect("a folder");
@@ -89,6 +90,12 @@ fn a_company_shim_is_never_the_real_tool() {
     let env = Env(BTreeMap::from([(OsString::from("PATH"), path)]));
 
     assert_eq!(env.which_real("gh", dir.path()), Some(bin.join("gh")));
+    assert_eq!(env.real_tool("gh", dir.path()), bin.join("gh"));
+    assert_eq!(
+        env.real_tool("git", dir.path()),
+        PathBuf::from("git"),
+        "none on this PATH"
+    );
     assert_eq!(env.real().0.get(OsStr::new("PATH")), Some(&bin.into_os_string()));
 }
 

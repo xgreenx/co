@@ -9,6 +9,8 @@ use serde::{Deserialize, Serialize};
 use crate::job::JobSpend;
 use crate::json::object;
 use crate::lines::Reader;
+use crate::mail::MessageNumber;
+use crate::refs::Words;
 use crate::spend::Spend;
 use crate::transcript::{AgentMeta, AgentRead, SessionGrowth, SessionRead};
 use crate::turn::Turn;
@@ -59,9 +61,9 @@ pub enum Entry {
     /// A closed turn.
     Turn(Turn),
     /// Messages a session's own `co msg send` reported sending.
-    Sent(Vec<String>),
+    Sent(Vec<MessageNumber>),
     /// Messages a session read: those its `co msg read` marked and those carried to it whole.
-    Read(Vec<String>),
+    Read(Vec<MessageNumber>),
     /// A turn a launcher recorded.
     Spend(Spend),
     /// A `co agent` job.
@@ -236,9 +238,9 @@ pub struct Log {
     /// Its closed turns.
     pub turns: Vec<Turn>,
     /// The messages its own sends reported.
-    pub sent: Vec<String>,
+    pub sent: Vec<MessageNumber>,
     /// The messages it read, by its own mark or carried to it.
-    pub read: Vec<String>,
+    pub read: Vec<MessageNumber>,
     /// The turns a launcher recorded.
     pub spends: Vec<Spend>,
     /// The `co agent` jobs.
@@ -261,17 +263,30 @@ impl Log {
         }
     }
 
-    /// Adds what a read added.
-    pub fn add(&mut self, entries: &[Entry]) {
+    /// Adds what a read added, the refs its turns name held in `words`.
+    pub fn add(&mut self, entries: &[Entry], words: &mut Words) {
         for entry in entries {
             match entry {
-                Entry::Turn(turn) => self.turns.push(turn.clone()),
-                Entry::Sent(sent) => self.sent.extend(sent.iter().cloned()),
-                Entry::Read(read) => self.read.extend(read.iter().cloned()),
+                Entry::Turn(turn) => {
+                    let mut turn = turn.clone();
+                    turn.share(words);
+                    self.turns.push(turn);
+                }
+                Entry::Sent(sent) => self.sent.extend(sent),
+                Entry::Read(read) => self.read.extend(read),
                 Entry::Spend(spend) => self.spends.push(spend.clone()),
                 Entry::Job(job) => self.jobs.push(job.clone()),
             }
         }
+    }
+
+    /// Gives back the room its lists hold past their ends: most logs never grow again.
+    pub fn trim(&mut self) {
+        self.turns.shrink_to_fit();
+        self.sent.shrink_to_fit();
+        self.read.shrink_to_fit();
+        self.spends.shrink_to_fit();
+        self.jobs.shrink_to_fit();
     }
 
     /// Its turns: the closed, then the open one.

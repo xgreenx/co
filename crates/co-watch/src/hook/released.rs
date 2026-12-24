@@ -18,13 +18,13 @@ impl Approved {
         let sha = sha.to_string();
         let mut approved = BTreeMap::new();
         for task in index.open() {
-            for given in &task.verdicts {
-                let verdict = &given.body;
+            for given in task.verdicts() {
+                let verdict = given.body;
                 if verdict.role == RELEASE_OPERATOR
                     && verdict.decision == Decision::Approve
                     && verdict.sha.as_ref() == Some(&sha)
                     && let Ok(Subject::Release(release)) = verdict.subject.parse()
-                    && let Some(linked) = Linked::of(task, task.member_id(&given.session), present)
+                    && let Some(linked) = Linked::of(task, task.member_id(given.session), present)
                 {
                     approved.insert(release, linked);
                 }

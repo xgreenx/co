@@ -11,6 +11,7 @@ use co_store::task::{Step, Turn, Who};
 use co_usage::document::TaskSpend;
 use co_usage::lines::Reader;
 use co_usage::log::Log as Read;
+use co_usage::refs::Words;
 use co_usage::{Ask, Document, JobSpend, Jobs, Places, Tally, Tokens};
 use indexmap::IndexMap;
 use jiff::Timestamp;
@@ -697,7 +698,7 @@ impl Reading for Read {
         let size = fs::metadata(path).map_or(0, |meta| meta.len());
         let grown = self.cursor.grow(path, size, piece, &mut Reader::default());
         self.cursor = grown.cursor;
-        self.add(&grown.entries);
+        self.add(&grown.entries, &mut Words::default());
     }
 
     fn read_on(&mut self, path: &Path, piece: u64) -> Vec<u64> {
@@ -716,7 +717,7 @@ impl Reading for Read {
 
     fn turns(&self) -> Vec<(Vec<String>, u64)> {
         self.every_turn()
-            .map(|turn| (turn.named.clone(), turn.total().input))
+            .map(|turn| (turn.named.iter().map(ToString::to_string).collect(), turn.total().input))
             .collect()
     }
 }
