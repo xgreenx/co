@@ -108,16 +108,14 @@ impl MadeUp {
         reader.read_exact(&mut body).expect("a body");
         let sent = String::from_utf8(body).expect("UTF-8");
         let asked = line.split_once("/api/").expect("a method").1.to_owned();
-        let Reply(status, header, body) = {
+        let reply = {
             let mut replies = replies.lock().expect("the replies");
-            let left = replies
-                .get_mut(asked.as_str())
-                .unwrap_or_else(|| panic!("no reply for {asked}"));
-            match left.len() {
+            replies.get_mut(asked.as_str()).map(|left| match left.len() {
                 1 => left[0],
                 _ => left.remove(0),
-            }
+            })
         };
+        let Reply(status, header, body) = reply.unwrap_or_else(|| panic!("no reply for {asked}"));
         hears
             .send(Request {
                 line,
