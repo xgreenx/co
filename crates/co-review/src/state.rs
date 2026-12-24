@@ -3,7 +3,7 @@
 
 use std::fmt;
 
-use co_core::{At, Decision, Group, PrState, PullRequestRef, Refusal, Verdict};
+use co_core::{At, Beginning as _, Decision, Group, PrState, PullRequestRef, Refusal, ShortSha as _, Verdict};
 use co_github::{Activity, Ci, GitHub, MergeState, MergeStatus, Note, RequiredChecks, RollupState};
 use co_ledger::needs::Blocked;
 use co_messages::queue::HeldPr;
@@ -86,8 +86,6 @@ impl Approved {
 }
 
 impl Standing {
-    /// How many characters of a sha a line names.
-    const SHORT: usize = 12;
     /// The most characters of a note's first line a line quotes; its link holds the rest.
     const QUOTED: usize = 200;
 
@@ -153,11 +151,6 @@ impl Standing {
         }
     }
 
-    /// The start of a sha.
-    fn short(sha: &str) -> String {
-        sha.chars().take(Self::SHORT).collect()
-    }
-
     /// The first line of `text` that says something, without control characters and cut at [`Self::QUOTED`].
     fn opening(text: &str) -> String {
         let line = text
@@ -165,11 +158,8 @@ impl Standing {
             .map(str::trim)
             .find(|line| !line.is_empty())
             .unwrap_or_default();
-        let mut shown: String = line.chars().filter(|c| !c.is_control()).take(Self::QUOTED).collect();
-        if line.chars().count() > Self::QUOTED {
-            shown.push('…');
-        }
-        shown
+        let shown: String = line.chars().filter(|c| !c.is_control()).collect();
+        shown.beginning(Self::QUOTED)
     }
 }
 
@@ -332,11 +322,7 @@ impl fmt::Display for State {
                     let role = called(role);
                     match sha == &ci.head {
                         true => writeln!(f, "- {role} {by}: {decision} at this head")?,
-                        false => writeln!(
-                            f,
-                            "- {role} {by}: {decision} at {}, not this head",
-                            Standing::short(sha)
-                        )?,
+                        false => writeln!(f, "- {role} {by}: {decision} at {}, not this head", sha.short_sha())?,
                     }
                 }
             }

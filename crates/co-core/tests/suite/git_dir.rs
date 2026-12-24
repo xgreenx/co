@@ -71,17 +71,18 @@ impl CommandRunner for Started {
     }
 }
 
-/// Y-h: the main checkout read from a folder of it and from a linked work tree is git's. Break: take the work tree's
+/// Y-h: the shared git folder read from a folder of the checkout and from a linked work tree is git's. Break: take the work tree's
 /// own git folder for the shared one, or stop at the first folder up instead of the nearest `.git`.
 #[test]
-fn the_main_checkout_is_gits_from_the_checkout_and_its_linked_work_tree() -> Outcome {
+fn the_shared_folder_is_gits_from_the_checkout_and_its_linked_work_tree() -> Outcome {
     let clone = Clone::open()?;
     let main = fs::canonicalize(clone.main())?;
     for folder in [clone.main().join("build/rust"), clone.main(), clone.tree()] {
-        let read = GitDir::of(&folder).ok_or("git files that answer")?.main_checkout();
+        let started = Started::default();
+        let read = GitDir::shared(&folder, &started)?;
         let common = PathBuf::from(folder.run(&["rev-parse", "--path-format=absolute", "--git-common-dir"]));
-        assert_eq!(Some(read.as_path()), common.parent(), "{}", folder.display());
-        assert_eq!(read, main, "{}", folder.display());
+        assert_eq!(read, common, "{}", folder.display());
+        assert_eq!(read, main.join(".git"), "{}", folder.display());
     }
     Ok(())
 }

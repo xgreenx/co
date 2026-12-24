@@ -7,7 +7,7 @@ use co_core::{EveryLine as _, Plan, Row};
 use co_github::github::GitHub;
 
 use crate::board::Links;
-use crate::called::called;
+use crate::called::{self, called};
 use crate::raised::TaskQuestions;
 use crate::roster::{Directory, DirectoryError};
 use crate::store::{Store, StoreError};
@@ -49,11 +49,9 @@ impl Page {
         }
         page += "members\n";
         for (role, names) in roles {
-            page += &format!(
-                "  {}: {}\n",
-                called(role),
-                names.into_iter().collect::<Vec<_>>().join(", ")
-            );
+            // The member that opened the task has its role's key for a name.
+            let names: Vec<String> = names.into_iter().map(|name| called(name).to_string()).collect();
+            page += &format!("  {}: {}\n", called(role), names.join(", "));
         }
         let links = github.map_or_else(Links::default, |github| Links::of(github, [task]));
         let open = links.open(task);
@@ -71,14 +69,14 @@ impl Page {
             page += &format!(
                 "  {} to {}: {}\n",
                 blocker.id,
-                blocker.to,
+                called(&blocker.to),
                 blocker.what().unwrap_or_default().every_line().join(" ")
             );
         }
         let rows = plan.open_rows();
         page += &format!("open rows, {}\n", rows.len());
         for row in rows {
-            page += &format!("  {}  {}\n", Row::cut(&row.label), row.owner);
+            page += &format!("  {}  {}\n", Row::cut(&row.label), called::row(&row.owner));
         }
         Ok(Page(page))
     }

@@ -687,11 +687,11 @@ pub struct Transcripts {
 impl Transcripts {
     /// Those of the members `store` names.
     pub(crate) fn of(company: &Company<'_>, store: &Store) -> Result<Transcripts, Refusal> {
-        let sessions = company.records_home()?.claude_sessions();
+        let home = company.records_home()?;
         let directory = Directory::load(store).map_err(|e| Refusal::new(format!("the members: {e}")))?;
         Ok(Transcripts {
-            projects: sessions.with_file_name("projects"),
-            members: directory.conversations(&SessionRecords(sessions)),
+            projects: home.claude_projects(),
+            members: directory.conversations(&SessionRecords(home.claude_sessions())),
         })
     }
 

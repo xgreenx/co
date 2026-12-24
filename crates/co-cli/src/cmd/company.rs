@@ -1127,7 +1127,7 @@ impl crate::Company<'_> {
 
     /// GitHub through the main checkout's own `gh`, never a member's shim, read as the App where it is installed.
     pub(crate) fn github(&self) -> Result<Gh, Refusal> {
-        Ok(Gh::new(self.real_tool("gh")?).reading_with(AppReads(self.build().clone())))
+        Ok(AppReads(self.build().clone()).github(self.real_tool("gh")?))
     }
 
     /// A checkout through the main checkout's own `git`, never a member's shim.

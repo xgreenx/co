@@ -190,9 +190,13 @@ impl Company {
         out
     }
 
-    /// Keeps each role's key that stands as a word in `text`, which `place` said.
+    /// Keeps each role's key that stands as a word in `text`, which `place` said. A card's file is named by the key, so
+    /// the path of a Markdown file is no such word.
     fn read(&mut self, place: &str, text: &str) {
-        let words: Vec<&str> = text.split(|c: char| !c.is_ascii_alphanumeric() && c != '-').collect();
+        let words = text.split_whitespace().filter(|word| !word.ends_with(".md"));
+        let words: Vec<&str> = words
+            .flat_map(|word| word.split(|c: char| !c.is_ascii_alphanumeric() && c != '-'))
+            .collect();
         for (key, _) in CALLED.iter().filter(|(key, _)| words.contains(key)) {
             let line = text.lines().find(|line| line.contains(key)).unwrap_or_default();
             self.faults.push(format!("{place}: {key:?} in {line:?}"));
