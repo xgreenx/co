@@ -6,7 +6,8 @@ use std::sync::{Mutex, PoisonError};
 use std::{fs, mem};
 
 use co_core::{
-    At, ChatMessage, ChatPerson, ChatTaskId, ChatWords, Chatted, Refusal, Replace as _, SlackSettings, TaskId,
+    Approvals, At, ChatMessage, ChatPerson, ChatTaskId, ChatWords, Chatted, Refusal, Replace as _, SlackSettings,
+    TaskId,
 };
 use co_slack::{Cancelled, Cancels, ChatTask, Handover, News, NewsId, NewsKind, TaskNews, TaskNewsKind};
 use jiff::{SignedDuration, Timestamp};
@@ -20,6 +21,9 @@ const FILE: &str = "slack.json";
 const VERSION: u32 = 1;
 /// How long an entry is kept that nothing waits for.
 const KEPT: SignedDuration = SignedDuration::from_hours(30 * 24);
+/// The highest number the count goes on from. No company reaches it, and what counts on from it ends far below
+/// [`u32::MAX`].
+const HIGHEST: u32 = u32::MAX / 2;
 /// The span whose tasks count against a day's.
 const DAY: SignedDuration = SignedDuration::from_hours(24);
 
@@ -82,6 +86,15 @@ pub struct Told {
     pub what: NewsKind,
 }
 
+/// What words are judged by.
+#[derive(Clone, Copy, Debug)]
+pub struct Terms<'t> {
+    /// Who may give tasks, how long one is, and how many a day has.
+    pub settings: &'t SlackSettings,
+    /// The patterns of a credential, which no task may hold.
+    pub approvals: &'t Approvals,
+}
+
 /// A task of the store that came from a chat.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Opened {
@@ -130,6 +143,11 @@ impl Handed {
         &self.cancelled
     }
 
+    /// Gives no number up to `last` from now on.
+    pub fn count_from(&mut self, last: u32) {
+        self.last = self.last.max(last);
+    }
+
     fn next(&mut self) -> ChatTaskId {
         let id = ChatTaskId::after(self.last);
         self.last = id.number();
@@ -152,16 +170,16 @@ impl Handed {
         self.task_in(&given.thread).map(|task| task.id)
     }
 
-    /// Takes `task` at `now`, or refuses it, by `settings` and the tasks that are `opened`. A message that came before
-    /// is answered as it was.
-    pub fn take(&mut self, task: &ChatTask, settings: &SlackSettings, opened: &[Opened], now: At) -> Handover {
+    /// Takes `task` at `now`, or refuses it, by `terms` and the tasks that are `opened`. A message that came before is
+    /// answered as it was.
+    pub fn take(&mut self, task: &ChatTask, terms: Terms<'_>, opened: &[Opened], now: At) -> Handover {
         if let Some(given) = self.given.iter().find(|given| given.message == task.message) {
             return given.answer.clone();
         }
         if opened.iter().any(|opened| opened.chatted.message == task.message) {
             return Handover::Taken;
         }
-        let answer = self.judge(task, settings, opened, now);
+        let answer = self.judge(task, terms, opened, now);
         let is_kept = matches!(answer, Handover::Taken | Handover::Added { .. });
         let id = self.next();
         self.given.push(Given {
@@ -176,9 +194,13 @@ impl Handed {
         answer
     }
 
-    fn judge(&self, task: &ChatTask, settings: &SlackSettings, opened: &[Opened], now: At) -> Handover {
+    fn judge(&self, task: &ChatTask, terms: Terms<'_>, opened: &[Opened], now: At) -> Handover {
+        let Terms { settings, approvals } = terms;
         if !task.by.gives_tasks(settings) {
             return Handover::NoRight;
+        }
+        if task.words.hold_secret(approvals) {
+            return Handover::Credential;
         }
         let most = settings.limits.task_characters.get();
         if task.words.characters() > most {
@@ -315,10 +337,15 @@ impl Handed {
     }
 
     /// The news after `after`, once each thing that `happened` within [`KEPT`] of `now` has its number. What is older has
-    /// none, so nothing that was let go is told again.
+    /// none, so nothing that was let go is told again. An `after` that was never given here comes from a file that is
+    /// gone: the count goes on from it, and what that file held is told once more rather than never.
     pub fn tell(&mut self, happened: &[Happened], after: Option<NewsId>, now: At) -> Vec<News> {
         let old = |at: At| Timestamp::from(at) + KEPT < Timestamp::from(now);
         self.told.retain(|told| !old(told.at));
+        let heard = after.and_then(|after| u32::try_from(after.0).ok());
+        if let Some(heard) = heard.filter(|heard| *heard <= HIGHEST) {
+            self.count_from(heard);
+        }
         for Happened { place, at, news } in happened.iter().filter(|happened| !old(happened.at)) {
             if self.told.iter().all(|told| told.place.as_ref() != Some(place)) {
                 self.announce(NewsKind::Task(news.clone()), Some(place.clone()), *at);

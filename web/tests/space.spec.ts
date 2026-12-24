@@ -728,6 +728,93 @@ for (const { kept, gold } of [
   })
 }
 
+// Breaks: have `passes()` in tint.js make new uniforms in place of the old: the shaders keep the old ones. Leave out the
+// line on `:popover-open` in hands.js: in Safari the panel stays.
+test('a press in the look changes the sun at once, and the choice stays', async ({ company, page }, info) => {
+  await company.open()
+  await enter(page, true)
+  await page.getByRole('button', { name: 'Look', exact: true }).click()
+  const suns = page.getByRole('group', { name: 'Sun' })
+  await expect(suns.getByRole('button', { name: 'Blue' })).toHaveAttribute('aria-pressed', 'true')
+  await suns.getByRole('button', { name: 'Gold' }).click()
+  await page.screenshot({ path: info.outputPath('look.png') })
+  await page.keyboard.press('Escape')
+  await expect(suns).toBeHidden()
+  await expect.poll(async () => {
+    const { red, blue, light } = await hue(page)
+    return light > 300 && red > 1.1 && blue < 1
+  }).toBe(true)
+  await page.reload()
+  await page.getByRole('button', { name: 'Look', exact: true }).click()
+  await expect(suns.getByRole('button', { name: 'Gold' })).toHaveAttribute('aria-pressed', 'true')
+})
+
+// Breaks: leave `now.self` out of `step()` in chooser.js, or `still`; or call `changed()` there each time: an open page
+// that nobody looks at then never comes to rest.
+test('colours change by themselves only once asked, and never where less motion is wanted', async ({ company, page }) => {
+  await company.open()
+  const kept = await page.evaluate(async () => {
+    const file = '/space/look/chooser.js'
+    const { chooser }: typeof import('../space/look/chooser.js') = await import(file)
+    const bar = document.body.appendChild(document.createElement('div'))
+    let touches = 0
+    const one = chooser(bar, () => touches++)
+    const now = () => {
+      const { sky, sun } = JSON.parse(localStorage.getItem('space-colours') ?? '{"sky":"blue","sun":"blue"}')
+      return `${sky} ${sun}`
+    }
+    one.step(500, false)
+    const unasked = now()
+    ;[...document.querySelectorAll('button')].find((button) => button.textContent === 'Change by itself')!.click()
+    one.step(500, true)
+    const calm = now()
+    one.step(1, false)
+    return { unasked, calm, asked: now(), touches }
+  })
+  expect(kept).toMatchObject({ unasked: 'blue blue', calm: 'blue blue', touches: 0 })
+  expect(kept.asked).not.toContain('blue')
+})
+
+// Break: leave `pass?.to(1)` out of `close()` in chooser.js: the light stops half way.
+test('a space closed while its colours change keeps the ones chosen', async ({ company, page }) => {
+  await company.open()
+  const { closed, chosen } = await page.evaluate(async () => {
+    const files = ['chooser', 'tint', 'colours'].map((name) => import(`/space/look/${name}.js`))
+    const [{ chooser }, { tint }, { SUNS }] = await Promise.all(files)
+    const one = chooser(document.body.appendChild(document.createElement('div')), () => {})
+    document.querySelector<HTMLElement>('[aria-label=Sun] button:nth-of-type(2)')!.click()
+    one.step(0.4, false)
+    one.close()
+    const { sun } = JSON.parse(localStorage.getItem('space-colours')!)
+    return { closed: tint.light.value.toArray() as number[], chosen: SUNS[sun].light as number[] }
+  })
+  chosen.forEach((part, i) => expect(closed[i]).toBeCloseTo(part))
+})
+
+// Break: give the bar's buttons their wide ends again in space.css.
+test('the bar with the look in it stays one row', async ({ company, page }) => {
+  await company.open()
+  await enter(page)
+  await expect(page.locator('#rest')).toContainText('Read at')
+  const bar = (await page.locator('#rest').boundingBox())!
+  const button = (await page.getByRole('button', { name: 'Look', exact: true }).boundingBox())!
+  expect(bar.height).toBeLessThan(button.height * 1.5)
+})
+
+// Break: leave out the listener for a click on `opener` in chooser.js: the menu stays over the space.
+test('in a narrow window the look leaves two thirds of the space to see', async ({ company, page }, info) => {
+  await page.setViewportSize({ width: 390, height: 700 })
+  await company.open()
+  await page.locator('#more').click()
+  await page.getByRole('button', { name: 'In 3D' }).click()
+  await page.getByRole('button', { name: 'Look', exact: true }).click()
+  await expect(page.getByRole('button', { name: 'Whole space' })).toBeHidden()
+  for (const name of ['Emerald', 'Jade', 'Change by itself']) await expect(page.getByRole('button', { name })).toBeInViewport({ ratio: 1 })
+  expect((await page.locator('.space-look').boundingBox())!.height).toBeLessThan(700 / 3)
+  await page.getByRole('button', { name: 'Emerald' }).click()
+  await page.screenshot({ path: info.outputPath('phone.png') })
+})
+
 test('the words are read over the brightest cloud', async ({ company, page }) => {
   await company.open()
   await enter(page)

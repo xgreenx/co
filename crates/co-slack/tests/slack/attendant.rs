@@ -484,6 +484,7 @@ fn what_passes_the_door_reads_as_it_was_written() -> serde_json::Result<()> {
         Handover::Taken,
         Handover::Added { id },
         Handover::Added { id: None },
+        Handover::Credential,
         Handover::TooLong { most: 9 },
     ] {
         assert_eq!(

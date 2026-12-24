@@ -6,7 +6,7 @@ use std::str::FromStr;
 use serde::{Deserialize, Serialize};
 
 use crate::at::At;
-use crate::config::{SlackConversation, SlackPerson, SlackTime};
+use crate::config::{Approvals, SlackConversation, SlackPerson, SlackTime};
 use crate::line::WrittenOut;
 use crate::text::EveryLine as _;
 
@@ -147,6 +147,11 @@ impl ChatWords {
     /// How many characters they have.
     pub fn characters(&self) -> usize {
         self.0.chars().count()
+    }
+
+    /// Whether `approvals` finds a credential in them.
+    pub fn hold_secret(&self, approvals: &Approvals) -> bool {
+        approvals.split_secret(&self.0).is_some()
     }
 }
 

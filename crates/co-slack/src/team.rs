@@ -62,6 +62,8 @@ pub enum Handover {
     Over,
     /// Whoever wrote them may give no task there.
     NoRight,
+    /// They hold a credential, so none of them is kept.
+    Credential,
     /// They are too long for a task.
     TooLong {
         /// The most characters of one.

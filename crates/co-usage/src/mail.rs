@@ -1,12 +1,14 @@
 //! `co`'s message log, folded as it grows: each message's sender, the members that marked it read, and what its text
 //! names with whom it reached, by the message's number.
 
+use std::borrow::Cow;
 use std::collections::{BTreeMap, HashMap};
 use std::fs;
 use std::path::Path;
 use std::str::FromStr;
 
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
+use thiserror::Error;
 
 use crate::json::object;
 use crate::lines::Reader;
@@ -75,20 +77,36 @@ impl Interner {
     }
 }
 
-/// A message id's number, without the `M-` and the zeros before it.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-struct Number(u64);
+/// A message id's number, without the `M-` and the zeros before it; kept on disk as the id.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(try_from = "Cow<'_, str>", into = "String")]
+pub struct MessageNumber(u64);
 
 /// A text that is no message id.
-#[derive(Debug)]
-struct NoMessageId;
+#[derive(Debug, Error)]
+#[error("no message id")]
+pub struct NoMessageId;
 
-impl FromStr for Number {
+impl FromStr for MessageNumber {
     type Err = NoMessageId;
 
-    fn from_str(id: &str) -> Result<Number, NoMessageId> {
+    fn from_str(id: &str) -> Result<MessageNumber, NoMessageId> {
         let digits = id.strip_prefix("M-").ok_or(NoMessageId)?;
-        digits.parse().map(Number).map_err(|_| NoMessageId)
+        digits.parse().map(MessageNumber).map_err(|_| NoMessageId)
+    }
+}
+
+impl TryFrom<Cow<'_, str>> for MessageNumber {
+    type Error = NoMessageId;
+
+    fn try_from(id: Cow<'_, str>) -> Result<MessageNumber, NoMessageId> {
+        id.parse()
+    }
+}
+
+impl From<MessageNumber> for String {
+    fn from(number: MessageNumber) -> String {
+        format!("M-{:04}", number.0)
     }
 }
 
@@ -99,9 +117,9 @@ pub struct Mail {
     read: BTreeMap<String, u64>,
     members: Interner,
     names: Interner,
-    senders: HashMap<Number, u32>,
-    readers: HashMap<Number, Readers>,
-    named: HashMap<Number, Named>,
+    senders: HashMap<MessageNumber, u32>,
+    readers: HashMap<MessageNumber, Readers>,
+    named: HashMap<MessageNumber, Named>,
 }
 
 /// What a message's text names, and the members it reached.
@@ -158,7 +176,7 @@ impl Mail {
         };
         match line {
             Line::Sent { id, sender, to, text } => {
-                let Ok(number) = id.parse::<Number>() else {
+                let Ok(number) = id.parse::<MessageNumber>() else {
                     return;
                 };
                 let sender = self.members.id(sender);
@@ -170,7 +188,7 @@ impl Mail {
                 }
             }
             Line::Read { id, reader } => {
-                let Ok(number) = id.parse::<Number>() else {
+                let Ok(number) = id.parse::<MessageNumber>() else {
                     return;
                 };
                 let reader = self.members.id(reader);
@@ -189,14 +207,14 @@ impl Mail {
     }
 
     /// Who sent message `id`.
-    pub fn sender(&self, id: &str) -> Option<&str> {
-        let member = self.senders.get(&id.parse().ok()?)?;
+    pub fn sender(&self, id: MessageNumber) -> Option<&str> {
+        let member = self.senders.get(&id)?;
         self.members.text(*member)
     }
 
     /// The one member that marked message `id` read; none when none or several did.
-    pub fn only_reader(&self, id: &str) -> Option<&str> {
-        match self.readers.get(&id.parse().ok()?)? {
+    pub fn only_reader(&self, id: MessageNumber) -> Option<&str> {
+        match self.readers.get(&id)? {
             Readers::One(member) => self.members.text(*member),
             Readers::Several => None,
         }
@@ -205,7 +223,11 @@ impl Mail {
     /// What message `id`'s text names, when it reached one of `members`: a launcher records the tasks of its turns
     /// only by the messages that summoned them.
     pub fn named(&self, id: &str, members: &[&str]) -> Vec<String> {
-        let Some(named) = id.parse().ok().and_then(|number: Number| self.named.get(&number)) else {
+        let Some(named) = id
+            .parse()
+            .ok()
+            .and_then(|number: MessageNumber| self.named.get(&number))
+        else {
             return Vec::new();
         };
         let reached = named.to.iter().any(|member| {

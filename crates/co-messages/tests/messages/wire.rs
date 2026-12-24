@@ -6,7 +6,6 @@ use co_fixtures::member_name;
 use co_messages::envelope::{Arrived, Kind, MessageId, Outgoing, ReadRoute};
 use co_messages::messages::record::{MeetingId, Wake};
 use co_messages::queue::{Item, OpenRoute};
-use serde_json::Value;
 
 #[test]
 fn what_a_wait_receives_has_no_body() {
@@ -28,7 +27,7 @@ fn a_request_names_its_route_and_no_sender() {
     };
     let written = serde_json::to_string(&request).unwrap_or_else(|e| panic!("{e}"));
     assert_eq!(written, r#"{"route":"msg.read","ask":["M-0001"]}"#);
-    let refused: Reply<Value> =
+    let refused: Reply<String> =
         serde_json::from_str(r#"{"refused": "no such route"}"#).unwrap_or_else(|e| panic!("{e}"));
     assert_eq!(refused, Reply::Refused("no such route".into()));
 }
@@ -74,8 +73,8 @@ fn a_send_names_what_it_asks_of_its_recipients() {
         (Kind::Offer, "offer"),
     ] {
         assert_eq!(
-            serde_json::to_value(kind).unwrap_or_else(|e| panic!("{e}")),
-            Value::from(text)
+            serde_json::to_string(&kind).unwrap_or_else(|e| panic!("{e}")),
+            format!("\"{text}\"")
         );
     }
 }
