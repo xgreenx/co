@@ -106,12 +106,12 @@ impl Desk {
     }
 
     /// The daemon started anew on the same file.
-    fn restart(&mut self) {
+    pub(crate) fn restart(&mut self) {
         self.page = page(self.file(), &self.clock, &self.office, self.office.clone());
     }
 
     /// Does `during` while the file can't be written: its folder is away.
-    fn unwritable<T>(&self, during: impl FnOnce(&SignIns) -> T) -> T {
+    pub(crate) fn unwritable<T>(&self, during: impl FnOnce(&SignIns) -> T) -> T {
         let away = self.folder.path().with_extension("away");
         fs::rename(self.folder.path(), &away).expect("the folder goes");
         let did = during(&self.page);
@@ -489,6 +489,7 @@ fn what_ends_holds_at_once_and_is_written_once_the_file_can_be() {
 
         assert_eq!(look(&desk), None, "{at}");
         let before = desk.page.list(&asking(BOSS)).expect("the list");
+        desk.page.tend();
         desk.restart();
         assert_eq!(
             desk.page.list(&asking(BOSS)).expect("the list"),

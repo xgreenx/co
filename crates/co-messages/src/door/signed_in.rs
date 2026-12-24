@@ -519,14 +519,19 @@ impl SignIns {
         }
     }
 
-    /// The state, once more written where the file lacks something of it.
     fn state(&self) -> Result<MutexGuard<'_, State>, SignInError> {
-        let state = self.state.as_ref().map_err(|why| DoorError::Unread(why.clone()))?;
-        let mut state = state.lock().whole();
+        match &self.state {
+            Ok(state) => Ok(state.lock().whole()),
+            Err(why) => Err(DoorError::Unread(why.clone()).into()),
+        }
+    }
+
+    /// Writes once more what the file lacks.
+    pub fn tend(&self) {
+        let Ok(mut state) = self.state() else { return };
         if state.unwritten {
             state.unwritten = self.write(&state.file).is_err();
         }
-        Ok(state)
     }
 
     /// The state for what came by `way`. Over the internet there is none while the page is closed.
@@ -574,7 +579,7 @@ impl SignIns {
     }
 
     /// Puts `file` in `state`, then writes it: what ends does so on a disk that takes no write too. What is not
-    /// written is tried again at each look.
+    /// written [`SignIns::tend`] tries again.
     fn end_with(&self, state: &mut State, file: File) -> Result<(), SignInError> {
         state.file = file;
         let written = self.write(&state.file);

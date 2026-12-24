@@ -264,7 +264,10 @@ impl Takes {
     fn tend(&self) {
         match self {
             Takes::All(presses) => presses.tend(),
-            Takes::Words(alone) => alone.words.tend(),
+            Takes::Words(alone) => {
+                alone.door.tend();
+                alone.words.tend();
+            }
         }
     }
 
