@@ -11,6 +11,7 @@ use co_core::{Command, CommandRunner, Env, ProgramFile, RunError};
 use co_messages::messages::record::Wake;
 use jiff::{Span, SpanRelativeTo, Timestamp};
 use serde::{Deserialize, Serialize};
+use toml::de::Error as TomlError;
 
 use crate::duty::{Duty, RETRY, Tell};
 
@@ -90,7 +91,7 @@ pub enum ChecksFileError {
         /// The file.
         path: PathBuf,
         /// Why.
-        source: toml::de::Error,
+        source: TomlError,
     },
     /// Two checks share a name, and one's run would count as the other's.
     #[error("{path}: two checks are named {name}")]

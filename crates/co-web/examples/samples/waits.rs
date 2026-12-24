@@ -181,6 +181,7 @@ pub(crate) fn sample() -> Outcome<OnOwner> {
         clock.clone(),
     );
     let route = OwnerWaits {
+        store: company.store(),
         buttons: Some(company.buttons(&room)?),
         room,
         words: Arc::new(words),

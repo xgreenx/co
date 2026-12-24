@@ -13,12 +13,13 @@ use std::time::Duration;
 
 use co_core::{Clock, CommandRunner, DockerRules, Home, MANAGER, MemberName, Refusal, TaskId};
 use co_docker::{
-    AskExtend, AskHold, Container, Docker, DoneRoute, Due, ExtendRoute, Held, Hold, HoldRoute, Holder, Holds,
-    LookRoute, Machine, NotHeld, Power, Stands,
+    AskExtend, AskHold, Because, Container, Docker, DoneRoute, Due, ExtendRoute, Given, Held, Hold, HoldRoute, Holder,
+    Holds, LookRoute, Machine, NotHeld, OwnersMachine, Power, Stands, Wish,
 };
 use co_messages::answer::Answer;
 use co_messages::envelope::Asking;
 use co_messages::messages::record::Wake;
+use co_messages::messages::room::Part;
 use co_messages::msg::notices::WatcherSends;
 use co_messages::send::Secrets;
 use co_store::roster::Roster;
@@ -73,15 +74,15 @@ struct Kept {
     on_since: Option<Timestamp>,
 }
 
-/// What a member asks, and where its answer goes.
+/// What a member asks, and where its answer goes; or what the owner does, who reads the answer in how it stands.
 enum Asked {
     Hold(MemberName, AskHold, Sender<Result<Held, NotHeld>>),
     Extend(MemberName, AskExtend, Sender<Result<Timestamp, NotHeld>>),
     Done(MemberName, TaskId, Sender<Result<bool, NotHeld>>),
+    Wish(Wish),
 }
 
 /// What the thread shares with who asks.
-#[derive(Default)]
 struct Desk {
     asked: Mutex<VecDeque<Asked>>,
     stands: Mutex<Stands>,
@@ -122,11 +123,6 @@ pub struct DockerDesk {
 }
 
 impl DockerDesk {
-    /// How the machine stands. It waits for no start and no stop.
-    pub fn stands(&self) -> Stands {
-        self.desk.stands().clone()
-    }
-
     /// Refused for a task that is not open, and for a reason that holds a credential: every member reads it.
     fn check(&self, ask: &AskHold) -> Result<(), Refusal> {
         let task = self.store.load(ask.task.as_str())?;
@@ -149,9 +145,23 @@ impl DockerDesk {
 
     fn put<T>(&self, asked: impl FnOnce(Sender<Result<T, NotHeld>>) -> Asked) -> Result<Coming<T>, Refusal> {
         let (answer, answered) = mpsc::channel();
-        self.desk.asked().push_back(asked(answer));
-        self.bell.send(Input::News).map_err(|_| Coming::<T>::gone())?;
+        self.ring(asked(answer))?;
         Ok(Coming(answered))
+    }
+
+    fn ring(&self, asked: Asked) -> Result<(), Refusal> {
+        self.desk.asked().push_back(asked);
+        self.bell.send(Input::News).map_err(|_| Coming::<()>::gone())
+    }
+}
+
+impl OwnersMachine for DockerDesk {
+    fn stands(&self) -> Stands {
+        self.desk.stands().clone()
+    }
+
+    fn wish(&self, wish: Wish) -> Result<(), Refusal> {
+        self.ring(Asked::Wish(wish))
     }
 }
 
@@ -192,7 +202,10 @@ impl DockerKeep {
     pub fn start(keeping: Keeping) -> io::Result<DockerKeep> {
         let (bell, heard) = mpsc::channel();
         let desk = DockerDesk {
-            desk: Arc::default(),
+            desk: Arc::new(Desk {
+                asked: Mutex::default(),
+                stands: Mutex::new(Given::from(&keeping.rules).into()),
+            }),
             bell: bell.clone(),
             store: Arc::clone(&keeping.store),
             secrets: Arc::clone(&keeping.secrets),
@@ -232,6 +245,8 @@ struct Keeper {
     power: Power,
     /// When a stop that failed is tried again; none while none failed.
     again: Option<Timestamp>,
+    /// Why the owner's last wish came to nothing.
+    refused: Option<String>,
 }
 
 impl Keeper {
@@ -244,6 +259,7 @@ impl Keeper {
             file: None,
             power: Power::Unknown,
             again: None,
+            refused: None,
         };
         keeper.open();
         keeper
@@ -356,19 +372,25 @@ impl Keeper {
         }
     }
 
-    /// Saves the holds and shows how the machine stands.
+    /// Saves the holds and shows how the machine stands; the owner's page hears of what changed.
     fn publish(&mut self, off_at: Option<Timestamp>) {
         if let Some(file) = &mut self.file
             && let Err(error) = file.save(&self.kept)
         {
             tracing::error!(%error, "docker: the holds did not save");
         }
-        *self.desk.stands() = Stands {
+        let stands = Stands {
             power: self.power,
             on_since: self.kept.on_since,
             holds: self.kept.holds.all().to_vec(),
             off_at,
+            refused: self.refused.clone(),
+            given: Given::from(&self.keeping.rules),
         };
+        let before = std::mem::replace(&mut *self.desk.stands(), stands.clone());
+        if before != stands {
+            self.keeping.sends.room.moved(Part::Disk);
+        }
     }
 
     fn remind(&self, due: &Due) {
@@ -437,7 +459,10 @@ impl Keeper {
         for asked in waiting {
             let answered = match asked {
                 Asked::Hold(name, ask, answer) => {
-                    let held = self.hold(name, ask, ready);
+                    let AskHold { task, because, span } = ask;
+                    let held = self
+                        .may_run()
+                        .and_then(|()| self.hold(Holder::Member { name, task }, Some(because), span, ready));
                     given |= held.is_ok();
                     answer.send(held).is_ok()
                 }
@@ -448,6 +473,10 @@ impl Keeper {
                 Asked::Done(name, task, answer) => {
                     let had = self.kept.holds.done(&Holder::Member { name, task });
                     answer.send(Ok(had)).is_ok()
+                }
+                Asked::Wish(wish) => {
+                    given |= self.wish(wish, ready);
+                    true
                 }
             };
             if !answered {
@@ -476,17 +505,34 @@ impl Keeper {
         Ok(self.kept.holds.extend(holder, span, (now, rules))?)
     }
 
-    fn hold(&mut self, name: MemberName, ask: AskHold, ready: bool) -> Result<Held, NotHeld> {
-        self.may_run()?;
-        let holder = Holder::Member { name, task: ask.task };
+    /// Does what the owner wants, under a stop of all work too: that one is the owner's own. Whether it holds the
+    /// machine.
+    fn wish(&mut self, wish: Wish, ready: bool) -> bool {
+        self.refused = None;
+        let held = match wish {
+            Wish::Hold => self.hold(Holder::Owner, None, None, ready).map(|_| true),
+            Wish::Done => {
+                self.kept.holds.done(&Holder::Owner);
+                Ok(false)
+            }
+        };
+        let gave = matches!(held, Ok(true));
+        self.refused = held.err().map(|refused| refused.to_string());
+        gave
+    }
+
+    fn hold(
+        &mut self,
+        holder: Holder,
+        because: Option<Because>,
+        span: Option<SignedDuration>,
+        ready: bool,
+    ) -> Result<Held, NotHeld> {
         let now = self.now();
         let rules = &self.keeping.rules;
-        let span = ask.span.unwrap_or(rules.longest);
+        let span = span.unwrap_or(rules.longest);
         let had = self.kept.holds.all().iter().any(|hold| hold.holder == holder);
-        let until = self
-            .kept
-            .holds
-            .hold(holder.clone(), Some(ask.because), span, (now, rules))?;
+        let until = self.kept.holds.hold(holder.clone(), because, span, (now, rules))?;
         // The last look may have failed, and a machine can go off without a word.
         self.look();
         if self.power == Power::Off {
@@ -502,6 +548,7 @@ impl Keeper {
         }
         match Docker::of_machine(&self.machine()).running() {
             Ok(ids) => {
+                self.refused = None;
                 let running = self.described(&ids);
                 Ok(Held {
                     until,

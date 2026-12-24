@@ -2,8 +2,6 @@
 //! Each parses only in the spelling the store gives it, so a text over the socket cannot name a folder under another
 //! spelling.
 
-use std::fmt;
-use std::str::FromStr;
 use std::sync::LazyLock;
 
 use regex::Regex;
@@ -82,40 +80,10 @@ macro_rules! checked_id {
             }
         }
 
-        impl FromStr for $id {
-            type Err = IdError;
-
-            fn from_str(text: &str) -> Result<$id, IdError> {
-                if $pattern.is_match(text) {
-                    Ok($id(text.to_owned()))
-                } else {
-                    Err(IdError {
-                        what: $what,
-                        text: text.to_owned(),
-                    })
-                }
-            }
-        }
-
-        impl TryFrom<String> for $id {
-            type Error = IdError;
-
-            fn try_from(text: String) -> Result<$id, IdError> {
-                text.parse()
-            }
-        }
-
-        impl From<$id> for String {
-            fn from(id: $id) -> String {
-                id.0
-            }
-        }
-
-        impl fmt::Display for $id {
-            fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-                f.write_str(&self.0)
-            }
-        }
+        crate::checked_text!($id, |text| $pattern.is_match(text), IdError, |text| IdError {
+            what: $what,
+            text
+        });
     };
 }
 

@@ -2,7 +2,6 @@
 
 use std::collections::BTreeMap;
 use std::ops::Deref;
-use std::str::FromStr;
 
 use serde::{Deserialize, Serialize};
 
@@ -124,27 +123,16 @@ impl TryFrom<Written> for SignIn {
     }
 }
 
-impl FromStr for HttpsAddress {
-    type Err = SiteError;
-
-    fn from_str(text: &str) -> Result<HttpsAddress, SiteError> {
+crate::checked_text!(
+    HttpsAddress,
+    |text| {
         let plain = |byte: u8| byte.is_ascii_alphanumeric() || b"-._~/:%".contains(&byte);
         let rest = text.strip_prefix("https://");
-        match rest.is_some_and(|rest| rest.starts_with(|c: char| c.is_ascii_alphanumeric()) && rest.bytes().all(plain))
-        {
-            true => Ok(HttpsAddress(text.to_owned())),
-            false => Err(SiteError::Address(text.to_owned())),
-        }
-    }
-}
-
-impl TryFrom<String> for HttpsAddress {
-    type Error = SiteError;
-
-    fn try_from(text: String) -> Result<HttpsAddress, SiteError> {
-        text.parse()
-    }
-}
+        rest.is_some_and(|rest| rest.starts_with(|c: char| c.is_ascii_alphanumeric()) && rest.bytes().all(plain))
+    },
+    SiteError,
+    SiteError::Address
+);
 
 impl Deref for HttpsAddress {
     type Target = str;

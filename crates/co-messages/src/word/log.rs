@@ -1,11 +1,12 @@
 //! The file the owner's words are kept in, one JSON line each, in the order said.
 
-use std::fs::{DirBuilder, File, OpenOptions};
+use std::fs::{File, OpenOptions};
 use std::io::{self, BufRead, BufReader, Write};
-use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
+use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
 
 use co_core::WordId;
+use co_sys::OwnFolder as _;
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
@@ -89,11 +90,7 @@ impl Log {
             path: path.clone(),
             source,
         };
-        DirBuilder::new()
-            .recursive(true)
-            .mode(0o700)
-            .create(folder)
-            .map_err(io)?;
+        folder.make_own().map_err(io)?;
         let file = OpenOptions::new()
             .read(true)
             .append(true)

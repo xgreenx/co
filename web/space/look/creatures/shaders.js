@@ -151,7 +151,7 @@ vec3 raised(vec3 n, float h, float by) {
 }
 // Plates in rows, each with its rear edge over the next: x is the height, y the flesh that shows between them.
 vec2 plates(vec2 q) {
-  float c = fract(q.x) - .5, f = fract(q.y + c * c * 1.5), side = smoothstep(.50, .41, abs(c));
+  float c = fract(q.x) - .5, f = fract(q.y + c * c * 1.5), side = 1. - smoothstep(.41, .50, abs(c));
   return vec2(
     smoothstep(0., .10, f) * (1. - smoothstep(.93, 1., f)) * (.30 + .70 * f * f) * side,
     max(1. - smoothstep(.03, .20, f), (1. - side) * .8)
@@ -212,7 +212,7 @@ void main() {
     // Whole along the edge; a few meshes are gone in the middle.
     float most =
       .26 * smoothstep(.12, .30, S.x) * smoothstep(.74, .58, S.x) * smoothstep(.12, .30, what.y) *
-      smoothstep(.86, .72, what.y);
+      (1. - smoothstep(.72, .86, what.y));
 #else
     float most = .10 + .30 * S.x * smoothstep(.15, .8, what.y);
 #endif
@@ -393,7 +393,7 @@ void main() {
     if (q.z == 0.) continue;
     float d = length(p - q.xy), r = abs(q.z);
     a +=
-      q.z > 0. ? smoothstep(r, r * .45, d) + .20 * exp(-d * d / (r * r) * .8) : smoothstep(.17, .05, abs(d - r)) * .8;
+      q.z > 0. ? (1. - smoothstep(r * .45, r, d)) + .20 * exp(-d * d / (r * r) * .8) : (1. - smoothstep(.05, .17, abs(d - r))) * .8;
   }
   gl_FragColor = vec4(vec3(1., .93, .82) * min(a, 1.) * (.30 + .62 * light) * seen, 0.);
 }

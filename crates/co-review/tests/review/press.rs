@@ -227,7 +227,7 @@ fn what_stops_a_merge_is_read_before_an_approval() -> Outcome {
 fn an_approval_says_who_holds_the_request_or_that_nobody_can_tell() -> Outcome {
     let desk = Desk::open()?;
     let says = |text: &str| -> Outcome<bool> {
-        let shown = desk.ready(&github(), &approval()?)?;
+        let shown = desk.ready(&joining(&[])?, &approval()?)?;
         Ok(shown.notes.iter().any(|note| note.contains(text)))
     };
     assert!(!says("holds")?);

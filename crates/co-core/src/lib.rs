@@ -19,6 +19,7 @@ mod config;
 pub mod daemon;
 pub mod details;
 mod event;
+mod file_stamp;
 mod git_dir;
 mod globs;
 mod home;
@@ -51,6 +52,7 @@ mod text;
 mod tool_use;
 mod verdict;
 mod way;
+mod written;
 
 pub use at::{At, AtError};
 pub use chat::{ChatMessage, ChatPerson, ChatRecord, ChatRecordError, ChatStep, ChatWords};
@@ -64,6 +66,7 @@ pub use event::{
     ReposRemoved, Resolved, Resumed, RouteName, Routed, RunGranted, Scope, Standing, StepTaken, Tags, Taken, Trigger,
     Unassigned, Unplaced, Verdict, WindowGranted, json_lines,
 };
+pub use file_stamp::FileStamp;
 pub use git_dir::GitDir;
 pub use globs::Globs;
 pub use home::Home;
@@ -98,7 +101,7 @@ pub use sha::{NotASha, Sha};
 pub use staff::{StaffList, StaffRoute, StaffRow};
 pub use subject::{PullRequestRef, PushRef, ReleaseRef, Repo, RepoError, RunRef, Subject, SubjectError};
 pub use template::{Template, TemplateError};
-pub use text::{EveryLine, Fold, LONGEST_TEXT, OneLine, STOPWORDS, TooLong};
+pub use text::{EveryLine, Fold, Headed, Hex, LONGEST_TEXT, OneLine, STOPWORDS, TooLong};
 pub use tool_use::ToolUseId;
 pub use verdict::VerdictText;
 pub use way::{EachWay, Way};

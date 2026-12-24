@@ -3,6 +3,7 @@
 use std::fmt;
 use std::str::FromStr;
 
+use co_core::Hex as _;
 use serde::{Deserialize, Serialize};
 
 /// A Claude Code session id: the uuid that names the session's transcript, `<id>.jsonl`. In JSON it is that string,
@@ -32,9 +33,10 @@ impl FromStr for SessionId {
         const GROUPS: [usize; 5] = [8, 4, 4, 4, 12];
         let groups: Vec<&str> = text.split('-').collect();
         let shaped = groups.len() == GROUPS.len()
-            && groups.iter().zip(GROUPS).all(|(group, len)| {
-                group.len() == len && group.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
-            });
+            && groups
+                .iter()
+                .zip(GROUPS)
+                .all(|(group, len)| group.len() == len && group.is_hex());
         if shaped {
             Ok(Self(text.to_owned()))
         } else {
@@ -43,19 +45,7 @@ impl FromStr for SessionId {
     }
 }
 
-impl TryFrom<String> for SessionId {
-    type Error = SessionIdError;
-
-    fn try_from(text: String) -> Result<Self, Self::Error> {
-        text.parse()
-    }
-}
-
-impl From<SessionId> for String {
-    fn from(id: SessionId) -> String {
-        id.0
-    }
-}
+co_core::as_text!(SessionId);
 
 impl fmt::Display for SessionId {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
