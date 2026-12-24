@@ -51,21 +51,6 @@ details.ask:is(:not([open]), .answered) { border-color: var(--line); background:
 .ask a { color: inherit; overflow-wrap: anywhere; }
 .ask .go { display: inline-grid; align-content: center; margin-top: 0.6rem; text-decoration: none; }
 
-#priorities { display: grid; grid-template-columns: minmax(0, 1fr) 20rem; gap: 1rem 2.5rem; align-items: start; max-width: 60rem; margin: 0 auto; }
-.orbits { display: grid; gap: 1.6rem; }
-.orbits h2 { margin: 0; font-size: var(--t-ask); }
-.orbits ul { margin: 0.3rem 0 0; padding: 0; list-style: none; }
-.orbits li { display: grid; grid-template-columns: minmax(0, 1fr) auto; column-gap: 1rem; align-items: center; padding: 0.35rem 0; border-top: 1px solid var(--line); }
-.orbits .name { min-height: var(--touch); padding: 0; border: 0; background: none; color: inherit; font: inherit; font-weight: 600; text-align: left; cursor: pointer; }
-.orbits small { grid-row: 2; }
-.orbits select { grid-area: 1 / 2 / span 2; min-height: var(--touch); padding: 0 0.2rem 0 0.8rem; border: solid transparent; border-width: 0 0.6rem 0 0; border-radius: 2rem; background: var(--soft); color: var(--ink); font: inherit; }
-.orbits .moved select { outline: 2px solid var(--ink); }
-.follows { position: sticky; top: 1rem; padding: 1.1rem; border-radius: var(--r-card); background: var(--panel); overflow-wrap: anywhere; }
-.follows h3, .follows p, .follows ul { margin: 0; }
-.follows h4 { margin: 0.9rem 0 0.2rem; color: var(--quiet); font-size: var(--t-small); font-weight: 600; }
-.follows ul { padding-left: 1.1rem; }
-.follows .quiet, .follows .button { margin-top: 0.9rem; }
-
 #versions { max-width: 44rem; margin: 0 auto; }
 #versions h2 { margin: 0 0 0.6rem; font-size: var(--t-ask); }
 #versions table { width: 100%; border-collapse: collapse; }
@@ -75,23 +60,6 @@ details.ask:is(:not([open]), .answered) { border-color: var(--line); background:
 #versions small { display: block; font-weight: 400; }
 #versions .apart td { font-weight: 700; }
 #versions a { color: inherit; }
-
-/* The wishes, each with its state first */
-#wishes { max-width: 52rem; margin: 0 auto; }
-#wishes h2 { margin: 0 0 1rem; font-size: var(--t-ask); }
-#wishes h3 { margin: 1.8rem 0 0.2rem; font-size: 1rem; }
-#wishes ul { margin: 0; padding: 0; list-style: none; }
-#wishes li { display: grid; grid-template-columns: 9rem minmax(0, 1fr) max-content; gap: 0 1rem; padding: 0.7rem 0; border-bottom: 1px solid var(--line); overflow-wrap: anywhere; }
-#wishes li > :nth-child(1) { color: var(--quiet); }
-#wishes li p { grid-column: 2 / -1; margin: 0.2rem 0 0; }
-#wishes li :is(.built, .live, .done) { color: var(--ink); }
-#wishes li .in-work { color: var(--ink); font-weight: 600; }
-#wishes li .with-you { color: var(--you); font-weight: 600; }
-#wishes a { color: inherit; }
-@media (max-width: 37.5rem) {
-  #wishes li { grid-template-columns: minmax(0, 1fr); }
-  #wishes li p { grid-column: 1; }
-}
 
 #missed { max-width: 44rem; margin: 0 auto; }
 #missed h2 { margin: 0; font-size: var(--t-ask); }
@@ -215,8 +183,6 @@ dialog.card { touch-action: pan-y; }
 /* On a phone the card rises from the thumb's side. */
 @media (max-width: 37.5rem) {
   .switch a { padding: 0 0.7rem; }
-  #priorities { grid-template-columns: minmax(0, 1fr); }
-  .follows { top: auto; bottom: max(0.75rem, env(safe-area-inset-bottom)); max-height: 45dvh; overflow: auto; }
   dialog.card { width: 100%; height: 100dvh; margin: 0; border-radius: 0; }
 }
 
@@ -227,7 +193,6 @@ dialog.card { touch-action: pan-y; }
 @media (max-width: 37.5rem) {
   .needs-me { top: auto; bottom: max(0.75rem, env(safe-area-inset-bottom)); transform: none; }
   body:has(.needs-me:not([hidden])) main:not(:has(> :is(.map, .space):not([hidden]))) { padding-bottom: calc(5rem + env(safe-area-inset-bottom)); }
-  body:has(.needs-me:not([hidden])) .follows { bottom: calc(5rem + env(safe-area-inset-bottom)); }
   body:has(.needs-me:not([hidden])) .map-corner { right: 4.25rem; }
   body:has(.playback) .needs-me { display: none; }
 }

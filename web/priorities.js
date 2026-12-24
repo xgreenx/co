@@ -1,10 +1,13 @@
 // The orbits in words: each task and the orbit it is on. Another choice shows what would follow; nothing is saved.
 
-import { called, el } from './dom.js'
+import { called, el, style } from './dom.js'
 import { after, firstTasks, ORBITS } from './orbits.js'
 import { waiting } from './waiting.js'
 
 /** @import { Orbit, Parts, Task } from './answers.js' */
+
+// The style comes with the script.
+await style('priorities.css')
 
 /** The heading of the tasks that are on no orbit. */
 const UNPLACED = 'Not placed yet'

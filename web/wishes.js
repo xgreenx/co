@@ -1,8 +1,11 @@
 // What the owner wished for, and how far each wish is.
 
-import { called, el, prLink } from './dom.js'
+import { called, el, prLink, style } from './dom.js'
 
 /** @import { Parts, Task, Wish } from './answers.js' */
+
+// The style comes with the script.
+await style('wishes.css')
 
 /** The states in the heading's order: what the owner can act on, then the way of a wish. The list may say others. */
 const STATES = ['with you', 'wished', 'planned', 'in work', 'built', 'live', 'done', 'dropped']

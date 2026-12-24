@@ -9,7 +9,7 @@ function many(company: Company) {
   const answer = company.answers['page.tasks']!
   const [one] = answer.tasks
   answer.tasks = TITLES.map((title, i) => ({
-    ...one!, id: `T-${1001 + i}`, title, orbit: i < 7 ? ('now' as const) : i < 10 ? ('next' as const) : ('later' as const), filled: i === 5 ? null : { all: 9, done: i % 9 },
+    ...one!, id: `T-00${10 + i}`, title, orbit: i < 7 ? ('now' as const) : i < 10 ? ('next' as const) : ('later' as const), filled: i === 5 ? null : { all: 9, done: i % 9 },
   }))
 }
 const names = (page: Page) => page.locator('.map-label:not(.map-unseen):visible')
@@ -65,7 +65,7 @@ test('close by, a long title stands inside its planet', async ({ company, page }
   await page.setViewportSize({ width: 1280, height: 800 })
   many(company)
   await company.open()
-  const planet = page.locator('.map-planet[data-task="T-1002"]')
+  const planet = page.locator('.map-planet[data-task="T-0011"]')
   await planet.focus()
   await page.keyboard.press('Shift+Tab')
   await page.keyboard.press('Tab')
