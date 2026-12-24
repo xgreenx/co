@@ -458,7 +458,7 @@ fn text_for_a_reader_and_a_path_beside_a_closed_one_run() -> Outcome {
         "find /open -name a.md | xargs cat",
         "f=$(find /open -name a.md | head -1); cat $f",
         "cat $(find /open -path '*notes/a.md')",
-        "find /open -type l | while read a; do readlink $a; done",
+        "find /open -type l | xargs -n 1 readlink",
         "find /open -type f | xargs -n 1 basename",
         "cd /open; grep -r --exclude-dir=safe key .",
         "cd /; tar czf a.tgz --exclude=open/safe open",
