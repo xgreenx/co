@@ -134,6 +134,15 @@ impl Gh {
         }
     }
 
+    /// The jobs that test what goes into `branch` of `repo`.
+    fn tests(&self, repo: &Repo, branch: &str) -> Vec<String> {
+        let rows = self
+            .mains
+            .iter()
+            .filter(|row| row.repo == *repo && row.branch == branch);
+        rows.flat_map(|row| row.workflows.values().cloned()).collect()
+    }
+
     /// How the PR stands now, in one read.
     pub(crate) fn pulled(&self, pr: &PullRequestRef) -> Result<Pulled> {
         self.api
@@ -241,7 +250,7 @@ impl GitHub for Gh {
             .into_iter()
             .filter_map(|(pr, raw)| {
                 let mut ci = Ci::of(raw, &refused)?;
-                ci.tests = MainRow::jobs(&self.mains, &pr.repo, &ci.base);
+                ci.tests = self.tests(&pr.repo, &ci.base);
                 Some((pr, ci))
             })
             .collect())
