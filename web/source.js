@@ -7,7 +7,7 @@ const PRESS_MS = 65_000
 /** Where the pass stays that goes with each press. */
 const PRESS = 'press'
 
-/** @import { AskedWord, Marks, Moves, Press, PressedList, Refused, Routes, SaidWord, Sent, Stand, Word, WordSent } from './answers.js' */
+/** @import { AskedWord, Marks, Moves, Press, PressedList, Picked, Refused, Routes, SaidWord, Sent, Stand, Stored, Word, WordSent } from './answers.js' */
 
 /**
  * The answer of a route; it throws when there is none. A browser whose sign-in ended loads the page anew, which
@@ -93,10 +93,42 @@ export const pressList = (sent) => send(sent)
 
 /**
  * The sentence of a word. It goes as a body: an address is kept in more places than the owner's words belong in.
- * @param {Word} word
+ * @param {Word} word @param {Picked[]} [files] that go with it
  * @returns {Promise<AskedWord>}
  */
-export const askWord = (word) => send({ send: 'ask', word })
+export const askWord = (word, files = []) => send({ send: 'ask', word, ...(files.length ? { files } : {}) })
 
 /** The owner's word, with the mark of its sentence. @param {WordSent} sent @returns {Promise<SaidWord>} */
 export const say = (sent) => send({ send: 'word', ...sent })
+
+/** A file may take minutes over a phone; the server waits ten. */
+const FILE_MS = 600_000
+/** Why the server keeps none, by its answer. @type {Record<number, string>} */
+const NOT_KEPT = { 503: 'Other files arrive now.', 507: 'There is no room for it now.' }
+
+/**
+ * Has the server keep a file for a word; it throws when it did not arrive.
+ * @param {File} file @param {AbortSignal} signal
+ * @returns {Promise<Stored | Refused>}
+ */
+export async function keep(file, signal) {
+  const answer = await fetch('/files', {
+    method: 'POST',
+    headers: { 'content-type': 'application/octet-stream', 'press-pass': localStorage.getItem(PRESS) ?? '' },
+    body: file,
+    signal: AbortSignal.any([signal, AbortSignal.timeout(FILE_MS)]),
+  })
+  if (answer.status === 403) location.replace('/door.html')
+  const refused = NOT_KEPT[answer.status]
+  if (refused) return { refused }
+  if (!answer.ok) throw new Error(`files: ${answer.status}`)
+  return answer.json()
+}
+
+/** A file that went with a word. @param {string} sum */
+export async function bytes(sum) {
+  const answer = await fetch(`/files/${sum}`, { signal: AbortSignal.timeout(FILE_MS) })
+  if (answer.status === 403) location.reload()
+  if (!answer.ok) throw new Error(`files: ${answer.status}`)
+  return answer.blob()
+}

@@ -1,6 +1,7 @@
 // A talk: all that was said, the newest last. It stands in any place and reads any talk.
 
 import { clock, day, el, linked, term } from './dom.js'
+import { attached } from './files.js'
 
 /** @import { Said, Settled, Talk, WordReader } from './answers.js' */
 
@@ -31,7 +32,7 @@ function line(entry) {
     return el('li', 'theirs', el('p', '', ...(entry.text === null ? ['An answer that is not shown here'] : linked(entry.text))), foot(entry.by ?? 'A member'))
   }
   const words = entry.kind === 'word' ? foot(reading(entry.readers)) : foot()
-  return el('li', 'yours', el('p', '', ...linked(entry.text)), words, ...outcome(entry.settled))
+  return el('li', 'yours', el('p', '', ...linked(entry.text)), ...attached((entry.kind === 'word' && entry.files) || []), words, ...outcome(entry.settled))
 }
 
 /** The newest answer over what is held: what is older than its last entry stays. @param {Talk} fresh @param {Talk} held @returns {Talk} */

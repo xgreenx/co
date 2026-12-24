@@ -3,7 +3,7 @@
 import { el, once } from '../dom.js'
 import { inSight } from './words.js'
 
-/** @import { AskedWord, SaidWord, WordSent, Word } from '../answers.js' */
+/** @import { AskedWord, Picked, SaidWord, WordSent, Word } from '../answers.js' */
 
 /** The most characters of one text. */
 const LONGEST = 4_000
@@ -18,13 +18,15 @@ const draw = () => Array.from(crypto.getRandomValues(new Uint8Array(16)), (byte)
  * @property {string} [note] what to know of it
  * @property {HTMLElement[]} [fields] none where the form alone says it all
  * @property {() => Word | null} make the word of the fields as they stand; null while something is missing
+ * @property {() => Picked[]} [files] what goes with the word
+ * @property {HTMLElement} [tools] what fills the fields, beside the buttons
  * @property {boolean} [waits] it is about something that waits on the owner
  * @property {() => void} [said] runs once it is written down
  * @property {boolean} [brief] closes once it is written down: the place it was opened from says so
  */
 
 /**
- * @param {(word: Word) => Promise<AskedWord>} ask the sentence of a word
+ * @param {(word: Word, files: Picked[]) => Promise<AskedWord>} ask the sentence of a word
  * @param {(sent: WordSent) => Promise<SaidWord>} send
  */
 export function form(ask, send) {
@@ -45,7 +47,7 @@ export function form(ask, send) {
   return open
 
   /** Opens a form with fields; one without them goes out at once. @param {Form} asked */
-  function open({ title, note, fields = [], make, waits = false, said, brief = false }) {
+  function open({ title, note, fields = [], make, files = () => [], tools, waits = false, said, brief = false }) {
     dialog.classList.toggle('calm', !waits)
     const head = el('h2', '', title)
     head.id = 'say-title'
@@ -80,7 +82,7 @@ export function form(ask, send) {
       inputs.disabled = false
       check()
       if (why) told.textContent = why
-      show(inputs, typed, told, el('div', 'buttons', button('Not now', close), further))
+      show(inputs, typed, told, el('div', tools ? 'buttons line' : 'buttons', ...(tools ? [tools] : []), button('Not now', close), further))
       inputs.querySelector('textarea')?.focus()
     }
 
@@ -101,10 +103,11 @@ export function form(ask, send) {
       inputs.disabled = further.disabled = true
       if (fields.length) told.textContent = SENDING
       else tell(SENDING)
-      const answer = await ask(word).catch(() => null)
+      const picked = files()
+      const answer = await ask(word, picked).catch(() => null)
       if (!answer) return stays('No answer came. Nothing went out.')
       if ('refused' in answer) return stays(answer.refused)
-      await write({ form: draw(), word, mark: answer.ask.mark })
+      await write({ form: draw(), word, ...(picked.length ? { files: picked } : {}), mark: answer.ask.mark })
     }
 
     /** @param {WordSent} sent */
