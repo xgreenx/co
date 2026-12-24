@@ -139,7 +139,7 @@ export function space(place, open, { bar, over }, lost, look = plain) {
 
   /** @param {Thing} thing */
   const close = ({ radius }) =>
-    V.from(radius, radius === SUN ? V.size.h * 0.2 : Math.min(V.size.h * 0.29, V.size.w * 0.29, 420))
+    V.from(radius, radius === SUN ? V.size.h * 0.2 : Math.min(V.size.h * 0.29, V.wide() * 0.29, 420))
   /** @param {Thing} thing @param {number} [far] */
   function fly(thing, far = close(thing)) {
     V.fly(thing.at, { far, still: still.matches })
@@ -158,8 +158,10 @@ export function space(place, open, { bar, over }, lost, look = plain) {
   }
   /** Whether a thing stands in the last picture with room for its words. @param {Thing} thing */
   const stands = ({ x, y, seen }) =>
-    seen && x > STEP_OUT && y > STEP_OUT && x < V.size.w - STEP_OUT && y < V.size.h - 2 * STEP_OUT
-  const near = () => order.find((one) => one.px > NEAR && Math.hypot(one.x - V.size.w / 2, one.y - V.size.h / 2) < one.px)
+    seen && x > V.room.left + STEP_OUT && y > STEP_OUT && x < V.size.w - V.room.right - STEP_OUT && y < V.size.h - 2 * STEP_OUT
+  /** How far it stands from the middle, px. @param {Thing} one */
+  const away = (one) => Math.hypot(one.x - V.middle().x, one.y - V.middle().y)
+  const near = () => order.find((one) => one.px > NEAR && away(one) < one.px)
 
   const hand = hands(
     sky,
@@ -215,8 +217,6 @@ export function space(place, open, { bar, over }, lost, look = plain) {
 
   /** What he is close to, he travels with. */
   function join() {
-    /** @param {Body} one */
-    const away = (one) => Math.hypot(one.x - V.size.w / 2, one.y - V.size.h / 2)
     company = order.filter((one) => one.seen && one.px > COMPANY).sort((a, b) => away(a) - away(b))[0]
     V.follow(company?.at ?? null)
   }
@@ -353,7 +353,10 @@ export function space(place, open, { bar, over }, lost, look = plain) {
       .sort((a, b) => Number(!!b.one.asks) - Number(!!a.one.asks) || Math.hypot(a.x, a.y) - Math.hypot(b.x, b.y))
       .map(({ one, x, y }) => ({ words: one.asks ? `${called(one.task)} · ${one.asks}` : called(one.task), asks: !!one.asks, x, y, go: () => fly(one) }))
     if (!inside(sun)) out.unshift({ words: `${count.textContent} ${words.textContent}`.trim() || 'Sun', asks: asksAll > 0, ...way(sun), go: () => fly(sun) })
-    outside.draw(out, V.size, [...covered, ...written])
+    // The arrows stand in what the card leaves.
+    const { left } = V.room
+    const taken = [...covered, ...written].map((one) => ({ ...one, x: one.x - left, right: one.right - left }))
+    outside.draw(out, { w: V.wide(), h }, taken)
   }
 
   /** The room that one over the space takes. @param {HTMLElement} one */
@@ -492,20 +495,6 @@ export function space(place, open, { bar, over }, lost, look = plain) {
     renderer.setSize(w, h)
     limits()
   }
-  /** Where the middle of the space is in the window. */
-  const middle = () => {
-    const { left, width } = sky.getBoundingClientRect()
-    return left + width / 2
-  }
-  let stood = 0
-  /** Takes a new size at once, so that no empty picture is seen. */
-  function fit() {
-    if (sky.clientWidth === V.size.w && sky.clientHeight === V.size.h) return
-    resize()
-    stood = middle()
-    cancelAnimationFrame(frame)
-    draw(performance.now())
-  }
   // Another view hides the space, which then draws nothing.
   const sized = new ResizeObserver(() => {
     if (!sky.clientWidth) {
@@ -514,7 +503,7 @@ export function space(place, open, { bar, over }, lost, look = plain) {
       frame = timer = 0
       return
     }
-    fit()
+    resize()
     if (order.length && !begun) begin()
     last = performance.now()
     ask()
@@ -569,17 +558,17 @@ export function space(place, open, { bar, over }, lost, look = plain) {
       // Else the next picture comes by itself, or none is wanted.
       if (still.matches) ask()
     },
-    beside(id) {
+    cover(covers, held) {
+      if (held) V.stop()
+      V.cover(covers, held)
+      Object.assign(outside.layer.style, { left: `${covers.left}px`, right: `${covers.right}px` })
+      limits()
+      moved()
+    },
+    card(id) {
       carded = id
-      if (!sky.clientWidth || !begun) return
-      // What he sees stays where it is, and then he flies.
-      const moved = stood - middle()
-      V.stop()
-      if (moved) V.pull(moved, 0)
-      fit()
-      const one = order.find((one) => one.id === id)
+      const one = begun && order.find((one) => one.id === id)
       if (one) fly(one)
-      ask()
     },
     tell(beat) {
       const first = told === undefined

@@ -32,10 +32,11 @@ const within = (share) => Math.min(MOST, Math.max(LEAST, Number(share) || 0.5))
 
 /**
  * @param {HTMLDialogElement} dialog
- * @param {HTMLElement} area the view that makes room
+ * @param {HTMLElement} head what the card stands under
+ * @param {(covers: { left: number, right: number }, held: boolean) => void} cover hears what the card covers of the view
  * @param {() => void} close
  */
-export function beside(dialog, area, close) {
+export function beside(dialog, head, cover, close) {
   const wide = matchMedia('(min-width: 60rem)')
   const root = document.documentElement
   const edge = el('div', 'edge-grip')
@@ -52,18 +53,19 @@ export function beside(dialog, area, close) {
   let { side, share } = kept()
   let on = false
 
-  function draw() {
-    root.style.setProperty('--card-share', `${share * 100}vw`)
+  /** @param {boolean} [held] whether the view keeps what is seen in its place */
+  function draw(held = false) {
+    const px = Math.round(share * innerWidth)
+    root.style.setProperty('--card-share', `${px}px`)
+    root.style.setProperty('--card-top', `${Math.round(head.getBoundingClientRect().bottom)}px`)
     root.dataset.card = side
     edge.ariaValueNow = `${Math.round(share * 100)}`
+    cover({ left: 0, right: 0, [side]: px }, held)
   }
   function keep() {
     localStorage.setItem(KEPT, JSON.stringify({ side, share }))
   }
-  const sized = new ResizeObserver(() => {
-    const { top } = area.getBoundingClientRect()
-    root.style.setProperty('--card-top', `${top + scrollY}px`)
-  })
+  const sized = new ResizeObserver(() => draw())
 
   edge.addEventListener('pointerdown', (event) => {
     event.preventDefault()
@@ -117,24 +119,30 @@ export function beside(dialog, area, close) {
     show(may) {
       const now = may && wide.matches
       if (dialog.open && now === on) return
-      if (dialog.open) dialog.close()
+      if (on) this.hide()
+      else dialog.close()
       on = now
       place.hidden = !on
       if (!on) {
         delete root.dataset.card
         return dialog.showModal()
       }
-      draw()
-      sized.observe(area)
-      sized.observe(document.body)
+      draw(true)
+      sized.observe(head)
+      sized.observe(root)
       dialog.show()
     },
     hide() {
       sized.disconnect()
+      if (on) cover({ left: 0, right: 0 }, true)
       on = false
       place.hidden = true
       delete root.dataset.card
       dialog.close()
+    },
+    /** Tells a new view what the card covers. */
+    again() {
+      if (on) draw()
     },
     /** @param {() => void} hear */
     turns: (hear) => wide.addEventListener('change', hear),

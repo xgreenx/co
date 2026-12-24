@@ -202,6 +202,7 @@ async function choose(name) {
   shape.update(parts)
   // The new shape has not heard of the card that stands.
   stood = ''
+  side.again()
   void drawCard()
   if (running) void takeDay(running.signal)
 }
@@ -257,7 +258,12 @@ const stage = el('div', 'stage')
 const round = walk((task) => turn(task))
 dialog.append(stage, round.place)
 /** Where the card stands: beside the space, or over the view. */
-const side = beside(dialog, byId('shape'), close)
+const side = beside(
+  dialog,
+  /** @type {HTMLElement} */ (byId('to-tasks').parentElement),
+  (covers, held) => shape.cover?.(covers, held),
+  close,
+)
 side.turns(() => void drawCard())
 /** The address of the card that stands, once the page it names was opened. */
 let stood = ''
@@ -354,7 +360,7 @@ async function drawCard() {
       const again = el('button', 'button', 'Load the page again')
       again.addEventListener('click', () => location.reload())
       stage.replaceChildren(el('div', 'failed', el('p', '', 'The card did not load.'), again))
-      side.show(view === 'shape' && !!shape.beside)
+      side.show(view === 'shape' && !!shape.cover)
     }
     if (!loaded) return
     made = loaded
@@ -380,15 +386,14 @@ async function drawCard() {
     stay()
     round.hide()
     stood = ''
-    const was = side.on()
     side.hide()
-    if (was) shape.beside?.()
+    shape.card?.()
     return
   }
-  side.show(view === 'shape' && !!shape.beside)
+  side.show(view === 'shape' && !!shape.cover)
   if (stood === location.hash) return
   stood = location.hash
-  if (task) shape.beside?.(task.id)
+  if (task) shape.card?.(task.id)
   if (stood.endsWith('/needs')) shown?.needs()
 }
 

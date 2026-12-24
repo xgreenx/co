@@ -27,6 +27,9 @@ body:has(.space:not([hidden])).stopped #say > .quiet { color: var(--you); font-w
   body:has(.space:not([hidden])) .rest { position: fixed; inset: auto auto 0.9rem 0.9rem; display: flex; flex-wrap: wrap; align-items: center; gap: 0.55rem; width: max-content; max-width: calc(100% - 1.8rem); margin: 0; padding: 0.25rem 1.1rem 0.25rem 0.25rem; border: 0; overflow: visible; }
   body:has(.space:not([hidden])) .rest > .button { order: 0; }
   body:has(.space:not([hidden])):has(.playback) .rest { bottom: 6rem; }
+  /* What the card leaves is theirs. */
+  :root[data-card] body .rest { max-width: calc(100% - var(--card-share) - 1.8rem); }
+  :root[data-card=left] body .rest { left: calc(var(--card-share) + 0.9rem); }
 }
 main:has(> .space:not([hidden])) { display: grid; grid-template-rows: minmax(0, 1fr); flex: 1; padding: 0; }
 .space { position: relative; min-height: 26rem; overflow: hidden; background: #05070c; color: var(--ink); color-scheme: dark; }
@@ -48,6 +51,7 @@ main:has(> .space:not([hidden])) { display: grid; grid-template-rows: minmax(0, 
 .space-unseen { opacity: 0; pointer-events: none; }
 
 .space-arrow { position: absolute; top: 0; left: 0; display: flex; align-items: center; gap: 0.45rem; height: 2.75rem; padding: 0 0.8rem; border: 0; background: none; color: #b4c0cd; font: inherit; font-size: 0.875rem; font-weight: 500; white-space: nowrap; text-shadow: 0 0 0.35rem #05070c; cursor: pointer; }
+.space-arrow::before { content: ''; position: absolute; z-index: -1; inset: 0.6rem 0.4rem; border-radius: 1rem; background: #05070cb8; }
 .space-arrow span { max-width: 14rem; overflow: hidden; text-overflow: ellipsis; }
 .space-arrow:hover { color: #fff; }
 .space-arrow.space-asks { color: #ff7585; font-weight: 700; }
