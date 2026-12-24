@@ -266,6 +266,49 @@ fn an_item_that_may_make_the_owner_ask_back_is_added_with_a_hint() {
     assert!(!plain.contains("hint:"), "{plain}");
 }
 
+/// Break: count another item as somebody who waits, and its writer doesn't learn that no member gets the answer.
+#[test]
+fn an_item_that_names_nobody_who_waits_is_written_with_a_hint() {
+    let hinted = |holds: &[&str]| {
+        let mut given: Vec<&str> = WHOLE.to_vec();
+        let at = given
+            .iter()
+            .position(|option| *option == "--holds")
+            .expect("whom it holds");
+        given.drain(at..at + 2);
+        given.extend(holds.iter().flat_map(|hold| ["--holds", hold]));
+        let typed = Typed::try_parse_from(["wait", "edit", "4"].iter().chain(&given)).expect("an edit");
+        let WaitCommand::Edit(edit) = typed.command else {
+            panic!("no edit: {holds:?}");
+        };
+        let details = edit
+            .details
+            .draft(edit.task)
+            .over(None, &"yes".parse().expect("an answer"));
+        let item = Item {
+            details: Some(details.expect("whole details")),
+            ..item(4, None)
+        };
+        let add = ["wait", "add", "Merge the menu.", "--recommend", "yes"];
+        [&add[..], &["wait", "edit", "4"]].map(|command| {
+            let typed = Typed::try_parse_from(command).expect("a command");
+            let printed = Scripted::new().then(&item).printed(typed.command);
+            printed
+                .expect("an answer")
+                .1
+                .contains("hint: it names nobody who waits for the answer")
+        })
+    };
+    for (holds, hint) in [
+        (&[][..], true),
+        (&["3"], true),
+        (&["ada"], false),
+        (&["3", "T-0001/Menu"], false),
+    ] {
+        assert_eq!(hinted(holds), [hint; 2], "{holds:?}");
+    }
+}
+
 /// Break: send an option left out as an empty one, and an edit of one detail blanks the others.
 #[test]
 fn an_edit_carries_what_was_given_alone() {
