@@ -47,6 +47,8 @@ const VALUED: [&str; 12] = [
     "--replace",
     "--type",
 ];
+/// The options that name the folder a program works in.
+const FOLDERS: [&str; 3] = ["--cd", "--directory", "-C"];
 /// What `git log` and its like search the changes for.
 const SEARCHES: [&str; 3] = ["-G", "-S", "--grep"];
 /// The programs that print what they are given.
@@ -92,6 +94,8 @@ struct Rule {
     paths: Globs,
     /// What each of the paths starts with, up to the first wildcard: most words fail here, before the slow match.
     stem: String,
+    /// Whether `stem` is the closed file or folder itself, with no wildcard in it.
+    whole: bool,
 }
 
 /// The closed paths.
@@ -165,6 +169,7 @@ impl Rule {
         let path = path.to_string_lossy().to_lowercase();
         let stem = path.split(['*', '?', '[', '{']).next().unwrap_or_default();
         let stem = stem.trim_end_matches('/').to_owned();
+        let whole = stem == path.trim_end_matches("/**");
         // A folder closed whole is closed under its own name too.
         let folder = path.strip_suffix("/**").map(str::to_owned);
         let paths = folder.into_iter().chain([path]).collect::<Vec<_>>();
@@ -174,6 +179,7 @@ impl Rule {
             reads,
             paths,
             stem,
+            whole,
         }))
     }
 }
@@ -292,13 +298,9 @@ impl Look<'_> {
             }
         }
         let named = self
-            .named_args(&ran)
-            .into_iter()
-            .find_map(|word| match word.contains(char::is_whitespace) {
-                true if ran.program == "eval" => self.line(word),
-                true => None,
-                false => self.word(word, false),
-            });
+            .args(&ran)
+            .or_else(|| self.elsewhere(&ran))
+            .or_else(|| self.above(&ran));
         if named.is_some() {
             return named;
         }
@@ -309,7 +311,72 @@ impl Look<'_> {
                 self.folder = folder;
             }
         }
-        ran.inline().and_then(|code| self.code(&code))
+        // Its program stands behind an option, as in `-e CODE`, or in the same word, as in `--eval=CODE`.
+        if !ran.interprets() {
+            return None;
+        }
+        ran.args.iter().find_map(|arg| self.code(arg))
+    }
+
+    /// The closed path among the arguments of `ran`.
+    fn args(&mut self, ran: &Ran) -> Option<Named> {
+        let mut args = self.named_args(ran).into_iter();
+        args.find_map(|word| match word.contains(char::is_whitespace) {
+            true if ran.program == "eval" => self.line(word),
+            true => None,
+            false => self.word(word, false),
+        })
+    }
+
+    /// The closed path among the arguments of `ran` in the folder that an option of it names, as `tar -C ~ notes` does.
+    fn elsewhere(&mut self, ran: &Ran) -> Option<Named> {
+        let mut named = ran.args.iter().zip(ran.args.iter().skip(1));
+        let beside = named.find(|(option, _)| FOLDERS.contains(&option.as_str()));
+        let joined = || {
+            let mut options = ran.args.iter().filter_map(|arg| arg.split_once('='));
+            options.find(|(option, _)| FOLDERS.contains(option))
+        };
+        let folder = beside
+            .map(|(_, folder)| folder.as_str())
+            .or_else(|| Some(joined()?.1))?;
+        let folder = at(self.home, &self.folder, start(folder));
+        let started = mem::replace(&mut self.folder, folder);
+        let named = self.args(ran);
+        self.folder = started;
+        named
+    }
+
+    /// The closed path below a folder whose files `ran`, a `grep`, prints lines of.
+    fn above(&self, ran: &Ran) -> Option<Named> {
+        let recursive = |arg: &str| match arg.strip_prefix('-') {
+            Some("-recursive" | "-dereference-recursive") => true,
+            Some(letters) => !letters.starts_with('-') && letters.contains(['r', 'R']),
+            None => false,
+        };
+        let (_, valued) = SEARCHERS
+            .iter()
+            .find(|(name, _)| ran.program == *name && *name != "rg")?;
+        if !ran.args.iter().any(|arg| recursive(arg)) || ran.args.iter().any(|arg| arg.starts_with("--exclude-dir")) {
+            return None;
+        }
+        let args = searched(ran.args.iter().map(String::as_str), valued);
+        let mut folders: Vec<&str> = args.into_iter().filter(|arg| !arg.starts_with('-')).collect();
+        if folders.is_empty() {
+            folders.push(".");
+        }
+        folders.into_iter().find_map(|folder| {
+            let folder = at(self.home, &self.folder, start(folder));
+            let folder = format!("{}/", folder.to_string_lossy().to_lowercase().trim_end_matches('/'));
+            let rule = self
+                .closed
+                .0
+                .iter()
+                .find(|rule| rule.reads && rule.whole && rule.stem.starts_with(&folder))?;
+            Some(Named {
+                path: rule.stem.clone(),
+                rule: rule.spelled.clone(),
+            })
+        })
     }
 
     /// The arguments of `ran` that can be a file it reads: not the text of a message, not a pattern, and not what a

@@ -223,6 +223,17 @@ fn a_line_that_names_a_path_closed_to_reading_is_refused() -> Outcome {
         "gh pr comment 5 --body-file - <<E\nhi\nE\ncat ~/.vault/a",
         "cat <<-'E'\nhi\nE\ncat ~/.vault/a",
         "echo \"1 << n\"\ncat $HOME/.vault/a",
+        "tar -C ~ -cf a.tar .vault",
+        "tar cf a.tar --directory=$HOME .vault",
+        "cd ~ && tar cf a.tar notes .vault",
+        "git -C ~/work show ../.vault/a",
+        "node -p \"fs.readFileSync(os.homedir()+'/.vault/a')\"",
+        "node --eval=\"fs.readFileSync(os.homedir()+'/.vault/a')\"",
+        "perl -lne \"open(F, '$HOME/.vault/a')\"",
+        "grep -r key ~",
+        "grep -rn key docs ~/",
+        "cd ~ && grep -R key .",
+        "cd ~ && grep --recursive key",
     ] {
         assert!(desk.refuses(line)?, "runs: {line}");
     }
@@ -292,6 +303,12 @@ fn text_for_a_reader_and_a_path_beside_a_closed_one_run() -> Outcome {
         "cd ~/w && grep -rn '.vault' docs",
         "sort<notes",
         "cd - && ls .vault",
+        "tar -C ~/notes -cf a.tar .vault",
+        "grep -C 3 key notes",
+        "grep key ~/*.md",
+        "grep -r key ~/notes",
+        "grep -r --exclude-dir=.vault key ~",
+        "ls ~",
     ] {
         assert!(!desk.refuses(line)?, "refused: {line}");
     }
