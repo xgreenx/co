@@ -1,5 +1,9 @@
 //! What the tests of a `find` show and what they pass by, worked out as `find` works them out for one path.
 
+use co_core::Globs;
+
+use super::ACROSS;
+
 /// The tests that a name passes, and those that a whole path does.
 pub(crate) const NAMES: [&str; 2] = ["-iname", "-name"];
 pub(crate) const PATHS: [&str; 3] = ["-ipath", "-path", "-wholename"];
@@ -46,6 +50,23 @@ impl Pattern<'_> {
     }
 }
 
+impl Pattern<'_> {
+    /// Whether `path` passes it; none where it does not read.
+    fn passed(self, path: &str) -> Option<bool> {
+        let (path, pattern) = match self.test.starts_with("-i") {
+            true => (path.to_lowercase(), self.pattern.to_lowercase()),
+            false => (path.to_owned(), self.pattern.to_owned()),
+        };
+        if NAMES.contains(&self.test) {
+            let name = path.rsplit('/').next().unwrap_or_default();
+            return Some(Globs::try_from(vec![pattern]).ok()?.holds(name));
+        }
+        // A `*` of a path goes across a `/`.
+        let across = |text: String| text.replace('/', ACROSS);
+        Some(Globs::try_from(vec![across(pattern)]).ok()?.holds(&across(path)))
+    }
+}
+
 /// The path that the tests are worked out for.
 #[derive(Clone, Copy)]
 struct Item<'a> {
@@ -59,6 +80,8 @@ enum Name<'a> {
     Passes(Pattern<'a>),
     /// It passes none of these, and any other may hold.
     Without(&'a [Pattern<'a>]),
+    /// This path itself, which is not empty.
+    Is(&'a str),
     /// Each test may hold.
     Any,
 }
@@ -201,6 +224,18 @@ impl<'w, 'a> Find<'w, 'a> {
         [false, true]
             .iter()
             .any(|folder| self.shows(Item { folder: *folder, name }))
+    }
+
+    /// Whether it may show the folder `path`.
+    pub(crate) fn shows_folder(&self, path: &str) -> bool {
+        let name = Name::Is(path);
+        self.many || self.shows(Item { folder: true, name })
+    }
+
+    /// Whether it may go into the folder `path`.
+    pub(crate) fn enters_folder(&self, path: &str) -> bool {
+        let name = Name::Is(path);
+        self.many || !self.stops || self.enters(Item { folder: true, name })
     }
 
     /// Whether it never shows a file that passes `pattern`.
@@ -361,6 +396,7 @@ impl<'w, 'a> Walk<'w, 'a> {
                 Ends::held(from)
             }
             "-daystart" | "-follow" | "-mount" | "-noleaf" | "-xdev" => Ends::held(from),
+            "-empty" if matches!(self.item.name, Name::Is(_)) => Ends::held(from).turned(),
             "-type" => match self.value() {
                 Some(kinds) if folder && kinds.contains('d') => Ends::held(from),
                 // A file may be a link, and a link may lead to a file.
@@ -376,6 +412,11 @@ impl<'w, 'a> Walk<'w, 'a> {
                 match self.item.name {
                     Name::Passes(passed) if own == passed => Ends::held(from),
                     Name::Passes(passed) if own.excludes(passed) => Ends::held(from).turned(),
+                    Name::Is(path) => match own.passed(path) {
+                        Some(true) => Ends::held(from),
+                        Some(false) => Ends::held(from).turned(),
+                        None => Ends::either(from),
+                    },
                     Name::Without(patterns) if patterns.contains(&own) => Ends::held(from).turned(),
                     _ => Ends::either(from),
                 }
