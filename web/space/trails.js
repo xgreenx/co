@@ -120,7 +120,7 @@ export function trails() {
         all.set(flier.name, row)
         const first = row[0]
         if (flier.rests) resting.add(flier.name)
-        else if (keeps) {
+        else if (keeps || resting.has(flier.name)) {
           const next = kept(flier, round, seconds)
           // The way it went at rest is not drawn.
           if (resting.delete(flier.name) && first) row.unshift({ ...next, gap: true }, { ...first, gap: true })

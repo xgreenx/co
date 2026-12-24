@@ -196,8 +196,11 @@ test('a trail fades where it was laid once its member rests, and the way at rest
   const rested = seen(3, true)
   expect(rested.length).toBeGreaterThan(20)
   expect(Math.max(...rested.flat())).toBeLessThanOrEqual(5.001)
-  const again = seen(1, false)
-  expect(Math.max(...again.map(([from, to]) => Math.abs(from! - to!)))).toBeLessThan(0.5)
+  // From the first picture on, half a step before the next place is due.
+  const longest = (pieces: number[][]) => Math.max(...pieces.map(([from, to]) => Math.abs(from! - to!)))
+  expect(longest(seen(0.1, false))).toBeLessThan(0.5)
+  const again = seen(0.9, false)
+  expect(longest(again)).toBeLessThan(0.5)
   expect(Math.max(...again.flat())).toBeCloseTo(9, 3)
   expect(seen(LASTS + 1, true)).toEqual([])
 })
