@@ -33,7 +33,7 @@ pub enum ByHand {
     #[error("the paths of [gate.merge.self]'s by_hand are not known")]
     Unrouted,
     /// Nothing tells what it changes.
-    #[error("GitHub lists no file it changes")]
+    #[error("GitHub does not list every file it changes")]
     Unlisted,
     /// The importance its team lead gave it.
     #[error("it is tagged {0}")]

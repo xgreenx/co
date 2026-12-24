@@ -732,6 +732,7 @@ fn each_command_meets_the_queue_as_it_says() {
                 "decision show P-0001",
                 "pr diff https://github.com/ada/company/pull/9",
                 "pr state https://github.com/ada/company/pull/9",
+                "self-merge try https://github.com/ada/company/pull/9",
                 "roles hook",
                 "roles sync",
                 "roles release --task T-0001",

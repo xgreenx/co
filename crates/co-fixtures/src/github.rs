@@ -14,7 +14,7 @@ use co_github::{
     Act, ActError, Acting, ActionsRun, Activity, Annotation, Base, Before, ByPr, Ci, Compare, FileDiff, Gh, GitHub,
     GitHubError, GitHubReview, GitReads, Head, Issue, IssueText, JobAttempt, Landed, LinkState, Login, MergeMethod,
     MergeMethods, MergeState, Merged, Note, PR_FILES, PinState, PostId, PrText, PullRequest, RollupState, RunStand,
-    SearchHit, SearchKind, Seen, Settlement, WorkflowRun,
+    SearchHit, SearchKind, Seen, Settlement, Touched, WorkflowRun,
 };
 use tempfile::TempDir;
 
@@ -115,6 +115,8 @@ pub struct FakeGitHub {
     pub found: BTreeMap<(SearchKind, String), Vec<SearchHit>>,
     /// Each PR's pushes, comments and reviews by its link.
     pub activities: BTreeMap<String, Activity>,
+    /// Everybody who touched each PR by its link.
+    pub touched: BTreeMap<String, Touched>,
     /// How CI stands on each PR by its link.
     pub ci: BTreeMap<String, Ci>,
     /// How it stood at the first read, for PRs whose CI ran again before the second.
@@ -606,6 +608,11 @@ impl GitHub for FakeGitHub {
 
     fn activity(&self, prs: &[PullRequestRef]) -> Result<ByPr<Activity>> {
         self.by_pr(Batch::Activity, &self.activities, prs)
+    }
+
+    fn touched(&self, pr: &PullRequestRef) -> Result<Touched> {
+        let touched = self.touched.get(&pr.to_string()).cloned();
+        touched.ok_or_else(|| Self::none(format!("nobody touched {pr}")))
     }
 
     fn checks(&self, prs: &[PullRequestRef]) -> Result<ByPr<Ci>> {

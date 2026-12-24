@@ -193,6 +193,16 @@ impl Route for MergeLinesRoute {
     const WRITES: bool = false;
 }
 
+/// `queue.last_merge_lines`: each member's last merge line on the pull request asked, but for an answered one.
+pub struct LastMergeLinesRoute;
+
+impl Route for LastMergeLinesRoute {
+    const NAME: &'static str = "queue.last_merge_lines";
+    type Ask = PullRequestRef;
+    type Answer = Vec<MergeLine>;
+    const WRITES: bool = false;
+}
+
 /// `pr.hold`: the caller keeps one pull request from merging, whatever head it is at.
 pub struct HoldRoute;
 

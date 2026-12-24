@@ -4,7 +4,7 @@
 
 use std::sync::Arc;
 
-use co_core::{At, Clock, MemberName, Refusal};
+use co_core::{At, Clock, MemberName, PullRequestRef, Refusal};
 
 use crate::answer::{Answer, Asking};
 use crate::envelope::{
@@ -14,7 +14,7 @@ use crate::members::{Reach, Staff};
 use crate::messages::record::{MergeLine, Sent};
 use crate::messages::room::Room;
 use crate::msg::delivered::{Deliveries, Seen};
-use crate::queue::{Item, MergeLinesRoute, OpenRoute, Owing};
+use crate::queue::{Item, LastMergeLinesRoute, MergeLinesRoute, OpenRoute, Owing};
 
 /// The answers that read a member's mail, over the daemon's mailroom.
 #[derive(Clone)]
@@ -125,6 +125,15 @@ impl Answer<MergeLinesRoute> for Reading {
                 .cloned()
                 .collect()
         }))
+    }
+}
+
+impl Answer<LastMergeLinesRoute> for Reading {
+    /// For any caller, as [`MergeLinesRoute`] is.
+    fn answer(&self, _asking: &Asking, pr: PullRequestRef) -> Result<Vec<MergeLine>, Refusal> {
+        Ok(self
+            .room
+            .read(|mailroom| mailroom.last_merge_lines(&pr).cloned().collect()))
     }
 }
 

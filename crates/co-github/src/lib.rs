@@ -40,4 +40,5 @@ pub use github::pull_request::{
 };
 pub use github::reader::ReadTokens;
 pub use github::state::{MergeStatus, ReviewDecision, ReviewState, RollupState};
+pub use github::touched::{Committed, Touched};
 pub use github::{ByPr, GitHub};

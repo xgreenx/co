@@ -580,7 +580,12 @@ impl Company<'_> {
 
     /// Refused where the merge table leaves `request`'s PR to the owner: for a file it changes, unless `state` holds the
     /// check an approve at the head lifts that with, or because GitHub lists only some of them.
-    fn company_merges(&self, github: &impl GitHub, request: &MergeRequest, state: &State) -> Result<(), CompanyError> {
+    pub(crate) fn company_merges(
+        &self,
+        github: &impl GitHub,
+        request: &MergeRequest,
+        state: &State,
+    ) -> Result<(), CompanyError> {
         let MergeRequest { pr, .. } = request;
         let judge = Judge {
             table: &self.config.approvals.merge,
