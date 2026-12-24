@@ -32,6 +32,7 @@ pub enum SlackHost {
     /// Slack itself, over TLS alone.
     Slack,
     /// A stand-in on this machine, at its port.
+    #[cfg(feature = "test-helpers")]
     Loopback(u16),
 }
 
@@ -39,6 +40,7 @@ impl SlackHost {
     fn url(self, method: &str) -> String {
         match self {
             SlackHost::Slack => format!("https://slack.com/api/{method}"),
+            #[cfg(feature = "test-helpers")]
             SlackHost::Loopback(port) => format!("http://127.0.0.1:{port}/api/{method}"),
         }
     }

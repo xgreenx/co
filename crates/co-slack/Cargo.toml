@@ -28,7 +28,12 @@ tracing.workspace = true
 # tungstenite: the WebSocket Slack pushes its events through.
 tungstenite.workspace = true
 
+[features]
+# test-helpers: a stand-in for Slack on this machine, in the place of Slack's own address.
+test-helpers = []
+
 [dev-dependencies]
+co-slack = { workspace = true, features = ["test-helpers"] }
 tempfile.workspace = true
 
 [lints]

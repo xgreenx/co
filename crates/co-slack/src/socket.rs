@@ -115,6 +115,7 @@ impl SlackHost {
             SlackHost::Slack => {
                 uri.scheme_str() == Some("wss") && host.ends_with(".slack.com") && uri.port_u16().is_none()
             }
+            #[cfg(feature = "test-helpers")]
             SlackHost::Loopback(port) => {
                 uri.scheme_str() == Some("ws") && host == "127.0.0.1" && uri.port_u16() == Some(port)
             }
