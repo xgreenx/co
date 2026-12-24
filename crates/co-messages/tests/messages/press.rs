@@ -30,7 +30,7 @@ use tempfile::TempDir;
 pub(crate) const HEAD: &str = "5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c";
 const LATER: &str = "5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d";
 pub(crate) const PR: &str = "https://github.com/acme/site/pull/12";
-const PART: &str = "https://github.com/acme/site/pull/11";
+pub(crate) const PART: &str = "https://github.com/acme/site/pull/11";
 const RUN: &str = "https://github.com/acme/site/actions/runs/7";
 const BROWSER: &str = "the laptop";
 const BOSS: &str = "local_boss";

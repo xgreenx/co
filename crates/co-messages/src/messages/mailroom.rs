@@ -14,7 +14,7 @@ use std::sync::{Arc, Mutex};
 
 use crate::messages::WatcherNotice;
 use co_core::details::Details;
-use co_core::{At, PullRequestRef, QuestionId, RunRef, TaskId, WATCHER, WordId};
+use co_core::{At, PullRequestRef, QuestionId, Repo, RunRef, TaskId, WATCHER, WordId};
 use co_github::Act;
 use co_store::store::CURRENT;
 use co_sys::{FileLock, OwnFolder as _};
@@ -526,6 +526,13 @@ impl Mailroom {
     /// The holds that stand on `pr`, one a member, in the order set.
     pub fn pr_holds(&self, pr: &PullRequestRef) -> &[PrHold] {
         self.index.holds.get(pr).map(Vec::as_slice).unwrap_or_default()
+    }
+
+    /// The holds that stand on the pull requests of `repo`, by pull request, each one's in the order set.
+    pub(crate) fn repo_holds(&self, repo: &Repo) -> Vec<PrHold> {
+        let mut holds: Vec<_> = self.index.holds.iter().filter(|(pr, _)| pr.repo == *repo).collect();
+        holds.sort_by_key(|(pr, _)| pr.number);
+        holds.into_iter().flat_map(|(_, holds)| holds.clone()).collect()
     }
 
     /// Whether a hold stands on any pull request.
