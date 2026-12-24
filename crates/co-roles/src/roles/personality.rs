@@ -17,7 +17,7 @@ use std::sync::LazyLock;
 use std::time::Duration;
 
 use co_core::{
-    Command, CommandRunner, Env, Globs, IfThere as _, Replace as _, RunError, Sha, StoreJson, System, pattern,
+    Command, CommandRunner, Env, Globs, IfThere as _, Refuses, Replace as _, RunError, Sha, StoreJson, System, pattern,
 };
 use co_sys::FileLock;
 use indexmap::IndexMap;
@@ -104,6 +104,8 @@ pub enum PersonalityError {
     #[error(transparent)]
     Knowledge(#[from] KnowledgeError),
 }
+
+impl Refuses for PersonalityError {}
 
 impl PersonalityError {
     /// The error for `path`.

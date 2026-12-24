@@ -294,7 +294,9 @@ impl QuietArgs {
             by: MANAGER.to_owned(),
             word: None,
         };
-        let line = Change::Quiet(quieted).line()?;
+        let line = Change::Quiet(quieted)
+            .line()
+            .map_err(|error| Refusal::new(format!("the line of the pace: {error}")))?;
         store
             .log(FOLDER, QUIET, |_| Ok::<_, LedgerError>(vec![line]))
             .map_err(Refusal::from)?;

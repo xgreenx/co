@@ -7,7 +7,7 @@ use std::{io, iter};
 
 use co_core::company::OWNER;
 use co_core::daemon::Serves;
-use co_core::{Approvals, At, Clock, MemberName, Refusal, TaskId, Way, WordId};
+use co_core::{Approvals, At, Clock, MemberName, Refusal, Refuses, TaskId, Way, WordId};
 use jiff::{SignedDuration, Timestamp};
 use thiserror::Error;
 
@@ -159,6 +159,8 @@ pub enum NotSaid {
     #[error(transparent)]
     Log(#[from] LogError),
 }
+
+impl Refuses for NotSaid {}
 
 impl From<Refusal> for NotSaid {
     fn from(refusal: Refusal) -> NotSaid {

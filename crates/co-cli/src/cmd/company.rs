@@ -17,8 +17,8 @@ use co_core::company::{OWNER, OWNER_WORD};
 use co_core::daemon::ask;
 use co_core::details::Draft;
 use co_core::{
-    Acts, ActsError, At, Body, CompanySession, Config, Decision, DecisionId, MANAGER, PullRequestRef, Refusal, Routing,
-    Row, Sha, ShortSha as _, Subject, TEAM_LEAD, TaskId, Verdict,
+    Acts, At, Body, CompanySession, Config, Decision, DecisionId, MANAGER, PullRequestRef, Refusal, Routing, Row, Sha,
+    ShortSha as _, Subject, TEAM_LEAD, TaskId, Verdict,
 };
 use co_github::{AskAgain, Carry, Gh, Git, GitHub, GitReads, Known};
 use co_ledger::decisions::Ledger;

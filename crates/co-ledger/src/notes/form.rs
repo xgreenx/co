@@ -1,6 +1,6 @@
 //! A note as its writer gives it, and the checks before it enters the log.
 
-use co_core::{Approvals, DecisionId, NoteId, Refusal, Repo};
+use co_core::{Approvals, DecisionId, NoteId, Refusal, Refuses, Repo};
 use serde::{Deserialize, Serialize};
 use std::fmt;
 use std::str::FromStr;
@@ -61,6 +61,8 @@ pub enum TextError {
     #[error("a note's text is one line, without a control character")]
     Control,
 }
+
+impl Refuses for TextError {}
 
 /// What a program would do so that nobody needs the note.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

@@ -15,7 +15,7 @@ impl Refusal {
     }
 
     /// A refusal in the words of `reason`: a value that is no error, or one error of several that have words of their own.
-    pub fn of(reason: &(impl fmt::Display + ?Sized)) -> Refusal {
+    pub fn of(reason: impl fmt::Display) -> Refusal {
         Refusal(reason.to_string())
     }
 
@@ -31,6 +31,6 @@ pub trait Refuses: Error {}
 
 impl<E: Refuses> From<E> for Refusal {
     fn from(error: E) -> Refusal {
-        Refusal::of(&error)
+        Refusal::of(error)
     }
 }

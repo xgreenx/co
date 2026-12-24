@@ -249,7 +249,7 @@ impl From<SignInError> for Refusal {
     fn from(error: SignInError) -> Refusal {
         match error {
             SignInError::Door(error) => error.into(),
-            other => Refusal::of(&other),
+            other => Refusal::of(other),
         }
     }
 }

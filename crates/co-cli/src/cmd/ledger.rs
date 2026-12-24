@@ -152,7 +152,7 @@ pub struct LedgerError(Refusal);
 
 impl<E: Error> From<E> for LedgerError {
     fn from(error: E) -> LedgerError {
-        LedgerError(Refusal::of(&error))
+        LedgerError(Refusal::of(error))
     }
 }
 

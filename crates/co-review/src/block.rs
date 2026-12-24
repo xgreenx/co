@@ -51,7 +51,7 @@ impl Company<'_> {
                     given
                         .map_or(Ok(()), |given| given.decides_nothing(None))
                         .map_err(Refusal::from)?;
-                    TooLong::check(what)?;
+                    TooLong::check(what).map_err(Refusal::from)?;
                     if !what.is_one_line() {
                         return Err(Refusal::new(
                             "a blocker to the owner is one line: say in one sentence what blocks, and the rest in `--why`",
@@ -88,7 +88,7 @@ impl Company<'_> {
     /// The details of a blocker of `task_id` to the owner; refused unless `given` has them whole, and for a member that
     /// is none.
     fn decidable(&self, task_id: &str, given: Option<&Draft>, recommend: &str) -> Result<Details, CompanyError> {
-        let task = task_id.parse::<TaskId>()?;
+        let task = task_id.parse::<TaskId>().map_err(Refusal::from)?;
         let draft = Draft {
             task: Some(Belongs::Task(task)),
             ..given.cloned().unwrap_or_default()
@@ -97,7 +97,7 @@ impl Company<'_> {
         draft
             .held_members()
             .try_for_each(|name| directory.resolve(name.as_str()).map(drop))?;
-        let recommend = recommend.parse::<Say>()?;
+        let recommend = recommend.parse::<Say>().map_err(Refusal::from)?;
         Ok(draft.over(None, &recommend).map_err(Refusal::from)?)
     }
 

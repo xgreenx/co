@@ -14,7 +14,7 @@ use std::sync::{Arc, Mutex};
 
 use crate::messages::WatcherNotice;
 use co_core::details::Details;
-use co_core::{At, PullRequestRef, QuestionId, Repo, RunRef, TaskId, WATCHER, WordId};
+use co_core::{At, PullRequestRef, QuestionId, Refuses, Repo, RunRef, TaskId, WATCHER, WordId};
 use co_github::Act;
 use co_store::store::CURRENT;
 use co_sys::{FileLock, OwnFolder as _};
@@ -186,6 +186,8 @@ pub enum MailroomError {
         kind: &'static str,
     },
 }
+
+impl Refuses for MailroomError {}
 
 impl Mailroom {
     /// Starts the log in `folder` from `history`: the history's file, then the daemon's own file with its genesis line

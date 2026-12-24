@@ -198,11 +198,13 @@ impl StopHook {
         let (Some(conversation), Some(reply)) = (conversation, input.last_assistant_message) else {
             return;
         };
-        let kept = Home::of_env().map_err(Refusal::from).and_then(|home| {
-            let table = Table::of(ctx.company.build())?;
-            let kept = Lines::of(&home).replied(&table, &conversation, &reply);
-            kept.map_err(Refusal::from)
-        });
+        let kept = Home::of_env()
+            .map_err(|error| Refusal::new(format!("the home folder: {error}")))
+            .and_then(|home| {
+                let table = Table::of(ctx.company.build())?;
+                let kept = Lines::of(&home).replied(&table, &conversation, &reply);
+                kept.map_err(Refusal::from)
+            });
         if let Err(error) = kept {
             tracing::warn!(%error, "co hook stop: the reply's line was not kept");
         }

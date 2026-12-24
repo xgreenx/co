@@ -384,7 +384,8 @@ impl DiskLooker {
             stopped: &|| self.stopped(pressed),
             clock: &*self.clock,
         };
-        run.free(chosen).map_err(Refusal::from)
+        run.free(chosen)
+            .map_err(|error| Refusal::new(format!("the clean-up stopped: {error}")))
     }
 
     /// Who uses what now; while Docker is off, what its containers can see once it is on.

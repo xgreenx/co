@@ -152,6 +152,8 @@ impl Say {
 #[error("{0:?} is no answer to choose: one line of 1 to {max} characters without a colon", max = Say::LONGEST)]
 pub struct SayError(String);
 
+impl Refuses for SayError {}
+
 impl FromStr for Say {
     type Err = SayError;
 
