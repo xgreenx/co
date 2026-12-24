@@ -19,6 +19,15 @@ export function forms(ask, send, draw) {
   const given = new Map()
   /** @param {Wait} wait */
   const read = ({ n, mark }) => `${n} ${mark}`
+  /** What he answered: here, until the list has it itself; null where its words are not shown. @param {Wait} wait */
+  const told = (wait) => {
+    const here = given.get(read(wait))
+    const { answered } = wait
+    if (here === undefined) return answered?.words
+    // Asked anew, it is open again.
+    if (answered && (answered.words ?? here) === here) given.delete(read(wait))
+    return here
+  }
   /** The files of the forms, fetched with the first one that opens. @type {Promise<ReturnType<typeof fields>> | undefined} */
   let made
   let opening = false
@@ -78,8 +87,8 @@ export function forms(ask, send, draw) {
           : turn('Build slowly', 'One build at a time, on the slow cores. Nothing that runs stops.', { says: 'quiet', on: true }),
       )
     },
-    /** Whether it was answered here. @param {Wait} wait */
-    answered: (wait) => given.has(read(wait)),
+    /** Whether it was answered, here or before. @param {Wait} wait */
+    answered: (wait) => told(wait) !== undefined,
     /**
      * The forms at one that waits; none for one that is off the list.
      * @param {Wait} wait @param {'list' | 'tile'} where a tile says itself that an answer was written down
@@ -102,11 +111,14 @@ export function forms(ask, send, draw) {
         return one
       })
       const own = button(choices.length ? 'Another answer' : 'Answer', ({ answer }) => answer(n, mark, wait, keep, brief))
-      const told = given.get(read(wait))
+      const answer = told(wait)
       const all = el('div', 'buttons says', ...choices, own, button('Later', ({ later }) => later(n, wait)))
       // An item whose question alone was edited has another mark behind the same buttons.
       all.dataset.mark = mark
-      return told === undefined ? [all] : [el('p', 'given', `You answered: ${told}`), ...(brief ? [] : [all])]
+      const line = el('p', 'given', answer ? `You answered: ${answer}` : 'You answered.')
+      if (brief) return answer === undefined ? [all] : [line]
+      // The list says it itself, with its time.
+      return answer === undefined || wait.answered ? [all] : [line, all]
     },
     /** The forms at a role. @param {RoleSetup} role */
     role({ id, title, members }) {

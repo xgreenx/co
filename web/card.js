@@ -6,7 +6,7 @@ import { settled } from './press.js'
 import { plan, said } from './source.js'
 import { svg } from './svg.js'
 import { talk } from './talk.js'
-import { waiting, whole } from './waiting.js'
+import { answer, listed, whole } from './waiting.js'
 
 /** @import { Member, Parts, Row, Task } from './answers.js' */
 /** @import { buttons } from './press.js' */
@@ -232,7 +232,8 @@ function ask(acts, says, title) {
       const button = n === undefined ? undefined : acts.of(n, read, 'card')
       read = true
       const advice = recommend === null || button ? [] : [el('p', '', `We advise: ${recommend}`)]
-      swap(act, el('div', '', ...(button ?? [...advice, ...(link ? ending(link) : [])]), ...says.wait(wait)), title)
+      place.classList.toggle('landed', says.answered(wait))
+      swap(act, el('div', '', ...answer(wait), ...(button ?? [...advice, ...(link ? ending(link) : [])]), ...says.wait(wait)), title)
       all.fill('All about it', [...(n === undefined ? [] : acts.facts(n)), ...whole(wait, parts, [])])
     },
   }
@@ -427,7 +428,7 @@ export function card(place, acts, says, close) {
     sub.textContent = task.filled ? `${task.filled.done} of ${task.filled.all} pieces done` : ''
     if (task.filled) share.fill(task.filled.done / task.filled.all)
 
-    const own = waiting(waits).filter((wait) => wait.task === task.id)
+    const own = listed(waits).filter((wait) => wait.task === task.id)
     const on = [...new Set(task.rows.flatMap((row) => row.owners))]
     const who = on.map((name) => ({ name, member: members?.members.find((member) => member.name === name) }))
     const busy = new Set(who.filter(({ member }) => member?.state === 'working').map(({ name }) => name))

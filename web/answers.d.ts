@@ -144,6 +144,8 @@ export interface Item {
   mark: string
   /** Where its button stands; none for an item that no press ends. */
   stand: Stand | null
+  /** What the owner answered to it, null for words the page may not show; none while it is open, as it is again once it is written anew. */
+  answered?: { at: string; words: string | null }
 }
 
 /** Where a button stands. */

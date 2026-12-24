@@ -301,3 +301,32 @@ test('a late answer leaves the form that was opened meanwhile', async ({ company
   await expect(tile).toContainText('You answered: yes')
   await expect(dialog(page).getByRole('textbox')).toHaveValue('only tulips')
 })
+
+test('what was answered before stands as answered on the card, and open once it is asked anew', async ({ company, page }, info) => {
+  writes(company, 'Item 1: yes')
+  const waits = company.answers['page.waits']!
+  const [first] = waits.items
+  waits.items = [first]
+  first.answered = { at: '2026-05-04T10:00:00Z', words: 'yes, from June' }
+  await company.open('/#task/T-0001')
+  const tile = page.locator('#card .needs')
+  await expect(tile).toContainText('Answered')
+  await expect(tile).toContainText('You answered: yes, from June')
+  await expect(tile).toHaveClass(/landed/)
+  await expect(page.getByRole('button', { name: 'Chat', exact: true })).toBeVisible()
+  await page.screenshot({ path: info.outputPath('answered.png') })
+  delete first.answered
+  company.move('waits')
+  await tile.locator('.advise').click()
+  await expect(tile).toContainText('You answered: yes')
+  first.answered = { at: '2026-05-04T11:00:00Z', words: 'yes' }
+  company.move('waits')
+  await tile.getByRole('button', { name: 'Open Needs you' }).click({ position: { x: 20, y: 12 } })
+  await expect(page.locator('#card .page .ask')).toContainText('You answered at')
+  await expect(page.locator('#card .page .ask')).toHaveClass(/landed/)
+  await page.keyboard.press('Escape')
+  delete first.answered
+  company.move('waits')
+  await expect(tile.locator('.advise')).toBeVisible()
+  await expect(tile).toContainText('Needs you')
+})
