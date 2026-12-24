@@ -224,7 +224,7 @@ function ask(acts, says, title) {
       read = true
       const advice = recommend === null || button ? [] : [el('p', '', `We advise: ${recommend}`)]
       place.classList.toggle('landed', says.answered(wait))
-      swap(act, el('div', '', ...answer(wait), ...(button ?? [...advice, ...(link ? ending(link) : [])]), ...says.wait(wait)), title)
+      swap(act, el('div', '', ...answer(wait), ...(button ?? [...advice, ...(link ? ending(link) : [])]), ...says.wait(wait, 'card')), title)
       all.fill('All about it', [...(n === undefined ? [] : acts.facts(n)), ...whole(wait, parts, [])])
     },
   }

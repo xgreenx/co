@@ -57,6 +57,15 @@ export function joined(fresh, held) {
   return { entries: [...fresh.entries, ...older], next: held.next, hidden: Math.max(fresh.hidden, held.hidden) }
 }
 
+/** Makes `children` what `parent` holds. What stays is not taken out: Safari ends a scroll that goes on, and the keyboard loses its place. @param {HTMLElement} parent @param {HTMLElement[]} children */
+function fill(parent, children) {
+  const stays = new Set(children)
+  for (const old of [...parent.children]) if (!(old instanceof HTMLElement && stays.has(old))) old.remove()
+  children.forEach((one, i) => {
+    if (parent.children[i] !== one) parent.insertBefore(one, parent.children[i] ?? null)
+  })
+}
+
 /** @param {ReturnType<typeof sending>} send */
 export function talk(send) {
   const log = el('div', 'log')
@@ -64,7 +73,12 @@ export function talk(send) {
   log.role = 'region'
   log.ariaLabel = 'What was said'
   const foot = el('div', 'write')
-  const place = el('section', 'talk', log, foot)
+  /** Leads to what came below while he read. */
+  const sign = el('button', 'button advise')
+  sign.type = 'button'
+  sign.hidden = true
+  sign.addEventListener('click', below)
+  const place = el('section', 'talk', log, el('div', 'fresh', sign), foot)
   /** What was typed or picked in each talk and not sent, until the page is loaded again. @type {Map<string, HTMLElement[]>} */
   const drafts = new Map()
 
@@ -100,6 +114,7 @@ export function talk(send) {
         own.clear()
         edit('')
         log.scrollTop = log.scrollHeight
+        look()
         return newest.again()
       }
       /** @param {string} words @param {() => void} press */
@@ -141,8 +156,20 @@ export function talk(send) {
   let read
   /** Its talk; none while the first answer is on its way, null when that did not come. @type {Talk | null | undefined} */
   let held
-  /** The lines that stand in the log, each by what it was drawn from, so that a link in one keeps the keyboard. @type {Map<string, HTMLElement>} */
+  /** The lines that stand in the log, in their order, each by its place in the talk or by its question, with what it was drawn from. @type {Map<string | HTMLElement, { from: string, line: HTMLElement }>} */
   let lines = new Map()
+  /** Each day's head and list. @type {Map<string, [HTMLElement, HTMLElement]>} */
+  let days = new Map()
+  const less = el('p', 'none quiet', 'Some of what was said is not shown here.')
+  const none = el('p', 'none quiet', 'Nothing said here yet.')
+  /** The lines he sees, those that begin in sight first, each with its way from the top of the log. @type {[string | HTMLElement, number][]} */
+  let sights = []
+  /** How far down the log stood then. */
+  let stood = 0
+  /** Whether he is at the end. */
+  let down = false
+  /** What came below while he read, and he has not seen. @type {Set<string | HTMLElement>} */
+  const unseen = new Set()
   /** What waits on the owner in it, the oldest first. @type {Asked[]} */
   let asks = []
   /** Whether it was just opened, so that its first answer still says where it stands. */
@@ -156,17 +183,75 @@ export function talk(send) {
   /** Whether the last read of older entries got no answer. */
   let failed = false
 
+  /** How far `one` stands from the top of all that the log holds. The page may still grow into its place, and is measured smaller than it is. @param {Element} one */
+  function top(one) {
+    const box = log.getBoundingClientRect()
+    return log.scrollTop + ((one.getBoundingClientRect().top - box.top) * log.offsetHeight) / (box.height || 1)
+  }
+
+  /** Notes what he sees. */
+  function look() {
+    if (!log.clientHeight) return
+    const [from, to] = [log.scrollTop, log.scrollTop + log.clientHeight]
+    stood = from
+    /** @type {typeof sights} */
+    const cut = []
+    sights = []
+    for (const [key, { line }] of lines) {
+      const at = top(line)
+      if (at >= to) break
+      if (at >= from) sights.push([key, at])
+      else if (at + line.offsetHeight > from) cut.push([key, at])
+    }
+    for (const [key] of [...sights, ...cut]) unseen.delete(key)
+    sights.push(...cut)
+    down = log.scrollHeight - to < 40
+    sign.hidden = !unseen.size
+    sign.textContent = `${unseen.size} new below`
+  }
+
+  /** Puts back what he sees where something above it grew, shrank, came or went. */
+  function keep() {
+    if (!log.clientHeight) return
+    for (const [key, was] of sights) {
+      const one = lines.get(key)?.line ?? (key instanceof HTMLElement && log.contains(key) ? key : undefined)
+      if (!one) continue
+      const moved = top(one) - was
+      // A log that shrank under him was already cut to its new end.
+      const cut = moved < 0 && log.scrollTop < stood && log.scrollHeight - log.clientHeight - log.scrollTop < 1
+      if (Math.abs(moved) >= 1) log.scrollTop = (cut ? stood : log.scrollTop) + moved
+      break
+    }
+    look()
+  }
+
+  /** Goes to the first line that he has not seen. */
+  function below() {
+    const first = [...lines].find(([key]) => unseen.has(key))?.[1].line
+    log.focus({ preventScroll: true })
+    if (first) log.scrollTo({ top: top(first) - 12, behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth' })
+  }
+
+  log.addEventListener('scroll', keep, { passive: true })
+  // Once he scrolls himself, the first answer moves nothing.
+  for (const moves of ['wheel', 'touchmove']) log.addEventListener(moves, () => void (opens = false), { passive: true })
+  // What he presses stays under his hand, also where it unfolds.
+  log.addEventListener('click', ({ target }) => {
+    if (target instanceof HTMLElement) sights.unshift([target, top(target)])
+  }, { capture: true })
+  const grows = new ResizeObserver(keep)
+  grows.observe(log)
+
   function draw() {
-    const { scrollTop, scrollHeight, clientHeight } = log
-    const down = scrollHeight - scrollTop - clientHeight < 40
     const { activeElement } = document
     const inside = log !== activeElement && log.contains(activeElement)
     const refocus = () => {
-      if (inside && activeElement instanceof HTMLElement) (activeElement.isConnected ? activeElement : log).focus({ preventScroll: true })
+      if (inside && activeElement instanceof HTMLElement && document.activeElement !== activeElement) (activeElement.isConnected ? activeElement : log).focus({ preventScroll: true })
     }
     if (!held) {
       const again = el('button', 'button', 'Read again')
       again.addEventListener('click', newest.again)
+      forget()
       log.replaceChildren(
         el('p', 'none quiet', held === null ? 'The talk has no answer now.' : 'Reading the talk…'),
         ...(held === null ? [again] : []),
@@ -176,10 +261,10 @@ export function talk(send) {
       return stand()
     }
     const { entries, next, hidden } = held
-    /** @type {HTMLElement[]} */
-    const days = []
     /** @type {typeof lines} */
     const drawn = new Map()
+    /** @type {typeof days} */
+    const dated = new Map()
     // The day beside a time is the reader's own, as the time is.
     /** All that stands here in the order of its time: each question before the first sentence that is newer. @type {(Said | Asked)[]} */
     const all = entries.toReversed()
@@ -189,46 +274,62 @@ export function talk(send) {
     }
     for (const [date, own] of Map.groupBy(all, (one) => day('since' in one ? one.since : (one.at ?? one.day)))) {
       const list = own.map((entry) => {
-        if ('since' in entry) return waits(entry)
-        const key = JSON.stringify(entry)
-        const item = lines.get(key) ?? line(entry)
-        drawn.set(key, item)
-        return item
+        const from = 'since' in entry ? '' : JSON.stringify(entry)
+        const stood = lines.get(entry.place)
+        const one = stood?.from === from ? stood : { from, line: 'since' in entry ? waits(entry) : line(entry) }
+        drawn.set(entry.place, one)
+        return one.line
       })
-      days.push(el('h3', '', date), el('ul', '', ...list))
+      const [head, body] = days.get(date) ?? [el('h3', '', date), el('ul', '')]
+      fill(body, list)
+      dated.set(date, [head, body])
     }
+    const order = [...drawn.keys()]
+    const last = Math.max(...[...lines.keys()].map((key) => order.indexOf(key)))
+    /** What came at the end. */
+    const news = lines.size ? order.slice(last + 1) : []
     lines = drawn
+    days = dated
     earlier.textContent = digs ? 'Reading…' : failed ? 'No answer. Read again' : 'Earlier'
     earlier.ariaDisabled = String(!!digs)
-    log.replaceChildren(
-      ...(next ? [earlier] : []),
-      ...(hidden ? [el('p', 'none quiet', 'Some of what was said is not shown here.')] : []),
-      ...(days.length ? days : [el('p', 'none quiet', 'Nothing said here yet.')]),
-    )
+    fill(log, [...(next ? [earlier] : []), ...(hidden ? [less] : []), ...(days.size ? [...days.values()].flat() : [none])])
     refocus()
+    for (const key of unseen) if (!lines.has(key)) unseen.delete(key)
+    for (const key of news) unseen.add(key)
+    const follows = down
+    keep()
     if (opens) return stand()
-    if (down) log.scrollTop = log.scrollHeight
-    else log.scrollTop = scrollTop
+    const first = lines.get(news[0])?.line
+    if (!follows || !first) return
+    // At the end he sees what comes, but never past its beginning.
+    log.scrollTop = Math.max(log.scrollTop, Math.min(log.scrollHeight - log.clientHeight, top(first) - 12))
+    look()
   }
 
   /** @param {Asked} one */
   const waits = ({ place }) => {
-    const line = place.parentElement ?? el('li', 'asked')
-    line.replaceChildren(place)
+    if (place.parentElement) return place.parentElement
+    const line = el('li', 'asked', place)
+    grows.observe(line)
     return line
   }
 
   /** Goes to the oldest question that is open, else to the newest sentence. */
   function stand() {
     const first = asks.find(({ open }) => open)?.place
-    if (first) {
-      const box = log.getBoundingClientRect()
-      // The page may still grow into its place, and is measured smaller than it is.
-      log.scrollTop += ((first.getBoundingClientRect().top - box.top) * log.offsetHeight) / (box.height || 1)
-    }
-    else log.scrollTop = log.scrollHeight
+    log.scrollTop = first ? top(first) : log.scrollHeight
+    look()
     // What comes with the first answer moves it once more.
     if (held !== undefined) opens = false
+  }
+
+  /** Nothing that was drawn stands any more. */
+  function forget() {
+    lines = new Map()
+    days = new Map()
+    sights = []
+    unseen.clear()
+    sign.hidden = true
   }
 
   /** @param {Talk | null} now */
@@ -247,13 +348,11 @@ export function talk(send) {
     if (mine.signal.aborted) return
     digs = undefined
     failed = !answer
-    const from = log.scrollHeight - log.scrollTop
     // Many new ones may have moved the end meanwhile: then the older ones are asked for again.
     if (answer && held?.next === before) {
       held = { entries: [...held.entries, ...answer.entries], next: answer.next, hidden: held.hidden + answer.hidden }
     }
     draw()
-    log.scrollTop = log.scrollHeight - from
   }
 
   return {
@@ -295,7 +394,7 @@ export function talk(send) {
       failed = false
       asks = []
       opens = false
-      lines = new Map()
+      forget()
       log.replaceChildren()
       foot.replaceChildren()
     },
