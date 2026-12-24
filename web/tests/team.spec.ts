@@ -42,6 +42,7 @@ test('the team shows who has what in hand and since when, and who waits for whom
   await expect(all.nth(1)).toContainText('has Mail: a piece')
   await expect(all.nth(1)).toContainText('13 min')
   await expect(all.nth(2)).toContainText('reviewer, rev-1At rest')
+  await page.locator('#card .page').evaluate((one) => Promise.all(one.getAnimations().map((each) => each.finished)))
   await page.screenshot({ path: info.outputPath('team.png') })
 })
 
