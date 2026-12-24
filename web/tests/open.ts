@@ -47,9 +47,17 @@ export class Company {
 
   /** Unfolds the buttons that a phone's head folds away. */
   async unfold() {
-    const more = this.page.locator('#more')
-    await this.page.locator('#say button').first().waitFor({ state: 'attached' })
-    if (await more.isVisible()) await more.click()
+    const first = this.page.locator('#say button').first()
+    await first.waitFor({ state: 'attached' })
+    if (!(await first.isVisible())) await this.page.locator('#more').click()
+  }
+
+  /** Opens a view by its tab, or under "More" where it is not in the menu. */
+  async see(name: string) {
+    const tab = this.page.locator('.switch').getByRole('link', { name, exact: true })
+    if (await tab.isVisible()) return tab.click()
+    await this.page.locator('#more').click()
+    await this.page.locator('#views').getByRole('link', { name, exact: true }).click()
   }
 
   async open(path = '/') {

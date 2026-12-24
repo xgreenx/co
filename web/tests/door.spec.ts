@@ -269,6 +269,7 @@ test('the owner signs out here, everywhere, or closes the page', async ({ compan
     return steps.length === 1 ? undefined : { is: 'out', written: steps.length === 2 }
   }
   await company.open()
+  await page.getByRole('button', { name: 'More' }).click()
   await page.getByRole('link', { name: 'Sign out' }).click()
   await shows(page, 'Sign out here').click()
   await expect(page.getByText('That did not work.')).toBeVisible()

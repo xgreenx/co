@@ -16,6 +16,7 @@ use co_adapters::usage::{ReadUsage, UsageRead};
 use co_adapters::{Adapter, AdapterError, Card, Conversation, Ended, Heard, Output, Turn, Vendor, Written};
 use co_core::daemon::Unanswered;
 use co_core::{CompanySession, LauncherRecord, LimitWindow, PlanLimit};
+use co_fixtures::crowded::{At, Crowded};
 use co_fixtures::member_name;
 use co_messages::envelope::MessageId;
 use co_staff::doorbell::{Doorbell, RING_TIMEOUT};
@@ -668,4 +669,30 @@ fn a_lost_conversation_is_started_anew_at_once() {
     let resumed = starts.lines().filter(|start| *start != "resume=").count();
     assert_eq!((starts.lines().count(), resumed), (7, 3), "{starts}");
     assert!(place.state("prompts").contains("M-0004"), "{}", place.state("prompts"));
+}
+
+/// macOS drops a connection it has no descriptor for, and the ring with it. Break: go on after a failed accept without a
+/// ring.
+#[test]
+fn a_ring_the_launcher_has_no_descriptor_for_is_heard() {
+    let Some(process) = Crowded::child("launcher::a_ring_the_launcher_has_no_descriptor_for_is_heard") else {
+        return;
+    };
+    let place = Place::new();
+    let mailbox = Mailbox::holding(&[]);
+    let launcher = place.launch(DONE, &mailbox).open().expect("the launcher opens");
+    let stop = StopOnDrop(launcher.stopper());
+    let path = place.sockets.path().join(format!("{}.sock", session()));
+
+    thread::scope(|scope| {
+        scope.spawn(|| {
+            let (stop, process) = (stop, process);
+            mailbox.asked(1);
+            let knock = process.knock(&At::Unix(&path));
+            mailbox.asked(2);
+            drop(knock);
+            drop(stop);
+        });
+        launcher.run()
+    });
 }

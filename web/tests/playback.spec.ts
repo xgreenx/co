@@ -79,12 +79,12 @@ test('a playback tells task after task, and waits while a card is open', async (
 test('a playback ends with Stop, and with another view', async ({ company, page }) => {
   await away(page, () => company.open())
   for (const end of [
-    page.getByRole('button', { name: 'Stop', exact: true }),
-    page.getByRole('link', { name: 'Versions' }),
+    () => page.getByRole('button', { name: 'Stop', exact: true }).click(),
+    () => company.see('Versions'),
   ]) {
     await play(page)
     await expect(page.locator('.playback')).toContainText('1 of 5')
-    await end.click()
+    await end()
     await expect(page.locator('.playback')).toHaveCount(0)
     await expect(page.locator('[data-told]')).toHaveCount(0)
   }

@@ -14,6 +14,7 @@ use std::time::{Duration, Instant};
 
 use co_core::company::APP_LOGIN;
 use co_core::daemon::{Caller, Daemon, Handler, Reply, Route, Unanswered};
+use co_fixtures::crowded::{At, Crowded};
 use co_github::PostId;
 use co_watch::event::{By, GitHubEvent, GitHubRoute, MissedRoute, OutsidePost, PrChange};
 use co_watch::hook::{Arrivals, BODIES, BODY_MAX, CONNECTIONS, Deadlines, Kind, Listener, Secret, SecretError, Status};
@@ -826,4 +827,22 @@ fn events_are_announced_as_one_until_heard_and_each_still_reaches_its_route() {
     for one in [prs, buttons] {
         assert_eq!(*one.0.lock().expect("an unpoisoned list"), std::slice::from_ref(&event));
     }
+}
+
+/// Break: end the listener at the first accept that fails for want of a descriptor, or tell the daemon of no delivery
+/// lost by it.
+#[test]
+fn a_delivery_the_listener_has_no_descriptor_for_is_asked_for_again() {
+    let test = "hook::a_delivery_the_listener_has_no_descriptor_for_is_asked_for_again";
+    let Some(process) = Crowded::child(test) else {
+        return;
+    };
+    let hook = Hook::start();
+
+    let knock = process.knock(&At::Tcp(hook.addr));
+    process.turned_away();
+    drop(knock);
+
+    hook.taken.missed.wait(1);
+    assert_eq!(hook.deliver("ping", PING), Status::Accepted.answer());
 }
