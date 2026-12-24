@@ -251,7 +251,7 @@ test('a task shows its open pieces, and its id where the title may not be shown'
   await expect(page.locator('#unread')).toHaveText('1 task not read whole')
 })
 
-// Breaks: show the plan's text beside the name; or draw the pieces anew closed.
+// Breaks: show the plan's text beside the name; draw the pieces anew closed; or let the deck scroll (`overflow: hidden`).
 test('a piece shows its name and a sentence, and all that the plan says behind a press', async ({ company, page }, info) => {
   const [shop] = company.answers['page.tasks']!.tasks
   Object.assign(shop!.rows[0]!, { label: 'The cart keeps its goods', says: 'It reads the list first.' })
@@ -265,6 +265,8 @@ test('a piece shows its name and a sentence, and all that the plan says behind a
   await expect(piece.locator('p')).toBeHidden()
   await piece.locator('summary').click()
   await expect(piece.locator('p')).toHaveText(all)
+  // Pressed while the page still opens, it moved the whole page off its place.
+  expect(await card.locator('.deck').evaluate(({ scrollLeft, scrollTop }) => [scrollLeft, scrollTop])).toEqual([0, 0])
   await page.screenshot({ path: info.outputPath('piece.png') })
   shop!.rows[1]!.on_hold = 'the museum'
   company.move('store')

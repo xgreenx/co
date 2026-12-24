@@ -6,7 +6,7 @@
   --dim: calc(0.5 + 0.1 * var(--firm, 0.2));           /* what is left of the light behind it */
   --ink: #f4fffa;
   --work: var(--glow);
-  position: relative; height: 100%; container: deck / size; overflow: hidden; color-scheme: dark; color: var(--ink); font-size: 1rem; line-height: 1.35; overflow-wrap: anywhere;
+  position: relative; height: 100%; container: deck / size; overflow: clip; color-scheme: dark; color: var(--ink); font-size: 1rem; line-height: 1.35; overflow-wrap: anywhere;
   background: radial-gradient(70% 45% at 100% 0%, color-mix(in srgb, var(--lit) 80%, transparent), transparent 75%), radial-gradient(90% 50% at 0% 100%, color-mix(in srgb, var(--lit) 70%, transparent), transparent 75%), var(--base);
 }
 .planet { position: absolute; top: 52%; left: 50%; width: max(135cqw, 92cqh); aspect-ratio: 1; transform: translate(-62%, -50%); opacity: 0; mask: radial-gradient(closest-side, #000 78%, transparent); transition: opacity 0.6s; }
