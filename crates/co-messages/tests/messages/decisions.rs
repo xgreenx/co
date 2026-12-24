@@ -10,7 +10,7 @@ use co_core::company::OWNER;
 use co_core::{At, Build, CompanySession, Config, HookRoom};
 use co_fixtures::clock::StoppedAt;
 use co_fixtures::tasks::{AT, TaskFolder};
-use co_ledger::decisions::{Draft, Ends, LOG, Ledger, Level, Reach};
+use co_ledger::decisions::{Draft, Ends, Ledger, Level, Reach};
 use co_messages::members::KeptStaff;
 use co_messages::messages::WATCHER;
 use co_messages::messages::mailroom::{History, Mailroom};
@@ -86,7 +86,7 @@ impl Company {
         };
         let approvals = Config::load(&Build::compiled())?.approvals;
         let (_, line) = Ledger::of(store)?.add(draft.checked(&approvals, store)?, AT.parse()?)?;
-        store.write(|write| write.add_lines(LOG.folder, &[line], "decision"))?;
+        store.write(|write| write.add_rows(&[line], "decision"))?;
         Ok(())
     }
 

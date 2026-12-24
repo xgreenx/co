@@ -5,12 +5,13 @@ use std::sync::LazyLock;
 
 use co_core::company::OWNER;
 use co_core::{OneLine as _, TaskId, pattern};
+use co_store::store::MESSAGES;
 use co_store::task::TaskFile;
 use regex::Regex;
 use serde::Deserialize;
 
 use crate::guides::Guide;
-use crate::log::{Log, LogError};
+use crate::log::{LogError, Rows};
 use crate::text::Words;
 
 /// The owner's dated quote as the store records it: `<owner>, 2026-01-31 ~10:00 UTC: "keep both shelves"`.
@@ -86,6 +87,10 @@ struct Relayed {
     address: String,
     #[serde(default)]
     text: String,
+}
+
+impl Rows for Relayed {
+    const LOG: &'static str = MESSAGES;
 }
 
 /// Where the parts of one text stand.
@@ -215,8 +220,7 @@ impl Unit {
 
     /// Each message the messages log's text holds as sent, by its parts.
     pub fn of_messages(log: &str) -> Result<Vec<Unit>, LogError> {
-        let messages: Vec<Relayed> = Log { folder: "messages" }.rows(log)?;
-        Ok(messages
+        Ok(Relayed::rows(log)?
             .into_iter()
             .filter(|m| m.kind == "sent")
             .flat_map(|m| Unit::of_message(&m.id, &format!("{} to {}", m.name, m.address), &m.text))

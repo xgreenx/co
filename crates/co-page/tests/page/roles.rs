@@ -10,6 +10,7 @@ use co_fixtures::roles::{ORG, REVIEWER, ROLES};
 use co_page::link::PrLink;
 use co_page::roles::{ALWAYS, PromptPart, RoleSetup, RoleSetups, Setups};
 use co_shown::{Line, Passage};
+use co_store::log::LogRow as _;
 use co_store::roster::{Change, FOLDER as STAFF};
 use co_store::store::CURRENT;
 

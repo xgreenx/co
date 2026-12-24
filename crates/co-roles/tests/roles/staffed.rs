@@ -5,6 +5,7 @@ use std::io::Write;
 
 use co_core::{Assigned, At};
 use co_fixtures::tasks::{AT, TaskFolder, session};
+use co_store::log::LogRow as _;
 use co_store::roster::{CLAUDE, Change, FOLDER};
 use co_store::store::CURRENT;
 

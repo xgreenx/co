@@ -18,7 +18,7 @@ use co_core::{
 use co_github::GitHub;
 use co_ledger::decisions::{Asker, Ledger, Moment, Recall, Unit};
 use co_ledger::needs::{Needs, Reads};
-use co_ledger::reminders::{self, Reminders};
+use co_ledger::reminders::Reminders;
 use co_ledger::{Day, Guide, Projects};
 use co_messages::awaited::{Item, ListRoute};
 use co_messages::envelope::{InboxAsk, InboxRoute, Received};
@@ -466,7 +466,7 @@ impl RemindCommand {
     pub fn run(self, office: &Office<'_>) -> Result<String, Refusal> {
         office.store.write(|write| {
             office.managers(&format!("reminders for {OWNER} belong"))?;
-            let open = write.read_log(reminders::LOG.folder)?.parse::<Reminders>()?;
+            let open = Reminders::of(write)?;
             let (said, line, kind) = match self {
                 RemindCommand::Add(add) => {
                     let (r, line) = open.add(add.due, &add.text, add.link.as_deref(), office.now)?;
@@ -485,7 +485,7 @@ impl RemindCommand {
                     (format!("{} done\n", r.id), line, "reminder done")
                 }
             };
-            write.add_lines(reminders::LOG.folder, &[line], kind)?;
+            write.add_rows(&[line], kind)?;
             Ok(said)
         })
     }

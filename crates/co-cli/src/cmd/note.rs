@@ -3,7 +3,7 @@
 use clap::{Args, Subcommand, ValueEnum};
 use co_core::{NoteId, Refusal};
 use co_ledger::Signature;
-use co_ledger::notes::{self, Ending, Move, Moving, Notes};
+use co_ledger::notes::{Ending, Move, Moving, Notes};
 
 use super::ledger::Office;
 
@@ -72,7 +72,7 @@ impl NoteCommand {
         };
         office.store.write(|write| {
             let by = office.caller()?;
-            let notes = write.read_log(notes::LOG.folder)?.parse::<Notes>()?;
+            let notes = Notes::of(write)?;
             let (standing, line) = {
                 let moving = Moving { to, because: &because };
                 notes.move_to(
@@ -85,7 +85,7 @@ impl NoteCommand {
                     &office.config.approvals,
                 )?
             };
-            write.add_lines(notes::LOG.folder, &[line], "note moved")?;
+            write.add_rows(&[line], "note moved")?;
             Ok(format!("{id} is {}\n", standing.state))
         })
     }

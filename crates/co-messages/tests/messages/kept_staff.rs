@@ -146,7 +146,7 @@ impl Logs {
     /// The same, read from the whole store.
     fn whole(&self) -> (Vec<Task>, BTreeSet<String>) {
         let index = Index::of(&self.store).unwrap_or_else(|e| panic!("{e}"));
-        let roster = Roster::of(&self.store).unwrap_or_else(|e| panic!("{e}"));
+        let roster = Roster::of(&*self.store).unwrap_or_else(|e| panic!("{e}"));
         (index.tasks().cloned().collect(), roster.fired)
     }
 

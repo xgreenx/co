@@ -14,6 +14,7 @@ use co_ledger::notes::{
     AnyOf, Checked, End, Ending, Event, Form, How, Move, Moving, Needed, Notes, On, Program, Shown, Source, State,
     Topic, Touch, Without,
 };
+use co_store::log::LogRow as _;
 use co_store::store::Store;
 use tempfile::TempDir;
 
@@ -82,7 +83,7 @@ impl Desk {
     /// Makes `form` the one note, waiting.
     fn wait(&self, form: Checked) -> Outcome {
         let (_, line) = Notes::default().add(form, "dev-1", None, AT.parse()?)?;
-        Ok(fs::write(self.folder(LOG), format!("{line}\n"))?)
+        Ok(fs::write(self.folder(LOG), format!("{}\n", line.line()?))?)
     }
 
     /// A sound note that says `text` and what `program` would do in its place.
@@ -135,7 +136,7 @@ impl Desk {
             },
             &approvals()?,
         )?;
-        lines.push_str(&line);
+        lines.push_str(&line.line()?);
         lines.push('\n');
         let touches = vec![Touch {
             how: How::Replaces,
@@ -144,7 +145,7 @@ impl Desk {
         let (_, line) = lines
             .parse::<Notes>()?
             .add(Desk::form(text, touches, None)?, "dev-2", None, AT.parse()?)?;
-        lines.push_str(&line);
+        lines.push_str(&line.line()?);
         lines.push('\n');
         Ok(fs::write(self.folder(LOG), lines)?)
     }
@@ -232,7 +233,10 @@ fn a_closed_tasks_decision_stays_out_of_the_reader_s_prompt() -> Outcome {
             word: None,
             asked: None,
         };
-        fs::write(desk.folder("tasks/decisions/events.jsonl"), decision.log_line() + "\n")?;
+        fs::write(
+            desk.folder("tasks/decisions/events.jsonl"),
+            decision.log_line().line()? + "\n",
+        )?;
         let form = Form {
             source: Source::Decision { id: "P-0001".parse()? },
             ..Form::from(Desk::form("run waits 30 s.", Vec::new(), None)?)

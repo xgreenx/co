@@ -23,6 +23,7 @@ use co_review::link::{Link, LinkedFrom};
 use co_review::live::Live;
 use co_review::merge::{MergeRequest, Merging};
 use co_review::verdict::Judgment;
+use co_store::log::LogRow as _;
 use co_store::raised::{TaskQuestions, TellsQuestions};
 use co_store::roster::{Change, FOLDER};
 use co_store::store::{Store, StoreError};

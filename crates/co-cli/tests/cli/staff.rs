@@ -10,6 +10,7 @@ use co_fixtures::member_name;
 use co_fixtures::tasks::{TaskFolder, session, step};
 use co_messages::messages::record::Wake;
 use co_messages::queue::Item;
+use co_store::log::LogRow as _;
 use co_store::raised::{self, Raised, RaisedId, TaskQuestions};
 use co_store::roster::{Change, FOLDER, Session};
 use co_store::store::CURRENT;

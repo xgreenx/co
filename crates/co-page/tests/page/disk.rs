@@ -16,6 +16,7 @@ use co_messages::messages::room::{Part, Room};
 use co_messages::msg::press::routes::FreesDisk as _;
 use co_page::disk::{AskDisk, DiskLooker, DiskLooks, DiskStands};
 use co_page::machine::ShownHolder;
+use co_store::log::LogRow as _;
 use co_store::roster::{Change, FOLDER, Hold};
 use co_store::store::Store;
 use jiff::SignedDuration;

@@ -13,7 +13,7 @@ use co_core::{
 };
 use co_github::{GitHubError, GitReads, PinState};
 use co_ledger::LogError;
-use co_ledger::decisions::{LOG, Ledger, Moment};
+use co_ledger::decisions::{Ledger, Moment};
 use co_messages::button::fixed::FixedError;
 use co_store::called::called;
 use co_store::raised::TellsQuestions;
@@ -776,7 +776,7 @@ impl Company<'_> {
                 return Err(Refusal::new(format!("{task_id} is closed; it merges nothing more")).into());
             }
             if let Merges::Company(id) = to {
-                let ledger = write.read_log(LOG.folder)?.parse::<Ledger>()?;
+                let ledger = Ledger::of(write)?;
                 let now = store.now();
                 let today = now.to_zoned(TimeZone::UTC).date();
                 let decision = ledger.whole_task(id, task_id, &Moment::at(&*write, today))?;

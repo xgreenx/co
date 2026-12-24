@@ -9,10 +9,12 @@ use co_core::{Build, Config, Home, NoteId};
 use co_ledger::Signature;
 use co_ledger::notes::Showing;
 use co_ledger::notes::{
-    AnyOf, Ending, Event, Form, LOG, Move, Moving, Needed, Notes, On, Program, Showings, Shown, Source, Topic, Without,
+    AnyOf, Ending, Event, Form, Line as NoteLine, Move, Moving, Needed, Notes, On, Program, Showings, Shown, Source,
+    Topic, Without,
 };
 use co_page::notes::{Learned, LiveNotes};
 use co_shown::Line;
+use co_store::log::LogRow as _;
 use co_store::store::{CURRENT, Store};
 
 use crate::day::{OPEN, Page, at};
@@ -64,7 +66,7 @@ fn locked() -> Form {
 impl Page {
     /// Appends `line` to the notes' log.
     fn noted(&self, line: &str) {
-        let folder = self.home.path().join("tasks").join(LOG.folder);
+        let folder = self.home.path().join("tasks").join(NoteLine::FOLDER);
         fs::create_dir_all(&folder).expect("a folder");
         let log = OpenOptions::new().create(true).append(true).open(folder.join(CURRENT));
         writeln!(log.expect("the log"), "{line}").expect("a line in the log");
@@ -79,7 +81,7 @@ impl Page {
         let approvals = Config::load(&Build::compiled()).expect("the settings").approvals;
         let checked = form.checked(&approvals).expect("a whole note");
         let (standing, line) = self.notes().add(checked, "dev-1", None, at(10)).expect("a note");
-        self.noted(&line);
+        self.noted(&line.line().expect("a line"));
         standing.note.id
     }
 
@@ -92,7 +94,7 @@ impl Page {
             at: at(20),
         };
         let (_, line) = self.notes().move_to(id, moving, signature, &approvals).expect("a move");
-        self.noted(&line);
+        self.noted(&line.line().expect("a line"));
     }
 
     /// Adds a note its reader let in.
