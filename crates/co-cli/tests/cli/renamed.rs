@@ -152,6 +152,7 @@ impl Company {
                         unopened: Vec::new(),
                         passed_over: Vec::new(),
                         question: None,
+                        line: None,
                     })
                 }
                 (StandsRoute::NAME, _) => Answer::of(&None::<String>),
