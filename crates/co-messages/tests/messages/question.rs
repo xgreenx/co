@@ -5,7 +5,7 @@
 use std::fs;
 use std::sync::Arc;
 
-use co_core::{QuestionId, TaskId};
+use co_core::{Limit, Never, QuestionId, StaffLimits, TaskId};
 use co_fixtures::tasks::TaskFolder;
 use co_messages::envelope::MessageId;
 use co_messages::members::KeptStaff;
@@ -157,6 +157,29 @@ fn an_answer_wakes_its_asker_and_who_needs_it_and_reaches_the_rest_as_a_line() {
     );
     assert_eq!(kitchen.queued(LEAD), []);
     assert_eq!(kitchen.open(), []);
+}
+
+/// Break: let the limits that keep a message from its member keep the answer from its asker too.
+#[test]
+fn an_asker_that_is_off_still_reads_its_answer_and_who_else_is_off_does_not() {
+    let mut kitchen = Kitchen::new();
+    let question = Asking {
+        needs: whom(&["role:architect"]),
+        ..kitchen.question()
+    };
+    let id = kitchen.ask(DEVELOPER, &question).expect("a question").id;
+    let off = |name: &str| Limit {
+        member: name.parse().expect("a member"),
+        never: Never::Anything,
+        reason: "a test".to_owned(),
+    };
+    kitchen.questioning.sending.limits = Arc::new(StaffLimits {
+        limits: ["dry-developer", "dry-architect"].map(off).into(),
+    });
+    kitchen.act(LEAD, id, answer("no")).expect("an answer");
+    let unread = kitchen.unread(DEVELOPER);
+    assert!(matches!(&unread[..], [sent] if sent.answer), "{unread:?}");
+    assert_eq!(kitchen.unread(ARCHITECT), []);
 }
 
 /// Break: send the answer to each member the asker named.

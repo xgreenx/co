@@ -516,7 +516,9 @@ impl Questioning {
         };
         let asker = scene.directory().heir(&question.asker).to_owned();
         let needing = question.needs.iter().filter(kept).flat_map(|whom| scene.members(whom));
-        let woken = new([asker].into_iter().chain(needing).collect());
+        // An answer to its own ask goes also to an asker that is off.
+        let mut woken = new(vec![asker]);
+        woken.extend(self.reachable(scene, new(needing.collect())));
         let hearing = question.told.iter().filter(kept).flat_map(|whom| scene.members(whom));
         let told = new(scene.holding(TEAM_LEAD).into_iter().chain(hearing).collect());
 
@@ -527,7 +529,7 @@ impl Questioning {
         let at = self.now();
         let messages = [
             Sent {
-                to: self.reachable(scene, woken),
+                to: woken,
                 answer: true,
                 reply: Some(open.first),
                 ..self.message(by, scene.directory().label(&question.asker), whole, at)

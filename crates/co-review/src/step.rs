@@ -118,7 +118,8 @@ impl Company<'_> {
     /// Moves the task one step along its route; closing it is the manager's. The manager closes a stopped or finished
     /// task from any step with a note starting `stopped:` or `finished:`; any other note keeps the route's order. Every
     /// close needs its blockers resolved and its questions ended, and one that is not `stopped:` records who has not
-    /// said yet what they learned (`learned-owed`), whose queues then hold the task until each does. A note that holds a credential is refused.
+    /// said yet what they learned (`learned-owed`), whose queues then hold the task until each does. A note that holds a
+    /// credential is refused.
     pub fn step(&mut self, task_id: &str, step: Step, note: &str) -> Result<Task, CompanyError> {
         let roles: &[&str] = match step {
             Step::Done => &[MANAGER],
