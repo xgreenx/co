@@ -605,7 +605,7 @@ fn a_verdict_lands_with_its_turn_unknown_where_the_carry_fails() {
         .store()
         .append(&task.id, |_| Ok::<_, LoadError>(body), writer, None)
         .expect("a write");
-    let landed = task.verdicts.last().expect("the verdict");
+    let landed = task.verdicts().next_back().expect("the verdict");
     assert_eq!(landed.session, "local_developer");
     let status = folder.file(&task.id, TaskFile::Status.name());
     assert!(

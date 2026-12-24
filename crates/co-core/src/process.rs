@@ -410,6 +410,13 @@ impl Env {
                     && !candidate.is_shim()
             })
     }
+
+    /// The program `tool` that [`Env::which_real`] finds from `cwd` on the PATH of [`Env::real`]; its bare name where
+    /// that has none.
+    pub fn real_tool(&self, tool: &str, cwd: &Path) -> PathBuf {
+        let real = self.clone().real();
+        real.which_real(tool, cwd).unwrap_or_else(|| PathBuf::from(tool))
+    }
 }
 
 /// A program's file.

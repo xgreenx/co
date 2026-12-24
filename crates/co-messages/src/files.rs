@@ -2,14 +2,14 @@
 
 use std::collections::BTreeSet;
 use std::fmt;
-use std::fs::{self, DirBuilder, File, OpenOptions};
+use std::fs::{self, File, OpenOptions};
 use std::io::{self, Write};
-use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
+use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
 use std::str::{self, FromStr};
 
 use co_core::WrittenOut;
-use co_sys::{Bytes, FreeSpace as _};
+use co_sys::{Bytes, FreeSpace as _, OwnFolder as _};
 use jiff::{SignedDuration, Timestamp};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -294,7 +294,7 @@ impl Files {
 
     /// Makes the folder where there is none: nobody else reads in it.
     fn make(&self) -> io::Result<()> {
-        DirBuilder::new().recursive(true).mode(0o700).create(&self.folder)
+        self.folder.make_own()
     }
 
     /// A new file, which takes its bytes as they are written to it.

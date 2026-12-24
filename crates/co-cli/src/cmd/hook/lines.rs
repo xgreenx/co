@@ -5,12 +5,13 @@
 //! words, in a conversation the owner reads, name a pull request without its link is told at the next prompt or tool
 //! result, each time.
 
-use std::fs::{self, DirBuilder, OpenOptions};
+use std::fs::{self, OpenOptions};
 use std::io::{self, Write as _};
-use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
+use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
 
-use co_core::{Build, Home, HookRoom, MANAGER, Refusal};
+use co_core::{Build, Headed as _, Home, HookRoom, MANAGER, Refusal};
+use co_sys::OwnFolder as _;
 use co_watch::power::PowerTold;
 use serde::Deserialize;
 use thiserror::Error;
@@ -244,7 +245,7 @@ impl Lines {
             return line.to_owned();
         };
         let whole = match fs::read_to_string(&file) {
-            Ok(text) => format!("{line}\n\n{}", Skill(text).body()),
+            Ok(text) => format!("{line}\n\n{}", text.past_head()),
             Err(error) => {
                 tracing::warn!(file = %file.display(), %error, "co hook: a rule's file did not read");
                 return format!("{line} The file {} did not read.", file.display());
@@ -326,11 +327,7 @@ impl Lines {
     /// Writes `text` as `conversation`'s new file `name`, a `0600` file in its `0700` folder: false when it is there.
     fn write(&self, conversation: &Conversation, name: &str, text: &str) -> Result<bool, LinesError> {
         let folder = self.folder(conversation);
-        DirBuilder::new()
-            .recursive(true)
-            .mode(0o700)
-            .create(&folder)
-            .map_err(LinesError::at(&folder))?;
+        folder.make_own().map_err(LinesError::at(&folder))?;
         let path = folder.join(name);
         match OpenOptions::new().write(true).create_new(true).mode(0o600).open(&path) {
             Ok(mut file) => file
@@ -345,19 +342,5 @@ impl Lines {
     /// The folder of `conversation`.
     fn folder(&self, conversation: &Conversation) -> PathBuf {
         self.told.join(conversation.as_str())
-    }
-}
-
-/// A skill file's text.
-struct Skill(String);
-
-impl Skill {
-    /// The text past its frontmatter, the `---` block that names and describes the skill for a listing.
-    fn body(&self) -> &str {
-        self.0
-            .strip_prefix("---\n")
-            .and_then(|rest| rest.split_once("\n---\n"))
-            .map_or(self.0.as_str(), |(_, body)| body)
-            .trim_start()
     }
 }

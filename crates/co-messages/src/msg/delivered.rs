@@ -3,9 +3,8 @@
 //! the API refused, is delivered again. Held in the daemon's memory and whole in its state file, so a restart keeps it.
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::fs::{self, DirBuilder};
+use std::fs;
 use std::io;
-use std::os::unix::fs::DirBuilderExt;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
@@ -15,6 +14,7 @@ use co_session::session::SessionId;
 use co_session::stood::{Fate, Since, Stood};
 use co_session::transcript::Transcript;
 use co_store::roster::Directory;
+use co_sys::OwnFolder as _;
 use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
@@ -428,11 +428,7 @@ impl Deliveries {
     /// takes delivers a message once more.
     fn save(&self, sessions: &BTreeMap<CompanySession, Taken>) -> Result<(), DeliveredError> {
         let folder = self.file.parent().unwrap_or(Path::new("."));
-        DirBuilder::new()
-            .recursive(true)
-            .mode(0o700)
-            .create(folder)
-            .map_err(|error| DeliveredError::io(folder, error))?;
+        folder.make_own().map_err(|error| DeliveredError::io(folder, error))?;
         let text = serde_json::to_vec(sessions).map_err(|error| DeliveredError::Json {
             path: self.file.clone(),
             error,
