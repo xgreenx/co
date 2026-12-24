@@ -1,6 +1,7 @@
 // The sky and its sun: clouds and stars far behind, and fire in the middle, in the colours the owner chose.
 
 import { Group } from '../../three/three.js'
+import { chipless } from './chip.js'
 import { clouds } from './clouds.js'
 import { chosen, SKIES, SUNS } from './colours.js'
 import { stars } from './stars.js'
@@ -14,13 +15,6 @@ const CLOUDS = 2048
 const FIRE = 1024
 /** Where the processor draws. */
 const COARSE_FIRE = 256
-
-/** Whether the browser draws without a graphics chip. @param {WebGLRenderer} renderer */
-function chipless(renderer) {
-  const gl = renderer.getContext()
-  const told = gl.getExtension('WEBGL_debug_renderer_info')
-  return !!told && /swiftshader|llvmpipe|software|basic render/i.test(gl.getParameter(told.UNMASKED_RENDERER_WEBGL))
-}
 
 /** @param {{ radius: number }} of @returns {Sky} */
 export function sky({ radius }) {

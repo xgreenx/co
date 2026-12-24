@@ -6,21 +6,24 @@
 
 /**
  * @typedef {object} Planet
- * @property {Group} group its middle is at 0, 0, 0, and it is scaled to its radius
+ * @property {Group} group its middle is at 0, 0, 0
+ * @property {number} radius
+ * @property {number} reach how many radii it takes up with what circles it
+ * @property {string} tone its colour from far
  * @property {(share: number) => void} part how much of the task is done, 0 to 1
- * @property {(awake: boolean) => void} wake whether somebody is on it
+ * @property {(awake: boolean) => void} wake whether it shines or steps back
  * @property {(touch: Touch) => void} move called for each picture it is in
  * @property {(renderer: WebGLRenderer) => Promise<void>} [paint] what is painted once, before the first picture
  * @property {() => void} close
  */
 
 /**
- * @typedef {object} Far the planets as small lights, each with its share as a ring
+ * @typedef {object} Far the planets as small lights
  * @property {Object3D} object
  * @property {(lights: Light[], eye: PerspectiveCamera, height: number, seconds: number) => void} frame height: of the screen in px
  * @property {() => void} close
  *
- * @typedef {{ at: { x: number, y: number, z: number }, px: number, share: number, awake: boolean }} Light px: its radius on the screen
+ * @typedef {{ at: { x: number, y: number, z: number }, px: number, tone: string, awake: boolean }} Light px: its radius on the screen
  */
 
 /**
@@ -57,7 +60,7 @@
 
 /**
  * @typedef {object} Look
- * @property {(of: { radius: number, seed: number }) => Planet} planet
+ * @property {(of: { id: string, seed: number }) => Planet} planet
  * @property {() => Far} far whole up to `FULL` px of radius, gone at `GONE`
  * @property {(of: { radius: number }) => Sky} sky
  * @property {() => Flock} flock
@@ -65,9 +68,9 @@
  */
 
 /** From this radius on the screen a planet is drawn itself; at `GONE` its light from far has given way to it. */
-export const FULL = 5
-export const GONE = 12
-/** Half of a member's length; a planet's radius is 10. */
+export const FULL = 3
+export const GONE = 6
+/** Half of a member's length; the smallest planet's radius is 24. */
 export const MEMBER = 1.2
 /** Half of a pod's length. */
 export const POD = 0.55

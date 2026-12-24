@@ -15,7 +15,6 @@ import { hands } from './hands.js'
 import { FULL, GONE } from './look.js'
 import { plain } from './look/plain.js'
 import { names } from './names.js'
-import { ring } from './ring.js'
 import { titles } from './titles.js'
 import { touch } from './touch.js'
 import { view } from './view.js'
@@ -32,15 +31,12 @@ import { view } from './view.js'
  * @typedef {Thing & {
  *   id: string, task: Task, asks: number, share: number, awake: boolean, title: HTMLButtonElement, deep: number,
  *   angle: number, distance: number, orbit: number, goal: { angle: number, distance: number },
- *   planet: Planet, ring: ReturnType<typeof ring>, touch: ReturnType<typeof touch>,
+ *   planet: Planet, touch: ReturnType<typeof touch>,
  *   painted: boolean,
  * }} Body angle: without what the orbit has turned; orbit: its number from the sun; painted: or being painted
  */
 
 const SUN = 90
-const PLANET = 10
-/** The flat map's distances, times this. */
-const WIDE = 1.7
 /** Seconds for a whole round on the innermost orbit; an outer one takes longer, as round a real sun. */
 const LAP = 75
 /** From this radius on the screen a press opens the task; a smaller one is flown to. */
@@ -48,8 +44,8 @@ const NEAR = 120
 /** From this one he travels with it. */
 const COMPANY = 12
 const STEP_OUT = 34
-/** The radius of a light from far with its ring, px. */
-const LIGHT = 12
+/** What a planet from far takes up at least, px of radius. */
+const LIGHT = 5
 const SHARPEST = 1.5
 /** Pictures a second while nothing is touched, just after a touch, and once he has been away for a while. */
 const PICTURES = { rest: 20, touched: 30, away: 5 }
@@ -91,7 +87,7 @@ export function space(place, open, lost, look = plain) {
   /** The task that a playback tells of: its planet alone shines. An ended one is told at the sun. @type {string | undefined} */
   let told
   /** @param {Body} one */
-  const shines = (one) => (told === undefined ? one.awake : one.id === told)
+  const shines = (one) => (told === undefined || one.id === told)
   const outside = arrows()
   const home = el('button', 'button space-home', 'Whole space')
   home.type = 'button'
@@ -167,7 +163,7 @@ export function space(place, open, lost, look = plain) {
       home: whole,
       back() {
         const one = near()
-        if (one) fly(one, V.from(PLANET, STEP_OUT))
+        if (one) fly(one, V.from(one.radius, STEP_OUT))
         else whole()
       },
       moved,
@@ -244,20 +240,18 @@ export function space(place, open, lost, look = plain) {
       one.deep = look2d(one)
       const drawn = one.seen && one.px >= FULL
       one.planet.group.visible = drawn
-      one.ring.show(drawn ? within((one.px - FULL) / 4, 0, 1) : 0)
       if (!drawn) continue
       if (travels() || lively || one.touch.lively()) one.touch.step(dt * calm, one.awake)
       one.seenAt.copy(one.at).add(one.touch.at)
       one.planet.group.position.copy(one.seenAt)
       one.planet.group.updateMatrixWorld()
-      one.ring.mesh.position.copy(one.seenAt)
       one.planet.move(one.touch.state)
       if (one.touch.lively()) lively = true
       if (one === company && one.goal.distance - one.distance > 1) lively = true
     }
     if (!lively) join()
-    floor.frame(V.at, renderer.getPixelRatio(), company && { x: company.at.x, z: company.at.z, wide: PLANET * 1.24 })
-    const lights = order.filter((one) => one.seen).map((one) => ({ at: one.seenAt, px: one.px, share: one.share, awake: shines(one) }))
+    floor.frame(V.at, renderer.getPixelRatio(), company && { x: company.at.x, z: company.at.z, wide: company.radius * Math.max(1.24, company.planet.reach) })
+    const lights = order.filter((one) => one.seen).map((one) => ({ at: one.seenAt, px: one.px, tone: one.planet.tone, awake: shines(one) }))
     small.frame(lights, V.eye, V.size.h, clock)
     const balls = [sun, ...order.filter((one) => one.seen && one.px >= FULL)]
     const members = crew.frame(travels() ? dt : 0, still.matches, balls, V.eye, V.size.h, clock)
@@ -353,19 +347,18 @@ export function space(place, open, lost, look = plain) {
   /** @param {Task} task */
   function body(task) {
     const seed = [...task.id].reduce((sum, letter) => (sum * 31 + letter.charCodeAt(0)) % 9973, 7)
-    const planet = look.planet({ radius: PLANET, seed })
+    const planet = look.planet({ id: task.id, seed })
     const title = el('button', 'space-title')
     title.type = 'button'
     title.dataset.task = task.id
     title.addEventListener('click', () => open(task.id))
     layer.append(title)
-    const line = ring(PLANET)
-    scene.add(planet.group, line.mesh)
+    scene.add(planet.group)
     /** @type {Body} */
     const one = {
       id: task.id, task, asks: 0, share: 0, awake: false, title, deep: 0, angle: 0, distance: 0, orbit: 0,
-      goal: { angle: 0, distance: 0 }, planet, ring: line, touch: touch({ radius: PLANET, seed: seed % 97 }),
-      at: new Vector3(), seenAt: new Vector3(), radius: PLANET, px: 0, x: 0, y: 0, seen: false, painted: false,
+      goal: { angle: 0, distance: 0 }, planet, touch: touch({ radius: planet.radius, seed: seed % 97 }),
+      at: new Vector3(), seenAt: new Vector3(), radius: planet.radius, px: 0, x: 0, y: 0, seen: false, painted: false,
     }
     return one
   }
@@ -376,9 +369,8 @@ export function space(place, open, lost, look = plain) {
     hand.drop(one)
     V.follow(company?.at ?? null)
     one.title.remove()
-    scene.remove(one.planet.group, one.ring.mesh)
+    scene.remove(one.planet.group)
     one.planet.close()
-    one.ring.close()
     bodies.delete(one.id)
   }
 
@@ -399,7 +391,7 @@ export function space(place, open, lost, look = plain) {
       one.orbit = orbit < 0 ? ORBITS.length : orbit
       // On another orbit it starts from where it is now.
       if (!fresh) one.angle += before - turned[one.orbit]
-      one.goal = { angle: one.angle + turnTo(one.angle, at.angle), distance: (now.rings.get(task.orbit) ?? 0) * WIDE }
+      one.goal = { angle: one.angle + turnTo(one.angle, at.angle), distance: (now.rings.get(task.orbit) ?? 0) }
       if (fresh) Object.assign(one, { angle: at.angle, distance: one.goal.distance, goal: { ...one.goal, angle: at.angle } })
       one.task = task
       one.asks = all.filter((wait) => wait.task === task.id).length
@@ -407,7 +399,6 @@ export function space(place, open, lost, look = plain) {
       one.awake = awake(task, one.asks)
       one.planet.part(one.share)
       one.planet.wake(shines(one))
-      one.ring.set(one.share, one.awake)
       const share = task.filled ? `${Math.floor(one.share * 100)}%` : 'no plan to count'
       const waits = one.asks ? [el('em', '', `${one.asks} ${one.asks === 1 ? 'waits' : 'wait'} on you`)] : []
       one.title.replaceChildren(el('strong', '', called(task)), el('span', '', share), ...waits)
@@ -415,7 +406,7 @@ export function space(place, open, lost, look = plain) {
       return [one]
     })
     spread = shown.length ? now : undefined
-    const radii = [...ORBITS.map(([name]) => name), null].map((name) => (now.rings.get(name) ?? 0) * WIDE)
+    const radii = [...ORBITS.map(([name]) => name), null].map((name) => (now.rings.get(name) ?? 0))
     floor.orbits(radii)
     const inner = Math.min(...radii.filter((radius) => radius > 0))
     laps = radii.map((radius) => (radius > 0 ? LAP * (radius / inner) ** 1.5 : LAP))
