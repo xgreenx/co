@@ -7,12 +7,12 @@ use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
 
-use co_core::{Acts, Clock, Doer, Meaning, Refusal};
+use co_core::{Acts, Clock, Doer, Refusal};
 use co_github::{Act, ActError, Acting, Before, MergeMethod, Seen};
 use co_messages::awaited::Item;
 use co_messages::button::fixed::Look;
 use co_messages::button::list::{ListPress, ListStand, NotNow, Pick, PressedList};
-use co_messages::button::{Grade, Mark, Press, Shown, Stand};
+use co_messages::button::{Grade, Mark, Meaning, Press, Shown, Stand};
 use co_messages::door::Browser;
 use co_messages::messages::lists::ListLine;
 use co_messages::messages::mailroom::{History, Mailroom};

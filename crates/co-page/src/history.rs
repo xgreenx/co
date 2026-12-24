@@ -6,8 +6,8 @@ use std::sync::Arc;
 
 use co_core::daemon::{Route, Serves};
 use co_core::{At, Build, DecisionId, Line, PrState, PullRequestRef, Refusal, Repo, Screens, TaskId};
-use co_ledger::Day;
 use co_ledger::decisions::{Decision, Ledger};
+use co_ledger::{Day, Projects};
 use co_messages::button::{Act, Shown};
 use co_messages::members::KeptStaff;
 use co_messages::messages::ended::{EndedBy, EndedItem};
@@ -160,7 +160,7 @@ impl Serves for TaskHistory {
     /// task the page never shows is refused in the words of one that does not exist.
     fn serve(&self, Ask { task, before }: Ask) -> Result<Past, Refusal> {
         let reader = Reader::of(&self.staff, &*self.screens)?;
-        let projects = self.build.projects()?;
+        let projects = Projects::of(&self.build)?;
         let (known, places) = self.staff.read(|index, _| {
             let known = index.tasks().find(|known| known.id == task.as_str());
             let known = known.map(|known| (known.title.clone(), merges(known)));

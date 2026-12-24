@@ -60,11 +60,6 @@ impl Home {
         }
     }
 
-    /// Where each `co pr pass` writes its results, one folder per head.
-    pub fn review_pass(&self) -> PathBuf {
-        self.work().join("review-pass")
-    }
-
     /// co-watch's own folder.
     pub fn watcher(&self) -> PathBuf {
         self.work().join("watcher")
@@ -115,39 +110,9 @@ impl Home {
         self.state_dir(id).join("words")
     }
 
-    /// The page's secret at each provider that vouches for the owner's accounts, in a file of the provider's name.
-    pub fn provider_secrets(&self) -> PathBuf {
-        self.0.join(".config").join("co").join("page")
-    }
-
     /// The folder of the company's application in Slack, which it alone reads: its tokens, its key, and the record of
     /// what it was asked.
     pub fn slack_dir(&self) -> PathBuf {
         self.0.join(".config").join("co").join("slack")
-    }
-
-    /// Where `co hook post` keeps, one file per Claude conversation, how the daemon's message log stood at its last
-    /// ask.
-    pub fn post_cursors(&self) -> PathBuf {
-        self.0.join(".cache").join("co").join("post")
-    }
-
-    /// Where the lines `co hook post` added to each conversation are marked: a folder per conversation.
-    pub fn lines_told(&self) -> PathBuf {
-        self.0.join(".cache").join("co").join("lines")
-    }
-
-    /// Where each note `co hook post` showed is written down, one JSON line each.
-    pub fn notes_shown(&self) -> PathBuf {
-        self.0.join(".local").join("state").join("co").join("notes-shown.jsonl")
-    }
-
-    /// Where each Bash line `co hook write` put right is written down as it was and as it ran, one JSON line each.
-    pub fn lines_repaired(&self) -> PathBuf {
-        self.0
-            .join(".local")
-            .join("state")
-            .join("co")
-            .join("lines-repaired.jsonl")
     }
 }

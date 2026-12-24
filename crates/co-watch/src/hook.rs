@@ -29,6 +29,6 @@ pub use notices::{
 };
 pub use reach::{Reach, Wakeable};
 pub use refused::Status;
-pub use reports::{AGAIN, AN_HOUR, Addressed, READINGS, Reports};
+pub use reports::{AGAIN, AN_HOUR, Addressed, IssueWatch, READINGS, Reports};
 pub use requests::Reviews;
 pub use secret::{NotASignature, Secret, SecretError, Signature};

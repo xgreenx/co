@@ -3,7 +3,8 @@
 use std::fs;
 use std::path::PathBuf;
 
-use co_core::{Build, Front, Lane, Lanes, NamedTests};
+use co_core::Build;
+use co_run::{Front, Lane, Lanes, NamedTests};
 use tempfile::TempDir;
 
 const SETTINGS: &str = r#"
@@ -22,7 +23,7 @@ ci = { check = "ci", covers = ["cargo test", "cargo clippy --locked -- -D warnin
 fn lanes() -> Lanes {
     let folder = TempDir::new().expect("a folder");
     fs::write(folder.path().join("lanes.toml"), SETTINGS).expect("the settings");
-    Build::at(folder.path()).lanes().expect("they read")
+    Lanes::of(&Build::at(folder.path())).expect("they read")
 }
 
 fn words(line: &str) -> Vec<String> {
@@ -61,9 +62,9 @@ fn one_run_of_the_main_lane_goes_at_once_unless_the_settings_name_more() {
     let folder = TempDir::new().expect("a folder");
     let file = folder.path().join("lanes.toml");
     fs::write(&file, format!("main = 2\n{SETTINGS}")).expect("the settings");
-    assert_eq!(Build::at(folder.path()).lanes().expect("they read").main().get(), 2);
+    assert_eq!(Lanes::of(&Build::at(folder.path())).expect("they read").main().get(), 2);
     fs::write(&file, format!("main = 0\n{SETTINGS}")).expect("the settings");
-    assert!(Build::at(folder.path()).lanes().is_err());
+    assert!(Lanes::of(&Build::at(folder.path())).is_err());
 }
 
 #[test]
@@ -77,7 +78,7 @@ fn a_repository_s_runs_start_through_its_script() {
 #[test]
 fn a_company_without_the_settings_has_no_queue() {
     let folder = TempDir::new().expect("a folder");
-    assert!(Build::at(folder.path()).lanes().is_err());
+    assert!(Lanes::of(&Build::at(folder.path())).is_err());
 }
 
 #[test]
