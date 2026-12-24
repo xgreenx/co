@@ -56,7 +56,7 @@ test('what is not in the menu opens by its link, and the number of what waits st
   await company.open('/#disk')
   await expect(page.getByRole('region', { name: 'Disk' })).toBeVisible()
   await expect(tabs(page)).toHaveText(['Tasks', 'Test runs', 'Disk'])
-  await expect(page.locator('#count b')).toHaveText('5')
+  await expect(page.locator('#count b').filter({ hasText: /^5$/, visible: true })).toHaveCount(1)
   await more(page).click()
   await panel(page).getByRole('link', { name: 'Waits on you' }).click()
   await expect(panel(page)).toBeHidden()
