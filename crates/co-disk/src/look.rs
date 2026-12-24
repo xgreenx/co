@@ -11,6 +11,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::builds::{BuildFolder, Found, Held};
 use crate::clone::Clone;
+use crate::run::ASIDE;
 use crate::size::Size;
 use crate::users::{Users, UsersError};
 
@@ -248,8 +249,11 @@ impl Disk<'_> {
             return Ok(Examined::Stays("a program fetches into it".to_owned()));
         };
         let entries = fs::read_dir(folder)?.map(|entry| entry.map(|entry| entry.path()));
+        let mut paths = entries.collect::<io::Result<Vec<_>>>()?;
+        // The folder of a run that died is no part of the cache.
+        paths.retain(|path| path.file_name().is_none_or(|name| name != ASIDE));
         Ok(Examined::Goes(Goods {
-            paths: entries.collect::<io::Result<_>>()?,
+            paths,
             others: Vec::new(),
             held,
         }))
