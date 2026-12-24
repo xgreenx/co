@@ -40,6 +40,8 @@ const SEARCHERS: [(&str, &str); 4] = [
     ("rg", "ABCMTdefgjmrt"),
     ("ugrep", "ABCDdefgmt"),
 ];
+/// Output sent into commands, as in `ls > >(cat)`: they read it as from a pipe.
+static INTO_COMMANDS: LazyLock<Regex> = pattern!(r"(^|[^\d&>])1?>>?\s+>\(");
 /// The short options of `git grep` that take the next word as their value; `-O` takes one in its own word alone.
 const GIT_GREP_VALUED: &str = "ABCefm";
 /// The long options of these searchers that take a value.
@@ -520,7 +522,7 @@ impl Look<'_> {
     fn commands(&mut self, line: &str, filled: &str) -> Option<Named> {
         let started = self.folder.clone();
         let mut before = Then::Other;
-        let all = Ran::all(filled);
+        let all = Ran::all(&INTO_COMMANDS.replace_all(filled, "$1| ("));
         let around = (self.hands_on, self.takers.clone());
         self.hands_on = all.iter().any(opens_named);
         let through = |ran: &Ran| Search::of(ran, Beside::default()).is_some();
@@ -802,7 +804,8 @@ impl Look<'_> {
 
     /// Whether another command takes what `ran` prints for the names of files.
     fn goes_on(&self, ran: &Ran) -> bool {
-        let taken = self.hands_on && ran.then == Then::Pipe || self.within && NAMERS.contains(&ran.program.as_str());
+        let names = NAMERS.contains(&ran.program.as_str()) || measures_each(ran);
+        let taken = self.hands_on && ran.then == Then::Pipe || self.within && names;
         taken && !self.counted
     }
 
@@ -1112,8 +1115,7 @@ impl<'r> Search<'r> {
                 }
                 (find.folders.to_vec(), true)
             }
-            // It prints each file it measures.
-            ("du", None) if goes_on && (has(&["--all"]) || short(&['a'])) => {
+            ("du", None) if goes_on && measures_each(ran) => {
                 (args().filter(|arg| !arg.starts_with('-')).collect(), true)
             }
             // It searches folders as `grep -r` does, in no repository.
@@ -1295,6 +1297,12 @@ impl<'r> Search<'r> {
 fn opens_named(ran: &Ran) -> bool {
     let lists = |started: Ran| LISTERS.contains(&started.program.as_str());
     TAKERS.contains(&ran.program.as_str()) && (ran.program == "read" || !started_by(ran).is_some_and(lists))
+}
+
+/// Whether `ran` prints the name of each file it measures, as `du -a` does.
+fn measures_each(ran: &Ran) -> bool {
+    let each = |arg: &String| arg == "--all" || arg.starts_with('-') && !arg.starts_with("--") && arg.contains('a');
+    ran.program == "du" && ran.args.iter().any(each)
 }
 
 /// Whether what is written to `ran` ends there: a `wc` alone behind the pipe, which opens no file.
@@ -1512,11 +1520,11 @@ impl List<'_> {
 /// A line that a text runs inside its words.
 struct Inner<'t> {
     line: &'t str,
-    /// Whether what it prints is read as a file, as in `sort <(ls)`: names only for a command that takes names.
+    /// Whether what it prints is read as a file, as in `sort <(ls)` and zsh's `sort =(ls)`: names only for a command that takes names.
     as_file: bool,
 }
 
-/// A text whose `$(…)`, `<(…)` and backticks the shell runs.
+/// A text whose `$(…)`, `<(…)`, `=(…)` and backticks the shell runs.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Text {
     /// A command line: in single quotes nothing runs.
@@ -1536,7 +1544,7 @@ enum Within {
     Dollar(usize),
     /// Backticks, and where their commands start.
     Ticks(usize),
-    /// `<(…)`, and where its commands start.
+    /// `<(…)` or `=(…)`, and where its commands start.
     File(usize),
 }
 
@@ -1566,8 +1574,12 @@ impl Text {
                 (_, '"') if quotes => within.push(Within::Double),
                 (last, '\'') if quotes && last != Some(Within::Double) => within.push(Within::Single),
                 (_, '$') if chars.next_if(|(_, next)| *next == '(').is_some() => within.push(Within::Dollar(at + 2)),
-                (last, '<')
-                    if quotes && last != Some(Within::Double) && chars.next_if(|(_, next)| *next == '(').is_some() =>
+                (last, '<' | '=')
+                    if quotes
+                        && last != Some(Within::Double)
+                        // `a=(…)` sets a list.
+                        && (c == '<' || text[..at].chars().next_back().is_none_or(char::is_whitespace))
+                        && chars.next_if(|(_, next)| *next == '(').is_some() =>
                 {
                     within.push(Within::File(at + 2));
                 }
