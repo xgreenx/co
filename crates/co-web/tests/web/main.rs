@@ -959,6 +959,11 @@ fn a_press_carries_what_the_passkey_signed() {
         serde_json::from_str::<Option<Encoded>>(&answer.body).expect("a challenge"),
         Some(challenge)
     );
+    let asked = company.asked_by::<ChallengeRoute, _>(Way::Inside);
+    assert_eq!(
+        asked.iter().filter(|ask: &&FromBrowser| ask.signed.is_none()).count(),
+        1
+    );
 
     let signed = r#"{"number":"CQ","told":{"client":"AQID","device":"BQ"},"signature":"__4"}"#;
     let header = |text: &str| format!("{own}Press-Signed: {}\r\n", Encoded::from(text.as_bytes().to_vec()));

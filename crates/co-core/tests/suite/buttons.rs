@@ -58,7 +58,8 @@ fn a_merge_says_what_each_of_its_paths_does() {
     assert_eq!(both.map(|meaning| meaning.says), Some(format!("{testnet} {mainnet}")));
 }
 
-/// Break: take the word of the first entry alone, and a merge that reaches mainnet through its second path asks for nothing.
+/// Breaks: take the word of the first entry alone, and a merge that reaches mainnet through its second path asks for nothing;
+/// or take an entry that says nothing of the passkey for one that leaves it to a click.
 #[test]
 fn a_merge_takes_the_passkey_as_soon_as_one_of_its_paths_does() {
     let takes = |paths: &[&str]| merge(paths).expect("an entry").passkey;
