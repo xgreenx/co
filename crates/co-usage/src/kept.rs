@@ -19,9 +19,9 @@ use sha2::{Digest as _, Sha256};
 use crate::document::{Document, VERSION};
 use crate::log::{Cursor, Entry, Log};
 
-/// A digest of this crate's sources: kept reads are read back only by a build that reads logs as the one that kept
-/// them.
-const CODE: &str = env!("CO_USAGE_CODE");
+/// The name of what a log is read to: kept reads are read back only by a build that has the same. A change of a
+/// [`Cursor`], of an [`Entry`] or of what they count of a line takes a new name, and every log is read again.
+pub const READS: &str = "e6c5e2f83beb1c11be5245707f17415f42f7776dc7cc8a3b1e0c9b1cdaa4d883";
 const CURSOR: &str = "cursor";
 const ENTRIES: &str = "entries";
 const SEEN: &str = "seen.json";
@@ -126,7 +126,7 @@ impl Kept {
         DirBuilder::new().recursive(true).mode(0o700).create(self.logs())?;
         let file = self.folder.join("code");
         match fs::read_to_string(&file) {
-            Ok(code) if code == CODE => return Ok(true),
+            Ok(code) if code == READS => return Ok(true),
             Ok(_) => {}
             Err(error) if error.kind() == ErrorKind::NotFound => {}
             Err(error) => return Err(error),
@@ -134,7 +134,7 @@ impl Kept {
         for entry in fs::read_dir(self.logs())?.flatten() {
             fs::remove_file(entry.path())?;
         }
-        file.replace_with(CODE.as_bytes())?;
+        file.replace_with(READS.as_bytes())?;
         Ok(false)
     }
 
