@@ -3,6 +3,7 @@
 use std::fs::{self, File};
 use std::os::unix::fs::{MetadataExt as _, symlink};
 use std::path::PathBuf;
+use std::time::Duration;
 
 use co_core::{Cache, Command, CommandRunner, Done, RunError, System, SystemClock};
 use co_disk::{Disk, Kind, KindName, Ran, Run, RunLog, Users, UsersError};
@@ -278,8 +279,23 @@ impl CommandRunner for Off {
     }
 }
 
+/// A machine whose Docker is there and does not answer in time.
+struct Silent;
+
+impl CommandRunner for Silent {
+    fn run(&self, command: &Command) -> Result<Done, RunError> {
+        match command.argv()[0].as_str() {
+            "docker" => Err(RunError::Timeout {
+                program: "docker".to_owned(),
+                deadline: Duration::from_secs(1),
+            }),
+            _ => Lsof(Some(0), "p1\ncinit\nn/\n").run(command),
+        }
+    }
+}
+
 /// Breaks: let every folder stay while Docker is off; let one go that a container can see; compare a link's own path; go
-/// by the settings alone, and not by the processes; or by another Docker's answer alone.
+/// by the settings alone, and not by the processes; go by another Docker's answer alone; or take a silent one for off.
 #[test]
 fn while_docker_is_off_a_folder_stays_only_where_a_container_can_see_it() {
     let home = Home::new();
@@ -305,6 +321,8 @@ fn while_docker_is_off_a_folder_stays_only_where_a_container_can_see_it() {
     home.stays_beside(&another, "a container can see it once Docker is on");
 
     assert!(matches!(Users::now(&idle(), None), Err(UsersError::Docker(_))));
+    let silent = Users::now(&Silent, Some(Vec::new()));
+    assert!(matches!(silent, Err(UsersError::Docker(RunError::Timeout { .. }))));
 }
 
 /// Break: go by the files a process has open alone; it closes each module once it has read it.

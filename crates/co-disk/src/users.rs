@@ -80,9 +80,9 @@ impl Open {
 }
 
 impl Users {
-    /// Who uses what now, as `lsof` and Docker say through `runner`. `next` are the folders that containers can see
-    /// once Docker's machine, off now, starts again; none where nobody knows. With them no Docker has to answer, and one
-    /// that does is another.
+    /// Who uses what now, as `lsof` and Docker say through `runner`. `next` are the folders that containers can see once
+    /// Docker's machine, off now, starts again; none where nobody knows. With them no Docker has to be there, and one
+    /// that answers is another.
     pub fn now(runner: &dyn CommandRunner, next: Option<Vec<PathBuf>>) -> Result<Users, UsersError> {
         let run = |argv: &[&str]| {
             let argv = argv.iter().map(|word| (*word).to_owned());
@@ -106,7 +106,8 @@ impl Users {
         };
         let ids = match docker(&["docker", "ps", "--all", "--quiet", "--no-trunc"]) {
             Ok(ids) => ids,
-            Err(_) if off => {
+            // One that runs into its deadline is there, and its containers are not known.
+            Err(UsersError::Docker(RunError::Failed { .. } | RunError::Spawn { .. })) if off => {
                 users.docker_off = true;
                 return Ok(users);
             }
