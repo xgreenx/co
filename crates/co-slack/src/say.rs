@@ -27,7 +27,7 @@ pub enum Utterance {
 }
 
 impl Utterance {
-    fn leaving(&self) -> &Leaving {
+    pub(crate) fn leaving(&self) -> &Leaving {
         match self {
             Utterance::Answer(leaving) | Utterance::Line(leaving) => leaving,
         }

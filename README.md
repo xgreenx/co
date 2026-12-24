@@ -242,6 +242,8 @@ cargo test --locked
 
 The tests make their own stores and a stand-in for GitHub. Some run on macOS only, such as those of launchd.
 
+With `cargo nextest run`, a test that hangs fails after three minutes and shows what it printed (`.config/nextest.toml`).
+
 A test waits for the event it is about. Where it has to compare times, it compares with the wait it must not sit out, far apart, such as 5 s against 10 s: a loaded machine takes a second for what usually takes a millisecond.
 
 ## Layout

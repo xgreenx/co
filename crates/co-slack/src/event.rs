@@ -1,11 +1,15 @@
 //! What Slack pushes, read as somebody's message to the application.
 
-use co_core::{ChatMessage, SlackConversation, SlackIdError, SlackPerson, SlackPlace, SlackTime, SlackWorkspace};
+use co_core::{
+    ChatMessage, ChatPerson, ChatRecord, ChatStep, SlackConversation, SlackIdError, SlackPerson, SlackPlace, SlackTime,
+    SlackWorkspace,
+};
 use serde::de::IgnoredAny;
 use serde::{Deserialize, Serialize};
 
 use crate::book::Noted;
 use crate::call::SlackSelf;
+use crate::say::Spot;
 
 /// Somebody's message to the application.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -26,9 +30,41 @@ pub struct Heard {
 }
 
 impl Heard {
+    /// The message whose record is `steps`; none where it was forgotten.
+    pub(crate) fn again(steps: &[ChatRecord]) -> Option<Heard> {
+        let first = steps.first()?;
+        let ChatStep::Taken {
+            from: ChatPerson::Slack { person },
+            thread: ChatMessage::Slack { time: thread, .. },
+            words,
+            files,
+        } = &first.step
+        else {
+            return None;
+        };
+        let ChatMessage::Slack { conversation, time } = &first.message;
+        Some(Heard {
+            conversation: conversation.clone(),
+            time: *time,
+            thread: *thread,
+            from: person.clone(),
+            words: words.clone(),
+            files: *files,
+        })
+    }
+
     /// Its name in the record.
     pub fn message(&self) -> ChatMessage {
         self.at(self.time)
+    }
+
+    /// Where its answer stands.
+    pub(crate) fn spot(&self) -> Spot {
+        Spot {
+            conversation: self.conversation.clone(),
+            thread: self.thread,
+            mark: self.time.to_string(),
+        }
     }
 
     /// The name of the message its thread began with.
@@ -145,6 +181,10 @@ impl Heard {
             ("message", SlackPlace::Direct) if direct => {}
             _ => return Err(Ignored::Other),
         }
+        // Its first form was pushed before. A list holds a message once, in its newest form.
+        if event.edited.is_some() {
+            return Err(Ignored::Edit);
+        }
         event.heard(&conversation, own)
     }
 }
@@ -166,9 +206,6 @@ impl Event {
     pub(crate) fn heard(self, conversation: &SlackConversation, own: &SlackSelf) -> Result<Heard, Ignored> {
         if self.bot_id.is_some() || self.bot_profile.is_some() || self.app_id.is_some() {
             return Err(Ignored::Program);
-        }
-        if self.edited.is_some() {
-            return Err(Ignored::Edit);
         }
         match self.subtype.as_deref() {
             None | Some("file_share" | "thread_broadcast") => {}

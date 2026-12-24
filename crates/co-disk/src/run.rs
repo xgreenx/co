@@ -7,12 +7,13 @@ use std::os::unix::fs::MetadataExt as _;
 use std::path::{Path, PathBuf};
 
 use co_core::Clock;
+use co_sys::FreeSpace as _;
 
-use crate::docker::DockerDisk;
 use crate::log::{Record, RunLog, Take};
 use crate::look::{Disk, Examined, Goods, Kind, KindName, Stay};
 use crate::size::Size;
 use crate::users::{Users, UsersError};
+use co_docker::{Docker, UNHURRIED};
 
 /// The folder in a thing that takes what goes of it.
 pub(crate) const ASIDE: &str = ".co-disk-goes";
@@ -41,7 +42,7 @@ impl Run<'_> {
         }
         self.log.add(&Record::Began {
             at: self.clock.now().into(),
-            free: Disk::free(self.disk.home)?,
+            free: self.disk.home.free_space()?,
         })?;
         self.finish()?;
         let things = chosen
@@ -64,12 +65,12 @@ impl Run<'_> {
             }
         }
         if !(self.stopped)() {
-            let gave = DockerDisk(self.disk.runner).give_back();
+            let gave = Docker::of_account(self.disk.runner).give_back(UNHURRIED);
             self.log.add(&Record::Docker(gave.into()))?;
         }
         self.log.add(&Record::Ended {
             at: self.clock.now().into(),
-            free: Disk::free(self.disk.home)?,
+            free: self.disk.home.free_space()?,
         })
     }
 

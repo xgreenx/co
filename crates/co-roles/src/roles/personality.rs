@@ -8,7 +8,7 @@
 use std::cell::{OnceCell, RefCell};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::ffi::OsString;
-use std::fs::{self, File, OpenOptions, Permissions};
+use std::fs::{self, Permissions};
 use std::io;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
@@ -17,7 +17,8 @@ use std::sync::LazyLock;
 use std::time::Duration;
 
 use co_core::{Command, CommandRunner, Env, Replace as _, RunError, StoreJson, System, pattern};
-use globset::{Glob, GlobBuilder, GlobMatcher};
+use co_sys::FileLock;
+use globset::{GlobBuilder, GlobMatcher};
 use indexmap::IndexMap;
 use regex::Regex;
 use serde::Serialize;
@@ -67,6 +68,14 @@ pub enum PersonalityError {
         short: String,
         /// The heading.
         heading: String,
+    },
+    /// A pattern of the working set that does not read as one.
+    #[error("the pin's path {pattern:?} is not a pattern: {source}")]
+    Pattern {
+        /// The pattern.
+        pattern: String,
+        /// Why.
+        source: globset::Error,
     },
     /// An entry of the commit that is no file: a link or a submodule.
     #[error("{path} at {short} is not a file, so it cannot be exported")]
@@ -274,20 +283,6 @@ impl Object {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Checkout(pub PathBuf);
 
-/// The machine's writer lock over the cache and every checkout's exports, held until dropped.
-pub struct Lock(File);
-
-impl Drop for Lock {
-    fn drop(&mut self) {
-        if let Err(error) = self.0.unlock() {
-            tracing::warn!(
-                %error,
-                "co_roles::roles::personality::Lock::drop: the personality lock stays until its file closes"
-            );
-        }
-    }
-}
-
 impl Checkout {
     /// git's standard output with `args`, run in this checkout, as text.
     fn git(&self, args: &[&str]) -> Result<String, PersonalityError> {
@@ -309,8 +304,8 @@ impl Checkout {
         Ok(PathBuf::from(common.trim()).join("personality.git"))
     }
 
-    /// One writer at a time for the machine's cache and every checkout's exports.
-    pub fn lock(&self) -> Result<Lock, PersonalityError> {
+    /// The machine's writer lock over the cache and every checkout's exports, once no other writer has it.
+    pub fn lock(&self) -> Result<FileLock, PersonalityError> {
         let cache = self.cache()?;
         if let Some(parent) = cache.parent() {
             fs::create_dir_all(parent).map_err(PersonalityError::io(parent))?;
@@ -318,14 +313,7 @@ impl Checkout {
         let mut path = cache.into_os_string();
         path.push(".lock");
         let path = PathBuf::from(path);
-        let file = OpenOptions::new()
-            .write(true)
-            .create(true)
-            .truncate(true)
-            .open(&path)
-            .map_err(PersonalityError::io(&path))?;
-        file.lock().map_err(PersonalityError::io(&path))?;
-        Ok(Lock(file))
+        FileLock::open(&path).map_err(PersonalityError::io(&path))
     }
 
     /// The pins this checkout's tasks recorded, each with the tasks that keep it, in the list's order.
@@ -563,7 +551,7 @@ impl Personality {
         let inside = !path
             .split('/')
             .any(|part| part.is_empty() || part == "." || part == "..");
-        Ok((self.reads_export && inside && self.exported(path) && self.in_sync()?).then(|| self.export.join(path)))
+        Ok((self.reads_export && inside && self.exported(path)? && self.in_sync()?).then(|| self.export.join(path)))
     }
 
     /// Whether the commit holds `path`.
@@ -763,27 +751,36 @@ impl Personality {
     }
 
     /// The working set's patterns: a glob matches a whole path, its `*` within one folder.
-    fn globs(&self) -> &[GlobMatcher] {
-        self.globs.get_or_init(|| {
-            self.pin
-                .paths
-                .iter()
-                .filter(|p| p.contains('*'))
-                .filter_map(|p| GlobBuilder::new(p).literal_separator(true).build().ok())
-                .map(|glob: Glob| glob.compile_matcher())
-                .collect()
-        })
+    fn globs(&self) -> Result<&[GlobMatcher], PersonalityError> {
+        if let Some(globs) = self.globs.get() {
+            return Ok(globs);
+        }
+        let globs = self
+            .pin
+            .paths
+            .iter()
+            .filter(|p| p.contains('*'))
+            .map(|pattern| {
+                let glob = GlobBuilder::new(pattern).literal_separator(true).build();
+                glob.map(|glob| glob.compile_matcher())
+                    .map_err(|source| PersonalityError::Pattern {
+                        pattern: pattern.clone(),
+                        source,
+                    })
+            })
+            .collect::<Result<_, _>>()?;
+        Ok(self.globs.get_or_init(|| globs))
     }
 
     /// Whether the working set holds `path`: a glob that matches it whole, or a path it is or lies under.
-    fn exported(&self, path: &str) -> bool {
-        self.globs().iter().any(|g| g.is_match(path))
+    fn exported(&self, path: &str) -> Result<bool, PersonalityError> {
+        Ok(self.globs()?.iter().any(|g| g.is_match(path))
             || self
                 .pin
                 .paths
                 .iter()
                 .filter(|p| !p.contains('*'))
-                .any(|p| path == p || path.strip_prefix(p.as_str()).is_some_and(|rest| rest.starts_with('/')))
+                .any(|p| path == p || path.strip_prefix(p.as_str()).is_some_and(|rest| rest.starts_with('/'))))
     }
 
     /// Mode and blob id per path of the working set at the pin.
@@ -797,7 +794,7 @@ impl Personality {
             };
             let fields: Vec<&str> = meta.split_whitespace().collect();
             if let [mode, _, id] = fields.as_slice()
-                && self.exported(path)
+                && self.exported(path)?
             {
                 tree.insert(path.to_owned(), ((*mode).to_owned(), (*id).to_owned()));
             }

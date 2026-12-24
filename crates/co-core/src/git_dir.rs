@@ -4,11 +4,8 @@
 use std::fs;
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
-use std::sync::LazyLock;
 
-use regex::Regex;
-
-use crate::{Repo, Sha, pattern};
+use crate::{Repo, Sha};
 
 /// A checkout's git entry: the git folder in the main checkout, a file naming it in a linked work tree.
 const DOT_GIT: &str = ".git";
@@ -20,8 +17,6 @@ const COMMONDIR: &str = "commondir";
 const PACKED_REFS: &str = "packed-refs";
 /// The section of a git folder's `config` that says where `origin` is.
 const ORIGIN: &str = r#"[remote "origin"]"#;
-/// A GitHub address of a repository, as a remote's `url` writes it.
-static GITHUB: LazyLock<Regex> = pattern!(r"github\.com[:/]([\w.-]+)/([\w.-]+?)(?:\.git)?/?$");
 
 /// A checkout's own folder and the git folder its work trees share, as the checkout's own files name them.
 pub struct GitDir {
@@ -85,8 +80,7 @@ impl GitDir {
             .by_ref()
             .take_while(|line| !line.starts_with('['))
             .find_map(|line| line.strip_prefix("url")?.trim_start().strip_prefix('='))?;
-        let found = GITHUB.captures(url.trim())?;
-        format!("{}/{}", &found[1], &found[2]).parse().ok()
+        Repo::of_remote(url)
     }
 
     /// The commit a ref every work tree shares names, such as `refs/remotes/origin/main`, from its own file or else

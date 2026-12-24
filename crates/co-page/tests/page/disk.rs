@@ -9,7 +9,8 @@ use std::time::{Duration, Instant};
 
 use co_core::daemon::Serves as _;
 use co_core::{Build, Command, CommandRunner, Done, RunError, System, SystemClock};
-use co_disk::{GaveBack, KindName};
+use co_disk::KindName;
+use co_docker::GaveBack;
 use co_messages::button::Mark;
 use co_messages::messages::mailroom::{History, Mailroom};
 use co_messages::messages::room::{Part, Room};

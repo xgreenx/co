@@ -17,7 +17,7 @@ use co_store::roster::Directory;
 use jiff::{SignedDuration, Timestamp};
 use serde::{Deserialize, Serialize};
 
-use crate::state::{StateError, StateFile, WatchState};
+use crate::state::{StateError, StateFile};
 
 mod notices;
 
@@ -396,26 +396,10 @@ struct Found {
 }
 
 impl Ringer {
-    /// The ringer of `home`, with the state its last run saved in `ring.json`. A state saved before the ringer kept
-    /// conversations takes those of the watcher's `woken.json`, so a member down since then is woken where it left.
+    /// The ringer of `home`, with the state its last run saved in `ring.json`.
     pub fn open(home: &Home, ports: Ports) -> Result<Ringer, StateError> {
         let file: StateFile<RingState> = StateFile::open(RingState::file(home))?;
-        let mut state = file.state().clone();
-        if state.resumed.is_empty() {
-            match WatchState::read(&WatchState::file(home)) {
-                Ok(watched) => {
-                    state.resumed = watched
-                        .resumed
-                        .into_iter()
-                        .filter_map(|(member, conversation)| Some((member.parse().ok()?, conversation)))
-                        .collect();
-                }
-                Err(error) => tracing::warn!(
-                    %error,
-                    "co_watch::ring: no conversation taken from woken.json; each member's live session names its own"
-                ),
-            }
-        }
+        let state = file.state().clone();
         let inherited = state.wakes.keys().cloned().collect();
         Ok(Ringer {
             staff: ports.staff,

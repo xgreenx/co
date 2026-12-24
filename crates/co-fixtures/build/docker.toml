@@ -1,0 +1,15 @@
+# The virtual machine Docker runs in. A member holds it with `co docker hold`; without a hold it goes off. Without this
+# file `co` neither starts nor stops one. It is started by `colima`.
+cores = 4
+memory_gib = 8
+# How long one hold, and each `co docker extend`, lasts at most.
+longest = "30m"
+# How long before a hold ends its holder is reminded to extend it, or to clean up and end it.
+remind = "5m"
+# How long the machine stays on without a hold.
+grace = "5m"
+
+# The folders its containers may see, each from the account's home on. Without one they see none.
+[[mounts]]
+path = "work/ada"
+writable = true
