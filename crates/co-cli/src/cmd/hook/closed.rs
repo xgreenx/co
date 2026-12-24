@@ -750,10 +750,10 @@ impl<'r> Search<'r> {
         let searched = match self.program {
             "zip" => spelled.trim_start_matches("./").trim_start_matches('/'),
             // From the folder it runs in.
-            "rg" => match folder.strip_prefix(run_in) {
-                Some(inner) => inner.trim_start_matches('/'),
-                None => folder,
-            },
+            "rg" => {
+                let inner = Path::new(folder).strip_prefix(run_in).ok();
+                inner.and_then(Path::to_str).unwrap_or(folder)
+            }
             // From the folder it copies, under its name or, behind a `/`, without it.
             "rsync" => spelled.rsplit('/').next().unwrap_or_default(),
             _ => spelled,
@@ -863,7 +863,7 @@ impl<'r> Search<'r> {
         braced(pattern).into_iter().map(last)
     }
 
-    /// The files and folders that `ran` copies, moves, links or packs, each with all that is in it; none where it does
+    /// The files and folders that `ran` copies, moves, links, packs, compares or removes, each with all that is in it; none where it does
     /// none of these. `has` and `short` say which options it has.
     fn taken(ran: &'r Ran, has: &dyn Fn(&[&str]) -> bool, short: &dyn Fn(&[char]) -> bool) -> Option<Vec<&'r str>> {
         let mut before = "";
@@ -889,6 +889,7 @@ impl<'r> Search<'r> {
                 }
             }
             "zip" if short(&['r']) => {}
+            "diff" | "rm" if has(&["--recursive"]) || short(&['r', 'R']) => {}
             _ => return None,
         }
         (!bare.is_empty()).then_some(bare)

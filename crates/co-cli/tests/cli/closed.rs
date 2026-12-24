@@ -320,6 +320,8 @@ fn a_line_that_names_a_path_closed_to_reading_is_refused() -> Outcome {
         "cat $(find /open -name '*.md')",
         "find /open -type f -ok cat {} \\;",
         "cd /open; cat $PWD/safe/a",
+        "rm -rf /open",
+        "diff -r /open /tmp/x",
     ] {
         assert!(desk.refuses(line)?, "runs: {line}");
     }
@@ -431,6 +433,8 @@ fn text_for_a_reader_and_a_path_beside_a_closed_one_run() -> Outcome {
         "rsync -a --exclude=.vault --exclude=.keyrc --include='*.md' ~ /tmp/x",
         "rsync -a --include='*.md' --exclude='*' /open /tmp/x",
         "cd /open; rg -g '!safe/*' key",
+        "rm -r ~/notes",
+        "rm /open",
         "cd /; rg -g '!open/safe' key open",
         "rg -g '!**/safe/**' key /open",
         "echo \"$(du -sh /open/* | tail -1)\"",
