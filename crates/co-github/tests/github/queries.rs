@@ -9,8 +9,8 @@ use std::time::Duration;
 
 use co_core::company::{APP_LOGIN, BOT_LOGIN, OWNER_LOGIN};
 use co_core::{At, PrState, PullRequestRef};
+use co_fixtures::Program as _;
 use co_fixtures::github::{Answer, ScriptedGh, ci_at, opened};
-use co_fixtures::program::Program as _;
 use co_github::{
     Asked, Association, Base, ByPr, Ci, Gh, GitHub, GitHubError, GitHubReview, Head, Login, MergeStatus, Merged, Note,
     Outcome, PostId, PullRequest, RequiredChecks, ReviewDecision, ReviewState, RollupState,
