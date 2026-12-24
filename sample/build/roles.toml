@@ -4,6 +4,7 @@ repo = "your-login/your-company"
 # The full id of a pushed commit of this repository that holds `agents`.
 commit = "0000000000000000000000000000000000000000"
 paths = ["agents"]
+start = []
 
 [common]
 read = []
