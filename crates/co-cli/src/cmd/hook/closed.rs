@@ -61,8 +61,23 @@ const LISTERS: [&str; 9] = [
 ];
 /// The programs that take the names of files from what is written to them.
 const TAKERS: [&str; 3] = ["parallel", "read", "xargs"];
-/// The options of `xargs` that take a value.
-const HANDED: [&str; 8] = ["-E", "-I", "-J", "-L", "-P", "-d", "-n", "-s"];
+/// The programs that start the command among their arguments, each with its short options that take a value.
+const STARTERS: [(&str, &str); 12] = [
+    ("caffeinate", "tw"),
+    ("env", "CPSu"),
+    ("gtimeout", "ks"),
+    ("nice", "n"),
+    ("nohup", ""),
+    ("parallel", "Sajn"),
+    ("setsid", ""),
+    ("stdbuf", "eio"),
+    ("sudo", "CDRTUghprtu"),
+    ("time", "fo"),
+    ("timeout", "ks"),
+    ("xargs", "EIJLPRSadns"),
+];
+/// Their long options that take a value; a number after any other is no program either.
+const HANDED: [&str; 6] = ["--arg-file", "--chdir", "--delimiter", "--group", "--signal", "--user"];
 /// Those whose print a command around them can take for the names of files.
 const NAMERS: [&str; 5] = ["echo", "find", "ls", "printf", "readlink"];
 /// The options that keep a search to files of some names.
@@ -470,7 +485,8 @@ impl Look<'_> {
             .filter(through)
             .collect::<Vec<_>>();
         takers.extend(around.1.iter().cloned());
-        let mut outer = all.iter().filter(|ran| through(ran)).cloned().collect::<Vec<_>>();
+        let itself = |ran: &Ran| started_by(ran).unwrap_or_else(|| ran.clone());
+        let mut outer = all.iter().map(itself).filter(through).collect::<Vec<_>>();
         outer.extend(takers.iter().cloned());
         self.takers = match all.iter().any(|ran| ran.program == "read") {
             true => outer.clone(),
@@ -545,7 +561,10 @@ impl Look<'_> {
                 *word = CURRENT.replace_all(word, NoExpand(&folder)).into_owned();
             }
         }
-        let started = handed_on(&ran);
+        let mut started = handed_on(&ran);
+        if started.is_empty() && !TAKERS.contains(&ran.program.as_str()) {
+            started.extend(started_by(&ran));
+        }
         let named = self.alone(ran);
         named.or_else(|| started.into_iter().find_map(|ran| self.alone(ran)))
     }
@@ -1195,26 +1214,40 @@ impl<'r> Search<'r> {
 /// Whether `ran` takes names of files from what is written to it, to open them: not where it hands them to a program
 /// that shows names alone, as `xargs -n 1 basename` does.
 fn opens_named(ran: &Ran) -> bool {
+    let lists = |started: Ran| LISTERS.contains(&started.program.as_str());
+    TAKERS.contains(&ran.program.as_str()) && (ran.program == "read" || !started_by(ran).is_some_and(lists))
+}
+
+/// The command that `ran` starts, past each program between them, as `grep` of `sudo timeout 5 grep`; none where it is
+/// none of [`STARTERS`] or names no command.
+fn started_by(ran: &Ran) -> Option<Ran> {
+    let mut program = ran.program.as_str();
+    let mut at = None;
     let mut before = "";
-    let mut args = ran.args.iter().map(String::as_str).filter(|arg| {
-        let valued = HANDED.contains(&mem::replace(&mut before, arg));
-        !valued && !arg.starts_with('-')
-    });
-    let lists = |program: &str| LISTERS.contains(&program);
-    TAKERS.contains(&ran.program.as_str()) && (ran.program == "read" || !args.next().is_some_and(lists))
+    for (place, arg) in ran.args.iter().enumerate() {
+        let Some((_, valued)) = STARTERS.iter().find(|(name, _)| *name == program) else {
+            break;
+        };
+        let option = mem::replace(&mut before, arg);
+        let short = option.len() == 2 && option.starts_with('-') && option.ends_with(|c| valued.contains(c));
+        let number = arg.starts_with(|c: char| c.is_ascii_digit());
+        if short || HANDED.contains(&option) || number || arg.starts_with('-') || arg.contains('=') {
+            continue;
+        }
+        at = Some(place);
+        program = arg.rsplit('/').next().unwrap_or_default();
+    }
+    at.map(|at| Ran {
+        then: ran.then,
+        ..started_at(ran, at)
+    })
 }
 
 /// The commands that `ran`, an `xargs` or a `parallel`, starts on the names written to it.
 fn started_on_names(ran: &Ran) -> Vec<Ran> {
-    let mut before = "";
-    let program = ran.args.iter().map(String::as_str).position(|arg| {
-        let valued = HANDED.contains(&mem::replace(&mut before, arg));
-        !valued && !arg.starts_with('-')
-    });
-    let Some(program) = program.filter(|_| matches!(ran.program.as_str(), "parallel" | "xargs")) else {
+    let Some(started) = started_by(ran).filter(|_| matches!(ran.program.as_str(), "parallel" | "xargs")) else {
         return Vec::new();
     };
-    let started = started_at(ran, program);
     match started.script() {
         Some(script) => Ran::all(&started.args[script]),
         None => vec![started],

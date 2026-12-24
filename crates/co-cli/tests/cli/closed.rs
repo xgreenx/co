@@ -624,10 +624,24 @@ fn a_folder_that_holds_a_closed_path_goes_to_no_command_that_goes_through_it() -
         "find ~ -name deep | xargs -I{} sh -c 'grep -r x {}'",
         "bash -c 'ls'; find ~ -name deep | xargs grep -r x",
         "cd ~/team; find . -name deep | xargs grep -r x",
+        "find ~ -name .vault | xargs timeout 5 grep -r x",
+        "find ~ -name .vault | xargs env LC_ALL=C grep -r x",
+        "find ~ -name .vault | xargs --max-args 1 grep -r x",
+        "find ~ -name .vault | xargs sudo -u me nice -n 5 grep -r x",
+        "timeout 5 find ~ -name .vault | xargs grep -r x",
+        "timeout 5 grep -r x ~/team",
+        "timeout -k 1 5s env A=b grep -r x ~/team",
+        "sudo -u me tar czf /tmp/a.tgz ~/team",
+        "caffeinate -i rg --hidden x ~/team",
     ] {
         assert!(desk.refuses(line)?, "runs: {line}");
     }
     for line in [
+        "timeout 5 grep -r x ~/notes",
+        "timeout 5 grep x ~/team/a",
+        "timeout 5 find ~/team -name src",
+        "find ~ -name .vault | xargs timeout 5 ls",
+        "find ~ -type d -name src | xargs timeout 5 grep -r x",
         "find ~ -name .vault | xargs ls",
         "find ~ -name .vault | xargs grep x",
         "find ~ -name .vault | xargs du -sh",
