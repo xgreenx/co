@@ -16,6 +16,7 @@
 
 mod asks;
 mod config;
+mod leaving;
 mod look;
 mod reading;
 mod reply;
@@ -27,6 +28,7 @@ mod sources;
 
 pub use asks::{Answerer, Ask, AskError};
 pub use config::{FILE, ReaderToml};
+pub use leaving::{Leaving, Proof, Stays};
 pub use look::{Call, LookError, World};
 pub use reading::{Answer, Change, Check, Hit, Judged, Mended, Session, Turned, Unproved, Verdict};
 pub use reply::{Asking, Earlier, Replied, Reply, ReplyError};

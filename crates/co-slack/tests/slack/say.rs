@@ -1,6 +1,7 @@
 //! What the application says: the form of a post, and who must not read along.
 
-use co_core::{Approvals, Build, ChatMessage, Config, Leaving, Proof, SlackConversation, SlackPerson};
+use co_core::{Approvals, Build, ChatMessage, Config, SlackConversation, SlackPerson};
+use co_reader::{Leaving, Proof};
 use co_slack::{Slack, SlackCallError, Spot, Unsaid, Utterance};
 use serde::Deserialize;
 

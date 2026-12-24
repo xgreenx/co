@@ -6,10 +6,10 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use co_core::{
-    Approvals, Build, Command, CommandRunner, Config, Done, Env, PrState, Proof, RunError, SlackLevel, SlackRevision,
-    SlackSource, Stays,
+    Approvals, Build, Command, CommandRunner, Config, Done, Env, PrState, RunError, SlackLevel, SlackRevision,
+    SlackSource,
 };
-use co_reader::{Answerer, Asking, Earlier, Files, Page, Replied, Reply, ReplyError, Request, Shelf};
+use co_reader::{Answerer, Asking, Earlier, Files, Page, Proof, Replied, Reply, ReplyError, Request, Shelf, Stays};
 use tempfile::TempDir;
 
 const KEY: &str = "made-up-key";

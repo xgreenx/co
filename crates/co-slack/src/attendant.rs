@@ -5,10 +5,10 @@ use std::collections::BTreeMap;
 use std::sync::{Mutex, MutexGuard};
 
 use co_core::{
-    Approvals, At, Beginning as _, ChatMessage, ChatPerson, ChatRecord, ChatStep, ChatWords, Leaving, Proof,
-    SlackGrant, SlackPerson, SlackPlace, SlackRight, SlackSettings, Whole as _,
+    Approvals, At, Beginning as _, ChatMessage, ChatPerson, ChatRecord, ChatStep, ChatWords, SlackGrant, SlackPerson,
+    SlackPlace, SlackRight, SlackSettings, Whole as _,
 };
-use co_reader::{Ask, Earlier, Reply};
+use co_reader::{Ask, Earlier, Leaving, Proof, Reply};
 use jiff::{SignedDuration, Timestamp};
 
 use crate::book::{Book, BookError};
