@@ -181,3 +181,21 @@ test('inside, nobody can be taken in the hand, nor the task pulled away', async 
   expect(pulled.filter(Boolean)).toEqual([])
   expect(company.sent).toEqual([])
 })
+
+// Break: leave `task.in()` out of `tell`: the parts stay, and the playback tells of tasks that nobody sees.
+test('a playback asked for inside a task leads out to the whole space', async ({ company, page }) => {
+  large(company)
+  await page.addInitScript(() => localStorage.setItem('visit', JSON.stringify({ left: '2026-05-04T06:00:00.000Z' })))
+  await company.open()
+  await enter(page)
+  await name(page, 'Garden shop').click()
+  await expect(parts(page).first()).toBeVisible()
+  await page.getByRole('link', { name: 'Missed' }).click()
+  await page.getByRole('button', { name: 'Play it back' }).click()
+  // Its first beat tells of the task he is in; the open card holds it there.
+  const panel = page.locator('.playback')
+  await panel.getByRole('button', { name: 'Garden shop' }).click()
+  await expect(page.locator('dialog.card')).toBeVisible()
+  await expect(parts(page)).toHaveCount(0)
+  await expect(panel).toContainText('1 of 5')
+})

@@ -204,7 +204,8 @@ export function space(place, open, { bar, over, beside = [], put, move }, lost, 
     else if (!('task' in thing)) fly(thing)
     else {
       const one = /** @type {Body} */ (thing)
-      if (one.star && task.in() !== one) enter(one)
+      // A playback goes on from the whole space, and waits only while a card is open.
+      if (one.star && task.in() !== one && told === undefined) enter(one)
       else if (task.in() && !one.star && one.px < NEAR) fly(one)
       else open(one.task.id)
     }
@@ -717,7 +718,7 @@ export function space(place, open, { bar, over, beside = [], put, move }, lost, 
       const planet = order.find(({ id }) => id === told)
       sunTitle.toggleAttribute('data-told', !!beat && !planet)
       // The first beat follows another view, so nobody sees the jump.
-      if (beat && !stands(planet ?? sun)) whole(first)
+      if (beat && (task.in() || !stands(planet ?? sun))) whole(first)
       if (beat) crew.again(beat.acts)
       ask()
     },
