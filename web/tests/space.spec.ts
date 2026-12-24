@@ -65,17 +65,10 @@ for (const id of ['T-0001', 'T-0002', 'T-0003', 'T-0004', 'T-0005']) {
 
 test('no program is new to the browser at the first way to a planet', async ({ company, page }) => {
   await page.addInitScript(() => {
-    // What is painted once, into a picture of its own, uses programs too: only those that draw on the screen count.
-    let screen = true
-    const bind = WebGL2RenderingContext.prototype.bindFramebuffer
-    WebGL2RenderingContext.prototype.bindFramebuffer = function (kind, picture) {
-      screen = picture === null
-      bind.call(this, kind, picture)
-    }
     const used = new Set<WebGLProgram>()
     const use = WebGL2RenderingContext.prototype.useProgram
     WebGL2RenderingContext.prototype.useProgram = function (program) {
-      if (program && screen) used.add(program)
+      if (program) used.add(program)
       use.call(this, program)
     }
     Object.assign(window, { programs: () => used.size })
