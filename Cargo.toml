@@ -27,7 +27,6 @@ co-review = { path = "crates/co-review" }
 co-roles = { path = "crates/co-roles" }
 co-run = { path = "crates/co-run" }
 co-session = { path = "crates/co-session" }
-co-slack = { path = "crates/co-slack" }
 co-staff = { path = "crates/co-staff" }
 co-store = { path = "crates/co-store" }
 co-sys = { path = "crates/co-sys" }
