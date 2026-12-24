@@ -170,8 +170,6 @@ export function talk(send) {
   let hand
   /** How far down the log stood when he last saw it. */
   let stood = 0
-  /** Whether he is at the end. */
-  let down = false
   /** What came below while he read, and he has not seen. @type {Set<string | HTMLElement>} */
   const unseen = new Set()
   /** What waits on the owner in it, the oldest first. @type {Asked[]} */
@@ -201,7 +199,6 @@ export function talk(send) {
     stood = from
     // What a jump went past is not below any more.
     for (const [key, begins] of tops) if (begins < to) unseen.delete(key)
-    down = log.scrollHeight - to < 40
     sign.hidden = !unseen.size
     sign.textContent = `${unseen.size} new below`
   }
@@ -219,8 +216,9 @@ export function talk(send) {
   function keep() {
     if (!log.clientHeight) return
     const { scrollTop, scrollHeight, clientHeight } = log
-    // A log that shrank under him was already cut to its new end.
-    const from = scrollTop < stood && scrollHeight < tall && scrollHeight - clientHeight - scrollTop < 1 ? stood : scrollTop
+    // A log that shrank under him was already cut to its new end. Where he scrolled further down since, he was near the old one.
+    const cut = scrollHeight < tall && scrollHeight - clientHeight - scrollTop < 1
+    const from = !cut ? scrollTop : scrollTop <= stood ? stood : tall - clientHeight
     const seen = tops.filter(([, begins, ends]) => begins < from + clientHeight && ends > from)
     // What he pressed, then a line that begins in sight, then one that is cut.
     for (const [key, was] of [...(hand ? [hand] : []), ...seen.filter(([, begins]) => begins >= from), ...seen]) {
@@ -254,6 +252,8 @@ export function talk(send) {
   grows.observe(log)
 
   function draw() {
+    /** Whether he is at the end. */
+    const follows = log.scrollHeight - log.scrollTop - log.clientHeight < 40
     const { activeElement } = document
     const inside = log !== activeElement && log.contains(activeElement)
     const refocus = () => {
@@ -309,7 +309,6 @@ export function talk(send) {
     refocus()
     for (const key of unseen) if (!lines.has(key)) unseen.delete(key)
     for (const key of news) unseen.add(key)
-    const follows = down
     keep()
     if (opens) return stand()
     const first = lines.get(news[0])?.line
