@@ -10,8 +10,9 @@ use std::sync::mpsc::{self, Receiver, SyncSender};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
+use co_core::company::OWNER;
 use co_core::{MANAGER, PrState, PullRequestRef, Refusal, Repo, Sha, WrittenOut};
-use co_github::{GitHub, GitHubError, Head, Landing, Merging, Mirror, Mirrors};
+use co_github::{Act, GitHub, GitHubError, Head, Landing, Merging, Mirror, Mirrors};
 use co_messages::members::{KeptStaff, Staff as _};
 use co_messages::messages::record::Wake;
 use co_messages::messages::room::{Mending, Room};
@@ -198,6 +199,8 @@ struct Told<'r> {
     base: &'r str,
     draft: bool,
     conflict: &'r Conflict,
+    /// The item of the owner's list whose button merges it.
+    item: Option<u32>,
 }
 
 impl fmt::Display for Told<'_> {
@@ -221,6 +224,13 @@ impl fmt::Display for Told<'_> {
         }
         if self.draft {
             write!(f, "\nGitHub runs no `pull_request` check on it until then.")?;
+        }
+        if let Some(n) = self.item {
+            write!(
+                f,
+                "\nItem {n} of {OWNER}'s list merges one head alone. Once the approvals stand at your new one, ask the \
+                 manager to put it there anew."
+            )?;
         }
         Ok(())
     }
@@ -434,6 +444,11 @@ impl<G: GitHub> Conflicts<G> {
                 base: &request.base,
                 draft: request.draft,
                 conflict: request.conflict.as_ref()?,
+                item: self.room.read(|mailroom| {
+                    let mut items = mailroom.items_on(&pr);
+                    let item = items.find(|item| matches!(item.button, Some(Act::Merge { .. })))?;
+                    Some(item.n)
+                }),
             }
             .to_string();
             Some(match request.draft {

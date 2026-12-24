@@ -198,6 +198,10 @@ export interface Shown {
 /** What the page sends; each names the item it is about. */
 export type Sent =
   | ({ send: 'press' } & Press)
+  | ListSent
+  | ({ send: 'free_disk' } & FreeDisk)
+
+export type ListSent =
   /** Several at once, in this order, each at the mark of what was read. */
   | { send: 'press_list'; items: { item: number; mark: string }[] }
   /** Run the item a list stopped at, as it was read now, then the rest. */
@@ -538,6 +542,8 @@ export interface Marks {
   prs: number
   unnamed: number
   quiet: number
+  /** A look at the disk is ready, or a run that deletes began, got on or ended. */
+  disk: number
   deploys: number
 }
 
@@ -561,6 +567,7 @@ export interface Routes {
   'msg.traffic': Moves
   'page.day': Day
   'page.follow': Marks
+  'disk.look': DiskLook
   'page.deploys': Deploys
 }
 
@@ -578,7 +585,65 @@ export interface Parts {
   notes?: Notes | null
   roles?: Roles | null
   wishes?: Wishes | null
+  disk?: DiskLook | null
   look?: PageLook | null
+}
+
+/** The kinds to delete, each with the mark of the names that were read. */
+export interface FreeDisk {
+  marks: string[]
+}
+
+/** A run that began, or that went on already. */
+export interface Freeing {
+  freeing: string
+}
+
+/** `disk.look`: what a press would delete, and what the last one did. */
+export interface DiskLook {
+  /** When the disk was last measured; before the first time nothing else is known. */
+  looked_at: string | null
+  /** A new look is on its way: it counts many files, which takes minutes. */
+  looking: boolean
+  /** Why the newest look came to nothing; the last good one stands beside it. */
+  failed: string | null
+  /** The free bytes of the machine's disk. */
+  free: number
+  kinds: DiskKind[]
+  /** Docker gave no answer: nobody knows what its containers use, so every folder stays. */
+  docker_off: boolean
+  /** Since when a run goes on. Missing, like the two below, from a daemon that deletes nothing yet. */
+  freeing?: string | null
+  /** The last run; one without an end while none goes on was cut off. */
+  run?: DiskRun | null
+  /** Why the last run came to nothing. */
+  run_failed?: string | null
+}
+
+export interface DiskKind {
+  kind: string
+  name: string
+  /** Whether it stands chosen before the owner has said anything. */
+  ticked: boolean
+  /** The mark of the names in `goes`. */
+  mark: string
+  bytes: number
+  /** Whether less than `bytes` may come back, as files that several share go only with the last of them. */
+  up_to?: boolean
+  things: number
+  goes: { name: string; bytes: number }[]
+  stays: { name: string; why: string }[]
+}
+
+export interface DiskRun {
+  began: string
+  ended: string | null
+  free_before: number
+  free_after: number | null
+  went: { kind: string; things: number; bytes: number }[]
+  stays: { kind: string; name: string; why: string }[]
+  /** What Docker gave back to the machine, or why nothing; none where the run ended before that. */
+  docker?: { bytes: number } | { nothing: string } | null
 }
 
 /** `page.wishes`: what the owner wished for, in the list's order. */

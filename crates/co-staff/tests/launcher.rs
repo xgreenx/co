@@ -266,10 +266,10 @@ impl Place {
             .tempdir_in("/tmp")
             .expect("a sockets folder");
         let doorbell = Doorbell::at(sockets.path(), RING_TIMEOUT);
-        for folder in ["work", "skills/no-water"] {
+        for folder in ["work", "skills/plain-words"] {
             fs::create_dir_all(root.path().join(folder)).expect("a folder");
         }
-        fs::write(root.path().join("skills/no-water/SKILL.md"), "no water").expect("a skill");
+        fs::write(root.path().join("skills/plain-words/SKILL.md"), "plain words").expect("a skill");
         Place {
             root,
             sockets,
@@ -306,7 +306,7 @@ impl Place {
                 name: member_name("ruby-9"),
                 text: "the red team's card".to_owned(),
             },
-            skills: vec![self.root.path().join("skills/no-water")],
+            skills: vec![self.root.path().join("skills/plain-words")],
             co: "/home/bin/co".to_owned(),
             build: None,
             adapter: Box::new(Script {
@@ -386,7 +386,7 @@ fn each_summon_resumes_the_conversation_the_first_one_named() {
     assert_eq!(prompts.matches("M-0001").count(), 1, "{prompts}");
     assert_eq!(prompts.matches("M-0002").count(), 1, "{prompts}");
     assert_eq!(place.state("agent/card.md"), "the red team's card");
-    assert_eq!(place.state("agent/skills/no-water/SKILL.md"), "no water");
+    assert_eq!(place.state("agent/skills/plain-words/SKILL.md"), "plain words");
     let record = LauncherRecord::read(&place.folder());
     assert_eq!((record.launcher, record.harness, record.busy), (None, None, false));
     assert!(mailbox.told().is_empty(), "{:?}", mailbox.told());

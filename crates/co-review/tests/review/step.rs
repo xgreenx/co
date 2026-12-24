@@ -315,3 +315,21 @@ fn the_manager_replaces_the_route_co_wrote_before_learning_once() -> Outcome {
     );
     Ok(())
 }
+
+/// Break: take the task to done with a question open, or with nobody to tell whether one is.
+#[test]
+fn a_task_with_an_open_question_does_not_close() -> Outcome {
+    let desk = Desk::open()?;
+    let close = || {
+        desk.co("manager")
+            .step(&desk.task, Step::Done, "stopped: the owner stopped the pilot")
+    };
+    desk.questions.0.replace(Some(vec!["Q-0007".parse()?]));
+    assert_eq!(close().refused(), "open questions: Q-0007");
+    desk.questions.0.replace(None);
+    let untold = close().refused();
+    assert!(untold.contains("nobody tells whether"), "{untold}");
+    desk.questions.0.replace(Some(Vec::new()));
+    assert_eq!(close()?.step(), Step::Done);
+    Ok(())
+}
