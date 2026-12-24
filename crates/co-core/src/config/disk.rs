@@ -33,4 +33,7 @@ pub struct Cache {
     pub name: String,
     /// Where it stands.
     pub path: PathBuf,
+    /// The files the program locks while it works in it.
+    #[serde(default)]
+    pub locks: Vec<PathBuf>,
 }

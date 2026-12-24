@@ -4,21 +4,34 @@ use std::collections::HashSet;
 use std::fs::{self, Metadata};
 use std::io;
 use std::os::unix::fs::MetadataExt as _;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 /// The bytes of the files counted so far, each file once however many names it has.
 #[derive(Default)]
 pub(crate) struct Size {
     pub(crate) bytes: u64,
     seen: HashSet<(u64, u64)>,
+    /// The disk the first of them stands on.
+    disk: Option<u64>,
 }
 
 impl Size {
-    /// Counts `path` and all in it. No link is followed, and a file that went meanwhile counts nothing.
+    /// The bytes of `paths` together.
+    pub(crate) fn of(paths: &[PathBuf]) -> io::Result<u64> {
+        let mut size = Size::default();
+        paths.iter().try_for_each(|path| size.add(path))?;
+        Ok(size.bytes)
+    }
+
+    /// Counts `path` and all in it. No link is followed, and a file that went meanwhile counts
+    /// nothing. Refused where another disk is mounted in it.
     pub(crate) fn add(&mut self, path: &Path) -> io::Result<()> {
         let Some(held) = Size::present(fs::symlink_metadata(path))? else {
             return Ok(());
         };
+        if *self.disk.get_or_insert(held.dev()) != held.dev() {
+            return Err(io::Error::other(format!("{} stands on another disk", path.display())));
+        }
         self.count(&held);
         if !held.is_dir() {
             return Ok(());

@@ -1,0 +1,110 @@
+//! How often GitHub is read for the checks at a PR's head, over the events of its CI.
+
+use co_core::PullRequestRef;
+use co_fixtures::github::{Answer, ScriptedGh};
+use co_github::Gh;
+use co_watch::event::GitHubEvent;
+use co_watch::headchecks::HeadChecks;
+use co_watch::hook::Kind;
+use jiff::Timestamp;
+use std::slice;
+use std::sync::Arc;
+
+const PR: &str = "https://github.com/acme-labs/engine/pull/41";
+const HEAD: &str = "0123456789abcdef0123456789abcdef01234567";
+/// GitHub's answers: two checks run; one failed beside one that runs; all ended.
+const RUNNING: &str = include_str!("headchecks/running.json");
+const RED: &str = include_str!("headchecks/red.json");
+const ENDED: &str = include_str!("headchecks/ended.json");
+
+/// The checks of [`PR`], and the `gh` that answers for GitHub.
+struct Asked {
+    script: ScriptedGh,
+    checks: HeadChecks<Gh>,
+}
+
+impl Asked {
+    /// GitHub gives `answers` in order.
+    fn of(answers: &[Answer]) -> Asked {
+        let script = ScriptedGh::new(answers);
+        let checks = HeadChecks::of(Arc::new(script.gh()));
+        Asked { script, checks }
+    }
+
+    /// GitHub announces `kind` at [`HEAD`], its CI `going` on or not.
+    fn hears(&self, kind: Kind, going: bool) {
+        let PullRequestRef { repo, number } = PR.parse().expect("a PR link");
+        self.checks.hear(&GitHubEvent {
+            delivery: None,
+            kind,
+            repo,
+            number: Some(number),
+            head: Some(HEAD.parse().expect("a sha")),
+            outside: None,
+            going,
+            change: None,
+        });
+    }
+
+    /// The checks two readers get, one after the other, that still run; none when a read failed.
+    fn running(&self) -> [Option<Vec<String>>; 2] {
+        let pr = PR.parse().expect("a PR link");
+        [(); 2].map(|()| {
+            let read = self.checks.read(slice::from_ref(&pr), Timestamp::UNIX_EPOCH).ok()?;
+            Some(read[&pr].running.clone())
+        })
+    }
+
+    /// How many calls reached GitHub.
+    fn reads(&self) -> usize {
+        self.script.calls().len()
+    }
+}
+
+/// A red run is read once as its checks start, once at the first red one and once when its suite has ended, whoever
+/// asks; a rerun's start is read again. Break: have a job that starts or passes, a second red one or a workflow's run
+/// move the checks, or the first red one, a suite's end or a rerun move nothing.
+#[test]
+fn a_run_of_ci_is_read_at_its_start_at_the_first_red_and_at_its_end() {
+    let asked = Asked::of(&[RUNNING, RED, ENDED, RUNNING].map(Answer::ok));
+    let both = |names: &[&str]| [(); 2].map(|()| Some(names.iter().map(ToString::to_string).collect::<Vec<_>>()));
+    let (goes_on, ended) = (true, false);
+    for (events, running, reads) in [
+        (vec![], vec!["tests", "lints"], 1),
+        (
+            vec![
+                (Kind::CheckRun, goes_on),
+                (Kind::CheckSuite, goes_on),
+                (Kind::WorkflowRun, ended),
+            ],
+            vec!["tests", "lints"],
+            1,
+        ),
+        (vec![(Kind::CheckRun, ended)], vec!["tests"], 2),
+        (
+            vec![
+                (Kind::CheckRun, ended),
+                (Kind::CheckRun, goes_on),
+                (Kind::WorkflowRun, ended),
+            ],
+            vec!["tests"],
+            2,
+        ),
+        (vec![(Kind::CheckSuite, ended)], vec![], 3),
+        (vec![(Kind::WorkflowRun, ended)], vec![], 3),
+        (vec![(Kind::CheckRun, goes_on)], vec!["tests", "lints"], 4),
+    ] {
+        for &(kind, going) in &events {
+            asked.hears(kind, going);
+        }
+        assert_eq!(asked.running(), both(&running), "after {events:?}");
+        assert_eq!(asked.reads(), reads, "after {events:?}");
+    }
+}
+
+/// A read that failed is no answer: the next who asks has GitHub read. Break: keep the PR as read.
+#[test]
+fn a_failed_read_is_asked_again() {
+    let asked = Asked::of(&[Answer::failed("HTTP 502"), Answer::ok(ENDED)]);
+    assert_eq!(asked.running(), [None, Some(Vec::new())]);
+}

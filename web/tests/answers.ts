@@ -7,6 +7,8 @@ import { deploys } from './answers/page.deploys.js'
 import { members } from './answers/page.members.js'
 import { notes } from './answers/page.notes.js'
 import { roles } from './answers/page.roles.js'
+import { rows } from './answers/page.rows.js'
+import { talk } from './answers/page.talk.js'
 import { switches } from './answers/page.switches.js'
 import { tasks } from './answers/page.tasks.js'
 import { versions } from './answers/versions.read.js'
@@ -25,6 +27,8 @@ export const sample = (): Answers =>
     'page.notes': notes,
     'versions.read': versions,
     'page.roles': roles,
+    'page.rows': rows,
+    'page.talk': talk,
     'page.switches': switches,
     'page.look': { creatures: { developer: 'dart', reviewer: 'eye' }, sigils: { developer: 'code', reviewer: 'eye' } },
     'msg.traffic': traffic,
