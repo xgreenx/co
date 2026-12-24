@@ -10,9 +10,9 @@ use std::sync::Arc;
 use std::sync::mpsc;
 
 use clap::{Args, Subcommand};
-use co_core::{At, Clock, Lane, Refusal, Repo, Sha, SystemClock, TEAM_LEAD, TaskId};
+use co_core::{At, Clock, Refusal, Repo, Sha, SystemClock, TEAM_LEAD, TaskId};
 use co_messages::queue::QueueCheck;
-use co_run::{End, Entry, Files, Out, Place, Runs, Seen, State, Stop, Turn, What};
+use co_run::{End, Entry, Files, Lane, Lanes, Out, Place, Runs, Seen, State, Stop, Turn, What};
 use co_store::roster::{Directory, FOLDER, Roster};
 use co_store::store::Store;
 use co_watch::kernel::Kernel;
@@ -204,7 +204,7 @@ impl<'c, 'e> Queue<'c, 'e> {
         let (Some(repo), None) = (&what.repo, &what.mac) else {
             return Ok(None);
         };
-        let lanes = self.company.build().lanes()?;
+        let lanes = Lanes::of(self.company.build())?;
         let Some(ci) = lanes.ci(repo, &what.command) else {
             return Ok(None);
         };
@@ -224,7 +224,7 @@ impl<'c, 'e> Queue<'c, 'e> {
 
     /// The script that starts the runs of `repo`, in the company's main checkout.
     fn script(&self, repo: Option<&Repo>) -> Result<Option<PathBuf>, Refusal> {
-        let lanes = self.company.build().lanes()?;
+        let lanes = Lanes::of(self.company.build())?;
         let Some(script) = repo.and_then(|repo| lanes.script(repo)) else {
             return Ok(None);
         };
@@ -260,7 +260,7 @@ impl fmt::Display for Told {
 
 impl AddArgs {
     fn run(self, queue: &Queue<'_, '_>) -> Result<String, Refusal> {
-        let lanes = queue.company.build().lanes()?;
+        let lanes = Lanes::of(queue.company.build())?;
         lanes.admits(&self.command)?;
         let front = self.front.as_deref().map(|reason| lanes.front(reason)).transpose()?;
         let folder = std::env::current_dir().map_err(|error| Refusal::new(format!("no folder: {error}")))?;
@@ -443,7 +443,7 @@ impl TurnArgs {
         let places = if what.command.is_empty() {
             NonZeroUsize::MIN
         } else {
-            let lanes = queue.company.build().lanes()?;
+            let lanes = Lanes::of(queue.company.build())?;
             lanes.admits(&what.command)?;
             lanes.main()
         };

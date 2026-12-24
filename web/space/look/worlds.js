@@ -56,7 +56,7 @@ float strewn(vec2 along, float away) {
 float strands(float r, float a) {
   vec2 c = vec2(cos(a), sin(a));
   float broad = strewn(c * .25, r * .37), drawn = strewn(c * .43, r * 1.5), grain_ = strewn(c * 3., r * 6.7);
-  float edge = r + (broad - .5) * .5, s = smoothstep(1.32, 1.66, edge) * smoothstep(2.30, 1.72, edge);
+  float edge = r + (broad - .5) * .5, s = smoothstep(1.32, 1.66, edge) * (1. - smoothstep(1.72, 2.30, edge));
   s *= 1. - .85 * (1. - smoothstep(0., .055, abs(edge - 1.60 - .05 * drawn)));
   s *= 1. - .8 * (1. - smoothstep(0., .07, abs(edge - 1.93 + .06 * drawn)));
   return clamp(s * smoothstep(.26, .74, drawn * .7 + broad * .3) * (.62 + .55 * grain_), 0., 1.);
@@ -88,7 +88,7 @@ vec4 sheet(vec3 o, vec3 d, float high) {
   float a = atan(p.z, p.x) + 2.5 * log(r + .05) - time * .16;
   vec3 q = vec3(cos(a), 0., sin(a));
   vec4 c = look(normalize(q + vec3(0., r * .62 - .7 + high, 0.))), e = look(normalize(vec3(q.x, r * 1.9 - 2.6 + high * 3., q.z)));
-  float arm = .5 + .5 * sin(a * 2. + c.x * 5.), body = smoothstep(.50, .98, r) * smoothstep(3.0, .95, r);
+  float arm = .5 + .5 * sin(a * 2. + c.x * 5.), body = smoothstep(.50, .98, r) * (1. - smoothstep(.95, 3.0, r));
   body *= body * .35 + .65;
   float thin = clamp(body * (smoothstep(.30, .72, c.x * .62 + e.x * .42) * (.35 + .85 * arm) + .16 * e.y), 0., 1.);
   vec3 tone = mix(mix(vec3(.93, 1., .90), vec3(.05, .62, .44), smoothstep(.5, 1.5, r)), vec3(.05, .20, .36), smoothstep(1.4, 2.7, r));
@@ -129,7 +129,7 @@ const AROUND = `
       // Seen from two points outside the ball, a side of the mist for each planet: from its middle it would run out in rays.
       vec3 bend = textureLod(mist, q + from.yzx, level).rgb;
       float full = textureLod(mist, q * mix(vec3(.8, 1.5, .8), vec3(1.2, .8, 1.2), torn.x) + from + (bend - .5) * (1. + 1.4 * torn.z), level).a;
-      float a = smoothstep(.36, .74, full + .22 - r * r * (.30 + .5 * bend.g)) * smoothstep(1., .72, r) * min(1., loose * 1.6);
+      float a = smoothstep(.36, .74, full + .22 - r * r * (.30 + .5 * bend.g)) * (1. - smoothstep(.72, 1., r)) * min(1., loose * 1.6);
       // Where it looks less often, each look counts for more.
       a = 1. - pow(1. - .52 * a, 9. / float(steps));
       float shone = .10 + .90 * smoothstep(-.65, .75, dot(p, l) / wide + (full - .5));

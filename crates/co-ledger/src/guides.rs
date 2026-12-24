@@ -4,12 +4,16 @@ use std::fs;
 use std::io;
 use std::path::{Component, Path, PathBuf};
 
+use co_core::{Build, ConfigError};
 use serde::Deserialize;
+
+/// The file's name in the build folder.
+const FILE: &str = "recall.toml";
 
 /// `recall.toml`: files of the checkout, and folders whose Markdown files count.
 #[derive(Default, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub(crate) struct RecallFile {
+struct RecallFile {
     guides: Vec<String>,
 }
 
@@ -22,10 +26,18 @@ pub struct Guide {
     pub text: String,
 }
 
+impl Guide {
+    /// The texts that `recall.toml` in `build` lists; none without the file.
+    pub fn all(build: &Build) -> Result<Vec<Guide>, ConfigError> {
+        let listed: RecallFile = build.read_if_there(FILE)?.unwrap_or_default();
+        Ok(listed.read(&build.checkout()))
+    }
+}
+
 impl RecallFile {
     /// The listed texts under `checkout`, a folder's by name. One that does not read is left out with a warning, so a
     /// renamed file takes only itself from the search.
-    pub(crate) fn read(&self, checkout: &Path) -> Vec<Guide> {
+    fn read(&self, checkout: &Path) -> Vec<Guide> {
         let mut guides = Vec::new();
         for listed in &self.guides {
             let files = markdown(checkout, listed).unwrap_or_else(|error| {

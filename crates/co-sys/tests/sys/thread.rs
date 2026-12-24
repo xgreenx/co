@@ -1,5 +1,4 @@
 //! A thread below the process's others.
-#![cfg(target_os = "macos")]
 
 use std::thread;
 

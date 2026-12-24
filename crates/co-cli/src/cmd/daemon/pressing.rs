@@ -5,8 +5,9 @@ use std::sync::mpsc::{self, Receiver, SyncSender};
 use std::time::Duration;
 use std::{io, slice, thread};
 
-use co_core::{Acts, ActsError, Build, Buttons, Config, PullRequestRef, Refusal, SystemClock, WATCHER};
+use co_core::{Acts, ActsError, Build, Config, PullRequestRef, Refusal, SystemClock, WATCHER};
 use co_github::{Act, AskAgain, Carry, Gh, Known};
+use co_messages::button::Buttons;
 use co_messages::button::fixed::Look;
 use co_messages::members::Staff;
 use co_messages::messages::room::Room;
@@ -65,7 +66,7 @@ impl Looks for LiveLooks {
         };
         let carry = Carry::new(&*self.github, self.known.clone(), Carry::monotonic());
         // A sentence that can't be read is left out; the act stays what it is.
-        let buttons = self.build.buttons().unwrap_or_else(|error| {
+        let buttons = Buttons::of(&self.build).unwrap_or_else(|error| {
             tracing::error!(%error, "co daemon: the page's buttons say nothing of what they do");
             Buttons::default()
         });

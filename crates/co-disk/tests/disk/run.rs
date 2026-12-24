@@ -4,8 +4,8 @@ use std::fs::{self, File};
 use std::os::unix::fs::{MetadataExt as _, symlink};
 use std::path::PathBuf;
 
-use co_core::{Cache, Command, CommandRunner, Done, RunError, System, SystemClock};
-use co_disk::{Disk, Kind, KindName, Ran, Run, RunLog, Users, UsersError};
+use co_core::{Command, CommandRunner, Done, RunError, System, SystemClock};
+use co_disk::{Cache, Disk, Kind, KindName, Ran, Run, RunLog, Users, UsersError};
 use co_docker::{Docker as Dockers, GaveBack, UNHURRIED};
 use rustix::fs::{FlockOperation, flock};
 

@@ -275,7 +275,7 @@ fn a_record_forged_under_the_home_a_command_sets_names_no_session() {
             "--exact",
             "--nocapture",
             "--test-threads=1",
-            "headless_child",
+            "context::headless_child",
         ])
         .env_clear()
         .env("PATH", std::env::var_os("PATH").unwrap_or_default())
