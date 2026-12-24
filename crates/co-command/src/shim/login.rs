@@ -106,8 +106,8 @@ impl Shim<'_> {
                 .app_account(call)
                 .map_or(Login::Owner, |account| Login::Read(account, age)));
         }
-        // A `-R` after another flag may be its value, and a merge on the owner's login has no token that holds it to one
-        // repository: then the repository gh takes without a `-R` counts, beside those the call may name.
+        // A `-R` after another flag may be its value, and a merge on the owner's login has no token that holds it to
+        // one repository: then the repository gh takes without a `-R` counts, beside those the call may name.
         let without = (call.merges() && call.doubts_repo())
             .then(|| self.env.set("GH_REPO").or_else(|| self.folder_repo().ok()))
             .flatten();
