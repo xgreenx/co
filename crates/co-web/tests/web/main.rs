@@ -407,6 +407,20 @@ fn every_file_the_page_loads_is_served_as_what_it_is() {
     }
 }
 
+/// Break: hand a picture out as text, and no browser draws it.
+#[test]
+fn a_picture_is_served_whole_and_as_what_it_is() {
+    let page = Page::open();
+    let answer = page.bytes(&format!("GET /planets/ocean.webp HTTP/1.1\r\n{OWNER}{}\r\n", cookie()));
+    let end = answer.windows(4).position(|four| four == b"\r\n\r\n").expect("a head") + 4;
+    let (head, body) = answer.split_at(end);
+    let head = String::from_utf8(head.to_vec()).expect("a head is text");
+    assert!(head.starts_with("HTTP/1.1 200 OK\r\n"), "{head}");
+    assert!(head.contains("Content-Type: image/webp\r\n"), "{head}");
+    assert!(head.contains(&format!("Content-Length: {}\r\n", body.len())), "{head}");
+    assert_eq!((&body[..4], &body[8..12]), (&b"RIFF"[..], &b"WEBP"[..]));
+}
+
 /// Break: look a path up on the disk, or decode it, and the repository's other files are read through the page.
 #[test]
 fn nothing_else_is_served() {

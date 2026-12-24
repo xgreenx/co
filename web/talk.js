@@ -1,10 +1,16 @@
 // A talk: all that was said, the newest last. It stands in any place and reads any talk.
 
 import { clock, day, el, linked, term } from './dom.js'
+import { attached } from './files.js'
+import { field } from './say/field.js'
+import { svg } from './svg.js'
 
-/** @import { Said, Settled, Talk, WordReader } from './answers.js' */
+/** @import { Said, Settled, Talk, Word, WordReader } from './answers.js' */
+/** @import { sending, Went } from './say/sending.js' */
 
 /** Reads a talk, below `before` where that is given. @typedef {(before: string | undefined, signal: AbortSignal) => Promise<Talk>} Read */
+
+const SENDING = 'Sent. Waiting for the answer\u2026'
 
 /** The decisions that stand on a sentence. @param {Settled[]} settled */
 const outcome = (settled) =>
@@ -31,7 +37,7 @@ function line(entry) {
     return el('li', 'theirs', el('p', '', ...(entry.text === null ? ['An answer that is not shown here'] : linked(entry.text))), foot(entry.by ?? 'A member'))
   }
   const words = entry.kind === 'word' ? foot(reading(entry.readers)) : foot()
-  return el('li', 'yours', el('p', '', ...linked(entry.text)), words, ...outcome(entry.settled))
+  return el('li', 'yours', el('p', '', ...linked(entry.text)), ...attached((entry.kind === 'word' && entry.files) || []), words, ...outcome(entry.settled))
 }
 
 /** The newest answer over what is held: what is older than its last entry stays. @param {Talk} fresh @param {Talk} held @returns {Talk} */
@@ -44,12 +50,82 @@ export function joined(fresh, held) {
   return { entries: [...fresh.entries, ...older], next: held.next, hidden: Math.max(fresh.hidden, held.hidden) }
 }
 
-export function talk() {
+/** @param {ReturnType<typeof sending>} send */
+export function talk(send) {
   const log = el('div', 'log')
   log.tabIndex = 0
   log.role = 'region'
   log.ariaLabel = 'What was said'
-  const place = el('section', 'talk', log)
+  const foot = el('div', 'write')
+  const place = el('section', 'talk', log, foot)
+  /** What was typed or picked in each talk and not sent, until the page is loaded again. @type {Map<string, HTMLElement[]>} */
+  const drafts = new Map()
+
+  /** The field below the talk. @param {(text: string) => Word} word */
+  function writes(word) {
+    const own = field('Write here')
+    own.rows(1)
+    const go = el('button', 'button advise', svg('svg', { viewBox: '0 0 24 24', 'aria-hidden': 'true' }, svg('path', { d: 'M12 19V5m-6 6 6-6 6 6' })))
+    go.type = 'button'
+    go.ariaLabel = go.title = 'Send'
+    const inputs = el('fieldset', '', own.tools, own.place, go)
+    inputs.ariaLabel = 'Write in this talk'
+    const told = el('p', 'going')
+    told.role = 'status'
+    const check = () => {
+      go.disabled = !own.ready()
+    }
+
+    /** @param {string} why */
+    function edit(why) {
+      inputs.disabled = false
+      told.replaceChildren(why)
+      check()
+      // The browser drops the focus of what was disabled.
+      if (document.activeElement === document.body) own.focus()
+    }
+
+    /** @param {Went} answer */
+    function went(answer) {
+      if ('refused' in answer) return edit(answer.refused)
+      if ('said' in answer) {
+        own.clear()
+        edit('')
+        log.scrollTop = log.scrollHeight
+        return void newest()
+      }
+      /** @param {string} words @param {() => void} press */
+      const button = (words, press) => {
+        const made = el('button', 'button', words)
+        made.type = 'button'
+        made.addEventListener('click', press)
+        return made
+      }
+      const again = button('Send it again', () => {
+        told.replaceChildren(SENDING)
+        void answer.again().then(went)
+      })
+      told.replaceChildren('No answer came. Sent again, it still counts once.', again, button('Leave it', () => edit('')))
+    }
+
+    async function press() {
+      if (inputs.disabled || !own.ready()) return
+      inputs.disabled = true
+      told.replaceChildren(SENDING)
+      went(await send(word(own.text()), own.files()))
+    }
+    go.addEventListener('click', () => void press())
+    inputs.addEventListener('input', check)
+    inputs.addEventListener('keydown', (event) => {
+      if (event.key !== 'Enter' || event.shiftKey || !(event.target instanceof HTMLTextAreaElement)) return
+      // On a phone the key makes a new line, and in a word that is still being composed it ends the word.
+      if (event.isComposing || !matchMedia('(pointer: fine)').matches) return
+      event.preventDefault()
+      if (!event.repeat) void press()
+    })
+    check()
+    return [told, inputs]
+  }
 
   /** Which talk stands here. @type {string | undefined} */
   let id
@@ -139,12 +215,18 @@ export function talk() {
 
   return {
     place,
-    /** Shows the talk named `name`, which `reader` reads. @param {string} name @param {Read} reader */
-    show(name, reader) {
+    /**
+     * Shows the talk named `name`, which `reader` reads; what is typed below it goes out as `word`.
+     * @param {string} name @param {Read} reader @param {(text: string) => Word} word
+     */
+    show(name, reader, word) {
       if (name === id) return
       this.clear()
       id = name
       read = reader
+      const draft = drafts.get(name) ?? writes(word)
+      drafts.set(name, draft)
+      foot.replaceChildren(...draft)
       draw()
       void newest()
     },
@@ -161,6 +243,7 @@ export function talk() {
       reads = digs = id = read = held = undefined
       lines = new Map()
       log.replaceChildren()
+      foot.replaceChildren()
     },
   }
 }

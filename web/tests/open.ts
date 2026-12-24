@@ -3,10 +3,10 @@
 import { readFile } from 'node:fs/promises'
 import { extname } from 'node:path'
 import { test as base, type Page } from '@playwright/test'
-import type { AskedWord, AtDoor, PressedList, Refused, SaidWord, Sent, SignInStart, Stand } from '../answers.js'
+import type { AskedWord, AtDoor, PressedList, Refused, SaidWord, Sent, SignInStart, Stand, Stored } from '../answers.js'
 import { type Answers, marks, sample } from './answers.js'
 
-const TYPES: Record<string, string> = { '.html': 'text/html', '.css': 'text/css', '.js': 'text/javascript' }
+const TYPES: Record<string, string> = { '.html': 'text/html', '.css': 'text/css', '.js': 'text/javascript', '.webp': 'image/webp' }
 
 type Answer = Stand | PressedList | Refused | AskedWord | SaidWord | undefined
 
@@ -29,6 +29,10 @@ export class Company {
   challenge: (sent: Sent) => string | null | undefined = () => null
   /** Answers a press; none where nobody does. */
   press: (sent: Sent) => Answer | Promise<Answer> = () => undefined
+  /** The files the server keeps, by their sums: here `s1` for the first. */
+  files = new Map<string, Buffer>()
+  /** Answers a file on its way with its kind, or with the status of a refusal. */
+  file: (body: Buffer) => Stored['kind'] | number | Promise<Stored['kind'] | number> = () => 'png'
   /** Whether this browser is signed in: the server shows any other the door, and answers it nothing. */
   inside = true
   /** The pass a press has to bring; what the browser holds is set as it signs in. */
@@ -40,8 +44,16 @@ export class Company {
 
   constructor(readonly page: Page) {}
 
+  /** Unfolds the buttons that a phone's head folds away. */
+  async unfold() {
+    const more = this.page.locator('#more')
+    await this.page.locator('#say button').first().waitFor({ state: 'attached' })
+    if (await more.isVisible()) await more.click()
+  }
+
   async open(path = '/') {
-    await this.page.route('**/*', async (route) => {
+    // WebKit asks for a picture made in the page here too.
+    await this.page.route(({ protocol }) => protocol !== 'blob:', async (route) => {
       const url = new URL(route.request().url())
       if (url.origin !== 'http://page.test') return route.abort()
       if (url.pathname.startsWith('/answers/')) {
@@ -67,6 +79,19 @@ export class Company {
         this.signed.push(signed && JSON.parse(Buffer.from(signed, 'base64url').toString()))
         const json = await this.press(sent)
         return (json ? route.fulfill({ json }) : route.fulfill({ status: 503 })).catch(() => {})
+      }
+      if (url.pathname === '/files') {
+        if (route.request().headers()['press-pass'] !== this.pass) return route.fulfill({ status: 403 })
+        const body = route.request().postDataBuffer() ?? Buffer.of()
+        const kind = await this.file(body)
+        if (typeof kind === 'number') return route.fulfill({ status: kind })
+        const sum = `s${this.files.size + 1}`
+        this.files.set(sum, body)
+        return route.fulfill({ json: { sum, kind, size: body.length } satisfies Stored }).catch(() => {})
+      }
+      if (url.pathname.startsWith('/files/')) {
+        const body = this.files.get(url.pathname.slice('/files/'.length))
+        return route.fulfill(body ? { body, contentType: 'image/png' } : { status: 404 })
       }
       if (url.pathname === '/press/challenge') {
         const sent: Sent = route.request().postDataJSON()

@@ -119,16 +119,21 @@ test('whoever stands near one planet sees each told one all the same', async ({ 
   const seen = page.locator('.space-title[data-task]:not(.space-unseen)')
   await page.clock.runFor(1000)
   await expect(seen).toHaveCount(5)
-  const { x, y, width, height } = (await page.locator('.space-title[data-task="T-0001"]').boundingBox())!
+  const words = page.locator('.space-title[data-task="T-0001"]')
+  // The first picture gives each name its place.
+  await expect.poll(async () => { await page.clock.runFor(100); return (await words.boundingBox())!.x }, { intervals: [20] }).toBeGreaterThan(0)
+  const { x, y, width, height } = (await words.boundingBox())!
   await page.mouse.move(x + width / 2, y + height / 2)
   for (let i = 0; i < 60; i++) await page.mouse.wheel(0, -60)
   await page.clock.runFor(3000)
   await expect(seen).toHaveCount(1)
   await play(page)
+  const told = page.locator('.space-title[data-told]:not(.space-unseen)')
   for (const beat of ['1 of 5', '2 of 5']) {
-    await expect(page.locator('.playback')).toContainText(beat)
-    await page.clock.runFor(1000)
-    await expect(page.locator('.space-title[data-told]:not(.space-unseen)'), beat).toBeVisible()
-    await page.clock.runFor(2000)
+    const shown = async () => {
+      await page.clock.runFor(100)
+      return (await page.locator('.playback').innerText()).includes(beat) && told.isVisible()
+    }
+    await expect.poll(shown, { message: beat, intervals: [20], timeout: 15_000 }).toBe(true)
   }
 })

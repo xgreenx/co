@@ -4,6 +4,7 @@ import type { Marks, Routes } from '../answers.js'
 import { traffic } from './answers/msg.traffic.js'
 import { day } from './answers/page.day.js'
 import { deploys } from './answers/page.deploys.js'
+import { past } from './answers/page.history.js'
 import { members } from './answers/page.members.js'
 import { notes } from './answers/page.notes.js'
 import { roles } from './answers/page.roles.js'
@@ -34,6 +35,7 @@ export const sample = (): Answers =>
     'msg.traffic': traffic,
     'page.wishes': wishes,
     'page.deploys': deploys,
+    'page.history': past,
   })
 
 export const marks: Marks = {

@@ -300,7 +300,7 @@ export function hands(sky, V, does, close, signal) {
       // The keys are the space's while nothing else on the page has them.
       const { target } = event
       if (target !== document.body && !(target instanceof Node && sky.parentElement?.contains(target))) return
-      const middle = { x: V.size.w / 2, y: V.size.h / 2 }
+      const middle = V.middle()
       if (KEYS[event.code]) {
         if (!event.repeat) {
           V.stop()
