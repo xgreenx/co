@@ -17,9 +17,12 @@ use co_core::{Build, Clock, Command, CommandRunner, Config, Done, RunError, Syst
 use co_fixtures::logs::Warnings;
 use co_fixtures::store::{Clones, GitStore, command, git};
 use co_fixtures::{Program, Suite};
+use co_store::log::LogRow;
 use co_store::roster::Roster;
 use co_store::store::{CURRENT, HELD, MESSAGES, ROTATE_AT, Store, StoreError, Writers};
 use co_store::task::{TaskFile, Tasks};
+use serde::ser::Error as _;
+use serde::{Serialize, Serializer};
 use tracing::Level;
 
 const TASK: &str = "T-0001";
@@ -1999,6 +2002,40 @@ fn a_log_whose_lines_refuse_writes_nothing() {
         fs::read_to_string(fixture.root().join("reminders/events.jsonl")).expect("the log"),
         "first\n"
     );
+}
+
+/// A row that is no line, as one with a field that does not serialize.
+#[derive(Serialize)]
+struct Torn {
+    #[serde(serialize_with = "Torn::fail")]
+    field: (),
+}
+
+impl Torn {
+    fn fail<S: Serializer>((): &(), _: S) -> Result<S::Ok, S::Error> {
+        Err(S::Error::custom("no text"))
+    }
+}
+
+impl LogRow for Torn {
+    const FOLDER: &'static str = "reminders";
+}
+
+/// Break: drop the row that is no line, and write the others.
+#[test]
+fn a_row_that_is_no_line_writes_nothing_of_its_write() {
+    let fixture = GitStore::opened();
+    let head = fixture.head();
+    let refused = fixture.store().write(|write| {
+        write.add_lines("notes", &["{}".to_owned()], "note")?;
+        write.add_rows(&[Torn { field: () }], "reminder")
+    });
+    let folder = refused.map_err(|error| match error {
+        StoreError::Unwritten { folder, .. } => folder.to_owned(),
+        other => other.to_string(),
+    });
+    assert_eq!(folder, Err("reminders".to_owned()));
+    assert_eq!((fixture.head(), fixture.status()), (head, String::new()));
 }
 
 /// Two writers that start a new clone's store at once: the second waits for the first's work tree and writes into it.

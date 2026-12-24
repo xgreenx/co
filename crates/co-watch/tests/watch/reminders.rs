@@ -4,6 +4,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use co_ledger::Reminders;
+use co_ledger::reminders::Line;
 use co_watch::duty::{Duty, Passed};
 use co_watch::reminders::DueReminders;
 use jiff::Timestamp;
@@ -18,12 +19,11 @@ const ENDS: &str = "Reminders due. End each with `co remind done <id>` or `co re
 
 impl Desk {
     /// Writes one line of the reminders log, as `co remind` does.
-    fn remind(&self, line: impl FnOnce(&Reminders, Timestamp) -> String) {
-        let log = "reminders";
+    fn remind(&self, line: impl FnOnce(&Reminders, Timestamp) -> Line) {
         self.store
             .write(|write| {
-                let open: Reminders = write.read_log(log)?.parse().unwrap();
-                write.add_lines(log, &[line(&open, SET.parse().unwrap())], "reminder")
+                let open: Reminders = write.log().unwrap();
+                write.add_rows(&[line(&open, SET.parse().unwrap())], "reminder")
             })
             .unwrap();
     }

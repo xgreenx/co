@@ -17,7 +17,8 @@ use co_github::{
     Activity, Association, GitHubError, Login, MergeState, MergeStatus, Note, ReviewDecision, SearchHit, SearchKind,
 };
 use co_ledger::needs::{Blocked, Item, Needs, Project, Question, Reads, Title};
-use co_ledger::reminders::{LOG, Reminders};
+use co_ledger::reminders::{Line, Reminders};
+use co_store::log::LogRow as _;
 use co_store::store::{Store, Writer};
 use co_store::task::{LoadError, NoCarry, Said, Step, Task, Tasks as _};
 use jiff::{SignedDuration, Timestamp};
@@ -1054,7 +1055,7 @@ fn a_task_belongs_to_the_project_of_its_first_repo() -> Outcome {
 #[test]
 fn a_reminder_shows_on_the_board() -> Outcome {
     let case = Case::new();
-    let log = case.folder.root().join(LOG.folder);
+    let log = case.folder.root().join(Line::FOLDER);
     fs::create_dir_all(&log)?;
     let (reminder, line) = Reminders::of(&case.store)?.add(
         "2026-10-07".parse()?,
@@ -1062,7 +1063,7 @@ fn a_reminder_shows_on_the_board() -> Outcome {
         None,
         at(STOPPED),
     )?;
-    fs::write(log.join("events.jsonl"), format!("{line}\n"))?;
+    fs::write(log.join("events.jsonl"), format!("{}\n", line.line()?))?;
     assert_eq!(case.needs()?.reminders, [reminder]);
     Ok(())
 }

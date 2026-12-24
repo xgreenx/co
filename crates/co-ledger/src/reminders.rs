@@ -2,6 +2,7 @@
 //! outside every task, `reminders/events.jsonl` on the tasks branch.
 
 use co_core::{At, Refusal, ReminderId, pattern};
+use co_store::log::{self, LogRow};
 use co_store::task::Tasks;
 use regex::Regex;
 use serde::{Deserialize, Serialize};
@@ -13,8 +14,7 @@ use crate::blank;
 use crate::day::Day;
 use crate::log::{Log, LogError, Version};
 
-/// The reminders log.
-pub const LOG: Log = Log { folder: "reminders" };
+const LOG: Log = Log { folder: Line::FOLDER };
 
 /// A link written into a reminder's text, as reminders written before they kept one apart carry it: "…: <url>" or
 /// "… (<url>)".
@@ -46,12 +46,20 @@ pub struct Reminders {
     added: u32,
 }
 
-/// A line of the reminders log.
+/// A line of the reminders log, which only a change of the [`Reminders`] makes.
 #[derive(Debug, Serialize, Deserialize)]
-struct Line {
+pub struct Line {
     v: Version,
     #[serde(flatten)]
     row: Row,
+}
+
+impl LogRow for Line {
+    const FOLDER: &'static str = "reminders";
+}
+
+impl log::Log for Reminders {
+    type Row = Line;
 }
 
 /// What a line of the reminders log records.
@@ -158,14 +166,14 @@ impl Reminders {
 
     /// A new reminder due on `due` about `link`, added `now`, and the line that records it; its id counts every
     /// reminder ever added, so a done one's id is never given again.
-    pub fn add(&self, due: Day, text: &str, link: Option<&str>, now: At) -> Result<(Reminder, String), Refusal> {
+    pub fn add(&self, due: Day, text: &str, link: Option<&str>, now: At) -> Result<(Reminder, Line), Refusal> {
         let text = text.trim();
         if text.is_empty() {
             return Err(Refusal::new("a reminder needs its text"));
         }
         let id = ReminderId::after(self.added);
         let link = link.filter(|link| !link.is_empty()).map(str::to_owned);
-        let line = LOG.line(&Line {
+        let line = Line {
             v: Version,
             row: Row::Added(Added {
                 at: now,
@@ -174,7 +182,7 @@ impl Reminders {
                 text: text.to_owned(),
                 link: link.clone(),
             }),
-        });
+        };
         let reminder = Reminder {
             id,
             due,
@@ -188,23 +196,23 @@ impl Reminders {
 
     /// The open reminder `id` postponed to `due` at `now`, and the line that records it; the board counts how often
     /// it was postponed.
-    pub fn postpone(&self, id: ReminderId, due: Day, now: At) -> Result<(Reminder, String), Refusal> {
+    pub fn postpone(&self, id: ReminderId, due: Day, now: At) -> Result<(Reminder, Line), Refusal> {
         let mut moved = self.open(id)?.clone();
         moved.postpone(due);
-        let line = LOG.line(&Line {
+        let line = Line {
             v: Version,
             row: Row::Moved { at: now, id, due },
-        });
+        };
         Ok((moved, line))
     }
 
     /// The open reminder `id`, marked done at `now`, and the line that records it.
-    pub fn close(&self, id: ReminderId, now: At) -> Result<(Reminder, String), Refusal> {
+    pub fn close(&self, id: ReminderId, now: At) -> Result<(Reminder, Line), Refusal> {
         let closed = self.open(id)?.clone();
-        let line = LOG.line(&Line {
+        let line = Line {
             v: Version,
             row: Row::Done { at: now, id },
-        });
+        };
         Ok((closed, line))
     }
 
