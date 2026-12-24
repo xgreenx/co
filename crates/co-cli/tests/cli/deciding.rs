@@ -1,6 +1,5 @@
 //! The owner's answers in the ledger of the company's store: each stands there once, for the row that asked.
 
-use co_store::log::LogRow as _;
 use std::sync::Arc;
 
 use co_cli::cmd::daemon::deciding::LedgerDecides;
@@ -11,6 +10,7 @@ use co_messages::button::Mark;
 use co_messages::msg::question::{Decides as _, OwnersAnswer};
 use co_messages::question::About;
 use co_messages::word::{Said, Word};
+use co_store::log::LogRow as _;
 
 const PLAN: &str = "| task | owner | state |\n|---|---|---|\n| Menu the menu | dev-1 | open |\n";
 

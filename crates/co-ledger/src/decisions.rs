@@ -138,7 +138,7 @@ pub struct Ledger {
     lines: u64,
 }
 
-/// A line of the decisions log, which only a change of the [`Ledger`] makes.
+/// A line of the decisions log.
 #[derive(Debug, Serialize, Deserialize)]
 pub struct Line {
     v: Version,
