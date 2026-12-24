@@ -149,6 +149,12 @@ impl Api {
         Ok(found.into_iter().filter_map(|(pr, read)| Some((pr, read?))).collect())
     }
 
+    /// Each PR of `prs` as the `T` its fragment `F` reads as; none of a PR [`Api::pull_requests`] leaves out.
+    pub(crate) fn each<F: Fragment + Into<T>, T>(&self, prs: &[PullRequestRef]) -> Result<ByPr<T>> {
+        let read = self.pull_requests::<F>(prs)?.into_iter();
+        Ok(read.map(|(pr, raw)| (pr, raw.into())).collect())
+    }
+
     /// The fragment `F` of each PR of `batch` in one query, one aliased `repository` per PR, asked as `app` or on the
     /// login `gh` holds. A PR it does not show is left out; one it refuses a part of stands with none, since the part
     /// would read as empty.

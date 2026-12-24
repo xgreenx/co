@@ -320,8 +320,7 @@ impl Checkout {
             .checked()?;
         fs::create_dir_all(repo.join("objects/info"))?;
         fs::write(repo.join("objects/info/alternates"), format!("{objects}\n"))?;
-        fs::create_dir_all(repo.join("info"))?;
-        fs::write(repo.join("info/attributes"), Merging::ATTRIBUTES)?;
+        Merging::prepare(&repo)?;
         Ok(borrowed)
     }
 

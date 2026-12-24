@@ -273,7 +273,7 @@ impl FileDiff {
     }
 
     /// Each line it adds or removes, without its sign; none where its patch does not hold all it changes.
-    fn lines(&self) -> Option<Vec<&str>> {
+    pub(crate) fn lines(&self) -> Option<Vec<&str>> {
         let patch = self.patch.as_deref()?;
         let lines: Vec<&str> = patch
             .split('\n')
