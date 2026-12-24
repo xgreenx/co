@@ -195,6 +195,8 @@ async function choose(name) {
   }
   depth.textContent = next ? 'Flat map' : 'In 3D'
   shape.update(parts)
+  // The new shape has not heard of the card that stands.
+  stood = ''
   void drawCard()
   if (running) void takeDay(running.signal)
 }
