@@ -26,7 +26,7 @@ const DOLLARS: &str = "0.15";
 const TEXT: usize = 200;
 /// The longest word of a free text; an address, a key or a hash is longer.
 const WORD: usize = 24;
-/// How many words in a row a free text may share with the report before it is a copy.
+/// How many words in a row, cut at every mark, a free text may share with the report before it is a copy.
 const COPIED: usize = 8;
 /// The answer to a field the report does not name.
 pub const NOT_SAID: &str = "not said";
@@ -72,40 +72,37 @@ impl Told {
             .map(String::as_str)
     }
 
-    /// Whether the visitor's words name somebody by `word`, which stands in no value of `lists`: a link to the site's
-    /// own page ends with one that does.
-    fn names(&self, word: &str, lists: &[FieldList]) -> bool {
-        let listed = lists.iter().flat_map(|list| &list.values);
-        if listed
+    /// Whether `parts` hold a name of the visitor's words that is no value of `lists`: a link to the site's own page ends
+    /// with one that is.
+    fn names(&self, parts: &[&str], lists: &[FieldList]) -> bool {
+        let listed: Vec<Vec<&str>> = lists
+            .iter()
+            .flat_map(|list| &list.values)
             .flat_map(|value| value.split(' '))
-            .any(|own| own.eq_ignore_ascii_case(word))
-        {
-            return false;
-        }
+            .map(parts_of)
+            .collect();
         self.comment
             .iter()
             .flat_map(|text| NAMES.captures_iter(text))
-            .any(|found| {
+            .flat_map(|found| {
                 found
                     .iter()
                     .skip(1)
                     .flatten()
-                    .any(|name| name.as_str().trim_matches('.').eq_ignore_ascii_case(word))
+                    .map(|name| parts_of(name.as_str()))
+                    .collect::<Vec<_>>()
             })
+            .filter(|name| !name.is_empty() && !listed.iter().any(|own| same(own, name)))
+            .any(|name| parts.windows(name.len()).any(|run| same(run, &name)))
     }
 
-    /// Whether `words` hold [`COPIED`] in a row that stand in the report.
-    fn holds(&self, words: &[&str]) -> bool {
+    /// Whether `parts` hold [`COPIED`] in a row that stand in the report.
+    fn holds(&self, parts: &[&str]) -> bool {
         self.texts().any(|text| {
-            let own: Vec<&str> = text
-                .split_whitespace()
-                .map(bare_word)
-                .filter(|word| !word.is_empty())
-                .collect();
-            words.windows(COPIED).any(|run| {
-                own.windows(COPIED)
-                    .any(|other| run.iter().zip(other).all(|(a, b)| a.eq_ignore_ascii_case(b)))
-            })
+            let own = parts_of(text);
+            parts
+                .windows(COPIED)
+                .any(|run| own.windows(COPIED).any(|other| same(run, other)))
         })
     }
 
@@ -117,24 +114,36 @@ impl Told {
         if text.is_empty() || text.chars().count() > TEXT || !text.chars().all(allowed) {
             return None;
         }
-        let words: Vec<&str> = text.split(' ').map(bare_word).filter(|word| !word.is_empty()).collect();
+        let parts = parts_of(text);
         let flag = text.split(' ').any(|word| word.len() > 1 && word.starts_with('-'));
-        let plain = |word: &&str| {
+        let plain = |word: &str| {
             let digits = word.contains(|c: char| c.is_ascii_digit());
             let letters = word.contains(|c: char| c.is_ascii_alphabetic());
             word.len() <= WORD
                 && !(digits && letters)
                 && !(letters && word.contains('.'))
                 && word.matches('.').count() < 2
-                && !self.names(word, lists)
         };
-        (!flag && words.iter().all(plain) && !self.holds(&words)).then(|| text.to_owned())
+        let words = text.split(' ').map(bare_word).all(plain);
+        (!flag && words && !self.names(&parts, lists) && !self.holds(&parts)).then(|| text.to_owned())
     }
 }
 
 /// A word without the marks around it.
 fn bare_word(word: &str) -> &str {
     word.trim_matches(|c: char| !c.is_alphanumeric())
+}
+
+/// The letters and digits of `text`, apart at every other character.
+fn parts_of(text: &str) -> Vec<&str> {
+    text.split(|c: char| !c.is_alphanumeric())
+        .filter(|part| !part.is_empty())
+        .collect()
+}
+
+/// Whether both are the same words, in capitals or not.
+fn same(some: &[&str], others: &[&str]) -> bool {
+    some.len() == others.len() && some.iter().zip(others).all(|(a, b)| a.eq_ignore_ascii_case(b))
 }
 
 /// A report's fields: each listed one with a value of its list, and two short texts in the session's own words.
