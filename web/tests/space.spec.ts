@@ -813,15 +813,23 @@ test('the bar with the look in it stays one row, with wider letters too', async 
 })
 
 // Break: keep the bar in one row in space.css while all work stands still, too.
-test('while all work stands still, the button that ends it is inside a narrow window', async ({ company, page }) => {
+test('while all work stands still, every button of the bar is inside the window', async ({ company, page }) => {
   company.answers['page.switches'] = { stopped: '2026-05-04T09:50:00Z', quiet: null }
-  await page.setViewportSize({ width: 768, height: 600 })
   await company.open()
   await enter(page)
-  const go = page.locator('#say').getByRole('button', { name: 'Let all work go on' })
-  await expect(go).toBeVisible()
-  const { x, width } = (await go.boundingBox())!
-  expect(x + width).toBeLessThanOrEqual(768)
+  await expect(page.locator('#say').getByRole('button', { name: 'Let all work go on' })).toBeVisible()
+  await page.evaluate(() => {
+    const wider = new CSSStyleSheet()
+    wider.replaceSync('body, button { letter-spacing: 0.12em !important }')
+    document.adoptedStyleSheets = [wider]
+  })
+  for (const width of [1280, 900, 768, 620]) {
+    await page.setViewportSize({ width, height: 600 })
+    for (const button of await page.locator('#rest button:visible').all()) {
+      const box = (await button.boundingBox())!
+      expect(box.x + box.width).toBeLessThanOrEqual(width)
+    }
+  }
 })
 
 // Break: leave out the listener for a click on `opener` in chooser.js: the menu stays over the space.
