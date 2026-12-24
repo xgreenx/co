@@ -1,6 +1,6 @@
 //! A signed delivery's body, read only for the repository, the number and the head commit its kind names. Every
-//! other field is skipped unread, but for who wrote a comment or a review, so no title, body, branch name or login
-//! leaves the listener.
+//! other field is skipped unread, but for who wrote a comment or a review and the branch a push went to, so no title,
+//! body or login leaves the listener.
 
 use crate::event::{By, GitHubEvent, OutsidePost, PrChange};
 use crate::hook::delivery::{Delivery, Kind};
@@ -22,6 +22,9 @@ pub(crate) struct Payload {
     workflow_run: Option<Suite>,
     /// A push's new head.
     after: Option<Sha>,
+    /// The ref a push moved.
+    #[serde(rename = "ref")]
+    moved: Option<String>,
 }
 
 /// What happened to what a delivery is of.
@@ -142,6 +145,8 @@ impl Payload {
             _ => false,
         };
         let change = self.action.filter(|_| kind == Kind::PullRequest).map(PrChange::from);
+        let branch = self.moved.filter(|_| kind == Kind::Push);
+        let branch = branch.and_then(|moved| moved.strip_prefix("refs/heads/").map(str::to_owned));
         let (number, head) = match kind {
             Kind::PullRequest | Kind::PullRequestReview | Kind::PullRequestReviewComment => {
                 self.pull_request.map(|pr| (Some(pr.number), Some(pr.head.sha)))?
@@ -161,6 +166,7 @@ impl Payload {
             outside,
             going,
             change,
+            branch,
         })
     }
 }

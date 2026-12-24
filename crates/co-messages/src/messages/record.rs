@@ -351,6 +351,10 @@ pub struct MergeLine {
     /// Whether it is a joint request, which merges by a merge commit whatever the repository's method.
     #[serde(default, skip_serializing_if = "Not::not")]
     pub joint: bool,
+    /// The test runs `build/approvals.toml` asks for the files it changes that its author's words leave out; none where
+    /// the table asks none of the repository, or GitHub did not list the files, or in a line that does not say.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub unnamed: Option<Vec<String>>,
 }
 
 /// How a pull request merged, as GitHub reads it: the head it merged and the commit the merge made on its base.
@@ -649,7 +653,7 @@ pub struct Pressed {
     pub n: u32,
     /// When.
     pub at: At,
-    /// The browser that sent the press, by the name it was let in under.
+    /// The browser that sent the press, by the name it gave itself.
     pub browser: String,
     /// What the button does; none for an act this co does not know, which a later one wrote.
     #[serde(default, deserialize_with = "Act::known", skip_serializing_if = "Option::is_none")]

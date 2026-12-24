@@ -3,7 +3,7 @@
 use co_core::daemon::{Route, Serves};
 use co_core::{Build, PageLook, Refusal};
 
-/// `page.look`: the creature of each role and the name of each orbit.
+/// `page.look`: the creature and the emblem of each role, and the name of each orbit.
 pub struct LookRoute;
 
 impl Route for LookRoute {

@@ -612,6 +612,12 @@ impl Mailroom {
         self.index.later.get(&n).map_or(&[], Vec::as_slice)
     }
 
+    /// When the item `n` of the owner's list was last written, added or anew; none for one off the list.
+    pub fn asked_at(&self, n: u32) -> Option<At> {
+        let added = self.index.items.get(&n)?.at;
+        Some(self.index.rewritten.get(&n).copied().unwrap_or(added))
+    }
+
     /// How often the owner's list changed since the log's start, or a hold that may close a button of it: it tells one
     /// state of the list from another, over a restart too.
     pub fn list_changes(&self) -> u64 {
@@ -1100,6 +1106,8 @@ struct Index {
     gate: Option<AskGate>,
     /// The items on the owner's list, by their numbers.
     items: BTreeMap<u32, Awaited>,
+    /// When each of them that was written anew was, the last time.
+    rewritten: BTreeMap<u32, At>,
     /// The task of each item that ever stood on that list, by the item's number.
     item_tasks: BTreeMap<u32, TaskId>,
     /// Each time an item on it was put off or taken back, by its number.
@@ -1240,6 +1248,7 @@ impl Index {
                 self.list_changes += 1;
                 if let Some(item) = self.items.get_mut(&edited.n) {
                     edited.write_on(item);
+                    self.rewritten.insert(edited.n, edited.at);
                     self.places(edited.n, Some(&edited.details));
                 }
                 self.presses.edited(edited.n);
@@ -1253,6 +1262,7 @@ impl Index {
             Record::AwaitedDone(AwaitedDone { n, ending, .. }) => {
                 self.list_changes += 1;
                 self.later.remove(n);
+                self.rewritten.remove(n);
                 if let Some(Awaited { by, link: Some(pr), .. }) = self.items.remove(n)
                     && matches!(ending, Ending::Merged(_))
                 {
@@ -1263,6 +1273,7 @@ impl Index {
             Record::AwaitedRunDone(AwaitedRunDone { n, ending, .. }) => {
                 self.list_changes += 1;
                 self.later.remove(n);
+                self.rewritten.remove(n);
                 if let Some(Awaited { by, run: Some(run), .. }) = self.items.remove(n)
                     && matches!(ending, RunEnding::Approved(_))
                 {

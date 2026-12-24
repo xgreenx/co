@@ -362,6 +362,20 @@ impl Env {
         self
     }
 
+    /// The environment for a git that reads the settings of the repository it runs in alone, none of the user's or the
+    /// system's, and that asks nobody for a password.
+    pub fn own_git(mut self) -> Env {
+        let kept = |name: &OsStr| !name.to_str().is_some_and(|name| name.starts_with("GIT_")) && name != "SSH_ASKPASS";
+        self.0.retain(|name, _| kept(name));
+        let set = [
+            ("GIT_CONFIG_GLOBAL", "/dev/null"),
+            ("GIT_CONFIG_NOSYSTEM", "1"),
+            ("GIT_TERMINAL_PROMPT", "0"),
+        ];
+        self.0.extend(set.map(|(name, value)| (name.into(), value.into())));
+        self
+    }
+
     /// The environment for a gh that acts as its own stored login: without the tokens gh takes over it.
     pub fn without_tokens(mut self) -> Env {
         self.0.retain(|name, _| !GH_TOKENS.iter().any(|token| name == token));
