@@ -130,6 +130,18 @@ impl Page {
         self.owner_waits(records, told).serve(()).expect("an answer")
     }
 
+    /// The messages' log once it holds `records`.
+    pub(crate) fn room(&self, records: Vec<Record>) -> Arc<Room> {
+        let history = History {
+            tasks: "0f1e2d".into(),
+            log: Vec::new(),
+        };
+        let folder = self.home.path().join("messages");
+        let room = Room::of(Mailroom::start(&folder, &history, at(0)).expect("a start"));
+        room.add(records).expect("the list");
+        Arc::new(room)
+    }
+
     /// The owner's words as their log holds them, for a company with `item` on the owner's list.
     fn words(&self, item: Awaited) -> Words {
         let Config { approvals, .. } = Config::load(&Build::compiled()).expect("the settings");
@@ -160,14 +172,8 @@ impl Page {
 
     /// The route over a list that holds `records`, with the answers the owner gave before.
     pub(crate) fn owner_waits(&self, records: Vec<Record>, told: Option<Told>) -> OwnerWaits {
-        let history = History {
-            tasks: "0f1e2d".into(),
-            log: Vec::new(),
-        };
+        let room = self.room(records);
         let folder = self.home.path().join("messages");
-        let room = Room::of(Mailroom::start(&folder, &history, at(0)).expect("a start"));
-        room.add(records).expect("the list");
-        let room = Arc::new(room);
         let buttons = told.map(|told| {
             let buttons = KeptButtons::of(told.pressing(&room, folder.with_extension("none")));
             buttons.read_due();

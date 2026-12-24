@@ -23,7 +23,7 @@ use co_watch::event::GitHubEvent;
 use co_watch::hook::Kind;
 use co_watch::offers::OfferNews;
 use co_watch::prs::Hears as _;
-use co_watch::selfmerge::{Judged, Judges, SelfMerging, Told};
+use co_watch::selfmerge::{Judged, Judges, SelfMerging, Told, Unmerged};
 use jiff::Timestamp;
 
 use crate::moves::room;
@@ -781,6 +781,30 @@ fn a_line_whose_repository_merges_none_by_itself_is_told_once() {
     assert_eq!(desk.passes(0), [format!("- {URL} at {HEAD}: {why}")]);
     assert_eq!(desk.passes(360), Vec::<String>::new());
     assert_eq!((desk.judged(), desk.started()), (2, vec![]));
+}
+
+/// Breaks: leave it on, where each line would ring nobody and wait for nobody; or tell the managers while it is off.
+#[test]
+fn a_daemon_that_cannot_merge_turns_it_off_and_tells_the_managers() {
+    let desk = Desk::open();
+    let mut unmerged = Unmerged {
+        sending: desk.duty.sending.clone(),
+        why: "acts.toml does not read".to_owned(),
+        news: desk.news.clone(),
+    };
+    for _ in 0..2 {
+        unmerged.pass(&mut (), desk.now).expect("a pass");
+    }
+    assert!(!desk.is_on());
+    let notices = desk.notices();
+    assert_eq!(notices.len(), 1);
+    assert!(
+        notices[0].prompts() && notices[0].text.contains("acts.toml does not read"),
+        "{notices:?}"
+    );
+    desk.switches(true);
+    unmerged.pass(&mut (), desk.now).expect("a pass");
+    assert!(!desk.is_on(), "again");
 }
 
 /// Breaks: tell a read that failed at once; ask for ever; or print a credential that stands in the answer.

@@ -1,18 +1,23 @@
 //! The merges the daemon makes by itself: whom their lines ring, what the managers get when they end, and their list.
 
+use std::sync::Arc;
+
 use co_core::{PullRequestRef, Repo, WATCHER};
 use co_github::{Before, MergeMethod, Seen};
 use co_messages::button::Act;
 use co_messages::envelope::{Kind, MergeAsk, MessageId, Outgoing, SendRoute};
+use co_messages::members::Reach;
 use co_messages::messages::mailroom::Mailroom;
 use co_messages::messages::record::{ByItself, Merge, Record, SelfMergeEnded, SelfMergeStarted, Sent};
 use co_messages::messages::self_merges::StartedMerge;
+use co_messages::msg::self_merge::MergeEnd;
 use co_messages::queue::{Gate, SelfMergeSwitch, SelfMergeSwitchRoute, SelfMergesRoute};
+use co_store::roster::Directory;
 use jiff::SignedDuration;
 use jiff::civil::Date;
 
 use crate::door::BOSS;
-use crate::resolve::{Desk, LEAD, ME};
+use crate::resolve::{Desk, Fixed, LEAD, ME};
 
 const HEAD: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 const COMMIT: &str = "cccccccccccccccccccccccccccccccccccccccc";
@@ -94,6 +99,15 @@ impl Desk {
         self.room.add(vec![Record::SelfMergeEnded(ended)]).expect("an end");
     }
 
+    /// The manager leaves the staff.
+    fn loses_its_manager(&mut self) {
+        let mut directory = Directory::clone(&self.sending.staff.reach().expect("the staff").directory);
+        directory.roles.remove("manager");
+        self.sending.staff = Arc::new(Fixed(Reach {
+            directory: Arc::new(directory),
+        }));
+    }
+
     /// The list from `since` on, each merge as it prints.
     fn list(&self, since: Option<Date>) -> Vec<String> {
         let merges = Desk::ask::<SelfMergesRoute, _>(self.sending.clone(), ME, &since).expect("the list");
@@ -102,7 +116,7 @@ impl Desk {
 }
 
 /// Breaks: ring the managers for a line the daemon merges, or hold their turn for it; or keep one quiet that no manager
-/// merges, or that does not say so.
+/// merges, that does not say so, or whose merge at that head was refused.
 #[test]
 fn a_line_that_merges_by_itself_rings_no_manager_while_it_is_on() {
     let desk = Desk::new();
@@ -117,6 +131,15 @@ fn a_line_that_merges_by_itself_rings_no_manager_while_it_is_on() {
     assert_eq!(rings("manager", 2, true), (false, false));
     assert_eq!(rings("manager", 3, false), (true, true), "it does not say so");
     assert_eq!(rings(LEAD, 4, true), (true, true), "a member who is no manager");
+    desk.starts(5);
+    let why = "GitHub refused it".to_owned();
+    desk.ends(5, Seen::NotDone { why });
+    desk.wind(SignedDuration::from_hours(1));
+    assert_eq!(
+        rings("manager", 5, true),
+        (true, true),
+        "nothing starts that head again"
+    );
 }
 
 /// Breaks: leave the lines out at the stop, tell them in a message that waits, or name one that merged or one that rang
@@ -137,6 +160,7 @@ fn whoever_turns_it_off_leaves_the_managers_the_open_lines() {
     let open = desk.asks_merge("manager", 2, true);
     desk.asks_merge("manager", 3, false);
     desk.asks_merge("manager", 4, true);
+    desk.asks_merge(LEAD, 5, true);
     desk.sees_merged(4, HEAD);
     let before = told().len();
     desk.switches(ME, SelfMergeSwitch::Off);
@@ -146,6 +170,25 @@ fn whoever_turns_it_off_leaves_the_managers_the_open_lines() {
     };
     let list = format!("These merge lines wait on you:\n- {} at {HEAD}, by {open}", pull(2));
     assert!(off.prompts() && off.text.ends_with(&list), "{}", off.text);
+}
+
+/// Break: refuse the stop where there is nobody to tell.
+#[test]
+fn it_turns_off_where_the_staff_has_no_manager() {
+    let mut desk = Desk::new();
+    desk.switches(BOSS, SelfMergeSwitch::On);
+    desk.asks_merge("manager", 2, true);
+    desk.starts(3);
+    desk.loses_its_manager();
+    desk.switches(ME, SelfMergeSwitch::Off);
+    let ended = |mailroom: &Mailroom| mailroom.open_self_merges().next().is_none();
+    let done = Seen::Done { link: None, by: None };
+    let end = desk.sending.self_merge_ended(&pull(3), done, MergeEnd::Merged);
+    assert_eq!(
+        (end, desk.room.read(ended)),
+        (Ok(()), true),
+        "an end is written down as well"
+    );
 }
 
 /// Breaks: take the commit of a merge at another head; leave out one that did not end; or read the whole log each time.

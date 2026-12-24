@@ -1,0 +1,162 @@
+//! `page.merges`: whether complete requests merge by themselves, and the requests a member keeps from merging.
+
+use std::collections::HashSet;
+use std::slice;
+use std::sync::Arc;
+
+use co_core::company::OWNER_WORD;
+use co_core::daemon::{Route, Serves};
+use co_core::{At, MemberName, PrState, PullRequestRef, Refusal, Repo, WATCHER};
+use co_messages::members::KeptStaff;
+use co_messages::messages::mailroom::SelfMergeSwitched;
+use co_messages::messages::record::PrHold;
+use co_messages::messages::room::Room;
+use co_messages::queue::SelfMergeSwitch;
+use co_shown::{Line, Screens};
+use serde::{Deserialize, Serialize};
+
+use crate::link::PrLink;
+use crate::reader::Reader;
+
+/// `page.merges`: how merging by itself stands, and every hold.
+pub struct MergesRoute;
+
+impl Route for MergesRoute {
+    const NAME: &'static str = "page.merges";
+    type Ask = ();
+    type Answer = Merges;
+    const WRITES: bool = false;
+}
+
+/// How requests merge.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Merges {
+    /// The last switch of merging by itself, which is off before the first.
+    pub switched: Option<Switched>,
+    /// The repositories in which a complete request merges by itself while that is on; none where the settings do not
+    /// read.
+    pub repos: Option<Vec<Line>>,
+    /// The open requests on hold, a line for each member who holds one, the oldest hold first.
+    pub holds: Vec<HeldRequest>,
+    /// How many more there are, whose requests the page never shows.
+    pub hidden: usize,
+}
+
+/// A switch of merging by itself.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Switched {
+    /// Which way.
+    pub to: SelfMergeSwitch,
+    /// By whom.
+    pub by: By,
+    /// When.
+    pub at: At,
+}
+
+/// Who switched it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum By {
+    /// The owner.
+    Owner,
+    /// co itself, as the merge of this request ended otherwise than co started it; none where the page never shows it.
+    Co(Option<PrLink>),
+    /// A member, by its name; none for one the staff has no name for.
+    Member(Option<MemberName>),
+}
+
+/// A request that a member keeps from merging.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct HeldRequest {
+    /// It.
+    pub pr: PrLink,
+    /// The member; none for one the staff has no name for.
+    pub by: Option<MemberName>,
+    /// Since when.
+    pub since: At,
+    /// Why; none where the page may not show it.
+    pub reason: Option<Line>,
+}
+
+/// Which repositories merge complete requests by themselves.
+pub trait MergesAlone: Send + Sync {
+    /// They, as the settings that decide a merge name them now.
+    fn repos(&self) -> Result<Vec<Repo>, Refusal>;
+}
+
+/// The daemon's answer to `page.merges`.
+pub struct RequestMerges {
+    /// The log that holds the switch and the holds.
+    pub room: Arc<Room>,
+    /// The members, and which requests have settled.
+    pub staff: Arc<KeptStaff>,
+    /// The settings' word on the repositories.
+    pub alone: Arc<dyn MergesAlone>,
+    /// The judge of what the page never shows.
+    pub screens: Arc<dyn Screens>,
+}
+
+impl Serves for RequestMerges {
+    type Route = MergesRoute;
+    type Error = Refusal;
+
+    fn serve(&self, (): ()) -> Result<Merges, Refusal> {
+        let reader = Reader::of(&self.staff, &*self.screens)?;
+        let (switched, holds) = self.room.read(|mailroom| {
+            let holds: Vec<PrHold> = mailroom.holds_by_age().into_iter().cloned().collect();
+            (mailroom.last_self_merge().cloned(), holds)
+        });
+        // A hold outlives the merge or the close of its request in the log.
+        let settled: HashSet<PullRequestRef> = self.staff.read(|index, _| {
+            let settled = index.tasks().flat_map(|task| &task.settled);
+            settled
+                .filter(|(_, settled)| settled.body.state != PrState::Open)
+                .filter_map(|(url, _)| url.parse().ok())
+                .collect()
+        })?;
+        let open: Vec<PrHold> = holds.into_iter().filter(|hold| !settled.contains(&hold.pr)).collect();
+        let all = open.len();
+        let holds: Vec<HeldRequest> = open.into_iter().filter_map(|hold| reader.held(hold)).collect();
+        let repos = self.alone.repos().inspect_err(|error| {
+            tracing::warn!(%error, "page.merges: which repositories merge by themselves does not read");
+        });
+        let named = |repo: Repo| reader.line(repo.name(), slice::from_ref(&repo));
+        Ok(Merges {
+            switched: switched.map(|switched| reader.switched(switched)),
+            repos: repos.ok().map(|repos| repos.into_iter().filter_map(named).collect()),
+            hidden: all - holds.len(),
+            holds,
+        })
+    }
+}
+
+impl Reader {
+    /// Whether the page may show `pr`.
+    fn may_link(&self, pr: &PullRequestRef) -> bool {
+        !self.screen.names([pr.to_string().as_str()], slice::from_ref(&pr.repo))
+    }
+
+    /// `hold` as the page shows it; none where it never shows the request.
+    fn held(&self, PrHold { pr, by, at, reason }: PrHold) -> Option<HeldRequest> {
+        if !self.may_link(&pr) {
+            return None;
+        }
+        let repos = slice::from_ref(&pr.repo);
+        Some(HeldRequest {
+            by: self.member(&by),
+            since: at,
+            reason: self.line(&reason, repos),
+            pr: pr.into(),
+        })
+    }
+
+    /// `switched` with its member's name.
+    fn switched(&self, SelfMergeSwitched { to, switch, pr }: SelfMergeSwitched) -> Switched {
+        let by = match switch.by.as_str() {
+            OWNER_WORD => By::Owner,
+            WATCHER => By::Co(pr.filter(|pr| self.may_link(pr)).map(PrLink::from)),
+            session => By::Member(self.member(session)),
+        };
+        Switched { to, by, at: switch.at }
+    }
+}

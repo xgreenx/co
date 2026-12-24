@@ -1,9 +1,11 @@
 //! `self_merge.switch`, `self_merge.standing` and `self_merge.list`: whether complete merge lines merge by themselves,
 //! and which did. And what the daemon writes down of each merge it starts so: before the start, and how it ended.
 
+use std::collections::BTreeSet;
 use std::iter;
 
-use co_core::{MANAGER, PullRequestRef, Refusal, WATCHER};
+use co_core::company::{OWNER, OWNER_WORD};
+use co_core::{At, MANAGER, PullRequestRef, Refusal, WATCHER};
 use co_github::{Act, Before, Seen};
 use co_store::roster::Directory;
 use jiff::civil::Date;
@@ -12,10 +14,15 @@ use jiff::{Timestamp, ToSpan as _};
 use thiserror::Error;
 
 use crate::answer::{Answer, Asking};
+use crate::button::Grade;
+use crate::members::Reach;
 use crate::messages::WatcherNotice;
 use crate::messages::mailroom::{Mailroom, MailroomError};
-use crate::messages::record::{MergeLine, Record, SelfMergeEnded, SelfMergeOff, SelfMergeStarted, Switch, Wake};
+use crate::messages::record::{
+    MergeLine, MessageId, Record, SelfMergeEnded, SelfMergeOff, SelfMergeStarted, Switch, Wake,
+};
 use crate::messages::self_merges::StartedMerge;
+use crate::msg::press::{NotPressed, Pressing};
 use crate::queue::{SelfMerge, SelfMergeRoute, SelfMergeSwitch, SelfMergeSwitchRoute, SelfMergesRoute};
 use crate::send::Sending;
 
@@ -119,10 +126,45 @@ impl Sending {
             .map_err(|e| e.or(NotStarted::Unlogged))
     }
 
+    /// Turns it off where the daemon can't run it, for the reason `why`, and tells the managers, with the lines left to
+    /// them. Where it is off already, it logs nothing.
+    pub fn self_merge_fails(&self, why: &str) -> Result<(), Refusal> {
+        let at = self.clock.now().into();
+        let why = self.secrets.clean(why.to_owned());
+        let staff = self.staff.reach();
+        let staged = |mailroom: &Mailroom| {
+            let records = mailroom.self_merge().map(|_| {
+                let left = mailroom.left_to_managers(None);
+                let text = format!(
+                    "Merging by itself is off: the daemon can't run it: {why}\n`co self-merge on` turns it on again."
+                );
+                let text = iter::once(text).chain(left).collect::<Vec<_>>().join("\n");
+                let to_managers =
+                    |reach: &Reach| WatcherNotice::to_managers(&reach.directory, text, at, Wake::Now).ok();
+                let told = staff.as_ref().ok().and_then(to_managers);
+                let off = Record::SelfMergeOff(SelfMergeOff {
+                    by: WATCHER.to_owned(),
+                    at,
+                    pr: None,
+                });
+                let told = told.map(|notice| Record::Sent(notice.sent(mailroom.next_id())));
+                iter::once(off).chain(told).collect()
+            });
+            Ok::<_, Refusal>((records.unwrap_or_default(), ()))
+        };
+        self.room
+            .append(staged, |_, ()| ())
+            .map_err(|e| e.or(|e| Refusal::new(format!("merging by itself did not turn off: {e}"))))
+    }
+
     /// Writes down that the merge of `pr` that was started last ended as `seen`, which is `end`, and tells the managers in
     /// the same write. An end that nobody meant turns the switch off with it.
     pub fn self_merge_ended(&self, pr: &PullRequestRef, seen: Seen, end: MergeEnd) -> Result<(), Refusal> {
-        let managers = self.staff.reach()?.directory.resolve(MANAGER)?;
+        // The end and the off are logged where nobody can be told, too.
+        let managers = self
+            .staff
+            .reach()
+            .and_then(|reach| Ok(reach.directory.resolve(MANAGER)?));
         let at = self.clock.now().into();
         let seen = self.secrets.without_secrets(seen);
         let why = match &seen {
@@ -158,15 +200,15 @@ impl Sending {
         });
         let staged = |mailroom: &Mailroom| {
             let left = off.as_ref().and_then(|_| mailroom.left_to_managers(Some(pr)));
-            let notice = WatcherNotice {
+            let told = managers.ok().map(|to| WatcherNotice {
                 address: MANAGER.to_owned(),
-                to: managers,
+                to,
                 text: iter::once(text).chain(left).collect::<Vec<_>>().join("\n"),
                 at,
                 wake,
-            };
-            let told = Record::Sent(notice.sent(mailroom.next_id()));
-            Ok::<_, Refusal>((iter::once(ended).chain(off).chain([told]).collect(), ()))
+            });
+            let told = told.map(|notice| Record::Sent(notice.sent(mailroom.next_id())));
+            Ok::<_, Refusal>((iter::once(ended).chain(off).chain(told).collect(), ()))
         };
         self.room
             .append(staged, |_, ()| ())
@@ -184,29 +226,34 @@ impl Answer<SelfMergeSwitchRoute> for Sending {
         if switch == SelfMergeSwitch::On && !directory.is_manager(member) {
             return Err(Refusal::new("a manager alone lets merge lines merge by themselves"));
         }
-        let (by, at) = (member.to_owned(), self.clock.now().into());
-        let label = directory.label(member);
-        let staged = |mailroom: &Mailroom| {
-            let records = match (switch, mailroom.self_merge()) {
-                (SelfMergeSwitch::On, None) => vec![Record::SelfMergeOn(Switch { by, at })],
-                (SelfMergeSwitch::Off, Some(_)) => {
-                    let left = mailroom.left_to_managers(None).map(|left| {
-                        let text = format!("{label} turned merging by itself off.\n{left}");
-                        WatcherNotice::to_managers(directory, text, at, Wake::Now)
-                    });
-                    let told = left
-                        .transpose()?
-                        .map(|notice| Record::Sent(notice.sent(mailroom.next_id())));
-                    let off = Record::SelfMergeOff(SelfMergeOff { by, at, pr: None });
-                    iter::once(off).chain(told).collect()
-                }
-                (SelfMergeSwitch::On, Some(_)) | (SelfMergeSwitch::Off, None) => Vec::new(),
-            };
-            Ok::<_, Refusal>((records, ()))
+        let by = Switch {
+            by: member.to_owned(),
+            at: self.clock.now().into(),
         };
+        let staged = |mailroom: &Mailroom| Ok::<_, Refusal>((mailroom.self_merge_to(switch, by, Some(directory)), ()));
         self.room
             .append(staged, |mailroom, ()| SelfMerge::of(mailroom.self_merge(), directory))
             .map_err(|e| e.or(|unlogged| Refusal::new(format!("it did not switch: {unlogged}"))))
+    }
+}
+
+impl Pressing {
+    /// The owner turns it `to`. On takes a press that counts for each act: what merges from there on, nobody presses any
+    /// more. A switch to what stands already logs nothing.
+    pub(crate) fn self_merge(&self, to: SelfMergeSwitch, grade: Grade) -> Result<(), NotPressed> {
+        if to == SelfMergeSwitch::On && !grade.is_full() {
+            return Err(NotPressed::OnTakesPasskey);
+        }
+        let by = Switch {
+            by: OWNER_WORD.to_owned(),
+            at: self.clock.now().into(),
+        };
+        let reach = self.staff.reach().ok();
+        let staff = reach.as_ref().map(|reach| &*reach.directory);
+        let staged = |mailroom: &Mailroom| Ok::<_, NotPressed>((mailroom.self_merge_to(to, by, staff), ()));
+        self.room
+            .append(staged, |_, ()| ())
+            .map_err(|e| e.or(NotPressed::Unlogged))
     }
 }
 
@@ -236,12 +283,30 @@ impl Answer<SelfMergesRoute> for Sending {
 }
 
 impl Mailroom {
+    /// The message to the managers in `staff` that `by` turned it off, with the lines left to them; none where no line
+    /// is open or no manager is on the staff.
+    pub(crate) fn told_at_off(&self, by: &str, at: At, staff: &Directory) -> Option<Record> {
+        let left = self.left_to_managers(None)?;
+        let who = match by == OWNER_WORD {
+            true => OWNER.to_string(),
+            false => staff.label(by).to_owned(),
+        };
+        let text = format!("{who} turned merging by itself off.\n{left}");
+        let notice = WatcherNotice::to_managers(staff, text, at, Wake::Now).ok()?;
+        Some(Record::Sent(notice.sent(self.next_id())))
+    }
+
     /// What tells the managers of the merge lines that wait on them from now, which rang nobody; none where none is
     /// open. The line on `but` is told already.
     fn left_to_managers(&self, but: Option<&PullRequestRef>) -> Option<String> {
+        let asks = self.open_asks().into_iter();
+        let quiet: BTreeSet<MessageId> = asks
+            .filter(|(_, ask)| !ask.sent.prompts())
+            .map(|(_, ask)| ask.sent.id)
+            .collect();
         let lines: Vec<String> = self
             .last_lines()
-            .filter(|line| line.by_itself.is_some() && Some(&line.pr) != but)
+            .filter(|line| quiet.contains(&line.id) && Some(&line.pr) != but)
             .map(|line| format!("- {} at {}, by {}", line.pr, line.sha, line.id))
             .collect();
         (!lines.is_empty()).then(|| format!("These merge lines wait on you:\n{}", lines.join("\n")))

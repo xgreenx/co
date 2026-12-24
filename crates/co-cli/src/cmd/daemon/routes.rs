@@ -54,6 +54,7 @@ use co_page::follow::Follows;
 use co_page::history::TaskHistory;
 use co_page::look::Looks;
 use co_page::members::Crews;
+use co_page::merges::RequestMerges;
 use co_page::notes::LiveNotes;
 use co_page::roles::RoleSetups;
 use co_page::rows::TaskPlan;
@@ -85,6 +86,7 @@ use co_watch::unnamed::StoreScreens;
 use co_watch::versions::Versions;
 
 use crate::cmd::page::secret::PageSecretAt;
+use crate::main_head::MainSettings;
 
 use super::deciding::LedgerDecides;
 use super::hearing::StoreHearing;
@@ -681,6 +683,15 @@ impl<'d> Routes<'d> {
             staff: self.staff.clone(),
             screens: self.screens.clone(),
         };
+        let merges = RequestMerges {
+            room: self.room.clone(),
+            staff: self.staff.clone(),
+            alone: Arc::new(MainSettings {
+                main: self.daemon.main.clone(),
+                config: self.daemon.config.clone(),
+            }),
+            screens: self.screens.clone(),
+        };
         let follows = Follows::of(self.room.clone(), self.clock.now().into());
         let crews = Crews {
             staff: self.daemon.standings(&self.room, StaffLimits::clone(&self.limits)),
@@ -696,6 +707,7 @@ impl<'d> Routes<'d> {
             Arc::new(deploys),
             Arc::new(steps),
             Arc::new(wishes),
+            Arc::new(merges),
             Arc::new(queues),
             Arc::new(standings),
             Arc::new(rows),

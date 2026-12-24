@@ -262,6 +262,35 @@ impl<G, J, A> SelfMerging<G, J, A> {
     }
 }
 
+/// The duty where the daemon can't merge: a line it let ride would wait for nobody.
+pub struct Unmerged {
+    /// What turns the switch off.
+    pub sending: Sending,
+    /// Why it can't.
+    pub why: String,
+    /// What the routes heard.
+    pub news: OfferNews,
+}
+
+impl Duty for Unmerged {
+    const NAME: &'static str = "unmerged";
+    type Told = ();
+    type Error = Refusal;
+
+    fn every(&self, _: Timestamp) -> Duration {
+        IDLE
+    }
+
+    fn news(&self) -> io::Result<Option<Box<dyn News>>> {
+        Ok(Some(Box::new(Moved::of(self.news.clone()))))
+    }
+
+    fn pass(&mut self, (): &mut (), _: Timestamp) -> Result<Vec<Tell>, Refusal> {
+        self.sending.self_merge_fails(&self.why)?;
+        Ok(Vec::new())
+    }
+}
+
 impl Told {
     /// What of `why` the managers have not been told of `line`'s head, which `told` holds from here.
     fn news(told: &mut BTreeMap<PullRequestRef, Told>, line: &MergeLine, why: Vec<String>) -> Vec<String> {

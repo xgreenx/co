@@ -21,6 +21,7 @@ pub mod link;
 pub mod look;
 pub mod machine;
 pub mod members;
+pub mod merges;
 pub mod notes;
 pub mod place;
 pub mod plans;
