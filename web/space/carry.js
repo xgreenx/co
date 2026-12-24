@@ -88,7 +88,8 @@ export function carry(sky, V, crew, planets, put) {
   function say(text, { x, y }, touch) {
     clearTimeout(telling)
     telling = 0
-    words.textContent = text
+    // Set only when it changes: a reader says it anew each time.
+    if (words.textContent !== text) words.textContent = text
     words.hidden = false
     const half = words.offsetWidth / 2 + 8
     const at = Math.min(Math.max(x, half), Math.max(V.size.w - half, half))
