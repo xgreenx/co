@@ -1,12 +1,12 @@
 //! origin's main in the main checkout: the pin of a card read now, or of a task opened now.
 
 use std::fmt::Display;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use co_core::{Command, CommandRunner, Config, Env, GitDir, MainRow, Refusal, System};
-use co_github::github::checkout::ORIGIN_MAIN;
+use co_core::{Command, CommandRunner, Config, Env, GitDir, MainRow, ORIGIN_MAIN, Refusal, Repo, System};
 use co_github::{Git, GitReads};
+use co_page::merges::MergesAlone;
 
 /// How long a fetch of main's head, or a read of it, may take.
 const FETCH: Duration = Duration::from_secs(60);
@@ -94,5 +94,22 @@ impl<'m> MainHead<'m> {
             .flatten()
             .map(String::from)
             .ok_or_else(|| Refusal::new("origin/main is unreadable in the main checkout"))
+    }
+}
+
+/// The settings that origin/main holds, as the daemon's page reads them.
+pub struct MainSettings {
+    /// The main checkout.
+    pub main: PathBuf,
+    /// All but the merge gate, as the daemon started with it.
+    pub config: Config,
+}
+
+impl MergesAlone for MainSettings {
+    /// They, by the gate in the commit that origin/main names in the checkout: nothing is fetched for a look at the page.
+    fn repos(&self) -> Result<Vec<Repo>, Refusal> {
+        let main = MainHead::of(&Env::current(), &self.main);
+        let config = main.gated_at(&main.pin()?, &self.config)?;
+        Ok(config.approvals.merge.by_itself().to_vec())
     }
 }

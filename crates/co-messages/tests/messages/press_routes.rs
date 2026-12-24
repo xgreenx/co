@@ -5,6 +5,7 @@ use std::fs;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use co_core::company::OWNER_WORD;
 use co_core::daemon::Serves as _;
 use co_core::{At, Refusal, Way};
 use co_docker::{OwnersMachine, Stands, Wish};
@@ -18,6 +19,7 @@ use co_messages::messages::record::{PrHold, Record};
 use co_messages::msg::buttons::KeptButtons;
 use co_messages::msg::press::routes::{Became, Challenges, FreesDisk, FromBrowser, Presses, Unanswered};
 use co_messages::msg::press::words_alone::WordsAlone;
+use co_messages::queue::SelfMergeSwitch;
 use co_messages::word::{Asked, FileRoom, FileRooms, Form, Word, Worded};
 use co_store::roster::{FOLDER as STAFF, Roster};
 use co_store::store::CURRENT;
@@ -478,6 +480,9 @@ fn a_copy_takes_the_owner_s_words_and_starts_nothing() {
         Sent::End { list },
         free,
         Sent::Docker { wish: Wish::Hold },
+        Sent::SelfMerge {
+            switch: SelfMergeSwitch::On,
+        },
     ];
     for sent in presses {
         let became = takes(&press, sent.clone());
@@ -662,6 +667,47 @@ fn docker_s_machine_is_held_for_the_owner_s_browser_alone() {
     assert_eq!(office.takes(&look, wish(Wish::Hold)), None);
 }
 
+/// Breaks: let a click alone turn it on from the internet; ask for the passkey to end it; or keep no word of who ended it.
+#[test]
+fn merging_by_itself_takes_the_passkey_to_begin_and_a_click_to_end() {
+    let office = Office::new();
+    let home = office.desk.inside("Safari");
+    let press = office.desk.lets(Way::Internet, "Safari").press;
+    let sent = |switch| Sent::SelfMerge { switch };
+    let last = || {
+        office
+            .page
+            .pressing
+            .room
+            .read(|mailroom| mailroom.last_self_merge().cloned())
+    };
+    let became = |to| Some(Became::SelfMerge { self_merge: to });
+    let on = sent(SelfMergeSwitch::On);
+
+    assert_eq!(office.takes(&home.look, on.clone()), None);
+    let why = office.refuses(&press, on.clone(), None);
+    assert_eq!(why, "turning it on takes your passkey");
+    assert_eq!(last(), None);
+    let signed = office.signs(&press, &on);
+    assert_eq!(
+        office.takes_from(Way::Internet, &press, on.clone(), Some(signed)),
+        became(SelfMergeSwitch::On)
+    );
+    let begun = last().expect("a switch");
+    assert_eq!((begun.to, begun.switch.by.as_str()), (SelfMergeSwitch::On, OWNER_WORD));
+    assert_eq!(office.takes(&home.press, on), became(SelfMergeSwitch::On));
+    assert_eq!(last(), Some(begun), "it stands since the first");
+
+    let off = sent(SelfMergeSwitch::Off);
+    assert_eq!(office.asks(Way::Internet, &press, &off), None);
+    let ended = office.takes_from(Way::Internet, &press, off, None);
+    assert_eq!(ended, became(SelfMergeSwitch::Off));
+    let ended = last().expect("a switch");
+    assert_eq!((ended.to, ended.switch.by.as_str()), (SelfMergeSwitch::Off, OWNER_WORD));
+    let line = serde_json::to_string(&became(SelfMergeSwitch::Off)).expect("its line");
+    assert_eq!(line, r#"{"self_merge":"off"}"#, "the page reads this field");
+}
+
 /// Break: rename a field or a kind, and a page that stands open says nothing any more.
 #[test]
 fn a_word_and_its_answers_have_the_page_s_shape() {
@@ -672,6 +718,7 @@ fn a_word_and_its_answers_have_the_page_s_shape() {
         format!(r#"{{"send":"ask","word":{word}}}"#),
         format!(r#"{{"send":"free_disk","marks":["{mark}"]}}"#),
         r#"{"send":"docker","wish":"hold"}"#.to_owned(),
+        r#"{"send":"self_merge","switch":"on"}"#.to_owned(),
         format!(r#"{{"send":"word","form":"{number}","word":{word},"mark":"{mark}"}}"#),
     ] {
         let read: Sent = serde_json::from_str(&sent).expect("a word");

@@ -23,16 +23,17 @@ pub struct MainRow {
 }
 
 /// The file's `[[main]]` rows; its others are the run watch's.
-#[derive(Deserialize)]
+#[derive(Default, Deserialize)]
 struct MainRows {
     #[serde(default)]
     main: Vec<MainRow>,
 }
 
 impl MainRow {
-    /// The rows of `runs.toml` in `build`.
+    /// The rows of `runs.toml` in `build`; none where there is no such file.
     pub fn all(build: &Build) -> Result<Vec<MainRow>, ConfigError> {
-        MainRow::read(&build.text(RUNS)?)
+        let rows: MainRows = build.read_if_there(RUNS)?.unwrap_or_default();
+        Ok(rows.main)
     }
 
     /// The rows in `text`, a runs file's.

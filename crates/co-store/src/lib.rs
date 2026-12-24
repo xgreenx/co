@@ -1,5 +1,6 @@
-//! The task store, with one writer per file: the logs, the tasks and roster folded from them, the board and the
-//! review queue over those, the index the daemon looks tasks up in, and the publisher of its commits to origin.
+//! The task store, with one writer per file: the logs, the tasks and roster folded from them, the rows of a plan, the
+//! board and the review queue over those, the index the daemon looks tasks up in, and the publisher of its commits to
+//! origin.
 
 #![deny(dead_code)]
 #![deny(missing_docs)]
@@ -14,9 +15,14 @@
 pub mod board;
 pub mod index;
 pub mod page;
+mod plan;
 pub mod publish;
 pub mod queue;
 pub mod raised;
 pub mod roster;
 pub mod store;
 pub mod task;
+mod template;
+
+pub use plan::{Label, Plan, Row, TableLine, unmarked};
+pub use template::{Template, TemplateError};

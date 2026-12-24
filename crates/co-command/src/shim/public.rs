@@ -125,7 +125,7 @@ impl Public {
 
     /// Whether a call that writes to `repo` writes here: by its name or its link there, by a repository its `-R` may
     /// name, or by a link of its own.
-    pub(super) fn takes(&self, repo: &str, call: GhCall<'_>) -> bool {
+    pub(crate) fn takes(&self, repo: &str, call: GhCall<'_>) -> bool {
         self.repo.named_in(repo)
             || call.repos().any(|named| self.repo.named_in(named))
             || call.links().any(|linked| self.repo.named_in(&linked))
@@ -141,7 +141,7 @@ impl Shim<'_> {
         if files.is_empty() {
             return None;
         }
-        let repo = call.repo(self.env).or_else(|| self.folder_repo().ok())?;
+        let repo = self.repo_of(call)?;
         let names: Vec<&str> = files.iter().map(Upload::name).collect();
         public.takes(&repo, call).then(|| {
             format!(
@@ -155,7 +155,7 @@ impl Shim<'_> {
     /// run. `input` is the standard input already read, else it is read from `stdin`
     /// where the call takes it; either way
     /// gh reads it from its start.
-    pub(super) fn screen(
+    pub(crate) fn screen(
         &self,
         public: &Public,
         call: GhCall<'_>,
@@ -203,7 +203,7 @@ impl Shim<'_> {
         }
         Err(ShimError::Public {
             repo: public.repo.clone(),
-            said: String::from_utf8_lossy(&done.stderr).trim().to_owned(),
+            said: done.said(),
         })
     }
 }

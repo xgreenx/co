@@ -7,7 +7,9 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use co_core::daemon::{Route, Serves};
-use co_core::{At, Body, Group, Orbit, PrState, PullRequestRef, Refusal, RouteName, StaffLimits, StoreJson, TaskId};
+use co_core::{
+    At, Body, Group, Orbit, PrState, PullRequestRef, Refusal, Refuses, RouteName, StaffLimits, StoreJson, TaskId,
+};
 use co_github::LinkState;
 use co_github::github::{ByPr, GitHub};
 use indexmap::IndexMap;
@@ -269,11 +271,7 @@ pub enum BoardError {
     Questions(#[from] Refusal),
 }
 
-impl From<BoardError> for Refusal {
-    fn from(error: BoardError) -> Refusal {
-        Refusal::new(error.to_string())
-    }
-}
+impl Refuses for BoardError {}
 
 /// The store's tasks in the order `co task list` prints them: the open ones by orbit, then the closed ones by id.
 struct Lineup {

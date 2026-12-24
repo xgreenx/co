@@ -8,7 +8,7 @@ use regex::Regex;
 use serde::{Deserialize, Serialize};
 
 use crate::pattern;
-use crate::refusal::Refusal;
+use crate::refusal::Refuses;
 
 static TASK: LazyLock<Regex> = pattern!(r"^T-[0-9]{4,}$");
 /// A task's id anywhere in a text.
@@ -32,11 +32,7 @@ pub struct IdError {
     text: String,
 }
 
-impl From<IdError> for Refusal {
-    fn from(error: IdError) -> Refusal {
-        Refusal::new(error.to_string())
-    }
-}
+impl Refuses for IdError {}
 
 /// A task's id: `T-` and four or more digits, as the store spells its folders. The Mac's disk ignores
 /// case, so the same digits after `t-` would open the task's folder under a name it never had.

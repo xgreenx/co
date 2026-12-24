@@ -13,7 +13,6 @@ use co_cli::cmd::hook::lines::Lines;
 use co_cli::cmd::hook::post::Conversation;
 use co_cli::cmd::hook::triggers::Table;
 use co_core::daemon::StoreId;
-use co_core::shell::{Ran, Then};
 use co_core::{Build, Home, HookRoom, MANAGER};
 use co_watch::duty::{Duty, News, Records};
 use co_watch::power::{Charge, Power, PowerTold, Supply};
@@ -1055,41 +1054,4 @@ fn a_mods_call_takes_no_line() -> Result<(), Box<dyn Error>> {
     let told = desk.hook("post", &call("Read", "toolu_01F3hFGEPy7XnqpbQGMJbksc"))?;
     assert!(told.contains("It named: PR 70."), "{told}");
     Ok(())
-}
-
-/// Break: keep a variable set before a program as the program; `cargo` is not seen.
-#[test]
-fn a_line_reads_as_the_commands_it_runs() {
-    let ran = |line: &str| -> Vec<String> {
-        Ran::all(line)
-            .into_iter()
-            .map(|ran| [vec![ran.program], ran.args].concat().join(" "))
-            .collect()
-    };
-    assert_eq!(
-        ran("A=1 B='x y' cargo test 'a; b' | tail -5"),
-        ["cargo test a; b", "tail -5"]
-    );
-    assert_eq!(ran("if true; then /usr/bin/df -g /; fi"), ["true", "df -g /", "fi"]);
-    assert_eq!(
-        ran("cat <<-EOF > x\n\tdon't\n\tEOF\nls && (pwd)"),
-        ["cat <<-EOF > x", "ls", "pwd"]
-    );
-    assert_eq!(
-        ran("nice -n 15 cargo test 2>&1 \\\n  --quiet; env -i A=1 ls -a"),
-        ["cargo test --quiet", "ls -a"]
-    );
-}
-
-/// Break: read the operators with their parentheses; the first pipe's end reads as another end.
-#[test]
-fn a_command_knows_what_the_line_does_after_it() {
-    let then: Vec<Then> = Ran::all("(a | b) && c ||\n d |& e; f &")
-        .into_iter()
-        .map(|ran| ran.then)
-        .collect();
-    assert_eq!(
-        then,
-        [Then::Pipe, Then::And, Then::Other, Then::Pipe, Then::Other, Then::Other]
-    );
 }

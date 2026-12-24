@@ -130,6 +130,18 @@ impl Page {
         self.owner_waits(records, told).serve(()).expect("an answer")
     }
 
+    /// The messages' log once it holds `records`.
+    pub(crate) fn room(&self, records: Vec<Record>) -> Arc<Room> {
+        let history = History {
+            tasks: "0f1e2d".into(),
+            log: Vec::new(),
+        };
+        let folder = self.home.path().join("messages");
+        let room = Room::of(Mailroom::start(&folder, &history, at(0)).expect("a start"));
+        room.add(records).expect("the list");
+        Arc::new(room)
+    }
+
     /// The owner's words as their log holds them, for a company with `item` on the owner's list.
     fn words(&self, item: Awaited) -> Words {
         let Config { approvals, .. } = Config::load(&Build::compiled()).expect("the settings");
@@ -160,14 +172,8 @@ impl Page {
 
     /// The route over a list that holds `records`, with the answers the owner gave before.
     pub(crate) fn owner_waits(&self, records: Vec<Record>, told: Option<Told>) -> OwnerWaits {
-        let history = History {
-            tasks: "0f1e2d".into(),
-            log: Vec::new(),
-        };
+        let room = self.room(records);
         let folder = self.home.path().join("messages");
-        let room = Room::of(Mailroom::start(&folder, &history, at(0)).expect("a start"));
-        room.add(records).expect("the list");
-        let room = Arc::new(room);
         let buttons = told.map(|told| {
             let buttons = KeptButtons::of(told.pressing(&room, folder.with_extension("none")));
             buttons.read_due();
@@ -271,7 +277,7 @@ fn an_item_says_what_makes_it_the_owners_to_decide() {
     let kept = page.says([keeping("each new colour"), keeping("the till of T-0008")]);
     let decisions = kept.into_iter().map(His::Decision);
     let items = decisions
-        .chain([His::Topic("prices".into())])
+        .chain([His::Topic("prices".into()), His::Act("merge a contract".into())])
         .zip(1..)
         .map(|(his, n)| Awaited {
             details: Some(Details {
@@ -291,11 +297,15 @@ fn an_item_says_what_makes_it_the_owners_to_decide() {
         Some(Owned::Decision { id: _, keeps }),
         Some(Owned::Earlier),
         Some(Owned::Topic(topic)),
+        Some(Owned::Act(act)),
     ] = his[..]
     else {
-        panic!("a decision, one unnamed and a topic: {his:?}");
+        panic!("a decision, one unnamed, a topic and an act: {his:?}");
     };
-    assert_eq!((keeps.as_str(), topic.as_str()), ("each new colour", "prices"));
+    assert_eq!(
+        (keeps.as_str(), topic.as_str(), act.as_str()),
+        ("each new colour", "prices", "merge a contract")
+    );
 }
 
 /// Break: leave the answer out, or read it from anything else than the log.

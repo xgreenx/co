@@ -5,7 +5,7 @@ use std::fs::{self, OpenOptions};
 use std::io::Write;
 use std::path::PathBuf;
 
-use co_core::Sha;
+use co_core::{RoleNames, Sha};
 use co_fixtures::github::Repo;
 use co_fixtures::tasks::{session, step};
 use co_roles::roles::{Members, WorkError};
@@ -55,6 +55,7 @@ impl Held {
         let members = Members {
             store: self.staffed.folder.store(),
             catalog: &catalog,
+            called: RoleNames::default(),
         };
         members.release(&self.company.root, task, name, &self.work())
     }

@@ -174,10 +174,8 @@ fn it_follows_the_accounts_file_and_fails_without_it() {
 #[test]
 fn the_settings_name_the_file_or_none() {
     let desk = Desk::new(None);
-    assert!(matches!(
-        Budget::of(&Build::at(desk.folder.path())),
-        Err(ConfigError::Read { .. })
-    ));
+    let missing = Budget::of(&Build::at(desk.folder.path())).expect("no file is no budget");
+    assert_eq!(missing, Budget::default());
     let budget = desk.budget("accounts = \"a/b.json\"").expect("the settings");
     assert_eq!(budget.accounts.as_deref(), Some(Path::new("a/b.json")));
     assert_eq!(budget.counted, None);

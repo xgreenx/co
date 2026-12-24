@@ -73,7 +73,7 @@ struct Line<S> {
 
 /// The file, open to append, and every word in it.
 #[derive(Debug)]
-pub(super) struct Log {
+pub(crate) struct Log {
     path: PathBuf,
     file: File,
     /// How long the file is.
@@ -84,7 +84,7 @@ pub(super) struct Log {
 impl Log {
     /// The log in `folder`, new where there is none. A last line without its end, which the daemon was writing when it
     /// stopped and never answered, is cut off: the page sends its form again.
-    pub(super) fn open(folder: &Path) -> Result<Log, LogError> {
+    pub(crate) fn open(folder: &Path) -> Result<Log, LogError> {
         let path = folder.join(FILE);
         let io = |source| LogError::Io {
             path: path.clone(),
@@ -133,12 +133,12 @@ impl Log {
     }
 
     /// Every word, in the order said.
-    pub(super) fn said(&self) -> &[Said] {
+    pub(crate) fn said(&self) -> &[Said] {
         &self.said
     }
 
     /// The number the next word gets.
-    pub(super) fn next(&self) -> WordId {
+    pub(crate) fn next(&self) -> WordId {
         Log::after(self.said.last())
     }
 
@@ -148,7 +148,7 @@ impl Log {
     }
 
     /// Writes `said` as the last line, on disk before it returns. A write that fails is cut off again.
-    pub(super) fn add(&mut self, said: Said) -> Result<(), LogError> {
+    pub(crate) fn add(&mut self, said: Said) -> Result<(), LogError> {
         let mut line = serde_json::to_vec(&Line {
             v: VERSION,
             said: &said,

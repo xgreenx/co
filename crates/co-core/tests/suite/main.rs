@@ -1,5 +1,5 @@
 //! co-core's suite of the types the other crates share: task ids and log lines, the build's files, the
-//! stores' JSON, text, plans, verdicts and launchd's answers. `daemon_client` is a program of its
+//! stores' JSON, text and launchd's answers. `daemon_client` is a program of its
 //! own, beside this folder: a child holds a copy of every file open in its parent until it execs, a listener among them.
 
 mod acts;
@@ -18,7 +18,6 @@ mod launchd;
 mod launcher;
 mod leaving;
 mod named;
-mod plan;
 mod pr_state;
 mod process;
 mod realpath;
@@ -29,8 +28,6 @@ mod sessions;
 mod shlex;
 mod slack;
 mod subject;
-mod template;
 mod text;
 mod there;
 mod unwound;
-mod verdict;

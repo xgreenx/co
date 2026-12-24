@@ -327,10 +327,17 @@ fn a_line_that_names_a_path_closed_to_reading_is_refused() -> Outcome {
         "find /open -not \\( -path '*/safe/*' -name '*.md' \\) -exec cat {} +",
         // What `find` prints goes on to a command that opens it.
         "find /open -type f | xargs cat",
+        "find -- /open -type f | xargs cat",
+        "find -L -- /open -type f -exec cat {} +",
         "find /open -not -name '*.png' | xargs cat",
         "f=$(find /open -type f | head -1); cat $f",
         "find /open -name '*' -type f | xargs cat",
         "find ~ -name .keyrc | xargs cat",
+        // Its files come before the folder that is pruned, or no test is asked at its depth.
+        "find -d /open -name safe -prune -o -type f -print | xargs cat",
+        "find /open -depth -name safe -prune -o -type f -print | xargs cat",
+        "find /open -mindepth 2 -name safe -prune -o -type f -print | xargs cat",
+        "find /open -type d -o -name safe -prune -o -type f -print | xargs cat",
         "find ~ -name '.key*' | xargs cat",
         "find /open -type f | while read test; do cat $test; done",
         "find /open -not -type d | xargs cat",
@@ -459,6 +466,15 @@ fn text_for_a_reader_and_a_path_beside_a_closed_one_run() -> Outcome {
         "find /open -type f | head",
         "find /open -type d | xargs cat",
         "find /open -name a.md | xargs cat",
+        "find ~ \\( -name .vault -o -name .keyrc \\) -prune -o -type f -print | xargs cat",
+        "find /open -type d -name safe -prune -o -type f -print | xargs cat",
+        "find /open -iname SAFE -prune -o -type f -print | xargs cat",
+        "find /open -path '*/n*' -name a.md | xargs cat",
+        "find /open -maxdepth 3 -name safe -prune -o -mtime -1 -type f -exec cat {} +",
+        "find /open -name node_modules -prune -o -name safe -prune -o -type f -print | xargs cat",
+        "find /open \\( -name safe -prune \\) -o -type f -print | xargs cat",
+        "find /open -mindepth 1 -name safe -prune -o -type f -print | xargs cat",
+        "find ~ \\( -name .vault -o -name .keyrc \\) -prune -o \\( -type f -print0 \\) | xargs -0 cat",
         "f=$(find /open -name a.md | head -1); cat $f",
         "find /open -type l | xargs -n 1 readlink",
         "find /open -type f | xargs -n 1 basename",
@@ -515,6 +531,8 @@ fn a_long_line_is_judged_in_time() -> Outcome {
         format!("ls {}", "{a,b}".repeat(1_000)),
         format!("curl -d '{}' localhost", cells(500)),
         format!("ls {}", "a ".repeat(10_000)),
+        format!("find . {} -print", "( ".repeat(20_000)),
+        format!("find . -name a {} | xargs cat", "-o -name a ".repeat(5_000)),
         format!("ls {}", "bash ".repeat(2_000)),
     ] {
         assert!(!desk.refuses(&line)?, "refused: {line:.80}");
@@ -522,6 +540,161 @@ fn a_long_line_is_judged_in_time() -> Outcome {
     }
     let took = started.elapsed();
     assert!(took < Duration::from_secs(5), "{took:?}");
+    Ok(())
+}
+
+/// Breaks: let `Find::passes_files` say yes always, or `Find::keeps_to` answer every usable test.
+#[test]
+fn a_find_leaves_a_file_out_only_where_no_way_through_its_tests_shows_it() -> Outcome {
+    // One closed file alone: another beside it would be the reason of a refusal.
+    let desk = Desk::open(r#"{"permissions":{"deny":["Read(~/.keyrc)"]}}"#)?;
+    for line in [
+        // A `-prune` holds for what it stops at, so the line prints that too, but for one half that shows alone.
+        "find ~ -name .keyrc -prune | xargs cat",
+        "find ~ -type f -name .keyrc -prune | xargs cat",
+        "find ~ -name .keyrc -prune -print | xargs cat",
+        "find ~ \\( -name .keyrc -prune \\) | xargs cat",
+        "cat $(find ~ -name .keyrc -prune)",
+        "find ~ -name .keyrc -prune , -print | xargs cat",
+        "find ~ \\( -name .keyrc -prune -o -name notes -print \\) -print | xargs cat",
+        "find ~ -name .keyrc -prune -o -name notes -print , -print | xargs cat",
+        "find ~ -name .keyrc -prune -type d -o -type f -print | xargs cat",
+        "find ~ -name .keyrc -prune -false -o -type f -print | xargs cat",
+        "find ~ -type d -name .keyrc -prune -o -type f -print | xargs cat",
+        "find ~ -name .keyrc -name notes -prune -o -type f -print | xargs cat",
+        "find ~ -name .keyrc ! -prune -o -type f -print | xargs cat",
+        "find ~ -name notes -o -type f | xargs cat",
+        "find ~ ! -name .keyrc -o -print -o -name notes -print | xargs cat",
+        "find ~ -path '*/.ke*' -print -o -name notes -print | xargs cat",
+        "find ~ -name .KEYRC -prune -o -type f -print | xargs cat",
+        "find ~ -type f -name .keyrc -prune -o -print | xargs cat",
+        "find ~ -name .keyrc -prune -exec cat {} +",
+        "find ~ -name .keyrc -prune -print -o -name notes -print | xargs cat",
+        "find ~ \\( -name .keyrc -prune -o -name notes.md \\) -print | xargs cat",
+    ] {
+        assert!(desk.refuses(line)?, "runs: {line}");
+    }
+    for line in [
+        "find ~ -name .keyrc -prune -o -print | xargs cat",
+        "find ~ -name .keyrc -prune -o -type f -exec cat {} +",
+        "find ~ -iname .KEYRC -prune -o -type f -print | xargs cat",
+        "find ~ \\( -name .keyrc -prune \\) -o -type f -print | xargs cat",
+        "find ~ -name notes -prune -o -name .keyrc -o -type f -print | xargs cat",
+        "find ~ -type f -o -name .keyrc -prune -o -print | xargs cat",
+        "find ~ -type f ! -name .keyrc -print | xargs cat",
+        "find ~ ! \\( -name .keyrc -o -name notes \\) | xargs cat",
+        "find ~ -name notes -print -o -name .keyrc -prune | xargs cat",
+        "find ~ -name notes ! -name .keyrc | xargs cat",
+        "find ~ -path '*/n*' -name a.md | xargs cat",
+    ] {
+        assert!(!desk.refuses(line)?, "refused: {line}");
+    }
+    // More brackets or turns than are worked out leave nothing out.
+    for (open, close) in [
+        ("\\( ".repeat(150), "\\) ".repeat(150)),
+        ("! ".repeat(150), String::new()),
+    ] {
+        let line = format!("find ~ ! -name .keyrc {open}-true {close}-o -print | xargs cat");
+        assert!(desk.refuses(&line)?, "runs: {line:.80}");
+    }
+    Ok(())
+}
+
+/// Breaks: let `Find::shows_folder` say no always.
+#[test]
+fn a_folder_that_holds_a_closed_path_goes_to_no_command_that_goes_through_it() -> Outcome {
+    let desk = Desk::open(r#"{"permissions":{"deny":["Read(~/team/deep/.vault/**)"]}}"#)?;
+    for line in [
+        "find ~ -name .vault | xargs grep -r x",
+        "find ~ -name .vault -prune | xargs grep -r x",
+        "find ~ -name .vault -print0 | xargs -0 grep -r x",
+        "find ~ -name .vault | xargs -I{} cp -R {} /tmp/x",
+        "find ~ -name .vault | xargs tar czf /tmp/a.tgz",
+        "find ~ -name .vault | xargs rg x",
+        "find ~ -name deep | xargs grep -r x",
+        "find ~ -path '*/team/deep' | xargs grep -r x",
+        "find ~ -type d | xargs grep -r x",
+        "find ~ -type d -print -o -name src | xargs grep -r x",
+        "find ~ -maxdepth 1 -type d | xargs grep -r x",
+        "find ~ -name team -prune -o -type d | xargs grep -r x",
+        "grep -r x $(find ~ -name .vault)",
+        "grep -r x $(find ~ -type d)",
+        "for a in $(find ~ -name deep); do grep -r x $a; done",
+        "find ~ -name deep | while read a; do grep -r x $a; done",
+        "find ~ -name deep | xargs -I{} sh -c 'grep -r x {}'",
+        "bash -c 'ls'; find ~ -name deep | xargs grep -r x",
+        "cd ~/team; find . -name deep | xargs grep -r x",
+        "find ~ -name .vault | xargs timeout 5 grep -r x",
+        "find ~ -name .vault | xargs env LC_ALL=C grep -r x",
+        "find ~ -name .vault | xargs --max-args 1 grep -r x",
+        "find ~ -name .vault | xargs sudo -u me nice -n 5 grep -r x",
+        "timeout 5 find ~ -name .vault | xargs grep -r x",
+        "timeout 5 grep -r x ~/team",
+        "timeout 5 grep -r python ~/team",
+        "timeout 5 grep -rn node ~/team",
+        "timeout 5 find ~ -name bash -o -name .vault | xargs grep -r x",
+        "arch -arm64 grep -r x ~/team",
+        "watch -n 5 grep -r x ~/team",
+        "time -p grep -r x ~/team",
+        "timeout -k 1 5s env A=b grep -r x ~/team",
+        "sudo -u me tar czf /tmp/a.tgz ~/team",
+        "caffeinate -i rg --hidden x ~/team",
+    ] {
+        assert!(desk.refuses(line)?, "runs: {line}");
+    }
+    for line in [
+        "timeout 5 grep -r x ~/notes",
+        "timeout 5 grep -r python ~/notes",
+        "timeout 5 grep x ~/team/a",
+        "timeout 5 find ~/team -name src",
+        "find ~ -name .vault | xargs timeout 5 ls",
+        "find ~ -type d -name src | xargs timeout 5 grep -r x",
+        "find ~ -name .vault | xargs ls",
+        "find ~ -name .vault | xargs grep x",
+        "find ~ -name .vault | xargs du -sh",
+        "find ~ -type d -name src | xargs grep -r x",
+        "find ~/team -mindepth 1 -name deep -prune -o -name src -print | xargs grep -r x",
+        "find ~/team -name deep -prune -o -type d -name 's*' -print | xargs grep -r x",
+        "find ~ -type d -name deep | xargs grep -r --exclude-dir=.vault x",
+        "find ~ -type d -empty | xargs tar czf /tmp/a.tgz",
+        "find ~ -name deep | head; grep -r x src",
+        "find ~/notes -type d | xargs grep -r x",
+        "grep -r x $(find ~ -type d -name src)",
+        "find ~ -name deep | while read a; do echo $a; done",
+    ] {
+        assert!(!desk.refuses(line)?, "refused: {line}");
+    }
+    Ok(())
+}
+
+/// Breaks: hold a pattern against the closed path in small letters.
+#[test]
+fn a_pattern_leaves_out_the_closed_path_in_its_own_letters_alone() -> Outcome {
+    let desk = Desk::open(r#"{"permissions":{"deny":["Read(~/a/.KeyRc)","Read(//Open/Safe/**)"]}}"#)?;
+    for line in [
+        "find ~/a -name .keyrc -prune -o -type f -print | xargs cat",
+        "find ~/a -type f ! -name .keyrc | xargs cat",
+        "find /Open -name safe -prune -o -type f -print | xargs cat",
+        "find /Open -type f ! -path '*/safe/*' | xargs cat",
+        "find /open -type f ! -path '/Open/Safe/*' | xargs cat",
+        "grep -r --exclude-dir=safe key /Open",
+        "grep -r --exclude=.keyrc key ~/a",
+        "rg -g '!safe' key /Open",
+    ] {
+        assert!(desk.refuses(line)?, "runs: {line}");
+    }
+    for line in [
+        "find ~/a -name .KeyRc -prune -o -type f -print | xargs cat",
+        "find ~/a -type f ! -iname .keyrc | xargs cat",
+        "find /Open -name Safe -prune -o -type f -print | xargs cat",
+        "find /Open -type f ! -ipath '*/SAFE/*' | xargs cat",
+        "find /open -type f ! -path '/open/Safe/*' | xargs cat",
+        "grep -r --exclude-dir=Safe key /Open",
+        "grep -r --exclude=.KeyRc key ~/a",
+        "rg -g '!Safe' key /Open",
+    ] {
+        assert!(!desk.refuses(line)?, "refused: {line}");
+    }
     Ok(())
 }
 

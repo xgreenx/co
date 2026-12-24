@@ -8,13 +8,15 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::fmt;
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, BufRead, BufReader, Read as _, Write as _};
+use std::iter;
 use std::os::unix::fs::FileExt as _;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
 use crate::messages::WatcherNotice;
+use crate::queue::SelfMergeSwitch;
 use co_core::details::Details;
-use co_core::{At, PullRequestRef, QuestionId, Repo, RunRef, TaskId, WATCHER, WordId};
+use co_core::{At, PullRequestRef, QuestionId, Refuses, Repo, RunRef, Sha, TaskId, WATCHER, WordId};
 use co_github::Act;
 use co_store::store::CURRENT;
 use co_sys::{FileLock, OwnFolder as _};
@@ -30,8 +32,10 @@ use super::questions::{Open, Questions};
 use super::recent::Recent;
 use super::record::{
     Awaited, AwaitedDone, AwaitedLater, AwaitedRunDone, Ending, Genesis, Imported, KindOf, Merge, MergeLine, Merged,
-    MessageId, Parked, PrHold, PrUnhold, Read, Record, RunEnded, RunEnding, RunNow, Sent, Settled, Switch, Until, Wake,
+    MessageId, Parked, PrHold, PrUnhold, Read, Record, RunEnded, RunEnding, RunNow, SelfMergeOff, Sent, Settled,
+    Switch, Until, Wake,
 };
+use super::self_merges::{SelfMerges, StartedMerge};
 use super::shown::DecisionsShown;
 use super::taken::{Marks, Taken};
 use super::traffic::Traffic;
@@ -186,6 +190,8 @@ pub enum MailroomError {
         kind: &'static str,
     },
 }
+
+impl Refuses for MailroomError {}
 
 impl Mailroom {
     /// Starts the log in `folder` from `history`: the history's file, then the daemon's own file with its genesis line
@@ -357,6 +363,17 @@ impl Mailroom {
             .max(MessageId::DAEMON)
     }
 
+    /// The ids that the next messages take, in their order.
+    pub(crate) fn next_ids(&self) -> impl Iterator<Item = MessageId> + use<> {
+        iter::successors(Some(self.next_id()), |id| Some(id.next()))
+    }
+
+    /// The messages that log `notices` in one append.
+    pub(crate) fn numbered(&self, notices: impl Iterator<Item = WatcherNotice>) -> Vec<Record> {
+        let numbered = notices.zip(self.next_ids());
+        numbered.map(|(notice, id)| Record::Sent(notice.sent(id))).collect()
+    }
+
     /// The message `draft` repeats, which a send of it answers with in its place: its sender's latest one to the same
     /// address within [`RESENT`](super::RESENT) before it, as [`Sent::repeats`] tells one.
     pub fn repeated(&self, draft: &Sent) -> Option<&Sent> {
@@ -514,13 +531,24 @@ impl Mailroom {
         lines.iter().filter(|line| !self.answered(line.id))
     }
 
-    /// The last merge line of each member naming `pr`, in the order sent, but for an answered one: its author's line
-    /// before it does not count again.
+    /// The last merge line of each member naming `pr`, in the order sent, but for an answered one, by a notice too: its
+    /// author's line before it does not count again.
     pub fn last_merge_lines(&self, pr: &PullRequestRef) -> impl Iterator<Item = &MergeLine> {
         let lines = self.index.merging.get(pr).map(Vec::as_slice).unwrap_or_default();
         let last = |at: usize, line: &MergeLine| lines.iter().skip(at + 1).all(|later| later.by != line.by);
         let lasts = lines.iter().enumerate().filter(move |&(at, line)| last(at, line));
-        lasts.map(|(_, line)| line).filter(|line| !self.answered(line.id))
+        let stands = |id| !self.answered(id) && !self.index.noted.contains(&self.index.latest(id));
+        lasts.map(|(_, line)| line).filter(move |line| stands(line.id))
+    }
+
+    /// The last merge line of each member naming each pull request, but for an answered one.
+    pub fn last_lines(&self) -> impl Iterator<Item = &MergeLine> {
+        self.index.merging.keys().flat_map(|pr| self.last_merge_lines(pr))
+    }
+
+    /// Whether the owner's list has or had a button that merges or approves `pr` at `head`.
+    pub fn was_offered(&self, pr: &PullRequestRef, head: &Sha) -> bool {
+        self.index.offered.get(pr).is_some_and(|heads| heads.contains(head))
     }
 
     /// The holds that stand on `pr`, one a member, in the order set.
@@ -529,10 +557,17 @@ impl Mailroom {
     }
 
     /// The holds that stand on the pull requests of `repo`, by pull request, each one's in the order set.
-    pub(crate) fn repo_holds(&self, repo: &Repo) -> Vec<PrHold> {
+    pub fn repo_holds(&self, repo: &Repo) -> Vec<PrHold> {
         let mut holds: Vec<_> = self.index.holds.iter().filter(|(pr, _)| pr.repo == *repo).collect();
         holds.sort_by_key(|(pr, _)| pr.number);
         holds.into_iter().flat_map(|(_, holds)| holds.clone()).collect()
+    }
+
+    /// Every hold that stands, the oldest first.
+    pub fn holds_by_age(&self) -> Vec<&PrHold> {
+        let mut holds: Vec<_> = self.index.holds.values().flatten().collect();
+        holds.sort_by_key(|hold| (hold.at, hold.pr.number));
+        holds
     }
 
     /// Whether a hold stands on any pull request.
@@ -543,7 +578,42 @@ impl Mailroom {
     /// The switch that lets merge lines merge by themselves, while it stands. Off without one, and from a line of a
     /// kind this co does not know on, which may be a stop.
     pub fn self_merge(&self) -> Option<&Switch> {
+        self.last_self_merge()
+            .filter(|last| last.to == SelfMergeSwitch::On)
+            .map(|last| &last.switch)
+    }
+
+    /// The last switch of that, whichever way it went; none before the first, and from a line of a kind this co does not
+    /// know on.
+    pub fn last_self_merge(&self) -> Option<&SelfMergeSwitched> {
         self.index.self_merge.as_ref()
+    }
+
+    /// The records by which `switch` turns merging by itself `to`: none where it stands so already.
+    pub(crate) fn self_merge_to(&self, to: SelfMergeSwitch, switch: Switch) -> Vec<Record> {
+        match (to, self.self_merge()) {
+            (SelfMergeSwitch::On, None) => vec![Record::SelfMergeOn(switch)],
+            (SelfMergeSwitch::Off, Some(_)) => {
+                let Switch { by, at } = switch;
+                vec![Record::SelfMergeOff(SelfMergeOff { by, at, pr: None })]
+            }
+            (SelfMergeSwitch::On, Some(_)) | (SelfMergeSwitch::Off, None) => Vec::new(),
+        }
+    }
+
+    /// The merges the daemon started by itself whose end nobody knows yet.
+    pub fn open_self_merges(&self) -> impl Iterator<Item = &StartedMerge> {
+        self.index.self_merges.open()
+    }
+
+    /// Whether the daemon ever started the merge of `pr` at `head` by itself, however that ended.
+    pub fn was_self_merged(&self, pr: &PullRequestRef, head: &Sha) -> bool {
+        self.index.self_merges.was_started(pr, head)
+    }
+
+    /// Whether one of those in `repo` has not ended.
+    pub fn self_merges_in(&self, repo: &Repo) -> bool {
+        self.index.self_merges.runs_in(repo)
     }
 
     /// How far `member` was shown the owner's decisions the last time; none before the first.
@@ -591,12 +661,7 @@ impl Mailroom {
         if lines.is_empty() {
             return records;
         }
-        let mut id = self.next_id();
-        let mut notices = Vec::new();
-        for line in lines {
-            notices.push(Record::Sent(line.merged(&merge, at).sent(id)));
-            id = id.next();
-        }
+        let notices = self.numbered(lines.into_iter().map(|line| line.merged(&merge, at)));
         records.push(Record::Merged(Merged {
             pr: pr.clone(),
             at,
@@ -784,19 +849,13 @@ impl Mailroom {
                 None => String::new(),
             };
             let text = format!("{run} {}, seen at {at}.{by}", RunEnding::Ended(how.clone()));
-            notices.extend(approved.iter().map(|by| WatcherNotice {
-                address: (*by).to_owned(),
-                to: vec![(*by).to_owned()],
-                text: text.clone(),
-                at,
-                wake: Wake::Now,
-            }));
+            notices.extend(
+                approved
+                    .iter()
+                    .map(|by| WatcherNotice::to_member(by, text.clone(), at, Wake::Now)),
+            );
         }
-        let mut id = self.next_id();
-        for notice in notices {
-            records.push(Record::Sent(notice.sent(id)));
-            id = id.next();
-        }
+        records.extend(self.numbered(notices.into_iter()));
         records
     }
 
@@ -818,11 +877,10 @@ impl Mailroom {
             }));
             adders.entry(&item.by).or_default().push(item);
         }
-        let mut id = self.next_id();
-        for (by, items) in &adders {
-            records.push(Record::Sent(Awaited::ended(by, items, pr, ending, at).sent(id)));
-            id = id.next();
-        }
+        let told = adders
+            .iter()
+            .map(|(by, items)| Awaited::ended(by, items, pr, ending, at));
+        records.extend(self.numbered(told));
         records
     }
 
@@ -872,7 +930,7 @@ impl Mailroom {
             return Err(MailroomError::Gated { since });
         }
         let switch = Record::Gated(Switch { by: by.to_owned(), at });
-        Ok(std::iter::once(switch)
+        Ok(iter::once(switch)
             .chain(notices.into_iter().map(Record::Sent))
             .collect())
     }
@@ -946,7 +1004,7 @@ impl Written {
     pub fn messages(&self, member: &str) -> Result<Vec<Sent>, MailroomError> {
         let mut found = Vec::new();
         self.sent(|sent| {
-            if sent.sender == member || sent.to.iter().any(|to| to == member) {
+            if sent.opens_to(member) {
                 found.push(sent);
             }
         })?;
@@ -1106,6 +1164,17 @@ struct AskGate {
     asks: HashSet<MessageId>,
 }
 
+/// A switch of whether complete merge lines merge by themselves.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SelfMergeSwitched {
+    /// Which way.
+    pub to: SelfMergeSwitch,
+    /// By whom and when.
+    pub switch: Switch,
+    /// The pull request whose merge ended otherwise than the watcher started it; none for anybody's word.
+    pub pr: Option<PullRequestRef>,
+}
+
 /// What the log folds to: the last messages sent, and the inbox of each member it names.
 #[derive(Debug, Default)]
 struct Index {
@@ -1117,6 +1186,8 @@ struct Index {
     asking: bool,
     /// The messages answered.
     answered: HashSet<MessageId>,
+    /// The messages a notice answered and left open, as it does a merge line, and the asks they were handed on as.
+    noted: HashSet<MessageId>,
     /// The messages that ask one of their recipients for an answer.
     asked: HashSet<MessageId>,
     /// Each ask handed on, and the ask its hand logged: an answer to that one settles both.
@@ -1126,12 +1197,16 @@ struct Index {
     waiting: HashMap<Until, Vec<String>>,
     /// The merge lines not yet answered by their pull request's merge, by that pull request.
     merging: HashMap<PullRequestRef, Vec<MergeLine>>,
+    /// The heads whose merge or approval the owner's list ever had a button for, by their pull request, until it merged.
+    offered: HashMap<PullRequestRef, BTreeSet<Sha>>,
     /// The holds that stand, by their pull request.
     holds: HashMap<PullRequestRef, Vec<PrHold>>,
     /// The ask gate, while it stands.
     gate: Option<AskGate>,
-    /// The switch that lets merge lines merge by themselves, while it stands.
-    self_merge: Option<Switch>,
+    /// The last switch of whether merge lines merge by themselves.
+    self_merge: Option<SelfMergeSwitched>,
+    /// The merges the daemon started by itself.
+    self_merges: SelfMerges,
     /// The items on the owner's list, by their numbers.
     items: BTreeMap<u32, Awaited>,
     /// The items of a task that left it, by their numbers.
@@ -1216,6 +1291,9 @@ impl Index {
                         }
                     }
                 }
+                if sent.notice {
+                    self.noted.extend(sent.follows);
+                }
                 match sent.reply {
                     Some(reply) if sent.answer => {
                         self.answered.insert(reply);
@@ -1224,6 +1302,9 @@ impl Index {
                     // A hand: the handed ask is answered when the ask it logged is, so a park waits for that one.
                     Some(reply) if self.asking => {
                         self.handed.insert(reply, sent.id);
+                        if self.noted.contains(&reply) {
+                            self.noted.insert(sent.id);
+                        }
                         self.passed(&Until::Answer(reply), Until::Answer(sent.id));
                     }
                     Some(_) | None => {}
@@ -1247,6 +1328,7 @@ impl Index {
             Record::Settled(Settled { pr, .. }) => self.came(&Until::Settled(pr.clone())),
             Record::MergeLine(line) => self.merging.entry(line.pr.clone()).or_default().push(line.clone()),
             Record::Merged(Merged { pr, .. }) => {
+                self.offered.remove(pr);
                 for line in self.merging.remove(pr).unwrap_or_default() {
                     self.closed(line.id);
                 }
@@ -1258,8 +1340,21 @@ impl Index {
                 })
             }
             Record::Ungated(_) => self.gate = None,
-            Record::SelfMergeOn(switch) => self.self_merge = Some(switch.clone()),
-            Record::SelfMergeOff(_) => self.self_merge = None,
+            Record::SelfMergeOn(switch) => self.switches(SelfMergeSwitched {
+                to: SelfMergeSwitch::On,
+                switch: switch.clone(),
+                pr: None,
+            }),
+            Record::SelfMergeOff(SelfMergeOff { by, at, pr }) => self.switches(SelfMergeSwitched {
+                to: SelfMergeSwitch::Off,
+                switch: Switch {
+                    by: by.clone(),
+                    at: *at,
+                },
+                pr: pr.clone(),
+            }),
+            Record::SelfMergeStarted(start) => self.self_merges.started(start),
+            Record::SelfMergeEnded(ended) => self.self_merges.ended(ended),
             Record::PrHeld(hold) => {
                 self.list_changes += 1;
                 let holds = self.holds.entry(hold.pr.clone()).or_default();
@@ -1276,10 +1371,12 @@ impl Index {
                 self.last_item = self.last_item.max(item.n);
                 self.list_changes += 1;
                 self.items.insert(item.n, item.clone());
+                self.offers(item.button.as_ref());
                 self.places(item.n, item.details.as_ref());
             }
             Record::AwaitedEdited(edited) => {
                 self.list_changes += 1;
+                self.offers(edited.button.as_ref());
                 if let Some(item) = self.items.get_mut(&edited.n) {
                     edited.write_on(item);
                     self.rewritten.insert(edited.n, edited.at);
@@ -1448,6 +1545,19 @@ impl Index {
             self.ended.insert(n, EndedItem { item, at, by });
         }
         Some(item)
+    }
+
+    /// Notes that merging by itself was `switched`.
+    fn switches(&mut self, switched: SelfMergeSwitched) {
+        self.list_changes += 1;
+        self.self_merge = Some(switched);
+    }
+
+    /// Notes the head that `button` merges or approves.
+    fn offers(&mut self, button: Option<&Act>) {
+        if let Some(Act::Merge { pr, head, .. } | Act::Approve { pr, head }) = button {
+            self.offered.entry(pr.clone()).or_default().insert(head.clone());
+        }
     }
 
     /// Notes the task that `details` puts the item `n` in.

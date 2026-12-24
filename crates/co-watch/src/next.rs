@@ -6,7 +6,7 @@ use std::fmt;
 use std::sync::Arc;
 
 use co_core::daemon::Route;
-use co_core::{MergeTable, Minute, Plan, PrState, PullRequestRef, Refusal, Row, Ruling, TaskId};
+use co_core::{MergeTable, Minute, PrState, PullRequestRef, Refusal, Refuses, Ruling, TaskId};
 use co_github::{ByPr, Gh, GitHub, KeptCarry};
 use co_messages::answer::{Answer, Asking};
 use co_messages::msg::taken::{ByMember, TakenBy, Takers};
@@ -18,6 +18,7 @@ use co_store::store::{Snapshot, Store, StoreError};
 use co_store::task::{
     Ahead as _, Carries, Judge, KeptFiles, MergeState, Merger, Merges, Moves, Step, Task, TaskFile, Tasks as _, Who,
 };
+use co_store::{Plan, Row};
 use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
@@ -79,8 +80,7 @@ impl Answer<NextRoute> for Nexts {
         self.carry.read_ahead(&self.store)?;
         let next = self
             .carry
-            .lend(|carry| Next::of(asking.session.as_str(), &reads, carry, items))
-            .map_err(|error| Refusal::new(error.to_string()))?;
+            .lend(|carry| Next::of(asking.session.as_str(), &reads, carry, items))?;
         let next = next.asked(self.questions.waiting(asking.member.as_str()));
         Ok(Next {
             taken: self.taken.taken(asking.member.as_str())?,
@@ -220,6 +220,8 @@ pub enum NextError {
     #[error("session {0} is neither on the staff nor a member of an open task, so nothing waits on it")]
     Stranger(String),
 }
+
+impl Refuses for NextError {}
 
 /// What `co next` reads besides the member's queue: the company's store, how each repo merges, and GitHub,
 /// none for a store whose PRs GitHub does not hold.

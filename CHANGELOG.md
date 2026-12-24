@@ -11,7 +11,7 @@ The first version with a number of its own. "Before" means a program built from 
 **What you have to do**
 
 - **Read the licence.** `co` is source-available under the [Functional Source License 1.1](LICENSE.md). You may use it, also at work, change it and pass it on. You may not offer it to others in a commercial product or service that takes its place, or that of another product we make with it, or does much the same. Two years after a version comes out, that version is also under Apache 2.0.
-- **Put your settings beside the program.** `co` reads them when it starts, from the file that has its name and `.toml`; before, they were built in. In your company's folder: `ln -s ../build/company.toml bin/co.toml`, then `bin/co settings`, which names the first setting that is wrong. Without that file a program you download serves the sample company, not yours.
+- **Put your settings beside the program.** `co` reads them when it starts, from the file that has its name and `.toml`; before, they were built in. In your company's folder: `ln -s ../build/company.toml bin/co.toml`, then `bin/co settings`, which names the first setting that is wrong.
 - **Give these settings their new names,** or `co` refuses the file:
   - `approvals.toml`: `positions` is now `roles`
   - `reviews.toml`: `seats` is now `roles`
@@ -35,11 +35,20 @@ The first version with a number of its own. "Before" means a program built from 
 **What you may add,** each with an example in the sample's `build` folder
 
 - `[[gate.merge.marked]]`, `[[gate.merge.asked]]` and `[[gate.merge.reasons]]` in `approvals.toml`: which files the owner merges and which the company does, after whose check.
-- `[gate.merge.self]` in `approvals.toml`: which merge lines could merge by themselves, and which importances and paths stay a person's. `co self-merge try <link>` says what keeps a pull request from it, and merges nothing. `co self-merge on` and `off` keep the switch: a manager turns it on, any member off, and no version merges by it yet. A pull request goes to a person while a check on the default branch is red, and where no `[[main]]` row of `runs.toml` names those checks. A row of `after_merge` in it names jobs that run on the default branch alone, with the files they test: red, they keep only a pull request of these files. A `co` from before this version leaves every merge to the owner while the table stands: update each first.
+- `[gate.merge.self]` in `approvals.toml`: which merge lines could merge by themselves, and which importances and paths stay a person's. `co self-merge try <link>` says what keeps a pull request from it, and merges nothing. `co self-merge on` and `off` keep the switch: a manager turns it on, any member off. While it is on, the daemon merges each complete line, one at a time in a repository, and tells the managers of each merge and of what somebody has to clear first. A merge that ends otherwise than it was started turns the switch off. Turn it off before you go back to an older version. A pull request goes to a person while a check on the default branch is red, and where no `[[main]]` row of `runs.toml` names those checks. A row of `after_merge` in it names jobs that run on the default branch alone, with the files they test: red, they keep only a pull request of these files. A `co` from before this version leaves every merge to the owner while the table stands: update each first.
 - `[gate.merge.own_checks]` in `approvals.toml`: the tasks in which an author's own approve is enough where no path and no tag asks for more.
+- In `build/co/Cargo.toml`, the program GitHub built, which `co update` then installs with no build. Where `commit` is not the `rev` of `co-cli`, where no line holds your platform's checksum, or where the file cannot be fetched, it builds here. A program of another checksum is never installed: the update stops, and the running program stays.
+
+  ```toml
+  [package.metadata.co]
+  version = "0.2.0"
+  commit = "<the 40 characters>"
+  sha256.aarch64-apple-darwin = "<the 64 characters>"
+  ```
 - `wake.toml`: the MCP servers a woken session starts with.
 - `budget.toml`: where `co` reads how much of the weekly budget is used, so that the manager hears when it runs out early.
 - `deploys.toml`: the workflows whose runs deploy something. `co` writes how each run ended into its task's log.
+- `page.merges`: whether complete merge lines merge by themselves, who switched it last and when, for which repositories, and the open pull requests on hold, each with who, since when and why. The page's button turns it on, over the internet with the passkey, or off.
 - `page.deploys`: a task's deployments that go on, each with its steps, how long each took and when it is expected to end, and the last one that ended.
 - `page.steps`: the steps a task went through, each with when it began and ended, and when a blocker logged for the owner was open in it, and the steps its route still has.
 - `[[main]]` in `runs.toml`: the main branches whose checks `co` watches. Who broke one hears it at once.
@@ -47,7 +56,7 @@ The first version with a number of its own. "Before" means a program built from 
 - No file: `co task merges <task> off` has the owner asked about each merge of a task, also of a request that another task links too, and of a joint request that holds one of its requests. Any member may say it. `on --by <decision>` ends it: the manager says that, by a decision of the owner for the whole task that is newer than the `off`. A task nobody has set merges as before.
 - `docker.toml`: the virtual machine Docker runs in, started by `colima`. It runs only while a member holds it: `co docker hold <task> --because "<why>"` starts it, `co docker extend` and `co docker done` move and end the hold, and `co docker` says who holds it and which folders its containers see. The page shows the same in its Disk view, where the owner holds the machine with a button. Before a hold ends its holder is reminded, and without one the daemon stops the containers and then the machine, one started by hand too. It removes no container, volume or image. While the machine is off, `co disk` and the page let a folder go that is not in use, unless it touches one that containers can see at the next start. Name in `mounts` each folder your containers need: they see no other.
 - `needs = "docker"` for a check in `checks.toml`: once due, it waits until Docker has answered a member's hold, so that its run is not lost on a machine that is off. Without `docker.toml` it keeps to its pace alone.
-- `lanes.toml`: which builds and tests `co run` may start, one after the other for the whole Mac. `main` lets more long ones run side by side. Set it above 1 only with a script that gives each place, `CO_RUN_PLACE`, a folder and a build output of its own: in one folder two runs write over each other's files.
+- `lanes.toml`: which builds and tests `co run` may start, one after the other for the whole Mac. `main` lets more long ones run side by side. Set it above 1 only with a script that gives each place, `CO_RUN_PLACE`, a folder and a build output of its own: in one folder two runs write over each other's files. A script that waits for a lock of its own makes the file `CO_RUN_WAITS` names and removes it once it has the lock: `co run list` calls the run waiting meanwhile.
 - `shell.toml`: the members whose Bash commands are put right where zsh would misread them. `closed = true` there refuses a Bash command that names a path your `.claude/settings.json` closes.
 - `recall.toml`: the texts of your own that `co recall` searches.
 - `page.toml`: what the owner's page never shows. Without it the page gets no answer. It may also hold:

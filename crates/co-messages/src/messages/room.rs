@@ -7,11 +7,11 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, OnceLock, PoisonError};
 use std::time::Instant;
 
-use co_core::{At, PullRequestRef, Refusal, RunRef, Sha, TaskId};
+use co_core::{At, Deadline as _, PullRequestRef, Refusal, RunRef, Sha, TaskId};
 use co_store::raised::{TaskQuestions, TellsQuestions};
 
 use super::mailroom::{Mailroom, MailroomError, Tail};
-use super::record::{Ending, Merge, MessageId, Record, RunNow};
+use super::record::{Ending, Merge, MessageId, Record, RunNow, Sent};
 
 /// The daemon's [`Mailroom`], shared by every `msg.*` answer.
 pub struct Room {
@@ -195,7 +195,7 @@ impl Room {
 
     /// Wakes every waiter to look at what changed outside the mailroom. Before the open nobody waits here, and the
     /// caller goes on: whoever waits for the open looks after it.
-    pub(crate) fn wake(&self) {
+    pub fn wake(&self) {
         let opening = self.opening.lock().unwrap_or_else(|_| Room::poisoned());
         let opened = self.mailroom.get();
         drop(opening);
@@ -215,6 +215,14 @@ impl Room {
     /// `look` reads memory alone: no file, subprocess or network, and no formatting of the reply.
     pub fn read<T>(&self, look: impl FnOnce(&Mailroom) -> T) -> T {
         look(&self.lock())
+    }
+
+    /// The message `id`, read from the log; none where it holds none.
+    pub(crate) fn message(&self, id: MessageId) -> Result<Option<Sent>, Refusal> {
+        self.read(|mailroom| mailroom.line(id))
+            .map(|line| line.message())
+            .transpose()
+            .map_err(|e| Refusal::new(format!("the daemon's log cannot be read: {e}")))
     }
 
     /// What `publish` answers once the records `stage` picks are on disk and folded in. One append runs at a time,
@@ -315,10 +323,7 @@ impl Room {
             if let Some(found) = ready(&mailroom) {
                 break Some(found);
             }
-            let Some(left) = deadline
-                .checked_duration_since(Instant::now())
-                .filter(|left| !left.is_zero())
-            else {
+            let Some(left) = deadline.left() else {
                 break None;
             };
             mailroom = self

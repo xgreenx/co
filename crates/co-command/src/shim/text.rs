@@ -6,7 +6,7 @@ use std::fs::{self, File};
 use std::io::{self, Read, Seek, Write};
 use std::path::{Path, PathBuf};
 
-use super::{Expanded, GhCall, Prose, Shim, ShimEnv};
+use super::{Expanded, GhCall, Prose, Shim};
 use crate::args::GhArgs;
 
 /// Where a gh call's text stands on GitHub.
@@ -97,7 +97,7 @@ pub struct Written {
 
 impl Source {
     /// The file `name`, `-` for standard input.
-    pub(super) fn named(name: String) -> Source {
+    pub(crate) fn named(name: String) -> Source {
         if name == "-" { Source::Input } else { Source::File(name) }
     }
 }
@@ -199,7 +199,7 @@ impl Shim<'_> {
     }
 
     /// All of `input`, and `file` with it, read from its start.
-    pub(super) fn keep(mut file: File, input: &mut impl Read) -> io::Result<(File, Vec<u8>)> {
+    pub(crate) fn keep(mut file: File, input: &mut impl Read) -> io::Result<(File, Vec<u8>)> {
         let mut bytes = Vec::new();
         input.read_to_end(&mut bytes)?;
         file.write_all(&bytes)?;
@@ -209,7 +209,7 @@ impl Shim<'_> {
 
     /// The bytes of the body file `name`: a regular file outside `/dev`, as gh would find any other read to its end.
     /// macOS calls `/dev/stdin` regular when it is a heredoc.
-    pub(super) fn body_file(&self, name: &str) -> Option<Vec<u8>> {
+    pub(crate) fn body_file(&self, name: &str) -> Option<Vec<u8>> {
         fs::read(self.regular(name)?).ok()
     }
 
@@ -225,15 +225,13 @@ impl Shim<'_> {
         if logins.is_empty() {
             return None;
         }
-        let repo = call.repo(self.env).or_else(|| self.folder_repo().ok())?;
-        let owner = self.env.clone().for_gh(None);
-        let shim = Shim { env: &owner, ..*self };
+        let repo = self.repo_of(call)?;
         let strangers: Vec<String> = logins
             .iter()
             .filter(|login| {
                 let route = format!("repos/{repo}/assignees/{login}");
                 let argv = [self.real, "api", "--silent", route.as_str()].map(str::to_owned);
-                shim.run(argv, Some(self.cwd))
+                self.run_as_owner(argv)
                     .is_ok_and(|done| String::from_utf8_lossy(&done.stderr).contains("(HTTP 404)"))
             })
             .map(|login| format!("@{login}"))

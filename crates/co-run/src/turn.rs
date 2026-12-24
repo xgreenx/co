@@ -10,7 +10,7 @@ use std::process::{Command, Stdio};
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::thread;
 
-use co_core::{Clock, Pid, Refusal};
+use co_core::{Clock, Pid, Refusal, Refuses};
 use jiff::Timestamp;
 
 use crate::entry::{End, Entry};
@@ -23,6 +23,9 @@ const NOT_NOW: i32 = 75;
 
 /// The variable that tells a repository's script which of its lane's places the run has.
 const PLACE: &str = "CO_RUN_PLACE";
+
+/// The variable that names a repository's script the file it makes while it waits for a lock of its own.
+const WAITS: &str = "CO_RUN_WAITS";
 
 /// The owner's stop of all work, which holds the queue too.
 pub trait Stop {
@@ -85,11 +88,7 @@ pub enum TurnError {
     Stop(Refusal),
 }
 
-impl From<TurnError> for Refusal {
-    fn from(error: TurnError) -> Refusal {
-        Refusal::new(error.to_string())
-    }
-}
+impl Refuses for TurnError {}
 
 /// A run in its own process. Its file is written from here alone, so an edit of the file changes nothing it does.
 #[derive(Debug)]
@@ -206,7 +205,8 @@ impl Turn {
                     .arg(&what.clone)
                     .arg("--")
                     .args(&what.command)
-                    .env(PLACE, self.entry.place.unwrap_or(1).to_string());
+                    .env(PLACE, self.entry.place.unwrap_or(1).to_string())
+                    .env(WAITS, self.runs.waits(self.entry.id));
                 command
             }
             _ => {

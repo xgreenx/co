@@ -3,10 +3,11 @@
 use std::collections::BTreeSet;
 use std::fmt;
 
-use co_core::{Body, LastRows, Plan, Row};
+use co_core::{Body, LastRows};
 use co_store::roster::Member;
 use co_store::store::Write;
 use co_store::task::{Task, TaskFile, Tasks};
+use co_store::{Plan, Row};
 
 use crate::company::{Company, CompanyError};
 use crate::plan::Freed;

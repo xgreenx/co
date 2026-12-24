@@ -8,6 +8,7 @@ use co_core::{
     Approvals, At, Clock, CompanySession, MANAGER, PERFORMANCE_ENGINEER, PassedOver, PullRequestRef, REVIEWER, Refusal,
     RunRef, StaffLimits, WordId, Work,
 };
+use co_github::Seen;
 
 use crate::answer::{Answer, Asking};
 use crate::envelope::{Kind, Outgoing, Recipient, SendRoute, SentTo};
@@ -32,6 +33,26 @@ pub trait Settlements: Send + Sync {
 pub trait Secrets: Send + Sync {
     /// The first credential-shaped string in `text`, shortened, or none.
     fn secret(&self, text: &str) -> Option<String>;
+
+    /// `why`, or that its words are left out where they hold a credential.
+    fn clean(&self, why: String) -> String {
+        match self.secret(&why) {
+            Some(_) => "The answer holds a credential, so its words are left out.".to_owned(),
+            None => why,
+        }
+    }
+
+    /// `seen` without the words of an answer that holds a credential.
+    fn without_secrets(&self, seen: Seen) -> Seen {
+        match seen {
+            Seen::NotDone { why } => Seen::NotDone { why: self.clean(why) },
+            Seen::Unknown { why, until } => Seen::Unknown {
+                why: self.clean(why),
+                until,
+            },
+            seen @ (Seen::Done { .. } | Seen::Runs { .. }) => seen,
+        }
+    }
 }
 
 impl Secrets for Approvals {
@@ -123,9 +144,12 @@ impl Sending {
         let reach = self.staff.reach()?;
         let answers = resolves.as_ref().and_then(|resolves| resolves.answers.clone());
         let answer = answers.is_some();
-        let to = match answers {
-            Some(session) => vec![session],
-            None => reach.directory.resolve(&ask.address)?,
+        let (address, to) = match answers {
+            Some(session) => (ask.address, vec![session]),
+            None => {
+                let to = reach.directory.resolve(&ask.address)?;
+                (reach.directory.address(&ask.address).to_owned(), to)
+            }
         };
         let wake = match ask.kind {
             Kind::Prompt => Some(Wake::Now),
@@ -139,19 +163,22 @@ impl Sending {
             .as_ref()
             .filter(|resolves| resolves.own && matches!(ask.kind, Kind::Answer))
             .map(|resolves| resolves.id);
+        let notice = matches!(ask.kind, Kind::Notice);
         let sent = self.room.append(
             |mailroom| {
                 let holds = resolves
                     .as_ref()
                     .map(|resolves| resolves.holds(mailroom, asking.member.as_str()))
                     .transpose()?;
+                let line = resolves.as_ref().map(|resolves| resolves.id);
+                let line = line.filter(|&id| notice && answer && mailroom.ends_merge_line(id));
                 let linked = Sent {
                     id: mailroom.next_id(),
                     at,
                     sender: asking.member.to_string(),
                     name: asking.name.to_string(),
                     to: Vec::new(),
-                    address: ask.address,
+                    address,
                     text: ask.text,
                     meeting: None,
                     notice: matches!(ask.kind, Kind::Notice | Kind::Prompt),
@@ -166,6 +193,7 @@ impl Sending {
                 };
                 let earlier = mailroom.repeated(&linked);
                 let draft = match holds {
+                    Some(true) if line.is_some() => linked.unlinked(line),
                     Some(false) if earlier.is_none() => linked.unlinked(follows),
                     _ => linked,
                 };
@@ -246,6 +274,7 @@ impl Sending {
                 unopened,
                 passed_over,
                 question: None,
+                line: sent.follows.filter(|_| notice),
             },
         })
     }

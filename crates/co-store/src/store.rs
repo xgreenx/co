@@ -16,7 +16,6 @@ mod write;
 use std::cell::Cell;
 use std::collections::hash_map::Entry;
 use std::collections::{BTreeMap, HashMap};
-use std::ffi::OsStr;
 use std::fmt;
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Write as _};
@@ -28,7 +27,7 @@ use std::thread::{self, ThreadId};
 use std::time::{Duration, Instant};
 
 use co_core::{
-    Approvals, Clock, CommandRunner, Done, Env, Fold as _, IfThere as _, Refusal, RunError, System, SystemClock,
+    Approvals, Clock, CommandRunner, Done, Env, Fold as _, GitDir, IfThere as _, Refuses, RunError, System, SystemClock,
 };
 use co_sys::FileLock;
 use jiff::Timestamp;
@@ -257,11 +256,7 @@ pub enum StoreError {
     },
 }
 
-impl From<StoreError> for Refusal {
-    fn from(error: StoreError) -> Refusal {
-        Refusal::new(error.to_string())
-    }
-}
+impl Refuses for StoreError {}
 
 /// Which checkout may write a store, if any: two clones that both wrote a git-backed one would give out the same ids.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -540,11 +535,7 @@ impl Store {
                 older.push(name);
             }
         }
-        older.sort_by(|a, b| {
-            Number::of(OsStr::new(a))
-                .cmp(&Number::of(OsStr::new(b)))
-                .then_with(|| a.cmp(b))
-        });
+        older.sort_by(|a, b| Number::oldest_first(a.as_ref(), b.as_ref()));
         let objects: Vec<String> = older
             .into_iter()
             .chain(current)
@@ -1032,11 +1023,8 @@ impl Store {
     }
 
     /// The main checkout's git folder, shared by its work trees.
-    fn common_dir(&self) -> Result<PathBuf, StoreError> {
-        let common = self
-            .git_in(&self.checkout())
-            .run(&["rev-parse", "--path-format=absolute", "--git-common-dir"], None)?;
-        Ok(PathBuf::from(common.trim()))
+    pub(crate) fn common_dir(&self) -> Result<PathBuf, StoreError> {
+        Ok(GitDir::shared(&self.checkout(), &*self.process)?)
     }
 
     /// The lock a writer holds while it makes the store's work tree: a `flock` in the main checkout's git folder, since

@@ -155,7 +155,8 @@ pub struct Sent {
     /// An answer whose sender asks for one back: it waits in the recipient's queue as any ask.
     #[serde(default, skip_serializing_if = "Not::not")]
     pub asks_back: bool,
-    /// The recipient's own message it answers, which was no open ask of the sender's: it asks nothing back.
+    /// The recipient's own message it answers, which was no open ask of the sender's, or a merge line that a notice
+    /// leaves open: it asks nothing back.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub follows: Option<MessageId>,
     /// An offer of a free plan row to one free member of its role: it prompts, and asks no answer.
@@ -337,6 +338,13 @@ pub struct MergeLine {
     pub by_itself: Option<ByItself>,
 }
 
+impl MergeLine {
+    /// The pull requests that merge before its own.
+    pub fn first(&self) -> impl Iterator<Item = &PullRequestRef> {
+        self.by_itself.iter().flat_map(|word| &word.after)
+    }
+}
+
 /// The author's word on a merge line that nothing else has to happen before its merge, but for the merges it names.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ByItself {
@@ -387,6 +395,18 @@ pub struct Switch {
     pub by: String,
     /// When.
     pub at: At,
+}
+
+/// Who ended that complete merge lines merge by themselves, and when.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SelfMergeOff {
+    /// The member's session, or the watcher.
+    pub by: String,
+    /// When.
+    pub at: At,
+    /// The pull request whose merge ended otherwise than the watcher started it; none for a member's word.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pr: Option<PullRequestRef>,
 }
 
 /// A member's stop of one pull request's merge, at whatever head it is, until a `pr_unheld` line ends it.
@@ -686,6 +706,34 @@ impl PressSeen {
     }
 }
 
+/// The merge of a complete merge line's pull request, written down before the daemon starts it by itself.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SelfMergeStarted {
+    /// The merge line.
+    pub line: MessageId,
+    /// When.
+    pub at: At,
+    /// The merge.
+    pub act: Act,
+    /// Whose approves counted, each as its role and name.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub approved: Vec<String>,
+    /// What stood on GitHub then.
+    pub before: Before,
+}
+
+/// How a merge that the daemon started by itself ended.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SelfMergeEnded {
+    /// The pull request.
+    pub pr: PullRequestRef,
+    /// When it was read.
+    pub at: At,
+    /// What GitHub showed; for an end this co does not know, that nobody can tell.
+    #[serde(deserialize_with = "PressSeen::known")]
+    pub seen: Seen,
+}
+
 /// One line of the messages log.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "lowercase")]
@@ -716,7 +764,13 @@ pub enum Record {
     SelfMergeOn(Switch),
     /// None does from here.
     #[serde(rename = "self_merge_off")]
-    SelfMergeOff(Switch),
+    SelfMergeOff(SelfMergeOff),
+    /// A merge the daemon starts by itself, before it starts.
+    #[serde(rename = "self_merge_started")]
+    SelfMergeStarted(SelfMergeStarted),
+    /// How it ended.
+    #[serde(rename = "self_merge_ended")]
+    SelfMergeEnded(SelfMergeEnded),
     /// A pull request held back from its merge.
     #[serde(rename = "pr_held")]
     PrHeld(PrHold),

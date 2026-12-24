@@ -7,9 +7,8 @@ use std::path::Path;
 use std::sync::{Arc, Mutex, PoisonError, TryLockError};
 use std::time::Instant;
 
-use co_core::company::OWNER_WORD;
 use co_core::daemon::Caller;
-use co_core::{Build, Callers, CompanySession, FileStamp, Pid, Refusal, Repo, TaskId};
+use co_core::{Build, Callers, CompanySession, FileStamp, Pid, Refusal, Repo, RoleNames, TaskId};
 use co_store::index::Index;
 use co_store::roster::{Directory, FOLDER as ROSTER, Roster, Session};
 use co_store::store::{CURRENT, JournalPlace, Journaled, Store};
@@ -54,6 +53,7 @@ impl Staff for Store {
 /// [`KeptStaff::read`] lends the same tasks and roster to any other reader, so a daemon holds one fold of its store.
 pub struct KeptStaff {
     store: Arc<Store>,
+    called: RoleNames,
     kept: Mutex<Kept>,
     /// The members and the roster the last finished members ask found; none before the first.
     found: Mutex<Option<Members>>,
@@ -84,9 +84,15 @@ impl KeptStaff {
     pub fn of(store: Arc<Store>) -> KeptStaff {
         KeptStaff {
             store,
+            called: RoleNames::default(),
             kept: Mutex::default(),
             found: Mutex::default(),
         }
+    }
+
+    /// This staff, in a company that calls its roles as `called` says.
+    pub fn calling(self, called: RoleNames) -> KeptStaff {
+        KeptStaff { called, ..self }
     }
 
     /// The store's folder.
@@ -118,7 +124,7 @@ impl KeptStaff {
         let directory = match directory.as_ref() {
             Some(members) => Arc::clone(members),
             None => {
-                let members = Arc::new(Directory::of(index.tasks(), &roster));
+                let members = Arc::new(Directory::of(index.tasks(), &roster).calling(self.called.clone()));
                 *directory = Some(Arc::clone(&members));
                 members
             }
@@ -148,7 +154,7 @@ pub struct KeptBlockers {
 
 impl Blockers for KeptBlockers {
     fn to_owner(&self, reader: &Asking) -> Result<Vec<OwnersBlocker>, Refusal> {
-        let closed = self.build.closed_tasks().map_err(|e| Refusal::new(e.to_string()))?;
+        let closed = self.build.closed_tasks()?;
         let Members { directory, .. } = self.staff.members()?;
         let reader = Session {
             id: reader.member.as_str().to_owned(),
@@ -158,8 +164,7 @@ impl Blockers for KeptBlockers {
             let mut blockers = Vec::new();
             for task in index.tasks().filter(|task| task.open()) {
                 let told = directory.shows(task, &reader, &closed);
-                let open = task.open_blockers().into_iter();
-                for raised in open.filter(|raised| raised.body.to == OWNER_WORD) {
+                for raised in task.owners_blockers() {
                     let words = told.then_some(&raised.body);
                     blockers.push(OwnersBlocker {
                         blocker: BlockerRef {

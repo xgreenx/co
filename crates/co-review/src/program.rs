@@ -7,10 +7,11 @@ use std::collections::BTreeSet;
 use std::sync::LazyLock;
 
 use co_core::company::PROGRAM_REPOSITORY;
-use co_core::{NoteId, OneLine as _, Plan, Row, pattern};
+use co_core::{Cell as _, NoteId, OneLine as _, pattern};
 use co_ledger::Signature;
 use co_ledger::notes::{Ending, LOG, Move, Moving, Note, Notes, Program, State, Without};
 use co_store::store::Write;
+use co_store::{Plan, Row};
 use regex::Regex;
 
 use crate::company::{Company, CompanyError};
@@ -125,7 +126,7 @@ impl<'a> SmallTask<'a> {
             return text.to_owned();
         }
         let command = self.command();
-        let (note, said) = (self.note, self.said().replace('|', "\\|"));
+        let (note, said) = (self.note, self.said().cell());
         let open = asked
             .iter()
             .filter(|(row, _)| row.open())
@@ -134,7 +135,7 @@ impl<'a> SmallTask<'a> {
         match open {
             Some((row, joins)) => {
                 let notes = joins.listed.trim_end_matches('.');
-                let does = self.does().replace('|', "\\|");
+                let does = self.does().cell();
                 let told = match row.line.contains(&does) {
                     true => format!("{notes}, {note}."),
                     false => format!("Also: {said} {notes}, {note}."),

@@ -54,6 +54,7 @@ use co_page::follow::Follows;
 use co_page::history::TaskHistory;
 use co_page::look::Looks;
 use co_page::members::Crews;
+use co_page::merges::RequestMerges;
 use co_page::notes::LiveNotes;
 use co_page::roles::RoleSetups;
 use co_page::rows::TaskPlan;
@@ -79,11 +80,13 @@ use co_watch::duty::Records;
 use co_watch::headchecks::HeadChecks;
 use co_watch::hook::{Arrivals, GitHubSettlements, Misses};
 use co_watch::next::{NextRoute, Nexts};
+use co_watch::offers::OfferNews;
 use co_watch::prs::{Hears, Prs};
 use co_watch::unnamed::StoreScreens;
 use co_watch::versions::Versions;
 
 use crate::cmd::page::secret::PageSecretAt;
+use crate::main_head::MainSettings;
 
 use super::deciding::LedgerDecides;
 use super::hearing::StoreHearing;
@@ -125,6 +128,10 @@ pub struct Followed {
     pub underway: Arc<Underway>,
     /// What hears of a push to a base and of a pull request.
     pub conflicts: Arc<ConflictNews>,
+    /// What hears of a pull request with a merge line.
+    pub offers: OfferNews,
+    /// The same for the lines that merge by themselves: each duty takes what it hears.
+    pub merges: OfferNews,
     /// Where members ask for Docker's machine; none where no settings describe one.
     pub docker: Option<DockerDesk>,
 }
@@ -201,7 +208,7 @@ impl<'d> Routes<'d> {
     }
 
     /// What sends the members' messages.
-    fn sending(&self) -> Sending {
+    pub fn sending(&self) -> Sending {
         Sending {
             room: self.room.clone(),
             staff: self.staff.clone(),
@@ -561,6 +568,8 @@ impl<'d> Routes<'d> {
             presses,
             self.followed.runs.clone(),
             self.followed.conflicts.clone(),
+            Arc::new(self.followed.offers.clone()),
+            Arc::new(self.followed.merges.clone()),
         ];
         hears.extend(buttons.map(|buttons| buttons as Arc<dyn Hears>));
         let arrivals = Arrivals { route, hears, arrived };
@@ -673,6 +682,15 @@ impl<'d> Routes<'d> {
             staff: self.staff.clone(),
             screens: self.screens.clone(),
         };
+        let merges = RequestMerges {
+            room: self.room.clone(),
+            staff: self.staff.clone(),
+            alone: Arc::new(MainSettings {
+                main: self.daemon.main.clone(),
+                config: self.daemon.config.clone(),
+            }),
+            screens: self.screens.clone(),
+        };
         let follows = Follows::of(self.room.clone(), self.clock.now().into());
         let crews = Crews {
             staff: self.daemon.standings(&self.room, StaffLimits::clone(&self.limits)),
@@ -688,6 +706,7 @@ impl<'d> Routes<'d> {
             Arc::new(deploys),
             Arc::new(steps),
             Arc::new(wishes),
+            Arc::new(merges),
             Arc::new(queues),
             Arc::new(standings),
             Arc::new(rows),

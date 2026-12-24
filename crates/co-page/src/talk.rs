@@ -165,9 +165,7 @@ impl Serves for TaskTalk {
         let reader = Reader::of(&self.staff, &*self.screens)?;
         let projects = Projects::of(&self.build)?;
         let (title, places) = self.staff.read(|index, _| {
-            let known = index
-                .tasks()
-                .find(|known| task.as_ref().is_some_and(|task| known.id == task.as_str()));
+            let known = task.as_ref().and_then(|task| index.task(task));
             (known.map(|known| known.title.clone()), Places::of(index, projects))
         })?;
         let repos = task
@@ -182,7 +180,7 @@ impl Serves for TaskTalk {
             None => Vec::new(),
         };
         let ledger = Ledger::of(&*self.store)?;
-        let words = self.words.all().map_err(|error| Refusal::new(error.to_string()))?;
+        let words = self.words.all()?;
         let pieces = Pieces {
             task: task.as_ref(),
             sayings: &sayings,

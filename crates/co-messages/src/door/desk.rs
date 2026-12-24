@@ -8,7 +8,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 use co_core::company::OWNER;
 use co_core::daemon::{Handler, Route, Serves};
-use co_core::{At, Clock, MANAGER, ProviderId, Refusal, Way};
+use co_core::{At, Clock, ProviderId, Refusal, Way};
 use co_shown::Line;
 use jiff::{SignedDuration, Timestamp};
 use serde::{Deserialize, Serialize};
@@ -263,15 +263,10 @@ impl DoorNews {
     /// Logs `text` for the managers. It happened already, so a text that is not logged stands in the daemon's own log.
     fn tell(&self, text: String, wake: Wake) {
         let sent = self.staff.reach().and_then(|reach| {
-            let notice = WatcherNotice {
-                address: MANAGER.to_owned(),
-                to: reach.directory.resolve(MANAGER)?,
-                text: text.clone(),
-                at: self.clock.now().into(),
-                wake,
-            };
+            let at = self.clock.now().into();
+            let notice = WatcherNotice::to_managers(&reach.directory, text.clone(), at, wake)?;
             let sent = notice.post(&self.room, &reach.directory);
-            sent.map_err(|error| Refusal::new(error.to_string()))
+            sent.map_err(Refusal::from)
         });
         if let Err(error) = sent {
             tracing::error!(%error, %text, "co daemon: the managers were not told");

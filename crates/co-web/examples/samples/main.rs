@@ -6,6 +6,7 @@ mod day;
 mod deploys;
 mod disk;
 mod history;
+mod merges;
 mod roles;
 mod talk;
 mod traffic;
@@ -40,6 +41,7 @@ use co_page::deploys::DeploysRoute;
 use co_page::disk::DiskRoute;
 use co_page::history::HistoryRoute;
 use co_page::members::{Crew, Crews, MembersRoute};
+use co_page::merges::MergesRoute;
 use co_page::notes::{Learned, LiveNotes, NotesRoute};
 use co_page::roles::RolesRoute;
 use co_page::rows::{Ask, Rows, RowsRoute, TaskPlan};
@@ -88,6 +90,7 @@ fn main() -> Outcome<ExitCode> {
         (MembersRoute::NAME, typescript("members", "Members", &company.crew()?)?),
         (TasksRoute::NAME, typescript("tasks", "Tasks", &company.standing()?)?),
         (RowsRoute::NAME, typescript("rows", "Rows", &company.plan()?)?),
+        (MergesRoute::NAME, typescript("merges", "Merges", &merges::sample()?)?),
         (NotesRoute::NAME, typescript("notes", "Notes", &company.learned()?)?),
         (DayRoute::NAME, typescript("day", "Day", &day::sample()?)?),
         (HistoryRoute::NAME, typescript("past", "Past", &history::sample()?)?),

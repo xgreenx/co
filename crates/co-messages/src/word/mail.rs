@@ -99,7 +99,7 @@ impl WordMail {
     /// Carries out each word that has no message, such as one written down as the daemon ended, and logs its messages.
     /// One that fails holds up no other, and is tried again with the next call.
     pub fn deliver(&self) -> Result<(), Refusal> {
-        let said = self.words.all().map_err(|e| Refusal::new(e.to_string()))?;
+        let said = self.words.all()?;
         let unsent: Vec<Said> = self
             .room
             .read(|mailroom| said.into_iter().filter(|said| !mailroom.sent_word(said.id)).collect());
@@ -169,13 +169,11 @@ impl WordMail {
         let text = self.words.told(said, text);
         // Asked again under the lock: two calls may have read the same word unsent.
         let staged = |mailroom: &Mailroom| {
-            let mut id = mailroom.next_id();
             let mut records = Vec::new();
             if !mailroom.sent_word(said.id) {
-                for letter in letters.into_iter().filter(|letter| !letter.to.is_empty()) {
-                    records.push(Record::Sent(letter.sent(said, &text, id, at)));
-                    id = id.next();
-                }
+                let letters = letters.into_iter().filter(|letter| !letter.to.is_empty());
+                let numbered = letters.zip(mailroom.next_ids());
+                records.extend(numbered.map(|(letter, id)| Record::Sent(letter.sent(said, &text, id, at))));
             }
             Ok::<_, Refusal>((records, ()))
         };

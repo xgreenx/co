@@ -249,7 +249,7 @@ impl From<SignInError> for Refusal {
     fn from(error: SignInError) -> Refusal {
         match error {
             SignInError::Door(error) => error.into(),
-            other => Refusal::new(other.to_string()),
+            other => Refusal::of(other),
         }
     }
 }
@@ -335,6 +335,20 @@ struct File {
     proofs: Vec<Kept>,
     browsers: Vec<Known>,
     closed: Option<Closed>,
+}
+
+/// The browsers that wait for one more step, the oldest first.
+trait Waiting<T> {
+    /// Lets `browser` wait too, and the oldest go where [`WAITING`] wait already.
+    fn wait(&mut self, browser: T);
+}
+
+impl<T> Waiting<T> for Vec<T> {
+    fn wait(&mut self, browser: T) {
+        let over = (self.len() + 1).saturating_sub(WAITING);
+        self.drain(..over);
+        self.push(browser);
+    }
 }
 
 /// A browser that brought new proofs. It stands in memory alone.
@@ -597,9 +611,7 @@ impl SignIns {
         state
             .joining
             .retain(|joining| now < joining.until && elsewhere(joining));
-        let over = (state.joining.len() + 1).saturating_sub(WAITING);
-        state.joining.drain(..over);
-        state.joining.push(Joining {
+        state.joining.wait(Joining {
             pass: joined.pass.digest(),
             code,
             knock,
@@ -723,9 +735,7 @@ impl SignIns {
         if shown.len() < asked {
             let halfway = Pass::draw().map_err(DoorError::undrawn)?;
             let until = now + HALFWAY;
-            let over = (state.halfway.len() + 1).saturating_sub(WAITING);
-            state.halfway.drain(..over);
-            state.halfway.push(Halfway {
+            state.halfway.wait(Halfway {
                 pass: halfway.digest(),
                 way,
                 showed,

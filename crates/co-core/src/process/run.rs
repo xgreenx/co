@@ -16,7 +16,7 @@ use rustix::io::Errno;
 use rustix::process::{Pid as RawPid, Signal, WaitId, WaitIdOptions, kill_process, kill_process_group, waitid};
 
 use super::Env;
-use crate::refusal::Refusal;
+use crate::refusal::Refuses;
 
 /// How long a command given up on has to end once told.
 const GRACE: Duration = Duration::from_secs(5);
@@ -142,15 +142,20 @@ impl Done {
         self.code == Some(0)
     }
 
+    /// What it wrote to standard error, as text and trimmed: why it failed, in its own words.
+    pub fn said(&self) -> String {
+        String::from_utf8_lossy(&self.stderr).trim().to_owned()
+    }
+
     /// Itself when it exited 0, else the failure.
     pub fn checked(self) -> Result<Done, RunError> {
         if self.succeeded() {
             return Ok(self);
         }
         Err(RunError::Failed {
+            stderr: self.said(),
             program: self.program,
             code: self.code,
-            stderr: String::from_utf8_lossy(&self.stderr).trim().to_owned(),
         })
     }
 }
@@ -194,11 +199,7 @@ pub enum RunError {
     },
 }
 
-impl From<RunError> for Refusal {
-    fn from(error: RunError) -> Refusal {
-        Refusal::new(error.to_string())
-    }
-}
+impl Refuses for RunError {}
 
 /// What runs commands: the system, or a double in a test.
 pub trait CommandRunner {

@@ -11,7 +11,7 @@ use rustix::io::Errno;
 use serde_json::value::RawValue;
 
 use super::{Daemon, RESTART, Request, Restart, Stamped, StoreId, Unanswered};
-use crate::{Home, Refusal};
+use crate::{Deadline as _, Home, IfThere as _, Refuses};
 
 /// The longest path a socket address holds without its closing NUL: `sun_path` is 104 bytes on macOS and 108 on
 /// Linux.
@@ -66,11 +66,7 @@ pub enum NoSocket {
     },
 }
 
-impl From<NoSocket> for Refusal {
-    fn from(no: NoSocket) -> Refusal {
-        Refusal::new(no.to_string())
-    }
-}
+impl Refuses for NoSocket {}
 
 impl StoreKind<'_> {
     /// The home the store's daemon is under.
@@ -133,15 +129,10 @@ impl Daemon for Socket {
     /// The socket's folder, watched for the daemon's bind. A folder no daemon ever made has none coming.
     fn restart(&self) -> Option<Restart> {
         let folder = self.path.parent()?;
-        match Restart::of(folder, self.restart) {
-            Ok(restart) => Some(restart),
-            Err(error) => {
-                if error.kind() != ErrorKind::NotFound {
-                    tracing::warn!(folder = %folder.display(), %error, "the co daemon's socket folder cannot be watched");
-                }
-                None
-            }
-        }
+        Restart::of(folder, self.restart).if_there().unwrap_or_else(|error| {
+            tracing::warn!(folder = %folder.display(), %error, "the co daemon's socket folder cannot be watched");
+            None
+        })
     }
 }
 
@@ -233,12 +224,7 @@ impl<'a> Call<'a> {
     fn wait(&self, ready: PollFlags) -> Result<(), Unanswered> {
         loop {
             let left = match self.until {
-                Some(until) => Some(
-                    until
-                        .checked_duration_since(Instant::now())
-                        .filter(|left| !left.is_zero())
-                        .ok_or_else(|| self.late())?,
-                ),
+                Some(until) => Some(until.left().ok_or_else(|| self.late())?),
                 None => None,
             };
             let timeout = left.and_then(|left| Timespec::try_from(left.min(LONGEST_POLL)).ok());

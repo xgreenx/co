@@ -523,8 +523,8 @@ fn a_typed_verdict_at_another_head_than_the_live_one_is_refused() -> Outcome {
             format!(
                 "{URL} is at {HEAD}, so {noun} at {OLD} is not recorded: read {}..{} first, then {decision} with \
                  --sha {HEAD}",
-                &OLD[..12],
-                &HEAD[..12]
+                &OLD[..7],
+                &HEAD[..7]
             )
         );
     }
@@ -1090,8 +1090,8 @@ fn an_approve_names_the_live_head() -> Outcome {
             format!(
                 "{URL} is at {HEAD}, so an approve at {OLD} is not recorded: read {}..{} first, then approve with \
                  --sha {HEAD}",
-                &OLD[..12],
-                &HEAD[..12]
+                &OLD[..7],
+                &HEAD[..7]
             ),
             "{key}"
         );
@@ -1269,7 +1269,7 @@ fn one_write_carries_the_verdict_and_its_message_under_the_subagent_s_name() -> 
     let thread = bench.thread();
     assert!(thread.contains(&format!(
         "· team-lead (arch-58) at {} · changes\n\n## Finding\nThe lock leaks.\n",
-        &HEAD[..12]
+        &HEAD[..7]
     )));
     assert!(
         !thread.contains("lock order"),

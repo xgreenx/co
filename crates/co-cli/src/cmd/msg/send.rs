@@ -384,7 +384,7 @@ impl fmt::Display for Unnamed {
             Unnamed::Runs(runs) => runs.iter().try_for_each(|run| {
                 writeln!(
                     f,
-                    "names no run of `{run}`, which approvals.toml asks for the files it changes"
+                    "does not hold the words `{run}`, the run approvals.toml asks for the files it changes"
                 )
             }),
             Unnamed::Unread(e) => {
@@ -436,14 +436,13 @@ impl Places {
     /// Its parts that the joint head holds, each with its head.
     fn heads(&self, github: &Opener<'_>) -> Result<Vec<(PullRequestRef, Sha)>, Refusal> {
         let github = github()?;
-        let unread = |e: GitHubError| Refusal::new(e.to_string());
-        let mut read = github.checks(&self.parts).map_err(unread)?;
+        let mut read = github.checks(&self.parts)?;
         let mut held = Vec::new();
         for part in self.parts.iter().filter(|part| part.repo == self.pr.repo) {
             let Some(head) = read.remove(part).and_then(|ci| ci.head.parse::<Sha>().ok()) else {
                 continue;
             };
-            if github.contains(&part.repo, &head, &self.head).map_err(unread)? {
+            if github.contains(&part.repo, &head, &self.head)? {
                 held.push((part.clone(), head));
             }
         }
@@ -547,6 +546,12 @@ impl fmt::Display for Sent<'_> {
         }
         if let Some(question) = self.sent.question {
             writeln!(f, "{}", StaysOpen(question))?;
+        }
+        if let Some(line) = self.sent.line {
+            writeln!(
+                f,
+                "{line} is a merge line, so it stays open until its pull request merges; an answer without --notice ends it."
+            )?;
         }
         Ok(())
     }

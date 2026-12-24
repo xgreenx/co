@@ -10,6 +10,7 @@ use std::time::Duration;
 use co_core::{Build, ConfigError, Minute, Refusal};
 use co_messages::members::KeptStaff;
 use co_messages::messages::record::Wake;
+use co_usage::stamp::UtcDay as _;
 use jiff::Timestamp;
 use jiff::civil::{Time, Weekday};
 use jiff::fmt::strtime::BrokenDownTime;
@@ -17,7 +18,6 @@ use jiff::tz::TimeZone;
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
-use crate::day::UtcDay as _;
 use crate::duty::{Duty, Tell};
 
 /// How `every` is written: a weekday's full name in any case, then the time.
@@ -78,7 +78,7 @@ impl FromStr for Every {
 impl Every {
     /// The latest such time at or before `now`.
     pub fn last(&self, now: Timestamp) -> Result<Timestamp, jiff::Error> {
-        let today = now.day();
+        let today = now.utc_day();
         let day = today.tomorrow()?.nth_weekday(-1, self.weekday)?;
         let due = day.to_datetime(self.at).to_zoned(TimeZone::UTC)?.timestamp();
         if due <= now { Ok(due) } else { due.checked_sub(WEEK) }

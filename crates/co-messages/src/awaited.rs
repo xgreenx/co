@@ -9,11 +9,12 @@ use std::time::Duration;
 
 use co_core::daemon::Route;
 use co_core::details::{Details, Draft, Say};
-use co_core::{At, PullRequestRef, QuestionId, Refusal, RunRef, TaskId};
+use co_core::{At, PullRequestRef, QuestionId, Refusal, Refuses, RunRef, TaskId};
 use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 
 use crate::button::{Act, Mark};
+use crate::envelope::WaitRoute;
 use crate::messages::record::Awaited;
 
 /// The version of the list's JSON line.
@@ -95,11 +96,7 @@ impl Route for BlockersRoute {
 #[error("no item {0} is on the owner's list; `co wait list` prints it")]
 pub struct NotListed(pub u32);
 
-impl From<NotListed> for Refusal {
-    fn from(error: NotListed) -> Refusal {
-        Refusal::new(error.to_string())
-    }
-}
+impl Refuses for NotListed {}
 
 /// What ends an item by itself. On the wire it is its link.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -145,11 +142,7 @@ pub struct OtherLink {
     pub item: Option<Link>,
 }
 
-impl From<OtherLink> for Refusal {
-    fn from(error: OtherLink) -> Refusal {
-        Refusal::new(error.to_string())
-    }
-}
+impl Refuses for OtherLink {}
 
 impl Link {
     /// What ends an item once `button`'s act is done: the pull request it merges or approves, or the run it lets go on.
@@ -305,7 +298,7 @@ pub struct FollowRoute;
 
 impl FollowRoute {
     /// The longest one ask waits, so a caller that went away holds the daemon's thread no longer.
-    pub const POLL: Duration = Duration::from_secs(60);
+    pub const POLL: Duration = WaitRoute::POLL;
 }
 
 impl Route for FollowRoute {

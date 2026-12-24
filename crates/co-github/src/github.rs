@@ -15,6 +15,7 @@ mod listed;
 pub mod login;
 pub mod merging;
 pub mod mirror;
+pub mod object;
 mod pause;
 mod process;
 pub mod pull_request;
@@ -72,6 +73,13 @@ pub trait GitHub {
     fn changed_files(&self, pr: &PullRequest) -> Result<Vec<String>>;
     /// The PR's own file list, at most 3000; a list at that cap is an error.
     fn pr_files(&self, pr: &PullRequestRef) -> Result<Vec<FileDiff>>;
+    /// The PR's own file list; none where GitHub may have cut it short.
+    fn whole_files(&self, pr: &PullRequestRef) -> Result<Option<Vec<FileDiff>>> {
+        match self.pr_files(pr) {
+            Err(GitHubError::Capped { .. }) => Ok(None),
+            read => read.map(Some),
+        }
+    }
     /// A commit's parents, first parent first.
     fn parents(&self, repo: &Repo, sha: &Sha) -> Result<Vec<Sha>>;
     /// GitHub's compare of `base...head`; a file list at GitHub's cap is an error.

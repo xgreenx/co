@@ -4,6 +4,7 @@ use co_core::{At, MemberName, PullRequestRef, Repo};
 use co_store::task::{NoCarry, Task, Who};
 use serde::{Deserialize, Serialize};
 
+use crate::link::PrLink;
 use crate::reader::Reader;
 
 /// A pull request a task links that is neither merged nor closed.
@@ -51,7 +52,7 @@ impl Next {
 
 impl Reader {
     /// The open pull requests of `task`, in the order linked.
-    pub(super) fn prs(&self, task: &Task, repos: &[Repo]) -> Vec<OpenPr> {
+    pub(crate) fn prs(&self, task: &Task, repos: &[Repo]) -> Vec<OpenPr> {
         let mut carry = NoCarry;
         let mut turns = task.turns(&mut carry);
         let mut open = Vec::new();
@@ -68,10 +69,11 @@ impl Reader {
             if self.screen.names([task.id.as_str(), url].into_iter().chain(by), repos) {
                 continue;
             }
+            let PrLink { owner, repo, number } = PrLink::from(link);
             open.push(OpenPr {
-                owner: link.repo.owner().to_owned(),
-                repo: link.repo.name().to_owned(),
-                number: link.number,
+                owner,
+                repo,
+                number,
                 registered_by,
                 next,
                 since: turn.since,

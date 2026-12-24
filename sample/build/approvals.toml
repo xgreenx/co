@@ -1,0 +1,37 @@
+# Who merges, and what no stored text may hold.
+clones = "~/your-company-work"
+roles = ["manager", "developer"]
+
+[store]
+writer = "~/your-company"
+
+# No message, thread or record holds a text one of these matches: the shapes of credentials.
+[threads]
+refuse = ["gh[pousr]_[A-Za-z0-9]{36,}", "github_pat_[A-Za-z0-9_]{36,}", "AKIA[0-9A-Z]{16}", "sk-[A-Za-z0-9_-]{32,}", "-----BEGIN [A-Z ]*PRIVATE KEY-----"]
+
+[notes]
+refuse = ['\bnpm_[A-Za-z0-9]{36}']
+
+[gate.ready]
+owners = ["developer"]
+requires = []
+
+[gate.merge]
+owners = ["manager"]
+requires = []
+opener = { "*" = "owner" }
+retargeter = { "*" = "owner" }
+
+[gate.merge.method]
+"*" = "squash"
+
+[gate.merge.merger]
+"*" = "company"
+
+[gate.release]
+owners = ["manager"]
+requires = []
+
+[gate.push]
+owners = ["manager"]
+requires = []

@@ -241,7 +241,7 @@ impl Unit {
     }
 
     /// Its head line in `co recall`: its task, heading or title, and file.
-    pub(super) fn head(&self) -> String {
+    pub(crate) fn head(&self) -> String {
         let named = match self.heading.is_empty() {
             true => &self.title,
             false => &self.heading,
@@ -255,7 +255,7 @@ impl Unit {
     }
 
     /// Its lines in one text, after the headings above them.
-    pub(super) fn text(&self) -> String {
+    pub(crate) fn text(&self) -> String {
         [self.above.as_str()]
             .into_iter()
             .chain(self.lines.iter().map(|(_, line)| line.as_str()))
@@ -264,14 +264,14 @@ impl Unit {
     }
 
     /// Its lines as one, after the number of the first.
-    pub(super) fn numbered(&self) -> String {
+    pub(crate) fn numbered(&self) -> String {
         let text: Vec<&str> = self.lines.iter().map(|(_, line)| line.as_str()).collect();
         let first = self.lines.first().map_or(1, |(n, _)| *n);
         format!(":{first} {}", text.join(" ").one_line())
     }
 
     /// The owner's dated quotes in it, folded.
-    pub(super) fn quotes(&self) -> Vec<String> {
+    pub(crate) fn quotes(&self) -> Vec<String> {
         let quoted = self.lines.iter().flat_map(|(_, line)| OWNER_QUOTE.captures_iter(line));
         quoted
             .filter_map(|quote| Some(quote.get(2)?.as_str().folded()))
@@ -279,7 +279,7 @@ impl Unit {
     }
 
     /// The id a `docs/decisions.md` entry's heading starts with, `D-001`; none for any other record.
-    pub(super) fn entry(&self) -> Option<&str> {
+    pub(crate) fn entry(&self) -> Option<&str> {
         match self.file == DECISIONS_MD {
             true => self.heading.split_whitespace().next(),
             false => None,

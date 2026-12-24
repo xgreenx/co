@@ -12,7 +12,9 @@ use super::note::NoteCommand;
 use clap::{Args, Subcommand};
 use co_core::company::{BOARD_ACCOUNTS, OWNER};
 use co_core::daemon::{self, Daemon, ask};
-use co_core::{At, Build, ClosedTasks, Config, Home, MANAGER, Refusal, ReminderId, Repo, Ruling, StoreJson};
+use co_core::{
+    At, Build, ClosedTasks, Config, Home, IfThere as _, MANAGER, Refusal, ReminderId, Repo, Ruling, StoreJson,
+};
 use co_github::GitHub;
 use co_ledger::decisions::{Asker, Ledger, Moment, Recall, Unit};
 use co_ledger::needs::{Needs, Reads};
@@ -29,9 +31,7 @@ use jiff::civil::Date;
 use jiff::tz::TimeZone;
 use serde::Serialize;
 use std::collections::{BTreeMap, HashSet};
-use std::error::Error;
 use std::fs;
-use std::io;
 use std::path::PathBuf;
 use std::process::ExitCode;
 
@@ -146,22 +146,6 @@ your team lead.\n";
 /// own, so a quote relayed to others is not searched.
 const OWN_MAIL_ONLY: &str = "messages: only those to or from you were searched\n";
 
-/// Why a ledger command did not run, as the refusal co prints: a check's own words, or the error that stopped it.
-#[derive(Debug)]
-pub struct LedgerError(Refusal);
-
-impl<E: Error> From<E> for LedgerError {
-    fn from(error: E) -> LedgerError {
-        LedgerError(Refusal::new(error.to_string()))
-    }
-}
-
-impl From<LedgerError> for Refusal {
-    fn from(LedgerError(refusal): LedgerError) -> Refusal {
-        refusal
-    }
-}
-
 impl Command for LedgerArgs {
     fn queue(&self) -> QueueCheck {
         match self {
@@ -245,7 +229,7 @@ struct Staffed {
 
 impl Staffed {
     /// The tasks and members of `store`, `build` naming the closed ones.
-    fn of(store: &Store, build: &Build) -> Result<Staffed, LedgerError> {
+    fn of(store: &Store, build: &Build) -> Result<Staffed, Refusal> {
         let tasks = store.tasks()?.tasks;
         let directory = Directory::of(&tasks, &Roster::of(store)?);
         Ok(Staffed {
@@ -269,7 +253,7 @@ impl Staffed {
 
 impl Office<'_> {
     /// The caller's name on the staff, or its session when it is no member.
-    pub fn caller(&self) -> Result<String, LedgerError> {
+    pub fn caller(&self) -> Result<String, Refusal> {
         let directory = Directory::load(self.store)?;
         Ok(directory
             .member(self.session)
@@ -278,7 +262,7 @@ impl Office<'_> {
     }
 
     /// The caller as recall sorts decisions for them: by the open tasks they are on, today.
-    fn asker(&self, staffed: &Staffed) -> Result<Asker<'_, Store>, LedgerError> {
+    fn asker(&self, staffed: &Staffed) -> Result<Asker<'_, Store>, Refusal> {
         let me = staffed.directory.member(self.session);
         let mine = staffed
             .tasks
@@ -289,10 +273,10 @@ impl Office<'_> {
     }
 
     /// Refused when `what` stays with the members of `task`, and the caller is none.
-    fn shown(&self, what: &str, task: &str) -> Result<(), LedgerError> {
+    fn shown(&self, what: &str, task: &str) -> Result<(), Refusal> {
         match Staffed::of(self.store, self.build)?.shows(task, self.session) {
             true => Ok(()),
-            false => Err(Refusal::new(format!("{what} stays with the members of {task}")).into()),
+            false => Err(Refusal::new(format!("{what} stays with the members of {task}"))),
         }
     }
 
@@ -302,7 +286,7 @@ impl Office<'_> {
     }
 
     /// Refuses a caller that manages no open task and is no standing manager: `what` belongs to the manager.
-    fn managers(&self, what: &str) -> Result<(), LedgerError> {
+    fn managers(&self, what: &str) -> Result<(), Refusal> {
         let directory = Directory::load(self.store)?;
         let manages = directory.member(self.session).is_some_and(|me| {
             directory
@@ -312,14 +296,14 @@ impl Office<'_> {
         });
         match manages {
             true => Ok(()),
-            false => Err(Refusal::new(format!("{what} to the manager")).into()),
+            false => Err(Refusal::new(format!("{what} to the manager"))),
         }
     }
 
     /// The units recall searches, in the order ties keep: `docs/decisions.md`, each task's files, each task's
     /// meetings, the company's own texts, then with `mail` the messages, the store's own and then each of `mail` it does
     /// not hold, and each task's review threads. A task whose texts stay with its members gives none to any other caller.
-    fn units(&self, staffed: &Staffed, mail: Option<&[Received]>) -> Result<Vec<Unit>, LedgerError> {
+    fn units(&self, staffed: &Staffed, mail: Option<&[Received]>) -> Result<Vec<Unit>, Refusal> {
         let shown = |id: &String| id.starts_with("T-") && staffed.shows(id, self.session);
         let tasks: Vec<String> = self.store.folders()?.into_iter().filter(shown).collect();
         let mut titles = BTreeMap::new();
@@ -360,15 +344,16 @@ impl Office<'_> {
             );
             for task in &tasks {
                 let folder = self.store.root().join(task).join("threads");
-                let mut threads: Vec<String> = match fs::read_dir(&folder) {
-                    Ok(entries) => entries
-                        .filter_map(Result::ok)
-                        .map(|entry| entry.file_name().to_string_lossy().into_owned())
-                        .filter(|name| name.ends_with(".md"))
-                        .collect(),
-                    Err(e) if e.kind() == io::ErrorKind::NotFound => Vec::new(),
-                    Err(e) => return Err(Refusal::new(format!("{}: {e}", folder.display())).into()),
-                };
+                let entries = fs::read_dir(&folder)
+                    .if_there()
+                    .map_err(|e| Refusal::new(format!("{}: {e}", folder.display())))?;
+                let mut threads: Vec<String> = entries
+                    .into_iter()
+                    .flatten()
+                    .filter_map(Result::ok)
+                    .map(|entry| entry.file_name().to_string_lossy().into_owned())
+                    .filter(|name| name.ends_with(".md"))
+                    .collect();
                 threads.sort();
                 for name in threads {
                     let text = self.store.text_at(&format!("{task}/threads/{name}"))?;
@@ -392,7 +377,7 @@ impl RecallArgs {
     /// The member's live note nearest to these terms. Then the `limit` best records, four of five with the owner's words
     /// on them, and the nearest places in the company's own texts; with `all`, the caller's mail too, every message to or
     /// from it that `daemon` holds. Then the other notes near them, and whom to ask where none of it answers.
-    pub fn run(self, office: &Office<'_>, daemon: &dyn Daemon) -> Result<String, LedgerError> {
+    pub fn run(self, office: &Office<'_>, daemon: &dyn Daemon) -> Result<String, Refusal> {
         let known = Known::of(office.store, office.session, office.home)?;
         if self.topics {
             return Ok(known.topics());
@@ -436,7 +421,7 @@ impl NeedsArgs {
         office: &Office<'_>,
         github: &(dyn GitHub + Sync),
         daemon: &dyn Daemon,
-    ) -> Result<String, LedgerError> {
+    ) -> Result<String, Refusal> {
         let reads = Reads {
             store: office.store,
             github,
@@ -456,7 +441,11 @@ impl NeedsArgs {
                     waits,
                     board: needs.board(),
                 };
-                format!("{}\n", StoreJson { ascii: false }.write(&pane)?)
+                let written = StoreJson { ascii: false }.write(&pane);
+                format!(
+                    "{}\n",
+                    written.map_err(|error| Refusal::new(format!("the open items are no JSON: {error}")))?
+                )
             }
             false => format!("{}{}", Listed(waits.as_deref()), needs.text()),
         })
@@ -465,7 +454,7 @@ impl NeedsArgs {
 
 impl RemindCommand {
     /// Adds, postpones or closes a reminder under the store lock, the caller checked as the manager first.
-    pub fn run(self, office: &Office<'_>) -> Result<String, LedgerError> {
+    pub fn run(self, office: &Office<'_>) -> Result<String, Refusal> {
         office.store.write(|write| {
             office.managers(&format!("reminders for {OWNER} belong"))?;
             let open = write.read_log(reminders::LOG.folder)?.parse::<Reminders>()?;

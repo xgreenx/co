@@ -94,7 +94,7 @@ impl Serves for TaskSteps {
         let reader = Reader::of(&self.staff, &*self.screens)?;
         let questions = self.questions.of(slice::from_ref(&task))?;
         let known = self.staff.read(|index, _| {
-            let known = index.tasks().find(|known| known.id == task.as_str())?;
+            let known = index.task(&task)?;
             let walked = Walked {
                 steps: walks(known, &questions),
                 ahead: ahead(known),

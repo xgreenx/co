@@ -4,10 +4,11 @@ use std::fmt;
 
 use clap::Args;
 use co_core::company::OWNER;
-use co_core::{DecisionId, EveryLine as _, Refusal, WrittenOut};
+use co_core::{DecisionId, Refusal};
 use co_ledger::decisions::{self, Decision, Hold, Ledger, Moment};
 
-use crate::cmd::ledger::{LedgerError, Office};
+use crate::cmd::ledger::Office;
+use crate::cmd::word::Quoted;
 
 /// `co decision show`.
 #[derive(Debug, Args)]
@@ -27,7 +28,7 @@ pub(crate) struct Whole<'d> {
 
 impl DecisionShow {
     /// The decision whole, and whether it holds at this moment.
-    pub fn run(self, office: &Office<'_>) -> Result<String, LedgerError> {
+    pub fn run(self, office: &Office<'_>) -> Result<String, Refusal> {
         let ledger = office.store.read_log(decisions::LOG.folder)?.parse::<Ledger>()?;
         let decision = ledger
             .recorded(self.id)
@@ -56,14 +57,10 @@ impl fmt::Display for Whole<'_> {
             decision.source
         )?;
         writeln!(f, "{OWNER}'s words:")?;
-        for line in decision.words.lines() {
-            writeln!(f, "> {line}")?;
-        }
+        write!(f, "{}", Quoted(&decision.words))?;
         if let Some(word) = &decision.word {
             writeln!(f, "{} from the page, in whole:", word.id)?;
-            for line in word.way.tell(&word.sentence).every_line() {
-                writeln!(f, "> {}", WrittenOut(line))?;
-            }
+            write!(f, "{}", Quoted(&word.way.tell(&word.sentence)))?;
         }
         writeln!(f, "Settles: {}", decision.settles)?;
         if let Some(keeps) = &decision.keeps {

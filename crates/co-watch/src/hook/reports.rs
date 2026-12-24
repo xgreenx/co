@@ -52,16 +52,17 @@ pub struct IssueWatch {
 }
 
 /// `issues.toml`: its rows.
-#[derive(Deserialize)]
+#[derive(Default, Deserialize)]
 struct Issues {
     #[serde(default)]
     watch: Vec<IssueWatch>,
 }
 
 impl IssueWatch {
-    /// The rows of `issues.toml` in `build`.
+    /// The rows of `issues.toml` in `build`; none where there is no such file.
     pub fn all(build: &Build) -> Result<Vec<IssueWatch>, ConfigError> {
-        Ok(build.read::<Issues>(FILE)?.watch)
+        let issues: Issues = build.read_if_there(FILE)?.unwrap_or_default();
+        Ok(issues.watch)
     }
 }
 
@@ -76,7 +77,7 @@ impl Addressed for WatcherSends {
     fn tell(&self, address: &str, text: &str) -> Result<(), Refusal> {
         self.send(address, text, true, Wake::Now)
             .map(|_| ())
-            .map_err(|e| Refusal::new(e.to_string()))
+            .map_err(Refusal::from)
     }
 }
 

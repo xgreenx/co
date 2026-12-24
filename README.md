@@ -41,7 +41,7 @@ git clone https://github.com/xgreenx/co && cd co
 cargo build --locked -p co-cli
 ```
 
-The program is `target/debug/co`. It reads a company's settings from the file beside it that has its name and `.toml`. Without one it has those of the sample company, Ada's, in `crates/co-fixtures/build`.
+The program is `target/debug/co`. It reads a company's settings from the file beside it that has its name and `.toml`. Without one it has those of the sample company, Ada's, in `crates/co-fixtures/build`, as long as it stays where cargo built it; anywhere else it says what is missing.
 
 On ARM Linux, one dependency needs two processor features named:
 
@@ -84,7 +84,13 @@ A task goes from its intake, where its goal is written down, through triage, dis
 
 ## Set up a company
 
-A company is a git repository of its own, with a remote `origin` and a folder `build` for its settings. Start from a copy of `crates/co-fixtures/build` and of the page `crates/co-fixtures/docs/org.md`, as `docs/org.md`:
+A company is a git repository of its own, with a remote `origin` and a folder `build` for its settings. Start from a copy of [`sample`](sample), a small one: a manager, a developer and a reviewer, with a text for each, and no App.
+
+```sh
+cp -R sample/. /path/to/company/
+```
+
+Every file of the settings, those it leaves out too, has an example in `crates/co-fixtures/build`:
 
 | File | What it decides |
 |---|---|
@@ -103,22 +109,17 @@ A company is a git repository of its own, with a remote `origin` and a folder `b
 | `shell.toml` | the members whose Bash commands are put right where zsh would misread them, and whether a command that names a path `.claude/settings.json` closes is refused; without the file, neither happens |
 | `memory.toml`, `notes.toml`, `reader.toml` | the notes that members leave each other |
 | `page.toml` | what the owner's page never shows: a task with each pull request it links, a plan row, a decision, a pull request; a row does not bring its pull request, so list its link beside it; `platforms`, what a person's name stands beside: a word, as `x` in `x:name`, `/x/name` and `name.x`, or a site, as `x.example` in `x.example/name` and `name.x.example`; `versions`, which workflow's report tells the versions pinned for testnet and mainnet; `wishes`, the file with the owner's wishes, as `T-0001/wishes.md`: its tables have the columns `action` or `wish`, `row` (the plan rows that make it, as `T-0002 Cart, Till`) and `state` (an empty one is `planned`), and may have `#`, `what happens` and `said`; `quiet`, if set, the file that keeps this machine's builds quiet while it stands; `[site]`, for `co page`, with five texts: `host`, the address without `https://` as a browser sends it, `asked`, the header in which the proxy before the page hands that on, as `Host` or `X-Forwarded-Host`, `owner`, your login as the proxy writes it, `login`, the header it writes that into, and `outside`, the header that marks a request from the open internet; `[site.sign_in]`, without which nobody opens the page: `new` and `known`, how many kinds of proofs a browser shows that never signed in before and one that did, and `providers`, by a name of yours for each, who vouch for an account over OpenID Connect, a passkey being one more kind; a provider has `name`, what its button says, `issuer`, `authorize`, `token` and `client`, as its own documents and your registration there give them, `shows`, if set, `email` or `profile`, what you see of a new account before it joins, and `nonce = false` where its answer repeats none; you register `https://<host>/door/back/<its name here>` there as the address to come back to; and `internet`, if set, the page's address for whoever comes over the open internet, as `page.example:10000`: the proxy brings those requests to a socket of their own, `page-internet.sock` beside `page.sock`, where a browser gets nothing but the sign-in before it is signed in, and you register that address with each provider too; without `page.toml`, the page gets no answer; and, where a company wants its own, the creature of each role and the name of each orbit |
+| `acts/acts.toml`, `acts` | who merges, approves, starts a workflow and publishes a release on GitHub, for a member and for a button of the page, and your own programs that do some of it. `co` reads the folder beside itself, `co-….acts`, where `co update` puts the merged one once it reads; without `co update` copy it yourself: `rm -rf bin/co.acts && cp -R build/acts bin/co.acts`, again after each change |
 | `buttons.toml` | what a merge, a workflow's start, another attempt or an approval does, in a sentence for each repository and workflow; an act no entry covers says that nobody wrote it down; a press that comes over the open internet takes the owner's passkey, unless its entry says `passkey = false` |
 | `recall.toml` | the company's own texts that `co recall` searches, beside the owner's decisions |
 | `wake.toml` | the MCP servers a woken session starts with, beside those its role loads; without the file, none |
 | `harness.toml` | the members that run another vendor's program |
 
-1. **Settings:** set `sample = false` and your own values in `company.toml`. Then replace the rest of the sample, in every file:
-   - **The owner's GitHub login,** `login` of `company.toml`: `creator` in `issues.toml`.
-   - **Your repositories:** each `ada/…` and `acme/…`, in `approvals.toml`, `routing.toml`, `reader.toml` and `roles.toml`. Delete the rows of those you have no counterpart for: a table takes each repository once.
-   - **Your App:** its id, its key's path and the number of its installation on each account, in `app.toml`; step 6 says how to make one. Without an App, delete the file: `co` then asks for none of its settings. A member that runs another vendor's program (`harness.toml`) does not start without it. `[app]` in `company.toml` stays either way: its `login` is the App's name, and any name stands in for it without one. `since` is the moment from which a comment under your own login counts as yours, not as a member's.
-   - **The folder:** `checkout` in `company.toml` is where the repository stands under `$HOME`; every hook looks for `co` there. Make the folder `work` names: the members' clones go there. `clones` in `approvals.toml` is the same folder, written with `~/`.
-   - **The one writer:** `[store] writer` in `approvals.toml` names the checkout that writes the tasks: the same folder as `checkout`, written with `~/`.
-   - **Your own texts:** `guides` in `recall.toml`.
-   - **What you do not have yet:** write `cluster = []` in place of the `[[cluster]]` rows of `alerts.toml`, and empty `runs.toml`, `issues.toml`, `limits.toml`, `projects.toml` and `harness.toml`; keep the files. The `rust` rule in `triggers.toml` says a file of rules: name your own there, or take `file` out.
-   - **The sample's tasks:** write `T-0001`, your first one, for `task` in `reviews.toml` and `history_task` in `company.toml`. In `notes.toml` write `task = ""` and `closed = []`.
-   - **The roles:** `co` knows nine by name, so keep them in `roles.toml`: `manager`, `team-lead`, `developer`, `reviewer`, `architect`, `security-auditor`, `performance-engineer`, `code-owner` and `release-operator`. Any other role is yours to name.
-   - **What is left:** `grep -rnwiE 'ada|acme' build` finds it. The `commit` in `roles.toml` comes with the role prompts, step 3.
+1. **Settings:** write your GitHub login for `your-login`, your repository's name for `your-company`, and your own name for `Owner` in `company.toml`. `grep -rnE 'your-|"Owner"' build` finds them. Then take out the line `sample = true`: `co` refuses the settings while it stands.
+   - **The folders:** `checkout` in `company.toml` is where the repository stands under `$HOME`; every hook looks for `co` there. `work` is where the members' clones go: make that folder. In `approvals.toml`, `[store] writer` and `clones` are the same two, written with `~/`.
+   - **Without an App,** `[app]` in `company.toml` stays: its `login` is the App's name, and any name stands in for it. `since` is the moment from which a comment under your own login counts as yours, not as a member's.
+   - **More of the settings:** copy the file from `crates/co-fixtures/build` and replace what is the example's: `grep -rnwiE 'ada|acme' build` finds it. An `alerts.toml` without a cluster says `cluster = []`. A member that runs another vendor's program (`harness.toml`) does not start without an App.
+   - **More roles:** `co` knows nine by name: `manager`, `team-lead`, `developer`, `reviewer`, `architect`, `security-auditor`, `performance-engineer`, `code-owner` and `release-operator`. Any other role is yours to name. Each stands in `roles.toml` and in one row of `docs/org.md`, and has a text of its own in `agents` and a part of its brief in `build/templates/brief/<role>.md`. One that takes tasks or gives verdicts also stands in the list `roles` of `approvals.toml`, beside each rule there that names it.
 2. **Program:** build it in your clone of `co` and put it into the company's `bin`, where the members' texts name it. The link beside it gives it your settings; it finds the other files in the company's `build`.
    ```sh
    cargo build --release --locked -p co-cli
@@ -128,23 +129,19 @@ A company is a git repository of its own, with a remote `origin` and a folder `b
    ```
    `co settings` names the first setting that is wrong. With all of them right it prints the files that the daemon reads at its start. It does not look at the role prompts or the App's key, which come later. A program that already runs, such as the daemon, reads a change of `company.toml` when it starts again.
 
-   Keep the program and the prompts' exports out of git: put `/bin/co`, `/bin/co.toml`, `/personality/` and `/.tasks/` into `.gitignore`.
-3. **Role prompts:** each role's prompt is made from `templates/agent.md`, its row in `docs/org.md` and a text that says what this member does and how. The shortest way keeps those texts in your company's repository. In `roles.toml`:
-   - **Each role with a `card`** gets a `text`, such as `text = "build/roles/developer.md"`, and loses its `read`. The card stays: it names the row in `docs/org.md`.
-   - **`[common]`** gets `read = []`.
-   - **`[personality]`** gets your company's repository as `repo`, the full id of a commit you pushed there as `commit`, `paths = ["docs/org.md"]` and `start = []`. The `[[personality.start]]` tables go.
-   - **In `templates/agent.md`,** take out "Load order" and the line on the owner's text: they name files of the longer way.
+   The sample's `.gitignore` keeps the program, its link, the prompts' exports and the tasks out of git.
+3. **Role prompts:** each role's prompt is made from `templates/agent.md`, its row in `docs/org.md`, `agents/CORE.md`, which every role reads, and `agents/<card>.md`, which says what this member does and how. Make those texts your own, commit `.gitignore`, `build`, `docs` and `agents`, and push them to `origin`'s branch `main`. Then write the full id of that commit for `commit` in `roles.toml`, and again whenever a text changes.
 
-   The longer way shares one set of texts between several companies, in a repository of its own: `agents/CORE.md`, which every role reads, one `agents/<card>.md` for each `card`, and the files that `read` and `[[personality.start]]` name. `heading` is a heading in such a file, and the rows of `[common] read` go into every prompt.
+   Several companies can share the texts: put them into a repository of their own and name it as `repo` in `roles.toml`. The files that `read` and `[[personality.start]]` name stand there too; `heading` is a heading in such a file, and the rows of `[common] read` go into every prompt. A role with a `text`, such as `text = "build/roles/developer.md"`, takes that file of the company in place of the two in `agents`.
 
    `bin/co roles gen` then writes the prompts to `.claude/agents`, a line for each. It fetches the commit from GitHub. `bin/co roles check` says whether they still match.
-4. **Task store:** commit `.gitignore`, `build`, `docs` and `.claude`, and push them to `origin`'s branch `main`. A member reads its prompt from the commit its task was opened at, so the prompts go in before the first task. Then open the first task from a session in the repository. It makes the branch `tasks` and its folder `.tasks` (git 2.42 or later), and needs no daemon yet.
+4. **Task store:** commit `build` and `.claude`, and push them to `main`. A member reads its prompt from the commit its task was opened at, so the prompts go in before the first task. Then open the first task from a session in the repository. It makes the branch `tasks` and its folder `.tasks` (git 2.42 or later), and needs no daemon yet.
    ```sh
    bin/co task new --repo your-org/your-repo "Set up the company"
    git -C .tasks push -u origin tasks
    ```
    Fill in the goal, the constraints and the definition of done in the task's `.tasks/T-0001/intake.md`, in your editor: a member reads them first. The next write to the tasks commits your edit.
-5. **Daemon:** keep `bin/co daemon` running, for example with launchd. It takes no argument here and serves `.tasks`; it runs once `bin/co msg inbox` answers. On GitHub it works through the [`gh`](https://cli.github.com) command.
+5. **Daemon:** keep `bin/co daemon` running, for example with launchd. It takes no argument here and serves `.tasks`; it runs once `bin/co msg inbox` answers. A settings file you left out keeps its part of the daemon off; started with `RUST_LOG=info`, the daemon names those parts in one line. On GitHub it works through the [`gh`](https://cli.github.com) command.
 
    `bin/co msg ring`, kept running beside it, wakes a member whose session has ended: it resumes the conversation without a terminal, for the unread messages. It wakes only members it has seen running. Sign in with `claude` itself: a wake gets no key or token from your environment.
 6. **GitHub App** (optional): with one, the members act on GitHub under its name instead of yours. Without one, go on with step 7. [Make it](https://docs.github.com/en/apps/creating-github-apps/registering-a-github-app/registering-a-github-app) under your account, with read and write access to contents, issues and pull requests and read access to actions and checks, and install it on each account whose repositories the members work in. `app.toml` takes three things from it:

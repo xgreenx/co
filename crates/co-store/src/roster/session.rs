@@ -3,14 +3,11 @@
 use std::ffi::OsStr;
 use std::sync::Arc;
 
-use co_core::{Env, HOST_SESSION, Home, LauncherRoots, Pid, Refusal, SessionRecords, System};
-use co_session::session::SessionId;
+use co_core::{CompanySession, Env, HOST_SESSION, Home, LauncherRoots, Pid, Refuses, SessionRecords, System};
 use thiserror::Error;
 
 /// The variable Claude Code gives its commands: the conversation's id.
 const CLAUDE: &str = "CLAUDE_CODE_SESSION_ID";
-/// The prefix of a desktop session's id.
-const LOCAL: &str = "local_";
 
 /// The session running co: the desktop app's `local_…` id when there is one, else Claude's session id, and that
 /// conversation's id when known.
@@ -33,11 +30,7 @@ pub enum SessionError {
     NoClaude,
 }
 
-impl From<SessionError> for Refusal {
-    fn from(error: SessionError) -> Refusal {
-        Refusal::new(error.to_string())
-    }
-}
+impl Refuses for SessionError {}
 
 impl Session {
     /// The forms [`Session::is_id`] takes, for a refusal to name.
@@ -46,15 +39,7 @@ impl Session {
     /// Whether `value` is a session id: a desktop session's `local_…` id, its first character a lowercase letter or
     /// digit and the rest those or `-`, or a headless claude's lowercase uuid.
     pub fn is_id(value: &str) -> bool {
-        match value.strip_prefix(LOCAL) {
-            Some(rest) => {
-                rest.bytes().next().is_some_and(|b| b != b'-')
-                    && rest
-                        .bytes()
-                        .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
-            }
-            None => value.parse::<SessionId>().is_ok(),
-        }
+        value.parse::<CompanySession>().is_ok()
     }
 
     /// The form [`Session::is_name`] takes, for a refusal to name.

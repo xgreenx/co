@@ -7,10 +7,9 @@ use std::iter;
 use std::mem;
 use std::sync::LazyLock;
 
+use co_core::pattern;
+use co_core::shlex::Lexer;
 use regex::{Captures, Regex};
-
-use crate::pattern;
-use crate::shlex::Lexer;
 
 /// What ends a command; the lexer hands each run of these over as a word of its own.
 const BETWEEN: &str = ";|&()\n";
@@ -49,7 +48,7 @@ static VARIABLE: LazyLock<Regex> = pattern!(r"\$\{?(\w+)\}?");
 const FILLED: usize = 1 << 20;
 
 /// One command of a line.
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Ran {
     /// The variables set for it alone, as in `CI=1 cargo test`, each with its value.
     pub set: Vec<String>,

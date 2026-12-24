@@ -3,9 +3,10 @@
 use std::collections::BTreeSet;
 use std::fs;
 
-use co_core::{At, Body, Build, Created, Event, IfThere as _, Routing, Template};
+use co_core::{At, Body, Build, Created, Event, IfThere as _, Routing};
 
 use super::{CURRENT, Store, StoreError, Write};
+use crate::Template;
 use crate::roster::Session;
 use crate::task::{Carries, Entry, Judged, LoadError, Task, Tasks};
 
@@ -76,11 +77,7 @@ impl Tasks for Write<'_> {
 
     fn folders(&self) -> Result<BTreeSet<String>, StoreError> {
         let mut folders = self.store.folders()?;
-        folders.extend(
-            self.added_paths()
-                .filter_map(|path| path.split('/').next())
-                .map(str::to_owned),
-        );
+        folders.extend(self.added_folders());
         Ok(folders)
     }
 
@@ -264,14 +261,17 @@ impl Write<'_> {
         Ok(task)
     }
 
+    /// The first folder of each path this write adds to.
+    fn added_folders(&self) -> impl Iterator<Item = String> {
+        self.added_paths()
+            .filter_map(|path| path.split('/').next())
+            .map(str::to_owned)
+    }
+
     /// One more than the highest task number on disk or in this write; none past the highest a number can be.
     fn next_number(&self) -> Result<u64, StoreError> {
         let mut names = self.store.names()?;
-        names.extend(
-            self.added_paths()
-                .filter_map(|path| path.split('/').next())
-                .map(str::to_owned),
-        );
+        names.extend(self.added_folders());
         let highest = names
             .iter()
             .filter(|name| Task::is_id(name))

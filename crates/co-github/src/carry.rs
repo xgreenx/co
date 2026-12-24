@@ -12,7 +12,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, LazyLock, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
-use co_core::{Home, NotASha, PullRequestRef, Refusal, Replace as _, Repo, Sha, Verdict};
+use co_core::{Home, NotASha, PullRequestRef, Refuses, Replace as _, Repo, Sha, Verdict};
 use lru::LruCache;
 use thiserror::Error;
 
@@ -234,6 +234,16 @@ struct Read {
     held: Mutex<LruCache<(Repo, String, Sha), ()>>,
     /// Each commit a branch or a head lacked, by repository and its last commit then: a commit's history never changes.
     lacked: Mutex<LruCache<(Repo, String, Sha), ()>>,
+    /// Each answer the log was told of: each look asks again.
+    told: Mutex<LruCache<Told, ()>>,
+}
+
+/// An answer that shows no carry: who tells of it, the PR's link and the commits asked about.
+#[derive(PartialEq, Eq, Hash)]
+struct Told {
+    teller: &'static str,
+    url: String,
+    commits: Vec<String>,
 }
 
 /// GitHub's answer about two commits, which stays as it is.
@@ -261,6 +271,7 @@ impl Default for Read {
             below: Mutex::new(LruCache::new(KEPT_COMPARES)),
             held: Mutex::new(LruCache::new(KEPT_COMPARES)),
             lacked: Mutex::new(LruCache::new(KEPT_COMPARES)),
+            told: Mutex::new(LruCache::new(KEPT_COMPARES)),
         }
     }
 }
@@ -419,6 +430,16 @@ impl<'a> Carry<'a> {
         error
     }
 
+    /// Whether `teller` tells the log of the PR at `url` and these `commits` for the first time.
+    fn first(&self, teller: &'static str, url: &str, commits: &[&str]) -> bool {
+        let told = Told {
+            teller,
+            url: url.to_owned(),
+            commits: commits.iter().copied().map(String::from).collect(),
+        };
+        self.read.told.enter().put(told, ()).is_none()
+    }
+
     fn chain(&mut self, url: &str, sha: &str) -> Result<Vec<String>> {
         let (Ok(pr), Ok(tip)) = (url.parse::<PullRequestRef>(), sha.parse::<Sha>()) else {
             return Ok(Vec::new());
@@ -432,13 +453,15 @@ impl<'a> Carry<'a> {
                 Ok(Some(earlier)) if earlier == tip || heads.contains(&earlier) => return Ok(Vec::new()),
                 Ok(Some(earlier)) => heads.push(earlier),
                 Err(error) if error.answered() => {
-                    tracing::warn!(
-                        pr = url,
-                        sha,
-                        %error,
-                        "co_github::Carry::chain: GitHub's answer shows no merge, so no earlier head's verdict counts at \
-                         this commit"
-                    );
+                    if self.first("chain", url, &[sha]) {
+                        tracing::warn!(
+                            pr = url,
+                            sha,
+                            %error,
+                            "co_github::Carry::chain: GitHub's answer shows no merge, so no earlier head's verdict counts at \
+                             this commit"
+                        );
+                    }
                     return Ok(Vec::new());
                 }
                 Err(error) => return Err(error),
@@ -452,7 +475,7 @@ impl<'a> Carry<'a> {
         let (Ok(pr), Some(read_on)) = (url.parse::<PullRequestRef>(), read_on(verdict)) else {
             return Ok(false);
         };
-        self.shown(url, verdict, |carry| {
+        self.shown(url, verdict, &[read_on.as_str()], |carry| {
             let base = carry.base(&pr)?;
             carry.holds(&pr.repo, &base.branch, &base.tip, &read_on)
         })
@@ -464,16 +487,17 @@ impl<'a> Carry<'a> {
         let (Ok(pr), Some(old), Some(new)) = (url.parse::<PullRequestRef>(), read_on(before), read_on(after)) else {
             return Ok(false);
         };
-        self.shown(url, after, |carry| {
+        self.shown(url, after, &[old.as_str(), new.as_str()], |carry| {
             carry.holds(&pr.repo, new.as_str(), new.as_str(), &old)
         })
     }
 
-    /// `held` of the base `verdict` was given on; no where GitHub's answer does not show it.
+    /// `held` of the base `verdict` was given on, which looks at `bases`; no where GitHub's answer does not show it.
     fn shown(
         &mut self,
         url: &str,
         verdict: &Verdict,
+        bases: &[&str],
         held: impl FnOnce(&mut Self) -> Result<bool>,
     ) -> Result<bool, CarryError> {
         let given = verdict.sha.as_deref().unwrap_or_default();
@@ -482,13 +506,15 @@ impl<'a> Carry<'a> {
             match held(carry) {
                 Ok(held) => Ok(held),
                 Err(error) if error.answered() => {
-                    tracing::warn!(
-                        pr = url,
-                        given,
-                        %error,
-                        "co_github::Carry::shown: GitHub does not show that the base holds the one a verdict was \
-                         given on, so the verdict does not count"
-                    );
+                    if carry.first("shown", url, &[&[given], bases].concat()) {
+                        tracing::warn!(
+                            pr = url,
+                            given,
+                            %error,
+                            "co_github::Carry::shown: GitHub does not show that the base holds the one a verdict was \
+                             given on, so the verdict does not count"
+                        );
+                    }
                     Ok(false)
                 }
                 Err(error) => Err(carry.fail(url, given, error)),
@@ -543,10 +569,13 @@ impl<'a> Carry<'a> {
     /// branch has now: against the base it was given on (`same`), or against a PR below that has merged since
     /// (`landed`). A verdict with no recorded base tip, or an answer without those lines, is no.
     pub fn kept(&mut self, url: &str, sha: &str, verdict: &Verdict) -> Result<bool, CarryError> {
-        if verdict.base_sha.is_none() || verdict.sha.as_deref().is_none_or(str::is_empty) {
+        let Some(given) = verdict.sha.as_deref().filter(|given| !given.is_empty()) else {
             return Ok(false);
-        }
+        };
         let Ok(pr) = url.parse::<PullRequestRef>() else {
+            return Ok(false);
+        };
+        let Some(base_sha) = verdict.base_sha.as_deref() else {
             return Ok(false);
         };
         self.alone(url, |carry| {
@@ -557,14 +586,16 @@ impl<'a> Carry<'a> {
             match kept {
                 Ok(same) => Ok(same),
                 Err(error) if error.answered() => {
-                    tracing::warn!(
-                        pr = url,
-                        sha,
-                        given = verdict.sha.as_deref(),
-                        %error,
-                        "co_github::Carry::kept: GitHub's answer does not show the PR's lines, so the verdict given at \
-                         another commit does not count at this one"
-                    );
+                    if carry.first("kept", url, &[sha, given, base_sha]) {
+                        tracing::warn!(
+                            pr = url,
+                            sha,
+                            given,
+                            %error,
+                            "co_github::Carry::kept: GitHub's answer does not show the PR's lines, so the verdict given at \
+                             another commit does not count at this one"
+                        );
+                    }
                     Ok(false)
                 }
                 Err(error) => Err(carry.fail(url, sha, error)),
@@ -740,11 +771,7 @@ pub struct CarryError {
     pub source: Arc<GitHubError>,
 }
 
-impl From<CarryError> for Refusal {
-    fn from(error: CarryError) -> Refusal {
-        Refusal::new(error.to_string())
-    }
-}
+impl Refuses for CarryError {}
 
 /// What tells a task's ballot which earlier heads' verdicts count at a PR's commit.
 pub trait Carries {
