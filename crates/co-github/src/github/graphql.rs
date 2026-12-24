@@ -2,6 +2,7 @@
 //! into.
 
 use std::collections::{BTreeMap, HashMap, HashSet};
+use std::hash::Hash;
 
 use co_core::{At, Conclusion, PrState, PullRequestRef, Sha};
 use indexmap::{IndexMap, IndexSet};
