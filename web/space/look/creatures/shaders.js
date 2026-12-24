@@ -211,7 +211,7 @@ void main() {
 #ifdef CLEAR_WINGS
     // Whole along the edge; a few meshes are gone in the middle.
     float most =
-      .26 * smoothstep(.12, .30, S.x) * smoothstep(.74, .58, S.x) * smoothstep(.12, .30, what.y) *
+      .26 * smoothstep(.12, .30, S.x) * (1. - smoothstep(.58, .74, S.x)) * smoothstep(.12, .30, what.y) *
       (1. - smoothstep(.72, .86, what.y));
 #else
     float most = .10 + .30 * S.x * smoothstep(.15, .8, what.y);
