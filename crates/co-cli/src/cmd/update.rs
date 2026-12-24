@@ -1,8 +1,8 @@
 //! `update`: builds the commit of co's own repository that the main checkout pins, or its committed `build/rust` where
 //! it pins none, into `bin/co-<tree>`, turns the symlink `bin/co-current` to it once it answers the `--help` of every
-//! command it lists, puts the company's acts beside it, and restarts the launchd jobs that run it, as it does when the settings they read at their start
-//! changed and still read; `commands`, that list; and the ask by which the daemon tells the managers what stopped an
-//! update.
+//! command it lists, puts the company's acts beside it, and restarts the launchd jobs that run it, as it does when the
+//! settings they read at their start changed and still read; `commands`, that list; and the ask by which the daemon
+//! tells the managers what stopped an update.
 
 use std::convert::Infallible;
 use std::env;
@@ -501,11 +501,11 @@ pub struct Update<'a> {
 
 impl Update<'_> {
     /// Waits for the update before it, then builds the main checkout's tree when no binary names it, turns
-    /// `bin/co-current` to that binary once it serves every command it lists, reads the settings and has the acts beside it, restarts each job
-    /// whose marker stands, every job when the link moved or the settings changed, and removes staging copies and, when
-    /// the link moved, binaries other than the current and the one before. What it did goes to `out`. What stopped it
-    /// goes to `err`, then to the managers, and is answered; a job that did not restart is told of too, while the
-    /// update stands.
+    /// `bin/co-current` to that binary once it serves every command it lists, reads the settings and has the acts beside
+    /// it, restarts each job whose marker stands, every job when the link moved or the settings changed, and removes
+    /// staging copies and, when the link moved, binaries other than the current and the one before. What it did goes to
+    /// `out`. What stopped it goes to `err`, then to the managers, and is answered; a job that did not restart is told of
+    /// too, while the update stands.
     pub fn run(&self, out: &mut dyn Write, err: &mut dyn Write) -> Result<(), Failed> {
         self.locked(out, err).map_err(|stop| {
             // The log line comes first, so the managers' message, which carries the log's last lines, holds it.
