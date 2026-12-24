@@ -221,11 +221,6 @@ impl Playbook {
         &self.repo
     }
 
-    /// The text as written.
-    pub fn text(&self) -> &str {
-        &self.text
-    }
-
     /// The commands, steps and style lines.
     pub fn items(&self) -> &[Item] {
         &self.items

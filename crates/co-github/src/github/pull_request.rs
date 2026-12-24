@@ -728,13 +728,6 @@ pub struct LinkState {
     pub bot: bool,
 }
 
-impl LinkState {
-    /// Whether someone outside the company opened it: a person other than the owner.
-    pub fn outside(&self) -> bool {
-        self.author.opened_outside(self.bot)
-    }
-}
-
 /// An open PR or issue as `gh search` gives it.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "camelCase")]
