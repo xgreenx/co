@@ -48,7 +48,7 @@ const LOCK: &str = ".co-update.lock";
 /// The file of `bin` that names the settings the jobs were last restarted for.
 const SETTLED: &str = ".co-settings";
 /// 43 GB: under it the current binary keeps serving.
-const MIN_FREE: u64 = 43_000_000_000;
+const MIN_FREE: u64 = 43 * Bytes::GB;
 /// How long a git read may take.
 const GIT: Duration = Duration::from_secs(30);
 /// How long the release build may take.

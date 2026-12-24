@@ -3,7 +3,7 @@
 use co_sys::{Bytes, FreeSpace as _};
 use tempfile::TempDir;
 
-/// Break: count 1024 in a unit, and the last rows change.
+/// Breaks: count 1024 in a unit, and the last rows change; choose the unit before the rounding, and one reads "1000 MB".
 #[test]
 fn bytes_are_told_in_units_of_a_thousand() {
     for (bytes, told) in [
@@ -11,8 +11,11 @@ fn bytes_are_told_in_units_of_a_thousand() {
         (999, "999 bytes"),
         (1_000, "1 KB"),
         (339_001, "340 KB"),
+        (999_000, "999 KB"),
+        (999_001, "1 MB"),
         (1_000_001, "2 MB"),
         (999_000_000, "999 MB"),
+        (999_000_001, "1.0 GB"),
         (1_000_000_000, "1.0 GB"),
         (43_599_999_999, "43.5 GB"),
         (1_048_576_000, "1.0 GB"),
