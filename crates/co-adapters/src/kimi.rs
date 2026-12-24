@@ -73,12 +73,7 @@ struct Kimi {
 
 impl Kimi {
     fn of(install: Install) -> Result<Kimi, AdapterError> {
-        if !install.executable.is_file() {
-            return Err(AdapterError::Missing {
-                vendor: Vendor::Kimi,
-                path: install.executable,
-            });
-        }
+        install.stands(Vendor::Kimi)?;
         Ok(Kimi {
             executable: install.executable,
             model: install.model,
@@ -216,7 +211,7 @@ impl Adapter for Kimi {
                 }
                 Ok(Meta::Other) => None,
                 Err(_) if serde_json::from_str::<IgnoredAny>(line).is_ok() => None,
-                Err(_) => (!line.trim().is_empty()).then(|| Heard::Unread(line.to_owned())),
+                Err(_) => Heard::unread(line),
             },
         }
     }
