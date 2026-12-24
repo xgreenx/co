@@ -182,8 +182,7 @@ impl Case {
             pr: &pull(URL),
             sha: &self.head,
         };
-        let asked = self.desk.co(key).ask_author(&self.github, at, given.as_ref())?;
-        Ok(asked.map(|asked| asked.to_string()).unwrap_or_default())
+        Ok(self.desk.co(key).ask_author(&self.github, at, given.as_ref())?)
     }
 
     /// An approve of `key` with `findings` and `answers`, weighed.
@@ -323,6 +322,42 @@ fn a_mode_that_tells_refuses_nothing_and_off_asks_nothing() -> Outcome {
     let off = Case::open("off")?;
     assert_eq!(off.link("developer", None)?, "");
     assert_eq!(off.weigh("peer", &[], &[])?.said, "");
+    Ok(())
+}
+
+/// GitHub or the record that doesn't answer holds up nothing in `told`, and is an error in `held`.
+///
+/// Break: pass the error on in `told`.
+#[test]
+fn a_mode_that_tells_goes_on_where_nobody_answers() -> Outcome {
+    for mode in ["told", "held"] {
+        let mut case = Case::open(mode)?;
+        case.github.files.clear();
+        let linked = case.link("developer", None).map_err(|e| e.to_string());
+        let answered = case.link("developer", Some(&ANSWERS));
+        assert!(answered.is_err(), "answers are lost in silence");
+
+        let mut case = Case::open(mode)?;
+        case.link("developer", None)?;
+        let record = case
+            .desk
+            .store()
+            .root()
+            .join(&case.desk.task)
+            .join(TaskFile::Answers.name());
+        std::fs::write(record, "{\n")?;
+        case.push(HEAD, ONE);
+        let weighed = case.weigh("peer", &[], &[]).map_err(|e| e.to_string());
+        if mode == "held" {
+            assert!(linked.is_err() && weighed.is_err(), "{linked:?} {weighed:?}");
+            continue;
+        }
+        let weighed = weighed?;
+        assert!(weighed.refused.is_none(), "{weighed:?}");
+        for said in [linked?, weighed.said] {
+            assert!(said.starts_with("not asked about its calls"), "{said}");
+        }
+    }
     Ok(())
 }
 

@@ -198,22 +198,25 @@ impl Company<'_, Store> {
             .write(|write| Ok(write.add_task_rows(at.task_id, &[row], kind)?))
     }
 
-    /// What the author of the pull request at `at` is asked, once `given` is recorded: only the author answers. None
-    /// where no questions are on.
+    /// What the author of the pull request at `at` is asked, once `given` is recorded: only the author answers. Empty
+    /// where no questions are on. In `told` a head that can't be asked is a line of it, unless `given` would be lost.
     pub fn ask_author(
         &self,
         github: &impl GitHub,
         at: AskedAt<'_>,
         given: Option<&GivenAnswers>,
-    ) -> Result<Option<AskedOfAuthor>, CompanyError> {
+    ) -> Result<String, CompanyError> {
         let Some(settings) = self.questions_asked()? else {
             return match given {
                 Some(_) => Err(Refusal::new("no questions are on, so no answer is recorded.").into()),
-                None => Ok(None),
+                None => Ok(String::new()),
             };
         };
         let mut texts = HeadTexts::new(github, at);
-        let mut head = self.ask(&mut texts, &settings)?;
+        let mut head = match self.ask(&mut texts, &settings) {
+            Err(why) if settings.mode == Mode::Told && given.is_none() => return Ok(NotAsked(&why).to_string()),
+            asked => asked?,
+        };
         if let Some(given) = given {
             let task = self.store.load(at.task_id)?;
             if task.prs.get(at.pr).map(String::as_str) != Some(task.member_id(&self.session.id)) {
@@ -242,12 +245,13 @@ impl Company<'_, Store> {
             self.log(at, RowBody::Answered { answers }, "answered")?;
             head = self.head(at)?;
         }
-        Ok(Some(AskedOfAuthor {
-            task_id: at.task_id.to_owned(),
-            pr: at.pr.clone(),
-            settings,
-            head,
-        }))
+        let asked = AskedOfAuthor {
+            task_id: at.task_id,
+            pr: at.pr,
+            settings: &settings,
+            head: &head,
+        };
+        Ok(asked.to_string())
     }
 
     /// The author's answers weighed for the verdict `asked` by the one reviewer that judges them: the security auditor
@@ -287,7 +291,15 @@ impl Company<'_, Store> {
             pr,
             sha,
         };
-        let mut head = self.ask(&mut HeadTexts::new(github, at), &settings)?;
+        let mut head = match self.ask(&mut HeadTexts::new(github, at), &settings) {
+            Err(why) if settings.mode == Mode::Told => {
+                return Ok(Weighed {
+                    said: NotAsked(&why).to_string(),
+                    ..Weighed::default()
+                });
+            }
+            asked => asked?,
+        };
         let mut judgements: Vec<Judged> = Vec::new();
         let findings = asked.typed.map_or(0, |typed| typed.tags().len());
         for given in given {
@@ -369,6 +381,19 @@ pub struct Ring {
     pub member: String,
     /// What it is told.
     pub text: String,
+}
+
+/// Why a change is asked nothing where the questions refuse nothing: GitHub or the record did not answer.
+struct NotAsked<'e>(&'e CompanyError);
+
+impl fmt::Display for NotAsked<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        writeln!(
+            f,
+            "not asked about its calls to other services, and no judgement of them is recorded: {}",
+            self.0
+        )
+    }
 }
 
 /// The files nobody read for calls, a line each.
@@ -490,15 +515,14 @@ struct Blank<'h> {
 }
 
 /// What `co pr link` prints of a change's questions: those still open, with the text of each, and the list to fill.
-#[derive(Debug)]
-pub struct AskedOfAuthor {
-    task_id: String,
-    pr: PullRequestRef,
-    settings: OutsideCalls,
-    head: AskedHead,
+struct AskedOfAuthor<'h> {
+    task_id: &'h str,
+    pr: &'h PullRequestRef,
+    settings: &'h OutsideCalls,
+    head: &'h AskedHead,
 }
 
-impl fmt::Display for AskedOfAuthor {
+impl fmt::Display for AskedOfAuthor<'_> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         self.head.unread().fmt(f)?;
         let open = self.head.questions(|standing| *standing == Standing::Open);
@@ -520,7 +544,7 @@ impl fmt::Display for AskedOfAuthor {
             example.why
         )?;
         Texts {
-            settings: &self.settings,
+            settings: self.settings,
             open: &open,
         }
         .fmt(f)?;

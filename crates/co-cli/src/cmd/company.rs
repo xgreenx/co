@@ -1313,10 +1313,7 @@ impl Post<'_, '_> {
         at: AskedAt<'_>,
         given: Option<&GivenAnswers>,
     ) -> Result<(), Refusal> {
-        match co.ask_author(github, at, given)? {
-            Some(asked) => self.out.print(asked),
-            None => Ok(()),
-        }
+        self.out.print(co.ask_author(github, at, given)?)
     }
 
     /// Sends `text` to `member` as `kind` and prints who got it.
