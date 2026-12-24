@@ -394,8 +394,12 @@ fn what_the_page_marks_can_be_answered_and_asked_back() {
                 let unread = mailroom.inbox(DEV).unread();
                 unread.map(|sent| sent.text.clone()).collect()
             });
-            // Whoever asked hears it; an item without a question is the manager's.
-            assert_eq!(told.iter().any(|text| text.contains(heard)), asked, "{heard}: {told:?}");
+            // Whoever asked hears it. An item without a question gives its answer to who waits for it, and a question
+            // back to the manager alone.
+            match asked {
+                true => assert!(told.iter().any(|text| text.contains(heard)), "{heard}: {told:?}"),
+                false => assert_eq!(told.is_empty(), back, "{heard}: {told:?}"),
+            }
         }
     }
 }

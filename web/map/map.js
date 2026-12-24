@@ -73,6 +73,9 @@ export function map(place, open, beside = []) {
   corner.prepend(overview.drawing)
   place.classList.add('map')
   place.append(sky, ...arrows.buttons, corner, none)
+  /** Comes after the map; without it the map stays whole. @type {ReturnType<typeof import('./note.js').noted> | undefined} */
+  let note
+  import('./note.js').then(({ noted }) => { if (!signal.aborted) note = noted(place, () => parts, signal) }, () => {})
   hands(sky, view, signal)
 
   /** @type {Parts} */
@@ -103,6 +106,7 @@ export function map(place, open, beside = []) {
     place.classList.toggle('map-farthest', at.zoom < FARTHEST)
     arrows.draw(planets)
     overview.frame()
+    note?.move()
     if (!half.x) return
     // The sun, the planets and the red sign at the edge of one.
     const round = [
@@ -238,6 +242,7 @@ export function map(place, open, beside = []) {
       const reading = tasks === null ? 'The tasks have no answer now.' : 'Reading the tasks…'
       none.textContent = tasks ? 'No open task.' : reading
       lay()
+      note?.update()
     },
     tell(beat) {
       place.classList.toggle('map-telling', !!beat)

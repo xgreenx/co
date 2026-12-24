@@ -112,3 +112,7 @@ body {
 /* No motion for whoever asks for none */
 @media (prefers-reduced-motion: reduce) { *, ::before, ::after { transition: none !important; animation: none !important; } .button:active { transform: none; } }
 @media (forced-colors: active) { .sign, .button { border: 1px solid; } }
+
+/* What a member does right now */
+.doing { display: grid; gap: 0.1rem; margin: 0; }
+.doing b { display: -webkit-box; overflow: hidden; font-size: 1.05rem; line-height: 1.25; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }

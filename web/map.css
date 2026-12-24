@@ -101,3 +101,9 @@ main:has(> .map:not([hidden])) { display: grid; flex: 1; padding: 0; }
   .map-label { max-width: 6.2rem; }
 }
 @media (forced-colors: active) { .map-planet, .map-edge { border: 1px solid; } }
+
+/* What the member that somebody points at does */
+.map-note { position: absolute; top: 0; left: 0; z-index: 6; width: max-content; max-width: min(20rem, 100%); padding: 0.7rem 0.9rem; border-radius: var(--r-card); background: var(--panel); box-shadow: 0 0.6rem 2rem rgb(0 0 0 / 0.45); pointer-events: none; }
+.map-note[hidden] { display: none; }
+.map-note p + strong { display: block; margin-top: 0.6rem; }
+.map-who { pointer-events: auto; }

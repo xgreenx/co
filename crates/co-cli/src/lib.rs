@@ -112,11 +112,11 @@ const QUEUE_DEADLINE: Duration = Duration::from_secs(10);
 ///
 /// Each body runs on its own command's check, so a stop's or a resolution's body never runs a forward step's: a type
 /// whose variants differ in level hands each one a check of its own ([`Checked::hand`]). A read may share a type with
-/// forward steps, since its store refuses every write ([`Company::store`]). A verdict is the one command whose
+/// forward steps, since it gets no store to write in ([`Company::store`]). A verdict is the one command whose
 /// arguments choose its level, approve a forward step and changes a stop, over one body.
 pub trait Command: Sized {
     /// How the command meets its caller's queue: [`Context::run`] refuses a `Forward` while an open item of the
-    /// caller's holds it, and a `Read` gets a store open to read only.
+    /// caller's holds it, and a `Read` gets no store to write in.
     fn queue(&self) -> QueueCheck;
 
     /// Whether this forward step does not wait on `item`, an open item of its caller's.

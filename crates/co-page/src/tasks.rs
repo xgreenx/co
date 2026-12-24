@@ -4,6 +4,7 @@ mod blockers;
 mod decisions;
 mod prs;
 
+use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use co_core::daemon::{Route, Serves};
@@ -14,8 +15,10 @@ use co_messages::members::KeptStaff;
 use co_shown::{Line, Screens};
 use co_store::raised::{TaskQuestions, TellsQuestions};
 use co_store::store::ReadStore;
-use co_store::task::{Place, Step, Task, TaskFile, Tasks as _};
+use co_store::task::{Place, Step, Take, Task, TaskFile, Tasks as _};
 use co_store::{Plan, Row, unmarked};
+use indexmap::IndexMap;
+use jiff::Timestamp;
 use jiff::tz::TimeZone;
 use serde::{Deserialize, Serialize};
 
@@ -26,6 +29,7 @@ pub use prs::{Next, OpenPr};
 use crate::decisions::Places;
 use crate::plans::{RowState, Unfinished as _, Waits as _, ids};
 use crate::reader::{Links as _, Reader};
+use crate::written::Written;
 
 /// What the goal's item in an `intake.md` starts with; the item runs over the lines after it to the next item or heading.
 const GOAL: &str = "- **Goal**:";
@@ -93,6 +97,10 @@ pub struct OpenRow {
     pub says: Option<Line>,
     /// The standing members that own it.
     pub owners: Vec<MemberName>,
+    /// Since when the member that took it holds it; none where the plan names its owner itself.
+    pub taken: Option<At>,
+    /// When its line in the plan was last written, a take of it included; none where the store cannot tell.
+    pub written: Option<At>,
     /// The role it is free for.
     pub free_for: Option<Line>,
     /// What it waits for, where its state says so.
@@ -120,6 +128,8 @@ pub struct OpenTasks {
     pub screens: Arc<dyn Screens>,
     /// The company's settings, for the repositories of a project.
     pub build: Build,
+    /// When the lines of the plans were written.
+    pub written: Written,
 }
 
 impl Serves for OpenTasks {
@@ -153,6 +163,9 @@ impl Serves for OpenTasks {
         let shown = heads
             .into_iter()
             .filter(|head| !reader.screen.names([head.id.as_str(), &head.title], &head.repos));
+        let shown: Vec<Head> = shown.collect();
+        self.written
+            .begin(&self.store, &shown.iter().map(|head| &head.id).collect::<Vec<_>>());
         let ledger = Ledger::of(&*self.store)
             .inspect_err(|error| tracing::warn!(%error, "co-page: the page shows no decision"))
             .ok();
@@ -161,7 +174,7 @@ impl Serves for OpenTasks {
             .as_ref()
             .map(|ledger| ledger.standing_by_task(&moment))
             .zip(places);
-        let read = shown.map(|head| {
+        let read = shown.into_iter().map(|head| {
             let decided = standing.as_ref().map(|(standing, places)| {
                 let own = standing.get(head.id.as_str()).map_or(&[][..], Vec::as_slice);
                 reader.decided(own, places)
@@ -187,7 +200,8 @@ impl OpenTasks {
         };
         let (plan, intake) = (text(TaskFile::Plan), text(TaskFile::Intake));
         let whole = plan.is_some() && intake.is_some() && decided.is_some();
-        let (rows, filled) = reader.rows(&head, &Plan::from(plan.unwrap_or_default().as_str()));
+        let written = self.written.lines(&self.store, &head.id);
+        let (rows, filled) = reader.rows(&head, &Plan::from(plan.unwrap_or_default().as_str()), &written);
         let task = OpenTask {
             title: reader.line(&head.title, &head.repos),
             goal: intake.as_deref().and_then(|intake| reader.goal(&head, intake)),
@@ -219,7 +233,17 @@ struct Head {
     merges_without_owner: bool,
     prs: Vec<OpenPr>,
     blockers: Vec<OpenBlocker>,
+    /// The last take of each row of its plan.
+    takes: IndexMap<String, Take>,
     last: At,
+}
+
+/// An open row of a plan.
+struct Numbered<'r> {
+    row: &'r Row,
+    /// Its id on the page.
+    id: &'r str,
+    written: Option<At>,
 }
 
 impl Head {
@@ -234,6 +258,7 @@ impl Head {
             merges_without_owner: task.merges_without_owner(),
             prs: reader.prs(task, &repos),
             blockers: reader.blockers(task, questions, &repos),
+            takes: task.row_takes.clone(),
             last: task.events.last()?.at,
             repos,
         })
@@ -259,9 +284,9 @@ impl Reader {
         self.line(&unmarked(&paragraph[..end]), &head.repos)
     }
 
-    /// The open rows of `plan`, the plan of the task of `head`, and how many of its rows are done. A row that names what
+    /// The open rows of `plan`, the plan of the task of `head` with its lines `written`, and how many of its rows are done. A row that names what
     /// the page never shows is in neither.
-    fn rows(&self, head: &Head, plan: &Plan) -> (Vec<OpenRow>, Option<Filled>) {
+    fn rows(&self, head: &Head, plan: &Plan, written: &BTreeMap<String, Timestamp>) -> (Vec<OpenRow>, Option<Filled>) {
         let mut open = Vec::new();
         let mut filled = Filled { done: 0, all: 0 };
         let rows = plan.rows();
@@ -273,7 +298,14 @@ impl Reader {
             }
             match self.row_state(row, &waiting) {
                 RowState::Done => filled.done += 1,
-                RowState::Held | RowState::Waiting if row.open() => open.push(self.row(row, &id, &head.repos)),
+                RowState::Held | RowState::Waiting if row.open() => open.push(self.row(
+                    &Numbered {
+                        row,
+                        id: &id,
+                        written: written.get(&row.line).map(|at| At::from(*at)),
+                    },
+                    head,
+                )),
                 RowState::Held | RowState::Waiting | RowState::Dropped => continue,
             }
             filled.all += 1;
@@ -281,14 +313,17 @@ impl Reader {
         (open, (filled.all > 0).then_some(filled))
     }
 
-    /// `row`, whose id on the page is `id`.
-    fn row(&self, row: &Row, id: &str, repos: &[Repo]) -> OpenRow {
+    fn row(&self, numbered: &Numbered<'_>, head: &Head) -> OpenRow {
+        let Numbered { row, id, written } = *numbered;
+        let repos = &head.repos;
         let label = self.label(row, repos);
         OpenRow {
             id: self.line(id, repos),
             label: label.as_ref().and_then(|label| self.line(&label.name, repos)),
             says: label.and_then(|label| self.line(&label.says?, repos)),
             owners: self.owners(row),
+            taken: row.taken_in(&head.takes).map(|take| take.at),
+            written,
             free_for: row.free_for().and_then(|role| self.line(role, repos)),
             on_hold: row.waits_as().and_then(|state| self.line(&unmarked(state), repos)),
         }

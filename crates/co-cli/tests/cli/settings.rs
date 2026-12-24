@@ -273,8 +273,7 @@ impl Unread {
             installed: Installed::with(&settings("office"))?,
             home: tempfile::tempdir()?,
         };
-        let main = company.home.path().join("office");
-        fs::create_dir(&main)?;
+        let main = company.installed.0.path();
         main.init("main");
         let build = main.join("build");
         fs::create_dir(&build)?;
@@ -299,7 +298,7 @@ impl Unread {
     }
 
     fn tasks(&self) -> PathBuf {
-        self.home.path().join("office/.tasks")
+        self.installed.0.path().join(".tasks")
     }
 
     fn run(&self, args: &[&str]) -> Result<Ran, Box<dyn Error>> {
@@ -308,7 +307,7 @@ impl Unread {
             .env("HOME", self.home.path())
             .env("CLAUDE_CODE_HOST_SESSION_ID", "local_developer")
             .env_remove("CO_STORE")
-            .current_dir(self.home.path().join("office"));
+            .current_dir(self.installed.0.path());
         Ok(Ran::of(&mut co))
     }
 }

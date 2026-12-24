@@ -420,20 +420,31 @@ fn only_a_change_of_a_record_is_taken_back() {
     assert!(matches!(desk.say(5, undo), Err(NotSaid::NoWord(_))));
 }
 
-/// Break: count no words, or count a stop's among them.
+/// Break: ten words a minute, and a list of eighteen items stops halfway; count from the last word, or a stop's among
+/// them.
 #[test]
-fn a_browser_says_ten_words_a_minute_and_always_stop() {
+fn a_browser_says_sixty_words_a_minute_and_always_stop() {
     let desk = Desk::open();
-    for form in 1..=10 {
+    for form in 1..=18 {
+        desk.say(form, line("Look here.")).expect("a whole list");
+    }
+    desk.clock.pass(SignedDuration::from_millis(20_500));
+    for form in 19..=60 {
         desk.say(form, line("Look here.")).expect("written");
     }
-    assert!(matches!(desk.say(11, line("Look here.")), Err(NotSaid::Often)));
+    let refused = desk.say(61, line("Look here.")).expect_err("one too many");
+    assert!(matches!(refused, NotSaid::Often(40)), "{refused}");
+    assert!(refused.to_string().ends_with("the next one goes in 40 s"), "{refused}");
     desk.words
-        .press("a phone, Safari", 12, line("Look here."))
+        .press("a phone, Safari", 62, line("Look here."))
         .expect("another browser");
-    desk.say(13, Word::Stop).expect("a stop is always written");
-    desk.clock.pass(SignedDuration::from_mins(1));
-    desk.say(11, line("Look here.")).expect("a minute later");
+    desk.say(63, Word::Stop).expect("a stop is always written");
+    desk.clock.pass(SignedDuration::from_secs(39));
+    let refused = desk.say(61, line("Look here.")).expect_err("a second too early");
+    assert!(matches!(refused, NotSaid::Often(1)), "{refused}");
+    desk.clock.pass(SignedDuration::from_secs(1));
+    desk.say(61, line("Look here."))
+        .expect("the first ones are a minute old");
 }
 
 /// Break: number the words anew at each start, and one number names two words.

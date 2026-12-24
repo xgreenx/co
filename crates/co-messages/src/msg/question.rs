@@ -32,10 +32,12 @@ use crate::question::{
 };
 use crate::send::{Dispatched, Sending};
 
+mod heard;
 mod item;
 mod owner;
 mod straight;
 
+pub(crate) use heard::Heard;
 use owner::ToOwner;
 pub use owner::{Decides, Deciding, OwnersAnswer};
 use straight::Answerer;

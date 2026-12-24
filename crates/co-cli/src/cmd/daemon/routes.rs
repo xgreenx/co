@@ -64,6 +64,7 @@ use co_page::talk::TaskTalk;
 use co_page::tasks::OpenTasks;
 use co_page::waits::OwnerWaits;
 use co_page::wishes::WishList;
+use co_page::written::Written;
 use co_review::company::CompanyError;
 use co_review::decided::Holdings as _;
 use co_shown::{Line, PageFile, Site};
@@ -652,6 +653,7 @@ impl<'d> Routes<'d> {
             staff: self.staff.clone(),
             screens: self.screens.clone(),
             build: self.daemon.build.clone(),
+            written: Written::default(),
         };
         let rows = TaskPlan {
             store: Arc::clone(store.reading()),
