@@ -31,7 +31,8 @@ pub struct Merged<T> {
 /// The file at one commit.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Read<T> {
-    commit: String,
+    /// The commit.
+    pub commit: String,
     /// Its text.
     pub text: String,
     /// What the text says.

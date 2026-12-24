@@ -5,9 +5,9 @@ use std::sync::mpsc::SyncSender;
 use std::sync::{Arc, Mutex};
 
 use co_core::daemon::Handler;
-use co_core::{Build, Clock, LauncherRoots, Refusal, SessionRecords, StaffLimits, System, SystemClock};
+use co_core::{Build, Clock, Env, LauncherRoots, Refusal, SessionRecords, StaffLimits, System, SystemClock};
 use co_disk::RunLog;
-use co_github::{Gh, KeptCarry, Known};
+use co_github::{Gh, KeptCarry, Known, Mirrors, Source};
 use co_messages::answer::{Identify, Served};
 use co_messages::awaited;
 use co_messages::door::{Company as SignInCompany, DoorNews, Passkeys, Providers, SignInDesk, SignIns, Turns};
@@ -85,6 +85,7 @@ use super::managers::Managers;
 use super::now::Now;
 use super::pressing::{PressNews, Takes, Tended};
 use super::{BUILD, Daemon};
+use crate::cmd::slack::shelf::{Sources, ToldPages};
 
 /// Handlers of the server's routes.
 type Handlers = Vec<Arc<dyn Handler>>;
@@ -109,6 +110,8 @@ pub struct Routes<'d> {
     words: Arc<Words>,
     /// What the routes hear for the duties and show of theirs.
     followed: Followed,
+    /// The pinned versions.
+    versions: Arc<Versions<Gh>>,
 }
 
 /// What the routes hear for the duties that follow GitHub, and show of theirs.
@@ -148,7 +151,14 @@ impl<'d> Routes<'d> {
             daemon.config.approvals.clone(),
             clock.clone(),
         );
+        let versions = Versions::of(
+            Build::at(daemon.main.join(BUILD)),
+            github.clone(),
+            screens.clone(),
+            clock.clone(),
+        );
         Ok(Routes {
+            versions: Arc::new(versions),
             words: Arc::new(words),
             room,
             staff,
@@ -167,6 +177,22 @@ impl<'d> Routes<'d> {
     /// The judgements of members' stops the handlers ask.
     pub fn hearing(&self) -> Arc<StoreHearing> {
         Arc::clone(&self.hearing)
+    }
+
+    /// What the company's application in Slack answers from.
+    pub fn slack_sources(&self) -> Sources<Gh> {
+        let told = ToldPages {
+            env: Env::current(),
+            main: self.daemon.main.clone(),
+        };
+        Sources {
+            copies: Mirrors {
+                folder: self.daemon.home.slack_sources(),
+                source: Source::github(None),
+            },
+            github: self.github.clone(),
+            pages: vec![Arc::new(told), self.versions.clone()],
+        }
     }
 
     /// Which asks their members have begun, as each tool call's `msg.post` marks them.
@@ -518,12 +544,6 @@ impl<'d> Routes<'d> {
             self.clock.clone(),
             self.room.clone(),
         ));
-        let versions = Arc::new(Versions::of(
-            Build::at(self.daemon.main.join(BUILD)),
-            self.github.clone(),
-            self.screens.clone(),
-            self.clock.clone(),
-        ));
         let wakes = WakeNotices {
             room: self.room.clone(),
             staff,
@@ -541,7 +561,7 @@ impl<'d> Routes<'d> {
         ];
         hears.extend(buttons.map(|buttons| buttons as Arc<dyn Hears>));
         let arrivals = Arrivals { route, hears, arrived };
-        Ok(vec![Arc::new(arrivals), prs, versions, Arc::new(wakes)])
+        Ok(vec![Arc::new(arrivals), prs, self.versions.clone(), Arc::new(wakes)])
     }
 
     /// The handlers of the company's views: the board, the queue, the staff list and the owner's page, which says where

@@ -90,6 +90,11 @@ impl Home {
         self.0.join(".cache").join("co-harness")
     }
 
+    /// The copies of the repositories that the company's application in Slack answers from.
+    pub fn slack_sources(&self) -> PathBuf {
+        self.0.join(".local").join("share").join("co").join("slack")
+    }
+
     /// The co daemon's socket for the store `id`, on which launchd listens and hands the daemon each connection.
     pub fn daemon_socket(&self, id: &StoreId) -> PathBuf {
         self.0.join(".cache").join("co").join(id.as_str()).join("co.sock")

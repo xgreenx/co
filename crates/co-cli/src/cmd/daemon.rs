@@ -87,6 +87,7 @@ use co_watch::weekly::WeeklyRuns;
 use super::listening::Listening;
 use super::msg::ring::Machine;
 use super::slack::merged::{Merged, RULES, SETTINGS, TellsRules, TellsSettings};
+use super::slack::shelf::{Sources, TellsShelf};
 use hearing::StoreHearing;
 use present::Present;
 use pressing::Tended;
@@ -489,7 +490,10 @@ impl Daemon {
             socket: self.socket(),
         }
         .bind()?;
-        let slack = self.company.then(|| self.slack_door()).transpose()?;
+        let slack = self
+            .company
+            .then(|| self.slack_door(routes.slack_sources()))
+            .transpose()?;
         tracing::debug!("co daemon: bound {} ms after its start", began.elapsed().as_millis());
         Ok(Started {
             server: Arc::new(server),
@@ -513,11 +517,13 @@ impl Daemon {
         })
     }
 
-    /// The door of the company's application in Slack, bound beside the daemon's socket.
-    fn slack_door(&self) -> Result<SlackDoor, Refusal> {
+    /// The door of the company's application in Slack, bound beside the daemon's socket, where it answers from
+    /// `sources`.
+    fn slack_door(&self, sources: Sources<Gh>) -> Result<SlackDoor, Refusal> {
         let settings = Arc::new(Merged::of(Env::current(), self.main.clone(), SETTINGS));
         let rules = Merged::of(Env::current(), self.main.clone(), RULES);
-        let handlers = [kept(TellsSettings(settings)), kept(TellsRules(rules))];
+        let shelf = TellsShelf::of(Arc::clone(&settings), sources, Arc::new(SystemClock));
+        let handlers = [kept(TellsSettings(settings)), kept(TellsRules(rules)), kept(shelf)];
         let server = Server::of(handlers, Limits::DAEMON).map_err(|e| Refusal::new(format!("co daemon: {e}")))?;
         let listener = Listening {
             command: "co daemon",

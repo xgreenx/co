@@ -36,6 +36,7 @@ mod ring;
 mod roles;
 mod run;
 mod settings;
+mod shelf;
 mod shims;
 mod slack;
 mod staff;
