@@ -25,6 +25,7 @@ use co_messages::msg::delivered::Deliveries;
 use co_messages::msg::due::Ringing;
 use co_messages::msg::held::HoldNotices;
 use co_messages::msg::notices::WakeNotices;
+use co_messages::msg::press::judged::Judges;
 use co_messages::msg::press::routes::{Challenges, Presses};
 use co_messages::msg::prompt::Prompting;
 use co_messages::msg::reads::Reading;
@@ -207,6 +208,10 @@ impl<'d> Routes<'d> {
         missing: SyncSender<()>,
     ) -> Result<(Server, Option<Tended>), Refusal> {
         let (news, heard) = PressNews::of(Arc::clone(&self.room));
+        let judges = Judges {
+            screens: self.screens.clone(),
+            works: self.staff.clone(),
+        };
         let desk = self.sign_in();
         let door = desk.as_ref().map(SignInDesk::page);
         let challenges = door.map(|door| Arc::new(Challenges(Arc::clone(door))) as Arc<dyn Handler>);
@@ -218,6 +223,7 @@ impl<'d> Routes<'d> {
             pressing,
             words: Arc::new(self.word_mail()),
             disk: Arc::new(disk.clone()),
+            judges,
         });
         let buttons = presses.as_ref().map(|presses| Arc::clone(&presses.buttons));
         let mut handlers = self.events(arrived, Arc::new(news), buttons.clone())?;

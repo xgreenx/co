@@ -26,6 +26,7 @@ use crate::messages::room::Room;
 use crate::queue::HeldPr;
 use crate::send::Secrets;
 
+pub mod judged;
 mod list;
 pub mod routes;
 

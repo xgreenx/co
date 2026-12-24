@@ -7,7 +7,9 @@ use std::thread;
 use co_core::daemon::{Route, Serves};
 use co_core::{At, Refusal, Way};
 use serde::{Deserialize, Serialize};
+use thiserror::Error;
 
+use super::judged::Judges;
 use super::{Begun, NotPressed, Pressing};
 use crate::button::list::{NotNow, PressedList};
 use crate::button::{Grade, Mark, Sent, Stand};
@@ -85,6 +87,19 @@ pub struct Presses {
     pub words: Arc<WordMail>,
     /// What deletes from the disk.
     pub disk: Arc<dyn FreesDisk>,
+    /// What judges each answer before it leaves.
+    pub judges: Judges,
+}
+
+/// Why a press has no answer.
+#[derive(Debug, Error)]
+pub enum Unanswered {
+    /// The door does not say whose press it is.
+    #[error(transparent)]
+    Door(#[from] SignInError),
+    /// It was taken, and where it stands names what the page never shows.
+    #[error("the press was taken, and its answer holds what the page does not show")]
+    Unshown,
 }
 
 impl Presses {
@@ -193,9 +208,9 @@ impl Presses {
 /// Any peer of the socket may ask: the pass says whose press it is.
 impl Serves for Presses {
     type Route = PressRoute;
-    type Error = SignInError;
+    type Error = Unanswered;
 
-    fn serve(&self, Through { way, ask }: Through<FromBrowser>) -> Result<Option<Became>, SignInError> {
+    fn serve(&self, Through { way, ask }: Through<FromBrowser>) -> Result<Option<Became>, Unanswered> {
         let FromBrowser { pass, sent, signed } = ask;
         let Some(door) = &self.door else { return Ok(None) };
         let Some(browser) = door.press(way, &pass)? else {
@@ -203,10 +218,12 @@ impl Serves for Presses {
         };
         let grade = Presses::grade(door, way, &sent, signed.as_ref())?.ok_or(NotPressed::Unsigned);
         let took = grade.and_then(|grade| self.take((way, grade), &browser, &sent));
-        Ok(Some(took.unwrap_or_else(|why| {
+        let became = took.unwrap_or_else(|why| {
             self.buttons.refused(&sent.items());
             Became::Word(Worded::Refused(self.pressing.told(&why)))
-        })))
+        });
+        let shown = self.judges.now(&self.pressing.room).passes(became);
+        shown.map(Some).ok_or(Unanswered::Unshown)
     }
 }
 
