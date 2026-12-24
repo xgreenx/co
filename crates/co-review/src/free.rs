@@ -51,7 +51,7 @@ impl fmt::Display for FreeRow {
             "" => &label.name,
             name => name,
         };
-        write!(f, "co take {} {id}: {name}", self.task)?;
+        write!(f, "`co take {} {id}`: {name}", self.task)?;
         match label.says {
             Some(says) => write!(f, ". {says}"),
             None => Ok(()),
