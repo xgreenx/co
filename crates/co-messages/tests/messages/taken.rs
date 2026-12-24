@@ -171,3 +171,46 @@ fn the_last_merge_line_of_a_member_takes_the_place_of_those_before_it() {
     desk.resolved(ME, answer);
     assert_eq!(last(), []);
 }
+
+/// Breaks: let a notice answer the line, and its request leaves the list though nothing merged; keep the line open for
+/// any answer, and a merger can't send it back.
+#[test]
+fn a_notice_leaves_a_merge_line_open_and_an_answer_ends_it() {
+    let desk = Desk::new();
+    let pr: PullRequestRef = "https://github.com/ada/company/pull/12".parse().expect("a PR");
+    let line = Outgoing {
+        address: "me".to_owned(),
+        text: format!("Merge {pr}."),
+        kind: Kind::Ask,
+        no_deadline: false,
+        merge: Some(MergeAsk {
+            pr: pr.clone(),
+            sha: "1".repeat(40),
+            tested_on: "2".repeat(40),
+            joint: false,
+            unnamed: None,
+            by_itself: None,
+        }),
+    };
+    let line = Desk::ask::<SendRoute, _>(desk.sending.clone(), LEAD, &line)
+        .expect("a merge line")
+        .id;
+    let answer = |text: &str, notice| {
+        let answer = Resolve::Re {
+            item: line,
+            to: "lead-1".to_owned(),
+            text: text.to_owned(),
+            notice,
+            ask: false,
+        };
+        desk.resolved(ME, answer).line
+    };
+    let open = || {
+        desk.room
+            .read(|mailroom| (mailroom.waits_on(&pr), mailroom.open_ask(ME, line).is_ok()))
+    };
+    assert_eq!(answer("I have it.", true), Some(line));
+    assert_eq!(open(), (true, true));
+    assert_eq!(answer("Its base is red: send it again.", false), None);
+    assert_eq!(open(), (false, false));
+}

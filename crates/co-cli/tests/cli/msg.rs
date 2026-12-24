@@ -267,6 +267,7 @@ fn a_send_asks_with_the_body_file_s_text_and_prints_who_got_it_whose_session_ran
         unopened: Vec::new(),
         passed_over: Vec::new(),
         question: None,
+        line: None,
     };
     let member = Member::with(Scripted::new().then(&sent));
     let send = Send {
@@ -309,6 +310,7 @@ fn a_send_citing_messages_a_recipient_cannot_open_names_them() {
         unopened: vec![id("M-74001"), id("M-74002")],
         passed_over: Vec::new(),
         question: None,
+        line: None,
     };
     let member = Member::with(Scripted::new().then(&sent));
     let send = Send {
@@ -369,6 +371,7 @@ fn a_merge_line_names_the_main_its_head_merged_in_after_main_moved_past_it() {
         unopened: Vec::new(),
         passed_over: Vec::new(),
         question: None,
+        line: None,
     };
     let clone = repo.path().to_owned();
     let checked = head.clone();
@@ -427,10 +430,10 @@ fn a_merge_line_names_the_main_its_head_merged_in_after_main_moved_past_it() {
 fn line_told(name: &str, text: &str, fill: impl Fn(&mut FakeGitHub, &str, &str) + 'static) -> (String, String) {
     let (outgoing, out) = line_sent(name, text, None, fill);
     let line = outgoing.merge.expect("a merge line");
-    let says = |run: &String| outgoing.text.contains(&format!("names no run of `{run}`"));
+    let says = |run: &String| outgoing.text.contains(&format!("does not hold the words `{run}`"));
     assert_eq!(
         line.unnamed.iter().flatten().count(),
-        outgoing.text.matches("names no run of").count()
+        outgoing.text.matches("does not hold the words").count()
     );
     assert!(line.unnamed.iter().flatten().all(says), "{:?}", line.unnamed);
     let after = |all: &str| {
@@ -455,6 +458,7 @@ fn line_sent(
         unopened: Vec::new(),
         passed_over: Vec::new(),
         question: None,
+        line: None,
     };
     let clone = repo.path().to_owned();
     let url = format!("https://github.com/{REPO}/pull/7");
@@ -559,6 +563,7 @@ fn places_told(
         unopened: Vec::new(),
         passed_over: Vec::new(),
         question: None,
+        line: None,
     };
     let clone = repo.path().to_owned();
     let shown = head.clone();
@@ -726,7 +731,7 @@ fn a_merge_line_says_how_the_required_checks_stand() {
 #[test]
 fn a_merge_line_that_names_no_asked_run_is_sent_and_says_so() {
     let (manager, author) = runs_told("merge-no-run", Some(&["build/roles.toml"]), "Checks pass.\n");
-    let told = format!("names no run of `{RUN}`, which approvals.toml asks for the files it changes\n");
+    let told = format!("does not hold the words `{RUN}`, the run approvals.toml asks for the files it changes\n");
     assert_eq!(author, told);
     assert_eq!(manager, format!("{told}Checks pass.\n"));
 }
@@ -742,7 +747,9 @@ fn a_merge_line_names_the_run_a_moved_files_old_path_asks() {
         let ci = ci_at(head, Some(RollupState::Success), "feature", "main");
         github.ci.insert(url.to_owned(), ci);
     });
-    let told = format!("checks: passed\nnames no run of `{RUN}`, which approvals.toml asks for the files it changes\n");
+    let told = format!(
+        "checks: passed\ndoes not hold the words `{RUN}`, the run approvals.toml asks for the files it changes\n"
+    );
     assert_eq!(author, told);
     assert_eq!(manager, format!("{told}Checks pass.\n"));
 }
@@ -812,6 +819,7 @@ fn a_send_names_each_recipient_that_cannot_hear_it_after_the_rang_session() {
         unopened: Vec::new(),
         passed_over: Vec::new(),
         question: None,
+        line: None,
     };
     let member = Member::with(Scripted::new().then(&sent));
     let send = Send {
@@ -1392,6 +1400,7 @@ fn a_send_with_no_deadline_asks_with_it() {
         unopened: Vec::new(),
         passed_over: Vec::new(),
         question: None,
+        line: None,
     };
     let member = Member::with(Scripted::new().then(&sent));
     let send = Send {
@@ -1420,6 +1429,7 @@ fn an_answer_that_asks_without_the_flag_is_told_to_its_writer() {
         unopened: Vec::new(),
         passed_over: Vec::new(),
         question: None,
+        line: None,
     };
     let answer = |resolved: Resolved, text: &str, ask: bool, notice: bool| {
         let member = Member::with(Scripted::new().then(&resolved));
@@ -1474,6 +1484,14 @@ fn an_answer_that_asks_without_the_flag_is_told_to_its_writer() {
         answer(Resolved::Plain(sent()), "Who takes it?", false, false),
         ["M-0001 is no message of lead-1's to you, so it went as a new message"]
     );
+    let line = SentTo {
+        line: Some(id("M-0001")),
+        ..sent()
+    };
+    assert_eq!(
+        answer(Resolved::Sent(line), "I have it.", false, true),
+        ["M-0001 is a merge line, so it stays open until its pull request merges; an answer without --notice ends it."]
+    );
 }
 
 /// Break: print nothing of the question that an answer or a mark leaves open.
@@ -1487,6 +1505,7 @@ fn an_answer_or_a_mark_that_ends_no_question_names_the_command_that_does() {
         unopened: Vec::new(),
         passed_over: Vec::new(),
         question,
+        line: None,
     };
     let send = Send {
         to: "dev-1".to_owned(),
@@ -1523,6 +1542,7 @@ fn an_answer_to_the_owner_names_no_member_and_no_flag() {
         unopened: Vec::new(),
         passed_over: Vec::new(),
         question: None,
+        line: None,
     };
     let member = Member::with(Scripted::new().then(&Resolved::Sent(sent)));
     let send = Send {

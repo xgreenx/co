@@ -219,6 +219,7 @@ fn msg_send_on_the_binary_asks_the_store_s_daemon_and_prints_its_answer() -> Res
         unopened: Vec::new(),
         passed_over: Vec::new(),
         question: None,
+        line: None,
     };
     let home = home();
     let (listening, served) = Listening::send(&tasks, home.path(), sent)?;

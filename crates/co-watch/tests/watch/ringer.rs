@@ -346,6 +346,7 @@ impl Daemon for Notices {
             unopened: Vec::new(),
             passed_over: Vec::new(),
             question: None,
+            line: None,
         };
         let answer = if route == HandoverRoute::NAME {
             if let Some(peek) = self.peek.lock().unwrap().as_ref() {

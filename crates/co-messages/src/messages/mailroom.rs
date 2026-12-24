@@ -514,13 +514,14 @@ impl Mailroom {
         lines.iter().filter(|line| !self.answered(line.id))
     }
 
-    /// The last merge line of each member naming `pr`, in the order sent, but for an answered one: its author's line
-    /// before it does not count again.
+    /// The last merge line of each member naming `pr`, in the order sent, but for an answered one, by a notice too: its
+    /// author's line before it does not count again.
     pub fn last_merge_lines(&self, pr: &PullRequestRef) -> impl Iterator<Item = &MergeLine> {
         let lines = self.index.merging.get(pr).map(Vec::as_slice).unwrap_or_default();
         let last = |at: usize, line: &MergeLine| lines.iter().skip(at + 1).all(|later| later.by != line.by);
         let lasts = lines.iter().enumerate().filter(move |&(at, line)| last(at, line));
-        lasts.map(|(_, line)| line).filter(|line| !self.answered(line.id))
+        let stands = |id| !self.answered(id) && !self.index.noted.contains(&self.index.latest(id));
+        lasts.map(|(_, line)| line).filter(move |line| stands(line.id))
     }
 
     /// The holds that stand on `pr`, one a member, in the order set.
@@ -1104,6 +1105,8 @@ struct Index {
     asking: bool,
     /// The messages answered.
     answered: HashSet<MessageId>,
+    /// The messages a notice answered and left open, as it does a merge line.
+    noted: HashSet<MessageId>,
     /// The messages that ask one of their recipients for an answer.
     asked: HashSet<MessageId>,
     /// Each ask handed on, and the ask its hand logged: an answer to that one settles both.
@@ -1202,6 +1205,9 @@ impl Index {
                             }
                         }
                     }
+                }
+                if sent.notice {
+                    self.noted.extend(sent.follows);
                 }
                 match sent.reply {
                     Some(reply) if sent.answer => {
