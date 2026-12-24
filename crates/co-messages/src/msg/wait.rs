@@ -146,7 +146,7 @@ impl Answer<WaitRoute> for Wait {
         let member = &asking.member;
         let started = Instant::now();
         let ends = started + ask.poll.min(WaitRoute::POLL);
-        let mut opens = ask.first.then(|| started);
+        let mut opens = ask.first.then(|| ends.min(started + self.every / 4));
         let unread = |mailroom: &Mailroom| -> Vec<Sent> { mailroom.inbox(member.as_str()).unread().cloned().collect() };
         let mut looked: Option<Vec<MessageId>> = None;
         let mut next = Instant::now();
