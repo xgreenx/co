@@ -1,7 +1,9 @@
-# What a change touches, by its files and the lines it adds: `questions.toml` asks by these scopes.
+# What a change touches, told by the lines it adds or removes.
+skip = ['(^|/)tests/']
 comment = '^\s*//'
+tests = ['^\s*#\[cfg\(test\)\]']
 
 [[scope]]
-name = "stored-shape"
+name = "public-item"
 files = ['\.rs$']
-added = ['derive\(.*Serialize']
+added = ['^\s*pub fn (?P<name>\w+)']

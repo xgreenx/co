@@ -32,6 +32,7 @@ use co_watch::hook::IssueWatch;
 use co_watch::pace::Budget;
 use co_watch::runwatch::Watched;
 use co_watch::weekly::WeeklyRuns;
+use co_web::WebPage;
 use serde::de::IgnoredAny;
 
 use crate::cmd::hook::repaired::ShellToml;
@@ -56,6 +57,11 @@ enum Alone {
         /// The folder of `acts.toml`.
         folder: PathBuf,
     },
+    /// Read the owner's page from a folder, whole, as `co page` does at its start.
+    Web {
+        /// The folder of `page.json`.
+        folder: PathBuf,
+    },
 }
 
 impl Command for SettingsArgs {
@@ -70,13 +76,24 @@ impl Command for SettingsArgs {
     fn run(self, ctx: &mut Context<'_>, _checked: Checked<Self>) -> Result<ExitCode, Refusal> {
         let main = ctx.company.main_checkout()?;
         let build = Build::at(main.join("build"));
-        if let Some(Alone::Acts { folder }) = self.alone {
-            let refused = |e: &dyn Error| Refusal::new(format!("co settings acts: {e}"));
-            let acts = Acts::of(&folder, &build).map_err(|e| refused(&e))?;
-            for program in acts.programs() {
-                program.ready(&folder).map_err(|e| refused(&e))?;
+        match self.alone {
+            Some(Alone::Acts { folder }) => {
+                let refused = |e: &dyn Error| Refusal::new(format!("co settings acts: {e}"));
+                let acts = Acts::of(&folder, &build).map_err(|e| refused(&e))?;
+                for program in acts.programs() {
+                    program.ready(&folder).map_err(|e| refused(&e))?;
+                }
+                return Ok(ExitCode::SUCCESS);
             }
-            return Ok(ExitCode::SUCCESS);
+            Some(Alone::Web { folder }) => {
+                let page = WebPage::read(&folder).map_err(|e| Refusal::new(format!("co settings web: {e}")))?;
+                if let Some(commit) = page.answers() {
+                    ctx.out
+                        .print(format_args!("the page was built for the answers of {commit}\n"))?;
+                }
+                return Ok(ExitCode::SUCCESS);
+            }
+            None => {}
         }
         for setting in Setting::ALL {
             setting
@@ -155,7 +172,7 @@ pub enum Setting {
     Routing,
     /// The workflows whose runs are watched.
     Runs,
-    /// What a change touches, by its files and lines.
+    /// What a change touches, by its lines.
     Scopes,
     /// The members whose Bash lines are put right where zsh would misread them.
     Shell,
@@ -250,8 +267,8 @@ impl Setting {
                 | Setting::Outside
                 | Setting::Projects
                 | Setting::Questions
-                | Setting::Scopes
                 | Setting::Recall
+                | Setting::Scopes
                 | Setting::Shell
                 | Setting::Triggers
         )
@@ -316,13 +333,13 @@ impl Setting {
             Setting::Memory => MemoryToml::of(build).map(|_| ())?,
             Setting::Notes => drop(build.closed_tasks()?),
             Setting::Outside => drop(OutsideCalls::of(build)?),
+            Setting::Scopes => drop(Scopes::of(build)?),
             Setting::Page => {
                 PageList::of(build)?;
                 PageLook::of(build)?;
             }
             Setting::Projects => drop(Projects::of(build)?),
             Setting::Questions => drop(Questions::of(build)?),
-            Setting::Scopes => drop(Scopes::of(build)?),
             Setting::Reader => drop(ReaderToml::of(build)?),
             Setting::Recall => drop(Guide::all(build)?),
             Setting::Reviews => drop(build.review_task()?),

@@ -1,4 +1,5 @@
-//! Writes the list of the page's files from the folder `web`: each style, script and picture in it, and `index.html` as `/`.
+//! Writes the list of the page's files from the folder `web`: each document, style, script and picture
+//! in it.
 
 use std::env;
 use std::ffi::OsStr;
@@ -37,12 +38,8 @@ fn main() -> io::Result<()> {
     let mut list = String::from("&[\n");
     for file in &files {
         if let Some(kind) = kind(file)? {
-            let path = served(&web, file)?;
-            writeln!(
-                list,
-                "File {{ path: {path:?}, kind: Kind::{kind}, body: include_bytes!({file:?}) }},"
-            )
-            .map_err(io::Error::other)?;
+            let path = named(&web, file)?;
+            writeln!(list, "({path:?}, Kind::{kind}, include_bytes!({file:?})),").map_err(io::Error::other)?;
         }
     }
     list.push_str("]\n");
@@ -65,14 +62,11 @@ fn kind(file: &Path) -> io::Result<Option<&'static str>> {
     }
 }
 
-/// The path a browser asks for.
-fn served(web: &Path, file: &Path) -> io::Result<String> {
+/// Its path from the folder `web`.
+fn named(web: &Path, file: &Path) -> io::Result<String> {
     let path = file.strip_prefix(web).map_err(io::Error::other)?;
     let path = path
         .to_str()
         .ok_or_else(|| io::Error::other(format!("{}: a name that is no text", file.display())))?;
-    Ok(match path {
-        "index.html" => "/".to_owned(),
-        path => format!("/{path}"),
-    })
+    Ok(path.to_owned())
 }

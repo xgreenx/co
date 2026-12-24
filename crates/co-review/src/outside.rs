@@ -400,13 +400,14 @@ impl<'p> ChangedLines<'p> {
         let all = Line::all([patch]);
         let mut removed: HashMap<usize, Vec<&str>> = HashMap::new();
         for line in all.iter().filter(|line| !line.added) {
-            removed.entry(line.at).or_default().push(line.text);
+            removed.entry(line.head).or_default().push(line.text);
         }
         let numbers = |lines: &[Line<'_>]| -> HashSet<usize> {
             lines.iter().filter(|line| line.added).map(|line| line.at).collect()
         };
-        let added = numbers(&Line::of([patch]));
-        let moved = &numbers(&all) - &added;
+        let changed = numbers(&all);
+        let added = numbers(&Line::unmoved(all));
+        let moved = &changed - &added;
         ChangedLines { added, moved, removed }
     }
 

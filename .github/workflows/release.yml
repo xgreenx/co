@@ -1,0 +1,379 @@
+name: Release
+
+# Builds `co` for macOS on Apple's chips from every commit pushed to main, once `ci` passed it, and puts it into a
+# release: a numbered version where the push changes the number in crates/co-cli/Cargo.toml, else the latest state of
+# main, marked as a pre-release.
+on:
+  # Nothing else starts it. A tag would run the workflow file of its own commit.
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+
+env:
+  # `yes`: a version and each state of main publish themselves. `no`: a version stays a draft, which a person publishes,
+  # and a push that changes no number builds nothing.
+  PUBLISHES_ITSELF: 'no'
+  CARGO_TERM_COLOR: always
+
+jobs:
+  # A newer push stops it for a state of main, and never for a version.
+  ci:
+    name: ci
+    needs: number
+    concurrency:
+      group: release-ci-${{ needs.number.outputs.version == 'yes' && github.run_id || 'main' }}
+      cancel-in-progress: ${{ needs.number.outputs.version != 'yes' }}
+    if: needs.number.outputs.build == 'yes'
+    uses: ./.github/workflows/ci.yml
+
+  number:
+    name: The number
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 5
+    outputs:
+      # `yes` for a numbered version, `no` for a state of main.
+      version: ${{ steps.number.outputs.version }}
+      tag: ${{ steps.number.outputs.tag }}
+      # `yes` where this push leaves a program.
+      build: ${{ steps.number.outputs.build }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Look whether this push changes it
+        id: number
+        env:
+          BEFORE: ${{ github.event.before }}
+        run: |
+          number() {
+            git show "$1:crates/co-cli/Cargo.toml" | sed -nE '/^\[package\]/,/^\[/s/^version = "([^"]*)"$/\1/p'
+          }
+          git fetch --quiet --depth=1 origin "$BEFORE"
+          now=$(number HEAD) before=$(number "$BEFORE")
+          echo "the number: $before before this push, $now now"
+          [[ "$now" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          # The first run of this workflow builds the number it finds.
+          if [ "$now" = "$before" ] && git cat-file -e "$BEFORE:.github/workflows/release.yml"; then
+            { echo version=no; echo "build=$PUBLISHES_ITSELF"; echo "tag=main-${GITHUB_SHA:0:8}"; } >> "$GITHUB_OUTPUT"
+            exit
+          fi
+          newest=$(grep -m1 '^## ' CHANGELOG.md)
+          if [ "$newest" != "## $now" ]; then
+            echo "::error file=CHANGELOG.md::its newest part is '$newest', not '## $now'"
+            exit 1
+          fi
+          { echo version=yes; echo build=yes; echo "tag=$now"; } >> "$GITHUB_OUTPUT"
+
+  # GitHub gives a job up when no macOS machine takes it within 15 minutes: it ends `abandoned` or `cancelled` and hands
+  # on no output. A state of main is tried once, and a newer push stops it. A version is tried twelve times, one after
+  # the other, and nothing stops it. A try that had a machine is the last, whatever its result.
+  build:
+    name: Build
+    needs: [ci, number]
+    concurrency:
+      group: release-${{ needs.number.outputs.version == 'yes' && github.run_id || 'main' }}
+      cancel-in-progress: ${{ needs.number.outputs.version != 'yes' }}
+    runs-on: macos-15
+    timeout-minutes: 45
+    outputs: &outputs
+      machine: ${{ steps.machine.outputs.came }}
+      # Set once every step passed.
+      sha256: ${{ steps.passed.outputs.sha256 }}
+    env: &env
+      VERSION: ${{ needs.number.outputs.version }}
+      TAG: ${{ needs.number.outputs.tag }}
+      PROGRAM: co-aarch64-apple-darwin
+    steps: &steps
+      - name: Say that a machine came
+        id: machine
+        run: echo "came=yes" >> "$GITHUB_OUTPUT"
+
+      # Nothing here comes from a cache, which other runs write.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install the toolchain
+        # rust-toolchain.toml names the version.
+        run: rustup toolchain install
+
+      - name: Build the program
+        run: |
+          if [ "$VERSION" = no ]; then export CO_OF_MAIN=1; fi
+          cargo build --release --locked -p co-cli
+          mkdir "$RUNNER_TEMP/release"
+          cp target/release/co "$RUNNER_TEMP/release/$PROGRAM"
+
+      - name: Start it as somebody who downloaded it
+        run: |
+          cd "$RUNNER_TEMP/release"
+          "./$PROGRAM" --help > /dev/null
+          said=$("./$PROGRAM" --version)
+          echo "$said"
+          case "$VERSION" in
+            yes) [[ "$said" == *"$TAG"* ]] ;;
+            no) [[ "$said" == *"main at ${GITHUB_SHA:0:8}"* ]] ;;
+            *) exit 1 ;;
+          esac
+          # Without settings it names the missing file and ends with 1.
+          code=0
+          "./$PROGRAM" task list 2> "$RUNNER_TEMP/said" || code=$?
+          cat "$RUNNER_TEMP/said"
+          [ "$code" = 1 ]
+          grep -qF "no file $PROGRAM.toml" "$RUNNER_TEMP/said"
+
+      - name: Lay the licences and the text beside it
+        run: |
+          release="$RUNNER_TEMP/release"
+          cp LICENSE.md "$release"
+          python3 -I licences/licences.py aarch64-apple-darwin > "$release/co-licences.txt"
+          cd "$release"
+          shasum -a 256 "$PROGRAM" > "$PROGRAM.sha256"
+          {
+            if [ "$VERSION" = yes ]; then
+              # The newest part of the changes, without its heading.
+              awk '/^## / { part++; next } part == 1' "$GITHUB_WORKSPACE/CHANGELOG.md"
+            else
+              echo "The state of \`main\` at $GITHUB_SHA. It has no number, and is deleted once five newer ones are out."
+            fi
+          } > "$RUNNER_TEMP/notes.md"
+          mv "$RUNNER_TEMP/notes.md" .
+          ls -l
+
+      - name: Hand them on
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release
+          path: ${{ runner.temp }}/release
+          if-no-files-found: error
+          retention-days: 1
+          # A second attempt of a run replaces the first one's.
+          overwrite: true
+
+      - name: Say that every step passed
+        id: passed
+        run: echo "sha256=$(cut -d' ' -f1 "$RUNNER_TEMP/release/$PROGRAM.sha256")" >> "$GITHUB_OUTPUT"
+
+  build-second:
+    name: Build, second try
+    needs: [number, build]
+    if: ${{ !cancelled() && needs.number.outputs.version == 'yes' && contains(fromJSON('["abandoned", "cancelled"]'), needs.build.result) && !needs.build.outputs.machine }}
+    runs-on: macos-15
+    timeout-minutes: 45
+    outputs: *outputs
+    env: *env
+    steps: *steps
+
+  build-third:
+    name: Build, third try
+    needs: [number, build-second]
+    if: ${{ !cancelled() && contains(fromJSON('["abandoned", "cancelled"]'), needs.build-second.result) && !needs.build-second.outputs.machine }}
+    runs-on: macos-15
+    timeout-minutes: 45
+    outputs: *outputs
+    env: *env
+    steps: *steps
+
+  build-fourth:
+    name: Build, fourth try
+    needs: [number, build-third]
+    if: ${{ !cancelled() && contains(fromJSON('["abandoned", "cancelled"]'), needs.build-third.result) && !needs.build-third.outputs.machine }}
+    runs-on: macos-15
+    timeout-minutes: 45
+    outputs: *outputs
+    env: *env
+    steps: *steps
+
+  build-fifth:
+    name: Build, fifth try
+    needs: [number, build-fourth]
+    if: ${{ !cancelled() && contains(fromJSON('["abandoned", "cancelled"]'), needs.build-fourth.result) && !needs.build-fourth.outputs.machine }}
+    runs-on: macos-15
+    timeout-minutes: 45
+    outputs: *outputs
+    env: *env
+    steps: *steps
+
+  build-sixth:
+    name: Build, sixth try
+    needs: [number, build-fifth]
+    if: ${{ !cancelled() && contains(fromJSON('["abandoned", "cancelled"]'), needs.build-fifth.result) && !needs.build-fifth.outputs.machine }}
+    runs-on: macos-15
+    timeout-minutes: 45
+    outputs: *outputs
+    env: *env
+    steps: *steps
+
+  build-seventh:
+    name: Build, seventh try
+    needs: [number, build-sixth]
+    if: ${{ !cancelled() && contains(fromJSON('["abandoned", "cancelled"]'), needs.build-sixth.result) && !needs.build-sixth.outputs.machine }}
+    runs-on: macos-15
+    timeout-minutes: 45
+    outputs: *outputs
+    env: *env
+    steps: *steps
+
+  build-eighth:
+    name: Build, eighth try
+    needs: [number, build-seventh]
+    if: ${{ !cancelled() && contains(fromJSON('["abandoned", "cancelled"]'), needs.build-seventh.result) && !needs.build-seventh.outputs.machine }}
+    runs-on: macos-15
+    timeout-minutes: 45
+    outputs: *outputs
+    env: *env
+    steps: *steps
+
+  build-ninth:
+    name: Build, ninth try
+    needs: [number, build-eighth]
+    if: ${{ !cancelled() && contains(fromJSON('["abandoned", "cancelled"]'), needs.build-eighth.result) && !needs.build-eighth.outputs.machine }}
+    runs-on: macos-15
+    timeout-minutes: 45
+    outputs: *outputs
+    env: *env
+    steps: *steps
+
+  build-tenth:
+    name: Build, tenth try
+    needs: [number, build-ninth]
+    if: ${{ !cancelled() && contains(fromJSON('["abandoned", "cancelled"]'), needs.build-ninth.result) && !needs.build-ninth.outputs.machine }}
+    runs-on: macos-15
+    timeout-minutes: 45
+    outputs: *outputs
+    env: *env
+    steps: *steps
+
+  build-eleventh:
+    name: Build, eleventh try
+    needs: [number, build-tenth]
+    if: ${{ !cancelled() && contains(fromJSON('["abandoned", "cancelled"]'), needs.build-tenth.result) && !needs.build-tenth.outputs.machine }}
+    runs-on: macos-15
+    timeout-minutes: 45
+    outputs: *outputs
+    env: *env
+    steps: *steps
+
+  build-twelfth:
+    name: Build, twelfth try
+    needs: [number, build-eleventh]
+    if: ${{ !cancelled() && contains(fromJSON('["abandoned", "cancelled"]'), needs.build-eleventh.result) && !needs.build-eleventh.outputs.machine }}
+    runs-on: macos-15
+    timeout-minutes: 45
+    outputs: *outputs
+    env: *env
+    steps: *steps
+
+  # The one job that may write and sign. It checks nothing out and starts no file of the build.
+  # GitHub answers it 404 where a workflow file changed on main while a version waited for its machine. No second attempt
+  # helps then: the version needs a new number.
+  publish:
+    name: Publish
+    needs: [ci, number, build, build-second, build-third, build-fourth, build-fifth, build-sixth, build-seventh, build-eighth, build-ninth, build-tenth, build-eleventh, build-twelfth]
+    if: ${{ !cancelled() && needs.ci.result == 'success' && join(needs.*.outputs.sha256, '') != '' }}
+    concurrency:
+      # Of the states of main one is published at a time; a version waits for nothing.
+      group: publish-${{ needs.number.outputs.version == 'yes' && github.run_id || 'main' }}
+      cancel-in-progress: false
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 10
+    permissions:
+      # The release and its tag.
+      contents: write
+      # The signed record of the build.
+      id-token: write
+      attestations: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      VERSION: ${{ needs.number.outputs.version }}
+      TAG: ${{ needs.number.outputs.tag }}
+      SHA256: ${{ join(needs.*.outputs.sha256, '') }}
+      PROGRAM: co-aarch64-apple-darwin
+    steps:
+      - name: Take the files
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release
+          path: release
+
+      - name: Compare them with what the build handed on
+        working-directory: release
+        run: |
+          echo "$SHA256  $PROGRAM" | sha256sum -c -
+          [ "$(cat "$PROGRAM.sha256")" = "$SHA256  $PROGRAM" ]
+
+      - name: Sign the record of the build
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: |
+            release/${{ env.PROGRAM }}
+            release/co-licences.txt
+
+      - name: Make a draft
+        working-directory: release
+        run: |
+          # An earlier attempt of this run may have left its draft. A release that is out is never touched.
+          if draft=$(gh release view "$TAG" --json isDraft --jq .isDraft 2> /dev/null); then
+            if [ "$draft" != true ]; then
+              echo "::error::$TAG is out already"
+              exit 1
+            fi
+            gh release delete "$TAG" --yes
+          fi
+          # A tag that stands already would win over `--target`.
+          tags=$(gh api "repos/$GH_REPO/git/matching-refs/tags/$TAG" --jq '.[].ref')
+          if grep -qxF "refs/tags/$TAG" <<< "$tags"; then
+            echo "::error::the tag $TAG stands already"
+            exit 1
+          fi
+          if [ "$VERSION" = yes ]; then
+            # From what this job knows itself: people copy these lines.
+            {
+              echo '**The lines of your pin**'
+              echo
+              echo '```toml'
+              echo "co-cli = { git = \"$GITHUB_SERVER_URL/$GITHUB_REPOSITORY\", rev = \"$GITHUB_SHA\" }"
+              echo
+              echo '[package.metadata.co]'
+              echo "version = \"$TAG\""
+              echo "commit = \"$GITHUB_SHA\""
+              echo "sha256.${PROGRAM#co-} = \"$SHA256\""
+              echo '```'
+            } >> notes.md
+            kind=(--title "$TAG")
+          else
+            kind=(--prerelease --title "main, $(date -u '+%-d %B %H:%M'), ${GITHUB_SHA:0:8}")
+          fi
+          gh release create "$TAG" --draft --target "$GITHUB_SHA" --notes-file notes.md "${kind[@]}" \
+            "$PROGRAM" "$PROGRAM.sha256" LICENSE.md co-licences.txt
+
+      - name: Publish it
+        run: |
+          if [ "$PUBLISHES_ITSELF" = yes ]; then
+            gh release edit "$TAG" --draft=false
+          else
+            echo "$TAG stays a draft until a person publishes it" | tee -a "$GITHUB_STEP_SUMMARY"
+          fi
+
+      - name: Delete the states of main but the last five
+        if: needs.number.outputs.version == 'no'
+        run: |
+          gh release list --limit 100 --json tagName,isDraft,createdAt --jq '
+              [.[] | select(.tagName | test("^main-[0-9a-f]{8}$"))] | sort_by(.createdAt) | reverse | .[5:][]
+              | "\(.tagName) \(.isDraft)"' |
+            while read -r tag draft; do
+              # A draft has no tag yet.
+              if [ "$draft" = true ]; then
+                gh release delete "$tag" --yes
+              else
+                gh release delete "$tag" --yes --cleanup-tag
+              fi
+            done
