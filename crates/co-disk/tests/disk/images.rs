@@ -8,12 +8,21 @@ use co_disk::{Disk, KindName, Ran, Run, RunLog, Users};
 use crate::Home;
 
 /// The images Docker holds, a line for each as `docker image inspect` prints it.
-const IMAGES: &str = r#"{"Id":"sha256:aa","RepoTags":[],"RepoDigests":["postgres@sha256:aa"],"Size":400}
-{"Id":"sha256:bb","RepoTags":["postgres:18"],"RepoDigests":["postgres@sha256:bb"],"Size":300}
-{"Id":"sha256:cc","RepoTags":[],"RepoDigests":["postgres@sha256:cc"],"Size":200}
-{"Id":"sha256:dd","RepoTags":["engine:1"],"RepoDigests":["engine@sha256:dd"],"Size":100}
-{"Id":"sha256:ee","RepoTags":[],"Size":50}
+const IMAGES: &str = r#"{"Id":"sha256:aa","RepoTags":[],"RepoDigests":["postgres@sha256:aa"]}
+{"Id":"sha256:bb","RepoTags":["postgres:18"],"RepoDigests":["postgres@sha256:bb"]}
+{"Id":"sha256:cc","RepoTags":[],"RepoDigests":["postgres@sha256:cc"]}
+{"Id":"sha256:dd","RepoTags":["engine:1"],"RepoDigests":["engine@sha256:dd"]}
+{"Id":"sha256:ee","RepoTags":[]}
 "#;
+
+/// Their sizes, as `docker image ls` prints them: one of two names twice.
+const SIZES: &str = "sha256:aa 3.61GB
+sha256:bb 441MB
+sha256:bb 441MB
+sha256:cc 28.5kB
+sha256:dd 132MB
+sha256:ee 0B
+";
 
 /// A Docker with those images, one container made from the second, and a registry that lost the third.
 #[derive(Default)]
@@ -29,9 +38,7 @@ impl CommandRunner for Docker {
             "lsof -nP -w -Fpcn" => (0, "p1\ncinit\nn/\n"),
             "docker ps --all --quiet --no-trunc" => (0, "c1\n"),
             "docker inspect --format {{.Image}} {{json .Mounts}} c1" => (0, "sha256:bb []\n"),
-            "docker image ls --quiet --no-trunc" => {
-                (0, "sha256:aa\nsha256:bb\nsha256:bb\nsha256:cc\nsha256:dd\nsha256:ee\n")
-            }
+            "docker image ls --no-trunc --format {{.ID}} {{.Size}}" => (0, SIZES),
             "docker image inspect --format {{json .}} sha256:aa sha256:bb sha256:cc sha256:dd sha256:ee" => (0, IMAGES),
             "docker manifest inspect postgres@sha256:aa" => (0, "{}"),
             "docker manifest inspect postgres@sha256:cc" => (1, ""),
@@ -52,7 +59,7 @@ impl CommandRunner for Docker {
     }
 }
 
-/// Breaks: remove one that a container was made from, one the settings do not name, or one no registry confirms; or let
+/// Breaks: count the download for the size; remove one that a container was made from, one the settings do not name, or one no registry confirms; or let
 /// Docker remove its parents too.
 #[test]
 fn an_image_goes_only_where_its_registry_holds_it_and_no_container_was_made_from_it() {
@@ -74,7 +81,10 @@ fn an_image_goes_only_where_its_registry_holds_it_and_no_container_was_made_from
         .iter()
         .map(|image| (image.name.as_str(), image.bytes))
         .collect();
-    assert_eq!(goes, [("postgres@sha256:aa", 400), ("postgres@sha256:cc", 200)]);
+    assert_eq!(
+        goes,
+        [("postgres@sha256:aa", 3_610_000_000), ("postgres@sha256:cc", 28_500)]
+    );
     let stays: Vec<_> = seen
         .stays
         .iter()
@@ -101,7 +111,7 @@ fn an_image_goes_only_where_its_registry_holds_it_and_no_container_was_made_from
     let Ran { went, stays, .. } = log.last().expect("the log").expect("a run");
     assert_eq!(
         (went[0].kind, went[0].things, went[0].bytes),
-        (KindName::Images, 1, 400)
+        (KindName::Images, 1, 3_610_000_000)
     );
     assert_eq!(stays[0].stay.why, "its registry does not confirm that it holds it");
     let removed = docker.removed.into_inner().expect("no call failed");

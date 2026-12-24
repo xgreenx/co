@@ -128,11 +128,12 @@ impl Run<'_> {
         if !images.is_held(&image) {
             return Ok(Some("its registry does not confirm that it holds it".to_owned()));
         }
-        let name = image.name().to_owned();
-        self.log.add(&Record::Removes { image: name.clone() })?;
+        self.log.add(&Record::Removes {
+            image: image.name.clone(),
+        })?;
         images.remove(&image).map_err(io::Error::other)?;
         self.log.add(&Record::Removed {
-            image: name,
+            image: image.name,
             bytes: image.size,
         })?;
         Ok(None)
