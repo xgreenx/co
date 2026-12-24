@@ -112,8 +112,7 @@ impl From<ChangeError> for Refusal {
     }
 }
 
-/// The fetch that brings a since-read's commits into the clone: the reviewer's last head, the PR's head, the base tip
-/// and the one the last verdict was given on.
+/// The fetch that brings commits a read needs into the clone.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Fetch {
     clone: PathBuf,
@@ -152,14 +151,13 @@ impl SinceRead<'_> {
         match why {
             ChangeError::Missing { .. } | ChangeError::NoMergeBase { .. } => SinceError::Unfetched {
                 why,
-                fetch: Box::new(Fetch {
-                    clone: clone.path.clone(),
-                    commits: [self.since, self.head, self.base_sha]
-                        .into_iter()
-                        .chain(self.read_on.filter(|read_on| *read_on != self.base_sha))
-                        .map(str::to_owned)
-                        .collect(),
-                }),
+                fetch: Box::new(
+                    clone.fetch(
+                        [self.since, self.head, self.base_sha]
+                            .into_iter()
+                            .chain(self.read_on.filter(|read_on| *read_on != self.base_sha)),
+                    ),
+                ),
             },
             other => SinceError::Change(other),
         }
@@ -225,6 +223,14 @@ impl Checkout {
         Ok(String::from_utf8_lossy(&done.stdout).into_owned())
     }
 
+    /// The fetch that brings `commits` here.
+    pub fn fetch<'c>(&self, commits: impl IntoIterator<Item = &'c str>) -> Fetch {
+        Fetch {
+            clone: self.path.clone(),
+            commits: commits.into_iter().map(str::to_owned).collect(),
+        }
+    }
+
     /// The full sha `commit` names; refused when the clone lacks it.
     pub fn resolve(&self, commit: &str) -> Result<String, ChangeError> {
         let named = format!("{commit}^{{commit}}");
@@ -264,15 +270,7 @@ impl Checkout {
 
     /// `base..head` at its real paths, from a [`Borrowed`] repository, so every member measures one size.
     pub fn tree_diff(&self, base: &str, head: &str) -> Result<Vec<u8>, ChangeError> {
-        let env = Checkout::literal();
-        let mut commits = Vec::new();
-        for rev in [base, head] {
-            let named = format!("{rev}^{{commit}}");
-            let done = self
-                .git(&["rev-parse", "--verify", "--end-of-options", &named], env.clone())?
-                .checked()?;
-            commits.push(String::from_utf8_lossy(&done.stdout).trim().to_owned());
-        }
+        let commits = [self.resolve(base)?, self.resolve(head)?];
         self.bring(&commits[0], &commits[1])?.checked()?;
         self.borrowed()?.checkout().copy_diff(&commits)
     }
