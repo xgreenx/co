@@ -54,7 +54,7 @@ impl WordMail {
             Err(why) => return Worded::Refused(why.to_string()),
         };
         if let Word::Answer { .. } = word {
-            self.room.moved(Part::Answers);
+            let _untold = Part::Answers;
         }
         let done = self.changes().apply(&said);
         let answer = match &done {
