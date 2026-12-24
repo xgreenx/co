@@ -465,7 +465,7 @@ impl Questioning {
             .iter()
             .map(|advice| (named(&advice.by), advice.words.clone()))
             .collect();
-        advised.push((by.name.to_string(), advice.clone()));
+        advised.push((named(by.member.as_str()), advice.clone()));
         let put = Put {
             question: &open.question,
             asker: scene.directory().label(&open.question.asker),
@@ -777,7 +777,7 @@ impl Answer<AskRoute> for Questioning {
             let question = asked(mailroom.questions().next());
             let put = Put {
                 question: &question,
-                asker: by.name.as_str(),
+                asker: scene.directory().label(asker),
                 to: &to,
                 advice: &[],
             };
