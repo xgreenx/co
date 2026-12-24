@@ -174,6 +174,7 @@ impl Said {
             staff: Arc::clone(&self.page.days.staff),
             screens: Arc::clone(&self.page.days.screens),
             clock: Arc::new(SystemClock),
+            build: Build::compiled(),
         };
         let items = route.serve(()).expect("what waits").items;
         items.into_iter().find(|item| item.n == n).expect("the item")
