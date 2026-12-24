@@ -17,19 +17,52 @@ test('it says how merging by itself stands and what is on hold', async ({ compan
   await expect(view(page)).toContainText('lead-1 turned it on, ')
   await expect(view(page).getByRole('heading', { name: 'On hold: 3' })).toBeVisible()
   const held = view(page).getByRole('listitem').first()
-  await expect(held.getByRole('link', { name: 'Pull request 31 of site' })).toHaveAttribute('href', 'https://github.com/acme/site/pull/31')
+  await expect(held.getByRole('link', { name: 'Print the menu for summer' })).toHaveAttribute('href', 'https://github.com/acme/site/pull/31')
   await expect(held).toContainText('The menu shows last year\'s prices.')
-  await expect(held).toContainText('Held by dev-1 since ')
+  await expect(held).toContainText('31 of site, held by dev-1 since ')
   await expect(view(page)).toContainText('1 of them kept off this page')
   await expect(view(page).getByRole('heading', { name: 'Merges by itself, last 7 days' })).toBeVisible()
   const merged = view(page).getByRole('listitem').filter({ hasText: 'Merged ' })
   await expect(merged).toContainText(' by acme-merger as 5555555.')
   await expect(merged.getByRole('link', { name: '5555555' })).toHaveAttribute('href', `https://github.com/acme/site/commit/${'5'.repeat(40)}`)
-  await expect(merged).toContainText('Approved by rev-1 and lead-1')
+  await expect(merged).toContainText('28 of site, approved by rev-1 and lead-1')
   await expect(view(page)).toContainText('Didn’t merge, ')
   await expect(view(page)).toContainText('GitHub asks for one more approval.')
   expect(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth)).toBe(false)
   await page.screenshot({ path: info.outputPath('merges.png'), fullPage: true })
+})
+
+// Breaks: draw the list once the titles are there; drop a title when the next read fails; or leave a request without a
+// title without a link.
+test('the list never waits for the titles, and keeps them when a read fails', async ({ company, page }) => {
+  const told = Promise.withResolvers<void>()
+  company.held['page.merge_titles'] = told.promise
+  await company.open('/#merges')
+  const held = view(page).getByRole('listitem').first()
+  await expect(held.getByRole('link', { name: 'Pull request 31 of site' })).toBeVisible()
+  await expect(held).toContainText('Held by dev-1 since ')
+  told.resolve()
+  const titled = view(page).getByRole('link', { name: 'Print the menu for summer' })
+  await expect(titled).toBeVisible()
+  await expect(view(page).getByRole('link', { name: 'Pull request 34 of site' })).toBeVisible()
+  delete company.answers['page.merge_titles']
+  says(company, { hidden: 1 })
+  const failed = page.waitForResponse('**/answers/page.merge_titles')
+  company.move('waits')
+  expect((await failed).status()).toBe(503)
+  await expect(view(page).getByRole('heading', { name: 'On hold: 3' })).toBeVisible()
+  await expect(titled).toBeVisible()
+})
+
+// Break: keep the titles whatever the page forgets.
+test('a title goes once what may be shown has changed', async ({ company, page }) => {
+  await company.open('/#merges')
+  const titled = view(page).getByRole('link', { name: 'Print the menu for summer' })
+  await expect(titled).toBeVisible()
+  delete company.answers['page.merge_titles']
+  company.move('unnamed')
+  await expect(view(page).getByRole('link', { name: 'Pull request 31 of site' })).toBeVisible()
+  await expect(titled).toHaveCount(0)
 })
 
 // Break: keep a gap only below a text or a list, and two headings stick together.
