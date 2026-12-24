@@ -26,7 +26,7 @@ impl Office {
         Ok(ReleasedTasks(OpenTasks {
             store: Arc::clone(self.company.shared().reading()),
             staff: Arc::clone(&now.staff),
-            questions: Arc::clone(&now.room),
+            questions: now.room.clone(),
             screens: Arc::new(screens),
             build,
             written: Written::default(),
