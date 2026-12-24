@@ -1,0 +1,6 @@
+[
+  {"name": "search", "description": "Lines of the sources that hold a text, in any case. Each is numbered, and says repository, path:line: text. Without a repository, all of them. Search with few words, and again with others.", "inputSchema": {"type": "object", "properties": {"text": {"type": "string"}, "repository": {"type": "string"}, "path": {"type": "string", "description": "a folder or file"}}, "required": ["text"], "additionalProperties": false}},
+  {"name": "read", "description": "A file of a source, up to 400 lines from start, each with its number, or a folder's entries. An empty path lists what is open.", "inputSchema": {"type": "object", "properties": {"repository": {"type": "string"}, "path": {"type": "string"}, "start": {"type": "integer"}}, "required": ["repository", "path"], "additionalProperties": false}},
+  {"name": "pulls", "description": "Pull requests whose repository or title hold every word given, newest first, each numbered, with its state; all of them without words.", "inputSchema": {"type": "object", "properties": {"words": {"type": "string"}}, "additionalProperties": false}},
+  {"name": "page", "description": "One of the pages the question lists, each line with its number.", "inputSchema": {"type": "object", "properties": {"name": {"type": "string"}}, "required": ["name"], "additionalProperties": false}}
+]
