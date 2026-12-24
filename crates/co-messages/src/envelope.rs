@@ -10,7 +10,8 @@ use std::time::Duration;
 
 use co_core::daemon::Route;
 use co_core::{
-    At, CompanySession, HookRoom, MemberName, PANEL, PassedOver, PullRequestRef, QuestionId, RunRef, WATCHER, WordId,
+    At, ChatTaskId, CompanySession, HookRoom, MemberName, PANEL, PassedOver, PullRequestRef, QuestionId, RunRef,
+    WATCHER, WordId,
 };
 use co_session::session::SessionId;
 use co_store::publish::Stall;
@@ -24,7 +25,7 @@ use crate::msg::decisions::LogEnd;
 use crate::msg::shown::Shown;
 
 /// Who sends a message. On the wire it is the log's text: the member's session, `co-watch`, [`PANEL`] or the number of
-/// the owner's word.
+/// the owner's word or of a chat's task.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(try_from = "String", into = "String")]
 pub enum Sender {
@@ -36,9 +37,12 @@ pub enum Sender {
     Panel,
     /// The owner, with this word from the page.
     Owner(WordId),
+    /// Somebody in a chat, with this task.
+    Chat(ChatTaskId),
 }
 
-/// A text that is no sender: neither a member's session, the watcher's name, the panel's nor a word's number.
+/// A text that is no sender: neither a member's session, the watcher's name, the panel's nor the number of a word or a
+/// chat's task.
 #[derive(Debug, Error)]
 #[error("{0:?} is no sender: a member's session such as local_0123, {WATCHER} or {PANEL}")]
 pub struct SenderError(String);
@@ -53,6 +57,7 @@ impl FromStr for Sender {
             text => text
                 .parse()
                 .map(Sender::Owner)
+                .or_else(|_| text.parse().map(Sender::Chat))
                 .or_else(|_| text.parse().map(Sender::Member))
                 .map_err(|_| SenderError(text.to_owned())),
         }
@@ -74,6 +79,7 @@ impl fmt::Display for Sender {
             Sender::Watcher => f.write_str(WATCHER),
             Sender::Panel => f.write_str(&PANEL),
             Sender::Owner(word) => word.fmt(f),
+            Sender::Chat(task) => task.fmt(f),
         }
     }
 }
@@ -304,15 +310,6 @@ pub struct Arrived {
     pub unread: u32,
 }
 
-/// One member's unread count.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Unread {
-    /// The member.
-    pub name: MemberName,
-    /// Its unread messages.
-    pub count: u32,
-}
-
 /// One member's messages a ring is due for, by id alone.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Due {
@@ -364,16 +361,6 @@ pub struct InboxAsk {
     pub all: bool,
     /// Only messages numbered above this one, so a caller that saw up to it reads only what came after.
     pub after: Option<MessageId>,
-}
-
-/// `msg.whoami`: the member the daemon takes the caller for, and the session it asks in.
-pub struct WhoamiRoute;
-
-impl Route for WhoamiRoute {
-    const NAME: &'static str = "msg.whoami";
-    type Ask = ();
-    type Answer = Asking;
-    const WRITES: bool = false;
 }
 
 /// The member a request comes from, and the session it asks in.
@@ -504,16 +491,6 @@ pub struct Posted {
     /// The decisions log and how much of it the answer read; none while there is none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub decisions: Option<LogEnd>,
-}
-
-/// `msg.unread`: the named members' unread counts.
-pub struct UnreadRoute;
-
-impl Route for UnreadRoute {
-    const NAME: &'static str = "msg.unread";
-    type Ask = Vec<MemberName>;
-    type Answer = Vec<Unread>;
-    const WRITES: bool = false;
 }
 
 /// How many records the daemon's mailroom has appended: it rises on every append, a read mark and a delivery too, so

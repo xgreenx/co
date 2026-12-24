@@ -4,7 +4,7 @@
 
 use std::collections::BTreeSet;
 use std::fmt::Display;
-use std::fs::{self, File, TryLockError};
+use std::fs::{self, File};
 use std::io::{self, BufRead, BufReader, Read as _, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
@@ -25,6 +25,7 @@ use co_staff::doorbell::Doorbell;
 use co_staff::wake::{Resume, WAKE_DEADLINE};
 use co_store::roster::{self, Directory, Roster};
 use co_store::store::{CURRENT, Store};
+use co_sys::FileLock;
 use co_watch::ring::{Cuts, Ports, Processes, RingState, Ringer, Staff, Staffed};
 use co_watch::ringing::Ringing;
 use co_watch::state::StateError;
@@ -112,17 +113,13 @@ impl Ring {
         Ok(Store::company(&main, &config.approvals, System::default()))
     }
 
-    /// `home`'s ring lock, held while the returned file is open.
-    fn lock(home: &Home) -> Result<File, Refusal> {
+    /// `home`'s ring lock, held until the returned lock goes.
+    fn lock(home: &Home) -> Result<FileLock, Refusal> {
         let path = home.watcher().join(LOCK);
         let refused = |e: &dyn Display| Refusal::new(format!("co msg ring: {}: {e}", path.display()));
         fs::create_dir_all(home.watcher()).map_err(|e| refused(&e))?;
-        let lock = File::create(&path).map_err(|e| refused(&e))?;
-        match lock.try_lock() {
-            Ok(()) => Ok(lock),
-            Err(TryLockError::WouldBlock) => Err(refused(&"another `co msg ring` holds it")),
-            Err(TryLockError::Error(e)) => Err(refused(&e)),
-        }
+        let lock = FileLock::try_open(&path).map_err(|e| refused(&e))?;
+        lock.ok_or_else(|| refused(&"another `co msg ring` holds it"))
     }
 }
 

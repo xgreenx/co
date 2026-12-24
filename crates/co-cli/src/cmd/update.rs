@@ -8,7 +8,7 @@ use std::convert::Infallible;
 use std::env;
 use std::ffi::OsString;
 use std::fmt;
-use std::fs::{self, OpenOptions, TryLockError};
+use std::fs::{self, OpenOptions};
 use std::io::{self, Write};
 use std::os::unix::fs::symlink;
 use std::os::unix::process::CommandExt;
@@ -26,7 +26,7 @@ use co_github::github::checkout::ORIGIN_MAIN;
 use co_github::{Ancestry, GitHub, Holds};
 use co_messages::queue::QueueCheck;
 use co_store::store::Store;
-use co_sys::{Bytes, FreeSpace as _};
+use co_sys::{Bytes, FileLock, FreeSpace as _};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use thiserror::Error;
@@ -537,20 +537,13 @@ impl Update<'_> {
         let bin = self.checkout.join("bin");
         let path = bin.join(LOCK);
         let unlocked = |e: io::Error| Stop::new(None, Step::Other, format!("{}: {e}", path.display()));
-        let lock = OpenOptions::new()
-            .create(true)
-            .truncate(false)
-            .write(true)
-            .open(&path)
-            .map_err(unlocked)?;
-        match lock.try_lock() {
-            Ok(()) => {}
-            Err(TryLockError::WouldBlock) => {
+        let lock = match FileLock::try_open(&path).map_err(unlocked)? {
+            Some(lock) => lock,
+            None => {
                 writeln!(out, "co update: waiting for the update that runs").ok();
-                lock.lock().map_err(unlocked)?;
+                FileLock::open(&path).map_err(unlocked)?
             }
-            Err(TryLockError::Error(e)) => return Err(unlocked(e)),
-        }
+        };
         let mut sources = self.sources()?;
         let mut tree = sources.tree.clone();
         let mut binary = bin.join(tree.binary());

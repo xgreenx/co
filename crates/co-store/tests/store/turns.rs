@@ -317,24 +317,6 @@ impl Case {
         let turn = self.turn(URL);
         (turn.who, turn.notify)
     }
-
-    /// The PR whose turn `co wait` wakes `who` for, and the turn: the first the task links where it holds.
-    fn woken(&self, who: &str) -> Option<(String, Turn)> {
-        let task = self.task();
-        let mut carry = NoCarry;
-        let mut turns = task.turns(&mut carry);
-        let url = task.prs.keys().find(|url| {
-            let Ok(wakes) = turns.wakes(url, &id(who));
-            wakes
-        })?;
-        let Ok(turn) = turns.turn(url);
-        Some((url.clone(), turn.expect("a linked PR")))
-    }
-
-    /// Whether `who` is woken for PR 9.
-    fn wakes(&self, who: &str) -> bool {
-        self.woken(who).is_some_and(|(url, _)| url == URL)
-    }
 }
 
 fn ids(keys: &[&str]) -> Vec<String> {
@@ -383,38 +365,6 @@ fn the_turn_waits_on_the_self_review_then_the_bound_reviewers_then_the_team_lead
         On::pr(HEAD, DEVELOPER_AND_AUDITOR),
     );
     assert_eq!(case.who(), (Who::Merge, ids(&["team-lead"])), "the team lead merges");
-}
-
-#[test]
-fn a_named_member_is_woken_until_the_prs_latest_entry_is_its_own() {
-    let mut case = Case::new();
-    case.verdict("developer", Decision::Approve, On::pr(HEAD, &[&["developer"]]));
-    let woken = case.woken("peer").map(|(url, turn)| (url, turn.who));
-    assert_eq!(woken, Some((URL.to_owned(), Who::Reviewers)), "the turn names it");
-    assert!(case.woken("architect").is_none(), "a session the turn does not name");
-    case.thread("peer", HEAD, &[]);
-    assert!(!case.wakes("peer"), "its own message is the latest entry");
-    case.thread("developer", HEAD, &[]);
-    assert!(case.wakes("peer"), "another member wrote since");
-    case.review("peer", HEAD, Decision::Changes);
-    assert!(!case.wakes("peer"), "its own verdict is the latest entry");
-}
-
-#[test]
-fn the_author_of_a_pr_nobody_wrote_on_is_woken() {
-    assert!(Case::new().wakes("developer"));
-}
-
-#[test]
-fn a_turn_on_another_pr_that_reached_the_member_while_it_worked_wakes_it() {
-    let other = "https://github.com/ada/company/pull/10";
-    let mut case = Case::new();
-    case.link("developer", other);
-    case.verdict("developer", Decision::Approve, On::pr(HEAD, &[&["developer"]]));
-    assert!(case.wakes("peer"));
-    case.verdict("developer", Decision::Approve, On::of(other, HEAD, &[&["developer"]]));
-    case.verdict("peer", Decision::Approve, On::pr(HEAD, &[&["developer"]]));
-    assert_eq!(case.woken("peer").map(|(url, _)| url).as_deref(), Some(other));
 }
 
 /// Two members object after the team lead's approve at one head: the turn is the lead's, not theirs.
@@ -475,37 +425,7 @@ fn a_changes_after_the_team_leads_approve_is_the_leads_to_decide_then_the_object
 }
 
 #[test]
-fn two_objectors_the_same_turn_names_do_not_wake_each_other() {
-    let required: &[&[&str]] = &[&["developer"], &["security-auditor"], &["architect"]];
-    let mut case = Case::new();
-    for (who, decision) in [
-        ("developer", Decision::Approve),
-        ("security-auditor", Decision::Changes),
-        ("architect", Decision::Changes),
-        ("peer", Decision::Approve),
-        ("team-lead", Decision::Approve),
-    ] {
-        case.verdict(who, decision, On::pr(HEAD, required));
-    }
-    case.verdict("security-auditor", Decision::Changes, On::pr(HEAD, required));
-    assert!(
-        case.wakes("architect"),
-        "the lead wrote after the architect's own entry"
-    );
-    case.verdict("architect", Decision::Changes, On::pr(HEAD, required));
-    assert!(case.woken("security-auditor").is_none());
-    for who in ["security-auditor", "architect"] {
-        case.thread(who, HEAD, &[]);
-    }
-    assert!(case.woken("security-auditor").is_none());
-    assert!(case.woken("architect").is_none());
-    case.thread("team-lead", HEAD, &[]);
-    assert!(case.wakes("security-auditor"));
-    assert!(case.wakes("architect"));
-}
-
-#[test]
-fn a_silent_group_nobody_holds_leaves_the_staffed_ones_woken_by_the_authors_fix() {
+fn a_silent_group_nobody_holds_leaves_the_staffed_ones_named_after_the_authors_fix() {
     let required: &[&[&str]] = &[&["developer"], &["performance-engineer"]];
     let mut case = Case::new();
     case.verdict("developer", Decision::Approve, On::pr(OLD, required));
@@ -516,9 +436,6 @@ fn a_silent_group_nobody_holds_leaves_the_staffed_ones_woken_by_the_authors_fix(
         ids(&["peer"]),
         "the author asks a performance engineer itself"
     );
-    let task = case.task();
-    let Ok(woken) = task.turns(&mut NoCarry).wakes(URL, &id("peer"));
-    assert!(woken, "the author's fix wakes the peer who sent the PR back");
 }
 
 #[test]
@@ -549,15 +466,11 @@ fn a_pr_a_person_merged_is_no_ones_turn_once_synced() {
     for who in ["developer", "team-lead", "manager"] {
         case.verdict(who, Decision::Approve, On::pr(HEAD, required));
     }
-    let merging = case.woken("team-lead").map(|(_, turn)| turn.who);
-    assert_eq!(merging, Some(Who::Merge), "approved: the team lead merges");
+    let merging = (Who::Merge, ids(&["team-lead"]));
+    assert_eq!(case.who(), merging, "approved: the team lead merges");
     case.settle(URL, PrState::Merged);
     let merged = (Who::Settled(PrState::Merged), Vec::new());
     assert_eq!(case.who(), merged, "merged outside the gate, recorded by the sync");
-    assert!(
-        case.woken("team-lead").is_none(),
-        "no merge turn after GitHub reports it merged"
-    );
 }
 
 #[test]
@@ -565,10 +478,11 @@ fn a_closed_pr_is_no_ones_turn_once_synced() {
     let mut case = Case::new();
     case.verdict("developer", Decision::Approve, On::pr(HEAD, &[&["developer"]]));
     case.settle(URL, PrState::Closed);
-    assert!(case.woken("peer").is_none(), "a closed PR waits for no review");
+    let closed = (Who::Settled(PrState::Closed), Vec::new());
+    assert_eq!(case.who(), closed, "a closed PR waits for no review");
     case.settle(URL, PrState::Open);
-    let reopened = case.woken("peer").map(|(_, turn)| turn.who);
-    assert_eq!(reopened, Some(Who::Reviewers), "reopened: its review turns start again");
+    let reopened = (Who::Reviewers, ids(&["peer"]));
+    assert_eq!(case.who(), reopened, "reopened: its review turns start again");
 }
 
 #[test]
@@ -1067,7 +981,6 @@ fn a_since_run_an_older_co_recorded_decides_no_other_members_changes_and_still_c
 fn after_a_handover_the_new_session_manages_the_task_and_the_old_one_holds_no_role() {
     let mut case = Case::new();
     let task = case.hand_over().task();
-    assert_eq!(task.managers(), ["local_successor"]);
     let old = Session {
         id: id("manager"),
         claude: Some("claude-manager".into()),

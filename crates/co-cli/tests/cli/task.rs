@@ -180,6 +180,20 @@ fn the_manager_adds_a_repo_and_takes_it_off() {
     assert_eq!(case.held(), [REPO]);
 }
 
+/// Break: write what the other command says, or leave it off the task's screen.
+#[test]
+fn a_task_s_screen_says_whether_a_chat_hears_of_it() {
+    let case = Case::new();
+    let screen = || case.co("manager", &["task", "show"], &[&case.staffed]).out;
+    assert!(!screen().contains("in a chat"), "{}", screen());
+    for (command, said) in [("release", "released"), ("keep-back", "kept back")] {
+        let ran = case.co("team-lead", &["task", command], &[&case.staffed]);
+        assert_eq!((ran.code, ran.err.as_str()), (Some(0), ""), "{}", ran.err);
+        assert_eq!(ran.out, format!("{} is {said}\n", case.staffed));
+        assert!(screen().contains(&format!("\nin a chat: {said}\n")), "{}", screen());
+    }
+}
+
 /// A task with no repo is refused before co runs. Break: drop `required` from `--repo`, and the run reaches the pin
 /// check.
 #[test]

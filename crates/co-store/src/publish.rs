@@ -6,7 +6,7 @@
 use std::collections::BTreeMap;
 use std::ffi::OsString;
 use std::fmt;
-use std::fs::{self, File, OpenOptions, TryLockError};
+use std::fs::{self, OpenOptions};
 use std::io;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
@@ -16,7 +16,7 @@ use std::time::{Duration, Instant};
 use co_core::company::OWNER;
 use co_core::{Done, Env, RunError};
 use co_github::{Ancestry, Holds};
-use co_sys::NewSession;
+use co_sys::{FileLock, NewSession};
 use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
@@ -371,13 +371,8 @@ pub enum PublishError {
 
 /// The publishers' lock, held: while it lives, no other publisher pushes.
 #[derive(Debug)]
-pub struct Held(File);
-
-impl Held {
-    /// Lets the lock go; closing the file would too.
-    fn unlock(self) -> io::Result<()> {
-        self.0.unlock()
-    }
+pub struct Held {
+    _lock: FileLock,
 }
 
 /// What the publisher waits on between turns: a deadline, the branch's next commit, or a hand merge.
@@ -411,16 +406,8 @@ impl<'s> Publisher<'s> {
     /// backlog.
     pub fn lock(&self) -> Result<Option<Held>, PublishError> {
         let path = self.store.own_git_folder()?.join(LOCK);
-        let lock = |source| PublishError::Lock {
-            path: path.clone(),
-            source,
-        };
-        let file = OpenOptions::new().append(true).create(true).open(&path).map_err(lock)?;
-        match file.try_lock() {
-            Ok(()) => Ok(Some(Held(file))),
-            Err(TryLockError::WouldBlock) => Ok(None),
-            Err(TryLockError::Error(source)) => Err(lock(source)),
-        }
+        let lock = FileLock::try_open(&path).map_err(|source| PublishError::Lock { path, source })?;
+        Ok(lock.map(|lock| Held { _lock: lock }))
     }
 
     /// The folder holding the branch's ref, which changes at each commit and at a hand merge.
@@ -433,10 +420,7 @@ impl<'s> Publisher<'s> {
     /// Lets `held` go, and takes the lock again when a write landed meanwhile: that write's own publisher found the
     /// lock held and left its commits to this one. None when nothing waits, or another publisher took the lock.
     pub fn release(&self, held: Held) -> Result<Option<Held>, PublishError> {
-        held.unlock().map_err(|source| PublishError::Lock {
-            path: LOCK.into(),
-            source,
-        })?;
+        drop(held);
         if self.store.unpublished()?.is_none() {
             return Ok(None);
         }
