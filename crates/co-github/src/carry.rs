@@ -59,7 +59,7 @@ pub type SharedClock = Box<dyn Fn() -> Duration + Send + Sync>;
 pub struct Known {
     root: PathBuf,
     /// Each compare of two commits, or why GitHub's list of its files is no whole one.
-    compares: Arc<Mutex<LruCache<(Repo, Sha, Sha), Compared>>>,
+    compares: Arc<Mutex<Compares>>,
 }
 
 impl Known {
@@ -267,6 +267,9 @@ struct Told {
 
 /// GitHub's answer about two commits, which stays as it is.
 type Compared = Result<Arc<Compare>, Arc<GitHubError>>;
+
+/// Each such answer by its repository, base and head, the least recently used one leaving first.
+type Compares = LruCache<(Repo, Sha, Sha), Compared>;
 
 /// A merged PR another one stood on.
 #[derive(Debug, Clone)]
