@@ -258,7 +258,10 @@ async function end(ends) {
     const why = 'This browser is signed in no more, so nothing was ended now. Sign in, then do it again.'
     return place.replaceChildren(el('h1', '', 'Nothing was ended'), el('p', 'quiet', why), again)
   }
-  place.replaceChildren(el('h1', '', ends === 'page' ? 'The page is closed' : 'Signed out'), again)
+  const undone = ends === 'page' ? 'open the page again' : 'undo it'
+  const lacks = `It isn’t written down yet, so a restart would ${undone}. It is tried again by itself.`
+  const title = el('h1', '', ends === 'page' ? 'The page is closed' : 'Signed out')
+  place.replaceChildren(title, ...(at.written ? [] : [el('p', 'quiet', lacks)]), again)
 }
 
 if (location.pathname === OUT) {

@@ -7,20 +7,20 @@ use std::sync::Arc;
 use co_core::CompanySession;
 use co_session::session::SessionId;
 use co_staff::wake::{Resume, WakeError, Woken};
-use co_store::store::Store;
+use co_store::store::ReadStore;
 use co_watch::ring::{Wake, WakeEnd, Waker};
 
 /// A down member's session resumed headless for the ringer, `co msg ring`: co-staff's [`Resume`], each wake's session
 /// flags read from the staff of `store`.
 pub struct Resumer {
     resume: Resume,
-    store: Arc<Store>,
+    store: Arc<ReadStore>,
 }
 
 impl Resumer {
     /// Wakes as `resume` runs them, each with the session flags the staff of `store` gives its member. The ringer
     /// holds the waker while it runs and each wake runs on a thread of its own, so the store is shared.
-    pub fn new(resume: Resume, store: Arc<Store>) -> Resumer {
+    pub fn new(resume: Resume, store: Arc<ReadStore>) -> Resumer {
         Resumer { resume, store }
     }
 

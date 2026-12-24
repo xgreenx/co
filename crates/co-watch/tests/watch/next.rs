@@ -632,7 +632,7 @@ fn a_second_ask_makes_no_compare() {
     };
     let carry = Arc::new(KeptCarry::new(github.clone(), known, Carry::monotonic()));
     let mut nexts = Nexts {
-        store: desk.folder.shared().clone(),
+        store: Arc::clone(desk.folder.shared().reading()),
         merge: desk.config.approvals.merge.clone(),
         github: github.clone(),
         carry: carry.clone(),
@@ -647,7 +647,7 @@ fn a_second_ask_makes_no_compare() {
         },
     };
     let queues = Queues {
-        store: desk.folder.shared().clone(),
+        store: Arc::clone(desk.folder.shared().reading()),
         carry,
         limits: StaffLimits::default(),
     };

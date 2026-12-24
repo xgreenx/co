@@ -4,7 +4,7 @@
 use co_core::company::BOARD_ACCOUNTS;
 use co_core::{At, PullRequestRef, pattern};
 use co_store::roster::Roster;
-use co_store::store::Store;
+use co_store::store::ReadStore;
 use co_store::task::{NoCarry, Task, TaskFile, Tasks, Who};
 use jiff::Timestamp;
 use regex::{Captures, Regex};
@@ -97,7 +97,7 @@ impl Question {
     }
 
     /// What waits on the owner across the open `tasks`, by project and task.
-    pub fn open(store: &Store, tasks: &[&Task]) -> Result<Vec<Question>, NeedsError> {
+    pub fn open(store: &ReadStore, tasks: &[&Task]) -> Result<Vec<Question>, NeedsError> {
         let mut questions = Vec::new();
         for task in tasks.iter().filter(|task| task.open()) {
             questions.extend(Question::of(store, task)?);
@@ -107,7 +107,7 @@ impl Question {
     }
 
     /// `task`'s open questions to the owner in its questions.md, then its open blockers addressed to the owner.
-    fn of(store: &Store, task: &Task) -> Result<Vec<Question>, NeedsError> {
+    fn of(store: &ReadStore, task: &Task) -> Result<Vec<Question>, NeedsError> {
         let project = Project::of(task);
         let text = store.text(&task.id, TaskFile::Questions)?;
         let mut questions = Vec::new();

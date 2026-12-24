@@ -6,7 +6,7 @@ use std::sync::{Arc, Mutex};
 use std::thread;
 
 use co_core::{FileStamp, TaskId, Whole as _};
-use co_store::store::{Store, StoreError};
+use co_store::store::{ReadStore, StoreError};
 use co_store::task::TaskFile;
 use jiff::Timestamp;
 
@@ -22,7 +22,7 @@ pub struct Written(Mutex<HashMap<TaskId, (FileStamp, Lines)>>);
 
 impl Written {
     /// Reads the plans of `tasks` that nobody asked for yet, side by side.
-    pub(crate) fn begin(&self, store: &Store, tasks: &[&TaskId]) {
+    pub(crate) fn begin(&self, store: &ReadStore, tasks: &[&TaskId]) {
         let known = self.0.lock().whole();
         let new: Vec<&TaskId> = tasks
             .iter()
@@ -38,13 +38,13 @@ impl Written {
     }
 
     /// The lines of the plan of `task`; none of them where the store cannot tell.
-    pub(crate) fn lines(&self, store: &Store, task: &TaskId) -> Lines {
+    pub(crate) fn lines(&self, store: &ReadStore, task: &TaskId) -> Lines {
         self.read(store, task)
             .inspect_err(|error| tracing::warn!(%task, %error, "co-page: nobody knows when the plan was written"))
             .unwrap_or_default()
     }
 
-    fn read(&self, store: &Store, task: &TaskId) -> Result<Lines, StoreError> {
+    fn read(&self, store: &ReadStore, task: &TaskId) -> Result<Lines, StoreError> {
         let path = store.root().join(task.as_str()).join(TaskFile::Plan.to_string());
         // Before the lines, so that a write between the two is read at the next ask.
         let stamp = FileStamp::of(&path).map_err(|source| StoreError::Io { path, source })?;

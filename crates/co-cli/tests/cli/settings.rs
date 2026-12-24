@@ -12,9 +12,11 @@ use co_core::daemon::{Stamp, StoreId};
 use co_core::{Acts, Build, Home};
 use co_fixtures::github::Repo;
 use co_fixtures::store::GitStore;
+use co_store::log::LogRow as _;
+use co_store::roster::{Change, FOLDER};
 use tempfile::TempDir;
 
-use crate::ran::short_home;
+use crate::ran::{Ran, short_home};
 
 type Outcome = Result<(), Box<dyn Error>>;
 
@@ -256,5 +258,79 @@ fn a_program_names_its_build_to_the_daemon() -> Outcome {
     wait.wait()?;
 
     assert_eq!(serde_json::from_str::<Stamp>(&line)?.build.as_deref(), Some(BUILD));
+    Ok(())
+}
+
+/// A company whose `approvals.toml` is empty, and the session of one member there.
+struct Unread {
+    installed: Installed,
+    home: TempDir,
+}
+
+impl Unread {
+    fn open() -> Result<Unread, Box<dyn Error>> {
+        let company = Unread {
+            installed: Installed::with(&settings("office"))?,
+            home: tempfile::tempdir()?,
+        };
+        let main = company.installed.0.path();
+        main.init("main");
+        let build = main.join("build");
+        fs::create_dir(&build)?;
+        for table in fs::read_dir(Build::compiled().path())? {
+            let table = table?;
+            if table.path().extension().is_some_and(|end| end == "toml") {
+                fs::copy(table.path(), build.join(table.file_name()))?;
+            }
+        }
+        fs::create_dir(main.join("docs"))?;
+        fs::copy(Build::compiled().path().join(Build::ORG), build.join(Build::ORG))?;
+        fs::write(build.join("approvals.toml"), "")?;
+        let hired = Change::Hired {
+            at: "2026-12-22T08:00:00+00:00".parse()?,
+            session: "local_developer".to_owned(),
+            name: "dry-developer".to_owned(),
+            role: "developer".to_owned(),
+            harness: "antigravity".to_owned(),
+        };
+        let staff = company.tasks().join(FOLDER);
+        fs::create_dir_all(&staff)?;
+        fs::write(staff.join("events.jsonl"), format!("{}\n", hired.line()?))?;
+        Ok(company)
+    }
+
+    fn tasks(&self) -> PathBuf {
+        self.installed.0.path().join(".tasks")
+    }
+
+    fn run(&self, args: &[&str]) -> Result<Ran, Box<dyn Error>> {
+        let mut co = Command::new(self.installed.program()?);
+        co.args(args)
+            .env("HOME", self.home.path())
+            .env("CLAUDE_CODE_HOST_SESSION_ID", "local_developer")
+            .env_remove("CO_STORE")
+            .current_dir(self.installed.0.path());
+        Ok(Ran::of(&mut co))
+    }
+}
+
+/// Breaks: load the approvals as the store opens to read; take the load out of `co harness run`.
+#[test]
+fn approvals_that_do_not_read_stop_a_write_and_a_harness_and_no_read() -> Outcome {
+    let company = Unread::open()?;
+
+    let read = company.run(&["harness", "usage"])?;
+    assert_eq!(read.code, Some(0), "{}", read.err);
+    assert!(read.out.contains("dry-developer"), "{}", read.out);
+
+    for stopped in [
+        ["task", "keep-back", "T-0001"].as_slice(),
+        &["harness", "run", "dry-developer"],
+    ] {
+        let ran = company.run(stopped)?;
+        assert_eq!(ran.code, Some(1), "{stopped:?}: {}", ran.out);
+        assert!(ran.err.contains("approvals.toml"), "{stopped:?}: {}", ran.err);
+    }
+    assert!(!company.tasks().join("T-0001").exists());
     Ok(())
 }

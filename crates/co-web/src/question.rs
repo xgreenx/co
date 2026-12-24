@@ -20,6 +20,7 @@ use co_page::merges::{MergeTitlesRoute, MergesRoute};
 use co_page::notes::NotesRoute;
 use co_page::roles::RolesRoute;
 use co_page::rows::RowsRoute;
+use co_page::runs::RunsRoute;
 use co_page::steps::StepsRoute;
 use co_page::switches::SwitchesRoute;
 use co_page::talk::TalkRoute;
@@ -92,13 +93,14 @@ pub(crate) struct Question {
 }
 
 /// Every one a page may ask.
-const QUESTIONS: [Question; 21] = [
+const QUESTIONS: [Question; 22] = [
     Question::whole::<TasksRoute>(),
     Question::of::<RowsRoute>(),
     Question::whole::<WaitsRoute>(),
     Question::whole::<MembersRoute>(),
     Question::whole::<MergesRoute>(),
     Question::whole::<MergeTitlesRoute>(),
+    Question::whole::<RunsRoute>(),
     Question::of::<DayRoute>(),
     Question::of::<TrafficRoute>(),
     Question::whole::<SwitchesRoute>(),
@@ -233,6 +235,7 @@ impl Fields {
             quiet: self.take("quiet")?,
             disk: self.take("disk")?,
             deploys: self.take("deploys")?,
+            runs: self.take("runs")?,
         };
         self.none().map(|()| Some(marks))
     }

@@ -21,7 +21,7 @@ impl Page {
     /// The route's answer for `task` over this company.
     fn rows(&self, task: &str) -> Result<Vec<PlanRow>, String> {
         let route = TaskPlan {
-            store: self.store(),
+            store: Arc::clone(self.store().reading()),
             staff: Arc::clone(&self.days.staff),
             screens: Arc::clone(&self.days.screens),
         };

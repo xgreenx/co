@@ -16,7 +16,7 @@ use co_messages::messages::room::Room;
 use co_messages::msg::buttons::{KeptButtons, Standing};
 use co_messages::word::{Answered, Words};
 use co_shown::{Held, Line, Screens};
-use co_store::store::Store;
+use co_store::store::ReadStore;
 use co_store::task::{Recorded, Task};
 use serde::{Deserialize, Serialize};
 
@@ -239,7 +239,7 @@ pub enum WaitingHold {
 /// The `page.waits` route's handler.
 pub struct OwnerWaits {
     /// The store, for the decisions that an answer ends.
-    pub store: Arc<Store>,
+    pub store: Arc<ReadStore>,
     /// The mailroom that holds the owner's list.
     pub room: Arc<Room>,
     /// The owner's words, for the answers to the items.

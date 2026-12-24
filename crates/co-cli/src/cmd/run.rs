@@ -15,7 +15,7 @@ use co_messages::queue::QueueCheck;
 use co_run::{End, Entry, Files, GRACE, Lane, Lanes, Out, Place, Runs, Seen, State, Stop, Turn, What};
 use co_store::called::called;
 use co_store::roster::{Directory, FOLDER, Roster};
-use co_store::store::Store;
+use co_store::store::ReadStore;
 use co_watch::kernel::Kernel;
 use co_watch::runqueue::{Asked, Said};
 use jiff::Timestamp;
@@ -123,7 +123,7 @@ impl Caller {
 
 /// The owner's stop of all work, as the staff log of the store tells it.
 struct StaffHold {
-    store: Arc<Store>,
+    store: Arc<ReadStore>,
     /// Whether the run's log says already why it waits.
     said: Cell<bool>,
 }

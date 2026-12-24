@@ -253,7 +253,7 @@ impl Serves for ListedTitles {
 
 impl Reader {
     /// Whether the page may show `pr`.
-    fn may_link(&self, pr: &PullRequestRef) -> bool {
+    pub(crate) fn may_link(&self, pr: &PullRequestRef) -> bool {
         !self.screen.names([pr.to_string().as_str()], slice::from_ref(&pr.repo))
     }
 

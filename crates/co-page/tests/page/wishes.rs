@@ -40,7 +40,7 @@ impl Page {
     fn listed(&self) -> WishList {
         WishList {
             build: Build::at(self.home.path().join("build")),
-            store: self.store(),
+            store: Arc::clone(self.store().reading()),
             staff: Arc::clone(&self.days.staff),
             screens: Arc::clone(&self.days.screens),
         }

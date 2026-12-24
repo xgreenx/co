@@ -22,7 +22,7 @@ use co_messages::messages::mailroom::{History, Mailroom};
 use co_messages::messages::record::{Awaited, AwaitedDone, AwaitedEdited, Ending, Record};
 use co_messages::messages::room::Room;
 use co_messages::msg::press::{Busy, Looks, NotPressed, Pressing};
-use co_store::store::Store;
+use co_store::store::ReadStore;
 use jiff::Timestamp;
 use tempfile::TempDir;
 
@@ -223,7 +223,7 @@ impl Page {
         Pressing {
             room: Arc::new(room),
             staff: Arc::new(Crew),
-            store: Arc::new(Store::folder(folder.path().join("store"))),
+            store: Arc::new(ReadStore::folder(folder.path().join("store"))),
             clock: Arc::new(Noon),
             acts: Arc::new(acts),
             looks: world.clone(),

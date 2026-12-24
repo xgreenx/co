@@ -20,7 +20,7 @@ use co_page::waits::button::{WaitingPress, WaitingStand};
 use co_page::waits::{OnOwner, OwnerWaits, WaitingItem};
 use co_shown::Line;
 use co_store::roster::Directory;
-use co_store::store::Store;
+use co_store::store::ReadStore;
 use jiff::Timestamp;
 
 use crate::day::{Page, at};
@@ -47,7 +47,7 @@ impl Told {
         Pressing {
             room: Arc::clone(room),
             staff: Arc::new(Nobody),
-            store: Arc::new(Store::folder(&none)),
+            store: Arc::new(ReadStore::folder(&none)),
             clock: Arc::new(Noon),
             acts: Arc::new(Acts::read(&none, false).expect("the owner does each")),
             looks: Arc::new(self),

@@ -24,7 +24,7 @@ use co_staff::wakes::Wakes;
 use co_store::called::called;
 use co_store::raised::{TaskQuestions, TellsQuestions as _};
 use co_store::roster::{Change, Directory, Hire, Proof, Quieted, Roster, Session};
-use co_store::store::Store;
+use co_store::store::{ReadStore, Store};
 use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -171,8 +171,8 @@ impl CliCommand for StaffArgs {
                     .map_err(|e| Refusal::new(format!("co staff list: {e}")))?;
                 Ok(ExitCode::SUCCESS)
             }
-            StaffArgs::Harness(HarnessCommand::Run(run)) => run.run(ctx, &checked),
-            StaffArgs::Harness(HarnessCommand::Usage(usage)) => usage.run(ctx, &checked),
+            StaffArgs::Harness(HarnessCommand::Run(run)) => run.run(ctx),
+            StaffArgs::Harness(HarnessCommand::Usage(usage)) => usage.run(ctx),
             StaffArgs::Staff(StaffCommand::Card(card)) => {
                 let company = &ctx.company;
                 let home = company.records_home()?;
@@ -180,7 +180,7 @@ impl CliCommand for StaffArgs {
                 let lines = Lines::of(company.home()?);
                 let main = company.main_checkout()?;
                 let desk = Desk {
-                    store: company.store(&checked)?,
+                    store: company.reader()?,
                     session: company.session()?,
                     build: company.build(),
                     home: &home,
@@ -243,7 +243,7 @@ impl CliCommand for StaffArgs {
 impl Company<'_> {
     /// The members of `store` and the one this session runs as; refused when it manages nothing: `what` belongs to
     /// the manager.
-    fn managing(&self, store: &Store, what: &str) -> Result<(Directory, String), Refusal> {
+    fn managing(&self, store: &ReadStore, what: &str) -> Result<(Directory, String), Refusal> {
         let session = self.session()?;
         let directory = Directory::load(store)?;
         let me = directory
@@ -462,7 +462,7 @@ impl<'w> Words<'w> {
         let company = &ctx.company;
         let store = company.store(checked)?;
         let (directory, me) = company.managing(store, what)?;
-        let hearing = company.hearing(store)?;
+        let hearing = company.hearing(store.reading())?;
         let spoken = match (&args.word, &args.body_file) {
             (Some(id), _) => {
                 let said = daemon::ask::<ShowRoute>(company.daemon()?, id, ANSWER)?;
@@ -572,11 +572,10 @@ impl<'w> Words<'w> {
 
 impl UsageArgs {
     /// Prints each harness member's limits from its launcher's record, in roster order.
-    fn run(self, ctx: &mut Context<'_>, checked: &Checked<StaffArgs>) -> Result<ExitCode, Refusal> {
+    fn run(self, ctx: &mut Context<'_>) -> Result<ExitCode, Refusal> {
         let company = &ctx.company;
         let home = company.home()?;
-        let roster =
-            Roster::of(&**company.store(checked)?).map_err(|e| Refusal::new(format!("co harness usage: {e}")))?;
+        let roster = Roster::of(&**company.reader()?).map_err(|e| Refusal::new(format!("co harness usage: {e}")))?;
         let usages: Vec<HarnessUsage<'_>> = roster
             .members()
             .iter()
@@ -604,12 +603,14 @@ impl UsageArgs {
 
 impl RunArgs {
     /// Runs the member's launcher until a signal stops it, to `128 + signum`, or a new co build reloads it, to 0.
-    fn run(self, ctx: &mut Context<'_>, checked: &Checked<StaffArgs>) -> Result<ExitCode, Refusal> {
+    fn run(self, ctx: &mut Context<'_>) -> Result<ExitCode, Refusal> {
         let refused = |e: &dyn fmt::Display| Refusal::new(format!("co harness run {}: {e}", self.member));
         let company = &ctx.company;
         let home = company.home()?;
         let build = company.build().pinned().map_err(|e| refused(&e))?;
-        let roster = Roster::of(&**company.store(checked)?).map_err(|e| refused(&e))?;
+        // An outside harness starts only while the company's settings read.
+        company.config()?;
+        let roster = Roster::of(&**company.reader()?).map_err(|e| refused(&e))?;
         let member = roster
             .member(&self.member)
             .ok_or_else(|| refused(&"no member of the staff has that name"))?;
@@ -756,7 +757,7 @@ pub struct CardArgs {
 /// live in, and whether the session is itself a watcher's wake.
 pub struct Desk<'d> {
     /// The company's store.
-    pub store: &'d Arc<Store>,
+    pub store: &'d Arc<ReadStore>,
     /// The session the card is for.
     pub session: &'d Session,
     /// The build whose `roles.toml` and `reviews.toml` say what each role's card holds.

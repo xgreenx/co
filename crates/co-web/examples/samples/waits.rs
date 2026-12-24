@@ -70,7 +70,7 @@ impl Company {
         let buttons = KeptButtons::of(Pressing {
             room: Arc::clone(room),
             staff: self.staff(),
-            store: self.store(),
+            store: Arc::clone(self.store().reading()),
             clock: Arc::new(Hand::at(NOW)?),
             acts: Arc::new(Acts::read(Path::new("no such file"), false)?),
             looks: Arc::new(Ready),
@@ -183,7 +183,7 @@ pub(crate) fn sample() -> Outcome<OnOwner> {
         clock.clone(),
     );
     let route = OwnerWaits {
-        store: company.store(),
+        store: Arc::clone(company.store().reading()),
         buttons: Some(company.buttons(&room)?),
         room,
         words: Arc::new(words),

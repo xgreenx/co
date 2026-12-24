@@ -14,7 +14,7 @@ use co_ledger::decisions::{Ledger, Moment};
 use co_messages::members::KeptStaff;
 use co_shown::{Line, Screens};
 use co_store::raised::{TaskQuestions, TellsQuestions};
-use co_store::store::Store;
+use co_store::store::ReadStore;
 use co_store::task::{Place, Step, Take, Task, TaskFile, Tasks as _};
 use co_store::{Plan, Row, unmarked};
 use indexmap::IndexMap;
@@ -119,7 +119,7 @@ pub struct Filled {
 /// The `page.tasks` route's handler.
 pub struct OpenTasks {
     /// The store, for the tasks' plans and goals.
-    pub store: Arc<Store>,
+    pub store: Arc<ReadStore>,
     /// The tasks and the members.
     pub staff: Arc<KeptStaff>,
     /// The questions asked in the tasks.

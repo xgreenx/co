@@ -12,7 +12,7 @@ use co_page::follow::{Follow, FollowRoute, Followed, Follows, Marks};
 use tempfile::TempDir;
 
 /// The parts that change outside the mailroom.
-const PARTS: [Part; 9] = [
+const PARTS: [Part; 10] = [
     Part::Store,
     Part::Staff,
     Part::Prs,
@@ -22,6 +22,7 @@ const PARTS: [Part; 9] = [
     Part::Quiet,
     Part::Disk,
     Part::Deploys,
+    Part::Runs,
 ];
 
 /// The route over a room.
@@ -75,6 +76,7 @@ fn moved(marks: Marks, part: Part) -> Marks {
         Part::Quiet => moved.quiet += 1,
         Part::Disk => moved.disk += 1,
         Part::Deploys => moved.deploys += 1,
+        Part::Runs => moved.runs += 1,
     }
     moved
 }
