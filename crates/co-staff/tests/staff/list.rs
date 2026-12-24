@@ -187,15 +187,15 @@ fn the_table_prints_a_member_a_line() -> Outcome {
     Ok(())
 }
 
-/// A member that had its name before a role was called so says why no message to that name arrives; no other line does.
-/// Break: leave the clash out of the line.
+/// A member that had its name before a role was called so says why no message to that name arrives; a member
+/// named by a role's key and every other one says nothing. Break: leave the clash out of the line, or take a key for one.
 #[test]
 fn a_member_named_as_a_role_is_called_says_so() -> Outcome {
     let staff = Staff::open()?;
     let suite = Suite::open()?;
     fs::write(
         suite.root().join("roles.toml"),
-        "[role.architect]\ncalled = \"kimi-1\"\n",
+        "[role.architect]\ncalled = \"kimi-1\"\n[role.dev-1]\n",
     )?;
     let table = staff.standings.list()?.table(&Build::at(suite.root()).role_names()?);
     let lines: Vec<&str> = table.lines().filter(|line| line.contains("role.")).collect();
