@@ -11,7 +11,7 @@ use co_store::task::Tasks as _;
 use shlex::try_quote;
 
 use super::{DecisionAdd, Whom};
-use crate::cmd::ledger::{LedgerError, Office};
+use crate::cmd::ledger::Office;
 
 /// The questions, each with its flag.
 const QUESTIONS: &str = include_str!("questions.txt");
@@ -44,7 +44,7 @@ impl fmt::Display for Asked {
 
 impl DecisionAdd {
     /// Its questions, with `words` for its words, on `ledger` as `office` reads it now.
-    pub(crate) fn asks(&self, words: &str, ledger: &Ledger, office: &Office<'_>) -> Result<Asked, LedgerError> {
+    pub(crate) fn asks(&self, words: &str, ledger: &Ledger, office: &Office<'_>) -> Result<Asked, Refusal> {
         let moment = Moment::at(office.store, office.today());
         let holding = match (&self.reach.whom, &self.task) {
             (Some(Whom::Wider(level)), _) => Some(ledger.holding_for(level, &moment)),

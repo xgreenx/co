@@ -133,7 +133,7 @@ impl Hall {
             stands: &self.daemon,
         };
         let card = CardArgs { hook, co: None };
-        Ok(card.text(&desk, CO, || Ok(PIN.to_owned()))?)
+        card.text(&desk, CO, || Ok(PIN.to_owned()))
     }
 
     /// A decision the owner took on `said`, recorded by the manager.
@@ -173,7 +173,7 @@ impl Hall {
             decisions_md: self.folder.root().join("decisions.md"),
             now: NOW.parse::<At>()?,
         };
-        match add.run(&office, &Scripted::new()).map_err(Refusal::from)? {
+        match add.run(&office, &Scripted::new())? {
             Added::Recorded(_) => Ok(()),
             Added::Asked(asked) => Err(asked.to_string().into()),
         }

@@ -1,13 +1,13 @@
 //! `co decision list`: the decisions that hold, read from the log and the plan at that moment.
 
 use clap::Args;
-use co_core::TaskId;
+use co_core::{Refusal, TaskId};
 use co_ledger::Projects;
 use co_ledger::decisions::{self, Held, Ledger, Level, Moment, RowName, WORDS_DECIDE};
 use co_store::task::Tasks as _;
 
 use super::Whom;
-use crate::cmd::ledger::{LedgerError, Office};
+use crate::cmd::ledger::Office;
 
 /// `co decision list`.
 #[derive(Debug, Args)]
@@ -25,7 +25,7 @@ pub struct DecisionList {
 
 impl DecisionList {
     /// The decisions that hold, a line each without the owner's words, then how many more there are and where.
-    pub fn run(self, office: &Office<'_>) -> Result<String, LedgerError> {
+    pub fn run(self, office: &Office<'_>) -> Result<String, Refusal> {
         let ledger = office.store.read_log(decisions::LOG.folder)?.parse::<Ledger>()?;
         let moment = Moment::at(office.store, office.today());
         let mut lines = Vec::new();

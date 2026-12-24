@@ -34,8 +34,13 @@ tempfile.workspace = true
 # yaml-rust2: the inputs a workflow's file names.
 yaml-rust2.workspace = true
 
+[features]
+# test-helpers: what only the suites call: a `Gh` with a short deadline or a short pause.
+test-helpers = []
+
 [dev-dependencies]
 co-fixtures = { workspace = true, features = ["test-helpers"] }
+co-github = { path = ".", features = ["test-helpers"] }
 
 [lints]
 workspace = true

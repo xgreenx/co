@@ -600,6 +600,73 @@ fn a_find_leaves_a_file_out_only_where_no_way_through_its_tests_shows_it() -> Ou
     Ok(())
 }
 
+/// Breaks: let `Find::shows_folder` say no always.
+#[test]
+fn a_folder_that_holds_a_closed_path_goes_to_no_command_that_goes_through_it() -> Outcome {
+    let desk = Desk::open(r#"{"permissions":{"deny":["Read(~/team/deep/.vault/**)"]}}"#)?;
+    for line in [
+        "find ~ -name .vault | xargs grep -r x",
+        "find ~ -name .vault -prune | xargs grep -r x",
+        "find ~ -name .vault -print0 | xargs -0 grep -r x",
+        "find ~ -name .vault | xargs -I{} cp -R {} /tmp/x",
+        "find ~ -name .vault | xargs tar czf /tmp/a.tgz",
+        "find ~ -name .vault | xargs rg x",
+        "find ~ -name deep | xargs grep -r x",
+        "find ~ -path '*/team/deep' | xargs grep -r x",
+        "find ~ -type d | xargs grep -r x",
+        "find ~ -type d -print -o -name src | xargs grep -r x",
+        "find ~ -maxdepth 1 -type d | xargs grep -r x",
+        "find ~ -name team -prune -o -type d | xargs grep -r x",
+        "grep -r x $(find ~ -name .vault)",
+        "grep -r x $(find ~ -type d)",
+        "for a in $(find ~ -name deep); do grep -r x $a; done",
+        "find ~ -name deep | while read a; do grep -r x $a; done",
+        "find ~ -name deep | xargs -I{} sh -c 'grep -r x {}'",
+        "bash -c 'ls'; find ~ -name deep | xargs grep -r x",
+        "cd ~/team; find . -name deep | xargs grep -r x",
+        "find ~ -name .vault | xargs timeout 5 grep -r x",
+        "find ~ -name .vault | xargs env LC_ALL=C grep -r x",
+        "find ~ -name .vault | xargs --max-args 1 grep -r x",
+        "find ~ -name .vault | xargs sudo -u me nice -n 5 grep -r x",
+        "timeout 5 find ~ -name .vault | xargs grep -r x",
+        "timeout 5 grep -r x ~/team",
+        "timeout 5 grep -r python ~/team",
+        "timeout 5 grep -rn node ~/team",
+        "timeout 5 find ~ -name bash -o -name .vault | xargs grep -r x",
+        "arch -arm64 grep -r x ~/team",
+        "watch -n 5 grep -r x ~/team",
+        "time -p grep -r x ~/team",
+        "timeout -k 1 5s env A=b grep -r x ~/team",
+        "sudo -u me tar czf /tmp/a.tgz ~/team",
+        "caffeinate -i rg --hidden x ~/team",
+    ] {
+        assert!(desk.refuses(line)?, "runs: {line}");
+    }
+    for line in [
+        "timeout 5 grep -r x ~/notes",
+        "timeout 5 grep -r python ~/notes",
+        "timeout 5 grep x ~/team/a",
+        "timeout 5 find ~/team -name src",
+        "find ~ -name .vault | xargs timeout 5 ls",
+        "find ~ -type d -name src | xargs timeout 5 grep -r x",
+        "find ~ -name .vault | xargs ls",
+        "find ~ -name .vault | xargs grep x",
+        "find ~ -name .vault | xargs du -sh",
+        "find ~ -type d -name src | xargs grep -r x",
+        "find ~/team -mindepth 1 -name deep -prune -o -name src -print | xargs grep -r x",
+        "find ~/team -name deep -prune -o -type d -name 's*' -print | xargs grep -r x",
+        "find ~ -type d -name deep | xargs grep -r --exclude-dir=.vault x",
+        "find ~ -type d -empty | xargs tar czf /tmp/a.tgz",
+        "find ~ -name deep | head; grep -r x src",
+        "find ~/notes -type d | xargs grep -r x",
+        "grep -r x $(find ~ -type d -name src)",
+        "find ~ -name deep | while read a; do echo $a; done",
+    ] {
+        assert!(!desk.refuses(line)?, "refused: {line}");
+    }
+    Ok(())
+}
+
 /// Breaks: hold a pattern against the closed path in small letters.
 #[test]
 fn a_pattern_leaves_out_the_closed_path_in_its_own_letters_alone() -> Outcome {

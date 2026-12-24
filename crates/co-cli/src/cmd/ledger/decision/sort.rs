@@ -9,7 +9,7 @@ use co_ledger::{Projects, Signature};
 use serde::Deserialize;
 
 use super::{ForRows, ReachFlags, Until, Whom};
-use crate::cmd::ledger::{LedgerError, Office};
+use crate::cmd::ledger::Office;
 use crate::cmd::msg::BodyFile;
 
 /// `co decision sort`.
@@ -63,7 +63,7 @@ enum LevelName {
 impl DecisionSort {
     /// Records each under one store lock, the caller checked as the manager first. Every refusal is named at once, and
     /// then nothing is written.
-    pub fn run(self, office: &Office<'_>) -> Result<String, LedgerError> {
+    pub fn run(self, office: &Office<'_>) -> Result<String, Refusal> {
         let sorted = self.sorted()?;
         let projects = Projects::of(office.build)?;
         let approvals = &office.config.approvals;
@@ -110,7 +110,7 @@ impl DecisionSort {
                 }
             }
             if !refused.is_empty() {
-                return Err(Refusal::new(format!("nothing is written:\n{}", refused.join("\n"))).into());
+                return Err(Refusal::new(format!("nothing is written:\n{}", refused.join("\n"))));
             }
             let mut after = log;
             for line in &lines {
@@ -151,7 +151,7 @@ impl DecisionSort {
     }
 
     /// What the flags or the file name, each line of the file read and its faults named together.
-    fn sorted(self) -> Result<Vec<Sorted>, LedgerError> {
+    fn sorted(self) -> Result<Vec<Sorted>, Refusal> {
         let Some(file) = self.file else {
             let id = self.id.ok_or_else(|| Refusal::new("name the decision: P-…"))?;
             let reach = self
@@ -185,7 +185,7 @@ impl DecisionSort {
         }
         match refused.is_empty() {
             true => Ok(sorted),
-            false => Err(Refusal::new(format!("nothing is written:\n{}", refused.join("\n"))).into()),
+            false => Err(Refusal::new(format!("nothing is written:\n{}", refused.join("\n")))),
         }
     }
 }
