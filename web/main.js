@@ -4,11 +4,11 @@ import { called, clock, el, SETTLES, style } from './dom.js'
 import { map } from './map/map.js'
 import { opens, REST, stops, walk } from './needs.js'
 import { forms } from './say/say.js'
-import { askWord, expectPress, follow, freeDisk, lately, press, pressList, read, say, wishDocker } from './source.js'
+import { askWord, expectMerges, expectPress, follow, freeDisk, lately, press, pressList, read, say, switchMerges, wishDocker } from './source.js'
 import { arrive, leave, readTo } from './visit.js'
 import { waiting } from './waiting.js'
 
-/** @import { DockerWish, Life, Marks, Parts, Routes } from './answers.js' */
+/** @import { DockerWish, Life, Marks, Parts, Routes, Switching } from './answers.js' */
 
 /** Each part, its route and the marks that move with it; the first is read first. */
 const PARTS = /** @type {const} */ ([
@@ -99,6 +99,15 @@ async function wishMachine(wish) {
   }
 }
 
+/** Turns merging by itself on or off. @param {Switching['switch']} to */
+async function switchSelf(to) {
+  try {
+    return await switchMerges(to)
+  } finally {
+    readOpened()
+  }
+}
+
 /** Deletes from the disk. A look that began before the press doesn't know of it. @param {string[]} marks */
 async function free(marks) {
   if (asked?.part === 'disk') asked.stop.abort()
@@ -130,6 +139,7 @@ const VIEWS = /** @type {const} */ ([
   ['notes', 'to-notes'],
   ['roles', 'to-roles'],
   ['wishes', 'to-wishes'],
+  ['merges', 'to-merges'],
   ['disk', 'to-disk'],
 ])
 /** A script whose style comes beside it. @template T @param {Promise<T>} script @param {string} href */
@@ -172,6 +182,7 @@ const LATER = {
     return roles(place, says)
   },
   wishes: async (place) => (await import('./wishes.js')).wishes(place),
+  merges: async (place) => (await styled(import('./merges.js'), 'merges.css')).merges(place, switchSelf, expectMerges),
   disk: async (place) => (await import('./disk.js')).disk(place, measure, free, wishMachine),
 }
 /** Those of them that were opened, `null` until their files are there. @type {Map<string, View | null>} */
@@ -613,6 +624,7 @@ async function takeDay(signal, moved = true) {
 function readOpened(opens = false) {
   if (view === 'versions') readBeside('versions', 'versions.read')
   if (view === 'notes') readBeside('notes', 'page.notes')
+  if (view === 'merges') readBeside('merges', 'page.merges')
   if (view === 'wishes') readBeside('wishes', 'page.wishes')
   if (view === 'disk' && (opens || !parts.disk || told?.disk !== diskAsked)) readBeside('disk', 'disk.look')
   if (view === 'roles' && (opens || !parts.roles || told?.staff !== staffAsked)) readBeside('roles', 'page.roles')

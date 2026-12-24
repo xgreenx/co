@@ -3,15 +3,18 @@
 
 use std::iter;
 
+use co_core::company::OWNER_WORD;
 use co_core::{MANAGER, PullRequestRef, Refusal, WATCHER};
 use co_github::{Act, Before, Seen};
 use co_store::roster::Directory;
 use thiserror::Error;
 
 use crate::answer::{Answer, Asking};
+use crate::button::Grade;
 use crate::messages::WatcherNotice;
 use crate::messages::mailroom::{Mailroom, MailroomError};
 use crate::messages::record::{MergeLine, Record, SelfMergeEnded, SelfMergeOff, SelfMergeStarted, Switch, Wake};
+use crate::msg::press::{NotPressed, Pressing};
 use crate::queue::{SelfMerge, SelfMergeRoute, SelfMergeSwitch, SelfMergeSwitchRoute};
 use crate::send::Sending;
 
@@ -179,20 +182,32 @@ impl Answer<SelfMergeSwitchRoute> for Sending {
         if switch == SelfMergeSwitch::On && !directory.is_manager(member) {
             return Err(Refusal::new("a manager alone lets merge lines merge by themselves"));
         }
-        let (by, at) = (member.to_owned(), self.clock.now().into());
-        let staged = |mailroom: &Mailroom| {
-            Ok::<_, Refusal>((
-                match (switch, mailroom.self_merge()) {
-                    (SelfMergeSwitch::On, None) => vec![Record::SelfMergeOn(Switch { by, at })],
-                    (SelfMergeSwitch::Off, Some(_)) => vec![Record::SelfMergeOff(SelfMergeOff { by, at, pr: None })],
-                    (SelfMergeSwitch::On, Some(_)) | (SelfMergeSwitch::Off, None) => Vec::new(),
-                },
-                (),
-            ))
+        let by = Switch {
+            by: member.to_owned(),
+            at: self.clock.now().into(),
         };
+        let staged = |mailroom: &Mailroom| Ok::<_, Refusal>((mailroom.self_merge_to(switch, by), ()));
         self.room
             .append(staged, |mailroom, ()| SelfMerge::of(mailroom.self_merge(), directory))
             .map_err(|e| e.or(|unlogged| Refusal::new(format!("it did not switch: {unlogged}"))))
+    }
+}
+
+impl Pressing {
+    /// The owner turns it `to`. On takes a press that counts for each act: what merges from there on, nobody presses any
+    /// more. A switch to what stands already logs nothing.
+    pub(crate) fn self_merge(&self, to: SelfMergeSwitch, grade: Grade) -> Result<(), NotPressed> {
+        if to == SelfMergeSwitch::On && !grade.is_full() {
+            return Err(NotPressed::OnTakesPasskey);
+        }
+        let by = Switch {
+            by: OWNER_WORD.to_owned(),
+            at: self.clock.now().into(),
+        };
+        let staged = |mailroom: &Mailroom| Ok::<_, NotPressed>((mailroom.self_merge_to(to, by), ()));
+        self.room
+            .append(staged, |_, ()| ())
+            .map_err(|e| e.or(NotPressed::Unlogged))
     }
 }
 

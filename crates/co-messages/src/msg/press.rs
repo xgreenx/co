@@ -84,6 +84,9 @@ pub enum NotPressed {
     /// It takes the owner's passkey, and the press came over the internet without it.
     #[error("item {0} takes your passkey")]
     Passkey(u32),
+    /// The same for letting merge lines merge by themselves.
+    #[error("turning it on takes your passkey")]
+    OnTakesPasskey,
     /// What came with the press is not the word of the owner's passkey for it.
     #[error("your passkey did not sign this press: press again")]
     Unsigned,
