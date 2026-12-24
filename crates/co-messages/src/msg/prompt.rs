@@ -143,13 +143,6 @@ impl Prompting {
         self.deliveries
             .settle(asking, Seen::In(ask.conversation.as_ref()), &self.room, now.into());
         parts.settled = parts.lap();
-        // One view of the company, read before the mailroom's lock is taken, judges the whole post.
-        let company = self.hearing.look();
-        parts.look = parts.lap();
-        let woken = company.in_wake(member);
-        parts.wake = parts.lap();
-        let kept_back = woken || company.stopped(member);
-        parts.stop = parts.lap();
         let held = self.deliveries.of(&asking.session);
         parts.delivered = parts.lap();
         let (locked, unread, mut posted) = self.room.read(|mailroom| {
@@ -171,6 +164,17 @@ impl Prompting {
         });
         parts.locking = parts.until(locked);
         parts.read = parts.lap();
+        // Most calls find nothing unread, and a stop is judged from the conversations of every member.
+        if unread.is_empty() {
+            return Ok(posted);
+        }
+        // One view of the company, read after the mailroom's lock is let go, judges the whole post.
+        let company = self.hearing.look();
+        parts.look = parts.lap();
+        let woken = company.in_wake(member);
+        parts.wake = parts.lap();
+        let kept_back = woken || company.stopped(member);
+        parts.stop = parts.lap();
         let (fresh, waiting): (Vec<Sent>, Vec<Sent>) =
             unread.into_iter().partition(|sent| !kept_back && company.heard(sent));
         // The end of a stop, a wake or a hold is no record of the log, so only the next ask finds these.
@@ -227,7 +231,7 @@ struct PostParts {
     mark: Instant,
     /// The read of the transcript for what was posted before.
     settled: Duration,
-    /// The company's members and roster, read once for the post.
+    /// The company's members and roster, read once for the post; nothing of it is asked where nothing is unread.
     look: Duration,
     /// Whether a watcher's wake of the member runs.
     wake: Duration,
