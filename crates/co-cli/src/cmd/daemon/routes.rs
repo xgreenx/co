@@ -7,6 +7,7 @@ use std::sync::{Arc, Mutex};
 use co_core::daemon::Handler;
 use co_core::{Build, Clock, LauncherRoots, Refusal, SessionRecords, StaffLimits, System, SystemClock};
 use co_disk::RunLog;
+use co_docker::OwnersMachine;
 use co_github::{Gh, KeptCarry, Known};
 use co_messages::answer::{Identify, Served};
 use co_messages::awaited;
@@ -35,7 +36,9 @@ use co_messages::msg::taken::TakenRoute;
 use co_messages::msg::traffic::Carried;
 use co_messages::msg::wait::Wait;
 use co_messages::question;
-use co_messages::queue::{GateRoute, HoldRoute, HoldsRoute, MergeLinesRoute, OpenRoute, ResolveRoute, UnholdRoute};
+use co_messages::queue::{
+    GateRoute, HoldRoute, HoldsRoute, LastMergeLinesRoute, MergeLinesRoute, OpenRoute, ResolveRoute, UnholdRoute,
+};
 use co_messages::send::Sending;
 use co_messages::server::{Limits, Server};
 use co_messages::underway::Underway;
@@ -231,7 +234,14 @@ impl<'d> Routes<'d> {
             store: Arc::clone(&self.daemon.store),
             log: self.daemon.home.state_dir(&self.daemon.id).join(RunLog::FILE),
             screens: self.screens.clone(),
+            docker: self.docker(),
         })
+    }
+
+    /// The machine that Docker runs in, for the owner's page.
+    fn docker(&self) -> Option<Arc<dyn OwnersMachine>> {
+        let desk = self.followed.docker.clone();
+        desk.map(|desk| Arc::new(desk) as Arc<dyn OwnersMachine>)
     }
 
     /// The server of every route: the messages', the company's views', GitHub's events', which tells `arrived` of
@@ -261,6 +271,7 @@ impl<'d> Routes<'d> {
                 pressing,
                 words,
                 disk: Arc::new(disk.clone()),
+                docker: self.docker(),
                 judges,
             })),
             (None, Some(door)) if self.daemon.is_copy() => Some(Takes::Words(WordsAlone {
@@ -465,6 +476,7 @@ impl<'d> Routes<'d> {
             Arc::new(Served::<ReadRoute, _>::of(reading.clone(), identify.clone())),
             Arc::new(Served::<EndedRoute, _>::of(reading.clone(), identify.clone())),
             Arc::new(Served::<MergeLinesRoute, _>::of(reading.clone(), identify.clone())),
+            Arc::new(Served::<LastMergeLinesRoute, _>::of(reading.clone(), identify.clone())),
             Arc::new(Served::<OpenRoute, _>::of(reading.clone(), identify.clone())),
             Arc::new(Served::<question::AskRoute, _>::of(
                 questioning.clone(),

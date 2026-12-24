@@ -1,5 +1,7 @@
 //! A turn: a prompt and every request until the next.
 
+use std::sync::Arc;
+
 use co_core::TaskId;
 use co_core::shell::Ran;
 use jiff::Timestamp;
@@ -7,7 +9,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::value::RawValue;
 
 use crate::json::Raw;
-use crate::refs::{MESSAGE, Sorted, VERDICT, reads_inbox, refs};
+use crate::refs::{MESSAGE, Sorted, VERDICT, Words, reads_inbox, refs};
 use crate::tokens::Tokens;
 
 /// The tools that launch a subagent.
@@ -41,10 +43,10 @@ pub struct Turn {
     pub end: Option<Timestamp>,
     /// What its prompt names.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub named: Vec<String>,
+    pub named: Vec<Arc<str>>,
     /// What its tool calls' arguments name.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub used: Vec<String>,
+    pub used: Vec<Arc<str>>,
     /// A notice started it, not a person's or a session's word.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub notice: bool,
@@ -57,10 +59,10 @@ pub struct Turn {
     /// What the requests it read name: the messages its inbox reads printed and those carried to it, its verdicts'
     /// tasks.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub asked: Option<Vec<String>>,
+    pub asked: Option<Vec<Arc<str>>>,
     /// The tasks it gave a verdict on.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub verdicts: Vec<String>,
+    pub verdicts: Vec<Arc<str>>,
     /// Its requests' tokens once it closed.
     #[serde(default, skip_serializing_if = "Tokens::is_zero")]
     pub tokens: Tokens,
@@ -93,7 +95,7 @@ impl Turn {
         Turn {
             at,
             end: at,
-            named,
+            named: named.into_iter().map(Arc::from).collect(),
             notice,
             ..Turn::default()
         }
@@ -102,10 +104,18 @@ impl Turn {
     /// A turn whose requests are already summed: a launcher's record of one.
     pub fn summed(at: Option<Timestamp>, asked: Vec<String>, tokens: Tokens) -> Turn {
         Turn {
-            asked: Some(asked),
+            asked: Some(asked.into_iter().map(Arc::from).collect()),
             tokens,
             ..Turn::new(at, Vec::new(), false)
         }
+    }
+
+    /// Holds the refs it names in `words`, so that turns naming one ref hold its text once.
+    pub(crate) fn share(&mut self, words: &mut Words) {
+        words.share(&mut self.named);
+        words.share(&mut self.used);
+        words.share(self.asked.as_deref_mut().unwrap_or_default());
+        words.share(&mut self.verdicts);
     }
 
     /// Moves its end to `at` when `at` is later.

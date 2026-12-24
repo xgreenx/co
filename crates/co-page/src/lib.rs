@@ -19,6 +19,7 @@ pub mod follow;
 pub mod history;
 pub mod link;
 pub mod look;
+pub mod machine;
 pub mod members;
 pub mod notes;
 pub mod place;

@@ -1,7 +1,10 @@
 import type { Page } from '@playwright/test'
 import type { Ready, Stand } from '../answers.js'
+import { sample } from './answers.js'
 import { type Company, expect, test } from './open.js'
 
+/** The mark of the merge on the list. */
+const MARK = (sample()['page.waits']!.items[1]!.stand as Ready).mark
 const pressed: Stand = { is: 'pressed', at: '2026-05-04T11:00:00Z', link: null }
 /** What the device below signs for the challenge `AQID`, as the page sends it. */
 const SIGNED = { number: 'CQ', told: { client: 'AQID', device: 'BQ' }, signature: '__4' }
@@ -36,7 +39,7 @@ test('a press over the internet carries what the passkey signed, asked for befor
   let open = true
   company.challenge = () => (open ? 'AQID' : undefined)
   await company.open('/#waits/2')
-  await expect.poll(() => company.challenged).toEqual([{ send: 'press', item: 2, mark: '5f1c' }])
+  await expect.poll(() => company.challenged).toEqual([{ send: 'press', item: 2, mark: MARK }])
   open = false
   await button(page).click()
   await expect(page.locator('#waits details[open]')).toContainText('It runs.')
@@ -51,7 +54,7 @@ test("a task's card asks for it before the click too", async ({ company, page })
   let open = true
   company.challenge = () => (open ? 'AQID' : undefined)
   await company.open('/#task/T-0001')
-  await expect.poll(() => company.challenged).toEqual([{ send: 'press', item: 2, mark: '5f1c' }])
+  await expect.poll(() => company.challenged).toEqual([{ send: 'press', item: 2, mark: MARK }])
   open = false
   const card = page.getByRole('dialog', { name: 'Garden shop' })
   await card.getByRole('button', { name: 'Open Needs you' }).click({ position: { x: 20, y: 12 } })
@@ -127,7 +130,7 @@ test('an item opened by hand is asked for as it opens', async ({ company, page }
   company.challenge = () => 'AQID'
   await company.open('/#waits')
   await page.locator('#waits summary', { hasText: 'Merge the calendar' }).click()
-  await expect.poll(() => company.challenged).toEqual([{ send: 'press', item: 2, mark: '5f1c' }])
+  await expect.poll(() => company.challenged).toEqual([{ send: 'press', item: 2, mark: MARK }])
 })
 
 // Break: ask again for what gave way to a newer one, and each draw asks for all that stand on the card.

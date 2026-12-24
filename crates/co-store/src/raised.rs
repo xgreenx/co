@@ -115,7 +115,7 @@ impl TaskQuestions {
 
     /// Whether `task` links a PR, no verdict was `changes` and nothing held its other moves, ended or not.
     pub fn quiet(&self, task: &Task) -> bool {
-        let changes = task.verdicts.iter().any(|v| v.body.decision == Decision::Changes);
+        let changes = task.verdicts().any(|v| v.body.decision == Decision::Changes);
         !task.prs.is_empty() && !changes && !self.raised(task).iter().any(|raised| raised.blocks)
     }
 

@@ -6,9 +6,9 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::fmt;
-use std::fs::{self, DirBuilder, File, OpenOptions};
+use std::fs::{self, File, OpenOptions};
 use std::io::{self, BufRead, BufReader, Read as _, Write as _};
-use std::os::unix::fs::{DirBuilderExt, FileExt as _};
+use std::os::unix::fs::FileExt as _;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
@@ -17,7 +17,7 @@ use co_core::details::Details;
 use co_core::{At, PullRequestRef, QuestionId, RunRef, TaskId, WATCHER, WordId};
 use co_github::Act;
 use co_store::store::CURRENT;
-use co_sys::FileLock;
+use co_sys::{FileLock, OwnFolder as _};
 use sha2::{Digest, Sha256};
 use thiserror::Error;
 
@@ -200,13 +200,8 @@ impl Mailroom {
             path: folder.to_owned(),
             source,
         };
-        DirBuilder::new()
-            .recursive(true)
-            .mode(0o700)
-            .create(folder)
-            .map_err(in_folder)?;
-        let turn = File::create(folder.join(START_LOCK)).map_err(in_folder)?;
-        turn.lock().map_err(in_folder)?;
+        folder.make_own().map_err(in_folder)?;
+        let turn = FileLock::open(&folder.join(START_LOCK)).map_err(in_folder)?;
         let own = LogFile::of(folder, CURRENT);
         if own.path.exists() {
             return Err(started());
@@ -517,6 +512,15 @@ impl Mailroom {
     pub fn merge_lines(&self, pr: &PullRequestRef) -> impl Iterator<Item = &MergeLine> {
         let lines = self.index.merging.get(pr).map(Vec::as_slice).unwrap_or_default();
         lines.iter().filter(|line| !self.answered(line.id))
+    }
+
+    /// The last merge line of each member naming `pr`, in the order sent, but for an answered one: its author's line
+    /// before it does not count again.
+    pub fn last_merge_lines(&self, pr: &PullRequestRef) -> impl Iterator<Item = &MergeLine> {
+        let lines = self.index.merging.get(pr).map(Vec::as_slice).unwrap_or_default();
+        let last = |at: usize, line: &MergeLine| lines.iter().skip(at + 1).all(|later| later.by != line.by);
+        let lasts = lines.iter().enumerate().filter(move |&(at, line)| last(at, line));
+        lasts.map(|(_, line)| line).filter(|line| !self.answered(line.id))
     }
 
     /// The holds that stand on `pr`, one a member, in the order set.
@@ -901,11 +905,7 @@ impl Writer {
             path: path.clone(),
             source,
         };
-        DirBuilder::new()
-            .recursive(true)
-            .mode(0o700)
-            .create(folder)
-            .map_err(io)?;
+        folder.make_own().map_err(io)?;
         match FileLock::try_open(&path).map_err(io)? {
             Some(lock) => Ok(Writer { _lock: lock }),
             None => Err(MailroomError::Held { path }),

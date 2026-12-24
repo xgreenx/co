@@ -635,7 +635,7 @@ impl RunArgs {
         let pin = MainHead::of(company.env(), &main).pin()?;
         let co = home.co().display().to_string();
         let text = Card::of(member, &build).map_err(|e| refused(&e))?.text(&pin, &co, true);
-        let skills = home.path().join(".claude").join("skills");
+        let skills = home.claude_skills();
         let mail = DaemonMail(company.daemon()?);
         let doorbell = Doorbell::of(home);
         let unwound = Unwound::hold().map_err(|e| refused(&e))?;

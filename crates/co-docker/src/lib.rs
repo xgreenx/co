@@ -14,5 +14,6 @@ pub use disk::{GaveBack, TRIMMER, TrimError, UNHURRIED};
 pub use holds::{Due, Hold, HoldError, Holder, Holds};
 pub use machine::{Machine, MachineError};
 pub use routes::{
-    AskExtend, AskHold, Because, DoneRoute, ExtendRoute, Held, HoldRoute, LookRoute, NoReason, NotHeld, Power, Stands,
+    AskExtend, AskHold, Because, DoneRoute, ExtendRoute, Given, Held, HoldRoute, LookRoute, NoReason, NotHeld,
+    OwnersMachine, Power, Stands, Wish,
 };

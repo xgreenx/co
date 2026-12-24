@@ -261,6 +261,15 @@ impl Desk {
         self
     }
 
+    /// The merge gate with `table` added to its approvals.toml.
+    pub(crate) fn with_merge_table(mut self, table: &str) -> Outcome<Desk> {
+        let approvals = format!("{}\n{table}", self.build.text("approvals.toml")?);
+        self.config = self
+            .config
+            .with_merge_gate(&approvals, &self.build.text("routing.toml")?)?;
+        Ok(self)
+    }
+
     /// The staffed task on a second repo, [`SECOND_REPO`].
     pub(crate) fn with_second_repo(self) -> Outcome<Desk> {
         self.write_as(

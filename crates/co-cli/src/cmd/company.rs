@@ -18,7 +18,7 @@ use co_core::daemon::ask;
 use co_core::details::Draft;
 use co_core::{
     Acts, ActsError, At, Body, CompanySession, Config, Decision, DecisionId, MANAGER, PullRequestRef, Refusal, Routing,
-    Row, SessionRecords, Sha, Subject, System, TEAM_LEAD, TaskId, Verdict,
+    Row, Sha, Subject, TEAM_LEAD, TaskId, Verdict,
 };
 use co_github::{AskAgain, Carry, Gh, Git, GitHub, GitReads, Known};
 use co_ledger::decisions::Ledger;
@@ -295,8 +295,7 @@ impl Command for ForwardArgs {
             ForwardArgs::Handover { old, new } => {
                 // The user database's home, where `co` reads its own session: `HOME` points at no records of a
                 // command's choosing.
-                let user = crate::Company::user_home()?;
-                let moved = co.handover(&old, &new, &SessionRecords(user.claude_sessions()))?;
+                let moved = co.handover(&old, &new, &crate::Company::user_records()?)?;
                 match moved.is_empty() {
                     true => out.print(format_args!("{old} manages no open task\n"))?,
                     false => out.print(moved.iter().map(|line| format!("{line}\n")).collect::<String>())?,
@@ -681,11 +680,11 @@ impl VerdictArgs {
             clone: self.clone.as_deref(),
         })?;
         let recorded = task
-            .verdicts
-            .last()
+            .verdicts()
+            .next_back()
             .ok_or_else(|| Refusal::new(format!("{} holds no verdict", task.id)))?;
-        out.print(Recorded(&recorded.body))?;
-        let times = task.verdict_times(&subject, task.member_id(&recorded.session), &recorded.body.role);
+        out.print(Recorded(recorded.body))?;
+        let times = task.verdict_times(&subject, task.member_id(recorded.session), &recorded.body.role);
         if let [.., found, _] = times.as_slice() {
             for word in &words {
                 out.print(format_args!("left open by {}\n", word.said(&task, &subject, *found)))?;
@@ -711,7 +710,7 @@ impl VerdictArgs {
         if let Some(pr) = pr.as_ref().filter(|_| at_head) {
             let asked = Asked { task: &task, pr };
             Post::landed(
-                post.answer(&asked, task.member_id(&recorded.session), &recorded.body),
+                post.answer(&asked, task.member_id(recorded.session), recorded.body),
                 format!("the answer to the ask for a review of {pr}"),
             );
         }
@@ -1184,12 +1183,7 @@ impl crate::Company<'_> {
 
     /// The program `name` the main checkout finds past the company's shims.
     fn real_tool(&self, name: &str) -> Result<PathBuf, Refusal> {
-        let main = self
-            .build()
-            .main_checkout(&System::default())
-            .map_err(|e| Refusal::new(format!("no main checkout: {e}")))?;
-        let real = self.env().clone().real();
-        Ok(real.which_real(name, &main).unwrap_or_else(|| PathBuf::from(name)))
+        Ok(self.env().real_tool(name, &self.main_checkout()?))
     }
 
     /// The GitHub a read of PR states asks: none on a `CO_STORE` folder, whose PRs GitHub does not hold.
@@ -1654,10 +1648,10 @@ impl Written<'_> {
     /// Says that the PR's developer did not hear of the `changes` just recorded, and how the writer tells it; nothing
     /// after another verdict, or the developer's own.
     fn untold(&self, out: &mut dyn Write) -> Result<(), Refusal> {
-        let Some(verdict) = self.task.verdicts.last() else {
+        let Some(verdict) = self.task.verdicts().next_back() else {
             return Ok(());
         };
-        let writer = self.task.member_id(&verdict.session);
+        let writer = self.task.member_id(verdict.session);
         let developer = self.task.developer(self.url, &self.roster.fired);
         if let Some(to) = developer.filter(|to| *to != writer && verdict.body.decision == Decision::Changes) {
             let label = self.label(to);

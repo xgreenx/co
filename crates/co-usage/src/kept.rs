@@ -6,18 +6,20 @@
 //! answer that had read every log, until it has read them all again.
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::fs::{self, DirBuilder, File, OpenOptions};
+use std::fs::{self, File, OpenOptions};
 use std::io::{self, BufWriter, ErrorKind, Read as _, Seek as _, SeekFrom, Write as _};
-use std::os::unix::fs::{DirBuilderExt as _, OpenOptionsExt as _};
+use std::os::unix::fs::OpenOptionsExt as _;
 use std::path::{Path, PathBuf};
 
 use co_core::Replace as _;
+use co_sys::OwnFolder as _;
 use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest as _, Sha256};
 
 use crate::document::{Document, VERSION};
 use crate::log::{Cursor, Entry, Log};
+use crate::refs::Words;
 
 /// The name of what a log is read to: kept reads are read back only by a build that has the same. A change of a
 /// [`Cursor`], of an [`Entry`] or of what they count of a line takes a new name, and every log is read again.
@@ -84,8 +86,8 @@ impl Kept {
     }
 
     /// Every log kept by a build that reads logs as this one does; dropped when another build kept them, whose files
-    /// go.
-    pub fn load(&self) -> Loaded {
+    /// go. The refs their turns name are held in `words`.
+    pub fn load(&self, words: &mut Words) -> Loaded {
         let mut found = BTreeMap::new();
         match self.code() {
             Ok(true) => {}
@@ -108,7 +110,7 @@ impl Kept {
             if file.extension().is_none_or(|extension| extension != CURSOR) {
                 continue;
             }
-            match Kept::kept(&file) {
+            match Kept::kept(&file, words) {
                 Ok((path, kept)) => {
                     found.insert(path, kept);
                 }
@@ -123,7 +125,7 @@ impl Kept {
     /// Checks the folder's `code`, whether this build kept its reads: another build's reads go and this build's code is
     /// written.
     fn code(&self) -> io::Result<bool> {
-        DirBuilder::new().recursive(true).mode(0o700).create(self.logs())?;
+        self.logs().make_own()?;
         let file = self.folder.join("code");
         match fs::read_to_string(&file) {
             Ok(code) if code == READS => return Ok(true),
@@ -139,7 +141,7 @@ impl Kept {
     }
 
     /// A cursor file's log, with the entries its entries file holds.
-    fn kept(file: &Path) -> io::Result<(PathBuf, KeptLog)> {
+    fn kept(file: &Path, words: &mut Words) -> io::Result<(PathBuf, KeptLog)> {
         let cursor: CursorFile = serde_json::from_slice(&fs::read(file)?)?;
         let mut log = Log::new(cursor.cursor.kind());
         log.cursor = cursor.cursor;
@@ -157,7 +159,8 @@ impl Kept {
             .filter(|line| !line.is_empty())
             .map(serde_json::from_slice::<Entry>)
             .collect::<Result<Vec<_>, _>>()?;
-        log.add(&entries);
+        log.add(&entries, words);
+        log.trim();
         Ok((
             cursor.path,
             KeptLog {
@@ -231,7 +234,7 @@ impl Kept {
 
     /// Keeps each app id's Claude ids.
     pub fn keep_seen(&self, seen: &BTreeMap<String, BTreeSet<String>>) -> io::Result<()> {
-        DirBuilder::new().recursive(true).mode(0o700).create(&self.folder)?;
+        self.folder.make_own()?;
         self.folder.join(SEEN).replace_with(&serde_json::to_vec(seen)?)
     }
 
@@ -263,7 +266,7 @@ impl Kept {
 
     /// Keeps `document`, an answer at `at` that had read every log.
     pub fn keep_answered(&self, document: &Document, at: Timestamp) -> io::Result<()> {
-        DirBuilder::new().recursive(true).mode(0o700).create(&self.folder)?;
+        self.folder.make_own()?;
         self.folder
             .join(ANSWERED)
             .replace_with(&serde_json::to_vec(&AnsweredFile { at, document })?)
