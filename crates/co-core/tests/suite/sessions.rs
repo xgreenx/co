@@ -65,17 +65,15 @@ fn a_member_works_idles_or_is_down_by_its_live_records() {
 #[test]
 fn a_record_written_over_a_longer_one_still_counts() {
     let dir = tempfile::tempdir().expect("a folder");
-    let whole = r#"{"pid": 7, "hostSessionId": "local_dev-1", "status": "idle", "updatedAt": 1}"#;
+    let written = record("local_dev-1", "c-dev", "idle", 1);
+    let whole = serde_json::to_string(&written).expect("a record");
     fs::write(
         dir.path().join("7.json"),
         format!(r#"{whole}ingFor": "a permission"}}"#),
     )
     .expect("a record");
     let records = SessionRecords(dir.path().to_owned());
-    assert_eq!(
-        records.record(Pid(7)),
-        Some(serde_json::from_str(whole).expect("a record"))
-    );
+    assert_eq!(records.record(Pid(7)), Some(written));
     let sessions = records.all().expect("the records");
     assert_eq!(sessions.presence("local_dev-1", |_| true, false), Presence::Idle);
 }
