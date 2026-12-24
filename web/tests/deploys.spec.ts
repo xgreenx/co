@@ -46,6 +46,29 @@ test('the card follows a deployment to its end', async ({ company, page }) => {
   await expect(all.first().getByRole('link')).toHaveAttribute('href', 'https://github.com/acme/site/actions/runs/12')
 })
 
+// Breaks: call a step that was stopped or left out a failed one; or give a step the page's class `failed`, which is a box.
+test('a step that ended says how, and keeps the row whole', async ({ company, page }, info) => {
+  await page.setViewportSize({ width: 390, height: 664 })
+  const deploy = deployment(company)
+  const [first] = deploy.steps
+  const ended = (how: string) => ({ ...structuredClone(first!), stands: { kind: 'ended' as const, how } })
+  deploy.steps = [...['failure', 'cancelled', 'skipped', 'neutral'].map(ended), { name: 'Look at it', stands: { kind: 'waits' }, started: '2026-05-04T08:15:00Z', ended: null, ends: null }]
+  Object.assign(deploy, { of: 5, stands: { kind: 'waits', step: 'Look at it' } })
+  await company.open('/#task/T-0001')
+  const steps = page.locator('#card .status .road li')
+  await expect(steps.locator('small')).toHaveText(['failed after 7 min', 'stopped after 7 min', 'left out', '7 min', 'waits for a yes'])
+  await expect(steps.locator('svg')).toHaveCount(3)
+  await page.screenshot({ path: info.outputPath('ended.png') })
+  const tile = (await page.locator('#card .status').boundingBox())!
+  for (const small of await steps.locator('small').all()) {
+    const box = (await small.boundingBox())!
+    expect(box.x + box.width).toBeLessThanOrEqual(tile.x + tile.width - 8)
+    await expect(small).toBeInViewport({ ratio: WHOLE })
+  }
+  const heights = await steps.evaluateAll((all) => all.map((one) => one.querySelector('i')!.getBoundingClientRect().top))
+  expect(Math.max(...heights) - Math.min(...heights)).toBeLessThan(1)
+})
+
 // Break: give the rail's tile the height of one without steps.
 for (const [width, height] of [[390, 664], [360, 560]] as const) {
   test(`the steps stand whole on a phone of ${width} by ${height}, beside a question`, async ({ company, page }) => {
