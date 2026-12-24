@@ -67,7 +67,7 @@ impl List {
     /// Item `n` as the list holds it.
     fn item(&self, n: u32) -> Item {
         let room = &self.page.pressing.room;
-        let item = room.read(|mailroom| mailroom.awaited_items().find(|item| item.n == n).map(Item::from));
+        let item = room.read(|mailroom| mailroom.items().find(|item| item.n == n));
         item.expect("the item is on the list")
     }
 
