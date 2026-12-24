@@ -373,7 +373,7 @@ fn a_long_talk_comes_in_parts_the_newest_first() {
         before: Some(place.parse().expect("a place")),
     });
     let rest = rest.expect("a talk");
-    assert_eq!((texts(&rest), rest.next), (vec!["line 0"], None));
+    assert_eq!((texts(&rest), &rest.next), (vec!["line 0"], &None));
 }
 
 /// Break: answer the copy as read once the member read its own message, leave the answer out, or show what a parked ask

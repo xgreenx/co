@@ -182,7 +182,6 @@ test('each stand says itself, and a failed one can be pressed again', async ({ c
   const again = { shown: ready(company).shown, mark: ready(company).mark }
   await company.open('/#waits/2')
   const stands: [Stand, string][] = [
-    [{ is: 'unread' }, 'Its button comes once GitHub says how it stands'],
     [{ is: 'stopped', why: ['A check is red.'] }, 'A check is red.'],
     [{ is: 'listed', list: 4 }, 'It waits for its turn.'],
     [{ is: 'unanswered', at: AT, link: RUN }, 'nothing says what became of it'],

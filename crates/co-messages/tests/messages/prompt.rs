@@ -629,6 +629,21 @@ fn a_prompt_and_a_post_each_read_the_company_once_however_many_lines() {
     assert_eq!(counting.looks.load(Ordering::SeqCst), 2, "one look for the post");
 }
 
+/// Break: ask for the view of the company before the unread messages, and every call of a member with nothing to read
+/// judges its stop from all the conversations.
+#[test]
+fn a_post_with_nothing_unread_never_looks_at_the_company() {
+    let desk = Desk::new(&[sent(1, LEAD, QUIET, "PR 9 is ready for you.")]);
+    let counting = Arc::new(Counting {
+        ear: desk.ear,
+        looks: AtomicU32::new(0),
+    });
+    assert_eq!(desk.post_heard(As(SECOND), now(), counting.clone()), [id(1)]);
+    assert_eq!(counting.looks.load(Ordering::SeqCst), 1, "one look for the message");
+    assert!(desk.post_heard(As(SECOND), now(), counting.clone()).is_empty());
+    assert_eq!(counting.looks.load(Ordering::SeqCst), 1, "none once it is on its way");
+}
+
 /// Python: `math.ceil(first prompting's sent_at + quiet - now)`; the mod sleeps it and asks again.
 #[test]
 fn a_quiet_window_still_running_is_waited_out_from_the_first_message_that_prompts() {
