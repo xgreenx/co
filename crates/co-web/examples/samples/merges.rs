@@ -1,13 +1,14 @@
-//! `page.merges`: merging by itself is on, and two requests are on hold.
+//! `page.merges`: merging by itself is on, two requests are on hold, one merged by itself and one didn't.
 
 use std::sync::Arc;
 
 use co_core::daemon::Serves as _;
-use co_core::{Refusal, Repo};
-use co_messages::messages::record::{PrHold, Record, Switch};
+use co_core::{PullRequestRef, Refusal, Repo};
+use co_github::{Act, Before, MergeMethod, Seen};
+use co_messages::messages::record::{Merged, PrHold, Record, SelfMergeEnded, SelfMergeStarted, Switch};
 use co_page::merges::{Merges, MergesAlone, RequestMerges};
 
-use crate::{Company, LEAD, MEMBERS, Outcome};
+use crate::{Company, Hand, LEAD, MEMBERS, NOW, Outcome};
 
 /// The settings' one repository.
 struct Site;
@@ -17,6 +18,48 @@ impl MergesAlone for Site {
         let site = "acme/site".parse::<Repo>();
         Ok(vec![site.map_err(|e| Refusal::new(e.to_string()))?])
     }
+}
+
+/// The head of each request that merges by itself.
+const HEAD: &str = "3333333333333333333333333333333333333333";
+
+fn pull(number: u64) -> Outcome<PullRequestRef> {
+    Ok(format!("https://github.com/acme/site/pull/{number}").parse()?)
+}
+
+/// The daemon starts the merge of the request `number` at `at`.
+fn started(number: u64, at: &str) -> Outcome<Record> {
+    let at = at.parse()?;
+    Ok(Record::SelfMergeStarted(SelfMergeStarted {
+        line: "M-0001".parse()?,
+        at,
+        act: Act::Merge {
+            pr: pull(number)?,
+            head: HEAD.parse()?,
+            base: "main".into(),
+            how: MergeMethod::Squash,
+            approves: false,
+        },
+        approved: vec!["developer rev-1".into(), "team-lead lead-1".into()],
+        before: Before {
+            at,
+            by: None,
+            program: false,
+            newest: None,
+            approvals: Vec::new(),
+            base: None,
+            draft: false,
+        },
+    }))
+}
+
+/// GitHub shows of it at `at` what `seen` says.
+fn ended(number: u64, at: &str, seen: Seen) -> Outcome<Record> {
+    Ok(Record::SelfMergeEnded(SelfMergeEnded {
+        pr: pull(number)?,
+        at: at.parse()?,
+        seen,
+    }))
 }
 
 pub fn sample() -> Outcome<Merges> {
@@ -47,10 +90,34 @@ pub fn sample() -> Outcome<Merges> {
                 "2026-05-04T09:41:00+00:00",
                 "It waits for https://github.com/acme/site/pull/33.",
             )?,
+            started(28, "2026-05-04T08:50:00+00:00")?,
+            ended(
+                28,
+                "2026-05-04T08:50:20+00:00",
+                Seen::Done {
+                    link: None,
+                    by: Some("acme-merger".into()),
+                },
+            )?,
+            Record::Merged(Merged {
+                pr: pull(28)?,
+                at: "2026-05-04T08:51:00+00:00".parse()?,
+                head: HEAD.into(),
+                commit: "5".repeat(40),
+            }),
+            started(29, "2026-05-04T09:30:00+00:00")?,
+            ended(
+                29,
+                "2026-05-04T09:30:20+00:00",
+                Seen::NotDone {
+                    why: "GitHub asks for one more approval".into(),
+                },
+            )?,
         ])?,
         staff: company.staff(),
         alone: Arc::new(Site),
         screens: company.screens(),
+        clock: Arc::new(Hand::at(NOW)?),
     };
     Ok(route.serve(())?)
 }

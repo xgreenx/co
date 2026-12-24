@@ -21,8 +21,25 @@ test('it says how merging by itself stands and what is on hold', async ({ compan
   await expect(held).toContainText('The menu shows last year\'s prices.')
   await expect(held).toContainText('Held by dev-1 since ')
   await expect(view(page)).toContainText('1 of them kept off this page')
+  const merged = view(page).getByRole('listitem').filter({ hasText: 'Merged ' })
+  await expect(merged).toContainText(' by acme-merger as 5555555.')
+  await expect(merged.getByRole('link', { name: '5555555' })).toHaveAttribute('href', `https://github.com/acme/site/commit/${'5'.repeat(40)}`)
+  await expect(merged).toContainText('Approved by developer rev-1 and team-lead lead-1')
+  await expect(view(page)).toContainText('Didn’t merge, ')
+  await expect(view(page)).toContainText('GitHub asks for one more approval')
   expect(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth)).toBe(false)
   await page.screenshot({ path: info.outputPath('merges.png'), fullPage: true })
+})
+
+// Break: head an empty list.
+test('where nothing merged by itself it says nothing of it', async ({ company, page }) => {
+  says(company, { merged: [] })
+  await company.open('/#merges')
+  await expect(view(page).getByRole('heading', { name: 'On hold: 2' })).toBeVisible()
+  await expect(view(page)).not.toContainText('by itself lately')
+  says(company, { merged_hidden: 2 })
+  company.move('waits')
+  await expect(view(page)).toContainText('2 more kept off this page')
 })
 
 // Break: say who switched it only while it is on.

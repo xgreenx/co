@@ -399,6 +399,26 @@ export interface Merges {
   holds: HeldRequest[]
   /** How many more there are, whose requests stay off the page. */
   hidden: number
+  /** What `co` merged by itself in the last days, the newest first. */
+  merged: MergedRequest[]
+  /** How many more there are, whose requests stay off the page. */
+  merged_hidden: number
+}
+
+/** A request whose merge `co` started by itself. */
+export interface MergedRequest {
+  pr: { owner: string; repo: string; number: number }
+  /** When the merge ended, or started where its end is not known. */
+  at: string
+  /**
+   * How it ended: merged on the account of a login, not merged or nobody can tell, each for a reason. `null` for what
+   * isn't known or may not be shown.
+   */
+  end: { merged: string | null } | { not_merged: string | null } | { untold: string | null } | 'started'
+  /** The commit it made. */
+  commit: string | null
+  /** Whose approves counted, each as its role and name. */
+  approved: string[]
 }
 
 /** A member keeps a request from merging. */

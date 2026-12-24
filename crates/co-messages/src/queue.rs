@@ -8,6 +8,8 @@ use std::path::PathBuf;
 use co_core::daemon::Route;
 use co_core::{At, MemberName, PullRequestRef, Refusal, TaskId};
 use jiff::civil::Date;
+use jiff::tz::TimeZone;
+use jiff::{Timestamp, ToSpan as _};
 use serde::{Deserialize, Serialize};
 
 use crate::envelope::{MessageId, SentTo};
@@ -230,6 +232,11 @@ pub struct SelfMergesRoute;
 impl SelfMergesRoute {
     /// How many days back it goes when none is asked.
     pub const DAYS: i64 = 7;
+
+    /// The first UTC day it goes back to at `now` when none is asked.
+    pub fn first_day(now: Timestamp) -> Date {
+        now.to_zoned(TimeZone::UTC).date().saturating_sub(Self::DAYS.days())
+    }
 }
 
 impl Route for SelfMergesRoute {

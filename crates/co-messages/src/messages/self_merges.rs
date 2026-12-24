@@ -4,6 +4,9 @@ use std::fmt;
 
 use co_core::{PullRequestRef, Repo, Sha};
 use co_github::{Act, Seen};
+use jiff::Timestamp;
+use jiff::civil::Date;
+use jiff::tz::TimeZone;
 use serde::{Deserialize, Serialize};
 
 use crate::messages::record::{Merged, SelfMergeEnded, SelfMergeStarted};
@@ -17,6 +20,13 @@ pub struct StartedMerge {
     pub ended: Option<SelfMergeEnded>,
     /// The commit it made on its base; none until the pull request's merge at its head is logged.
     pub commit: Option<String>,
+}
+
+impl StartedMerge {
+    /// The UTC day it started.
+    pub fn day(&self) -> Date {
+        Timestamp::from(self.start.at).to_zoned(TimeZone::UTC).date()
+    }
 }
 
 impl fmt::Display for StartedMerge {
@@ -74,8 +84,9 @@ impl SelfMerges {
         }
     }
 
-    pub(crate) fn iter(&self) -> impl Iterator<Item = &StartedMerge> {
-        self.0.iter()
+    /// Those started on the UTC day `day` or later.
+    pub(crate) fn since(&self, day: Date) -> impl DoubleEndedIterator<Item = &StartedMerge> {
+        self.0.iter().filter(move |merge| merge.day() >= day)
     }
 
     pub(crate) fn open(&self) -> impl Iterator<Item = &StartedMerge> {
