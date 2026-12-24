@@ -63,7 +63,7 @@ fn named(tells: &[Tell]) -> Vec<&str> {
 }
 
 /// Break: tell at `free <=` a mark, and 54 GB free is told; keep `told.mark` at 59 GB, and it is not kept; or forget
-/// it at 54 GB, and a disk that hovers there is told twice.
+/// it at 54 GB, and a disk that hovers there is told twice; leave out 40 or 20 GB, and that fall is told to nobody.
 #[test]
 fn each_mark_is_told_once_until_the_disk_is_roomy_again() {
     let work = Work::new();
@@ -76,7 +76,11 @@ fn each_mark_is_told_once_until_the_disk_is_roomy_again() {
     assert_eq!(tells(53 * GB), 0);
     assert_eq!(tells(48 * GB - 1), 2);
     assert_eq!(tells(51 * GB), 0);
-    assert_eq!(tells(47 * GB), 0);
+    assert_eq!(tells(40 * GB), 0);
+    assert_eq!(tells(40 * GB - 1), 2);
+    assert_eq!(tells(20 * GB), 0);
+    assert_eq!(tells(20 * GB - 1), 2);
+    assert_eq!(tells(GB), 0);
     assert_eq!(tells(59 * GB + 1), 0);
     assert_eq!(tells(53 * GB), 2);
 }
