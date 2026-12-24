@@ -31,6 +31,30 @@ test('the space shows every task and counts what waits', async ({ company, page 
   await page.screenshot({ path: info.outputPath('space.png') })
 })
 
+test('the head lies over the space, its buttons in one bar at the bottom left', async ({ company, page }) => {
+  await company.open()
+  const { width, height } = page.viewportSize()!
+  const bar = page.locator('#rest')
+  const stop = page.getByRole('button', { name: 'Stop all work' })
+  await enter(page)
+  expect(await page.locator('.space-sky').boundingBox()).toEqual({ x: 0, y: 0, width, height })
+  await expect(bar.getByRole('button', { name: 'Whole space' })).toBeVisible()
+  await expect(stop).toBeVisible()
+  const low = (await bar.boundingBox())!
+  expect(low.x).toBeLessThan(30)
+  expect(low.y + low.height).toBeGreaterThan(height - 30)
+  // No name stands under the head's glass.
+  const glass = await page.locator('header > :visible').evaluateAll((all) => all.map((one) => one.getBoundingClientRect().toJSON() as DOMRect))
+  const names = await page.locator('.space-title:not(.space-unseen)').evaluateAll((all) => all.map((one) => one.getBoundingClientRect().toJSON() as DOMRect))
+  const under = names.filter((name) => glass.some((one) => name.left < one.right && one.left < name.right && name.top < one.bottom && one.top < name.bottom))
+  expect(under).toEqual([])
+
+  // Every other view keeps its head at the top.
+  await page.getByRole('link', { name: 'Roles' }).click()
+  await expect(page.getByRole('button', { name: 'Whole space' })).toBeHidden()
+  await expect.poll(async () => (await stop.boundingBox())!.y).toBeLessThan(height / 4)
+})
+
 test('a press flies to a planet, a second one opens its task', async ({ company, page }, info) => {
   await company.open()
   await enter(page)
@@ -165,7 +189,7 @@ test('one finger turns the space, two shift it and come closer', async ({ compan
   const cdp = await page.context().newCDPSession(page)
   await cdp.send('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 2 })
   const sky = (await page.locator('.space-sky').boundingBox())!
-  const low = sky.y + sky.height - 60
+  const low = sky.y + sky.height - 120
   const touch = async (type: 'touchStart' | 'touchMove' | 'touchEnd', ...at: [number, number][]) => {
     await cdp.send('Input.dispatchTouchEvent', { type, touchPoints: at.map(([x, y], id) => ({ x: sky.x + x, y, id })) })
   }
@@ -221,7 +245,7 @@ test('a planet that went and came back is painted again', async ({ company, page
     let count = 0
     const planet = (of: object) => ({ ...plain.planet(of), paint: async () => { count++ } })
     const place = document.body.appendChild(document.createElement('div'))
-    const shape = space(place, () => {}, () => {}, { ...plain, planet })
+    const shape = space(place, () => {}, { bar: place, over: [] }, () => {}, { ...plain, planet })
     const after: number[] = []
     for (const answer of [tasks, tasks, undefined, tasks]) {
       shape.update({ tasks: answer })
@@ -286,7 +310,7 @@ test('a member flies to the task whose row it takes', async ({ company, page }) 
     const flock = () => ({ object: new Group(), frame, close() {} })
     const place = document.body.appendChild(document.createElement('div'))
     place.style.cssText = 'position:fixed;inset:0'
-    const shape = space(place, () => {}, () => {}, { ...plain, flock })
+    const shape = space(place, () => {}, { bar: place, over: [] }, () => {}, { ...plain, flock })
     const moves = { asks: [], messages: [], more: false }
     const day = (...events: object[]) => ({ day: { events, next: null, unread: 0 }, moves })
     shape.update(parts)
@@ -311,7 +335,7 @@ test('the members start at their tasks also when their answer comes first', asyn
     const flock = () => ({ object: new Group(), frame: (fliers: { state: string }[]) => fliers.map(({ state }) => (seen.add(state), 0)), close() {} })
     const place = document.body.appendChild(document.createElement('div'))
     place.style.cssText = 'position:fixed;inset:0'
-    const shape = space(place, () => {}, () => {}, { ...plain, flock })
+    const shape = space(place, () => {}, { bar: place, over: [] }, () => {}, { ...plain, flock })
     shape.update({ members })
     await new Promise((done) => setTimeout(done, 300))
     shape.update({ members, tasks })

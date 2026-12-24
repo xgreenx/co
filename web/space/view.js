@@ -17,6 +17,8 @@ const LAG = 0.14
 /** What a short tap of a key gives of that speed. */
 const TAP = 0.6
 const USUAL = { turn: 0, slant: 0.92 }
+/** What lies over the view leaves at least this part of its height to the whole. */
+const LEAST = 0.5
 const ANGLE = 32
 const HALF = Math.tan((ANGLE * Math.PI) / 360)
 /** How far out a flight goes on its way, and how many widths of the view it covers in a second. */
@@ -159,8 +161,17 @@ export function view() {
     },
     /** From how far a ball of that radius has that many px. @param {number} radius @param {number} px */
     from: (radius, px) => (radius * size.h) / 2 / HALF / px,
-    /** From how far a circle of that radius round the sun is seen whole. @param {number} radius */
-    whole: (radius) => radius * (Math.max(size.h / size.w, Math.sin(USUAL.slant) * 1.06) / HALF + 0.35),
+    /**
+     * From how far, and with what ahead of the sun in the middle, a circle of that radius is seen whole between what
+     * lies over the top of the view and over its foot.
+     * @param {number} radius @param {{ top: number, foot: number }} covered px
+     */
+    whole(radius, { top, foot }) {
+      const steep = Math.sin(USUAL.slant)
+      const share = Math.max((size.h - top - foot) / size.h, LEAST)
+      const far = radius * (Math.max(size.h / size.w, (steep * 1.06) / share) / HALF + 0.35)
+      return { far, z: radius * 0.1 - ((top - foot) * far * HALF) / size.h / steep }
+    },
     /** He travels with this from now on; nothing jumps. @param {Spot | null} to its place, which its owner keeps up to date */
     follow(to) {
       if (to !== (company?.to ?? null)) company = to ? { to, at: { x: to.x, z: to.z } } : undefined

@@ -64,11 +64,12 @@ const SLOW_PICTURE_MS = 20
  * It throws where the browser has no 3D.
  * @param {HTMLElement} place
  * @param {(task: string, page?: 'needs') => void} open
+ * @param {{ bar: HTMLElement, over: HTMLElement[] }} head the bar its button stands in, and what lies over it
  * @param {(canvas: HTMLCanvasElement) => void} lost the browser took its 3D away; the canvas hears when it is back
  * @param {Look} [look]
  * @returns {Shape}
  */
-export function space(place, open, lost, look = plain) {
+export function space(place, open, { bar, over }, lost, look = plain) {
   const renderer = new WebGLRenderer({ powerPreference: 'low-power' })
   const off = new AbortController()
   const { signal } = off
@@ -100,7 +101,8 @@ export function space(place, open, lost, look = plain) {
   const sky = el('div', 'space-sky', renderer.domElement, layer)
   sky.tabIndex = -1
   place.classList.add('space')
-  place.append(sky, outside.layer, home, none)
+  place.append(sky, outside.layer, none)
+  bar.prepend(home)
   const setTitles = titles()
   const named = names(layer)
 
@@ -143,8 +145,15 @@ export function space(place, open, lost, look = plain) {
     V.fly(thing.at, { far, still: still.matches })
     moved()
   }
+  /** How far what lies over the space reaches down from its top, and up from its foot. */
+  function edges() {
+    const boxes = over.filter((one) => one.offsetWidth).map(box)
+    const high = boxes.filter(({ y, bottom }) => y + bottom < V.size.h)
+    const low = boxes.filter((one) => !high.includes(one))
+    return { top: Math.max(0, ...high.map(({ bottom }) => bottom)), foot: Math.max(0, ...low.map(({ y }) => V.size.h - y)) }
+  }
   function whole(quick = false) {
-    V.fly(null, { z: outer * 0.1, far: V.whole(outer), usual: true, still: quick || still.matches })
+    V.fly(null, { ...V.whole(outer, edges()), usual: true, still: quick || still.matches })
     moved()
   }
   /** Whether a thing stands in the last picture with room for its words. @param {Thing} thing */
@@ -328,7 +337,7 @@ export function space(place, open, lost, look = plain) {
       ...byDepth.toSorted((a, b) => rank(b) - rank(a)).map(title),
       ...named(fliers, V),
     ]
-    const covered = [homeBox()]
+    const covered = over.filter((one) => one.offsetWidth).map(box)
     const written = setTitles(shown, covered)
 
     const turn = { cos: Math.cos(V.at.turn), sin: Math.sin(V.at.turn), slant: Math.sin(V.at.slant), flat: Math.cos(V.at.slant) }
@@ -347,8 +356,9 @@ export function space(place, open, lost, look = plain) {
     outside.draw(out, V.size, [...covered, ...written])
   }
 
-  function homeBox() {
-    const { offsetLeft: x, offsetTop: y, offsetWidth, offsetHeight } = home
+  /** The room that one over the space takes. @param {HTMLElement} one */
+  function box(one) {
+    const { offsetLeft: x, offsetTop: y, offsetWidth, offsetHeight } = one
     return { x: x - 6, y: y - 6, right: x + offsetWidth + 6, bottom: y + offsetHeight + 6 }
   }
 
@@ -430,7 +440,7 @@ export function space(place, open, lost, look = plain) {
   }
 
   function limits() {
-    V.limit.far = Math.max(V.whole(outer || 1) * 1.2, outer * 4.5)
+    V.limit.far = Math.max(V.whole(outer || 1, edges()).far * 1.2, outer * 4.5)
   }
   function begin() {
     begun = true
@@ -601,6 +611,7 @@ export function space(place, open, lost, look = plain) {
       if (!renderer.getContext().isContextLost()) renderer.forceContextLoss()
       place.classList.remove('space')
       place.replaceChildren()
+      home.remove()
     },
   }
 }
