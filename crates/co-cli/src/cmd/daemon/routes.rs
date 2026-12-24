@@ -717,6 +717,7 @@ impl<'d> Routes<'d> {
             staff: self.staff.clone(),
             screens: self.screens.clone(),
             clock: self.clock.clone(),
+            build: self.daemon.build.clone(),
         };
         let talk = TaskTalk {
             store: Arc::clone(store.reading()),

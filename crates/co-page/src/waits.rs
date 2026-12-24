@@ -6,7 +6,8 @@ use std::sync::Arc;
 
 use co_core::daemon::{Route, Serves};
 use co_core::details::{Details, His, Hold};
-use co_core::{At, Blocker, Clock, DecisionId, MemberName, Refusal, Repo, TaskId};
+use co_core::{At, Blocker, Build, Clock, DecisionId, MemberName, Refusal, Repo, TaskId};
+use co_ledger::Projects;
 use co_ledger::decisions::{Decision, Ledger};
 use co_messages::awaited::{Item, Link};
 use co_messages::button::Mark;
@@ -20,6 +21,7 @@ use co_store::store::ReadStore;
 use co_store::task::{Recorded, Task};
 use serde::{Deserialize, Serialize};
 
+use crate::decisions::Places;
 use crate::reader::{Links as _, Reader};
 
 pub mod button;
@@ -252,10 +254,33 @@ pub struct OwnerWaits {
     pub screens: Arc<dyn Screens>,
     /// What tells which items put off are back.
     pub clock: Arc<dyn Clock + Send + Sync>,
+    /// The build, for the repositories of the projects a decision holds for.
+    pub build: Build,
 }
 
 /// The decisions that an answer ends, or that keep a question for the owner.
 type Settled = BTreeMap<DecisionId, Decision>;
+
+/// A decision of `Settled` with the repositories its names are judged by, as the decisions page judges them: none
+/// where that page hides it, or the log of a task it names does not read.
+pub(crate) struct Placed {
+    decision: Decision,
+    repos: Option<Vec<Repo>>,
+}
+
+impl Placed {
+    /// The decision and the repositories its lines are judged by, where an item of `task` may name it: one that another
+    /// task holds stays unnamed, and so does one that the decisions page hides.
+    fn named_for(&self, task: Option<&TaskId>) -> Option<(&Decision, &[Repo])> {
+        let Placed { decision, repos } = self;
+        let mut tasks = [decision.task.as_deref(), decision.source.task()].into_iter().flatten();
+        let own = tasks.all(|other| task.is_some_and(|task| task.as_str() == other));
+        own.then_some((decision, repos.as_deref()?))
+    }
+}
+
+/// The decisions of `Settled`, each placed.
+type Named = BTreeMap<DecisionId, Placed>;
 
 impl OwnerWaits {
     /// The decisions that a choice of `awaited` ends, or that keep one of them for the owner.
@@ -310,8 +335,22 @@ impl Serves for OwnerWaits {
             .collect::<Result<_, _>>()
             .map_err(|error| Refusal::new(format!("an item gives no mark: {error}")))?;
         let ended = self.ended(&awaited)?;
+        let projects = Projects::of(&self.build)?;
         let numbered = |n: u32| awaited.iter().find(|marked| marked.awaited.n == n);
         self.staff.read(|index, _| {
+            let places = Places::of(index, projects);
+            let ended: Named = ended
+                .into_iter()
+                .map(|(id, decision)| {
+                    (
+                        id,
+                        Placed {
+                            repos: reader.repos_of(&decision, &places),
+                            decision,
+                        },
+                    )
+                })
+                .collect();
             let read = |marked: &Marked| {
                 let named = marked
                     .awaited
@@ -437,7 +476,7 @@ impl Reader {
 
     /// `marked` as the page shows it. A bare `#7` is a pull request of one of `repos`, of what the item links or of what
     /// its button is about.
-    fn awaited(&self, marked: &Marked, mut repos: Vec<Repo>, ended: &Settled) -> Result<WaitingItem, Held> {
+    fn awaited(&self, marked: &Marked, mut repos: Vec<Repo>, ended: &Named) -> Result<WaitingItem, Held> {
         let Marked {
             awaited: item,
             question,
@@ -505,7 +544,7 @@ impl Reader {
         let details = body
             .details
             .as_ref()
-            .map(|details| self.details(details, repos, &Settled::new()));
+            .map(|details| self.details(details, repos, &Named::new()));
         Ok(WaitingBlocker {
             blocker: WaitingRef {
                 task: task.clone(),
@@ -520,8 +559,8 @@ impl Reader {
     }
 
     /// The `decision` that an answer to an item of `task` ends, as the page shows it.
-    fn ends(&self, decision: Option<&Decision>, task: Option<&TaskId>, repos: &[Repo]) -> Ended {
-        let shown = |decision: &Decision| {
+    fn ends(&self, placed: Option<&Placed>, task: Option<&TaskId>) -> Ended {
+        let shown = |(decision, repos): (&Decision, &[Repo])| {
             Some(Ended::Decision {
                 id: decision.id,
                 settles: self.shows(&decision.settles, repos).ok()?,
@@ -533,32 +572,28 @@ impl Reader {
                     .ok()?,
             })
         };
-        let named = decision.filter(|decision| self.may_name(decision, task, repos));
-        named.and_then(shown).unwrap_or(Ended::Earlier)
+        placed
+            .and_then(|placed| placed.named_for(task))
+            .and_then(shown)
+            .unwrap_or(Ended::Earlier)
     }
 
     /// The `decision` that keeps an item of `task` for the owner, as the page shows it.
-    fn keeps(&self, decision: Option<&Decision>, task: Option<&TaskId>, repos: &[Repo]) -> Owned {
-        let shown = |decision: &Decision| {
+    fn keeps(&self, placed: Option<&Placed>, task: Option<&TaskId>) -> Owned {
+        let shown = |(decision, repos): (&Decision, &[Repo])| {
             Some(Owned::Decision {
                 id: decision.id,
                 keeps: self.shows(decision.keeps.as_deref()?, repos).ok()?,
             })
         };
-        let named = decision.filter(|decision| self.may_name(decision, task, repos));
-        named.and_then(shown).unwrap_or(Owned::Earlier)
-    }
-
-    /// Whether an item of `task` may name `decision`. `repos` are those of `task`, so one that another task holds is not
-    /// judged by them, and stays unnamed.
-    fn may_name(&self, decision: &Decision, task: Option<&TaskId>, repos: &[Repo]) -> bool {
-        let mut tasks = [decision.task.as_deref(), decision.source.task()].into_iter().flatten();
-        let own = tasks.all(|other| task.is_some_and(|task| task.as_str() == other));
-        own && !self.hides(decision, decision.reach.as_ref(), repos)
+        placed
+            .and_then(|placed| placed.named_for(task))
+            .and_then(shown)
+            .unwrap_or(Owned::Earlier)
     }
 
     /// `details` as the page shows them, with those of the decisions `ended` that they name.
-    fn details(&self, details: &Details, repos: &[Repo], ended: &Settled) -> Result<WaitingDetails, Held> {
+    fn details(&self, details: &Details, repos: &[Repo], ended: &Named) -> Result<WaitingDetails, Held> {
         let line = |text: &str| self.shows(text, repos);
         let choices = details.choices.iter().map(|choice| {
             Ok(WaitingChoice {
@@ -566,7 +601,7 @@ impl Reader {
                 then: line(&choice.then)?,
                 ends: choice
                     .replaces
-                    .map(|id| self.ends(ended.get(&id), details.task.as_ref(), repos)),
+                    .map(|id| self.ends(ended.get(&id), details.task.as_ref())),
             })
         });
         let holds = details.holds.iter().map(|hold| {
@@ -583,7 +618,7 @@ impl Reader {
             Ok(match his {
                 His::Topic(topic) => Owned::Topic(line(topic)?),
                 His::Act(why) => Owned::Act(line(why)?),
-                His::Decision(id) => self.keeps(ended.get(id), details.task.as_ref(), repos),
+                His::Decision(id) => self.keeps(ended.get(id), details.task.as_ref()),
             })
         });
         Ok(WaitingDetails {

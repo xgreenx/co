@@ -7,7 +7,7 @@ use co_core::daemon::Serves as _;
 use co_core::details::{Details, His};
 use co_core::{Blocker, Build, Clock, Config, Created, DecisionId, Way};
 use co_fixtures::tasks::{assigned, linked, step};
-use co_ledger::decisions::Draft;
+use co_ledger::decisions::{Draft, Ends, Level, Reach};
 use co_messages::messages::mailroom::{History, Mailroom};
 use co_messages::messages::record::{Awaited, AwaitedEdited, AwaitedLater, Record};
 use co_messages::messages::room::Room;
@@ -119,6 +119,28 @@ fn asked(id: &str, what: &str) -> Blocker {
 }
 
 impl Page {
+    /// T-0005, which names no repository, and two decisions of it that hold for `acme/shop`: the first says `#71`,
+    /// which the page hides there, and the second `#72`, which it shows. `draft` makes each from its number.
+    fn shop_decisions(&self, draft: impl Fn(&str) -> Draft) -> Vec<DecisionId> {
+        self.log(
+            "T-0005",
+            0,
+            "local_manager",
+            Created {
+                title: "Paint".into(),
+                repos: Vec::new(),
+            }
+            .into(),
+        );
+        let shop = Level::Repository("acme/shop".parse().expect("a repository"));
+        let drafts = ["#71", "#72"].map(|number| Draft {
+            task: Some("T-0005".into()),
+            reach: Reach::of(shop.clone(), Ends::Replaced).ok(),
+            ..draft(number)
+        });
+        self.says(drafts)
+    }
+
     /// What waits on the owner, with `items` on the list.
     fn waits(&self, items: Vec<Awaited>) -> OnOwner {
         let items = items.into_iter().map(Record::from).collect();
@@ -193,6 +215,7 @@ impl Page {
             staff: Arc::clone(&self.days.staff),
             screens: Arc::clone(&self.days.screens),
             clock: Arc::new(Now),
+            build: Build::at(self.home.path().join("build")),
         }
     }
 }
@@ -321,6 +344,57 @@ fn an_item_says_what_makes_it_the_owners_to_decide() {
         (keeps.as_str(), topic.as_str(), act.as_str()),
         ("each new colour", "prices", "merge a contract")
     );
+}
+
+/// Break: judge the decision's lines by the repositories of its task alone.
+#[test]
+fn a_decision_for_a_repository_is_read_by_that_repositorys_requests() {
+    let page = Page::open();
+    let ids = page.shop_decisions(|number| Draft {
+        settles: format!("The cart is as in {number}."),
+        ..cart()
+    });
+    let items = (1..).zip(ids).map(|(n, id)| {
+        let mut ending = ending(n, id);
+        if let Some(details) = ending.details.as_mut() {
+            details.task = Some("T-0005".parse().expect("a task"));
+        }
+        ending
+    });
+    let waits = page.waits(items.collect());
+    let ends: Vec<_> = waits
+        .items
+        .iter()
+        .map(|item| item.details.as_ref().expect("the details").choices[0].ends.clone())
+        .collect();
+    assert_eq!(ends[0], Some(Ended::Earlier), "the page hides what it names");
+    assert!(matches!(ends[1], Some(Ended::Decision { .. })), "{ends:?}");
+}
+
+/// Break: judge what a decision keeps by the repositories of its task alone.
+#[test]
+fn what_a_decision_for_a_repository_keeps_is_read_by_that_repositorys_requests() {
+    let page = Page::open();
+    let ids = page.shop_decisions(|number| Draft {
+        keeps: Some(format!("the till of {number}")),
+        ..cart()
+    });
+    let items = ids.into_iter().zip(1..).map(|(id, n)| Awaited {
+        details: Some(Details {
+            his: Some(His::Decision(id)),
+            task: Some("T-0005".parse().expect("a task")),
+            ..details("Close it again.")
+        }),
+        ..item(n, "Pick a name")
+    });
+    let waits = page.waits(items.collect());
+    let his: Vec<_> = waits
+        .items
+        .iter()
+        .map(|item| item.details.as_ref().expect("the details").his.clone())
+        .collect();
+    assert_eq!(his[0], Some(Owned::Earlier), "the page hides what it keeps");
+    assert!(matches!(his[1], Some(Owned::Decision { .. })), "{his:?}");
 }
 
 /// Break: leave the answer out, or read it from anything else than the log.
