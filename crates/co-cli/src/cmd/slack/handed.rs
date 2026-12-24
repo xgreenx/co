@@ -45,7 +45,8 @@ pub struct Given {
     pub words: Option<ChatWords>,
     /// What it was answered, and is again however often it comes.
     pub answer: Handover,
-    /// Whether the manager hears by it that the day is full: of a day's messages refused as one task too many, the first.
+    /// Whether the manager hears by it that the day is full: of a day's messages refused as one task too many, the
+    /// first.
     pub tells_full: bool,
 }
 
@@ -350,8 +351,8 @@ impl Handed {
         })
     }
 
-    /// The news after `after`, once each thing that `happened` within [`KEPT`] of `now` has its number. What is older has
-    /// none, so nothing that was let go is told again. An `after` that was never given here comes from a file that is
+    /// The news after `after`, once each thing that `happened` within [`KEPT`] of `now` has its number. What is older
+    /// has none, so nothing that was let go is told again. An `after` that was never given here comes from a file that is
     /// gone: the count goes on from it, and what that file held is told once more rather than never. In a thread of
     /// `held`, whose tasks are kept back, what waits for the release loses its number, and gets a new one after it.
     pub fn tell(&mut self, happened: &[Happened], held: &[ChatMessage], after: Option<NewsId>, now: At) -> Vec<News> {

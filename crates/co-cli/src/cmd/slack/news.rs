@@ -5,8 +5,8 @@ use co_review::step::STOPPED;
 use co_slack::{TaskNews, TaskNewsKind};
 use co_store::task::{Step, Task, Telling};
 
-/// Something the store tells of a task from the chat. Its time and what it is tell it from any other: an event's place in
-/// the log moves once a co reads a kind that the one before it left out.
+/// Something the store tells of a task from the chat. Its time and what it is tell it from any other: an event's place
+/// in the log moves once a co reads a kind that the one before it left out.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Happened {
     /// When it happened.
