@@ -4,14 +4,15 @@
 //! a button that does something else since carries another mark. Several pressed at once are a [`list`].
 //! What the owner says in words comes as a [`Word`], and starts no button.
 
-use std::fmt;
+use std::{fmt, iter};
 
-use co_core::At;
+use co_core::{At, Meaning};
 pub use co_github::{Act, NotAWorkflowFile, WorkflowFile};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
 use crate::button::list::ListPress;
+use crate::files::Picked;
 use crate::queue::HeldPr;
 use crate::word::{Form, Word};
 
@@ -158,6 +159,9 @@ pub struct Shown {
     pub facts: Vec<ShownPart>,
     /// What is good to know before, as a red check: it stops nothing.
     pub notes: Vec<String>,
+    /// Whether a press on it takes the owner's passkey where it comes over the internet.
+    #[serde(default)]
+    pub passkey: bool,
     /// When its last press failed; none where none did.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub failed: Option<At>,
@@ -188,35 +192,41 @@ impl fmt::Display for Mark {
 }
 
 impl Shown {
-    /// `act` in words, with what else GitHub says of it in `more`, and what it does as `says` tells, where somebody wrote
-    /// that down.
-    pub fn of(act: Act, more: Vec<ShownPart>, says: Option<String>, notes: Vec<String>) -> Shown {
+    /// `act` in words, with what else GitHub says of it in `more`, and what it does as `meaning` tells, where somebody wrote
+    /// that down. An act that nobody wrote down takes the passkey.
+    pub fn of(act: Act, more: Vec<ShownPart>, meaning: Option<Meaning>, notes: Vec<String>) -> Shown {
         let mut facts = act.facts();
         facts.extend(more);
-        let says = says.unwrap_or_else(|| "Nobody wrote down what this does.".to_owned());
+        let Meaning { says, passkey } = meaning.unwrap_or_else(|| Meaning {
+            says: "Nobody wrote down what this does.".to_owned(),
+            passkey: true,
+        });
         facts.push(ShownPart::new("What it does", says));
         Shown {
             words: act.words().to_owned(),
             act,
             facts,
             notes,
+            passkey,
             failed: None,
         }
     }
 
-    /// `act` in words before GitHub said anything of it. Its mark is the one it has after.
+    /// `act` in words before GitHub said anything of it. Its mark is the one it has after. What it reaches is not known yet, so
+    /// it takes the passkey.
     pub fn unread(act: Act) -> Shown {
         Shown {
             words: act.words().to_owned(),
             facts: act.facts(),
             act,
             notes: vec!["GitHub has not said yet how it stands. A press asks it first.".to_owned()],
+            passkey: true,
             failed: None,
         }
     }
 
     /// Each text of it.
-    fn texts(&self) -> impl Iterator<Item = &str> {
+    pub fn texts(&self) -> impl Iterator<Item = &str> {
         let facts = self.facts.iter().flat_map(|part| [part.name.as_str(), &part.text]);
         let notes = self.notes.iter().map(String::as_str);
         [self.words.as_str()].into_iter().chain(facts).chain(notes)
@@ -225,6 +235,31 @@ impl Shown {
     /// Its mark. What else the owner reads, as a note, changes none.
     pub fn mark(&self) -> Result<Mark, serde_json::Error> {
         Mark::of_button(&self.act, self.failed)
+    }
+}
+
+/// What a press counts for.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Grade {
+    /// Every act: it came from the owner's own network, or with the passkey.
+    #[default]
+    Full,
+    /// An act that does not take the passkey.
+    Click,
+}
+
+impl Grade {
+    /// Whether it is enough for what `shown` does.
+    pub(crate) fn is_enough_for(self, shown: &Shown) -> bool {
+        match self {
+            Grade::Full => true,
+            Grade::Click => !shown.passkey,
+        }
+    }
+
+    pub(crate) fn is_full(&self) -> bool {
+        *self == Grade::Full
     }
 }
 
@@ -250,6 +285,9 @@ pub enum Sent {
     Ask {
         /// The word.
         word: Word,
+        /// The files it carries.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        files: Vec<Picked>,
     },
     /// A word, once its sentence was read.
     Word(Form),
@@ -271,6 +309,11 @@ pub enum Sent {
         /// The item it stopped at.
         item: u32,
     },
+    /// Delete what the owner read of the kinds chosen, as far as it may still go.
+    FreeDisk {
+        /// The mark of each kind, as it was read.
+        marks: Vec<Mark>,
+    },
     /// Start no more of a list. What runs now runs to its end.
     End {
         /// The list's number.
@@ -279,13 +322,23 @@ pub enum Sent {
 }
 
 impl Sent {
+    /// The mark of all that a passkey is asked for once: a button's, or that of all the picks of a list; none where nothing
+    /// is pressed.
+    pub fn mark(&self) -> Result<Option<Mark>, serde_json::Error> {
+        match self {
+            Sent::Press(press) | Sent::GoOn { press, .. } => Ok(Some(press.mark.clone())),
+            Sent::PressList(press) => Mark::of(press).map(Some),
+            Sent::Ask { .. } | Sent::Word(_) | Sent::Skip { .. } | Sent::FreeDisk { .. } | Sent::End { .. } => Ok(None),
+        }
+    }
+
     /// The items it is about.
     pub fn items(&self) -> Vec<u32> {
         match self {
             Sent::Press(press) | Sent::GoOn { press, .. } => vec![press.item],
             Sent::PressList(press) => press.items.iter().map(|pick| pick.item).collect(),
             Sent::Skip { item, .. } => vec![*item],
-            Sent::Ask { .. } | Sent::Word(_) | Sent::End { .. } => Vec::new(),
+            Sent::Ask { .. } | Sent::Word(_) | Sent::FreeDisk { .. } | Sent::End { .. } => Vec::new(),
         }
     }
 }
@@ -298,6 +351,25 @@ pub struct Ready {
     pub shown: Box<Shown>,
     /// Its mark.
     pub mark: Mark,
+}
+
+/// How the last press of a button failed.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct LastFailure {
+    /// When.
+    pub at: At,
+    /// What GitHub answered.
+    pub why: String,
+    /// The page on GitHub that shows it, where there is one.
+    pub link: Option<String>,
+}
+
+impl LastFailure {
+    /// What it says, its link among it.
+    fn texts(&self) -> impl Iterator<Item = &str> {
+        iter::once(&self.why).chain(&self.link).map(String::as_str)
+    }
 }
 
 /// Where a button stands. An act has ended when what it started has: a workflow is done once its run succeeded.
@@ -317,6 +389,19 @@ pub enum Stand {
         by: Vec<HeldPr>,
         /// What else keeps it from being pressed, one reason each.
         why: Vec<String>,
+        /// How its last press failed; none where none did.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        failed: Option<LastFailure>,
+    },
+    /// What it merges conflicts with its base: it can be pressed once the conflict is mended.
+    Conflict {
+        /// The member who mends it, by name.
+        by: String,
+        /// What else is known to keep it from being pressed, one reason each.
+        why: Vec<String>,
+        /// How its last press failed; none where none did.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        failed: Option<LastFailure>,
     },
     /// It was pressed in a list and waits for its turn there.
     Listed {
@@ -363,9 +448,14 @@ impl Stand {
         match self {
             Stand::Ready(ready) => ready.shown.texts().collect(),
             Stand::Stopped { why } => why.iter().map(String::as_str).collect(),
-            Stand::Held { by, why } => {
+            Stand::Held { by, why, failed } => {
                 let holds = by.iter().flat_map(|hold| [&hold.by, &hold.reason]);
-                holds.chain(why).map(String::as_str).collect()
+                let failed = failed.iter().flat_map(LastFailure::texts);
+                holds.chain(why).map(String::as_str).chain(failed).collect()
+            }
+            Stand::Conflict { by, why, failed } => {
+                let failed = failed.iter().flat_map(LastFailure::texts);
+                iter::once(by).chain(why).map(String::as_str).chain(failed).collect()
             }
             Stand::Listed { .. } => Vec::new(),
             Stand::Pressed { link, .. } => link.iter().map(String::as_str).collect(),

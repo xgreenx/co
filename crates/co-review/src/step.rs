@@ -13,19 +13,6 @@ use crate::company::{Company, CompanyError};
 /// The closing note of a task stopped before its work was done: its close asks nobody what they learned.
 pub const STOPPED: &str = "stopped:";
 
-/// The steps of a direct route: triage straight to execution.
-const DIRECT: [Step; 6] = [
-    Step::Intake,
-    Step::Triage,
-    Step::Execution,
-    Step::Knowledge,
-    Step::Learning,
-    Step::Done,
-];
-
-/// The steps of a task with no route yet.
-const UNROUTED: [Step; 2] = [Step::Intake, Step::Triage];
-
 /// The state of each of a task's linked PRs on GitHub, by link. A PR without one settles nothing and holds its task's
 /// merge step.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -56,23 +43,11 @@ impl Seen {
 
 /// The steps a task walks.
 pub trait Walks {
-    /// Its route's steps in order: every step for discovery, triage straight to execution for direct, and intake to
-    /// triage with no route yet.
-    fn walk(&self) -> &'static [Step];
-
     /// The step after the one it is at; none at the end of its walk.
     fn ahead(&self) -> Option<Step>;
 }
 
 impl Walks for Task {
-    fn walk(&self) -> &'static [Step] {
-        match self.route.as_ref().map(|route| route.name) {
-            None => &UNROUTED,
-            Some(RouteName::Direct) => &DIRECT,
-            Some(RouteName::Discovery) => &Step::ALL,
-        }
-    }
-
     fn ahead(&self) -> Option<Step> {
         let walk = self.walk();
         let here = walk.iter().position(|step| *step == self.step())?;

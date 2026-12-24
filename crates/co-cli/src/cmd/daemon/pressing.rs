@@ -12,14 +12,11 @@ use co_core::{
 };
 use co_github::{Act, ActError, Acting, AppSignIn, AskAgain, Before, Carry, Doers, Gh, Known, Programs, Seen};
 use co_messages::button::fixed::Look;
-use co_messages::door::SignIns;
 use co_messages::members::Staff;
 use co_messages::messages::room::Room;
-use co_messages::msg::buttons::KeptButtons;
 use co_messages::msg::press::routes::Presses;
 use co_messages::msg::press::{Busy, Looks, Pressing};
 use co_messages::queue::HeldPr;
-use co_messages::word::WordMail;
 use co_review::company::Company;
 use co_review::holds::Holds;
 use co_store::roster::Session;
@@ -135,28 +132,15 @@ impl Looks for LiveLooks {
 }
 
 impl Daemon {
-    /// What takes the presses and the words of the browsers that signed in at `door`, for the company's daemon alone: one over
-    /// a copy of the store must start nothing on GitHub. None, with an error in the log, where nobody can tell who does an act.
-    pub fn presses(
-        &self,
-        room: &Arc<Room>,
-        github: &Arc<Gh>,
-        door: Option<&Arc<SignIns>>,
-        words: WordMail,
-    ) -> Option<Presses> {
+    /// What the page's buttons do, for the company's daemon alone: one over a copy of the store must start nothing on
+    /// GitHub. None, with an error in the log, where nobody can tell who does an act.
+    pub fn buttons(&self, room: &Arc<Room>, github: &Arc<Gh>, staff: Arc<dyn Staff>) -> Option<Pressing> {
         if !self.company {
             return None;
         }
-        let pressing = self.pressing(room, github, &words.staff);
-        let pressing =
-            pressing.inspect_err(|error| tracing::error!(%error, "co daemon: the page's buttons take no press"));
-        let pressing = pressing.ok()?;
-        Some(Presses {
-            door: door.map(Arc::clone),
-            buttons: Arc::new(KeptButtons::of(pressing.clone())),
-            pressing,
-            words: Arc::new(words),
-        })
+        self.pressing(room, github, &staff)
+            .inspect_err(|error| tracing::error!(%error, "co daemon: the page's buttons take no press"))
+            .ok()
     }
 
     fn pressing(&self, room: &Arc<Room>, github: &Arc<Gh>, staff: &Arc<dyn Staff>) -> Result<Pressing, ActsError> {

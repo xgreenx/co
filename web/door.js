@@ -1,14 +1,12 @@
 // The page of a browser that is not signed in: the owner shows proofs of the list here, or brings new ones.
 
 import { clock, el } from './dom.js'
+import { bytes, LASTS_MS, RENEW_MS, signed, text } from './passkey.js'
 
 /** @import { AtDoor, Brought, ProofKind, SignInStart } from './answers.js' */
 
 /** Nothing tells a browser outside that its code was typed, so it asks this often while the code lasts. */
 const AGAIN_MS = 3_000
-/** What a passkey signs is good for two minutes: the page asks for another after one. */
-const RENEW_MS = 60_000
-const LASTS_MS = 100_000
 /** The daemon asks a provider before it answers. */
 const ANSWER_MS = 20_000
 /** The address for new proofs. */
@@ -36,14 +34,6 @@ const MAKER = [37, 53]
 const place = /** @type {HTMLElement} */ (document.getElementById('door'))
 /** Counts what was drawn: whatever waits for an answer stops once something else stands there. */
 let turn = 0
-
-/** @param {ArrayBuffer} bytes */
-const text = (bytes) =>
-  btoa(String.fromCharCode(...new Uint8Array(bytes))).replaceAll('+', '-').replaceAll('/', '_').replace(/=+$/, '')
-
-/** @param {string} written */
-const bytes = (written) =>
-  Uint8Array.from(atob(written.replaceAll('-', '+').replaceAll('_', '/')), (letter) => letter.charCodeAt(0))
 
 /**
  * Sends one step to the door; none where it is refused, or nobody answers.
@@ -139,16 +129,12 @@ async function leave(provider) {
   location.assign(at.to)
 }
 
-/** Shows a passkey. The browser offers those of this page by itself. @returns {Promise<void>} */
+/** Shows a passkey. @returns {Promise<void>} */
 async function show() {
   const from = await ready()
-  /** @type {CredentialRequestOptions} */
-  const options = from ? { publicKey: { challenge: bytes(from.challenge), rpId: location.hostname, userVerification: 'required' } } : {}
-  const used = from && /** @type {PublicKeyCredential | null} */ (await navigator.credentials.get(options).catch(() => null))
-  if (!used) return ask('No passkey was shown.')
-  const said = /** @type {AuthenticatorAssertionResponse} */ (used.response)
-  const told = { client: text(said.clientDataJSON), device: text(said.authenticatorData) }
-  await go(await send('passkey', { number: text(used.rawId), told, signature: text(said.signature) }))
+  const said = from && (await signed(from.challenge))
+  if (!said) return ask('No passkey was shown.')
+  await go(await send('passkey', said))
 }
 
 /**

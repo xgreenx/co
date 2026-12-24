@@ -20,7 +20,8 @@ import { sting } from './creatures/kinds/sting.js'
 /** @import { Creature } from './creatures/herd.js' */
 
 const KINDS = [dart, shell, sting, eye, crown, ray, carrier, needle, bell, lantern, moth, mote]
-const KNOWN = new Set(KINDS.map(({ kind }) => kind))
+/** By kind, how large: a large kind is a little larger than a small one, not three times. @type {Map<string, number>} */
+const KNOWN = new Map(KINDS.map(({ kind, size }) => [kind, MEMBER * size ** -0.65]))
 /** The kind of a member whose role has none, or one that is not here. */
 const ANY = 'moth'
 const MOST = 256
@@ -62,14 +63,10 @@ export function creatures() {
 }
 
 /** @param {Drawn} flier @returns {Creature} */
-const creature = ({ name, kind = ANY, state, at, to }) => ({
-  name,
-  kind: KNOWN.has(kind) ? kind : ANY,
-  state,
-  at,
-  to,
-  size: MEMBER,
-})
+const creature = ({ name, kind = ANY, state, at, to }) => {
+  const its = KNOWN.has(kind) ? kind : ANY
+  return { name, kind: its, state, at, to, size: KNOWN.get(its) ?? MEMBER }
+}
 
 /** The small ones round a large one. @param {Creature} large @param {number} seconds @returns {Creature[]} */
 function company({ name, kind, state, at, size }, seconds) {

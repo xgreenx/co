@@ -16,6 +16,17 @@ export function el(tag, className, ...children) {
   return made
 }
 
+/** Loads the style of a script that the page starts without. @param {string} href @returns {Promise<void>} */
+export const style = (href) =>
+  new Promise((done, failed) => {
+    const sheet = el('link', '')
+    sheet.rel = 'stylesheet'
+    sheet.href = href
+    sheet.addEventListener('load', () => done())
+    sheet.addEventListener('error', failed)
+    document.head.append(sheet)
+  })
+
 /**
  * Draws a place anew. The keyboard stays at the button or link with the same words; where that is gone it goes to one
  * that starts nothing by itself, since the next key may fall on it.
@@ -129,3 +140,17 @@ export function ending(address) {
 export function once(event) {
   if (event.repeat && (event.key === 'Enter' || event.key === ' ')) event.preventDefault()
 }
+
+/** How long a button takes no press once it does something else: a tap was meant for what stood there before, ms. */
+export const SETTLES = 500
+
+/** Since when each place shows what it shows, by the page's own clock. @typedef {Map<number, { what: string, since: number }>} Shows */
+
+/** Notes that `what` stands at a place now; what stands there first has stood long enough. @param {Shows} shows @param {number} place @param {string} what */
+export function stands(shows, place, what) {
+  const last = shows.get(place)
+  if (last?.what !== what) shows.set(place, { what, since: last ? performance.now() : -Infinity })
+}
+
+/** Whether what stands at a place has stood long enough to be pressed. @param {Shows} shows @param {number} place */
+export const takes = (shows, place) => performance.now() - (shows.get(place)?.since ?? -Infinity) >= SETTLES

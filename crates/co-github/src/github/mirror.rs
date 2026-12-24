@@ -1,0 +1,285 @@
+//! Bare copies of repositories, in which git alone says what a merge would give. Each holds the bases and the pull
+//! requests' heads it was last asked for, and reads no setting but its own.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::fs::{self, DirBuilder};
+use std::io;
+use std::os::unix::fs::DirBuilderExt;
+use std::path::PathBuf;
+use std::time::Duration;
+
+use co_core::{Command, PullRequestRef, Repo, Sha};
+
+use crate::github::Result;
+use crate::github::error::GitHubError;
+use crate::github::merging::Merging;
+use crate::github::process::{Run, Tool};
+use crate::github::pull_request::MergeMethod;
+
+/// How long one fetch may take, the first of a repository included.
+const DEADLINE: Duration = Duration::from_secs(300);
+/// How much a copy grows, in KiB, before it is made anew.
+const GROWN: u64 = 1024 * 1024;
+/// The file in a copy that holds its size after its first fetch, in KiB.
+const FIRST: &str = "first-size";
+/// Where a pull request's head is kept.
+const HEADS: &str = "refs/requests/";
+/// Where a base is kept.
+const BASES: &str = "refs/heads/";
+
+/// Where the copies are fetched from.
+#[derive(Clone, Debug)]
+pub struct Source {
+    /// What stands before `<owner>/<name>.git` in a repository's address.
+    pub address: String,
+    /// The one protocol git may speak.
+    pub protocol: &'static str,
+    /// git's credential helper; without one, nobody signs in.
+    pub helper: Option<String>,
+}
+
+impl Source {
+    /// GitHub over https, signed in by `helper`.
+    pub fn github(helper: Option<String>) -> Source {
+        Source {
+            address: "https://github.com/".to_owned(),
+            protocol: "https",
+            helper,
+        }
+    }
+
+    /// The settings of a fetch: this protocol alone and no other address than the one named, every object checked, and
+    /// git's tidying done before it ends.
+    fn settings(&self) -> Vec<String> {
+        let allowed = format!("protocol.{}.allow=always", self.protocol);
+        let mut settings = vec!["protocol.allow=never", &allowed];
+        settings.extend([
+            "http.followRedirects=false",
+            "fetch.fsckObjects=true",
+            "gc.autoDetach=false",
+            "maintenance.autoDetach=false",
+            // What no ref holds goes at once: a merge tried meanwhile fails, and nobody keeps one.
+            "gc.pruneExpire=now",
+            "credential.helper=",
+            "credential.useHttpPath=true",
+        ]);
+        let mut settings: Vec<String> = settings.into_iter().map(str::to_owned).collect();
+        settings.extend(self.helper.iter().map(|helper| format!("credential.helper={helper}")));
+        settings
+    }
+}
+
+/// The folder of the copies, one for each repository.
+#[derive(Clone, Debug)]
+pub struct Mirrors {
+    /// The folder.
+    pub folder: PathBuf,
+    /// Where they are fetched from.
+    pub source: Source,
+}
+
+impl Mirrors {
+    /// The copy of `repo`, which its first fetch makes.
+    pub fn of(&self, repo: &Repo) -> Mirror<'_> {
+        Mirror {
+            source: &self.source,
+            repo: repo.clone(),
+            path: self.folder.join(format!("{repo}.git")),
+            git: Tool::own_git().with_deadline(DEADLINE),
+        }
+    }
+}
+
+/// The copy of one repository.
+pub struct Mirror<'m> {
+    source: &'m Source,
+    repo: Repo,
+    path: PathBuf,
+    git: Tool,
+}
+
+/// A commit on a base's own line.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Landing {
+    /// The commit.
+    pub commit: Sha,
+    /// The pull request its first line says it came with.
+    pub pr: Option<PullRequestRef>,
+}
+
+impl Mirror<'_> {
+    /// Fetches `bases` and the newest head of each of `requests`, and lets every other one go.
+    pub fn fetch(&self, bases: &BTreeSet<String>, requests: &BTreeSet<u64>) -> Result<()> {
+        self.open()?;
+        let bases = bases
+            .iter()
+            .map(|base| (format!("{BASES}{base}"), format!("{BASES}{base}")));
+        let heads = requests
+            .iter()
+            .map(|n| (format!("refs/pull/{n}/head"), format!("{HEADS}{n}")));
+        let wanted: BTreeMap<String, String> = bases.chain(heads).map(|(from, to)| (to, from)).collect();
+        let held = self.git(&["for-each-ref", "--format=%(refname)"])?;
+        for gone in held.lines().filter(|held| !wanted.contains_key(*held)) {
+            self.git(&["update-ref", "-d", gone])?;
+        }
+        if wanted.is_empty() {
+            return Ok(());
+        }
+        let settings = self.source.settings();
+        let mut args: Vec<&str> = settings.iter().flat_map(|one| ["-c", one.as_str()]).collect();
+        args.extend([
+            "fetch",
+            "--quiet",
+            "--no-tags",
+            "--no-recurse-submodules",
+            "--no-write-fetch-head",
+        ]);
+        let address = format!("{}{}.git", self.source.address, self.repo);
+        args.push(&address);
+        let refs: Vec<String> = wanted.iter().map(|(to, from)| format!("+{from}:{to}")).collect();
+        args.extend(refs.iter().map(String::as_str));
+        self.git(&args)?;
+        let first = self.path.join(FIRST);
+        if !first.exists() {
+            fs::write(&first, self.size()?.to_string()).map_err(|error| self.unmade(&error))?;
+        }
+        Ok(())
+    }
+
+    /// The commit `base` stood at when it was fetched last.
+    pub fn base(&self, base: &str) -> Result<Sha> {
+        self.commit(&format!("{BASES}{base}"))
+    }
+
+    /// The head of the pull request `n` when it was fetched last.
+    pub fn head(&self, n: u64) -> Result<Sha> {
+        self.commit(&format!("{HEADS}{n}"))
+    }
+
+    /// What merging `head` into `base` gives.
+    pub fn merge(&self, base: &Sha, head: &Sha) -> Result<Merging> {
+        Merging::of(&self.path, base.as_str(), head.as_str())
+    }
+
+    /// The commit that `head` merged into `base` by `method` would give, which no ref holds; none where the two conflict.
+    pub fn merged(&self, base: &Sha, head: &Sha, method: MergeMethod) -> Result<Option<Sha>> {
+        let Merging::Clean(tree) = self.merge(base, head)? else {
+            return Ok(None);
+        };
+        let mut args = vec![
+            "-c",
+            "user.name=co",
+            "-c",
+            "user.email=co@localhost",
+            "commit-tree",
+            &tree,
+        ];
+        args.extend(["-m", "A merge that is tried", "-p", base.as_str()]);
+        if method == MergeMethod::Merge {
+            args.extend(["-p", head.as_str()]);
+        }
+        self.sha(self.git(&args)?.trim()).map(Some)
+    }
+
+    /// Where `head` left `base`; none where the two share no commit.
+    pub fn fork(&self, base: &Sha, head: &Sha) -> Result<Option<Sha>> {
+        let command = self.command(&["merge-base", base.as_str(), head.as_str()]);
+        let done = command.within(&self.git.process)?;
+        match done.code {
+            Some(0) => self.sha(done.stdout.trim()).map(Some),
+            Some(1) => Ok(None),
+            _ => Err(GitHubError::Failed {
+                command: command.line(),
+                stderr: done.stderr.trim().to_owned(),
+            }),
+        }
+    }
+
+    /// The commits that brought the base from `since` to `tip`, the oldest first: of a merge its own commit alone.
+    pub fn landings(&self, since: &Sha, tip: &Sha) -> Result<Vec<Landing>> {
+        let range = format!("{since}..{tip}");
+        let printed = self.git(&["log", "--first-parent", "--reverse", "--format=%H %s", &range])?;
+        let landing = |line: &str| {
+            let (commit, subject) = line.split_once(' ').unwrap_or((line, ""));
+            Ok(Landing {
+                commit: self.sha(commit)?,
+                pr: self.named(subject),
+            })
+        };
+        printed.lines().map(landing).collect()
+    }
+
+    /// The pull request the first line of a merge names, as GitHub writes it: `… (#12)` or `Merge pull request #12 …`.
+    fn named(&self, subject: &str) -> Option<PullRequestRef> {
+        let squashed = subject
+            .strip_suffix(')')
+            .and_then(|text| text.rsplit_once("(#"))
+            .map(|(_, number)| number);
+        let merged = subject
+            .strip_prefix("Merge pull request #")
+            .and_then(|text| text.split(' ').next());
+        let number = squashed.or(merged)?.parse().ok()?;
+        Some(PullRequestRef {
+            repo: self.repo.clone(),
+            number,
+        })
+    }
+
+    /// Makes the copy where there is none, and anew where it grew by [`GROWN`] since its first fetch.
+    fn open(&self) -> Result<()> {
+        let info = self.path.join("info");
+        let attributes = info.join("attributes");
+        // Written last, so a copy whose making was cut short is made again.
+        if attributes.exists() {
+            let first = fs::read_to_string(self.path.join(FIRST)).unwrap_or_default();
+            if self.size()? < first.parse().unwrap_or(0) + GROWN {
+                return Ok(());
+            }
+            fs::remove_dir_all(&self.path).map_err(|error| self.unmade(&error))?;
+        }
+        DirBuilder::new()
+            .recursive(true)
+            .mode(0o700)
+            .create(&self.path)
+            .map_err(|error| self.unmade(&error))?;
+        self.git(&["init", "--quiet", "--bare", "--template=", "."])?;
+        fs::create_dir_all(&info)
+            .and_then(|()| fs::write(&attributes, Merging::ATTRIBUTES))
+            .map_err(|error| self.unmade(&error))
+    }
+
+    /// How much its objects take, in KiB.
+    fn size(&self) -> Result<u64> {
+        let counted = self.git(&["count-objects", "-v"])?;
+        let sizes = counted.lines().filter_map(|line| line.split_once(": "));
+        let sizes = sizes.filter(|(name, _)| ["size", "size-pack", "size-garbage"].contains(name));
+        Ok(sizes.filter_map(|(_, size)| size.parse::<u64>().ok()).sum())
+    }
+
+    fn unmade(&self, error: &io::Error) -> GitHubError {
+        GitHubError::Failed {
+            command: format!("making {}", self.path.display()),
+            stderr: error.to_string(),
+        }
+    }
+
+    fn commit(&self, name: &str) -> Result<Sha> {
+        let printed = self.git(&["rev-parse", "--verify", &format!("{name}^{{commit}}")])?;
+        self.sha(printed.trim())
+    }
+
+    fn sha(&self, printed: &str) -> Result<Sha> {
+        printed.parse().map_err(|_| GitHubError::Shape {
+            what: format!("a commit of {}", self.path.display()),
+            answer: printed.to_owned(),
+        })
+    }
+
+    fn git(&self, args: &[&str]) -> Result<String> {
+        self.command(args).answer(&self.git.process)
+    }
+
+    fn command(&self, args: &[&str]) -> Command<'_> {
+        self.git.command(args).cwd(&self.path)
+    }
+}

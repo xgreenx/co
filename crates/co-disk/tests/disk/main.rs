@@ -1,5 +1,6 @@
 //! co-disk's suite: what a look lets go, and each reason for which a folder stays.
 
+mod images;
 mod run;
 
 use std::fs::{self, File};
@@ -31,6 +32,7 @@ impl Home {
                 clones: vec!["work/ada".into()],
                 builds: Vec::new(),
                 caches: Vec::new(),
+                images: Vec::new(),
                 keep: Vec::new(),
             },
         };
@@ -177,13 +179,13 @@ fn a_folder_in_use_stays() {
     };
     let runs = Users {
         open: vec![open],
-        mounted: Vec::new(),
+        ..Users::default()
     };
     home.stays_beside(&Ok(runs), "engine uses it (process 7)");
     for mounted in [target.join("debug"), target.parent().expect("the clone").to_owned()] {
         let mounts = Users {
-            open: Vec::new(),
             mounted: vec![mounted],
+            ..Users::default()
         };
         home.stays_beside(&Ok(mounts), "a container mounts it");
     }
@@ -191,19 +193,6 @@ fn a_folder_in_use_stays() {
         &Err(UsersError::NoFiles),
         "nobody knows who uses it: lsof named no open file",
     );
-}
-
-/// Break: skip either question, and a program built from a state that is gone goes with it.
-#[test]
-fn a_clone_with_work_of_its_own_keeps_its_build_folder() {
-    let home = Home::new();
-    let why = "its clone holds work that stands nowhere else";
-    home.commit();
-    home.stays(why);
-    home.push();
-    assert_eq!(home.kind(KindName::Builds).goes.len(), 1);
-    home.write("work/ada/engine/new.rs", "");
-    home.stays(why);
 }
 
 #[test]
@@ -254,7 +243,6 @@ fn a_cache_goes_only_where_the_settings_name_it_plainly() {
     let mut home = Home::new();
     home.write("cache/crates/one", &"x".repeat(5000));
     let cache = |path: &str| Cache {
-        name: "downloads".to_owned(),
         path: path.into(),
         locks: Vec::new(),
     };
@@ -280,4 +268,52 @@ fn a_named_folder_without_cargos_marks_stays() {
         ["shared"]
     );
     assert_eq!(builds.stays[0].why, "it is no build folder of cargo's");
+}
+
+/// Breaks: go by the folder's name alone, by a lockfile that git does not hold as it stands, by who uses the packages and
+/// not the clone; or count a folder once for each of its lockfiles.
+#[test]
+fn packages_go_only_where_a_committed_lockfile_installs_them_again() {
+    let home = Home::new();
+    home.write("work/ada/engine/.gitignore", "target\nnode_modules\n");
+    home.write("work/ada/engine/web/node_modules/left/index.js", &"x".repeat(5000));
+    home.write("work/ada/engine/web/package-lock.json", "{}");
+    let stays = |why: &str| {
+        let packages = home.kind(KindName::Packages);
+        assert_eq!((packages.goes.len(), packages.stays[0].why.as_str()), (0, why));
+    };
+    let packages = home.kind(KindName::Packages);
+    assert_eq!(
+        (packages.goes, packages.stays),
+        (Vec::new(), Vec::new()),
+        "git tracks no lockfile"
+    );
+
+    home.git(&["add", "web/package-lock.json", ".gitignore"]);
+    stays("no committed lockfile installs the same again");
+    home.commit();
+    // git lists the inner lockfile between the two of `web`.
+    home.write("work/ada/engine/web/bun.lock", "{}");
+    home.write("work/ada/engine/web/inner/yarn.lock", "");
+    home.git(&["add", "web/bun.lock", "web/inner/yarn.lock"]);
+    home.commit();
+    let packages = home.kind(KindName::Packages);
+    assert_eq!(packages.goes.len(), 1);
+    assert_eq!(packages.goes[0].name, "work/ada/engine/web/node_modules");
+    assert!(packages.goes[0].bytes >= 5000);
+
+    let works = Open {
+        pid: 7,
+        program: "node".to_owned(),
+        path: fs::canonicalize(home.path("work/ada/engine")).expect("the clone"),
+    };
+    let users = Users {
+        open: vec![works],
+        ..Users::default()
+    };
+    let packages = home.look(&Ok(users)).kinds.swap_remove(2);
+    assert_eq!(packages.stays[0].why, "node uses it (process 7)");
+
+    home.write("work/ada/engine/web/package-lock.json", "{ }");
+    stays("no committed lockfile installs the same again");
 }

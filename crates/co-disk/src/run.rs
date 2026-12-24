@@ -8,6 +8,7 @@ use std::path::{Path, PathBuf};
 
 use co_core::Clock;
 
+use crate::docker::DockerDisk;
 use crate::log::{Record, RunLog, Take};
 use crate::look::{Disk, Examined, Goods, Kind, KindName, Stay};
 use crate::size::Size;
@@ -31,8 +32,8 @@ pub struct Run<'a> {
 }
 
 impl Run<'_> {
-    /// Deletes what `chosen` names and may still go, one thing after the other, until the owner stops all work. What
-    /// `chosen` doesn't name stays.
+    /// Deletes what `chosen` names and may still go, one thing after the other, until the owner stops all work, and has
+    /// Docker give back what it no longer uses. What `chosen` doesn't name stays.
     pub fn free(&self, chosen: &[Kind]) -> io::Result<()> {
         if let Some(keep) = self.disk.lost_keep() {
             let why = format!("the settings keep {}, which is not there: nothing goes", keep.display());
@@ -50,13 +51,21 @@ impl Run<'_> {
             if (self.stopped)() {
                 break;
             }
-            if let Some(why) = self.take(kind, name).unwrap_or_else(|error| Some(error.to_string())) {
+            let taken = match kind {
+                KindName::Builds | KindName::Caches | KindName::Packages => self.take(kind, name),
+                KindName::Images => self.take_image(name),
+            };
+            if let Some(why) = taken.unwrap_or_else(|error| Some(error.to_string())) {
                 let name = name.clone();
                 self.log.add(&Record::Stays {
                     kind,
                     stay: Stay { name, why },
                 })?;
             }
+        }
+        if !(self.stopped)() {
+            let gave = DockerDisk(self.disk.runner).give_back();
+            self.log.add(&Record::Docker(gave.into()))?;
         }
         self.log.add(&Record::Ended {
             at: self.clock.now().into(),
@@ -104,6 +113,30 @@ impl Run<'_> {
         // What waits for the locks goes on in the folder while the rest is deleted beside it.
         drop(held);
         self.delete(&take).map(|()| None)
+    }
+
+    /// Removes the image `name`, or says why it stays. Its registry confirms it first, and Docker itself refuses where a
+    /// container came to it since.
+    fn take_image(&self, name: &str) -> io::Result<Option<String>> {
+        let images = self.disk.images();
+        let Some(image) = images.find(name)? else {
+            return Ok(None);
+        };
+        if let Some(why) = images.keeps(&image, &(self.users)()) {
+            return Ok(Some(why));
+        }
+        if !images.is_held(&image) {
+            return Ok(Some("its registry does not confirm that it holds it".to_owned()));
+        }
+        self.log.add(&Record::Removes {
+            image: image.name.clone(),
+        })?;
+        images.remove(&image).map_err(io::Error::other)?;
+        self.log.add(&Record::Removed {
+            image: image.name,
+            bytes: image.size,
+        })?;
+        Ok(None)
     }
 
     /// An empty folder in `folder` for `paths`, as the log names it.

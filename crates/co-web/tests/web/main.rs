@@ -14,14 +14,15 @@ use co_core::daemon::{Daemon, Reply, Route, Unanswered};
 use co_core::{PageLook, SignIn, Site, Way};
 use co_messages::button::{Sent, Stand};
 use co_messages::door::{
-    AnswersRoute, BringRoute, Brings, Brought, BroughtBy, Errand, Holds, Joined, Joins, JoinsRoute, Knock, LeaveRoute,
-    Leaves, Leaving, Let, Look, LookRoute, Pass, ProofKind, ProveRoute, ProvenWith, Proves, Returns, SignInStart,
-    Signed, StartRoute, Stood, Through, Trip,
+    AnswersRoute, BringRoute, Brings, Brought, BroughtBy, Encoded, Errand, Holds, Joined, Joins, JoinsRoute, Knock,
+    LeaveRoute, Leaves, Leaving, Let, Look, LookRoute, Pass, ProofKind, ProveRoute, ProvenWith, Proves, Returns,
+    SignInStart, Signed, StartRoute, Stood, Through, Trip,
 };
 use co_messages::envelope::Seq;
-use co_messages::msg::press::routes::{Became, FromBrowser, PressRoute};
+use co_messages::files::{FileKind, Files, LARGEST, Stored};
+use co_messages::msg::press::routes::{Became, ChallengeRoute, FromBrowser, PressRoute};
 use co_messages::traffic::{Moves, Start, TrafficRoute};
-use co_messages::word::LONGEST;
+use co_messages::word::{FileRoom, FileRoomRoute, LONGEST};
 use co_page::day::{Ask, Day, DayRoute};
 use co_page::decisions::{self, Decisions, DecisionsRoute};
 use co_page::disk::{AskDisk, DiskRoute, DiskStands};
@@ -32,6 +33,7 @@ use co_page::members::{Crew, MembersRoute};
 use co_page::notes::{Learned, NotesRoute};
 use co_page::roles::{RolesRoute, Setups};
 use co_page::rows::{self, Rows, RowsRoute};
+use co_page::steps::{self, StepsRoute, Walked};
 use co_page::switches::{Quiet, Switches, SwitchesRoute};
 use co_page::talk::{self, Talk, TalkRoute};
 use co_page::tasks::{Standing, TasksRoute};
@@ -253,7 +255,7 @@ fn cookie() -> String {
 /// A server on a socket of its own, until the test ends.
 struct Page {
     socket: PathBuf,
-    _folder: TempDir,
+    folder: TempDir,
 }
 
 /// What the server answered.
@@ -296,11 +298,9 @@ impl Page {
         let folder = tempfile::tempdir().expect("a folder");
         let socket = folder.path().join("page.sock");
         let listener = UnixListener::bind(&socket).expect("the socket binds");
-        thread::spawn(move || Server::new(Page::site(), company).serve(way, &listener));
-        Page {
-            socket,
-            _folder: folder,
-        }
+        let files = Files::beside(folder.path());
+        thread::spawn(move || Server::new(Page::site(), company, files).serve(way, &listener));
+        Page { socket, folder }
     }
 
     /// The answer to `request`, sent as it stands.
@@ -405,6 +405,20 @@ fn every_file_the_page_loads_is_served_as_what_it_is() {
     for path in ["/look.css", "/door.js", "/main.js", "/dom.js", "/map/map.js"] {
         assert!(seen.contains(path), "{path} was not reached: {seen:?}");
     }
+}
+
+/// Break: hand a picture out as text, and no browser draws it.
+#[test]
+fn a_picture_is_served_whole_and_as_what_it_is() {
+    let page = Page::open();
+    let answer = page.bytes(&format!("GET /planets/ocean.webp HTTP/1.1\r\n{OWNER}{}\r\n", cookie()));
+    let end = answer.windows(4).position(|four| four == b"\r\n\r\n").expect("a head") + 4;
+    let (head, body) = answer.split_at(end);
+    let head = String::from_utf8(head.to_vec()).expect("a head is text");
+    assert!(head.starts_with("HTTP/1.1 200 OK\r\n"), "{head}");
+    assert!(head.contains("Content-Type: image/webp\r\n"), "{head}");
+    assert!(head.contains(&format!("Content-Length: {}\r\n", body.len())), "{head}");
+    assert_eq!((&body[..4], &body[8..12]), (&b"RIFF"[..], &b"WEBP"[..]));
 }
 
 /// Break: look a path up on the disk, or decode it, and the repository's other files are read through the page.
@@ -577,7 +591,7 @@ fn a_browser_that_is_not_signed_in_sees_the_door_alone() {
         for path in ["/answers/page.tasks", "/answers/page.none"] {
             assert_eq!(get(path).status, "HTTP/1.1 403 Forbidden", "{path} {cookie}");
         }
-        for path in ["/door.js", "/door.css", "/look.css", "/dom.js"] {
+        for path in ["/door.js", "/passkey.js", "/door.css", "/look.css", "/dom.js"] {
             assert_eq!(get(path).body, page.get(path).body, "{path} {cookie}");
         }
     }
@@ -903,6 +917,7 @@ fn a_press_brings_its_own_pass_and_the_daemon_says_whether_it_is_good() {
         let ask = FromBrowser {
             pass: pass.clone().try_into().expect("a pass"),
             sent: serde_json::from_str::<Sent>(body).expect("a press"),
+            signed: None,
         };
         assert_eq!(company.asked_by::<PressRoute, _>(Way::Inside), [ask]);
     }
@@ -940,6 +955,49 @@ fn a_press_brings_its_own_pass_and_the_daemon_says_whether_it_is_good() {
         assert_eq!(answer.status, format!("HTTP/1.1 {status}"));
         assert!(!answer.body.contains("item 4"), "{}", answer.body);
     }
+}
+
+/// Breaks: leave what the passkey signed on the way, and no press over the internet counts for more than a click; or take
+/// a header that does not read for none.
+#[test]
+fn a_press_carries_what_the_passkey_signed() {
+    let challenge = Encoded::from(b"abc".to_vec());
+    let company = Company::default()
+        .replies::<ChallengeRoute>(&Reply::Answer(Some(challenge.clone())))
+        .replies::<PressRoute>(&Reply::Answer(None));
+    let page = Page::of(company.clone());
+    let pass = "c".repeat(64);
+    let own = format!("{}Press-Pass: {pass}\r\n", cookie());
+    let body = format!(r#"{{"send":"press","item":4,"mark":"{}"}}"#, "e".repeat(64));
+    let answer = page.post("/press/challenge", &own, &body);
+    assert_eq!(
+        serde_json::from_str::<Option<Encoded>>(&answer.body).expect("a challenge"),
+        Some(challenge)
+    );
+    let asked = company.asked_by::<ChallengeRoute, _>(Way::Inside);
+    assert_eq!(
+        asked.iter().filter(|ask: &&FromBrowser| ask.signed.is_none()).count(),
+        1
+    );
+
+    let signed = r#"{"number":"CQ","told":{"client":"AQID","device":"BQ"},"signature":"__4"}"#;
+    let header = |text: &str| format!("{own}Press-Signed: {}\r\n", Encoded::from(text.as_bytes().to_vec()));
+    page.post("/press", &header(signed), &body);
+    let asked = company.asked_by::<PressRoute, _>(Way::Inside);
+    let expected: Signed = serde_json::from_str(signed).expect("what a passkey signs");
+    assert_eq!(
+        asked
+            .iter()
+            .map(|ask: &FromBrowser| ask.signed.clone())
+            .collect::<Vec<_>>(),
+        [Some(expected)]
+    );
+
+    for unread in [header("{}"), format!("{own}Press-Signed: ?\r\n")] {
+        let answer = page.post("/press", &unread, &body);
+        assert_eq!(answer.status, "HTTP/1.1 400 Bad Request", "{unread}");
+    }
+    assert!(company.asked_by::<PressRoute, _>(Way::Inside).is_empty());
 }
 
 /// Break: send the headers with the files alone, and a refusal can be framed or cached.
@@ -1111,11 +1169,16 @@ fn each_view_that_loads_by_itself_gets_its_answer() {
     };
     let look = PageLook {
         creatures: BTreeMap::from([("writer".to_owned(), "moth".to_owned())]),
+        sigils: BTreeMap::from([("writer".to_owned(), "flag".to_owned())]),
         orbits: BTreeMap::new(),
     };
     let wishes = Wishes {
         wishes: Vec::new(),
         unread: 5,
+    };
+    let walked = Walked {
+        steps: Vec::new(),
+        ahead: Vec::new(),
     };
     let company = Company::default()
         .replies::<NotesRoute>(&Reply::Answer(learned.clone()))
@@ -1123,8 +1186,17 @@ fn each_view_that_loads_by_itself_gets_its_answer() {
         .replies::<RolesRoute>(&Reply::Answer(setups.clone()))
         .replies::<VersionsRoute>(&Reply::Answer(versions.clone()))
         .replies::<look::LookRoute>(&Reply::Answer(look.clone()))
+        .replies::<StepsRoute>(&Reply::Answer(walked.clone()))
         .replies::<WishesRoute>(&Reply::Answer(wishes.clone()));
     let page = Page::of(company.clone());
+
+    let answer = page.get("/answers/page.steps?task=T-0001");
+    assert_eq!(
+        serde_json::from_str::<Walked>(&answer.body).expect("the answer"),
+        walked
+    );
+    let task = "T-0001".parse().expect("a task");
+    assert_eq!(company.asked::<StepsRoute>(), [steps::Ask { task }]);
 
     let answer = page.get("/answers/page.notes");
     assert_eq!(
@@ -1383,6 +1455,171 @@ fn an_ask_that_panics_gives_its_place_back() {
     assert_eq!(page.get("/answers/page.follow").status, "HTTP/1.1 200 OK");
 }
 
+/// The headers of a page of this site that sends a file with the pass for presses.
+fn sends() -> String {
+    format!("{}Press-Pass: {}\r\n", cookie(), "c".repeat(64))
+}
+
+impl Page {
+    /// A page whose daemon answers `room` to each file, and that daemon.
+    fn with_room(room: FileRoom) -> (Page, Company) {
+        let company = Company::default().replies::<FileRoomRoute>(&Reply::Answer(room));
+        (Page::of(company.clone()), company)
+    }
+
+    /// The names of the files kept.
+    fn kept(&self) -> Vec<String> {
+        let Ok(listed) = std::fs::read_dir(self.folder.path().join("files")) else {
+            return Vec::new();
+        };
+        let name = |entry: std::fs::DirEntry| entry.file_name().into_string().expect("a name");
+        listed.map(|entry| name(entry.expect("an entry"))).collect()
+    }
+
+    /// Stores the file `body`.
+    fn store(&self, body: &str) -> Stored {
+        let answer = self.post("/files", &sends(), body);
+        assert_eq!(answer.status, "HTTP/1.1 200 OK");
+        serde_json::from_str(&answer.body).expect("what it is")
+    }
+
+    /// What the page gets for the file `sum`, asked for as `from` says.
+    fn file(&self, sum: &str, from: &str) -> Answered {
+        self.send(&format!(
+            "GET /files/{sum} HTTP/1.1\r\n{OWNER}{}Sec-Fetch-Site: {from}\r\n\r\n",
+            cookie()
+        ))
+    }
+}
+
+/// Breaks: give a file the page's own policy, and one that holds a program runs as the page; or name its type by
+/// anything but its bytes.
+#[test]
+fn a_file_comes_back_as_what_it_is_and_may_do_nothing() {
+    let (page, _) = Page::with_room(FileRoom::Free);
+    let html = "<script>alert(1)</script>";
+    let text = page.store(html);
+    assert_eq!((text.kind, text.size), (FileKind::Text, 25));
+    let pdf = page.store("%PDF-1.7");
+    let other = page.store("\u{1}");
+    for (stored, kind, saved, body) in [
+        (&text, "text/plain; charset=utf-8", None, html),
+        (&pdf, "application/pdf", Some("attachment"), "%PDF-1.7"),
+        (&other, "application/octet-stream", Some("attachment"), "\u{1}"),
+    ] {
+        let answer = page.file(&stored.sum.to_string(), "same-origin");
+        assert_eq!(
+            (answer.status.as_str(), answer.body.as_str()),
+            ("HTTP/1.1 200 OK", body)
+        );
+        assert_eq!(answer.headers["Content-Type"], kind);
+        assert_eq!(answer.headers.get("Content-Disposition").map(String::as_str), saved);
+        let policy = "sandbox; default-src 'none'; frame-ancestors 'none'";
+        assert_eq!(answer.headers["Content-Security-Policy"], policy);
+        assert_eq!(answer.headers["X-Content-Type-Options"], "nosniff");
+        assert_eq!(answer.headers["Cache-Control"], "no-store");
+    }
+}
+
+/// Breaks: give a file to another site's page, to a browser whose sign-in ended, or for a name that is no sum.
+#[test]
+fn a_file_goes_to_this_page_in_a_browser_that_is_let_in_alone() {
+    let (page, company) = Page::with_room(FileRoom::Free);
+    let sum = page.store("a note").sum.to_string();
+    for (name, from, status) in [
+        (sum.as_str(), "cross-site", "403 Forbidden"),
+        (&sum, "none", "403 Forbidden"),
+        ("../../words.jsonl", "same-origin", "404 Not Found"),
+        (&"a".repeat(64), "same-origin", "404 Not Found"),
+    ] {
+        assert_eq!(
+            page.file(name, from).status,
+            format!("HTTP/1.1 {status}"),
+            "{name} {from}"
+        );
+    }
+    company.door.shut();
+    assert_eq!(page.file(&sum, "same-origin").status, "HTTP/1.1 403 Forbidden");
+}
+
+/// Break: read the body first. It never comes here, so a server that waits for it gives no answer.
+#[test]
+fn a_file_is_judged_before_its_first_byte() {
+    let own = "Origin: https://page.test\r\nSec-Fetch-Site: same-origin\r\n";
+    let largest = LARGEST.to_string();
+    let over = (LARGEST + 1).to_string();
+    for (room, headers, length, status) in [
+        (
+            FileRoom::Stranger,
+            format!("{own}{}", sends()),
+            &largest,
+            "403 Forbidden",
+        ),
+        (
+            FileRoom::Full,
+            format!("{own}{}", sends()),
+            &largest,
+            "507 Insufficient Storage",
+        ),
+        (FileRoom::Free, format!("{own}{}", cookie()), &largest, "403 Forbidden"),
+        (FileRoom::Free, sends(), &largest, "403 Forbidden"),
+        (FileRoom::Free, format!("{own}{}", sends()), &over, "400 Bad Request"),
+        (
+            FileRoom::Free,
+            format!("{own}{}", sends()),
+            &"0".to_owned(),
+            "400 Bad Request",
+        ),
+    ] {
+        let (page, _) = Page::with_room(room);
+        let answer = page.send(&format!(
+            "POST /files HTTP/1.1\r\n{OWNER}{headers}Content-Length: {length}\r\n\r\n"
+        ));
+        assert_eq!(answer.status, format!("HTTP/1.1 {status}"), "{room:?} {length}");
+        assert_eq!(page.kept(), Vec::<String>::new());
+    }
+}
+
+/// Break: name the owner's own network to the daemon, or look for its cookie, whichever door a file came by.
+#[test]
+fn a_file_passes_the_internet_s_door_with_that_door_s_passes_alone() {
+    let company = Company::default().replies::<FileRoomRoute>(&Reply::Answer(FileRoom::Free));
+    let page = Page::by(Way::Internet, company.clone());
+    let sent = page.send(&format!(
+        "POST /files HTTP/1.1\r\n{STRANGER}Origin: https://page.test:10000\r\nSec-Fetch-Site: same-origin\r\n\
+         Press-Pass: {}\r\nContent-Length: 6\r\n\r\na note",
+        "c".repeat(64)
+    ));
+    assert_eq!(sent.status, "HTTP/1.1 200 OK");
+    assert_eq!(company.asked_by::<FileRoomRoute, _>(Way::Internet), [pass("c")]);
+    let sum = serde_json::from_str::<Stored>(&sent.body).expect("what it is").sum;
+    let away = format!("Cookie: __Host-away-look={}\r\n", String::from(Door::pass()));
+    for (cookies, status) in [(away, "200 OK"), (cookie(), "403 Forbidden")] {
+        let got = page.send(&format!(
+            "GET /files/{sum} HTTP/1.1\r\n{STRANGER}{cookies}Sec-Fetch-Site: same-origin\r\n\r\n"
+        ));
+        assert_eq!(got.status, format!("HTTP/1.1 {status}"), "{cookies}");
+    }
+}
+
+/// Break: take a file that stops halfway for a whole one.
+#[test]
+fn a_file_that_stops_halfway_leaves_nothing() {
+    let (page, _) = Page::with_room(FileRoom::Free);
+    let mut stream = UnixStream::connect(&page.socket).expect("a connection");
+    let head = format!(
+        "POST /files HTTP/1.1\r\n{OWNER}Origin: https://page.test\r\nSec-Fetch-Site: same-origin\r\n{}\
+         Content-Length: 10\r\n\r\nhalf",
+        sends()
+    );
+    stream.write_all(head.as_bytes()).expect("the request is sent");
+    stream.shutdown(std::net::Shutdown::Write).expect("it stops");
+    let mut answer = String::new();
+    stream.read_to_string(&mut answer).expect("the answer");
+    assert!(answer.starts_with("HTTP/1.1 400 Bad Request"), "{answer}");
+    assert_eq!(page.kept(), Vec::<String>::new());
+}
+
 /// The headers of a request that the proxy brings from the internet.
 const STRANGER: &str = "Host: localhost\r\nProxy-Host: page.test:10000\r\nX-Forwarded-For: 198.51.100.4\r\n";
 
@@ -1504,7 +1741,8 @@ fn the_owner_s_own_network_is_served_while_the_internet_s_connections_are_held()
         (socket, listener)
     };
     let ((inner, inside), (outer, internet)) = (at("page.sock"), at("page-internet.sock"));
-    let server = Arc::new(Server::new(Page::site(), Company::default()));
+    let files = Files::beside(folder.path());
+    let server = Arc::new(Server::new(Page::site(), Company::default(), files));
     for (way, listener) in [(Way::Inside, inside), (Way::Internet, internet)] {
         let server = Arc::clone(&server);
         thread::spawn(move || server.serve(way, &listener));
@@ -1512,10 +1750,7 @@ fn the_owner_s_own_network_is_served_while_the_internet_s_connections_are_held()
     let held: Vec<UnixStream> = (0..CONNECTIONS)
         .map(|_| UnixStream::connect(&outer).expect("a connection"))
         .collect();
-    let page = Page {
-        socket: inner,
-        _folder: folder,
-    };
+    let page = Page { socket: inner, folder };
     assert_eq!(page.get("/").status, "HTTP/1.1 200 OK");
     drop(held);
 }
@@ -1530,6 +1765,9 @@ fn each_ask_for_a_new_look_at_the_disk_reaches_the_daemon() {
         free: 7,
         kinds: Vec::new(),
         docker_off: false,
+        freeing: None,
+        run: None,
+        run_failed: None,
     };
     let company = Company::default().replies::<DiskRoute>(&Reply::Answer(stands.clone()));
     let page = Page::of(company.clone());

@@ -146,6 +146,8 @@ export interface Item {
   mark: string
   /** Where its button stands; none for an item that no press ends. */
   stand: Stand | null
+  /** Set while GitHub has yet to tell of the button: it stands as the item has it, without what GitHub adds. */
+  unread?: boolean
   /** What the owner answered to it, null for words the page may not show; none while it is open, as it is again once it is written anew. */
   answered?: { at: string; words: string | null }
 }
@@ -157,7 +159,15 @@ export type Stand =
   | { is: 'listed'; list: number }
   | { is: 'stopped'; why: string[] }
   /** Members hold what it merges, and `why` is what else stops it. A press can be taken once the last hold is lifted. */
-  | { is: 'held'; by: { by: string; since: string; reason: string[] }[]; why: string[] }
+  | {
+      is: 'held'
+      by: { by: string; since: string; reason: string[] }[]
+      why: string[]
+      /** How its last press failed. */
+      failed?: { at: string; why: string; link: string | null }
+    }
+  /** What it merges conflicts with its base, `by` mends that, and `why` is what else is known to stop it. */
+  | { is: 'conflict'; by: string; why: string[]; failed?: { at: string; why: string; link: string | null } }
   | { is: 'pressed'; at: string; link: string | null }
   | { is: 'done'; at: string; link: string }
   | { is: 'failed'; at: string; why: string; link: string | null; next: Ready | null }
@@ -179,6 +189,8 @@ export interface Shown {
   facts: { name: string; text: string }[]
   /** What is good to know before a press, as a red check. */
   notes: string[]
+  /** Whether a press takes the owner's passkey where it comes over the internet. */
+  passkey: boolean
   /** When its last press failed. */
   failed?: string | null
 }
@@ -191,7 +203,7 @@ export type Sent =
   /** Run the item a list stopped at, as it was read now, then the rest. */
   | { send: 'go_on'; list: number; press: Press }
   /** The sentence of a word; nothing is written down. */
-  | { send: 'ask'; word: Word }
+  | { send: 'ask'; word: Word; files?: Picked[] }
   | ({ send: 'word' } & WordSent)
   /** Leave the item a list stopped at, and run the rest. */
   | { send: 'skip'; list: number; item: number }
@@ -203,6 +215,8 @@ export type Word =
   | { says: 'answer'; item: number; mark: string; text: string }
   | { says: 'task'; text: string }
   | { says: 'line'; to: string; text: string }
+  /** Something about a task: its team lead gets it, and the manager a copy. */
+  | { says: 'about'; task: string; text: string }
   | { says: 'staff'; role: string; more: boolean }
   | { says: 'assign'; member: string; task: string }
   | { says: 'orbit'; task: string; to: Orbit }
@@ -218,11 +232,35 @@ export type Word =
   /** Sets back what stood there before the named word. */
   | { says: 'undo'; word: string }
 
+/** A file that went with a word. */
+export interface Attached extends Stored {
+  name: string
+}
+
+/** A file for a word, stored before: at most 10 go with one text, and a text may be empty beside them. */
+export interface Picked {
+  sum: string
+  /** What the owner's computer calls it. */
+  name: string
+}
+
+/**
+ * The answer to `POST /files`, whose body is the file, 50 MB at most, sent with the pass of a press. `GET /files/<sum>`
+ * gives it back. 503: two arrive already. 507: there is no room.
+ */
+export interface Stored {
+  sum: string
+  /** By its bytes: a browser saves `pdf` and `other` and shows the rest. */
+  kind: 'png' | 'jpeg' | 'webp' | 'gif' | 'pdf' | 'text' | 'other'
+  size: number
+}
+
 /** A word as it goes out, with the mark of the sentence the server gave for it. */
 export interface WordSent {
   /** The number this page drew for the form. */
   form: string
   word: Word
+  files?: Picked[]
   /** The digest of that sentence. */
   mark: string
 }
@@ -515,6 +553,7 @@ export interface Routes {
   'page.roles': Roles
   'page.rows': Rows
   'page.talk': Talk
+  'page.history': Past
   'page.switches': Switches
   'page.wishes': Wishes
   'page.look': PageLook
@@ -573,7 +612,32 @@ export interface Wish {
 export interface PageLook {
   /** The kind of creature the members of a role are, by role. */
   creatures: Record<string, string>
+  /** The emblem that stands for a role where its members are small, by role: a name in `sigils.js`. */
+  sigils: Record<string, string>
 }
+
+/** `page.history`: what was done in a task, the newest first. */
+export interface Past {
+  entries: Done[]
+  /** The place to ask on from; none at the first entry. */
+  next: string | null
+  /** How many of these the page may not show. */
+  hidden: number
+}
+
+/** One thing done; `at` is none where only the day was written down. A null text is not shown to this reader. */
+export type Done = { place: string; day: string; at: string | null } & (
+  /** `pr` is its address. */
+  | { kind: 'merged'; pr: string }
+  | { kind: 'decided'; id: string; text: string | null; replaced_by: string | null }
+  | { kind: 'asked'; n: number; text: string | null; ended: Outcome }
+)
+
+/** How what was asked of the owner ended. */
+export type Outcome =
+  | { how: 'merged' | 'closed' | 'approved' | 'rejected' | 'removed' | 'started' | 'published' }
+  /** In GitHub's word. */
+  | { how: 'ran'; conclusion: string | null }
 
 /** `page.talk`: what was said about a task, the newest first. */
 export interface Talk {
@@ -587,7 +651,7 @@ export interface Talk {
 /** One thing said. `place` is its key in the order; `at` is none where only the day was written down. */
 export type Said = { place: string; day: string; at: string | null } & (
   /** A sentence or a press of the owner's on the page. */
-  | { kind: 'word'; id: string; text: string; task: string | null; readers: WordReader[]; settled: Settled[] }
+  | { kind: 'word'; id: string; text: string; files?: Attached[]; task: string | null; readers: WordReader[]; settled: Settled[] }
   /** What the owner said elsewhere. */
   | { kind: 'said'; text: string; settled: Settled[] }
   /** An answer to a word. */
@@ -672,6 +736,13 @@ export interface Shape {
   update(parts: Parts): void
   /** Where it shows the members, each new answer on what they do. */
   live?(life: Life): void
+  /**
+   * Where a card may stand beside it: what the card covers at each side, px. Held, what is seen stays where it is;
+   * else it goes with the middle of the rest.
+   */
+  cover?(covers: { left: number; right: number }, held: boolean): void
+  /** The card of a task came, or without one, went. */
+  card?(task?: string): void
   /** Shows what one task did in a playback; without a beat, that none is told. */
   tell?(beat?: { task: string; acts: Act[] }): void
   close(): void

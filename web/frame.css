@@ -4,6 +4,25 @@
 
 header { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.5rem 1.5rem; padding: max(1.25rem, env(safe-area-inset-top)) max(1.25rem, env(safe-area-inset-right)) 1rem max(1.25rem, env(safe-area-inset-left)); }
 header p { margin: 0; }
+/* What a narrow window folds behind one button stands in the row of a wide one. */
+.rest { display: contents; color: inherit; }
+#more { display: none; }
+#count { order: 1; }
+.rest > * { order: 2; }
+#depth { order: 0; }
+@media (max-width: 37.5rem) {
+  header { flex-wrap: nowrap; gap: 0.5rem; padding: max(0.75rem, env(safe-area-inset-top)) max(0.75rem, env(safe-area-inset-right)) 0.75rem max(0.75rem, env(safe-area-inset-left)); }
+  header .switch { flex: 1; min-width: 0; scrollbar-width: none; }
+  /* The number alone; without one its words take a row. */
+  #count:has(b) :is(span, small) { display: none; }
+  #count b { font-size: 2rem; }
+  header:has(#count:not(:has(b), :empty)) { flex-wrap: wrap; }
+  #count:not(:has(b)) { order: 3; flex: 1 0 100%; }
+  #more { display: block; order: 2; flex: none; position: relative; width: var(--touch); padding: 0; font-size: 1.25rem; }
+  .stopped #more::after { content: ""; position: absolute; top: 0; right: 0; width: 0.8rem; height: 0.8rem; border-radius: 50%; background: var(--you); }
+  .rest { display: none; }
+  .rest:popover-open { position: fixed; inset: calc(max(0.75rem, env(safe-area-inset-top)) + 4rem) max(0.75rem, env(safe-area-inset-right)) auto auto; display: grid; gap: 0.75rem; justify-items: start; max-width: calc(100% - 1.5rem); margin: 0; padding: 1rem; border: 0; border-radius: 1.25rem; background: var(--panel); box-shadow: 0 0.6rem 2.4rem var(--shade); }
+}
 main { padding: 0 1.25rem 3rem; }
 .none { width: 100%; text-align: center; }
 /* Over the roles alone: in the first view it would take room from the map once it is read. */
@@ -118,22 +137,6 @@ details.ask:is(:not([open]), .answered) { border-color: var(--line); background:
   #roles nav { position: static; margin-bottom: 1.2rem; }
 }
 
-/* On a phone the times stand beside the buttons, and the count has its height before it is known: the map below keeps its size. */
-@media (max-width: 37.5rem) {
-  header { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 0 0.5rem; }
-  header > :is(.switch, .count) { grid-column: 1 / -1; justify-self: start; }
-  .count { min-height: 3.25rem; margin: 0.5rem 0; }
-  #say { grid-row: 3 / span 2; }
-  #say .button { padding: 0 0.85rem; }
-  header > .quiet { grid-column: 2; font-size: 0.8125rem; text-align: right; }
-  #read { grid-row: 3; align-self: end; }
-  #unread { grid-row: 4; align-self: start; }
-  /* A stop of all work adds a line and a button, which need the whole width. */
-  #say:has(> .quiet:not([hidden])) { grid-column: 1 / -1; grid-row: 3; margin-bottom: 0.4rem; }
-  #say:has(> .quiet:not([hidden])) ~ #unread { grid-row: 4; }
-  #say:has(> .quiet:not([hidden])) ~ #read { grid-row: 5; }
-}
-
 /* What a button does, in full; a text keeps its lines, and its signs turn round nothing outside it */
 .act { margin-top: 0.9rem; padding-top: 0.2rem; border-top: 1px solid var(--line); }
 :is(.act, .chosen) dl { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 0.3rem 1rem; margin: 0.4rem 0 0; }
@@ -169,33 +172,74 @@ details.ask:is(:not([open]), .answered) { border-color: var(--line); background:
 .say fieldset { display: grid; gap: 0.8rem; margin: 0.8rem 0 0; padding: 0; border: 0; }
 .say label { display: grid; gap: 0.3rem; }
 .say :is(textarea, select, input) { box-sizing: border-box; width: 100%; min-height: var(--touch); padding: 0.6rem 0.8rem; border: 1px solid var(--rim); border-radius: 0.8rem; background: var(--ground); color: var(--ink); font: inherit; }
+.field { display: grid; gap: 0.6rem; min-width: 0; }
+.field ul { display: flex; gap: 0.5rem; margin: 0; padding: 0; overflow-x: auto; overscroll-behavior-x: contain; list-style: none; }
+.field [hidden] { display: none; }
+.field li { position: relative; display: flex; flex: none; box-sizing: border-box; height: 4.5rem; border-radius: 0.9rem; background: var(--soft); overflow: hidden; }
+.field li img { width: 4.5rem; height: 100%; object-fit: cover; }
+.field .sent > :is(img, p) { opacity: 0.5; }
+.field li p { display: grid; align-content: center; justify-items: start; width: 8.5rem; box-sizing: border-box; margin: 0; padding: 0.3rem 2.2rem 0.3rem 0.7rem; font-size: var(--t-small); line-height: 1.25; }
+.field li:not(.stuck) img + p { position: absolute; width: 1px; height: 1px; padding: 0; overflow: hidden; clip-path: inset(50%); }
+.field .stuck p { width: 13rem; }
+.field .name { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; unicode-bidi: isolate; }
+.say .field small { margin: 0; color: var(--quiet); font-weight: 400; }
+.say .field .stuck small { color: var(--you); }
+.field li .button { min-height: 0; padding: 0; background: none; font-size: var(--t-small); text-decoration: underline; }
+.field li .gone { position: absolute; top: 0.25rem; right: 0.25rem; width: 1.6rem; height: 1.6rem; background: var(--panel); font-size: 1rem; line-height: 1; text-decoration: none; }
+.field li .gone::after { content: ""; position: absolute; inset: -0.3rem -0.3rem -0.8rem -0.8rem; }
+.field > p { margin: 0; }
+.field > p:empty { display: none; }
+.tools { display: flex; gap: 0.4rem; margin-right: auto; }
+.tools .button { display: grid; place-content: center; width: var(--touch); padding: 0; }
+.tools svg { width: 1.5rem; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+.again .line { flex-wrap: nowrap; }
+.again .line .button { flex: none; min-height: var(--touch); font-size: 1rem; }
 .say small { display: block; margin-top: 0.9rem; }
 .say .goes { margin: 0.4rem 0 0; overflow-wrap: anywhere; white-space: pre-wrap; unicode-bidi: isolate; }
 .say mark { padding: 0 0.2rem; border-radius: 0.3rem; background: var(--press); color: var(--on-press); font-size: 0.75em; }
 .again::backdrop { background: var(--shade); }
 
-/* On a phone the first question lies under the thumb, over the tasks. */
-.first { display: none; }
-
 dialog.card { width: min(46rem, 100% - 2rem); max-width: none; height: min(50rem, 100dvh - 2rem); max-height: none; overflow: hidden; padding: 0; border: 0; border-radius: var(--r-card); background: none; color: var(--ink); box-shadow: 0 1.8rem 5.6rem var(--shade); }
 .failed { display: grid; place-content: center; justify-items: center; gap: 1rem; height: 100%; padding: 1.5rem; background: var(--panel); }
 dialog.card::backdrop { background: color-mix(in srgb, var(--ground) 70%, transparent); }
+
+dialog.card { touch-action: pan-y; }
 
 /* What happened, played back on the map: the map keeps the room above it. */
 .playback { position: sticky; bottom: 0; z-index: 2; display: flex; align-items: center; gap: 1rem; padding: 0.7rem 1.2rem max(0.7rem, env(safe-area-inset-bottom)); background: var(--ground-lit); }
 .playback .beat { display: grid; flex: 1; min-width: 0; padding: 0; border: 0; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; overflow-wrap: anywhere; }
 .playback strong { font-size: var(--t-ask); }
 .playback i { position: absolute; top: 0; left: 0; height: 3px; background: currentColor; transition: width 0.4s; }
-body:has(.playback) .first { display: none; }
 .map-telling :is([data-task], .map-sun):not([data-told]) { opacity: 0.4; }
 
 /* On a phone the card rises from the thumb's side. */
 @media (max-width: 37.5rem) {
-  .first { position: fixed; inset: auto 0.75rem max(0.75rem, env(safe-area-inset-bottom)); display: grid; color: inherit; text-decoration: none; }
-  .first strong { font-size: var(--t-ask); line-height: 1.25; }
-  main:has(+ .first:not([hidden])) { padding-bottom: 9rem; }
   .switch a { padding: 0 0.7rem; }
   #priorities { grid-template-columns: minmax(0, 1fr); }
   .follows { top: auto; bottom: max(0.75rem, env(safe-area-inset-bottom)); max-height: 45dvh; overflow: auto; }
   dialog.card { width: 100%; height: 100dvh; margin: 0; border-radius: 0; }
 }
+
+/* The button at the edge: how many tasks wait for the owner. */
+.needs-me { position: fixed; z-index: 5; top: 50%; right: 0; min-width: 3.25rem; height: 3.75rem; padding: 0 0.6rem 0 0.8rem; border: 0; border-radius: 1.5rem 0 0 1.5rem; background: var(--you); color: var(--on-you); font-size: 1.5rem; font-weight: 800; box-shadow: 0 0 1.6rem var(--you); transform: translateY(-50%); cursor: pointer; }
+.needs-me[hidden] { display: none; }
+/* On a phone it stands under the thumb. A list ends above it; the map and the space keep their size, and their own buttons make room. */
+@media (max-width: 37.5rem) {
+  .needs-me { top: auto; bottom: max(0.75rem, env(safe-area-inset-bottom)); transform: none; }
+  body:has(.needs-me:not([hidden])) main:not(:has(> :is(.map, .space):not([hidden]))) { padding-bottom: calc(5rem + env(safe-area-inset-bottom)); }
+  body:has(.needs-me:not([hidden])) .follows { bottom: calc(5rem + env(safe-area-inset-bottom)); }
+  body:has(.needs-me:not([hidden])) .map-corner { right: 4.25rem; }
+  body:has(.playback) .needs-me { display: none; }
+}
+/* The bar takes its room beside the card's, where the window has it. */
+@media (min-width: 37.5rem) { dialog.card:has(.walk:not([hidden])) { height: min(53.75rem, 100dvh - 2rem); } }
+dialog.card[open] { display: flex; flex-direction: column; }
+.stage { flex: 1; min-height: 0; border-radius: inherit; }
+.walk { display: flex; align-items: center; justify-content: space-between; gap: 1rem; padding: 0.5rem 0.75rem max(0.5rem, env(safe-area-inset-bottom)); background: #03140c; color: #f4fffa; }
+.walk[hidden] { display: none; }
+.walk p { margin: 0; font-weight: 600; }
+.walk .button { background: #ffffff1f; color: inherit; }
+.walk .button:disabled { opacity: 0.35; }
+.walk .button { width: 4.5rem; height: 2.75rem; font-size: 1.6rem; line-height: 1; }
+.nothing { position: fixed; z-index: 6; top: 50%; left: 50%; width: max-content; max-width: calc(100% - 2rem); margin: 0; padding: 0.9rem 1.4rem; border-radius: var(--r-card); background: #03140c; color: #f4fffa; font-size: 1.25rem; font-weight: 650; text-align: center; box-shadow: 0 0 1.6rem #4dffa066; transform: translate(-50%, -50%); }
+.nothing:empty { display: none; }

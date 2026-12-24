@@ -15,6 +15,7 @@ const start = (network: string, mark: string): Ready => ({
       { name: 'Version', text: '1.4.0' },
     ],
     notes: [],
+    passkey: false,
   },
 })
 const READY: Record<number, Ready> = { 1: start('testnet', 'aa'), 2: start('mainnet', 'bb'), 3: start('backup', 'cc') }
@@ -171,11 +172,13 @@ test('some are chosen, in the order of the list; one that changes is chosen no l
   expect(company.sent).toEqual([{ send: 'press_list', items }])
 })
 
-test('a list that stopped offers what its item allows, and each way names the item', async ({ company, page }, info) => {
+test('a list that stopped offers what its item allows, each way names the item, and none takes a press at once', async ({ company, page }, info) => {
+  await page.clock.install({ time: new Date(AT) })
   three(company)
   await company.open('/#waits')
   const stopped = { is: 'stopped' as const, at: AT, item: 2 }
   const ways = several(page).locator('.here').getByRole('button')
+  await page.clock.pauseAt(new Date('2026-05-04T11:01:00Z'))
   lists(company, pressed(stopped, done, { is: 'unanswered', at: AT, link: RUN }, listed))
   await expect(ways).toHaveText(['Leave it, run the rest', 'End the list'])
   lists(company, pressed(stopped, done, { is: 'failed', at: AT, why: 'A check is red.', link: RUN, next: READY[2] }, listed))
@@ -184,11 +187,17 @@ test('a list that stopped offers what its item allows, and each way names the it
   await expect(several(page).locator('.here')).toContainText('Networkmainnet')
   await page.screenshot({ path: info.outputPath('stopped.png') })
   company.press = ({ send }) => pressed(send === 'end' ? { is: 'ended', at: AT } : { is: 'runs' }, done, listed, listed)
+  await ways.first().click()
+  expect(company.sent).toEqual([])
+  await page.clock.runFor(500)
   await ways.first().dblclick()
   await expect(several(page)).toContainText('it runs')
   await several(page).getByRole('button', { name: 'Start no more of it' }).click()
   await expect(several(page)).toContainText('it has ended')
   lists(company, pressed({ is: 'stopped', at: '2026-05-04T11:30:00Z', item: 2 }, done, { is: 'unanswered', at: AT, link: RUN }, listed))
+  await ways.first().click()
+  await expect(several(page)).toContainText('it stopped')
+  await page.clock.runFor(500)
   await ways.first().click()
   await expect(several(page)).toContainText('it runs')
   expect(company.sent).toEqual([
@@ -199,6 +208,7 @@ test('a list that stopped offers what its item allows, and each way names the it
 })
 
 test('the focus on a way to go on never passes to one for something else', async ({ company, page }) => {
+  await page.clock.install({ time: new Date(AT) })
   three(company)
   company.press = () => pressed({ is: 'runs' }, done, listed, listed)
   await company.open('/#waits')
@@ -211,6 +221,7 @@ test('the focus on a way to go on never passes to one for something else', async
   await expect(on).not.toBeFocused()
   await page.keyboard.press('Space')
   expect(company.sent).toEqual([])
+  await page.clock.fastForward(500)
   await on.click()
   await expect(several(page)).toContainText('it runs')
   expect(company.sent).toEqual([{ send: 'go_on', list: 4, press: { item: 3, mark: 'cc' } }])

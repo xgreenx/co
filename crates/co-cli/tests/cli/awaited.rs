@@ -6,7 +6,7 @@ use co_cli::cmd::awaited::button::{Acts, ButtonArgs, Wanted};
 use co_cli::cmd::awaited::{DetailsArgs, WaitAdd, WaitCommand, WaitDone, WaitList, WaitShow};
 use co_core::daemon::Unanswered;
 use co_core::details::{Details, Draft};
-use co_core::{Build, Refusal};
+use co_core::{Build, Meaning, Refusal};
 use co_github::MergeMethod;
 use co_messages::awaited::{
     Add, AddRoute, BlockerRef, DoneRoute, EditRoute, Follow, FollowRoute, Followed, Item, Line, Link, ListRoute,
@@ -117,7 +117,10 @@ impl Acts for Seen {
             None => Look::Ready(Box::new(Shown::of(
                 act.clone(),
                 Vec::new(),
-                Some("The site gets it.".to_owned()),
+                Some(Meaning {
+                    says: "The site gets it.".to_owned(),
+                    passkey: false,
+                }),
                 notes,
             ))),
         })

@@ -8,6 +8,7 @@ use std::path::PathBuf;
 use co_core::At;
 use serde::{Deserialize, Serialize};
 
+use crate::docker::GaveBack;
 use crate::look::{KindName, Stay};
 
 /// The file.
@@ -35,6 +36,18 @@ pub enum Record {
         /// The bytes it held.
         bytes: u64,
     },
+    /// An image is about to be removed.
+    Removes {
+        /// Its name.
+        image: String,
+    },
+    /// It is removed.
+    Removed {
+        /// Its name.
+        image: String,
+        /// The bytes Docker named for it.
+        bytes: u64,
+    },
     /// A thing the owner chose stays.
     Stays {
         /// Its kind.
@@ -42,6 +55,8 @@ pub enum Record {
         /// Its name, and why.
         stay: Stay,
     },
+    /// What Docker gave back to the machine once all had gone.
+    Docker(GaveBack),
     /// The run ended.
     Ended {
         /// When.
@@ -83,6 +98,8 @@ pub struct Ran {
     pub went: Vec<Gone>,
     /// What the owner chose and stayed.
     pub stays: Vec<Kept>,
+    /// What Docker gave back to the machine; none where the run ended before that.
+    pub docker: Option<GaveBack>,
 }
 
 /// What went of one kind.
@@ -107,6 +124,9 @@ pub struct Kept {
 }
 
 impl RunLog {
+    /// Its name in the folder of the daemon's records.
+    pub const FILE: &'static str = "disk-runs.jsonl";
+
     /// The log at `path`, whose folder is there. It may not be there yet.
     pub fn at(path: PathBuf) -> RunLog {
         RunLog { path }
@@ -147,7 +167,13 @@ impl RunLog {
                 Record::Went { aside, .. } => {
                     takes.remove(&aside);
                 }
-                Record::Began { .. } | Record::Stays { .. } | Record::Ended { .. } => {}
+                // A removal is Docker's own: it is whole or did not happen.
+                Record::Began { .. }
+                | Record::Removes { .. }
+                | Record::Removed { .. }
+                | Record::Stays { .. }
+                | Record::Docker(_)
+                | Record::Ended { .. } => {}
             }
         }
         Ok(takes.into_values().collect())
@@ -166,12 +192,14 @@ impl RunLog {
                     free_after: None,
                     went: Vec::new(),
                     stays: Vec::new(),
+                    docker: None,
                 });
                 continue;
             }
             let Some(ran) = &mut last else { continue };
             match record {
-                Record::Began { .. } => {}
+                Record::Began { .. } | Record::Removes { .. } => {}
+                Record::Removed { bytes, .. } => ran.count(KindName::Images, bytes),
                 Record::Takes(take) => {
                     takes.insert(take.aside, take.kind);
                 }
@@ -181,6 +209,7 @@ impl RunLog {
                     }
                 }
                 Record::Stays { kind, stay } => ran.stays.push(Kept { kind, stay }),
+                Record::Docker(gave) => ran.docker = Some(gave),
                 Record::Ended { at, free } => (ran.ended, ran.free_after) = (Some(at), Some(free)),
             }
         }

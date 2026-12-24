@@ -1,6 +1,7 @@
 // The fields of each form the owner speaks with, loaded when the first one is opened.
 
 import { called, el } from '../dom.js'
+import { field } from './field.js'
 import { form } from './form.js'
 import { stamp } from './words.js'
 
@@ -29,39 +30,37 @@ function pick(words, all) {
 }
 
 /** The value of a date and time field. @param {Date} at */
-const field = (at) => stamp(at).slice(0, 16)
+const minute = (at) => stamp(at).slice(0, 16)
 
-/** @param {Parameters<typeof form>} way */
-export function fields(...way) {
-  const open = form(...way)
-  /** What was typed and not sent, until the page is loaded again. @type {Map<string, string>} */
+/** @param {Parameters<typeof form>[0]} send */
+export function fields(send) {
+  const open = form(send)
+  /** What was typed or picked and not sent, until the page is loaded again. @type {Map<string, ReturnType<typeof field>>} */
   const drafts = new Map()
 
   /** @param {string} key @param {string} words */
   function text(key, words) {
-    const field = el('textarea', '')
-    field.rows = 4
-    field.value = drafts.get(key) ?? ''
-    field.addEventListener('input', () => drafts.set(key, field.value))
-    return { label: labelled(words, field), value: () => field.value.trim(), sent: () => void drafts.delete(key) }
+    const draft = drafts.get(key) ?? field(words)
+    drafts.set(key, draft)
+    return draft
   }
 
   /**
    * An answer: `ready` as it is, or one to type.
-   * @param {number} item @param {string} mark @param {Wait} wait
+   * @param {(text: string) => Word} says @param {Wait} wait
    * @param {(text: string) => void} given @param {boolean} brief @param {string} [ready]
    */
-  function answer(item, mark, { what }, given, brief, ready) {
-    /** @param {string} text @returns {Word} */
-    const says = (text) => ({ says: 'answer', item, mark, text })
+  function answer(says, { key, what }, given, brief, ready) {
     if (ready) return open({ title: what, make: () => says(ready), waits: true, brief, said: () => given(ready) })
-    const { label, value, sent } = text(`answer ${item}`, 'Your answer')
+    const own = text(`answer ${key}`, 'Your answer')
     const said = () => {
-      const text = value()
-      sent()
+      const { length } = own.files()
+      const text = own.text() || (length === 1 ? 'a file' : `${length} files`)
+      own.clear()
       given(text)
     }
-    open({ title: what, fields: [label], make: () => (value() ? says(value()) : null), waits: true, brief, said })
+    const make = () => (own.ready() ? says(own.text()) : null)
+    open({ title: what, fields: [own.place], files: own.files, tools: own.tools, make, waits: true, brief, said })
   }
 
   /** @param {number} item @param {Wait} wait */
@@ -73,9 +72,9 @@ export function fields(...way) {
     back.setHours(MORNING, 0, 0, 0)
     const last = new Date()
     last.setDate(last.getDate() + FURTHEST_DAYS)
-    at.value = field(back)
-    at.min = field(new Date())
-    at.max = field(last)
+    at.value = minute(back)
+    at.min = minute(new Date())
+    at.max = minute(last)
     const make = () =>
       at.value && at.validity.valid ? /** @type {const} */ ({ says: 'later', item, until: stamp(new Date(at.value)) }) : null
     const by = wait.details?.by
@@ -86,9 +85,9 @@ export function fields(...way) {
   /** @param {string[]} names */
   function line(names) {
     const { field, label } = pick('To', names.map((name) => [name, name]))
-    const { label: typed, value, sent } = text('line', 'Your line')
-    const make = () => (value() ? /** @type {const} */ ({ says: 'line', to: field.value, text: value() }) : null)
-    open({ title: 'Write to a member', note: 'The manager gets a copy.', fields: [label, typed], make, said: sent })
+    const own = text('line', 'Your line')
+    const make = () => (own.ready() ? /** @type {const} */ ({ says: 'line', to: field.value, text: own.text() }) : null)
+    open({ title: 'Write to a member', note: 'The manager gets a copy.', fields: [label, own.place], files: own.files, tools: own.tools, make, said: own.clear })
   }
 
   /** @param {Task} task @param {string[]} names */
@@ -98,8 +97,8 @@ export function fields(...way) {
   }
 
   function task() {
-    const { label, value, sent } = text('task', 'What it is about')
-    open({ title: 'A new task', fields: [label], make: () => (value() ? { says: 'task', text: value() } : null), said: sent })
+    const own = text('task', 'What it is about')
+    open({ title: 'A new task', fields: [own.place], files: own.files, tools: own.tools, make: () => (own.ready() ? { says: 'task', text: own.text() } : null), said: own.clear })
   }
 
   return { open, answer, later, line, assign, task }

@@ -1,21 +1,16 @@
 /* The card of a task: tiles of glass over what lies behind it. Its layout follows its own size, so it stands in any place.
-   Its colours are these values: the ground, the glass, its edge, and the light of what is under way. */
+   Its colours are those of its task's planet, in planets.js; how solid its glass is, `--firm` from 0 to 1, in glass.js. */
 .deck {
-  --base: #03140c;     /* the ground, and what darkens the glass */
-  --lit: #0a5c3c;      /* where the ground is lit */
-  --glass: #c4f7dd;    /* what the glass is tinted with */
-  --edge: #b5ffd8;     /* the bright line at its edge */
-  --glow: #4dffa0;     /* the light that runs around */
-  --bright: #a9ffd2;   /* what is done or decided */
-  --veil: 84%;         /* how much the ground covers of what lies behind the card */
-  --solid: 34%;        /* how solid the glass is */
-  --blur: 9px;
-  --quiet: #cdebdb;
+  --solid: calc(30% + 66% * var(--firm, 0.2));         /* how much of the ground is in the glass */
+  --blur: calc(1px + 17px * var(--firm, 0.2));
+  --dim: calc(0.5 + 0.1 * var(--firm, 0.2));           /* what is left of the light behind it */
   --ink: #f4fffa;
   --work: var(--glow);
   position: relative; height: 100%; container: deck / size; overflow: hidden; color-scheme: dark; color: var(--ink); font-size: 1rem; line-height: 1.35; overflow-wrap: anywhere;
-  background: radial-gradient(70% 45% at 100% 0%, color-mix(in srgb, var(--lit) 80%, transparent), transparent 75%), radial-gradient(90% 50% at 0% 100%, color-mix(in srgb, var(--lit) 70%, transparent), transparent 75%), color-mix(in srgb, var(--base) var(--veil), transparent);
+  background: radial-gradient(70% 45% at 100% 0%, color-mix(in srgb, var(--lit) 80%, transparent), transparent 75%), radial-gradient(90% 50% at 0% 100%, color-mix(in srgb, var(--lit) 70%, transparent), transparent 75%), var(--base);
 }
+.planet { position: absolute; top: 52%; left: 50%; width: max(135cqw, 92cqh); aspect-ratio: 1; transform: translate(-62%, -50%); opacity: 0; mask: radial-gradient(closest-side, #000 78%, transparent); transition: opacity 0.6s; }
+.planet.there { opacity: 0.8; }
 .deck :is(h2, h3, h4, p, ul, dl) { margin: 0; }
 .deck ul { padding: 0; list-style: none; }
 .deck a { color: inherit; }
@@ -25,22 +20,26 @@
 .deck h2:focus-visible { outline: none; }
 .deck [hidden] { display: none; }
 
-.glass { border-radius: 1.25rem; background: linear-gradient(160deg, color-mix(in srgb, var(--glass) 26%, transparent), color-mix(in srgb, var(--glass) 7%, transparent) 42%, color-mix(in srgb, var(--glass) 17%, transparent)), color-mix(in srgb, var(--base) var(--solid), transparent); -webkit-backdrop-filter: blur(var(--blur)) saturate(1.3); backdrop-filter: blur(var(--blur)) saturate(1.3); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--edge) 55%, transparent), inset 0 1.5px 0 var(--edge), 0 0 1rem color-mix(in srgb, var(--glow) 22%, transparent); }
-
 .home, .page { position: absolute; inset: 0; }
-.home { display: grid; gap: 0.625rem; padding: 0.75rem; padding-bottom: max(0.75rem, env(safe-area-inset-bottom)); grid-template: "top top" minmax(3.25rem, auto) "status status" minmax(5.4rem, 1.7fr) "needs needs" minmax(0, max-content) "decisions decisions" minmax(4.6rem, 1.5fr) "parts team" minmax(5.5rem, 0.7fr) / minmax(0, 1fr) minmax(0, 1fr); }
+.home { display: grid; gap: 0.625rem; padding: 0.75rem; padding-bottom: max(0.75rem, env(safe-area-inset-bottom)); grid-template: "top top" minmax(3.25rem, auto) "status status" minmax(var(--status, 5.4rem), 1.7fr) "needs needs" minmax(0, max-content) "decisions decisions" minmax(4.6rem, 1.5fr) "parts team" minmax(5.5rem, 0.7fr) / minmax(0, 1fr) minmax(0, 1fr); }
 .home.calm { grid-template: "top top" minmax(3.25rem, auto) "status status" minmax(0, 1.5fr) "decisions decisions" minmax(0, 1.4fr) "parts team" minmax(5.5rem, 0.6fr) / minmax(0, 1fr) minmax(0, 1fr); }
 /* Under an open page the tiles would shine through its glass. */
 .home[inert] { visibility: hidden; }
+/* The name stands on no glass: the ground darkens the planet behind it. */
+.home { background: linear-gradient(color-mix(in srgb, var(--base) 82%, transparent) 3.5rem, transparent 6.5rem); }
 .top { grid-area: top; display: flex; align-items: center; min-height: 3.25rem; gap: 0.625rem; }
-.top > div:not(.ring) { flex: 1; min-width: 0; margin-right: 3.4rem; }
+.top > div:not(.ring) { flex: 1; min-width: 0; margin-right: 6.5rem; }
 .deck h2 { display: -webkit-box; overflow: hidden; font-size: 1.2rem; line-height: 1.15; letter-spacing: -0.02em; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
 .top .round { align-self: start; margin-top: 0.25rem; }
 .ring { position: relative; flex: none; display: grid; place-content: center; width: 3rem; height: 3rem; font-size: 0.8125rem; font-weight: 700; }
 .ring svg { position: absolute; inset: 0; width: 100%; stroke: #ffffff38; stroke-width: 4; transform: rotate(-90deg); }
 .ring .share { stroke: var(--bright); }
-.round, .bubble { flex: none; display: grid; place-content: center; width: 2.75rem; height: 2.75rem; padding: 0; border: 0; border-radius: 50%; color: inherit; cursor: pointer; }
-.bubble { position: absolute; z-index: 3; top: 1rem; right: 4.1rem; }
+.round, .bubble, .drop { flex: none; display: grid; place-content: center; width: 2.75rem; height: 2.75rem; padding: 0; border: 0; border-radius: 50%; color: inherit; cursor: pointer; }
+.bubble, .drop { position: absolute; z-index: 3; top: 1rem; }
+.bubble { right: 4.1rem; }
+.drop { right: 7.2rem; }
+.firm { position: absolute; z-index: 4; top: 4.25rem; right: 0.75rem; display: flex; align-items: center; gap: 0.6rem; width: min(20rem, calc(100% - 1.5rem)); padding: 0.75rem 1rem; background: var(--base); }
+.firm input { flex: 1; min-width: 0; height: 1.75rem; accent-color: var(--bright); }
 .mark { position: absolute; top: -0.35rem; right: -0.35rem; min-width: 1.35rem; padding: 0 0.3rem; border-radius: 1rem; background: var(--you); color: var(--on-you); font-size: 0.8125rem; font-weight: 800; line-height: 1.35rem; text-align: center; box-shadow: 0 0 0.9rem var(--you); }
 
 .tile { position: relative; display: flex; flex-direction: column; min-width: 0; min-height: 0; padding: 0.7rem 0.85rem 0.75rem; }
@@ -59,6 +58,37 @@
 .some li + li { border-top: 1px solid #ffffff24; }
 .some li > span, p.some { display: -webkit-box; overflow: hidden; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
 .some li > :is(small, time) { flex: none; max-width: 40%; color: var(--quiet); font-size: 0.8125rem; font-weight: 400; }
+.steps { margin-top: 0.5rem; }
+/* The steps name the one that goes on. */
+.status:has(.road) .aim { display: none; }
+.steps:empty { display: none; }
+.road { display: grid; margin: 0; padding: 0; list-style: none; }
+.road i { display: grid; place-content: center; width: 1.5rem; height: 1.5rem; border-radius: 50%; box-shadow: inset 0 0 0 2px #ffffff70; }
+.road svg { width: 1rem; stroke-width: 2.8; }
+.road .done i { background: var(--bright); color: var(--base); box-shadow: none; }
+.road .broke i { background: #9aa8a4; color: #14201d; box-shadow: none; }
+.road .goes i { box-shadow: inset 0 0 0 2.5px #fff; }
+.road .goes i::after { content: ''; width: 0.625rem; height: 0.625rem; border-radius: 50%; background: #fff; animation: beats 1.4s ease-in-out infinite; }
+@keyframes beats { 50% { transform: scale(0.45); } }
+.road b { font-weight: 600; }
+.road li:not(.goes) b, .road small { color: var(--quiet); }
+.home .road { grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); padding-top: 0.3rem; }
+.home .road li { position: relative; display: grid; grid-template-columns: minmax(0, 1fr); justify-items: center; gap: 0.15rem; font-size: 0.75rem; line-height: 1.2; text-align: center; }
+.home .road li + li::before { content: ''; position: absolute; top: 0.7rem; right: calc(50% + 0.9rem); width: calc(100% - 1.8rem); height: 2px; background: #ffffff59; }
+.home .road li:is(.done, .goes)::before { background: var(--bright); }
+.home .road :is(b, small) { overflow: hidden; max-width: 100%; font-size: inherit; text-overflow: ellipsis; white-space: nowrap; }
+/* What is left stands beside places that have no words yet. */
+.home .road small { font-size: 0.6875rem; } .home .road .goes small { overflow: visible; max-width: none; }
+/* Of five steps the first and the last have no room beside them for a longer line. */
+.home .road .goes:nth-child(5):last-child small { justify-self: end; } .home .road .goes:first-child:nth-last-child(5) small { justify-self: start; }
+.home .road.many i { width: 1rem; height: 1rem; } .home .road.many svg { width: 0.75rem; }
+.home .road.many li + li::before { top: 0.45rem; right: calc(50% + 0.6rem); width: calc(100% - 1.2rem); }
+.home .road.many li:not(.goes) :is(b, small) { display: none; }
+.home .road.many .goes b { overflow: visible; max-width: none; }
+.home:has(.road) { --status: 10.6rem; }
+.page .road { gap: 0.7rem; margin: 0.8rem 0; }
+.page .road li { display: grid; grid-template-columns: 1.5rem minmax(0, 1fr) auto; align-items: center; gap: 0.7rem; }
+.page .deploy + .deploy { margin-top: 1.4rem; }
 .aim { display: -webkit-box; overflow: hidden; margin-bottom: 0.35rem; color: var(--quiet); font-size: 0.9375rem; -webkit-box-orient: vertical; -webkit-line-clamp: 1; }
 .parts b { font-size: 1.35rem; line-height: 1.1; }
 
@@ -71,7 +101,8 @@
 /* Every way to answer stays in reach, however little room there is. */
 .needs > .body { overflow-y: auto; scrollbar-width: none; }
 .needs .say { display: -webkit-box; overflow: hidden; font-size: 1.125rem; font-weight: 650; line-height: 1.2; letter-spacing: -0.01em; -webkit-box-orient: vertical; -webkit-line-clamp: 3; }
-.why { display: none; margin-top: 0.5rem; }
+.why { display: -webkit-box; overflow: hidden; margin-top: 0.3rem; font-size: 0.9375rem; -webkit-box-orient: vertical; -webkit-line-clamp: 1; }
+.why:empty { display: none; }
 /* The words open the page of the tile; what can be pressed lies over that. */
 .tile :is(.button, a) { position: relative; z-index: 1; }
 .acts { margin-top: 0.5rem; }
@@ -89,6 +120,8 @@
 /* The empty first one lets a line that has no room wrap out of sight too. */
 .status .some::before { content: ''; width: 100%; }
 .says .button small { display: block; font-size: 0.75rem; font-weight: 500; line-height: 1.1; color: inherit; opacity: 0.75; }
+.acts .says .whole { flex-basis: 100%; }
+.says .whole small { display: -webkit-box; overflow: hidden; margin-top: 0.15rem; font-size: 0.875rem; line-height: 1.25; -webkit-box-orient: vertical; -webkit-line-clamp: 3; }
 .given { font-weight: 600; }
 .acts .button { flex: 1; }
 :is(.acts, .page .ask) .buttons > p { font-size: var(--t-small); }
@@ -109,10 +142,12 @@
 .home[inert] .edge i { animation-play-state: paused; }
 
 /* A tile that took the whole card */
-.page { z-index: 2; display: flex; flex-direction: column; border-radius: inherit; animation: rise 0.22s ease-out; }
+/* It holds more words than a tile, small ones too. */
+.page { --solid: calc(58% + 38% * var(--firm, 0.2)); z-index: 2; display: flex; flex-direction: column; border-radius: inherit; animation: rise 0.22s ease-out; }
 @keyframes rise { from { opacity: 0; transform: scale(0.9); } }
 .head { flex: none; display: flex; align-items: center; gap: 0.7rem; padding: 1rem 0.75rem 0.75rem; }
 .page h3 { font-size: 1.3rem; }
+.head h2 { flex: 1; }
 .page .inside { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: 0 1rem max(1rem, env(safe-area-inset-bottom)); }
 .page .inside > * + * { margin-top: 1.4rem; }
 .page .inside h3 { margin-bottom: 0.4rem; color: var(--quiet); font-size: var(--t-small); font-weight: 400; }
@@ -129,15 +164,34 @@
 .page .ask .act + p { margin-top: 0.7rem; font-size: var(--t-small); }
 .page .ask :is(.act, details) ul { padding-left: 1.3rem; list-style: disc; }
 .page .ask details section { margin-bottom: 0.9rem; }
+/* Who works on it */
+.deck .sigil { flex: none; stroke: none; }
+.kinds { display: flex; flex-wrap: wrap; align-items: center; gap: 0.3rem 0.8rem; }
+.kinds > span { display: flex; align-items: center; gap: 0.3rem; font-size: 1.125rem; font-weight: 650; }
+.kinds .sigil { width: 1.75rem; height: 1.75rem; }
+:is(.waits, .rests) > .sigil { opacity: 0.55; }
+
+.mates .sigil { width: 2.5rem; height: 2.5rem; }
+.mates { display: grid; gap: 0.625rem; }
+.mates li { position: relative; display: flex; align-items: center; gap: 0.75rem; padding: 0.75rem 0.9rem; border-radius: 1.1rem; background: #ffffff12; box-shadow: inset 0 0 0 1px #ffffff24; }
+.mates li > div { flex: 1; display: grid; gap: 0.15rem; min-width: 0; line-height: 1.25; overflow-wrap: anywhere; }
+.mates b { font-size: 1.0625rem; font-weight: 650; }
+.mates .rests b { font-weight: 500; }
+.mates small { color: var(--quiet); font-size: 0.8125rem; }
+.long { font-size: 1.25rem; font-weight: 700; letter-spacing: -0.02em; white-space: nowrap; }
+.mates .under { margin-left: 1.6rem; border: 1.5px dashed #ffffff59; background: none; box-shadow: none; }
+.mates .under::before { content: ''; position: absolute; top: -0.75rem; left: -0.95rem; width: 0.9rem; height: calc(50% + 0.75rem); border: solid #ffffff70; border-width: 0 0 1.5px 1.5px; border-radius: 0 0 0 0.6rem; }
 .pieces li, .decided li { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 0 1rem; padding: 0.5rem 0; }
 :is(.pieces, .decided) li + li { border-top: 1px solid #ffffff24; }
 .decided li { flex-wrap: nowrap; }
+.decided small { display: block; color: var(--quiet); font-size: var(--t-small); }
+.past .button { margin-top: 0.7rem; }
 .decided time { flex: none; color: var(--quiet); font-size: var(--t-small); }
 
 /* The talk */
 .page.chat .inside { display: flex; padding-right: 0; }
-.page .talk { flex: 1; min-width: 0; }
-.log { height: 100%; overflow-y: auto; overscroll-behavior: contain; padding-right: 1rem; }
+.page .talk { display: flex; flex-direction: column; flex: 1; min-width: 0; }
+.log { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding-right: 1rem; }
 .log > .button { display: block; margin: 0 auto 0.8rem; }
 .log > h3 { margin: 1rem 0 0.6rem; text-align: center; }
 .log ul { display: grid; gap: 0.8rem; }
@@ -147,26 +201,99 @@
 .log .theirs > p { background: var(--soft); }
 .log .yours { justify-self: end; justify-items: end; }
 .log .yours > p:first-child { background: color-mix(in srgb, var(--glow) 26%, var(--base)); }
+.log .files { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 0.4rem; min-width: 0; max-width: 100%; }
+.log .files + .files { flex-direction: column; align-items: flex-end; }
+.log .files li { display: block; max-width: 100%; }
+.log .files a { display: flex; align-items: baseline; gap: 0.6rem; padding: 0.5rem 0.8rem; border-radius: 1rem; background: var(--soft); }
+.log .files .picture { padding: 0; height: 11rem; overflow: hidden; }
+.log .files .picture:empty { width: 8rem; }
+.log .files img { max-width: 100%; height: 11rem; object-fit: contain; }
+.log .name { min-width: 0; overflow-wrap: anywhere; unicode-bidi: isolate; }
+.log .files small { flex: none; }
+.write { flex: none; padding: 0.6rem 1rem 0 0; }
+.write fieldset { display: grid; grid-template: "files files files" "told told told" "tools text send" / auto minmax(0, 1fr) auto; align-items: end; gap: 0.5rem; margin: 0; padding: 0; border: 0; min-width: 0; }
+.write .field { display: contents; }
+.write .field > ul { grid-area: files; }
+.write .field > p { grid-area: told; }
+.write .field > label { grid-area: text; display: grid; }
+.write .field > label > span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+.write .tools { grid-area: tools; }
+.write textarea { box-sizing: border-box; width: 100%; min-height: var(--touch); max-height: 9rem; padding: 0.6rem 0.9rem; border: 1px solid var(--line); border-radius: 1.4rem; background: var(--soft); color: inherit; font: inherit; line-height: 1.4; resize: none; field-sizing: content; }
+.write .advise { grid-area: send; display: grid; place-content: center; width: var(--touch); padding: 0; }
+.write .advise svg { width: 1.4rem; fill: none; stroke: currentColor; stroke-width: 2.2; stroke-linecap: round; stroke-linejoin: round; }
+.write .going { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; margin: 0 0 0.5rem; }
+.write .going:empty { display: none; }
 .log .settled { justify-self: stretch; padding: 0.5rem 0.8rem; border-left: 3px solid var(--bright); border-radius: 0.3rem 0.8rem 0.8rem 0.3rem; background: var(--soft); font-weight: 600; }
 .log .settled small { display: block; color: var(--quiet); font-weight: 400; }
 .log .over { border-color: var(--line); color: var(--quiet); font-weight: 400; }
 
 
-@container deck (max-height: 40rem) { .home { grid-template-rows: minmax(3.25rem, auto) minmax(4.5rem, 1fr) minmax(0, max-content) minmax(4.2rem, 0.8fr) 4.1rem; } .acts .says { gap: 0.35rem; margin-top: 0.3rem; } .acts .says .button { min-height: 2.5rem; padding: 0.2rem 0.6rem; font-size: 0.875rem; line-height: 1.2; } .home.calm { grid-template-rows: minmax(3.25rem, auto) minmax(0, 1.5fr) minmax(0, 1.4fr) 4.1rem; } .parts .quiet { display: none; } .tile { padding: 0.5rem 0.75rem 0.55rem; } .aim { display: none; } .now { font-size: 1.35rem; } .some li > span { -webkit-line-clamp: 1; } .say { font-size: 1.0625rem; -webkit-line-clamp: 2; } }
+/* Many answers stand whole before the steps do, which are on the page of the status too. */
+@container deck (max-height: 46rem) and (max-width: 40rem) {
+  .home { gap: 0.5rem; padding: 0.625rem 0.75rem; }
+  /* The ring says it too, so it takes no second line. */
+  .top > div:not(.ring) > :last-child { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+  .home:has(.needs .says > :nth-child(5), .needs :disabled) { --status: 5.4rem; }
+  .home:has(.needs .says > :nth-child(5), .needs :disabled) .steps { display: none; }
+  .home:has(.needs .says > :nth-child(5), .needs :disabled) .status .aim { display: -webkit-box; }
+  .home:has(.needs .says > :nth-child(5), .needs :disabled) .why { display: none; }
+}
+@container deck (max-height: 40rem) {
+  .home:has(.road) { --status: 8.5rem; }
+  .home { grid-template-rows: minmax(3.25rem, auto) minmax(var(--status, 4.5rem), 1fr) minmax(0, max-content) minmax(4.2rem, 0.8fr) 4.1rem; }
+  .acts .says { gap: 0.35rem; margin-top: 0.3rem; }
+  .acts .says .button { min-height: 2.5rem; padding: 0.2rem 0.6rem; font-size: 0.875rem; line-height: 1.2; }
+  .home.calm { grid-template-rows: minmax(3.25rem, auto) minmax(0, 1.5fr) minmax(0, 1.4fr) 4.1rem; }
+  .parts .quiet { display: none; }
+  .tile { padding: 0.5rem 0.75rem 0.55rem; }
+  .aim, .why { display: none; }
+  .top h2 { font-size: 1.05rem; }
+  .now { font-size: 1.35rem; }
+  .some li > span { -webkit-line-clamp: 1; }
+  .say { font-size: 1.0625rem; -webkit-line-clamp: 2; }
+}
+/* Many kinds stand smaller, more than five in two rows. */
+@container deck (max-width: 35rem) {
+  .home:has(.kinds > :nth-child(3)) { grid-template-columns: minmax(0, 1fr) minmax(0, 1.75fr); }
+  .kinds:has(> :nth-child(3)) { gap: 0.2rem 0.6rem; }
+  .kinds:has(> :nth-child(3)) .sigil { width: 1.25rem; height: 1.25rem; }
+  .kinds:has(> :nth-child(3)) > span { gap: 0.2rem; font-size: 0.9375rem; }
+  .home:has(.kinds > :nth-child(5)) { grid-template-columns: minmax(0, 1fr) minmax(0, 2.1fr); }
+  .kinds:has(> :nth-child(5)) { gap: 0.25rem clamp(0.25rem, 10cqw - 2rem, 0.6rem); }
+  .kinds:has(> :nth-child(5)) .sigil { width: 1.0625rem; height: 1.0625rem; }
+  .kinds:has(> :nth-child(5)) > span { gap: 0.1rem; font-size: 0.875rem; line-height: 1.1; }
+}
+@container deck (max-height: 40rem) and (max-width: 35rem) {
+  .home:has(.kinds > :nth-child(6)) { grid-template-rows: minmax(3.25rem, auto) minmax(var(--status, 4.5rem), 1fr) minmax(0, max-content) minmax(4rem, 0.8fr) 5.25rem; }
+}
 /* Half a laptop's screen */
 @container deck (min-width: 35rem) {
-  .home { grid-template: "top top top" 3.25rem "status status needs" minmax(0, 1.2fr) "decisions decisions parts" minmax(0, 0.5fr) "decisions decisions team" minmax(0, 0.5fr) / minmax(0, 1fr) minmax(0, 1fr) minmax(0, 1.1fr); }
-  .home.calm { grid-template: "top top top" 3.25rem "status status parts" minmax(0, 1fr) "decisions decisions team" minmax(0, 1fr) / minmax(0, 1fr) minmax(0, 1fr) minmax(0, 1.1fr); }
-  /* More than two choices need the room of the tiles below. */
-  .home:has(.needs .says > :nth-child(5)) { grid-template: "top top top" 3.25rem "status status needs" minmax(0, 1fr) "decisions decisions needs" minmax(0, 0.55fr) "parts team team" 6.5rem / minmax(0, 1fr) minmax(0, 1fr) minmax(0, 1.1fr); }
+  /* Each row is as high as what it holds; the rest goes to the decisions. */
+  .home { grid-template: "top top" 3.25rem "status needs" minmax(0, max-content) "decisions decisions" minmax(5.5rem, 1fr) "parts team" 5.6rem / minmax(0, 1fr) minmax(0, 1.35fr); }
+  .home.calm { grid-template: "top top" 3.25rem "status status" minmax(0, max-content) "decisions decisions" minmax(5.5rem, 1fr) "parts team" 5.6rem / minmax(0, 1fr) minmax(0, 1.35fr); }
   .tile { padding: 1rem 1.1rem; }
   .now { font-size: 2rem; }
   .some li { padding: 0.5rem 0; }
+  .home .road:not(.many) { grid-auto-flow: row; gap: 0.7rem; }
+  .home .road:not(.many) li { grid-template-columns: 1.5rem minmax(0, 1fr) auto; justify-items: start; align-items: center; gap: 0.7rem; font-size: 1rem; text-align: left; }
+  .home .road:not(.many) li::before { display: none; }
+  .home .road:not(.many) small { font-size: 0.875rem; }
   .needs .say { flex: none; -webkit-line-clamp: 5; }
-  .why { display: -webkit-box; overflow: hidden; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
+  .why { font-size: 1rem; -webkit-line-clamp: 3; }
   .deck .aim { -webkit-line-clamp: 2; }
-  .acts { margin-top: auto; padding-top: 0.6rem; }
+  .acts { padding-top: 0.6rem; }
   .page .inside > * { width: min(100%, 40rem); margin-inline: auto; }
 }
-@media (prefers-color-scheme: light) { .deck { --veil: 94%; } }
-@media (prefers-reduced-motion: reduce) { .deck .runs { display: none; } }
+@media (prefers-reduced-motion: reduce) { .deck .runs { display: none; } .road .goes i::after { animation: none; } }
+
+/* The card beside the space: a pane of its own, under the head and over the picture */
+:root[data-card] dialog.card { --gap: 0.6rem; position: fixed; z-index: 4; inset: calc(var(--card-top) + var(--gap)) var(--gap) var(--gap) auto; width: calc(var(--card-share) - 2 * var(--gap)); height: auto; margin: 0; }
+:root[data-card=left] dialog.card { right: auto; left: var(--gap); }
+:root[data-card] .needs-me { display: none; }
+.edge-of-card { position: fixed; z-index: 5; top: var(--card-top); right: var(--card-share); bottom: 0; width: 0; }
+:root[data-card=left] .edge-of-card { right: auto; left: var(--card-share); }
+.edge-grip { position: absolute; inset: 0 -0.75rem; outline: none; cursor: ew-resize; touch-action: none; }
+.edge-grip::after { content: ''; position: absolute; top: calc(50% - 2rem); left: calc(50% - 0.2rem); width: 0.4rem; height: 4rem; border-radius: 1rem; background: #b4c0cd; }
+.edge-grip:is(:hover, :active, :focus-visible)::after { background: #fff; box-shadow: 0 0 0 3px #ffffff40; }
+.edge-over { position: absolute; top: calc(50% + 2.75rem); right: 0.5rem; width: 2.75rem; height: 2.75rem; padding: 0; border: 0; border-radius: 50%; background: #1b2430; color: #fff; font-size: 1.25rem; line-height: 1; cursor: pointer; }
+:root[data-card=left] .edge-over { right: auto; left: 0.5rem; }

@@ -10,6 +10,11 @@ platforms = ["x", "x.example"]
 developer = "dart"
 reviewer = "eye"
 
+# The emblem that stands for a role where its members are small, from the page's own list. A role without one has its name alone.
+[sigils]
+developer = "code"
+reviewer = "eye"
+
 # What an orbit is called; without an entry, its own name.
 [orbits]
 now = "This week"
