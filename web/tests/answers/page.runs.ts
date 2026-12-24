@@ -8,10 +8,12 @@ export const runs: TestRuns = {
     {
       "pr": {
         "owner": "acme",
-        "repo": "site",
-        "number": 31
+        "repo": "app",
+        "number": 7
       },
-      "title": "Show this year's prices in the menu",
+      "title": "Show three buses at each stop",
+      "owner": "dev-1",
+      "task": "T-0002",
       "read": "2026-05-04T10:18:00+00:00",
       "through": false,
       "checks": [
@@ -42,6 +44,8 @@ export const runs: TestRuns = {
         "number": 34
       },
       "title": "Seeds by weight",
+      "owner": null,
+      "task": null,
       "read": "2026-05-04T10:16:00+00:00",
       "through": true,
       "checks": [
@@ -72,6 +76,8 @@ export const runs: TestRuns = {
         "number": 36
       },
       "title": "A calendar without the days nobody delivers",
+      "owner": null,
+      "task": null,
       "read": "2026-05-04T09:52:00+00:00",
       "through": false,
       "checks": [
