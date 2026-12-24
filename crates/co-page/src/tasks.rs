@@ -128,7 +128,7 @@ impl Serves for OpenTasks {
             .build
             .projects()
             .inspect_err(|error| tracing::warn!(%error, "co-page: the page shows no decision"))
-            .ok();
+            .map(Some)?;
         let (heads, unread, places) = self.staff.read(|index, _| {
             let mut open: Vec<&Task> = index.tasks().filter(|task| task.open()).collect();
             open.sort_by(|a, b| a.by_orbit(b));
