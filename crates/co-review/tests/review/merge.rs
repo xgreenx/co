@@ -1181,6 +1181,7 @@ fn joining(parts: &[&str]) -> Outcome<FakeGitHub> {
             files: 1,
             state: PrState::Open,
             draft: false,
+            fork: false,
             author: Login::from("bo"),
             member: true,
             base: "main".to_owned(),
