@@ -22,6 +22,7 @@ use thiserror::Error;
 use crate::conflicts::WHOLE;
 use crate::duty::{Duty, News, Tell};
 use crate::event::GitHubEvent;
+use crate::hook::Kind;
 use crate::prs::Hears;
 
 /// The shortest sleep. A read is overdue only where no pass could run, which is no reason to turn without a pause.
@@ -43,6 +44,8 @@ pub trait Judges: Send + 'static {
 pub(crate) struct Named {
     pub(crate) requests: BTreeSet<PullRequestRef>,
     pub(crate) commits: BTreeSet<(Repo, Sha)>,
+    /// The repositories where checks ended on a commit that is no request's head: a branch's own.
+    pub(crate) branches: BTreeSet<Repo>,
 }
 
 /// What hears of the requests with an open merge line.
@@ -71,6 +74,10 @@ impl OfferNews {
 
 impl Hears for OfferNews {
     fn hear(&self, event: &GitHubEvent) {
+        // The end of a run is told by an event of its own.
+        if event.going {
+            return;
+        }
         // Only what a line asks for is kept, so that what nobody follows does not add up.
         let asked = self.room.read(|mailroom| {
             let mut listed = mailroom.offers().filter_map(|item| item.link.as_ref());
@@ -92,6 +99,10 @@ impl Hears for OfferNews {
         }
         if let Some(head) = &event.head {
             named.commits.insert((event.repo.clone(), head.clone()));
+        }
+        let checks = matches!(event.kind, Kind::CheckSuite | Kind::CheckRun | Kind::WorkflowRun);
+        if checks && event.number.is_none() {
+            named.branches.insert(event.repo.clone());
         }
         drop(named);
         self.heard.fetch_add(1, Ordering::SeqCst);

@@ -155,6 +155,30 @@ impl Complete {
         Ok(self.github.touched.get_mut(URL).ok_or("who touched PR 9")?)
     }
 
+    /// The owner stops all work.
+    fn stop_all_work(&mut self) -> Outcome {
+        self.desk.staff(Change::Held {
+            at: SINCE.parse()?,
+            entry: "P-1".to_owned(),
+            words: "stop".to_owned(),
+        })
+    }
+
+    /// The team lead asks for changes at its head.
+    fn ask_changes(&mut self) -> Outcome {
+        let changes = Verdict {
+            sha: Some(HEAD.to_owned()),
+            ..verdict_of("team-lead", Decision::Changes)
+        };
+        self.desk.write_as("team-lead", changes)
+    }
+
+    /// A member holds it.
+    fn hold(&mut self) -> Outcome {
+        self.desk.holds.0.replace(Some(vec![Told::hold()?]));
+        Ok(())
+    }
+
     /// What keeps it from merging by itself, each in words.
     fn found(&self) -> Outcome<Found> {
         let mut co = self.desk.co("manager");
@@ -199,13 +223,7 @@ fn each_reason_alone_keeps_a_complete_request_from_merging_by_itself() -> Outcom
             request.github.issue_texts.insert(URL.to_owned(), text);
             Ok(())
         }),
-        ("all work is held by", |request| {
-            request.desk.staff(Change::Held {
-                at: SINCE.parse()?,
-                entry: "P-1".to_owned(),
-                words: "stop".to_owned(),
-            })
-        }),
+        ("all work is held by", Complete::stop_all_work),
         ("is a draft", |request| {
             request.github.ci.get_mut(URL).ok_or("PR 9's checks")?.draft = true;
             Ok(())
@@ -242,17 +260,8 @@ fn each_reason_alone_keeps_a_complete_request_from_merging_by_itself() -> Outcom
             request.github.ci.get_mut(URL).ok_or("PR 9's checks")?.state = None;
             Ok(())
         }),
-        ("asked", |request| {
-            let changes = Verdict {
-                sha: Some(HEAD.to_owned()),
-                ..verdict_of("team-lead", Decision::Changes)
-            };
-            request.desk.write_as("team-lead", changes)
-        }),
-        ("drops the old column", |request| {
-            *request.desk.holds.0.borrow_mut() = Some(vec![Told::hold()?]);
-            Ok(())
-        }),
+        ("asked", Complete::ask_changes),
+        ("drops the old column", Complete::hold),
         ("a fork", |request| {
             request.github.ci.get_mut(URL).ok_or("PR 9's checks")?.cross = true;
             Ok(())
@@ -561,7 +570,7 @@ fn a_line_merges_waits_for_time_or_for_somebody_or_is_merged_by_hand() -> Outcom
                 request.github.ci.get_mut(URL).ok_or("PR 9's checks")?.state = Some(RollupState::Pending);
                 Ok(())
             },
-            Standing::Waits,
+            Standing::Runs,
         ),
         (
             |request| {
@@ -594,9 +603,47 @@ fn a_line_merges_waits_for_time_or_for_somebody_or_is_merged_by_hand() -> Outcom
     let standing = red.found()?.standing();
     assert!(matches!(&standing, Standing::Left { base: true, .. }), "{standing:?}");
 
+    let mut conflict = Complete::open()?;
+    conflict.github.ci.get_mut(URL).ok_or("PR 9's checks")?.state = Some(RollupState::Pending);
+    let merge = conflict.github.merge_state.get_mut(URL).ok_or("PR 9's merge state")?;
+    merge.status = MergeStatus::Dirty;
+    let left = Standing::Left {
+        why: vec![format!("{URL} does not merge: conflicts. (its author clears it)")],
+        base: false,
+    };
+    assert_eq!(conflict.found()?.standing(), left, "no check comes for it");
+
     let mut unlisted = Complete::open()?;
     unlisted.desk = Desk::open()?.approved(URL)?;
     assert_eq!(unlisted.found()?.standing(), Standing::ByHand);
+    Ok(())
+}
+
+/// Breaks: leave out any one of these reads at the last look.
+#[test]
+fn what_the_store_takes_in_while_github_is_read_stops_a_complete_one() -> Outcome {
+    let words: [(&str, Edit); 3] = [
+        ("all work is held by", Complete::stop_all_work),
+        ("Held while the merges ran", Complete::hold),
+        ("team-lead", Complete::ask_changes),
+    ];
+    for (word, comes) in words {
+        let mut request = Complete::open()?;
+        let Standing::Merges(complete) = request.found()?.standing() else {
+            return Err("a complete one merges".into());
+        };
+        request
+            .desk
+            .co("manager")
+            .unstopped_by_itself(&request.github, &complete)?;
+        comes(&mut request)?;
+        let stopped = request
+            .desk
+            .co("manager")
+            .unstopped_by_itself(&request.github, &complete);
+        let why = stopped.err().ok_or(word)?.to_string();
+        assert!(why.contains(word), "{word}: {why}");
+    }
     Ok(())
 }
 

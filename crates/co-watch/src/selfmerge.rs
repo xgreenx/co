@@ -31,24 +31,32 @@ const RETRY: SignedDuration = SignedDuration::from_mins(5);
 const TRIES: u32 = 3;
 /// How long after a read a line is read again whose change no event tells.
 const AGAIN: SignedDuration = SignedDuration::from_mins(10);
+/// What is told of a head whose checks run for longer than [`WHOLE`].
+const UNENDED: &str = "its checks have not ended for 6 hours (its author looks why)";
 
 /// Judges merge lines.
 pub trait Judges: Send + 'static {
     /// What becomes of the merge line on `pr`, everything read anew: GitHub, the store, and the settings as they are on
     /// the company's main branch. An error is a read that failed.
     fn standing(&self, pr: &PullRequestRef) -> Result<Standing, Refusal>;
+
+    /// Refused where the store holds something against `complete` by now, though it held nothing when GitHub was read.
+    fn unstopped(&self, complete: &Complete) -> Result<(), Refusal>;
 }
 
 /// The last judgement of a line.
 struct Read {
     subject: Subject,
-    /// When it is judged again though nothing was heard; none where its repository merges none by itself, which no event
-    /// changes.
-    again: Option<Timestamp>,
+    /// When it is judged again though nothing was heard.
+    again: Timestamp,
+    /// Whether an event of the request brings that forward: none does where its repository merges none by itself.
+    events: bool,
     /// Whether the branch it goes into keeps it.
     base: bool,
     /// How many reads failed since one did not.
     failed: u32,
+    /// Since when nothing but its checks is waited for.
+    runs: Option<Timestamp>,
 }
 
 /// What the managers were told of a request's head.
@@ -88,14 +96,16 @@ pub struct Judged {
 }
 
 impl Read {
+    /// Whether it was made at the head `sha`.
+    fn is_at(&self, sha: &str) -> bool {
+        self.subject.line().is_some_and(|line| line.sha == sha)
+    }
+
     /// Whether the line on `pr` is to be judged at `now`, after the events that `named` it.
     fn is_due(&self, pr: &PullRequestRef, subject: &Subject, named: &Named, now: Timestamp) -> bool {
-        // The news of a branch's checks name its commit alone.
-        let base = || self.base && named.commits.iter().any(|(repo, _)| *repo == pr.repo);
-        self.subject != *subject
-            || self
-                .again
-                .is_some_and(|again| again <= now || subject.is_named(pr, named) || base())
+        let base = || self.base && named.branches.contains(&pr.repo);
+        let heard = || self.events && subject.is_named(pr, named);
+        self.subject != *subject || self.again <= now || heard() || base()
     }
 }
 
@@ -154,6 +164,7 @@ impl<G: GitHub, J: Judges, A: Acting> SelfMerging<G, J, A> {
         if before.draft {
             return Ok(Standing::Waits);
         }
+        self.judge.unstopped(complete)?;
         match self.sending.starts_self_merge(complete, before.clone()) {
             Ok(()) => {}
             // Each is a change of the log since the line was judged, and brings the next judgement.
@@ -195,29 +206,52 @@ impl<G, J, A> SelfMerging<G, J, A> {
         looked: Result<Standing, Refusal>,
         now: Timestamp,
     ) -> Vec<String> {
-        let before = self.judged.reads.get(&line.pr).map_or(0, |read| read.failed);
-        let (again, base, failed, why) = match looked {
-            Ok(Standing::ByHand) => (None, false, 0, Vec::new()),
-            Ok(Standing::Waits | Standing::Merges(_)) => (Some(now + WHOLE), false, 0, Vec::new()),
-            Ok(Standing::Untold) => (Some(now + AGAIN), false, 0, Vec::new()),
-            Ok(Standing::Left { why, base }) => (Some(now + WHOLE), base, 0, why),
-            Err(error) => {
-                tracing::warn!(%error, pr = %line.pr, "co_watch::selfmerge: a merge line was not judged");
-                let failed = before + 1;
-                match failed < TRIES {
-                    true => (Some(now + RETRY), false, failed, Vec::new()),
+        let last = self.judged.reads.remove(&line.pr);
+        let mut read = Read {
+            subject,
+            again: now + WHOLE,
+            events: true,
+            base: false,
+            failed: 0,
+            runs: None,
+        };
+        let why = match looked {
+            Ok(Standing::ByHand) => {
+                read.events = false;
+                Vec::new()
+            }
+            Ok(Standing::Waits | Standing::Merges(_)) => Vec::new(),
+            Ok(Standing::Runs) => {
+                let same = last.filter(|last| last.is_at(&line.sha));
+                let since = same.and_then(|last| last.runs).unwrap_or(now);
+                read.runs = Some(since);
+                match since + WHOLE <= now {
+                    true => vec![UNENDED.to_owned()],
                     false => {
-                        let why = vec![format!("it can't be judged: {error}")];
-                        (Some(now + WHOLE), false, failed, why)
+                        read.again = since + WHOLE;
+                        Vec::new()
                     }
                 }
             }
-        };
-        let read = Read {
-            subject,
-            again,
-            base,
-            failed,
+            Ok(Standing::Untold) => {
+                read.again = now + AGAIN;
+                Vec::new()
+            }
+            Ok(Standing::Left { why, base }) => {
+                read.base = base;
+                why
+            }
+            Err(error) => {
+                tracing::warn!(%error, pr = %line.pr, "co_watch::selfmerge: a merge line was not judged");
+                read.failed = last.map_or(0, |last| last.failed) + 1;
+                match read.failed < TRIES {
+                    true => {
+                        read.again = now + RETRY;
+                        Vec::new()
+                    }
+                    false => vec![format!("it can't be judged: {error}")],
+                }
+            }
         };
         self.judged.reads.insert(line.pr.clone(), read);
         why
@@ -257,7 +291,7 @@ where
         if open {
             return PAUSE;
         }
-        let next = self.judged.reads.values().filter_map(|read| read.again).min();
+        let next = self.judged.reads.values().map(|read| read.again).min();
         next.map_or(IDLE, |next| {
             Duration::try_from(next.duration_since(now)).map_or(PAUSE, |left| left.max(PAUSE))
         })
@@ -296,6 +330,7 @@ where
             }
             let why = self.keep(&line, subject, looked, now);
             for why in Told::news(told, &line, why) {
+                let why = self.sending.secrets.clean(why);
                 let why = why.trim_end().replace('\n', "\n  ");
                 left.push(format!("- {} at {}: {why}", line.pr, line.sha));
             }
@@ -304,7 +339,7 @@ where
             return Ok(Vec::new());
         }
         let text = format!("These merge lines do not merge by themselves:\n{}", left.join("\n"));
-        Ok(vec![Tell::notice(MANAGER, self.sending.secrets.clean(text), Wake::Now)])
+        Ok(vec![Tell::notice(MANAGER, text, Wake::Now)])
     }
 }
 

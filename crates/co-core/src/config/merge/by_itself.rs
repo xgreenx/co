@@ -127,9 +127,9 @@ impl AfterMerge {
 }
 
 impl MergeTable {
-    /// Whether a complete merge line in `repo` may merge by itself at all.
-    pub fn merges_by_itself(&self, repo: &Repo) -> bool {
-        self.by_itself.as_ref().is_some_and(|table| table.repos.contains(repo))
+    /// The repositories whose complete merge lines may merge by themselves.
+    pub fn by_itself(&self) -> &[Repo] {
+        self.by_itself.as_ref().map_or(&[], |table| &table.repos)
     }
 
     /// Whether a change of `files` may merge by itself while `job` is red on the default branch of `repo`: the job runs

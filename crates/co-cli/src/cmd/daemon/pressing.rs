@@ -18,7 +18,7 @@ use co_messages::msg::merge::Whose;
 use co_messages::msg::press::routes::Presses;
 use co_messages::msg::press::words_alone::WordsAlone;
 use co_messages::msg::press::{Busy, Looks, Pressing};
-use co_messages::msg::self_merge::Standing;
+use co_messages::msg::self_merge::{Complete, Standing};
 use co_messages::queue::HeldPr;
 use co_messages::send::Sending;
 use co_review::by_itself::MergeLines;
@@ -118,7 +118,7 @@ impl LineJudges for LiveLines {
         let main = MainHead::of(&Env::current(), &self.main);
         let head = main.newest()?;
         let config = main.gated_at(&head, &self.looks.config)?;
-        if !config.approvals.merge.merges_by_itself(&pr.repo) {
+        if !config.approvals.merge.by_itself().contains(&pr.repo) {
             return Ok(Standing::ByHand);
         }
         let mains = main.mains(&head)?;
@@ -128,6 +128,11 @@ impl LineJudges for LiveLines {
         };
         let found = company.by_itself(&*self.looks.github, &RoomLines(&self.looks.room), &mains, pr)?;
         Ok(found.standing())
+    }
+
+    fn unstopped(&self, complete: &Complete) -> Result<(), Refusal> {
+        let company = self.looks.company();
+        Ok(company.unstopped_by_itself(&*self.looks.github, complete)?)
     }
 }
 

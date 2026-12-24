@@ -31,8 +31,10 @@ pub struct Complete {
 pub enum Standing {
     /// Its repository merges none by itself: a manager merges it, as every other line.
     ByHand,
-    /// Another request's merge or the end of a check is missing, which GitHub tells.
+    /// Another request's merge is missing, which GitHub tells.
     Waits,
+    /// The end of a check is missing, which GitHub tells.
+    Runs,
     /// The same, and no event tells when it ends: GitHub works out whether it merges, or the owner stops all work.
     Untold,
     /// Somebody has to clear something first.

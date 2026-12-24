@@ -284,12 +284,8 @@ impl Found {
             {
                 Standing::Untold
             }
-            _ if leaves
-                .iter()
-                .any(|why| matches!(why, Leaves::After(_) | Leaves::Running)) =>
-            {
-                Standing::Waits
-            }
+            _ if leaves.iter().any(|why| matches!(why, Leaves::After(_))) => Standing::Waits,
+            _ if leaves.iter().any(|why| matches!(why, Leaves::Running)) => Standing::Runs,
             _ => Standing::Left {
                 base: leaves.iter().any(Leaves::of_base),
                 why: leaves.iter().map(|why| format!("{why} ({})", why.clears())).collect(),
@@ -336,6 +332,27 @@ impl Company<'_> {
         Ok(Found { leaves, ..judged })
     }
 
+    /// Refused where the store holds something against `complete` by now: all work was stopped, or its request was held,
+    /// went to the owner or got a `changes` while GitHub was read.
+    pub fn unstopped_by_itself(&self, github: &impl GitHub, complete: &Complete) -> Result<(), CompanyError> {
+        let Complete { line, act, .. } = complete;
+        if let Some(hold) = &self.staff()?.hold {
+            return Err(Refusal::new(format!("{} is not merged, all work is {hold}.", line.pr)).into());
+        }
+        self.unstopped_since(github, &Self::request(line, act.head().clone()))
+    }
+
+    /// The merge at `sha` that `line` asks for.
+    fn request(line: &MergeLine, sha: Sha) -> MergeRequest {
+        MergeRequest {
+            pr: line.pr.clone(),
+            sha,
+            joint: line.joint,
+            unnamed: line.unnamed.clone(),
+            read: None,
+        }
+    }
+
     /// What `line`'s request leaves to a person at the head it names, tagged with the importances `tags`, where `mains`
     /// names the checks on each default branch, and its merge.
     fn judged(
@@ -350,13 +367,7 @@ impl Company<'_> {
             return Ok(Found::short(Some(line.clone()), leaves));
         };
         let pr = &line.pr;
-        let request = MergeRequest {
-            pr: pr.clone(),
-            sha,
-            joint: line.joint,
-            unnamed: line.unnamed.clone(),
-            read: None,
-        };
+        let request = Self::request(line, sha);
         let state = self.state(github, pr)?;
         state.holds.as_ref().map_err(Refusal::clone)?;
         let mut leaves: Vec<Leaves> = Vec::new();
@@ -388,9 +399,12 @@ impl Company<'_> {
                 None
             }
         };
-        if matches!(ci.required_checks(), RequiredChecks::Running(_))
-            || !ci.running.is_empty()
-            || matches!(ci.state, Some(RollupState::Pending | RollupState::Expected))
+        // GitHub starts no run for a head in conflict, so a check that is missing there does not come.
+        let comes = standing.merge.status != MergeStatus::Dirty;
+        if comes
+            && (matches!(ci.required_checks(), RequiredChecks::Running(_))
+                || !ci.running.is_empty()
+                || matches!(ci.state, Some(RollupState::Pending | RollupState::Expected)))
         {
             leaves.push(Leaves::Running);
         }

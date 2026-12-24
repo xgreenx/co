@@ -77,6 +77,8 @@ impl co_core::Clock for At {
 /// What the rules say of each request, whose judgement was asked, and what happens during the next one.
 #[derive(Default)]
 struct Rules {
+    /// What the store holds against each merge at the last look.
+    against: Option<Refusal>,
     says: BTreeMap<String, Result<Standing, Refusal>>,
     asked: Vec<String>,
     /// What happens while the judgement of that number is made, the first being 1.
@@ -104,6 +106,10 @@ impl Judges for Judge {
             happens();
         }
         answer
+    }
+
+    fn unstopped(&self, _: &Complete) -> Result<(), Refusal> {
+        self.rules().against.clone().map_or(Ok(()), Err)
     }
 }
 
@@ -380,15 +386,20 @@ impl Desk {
         self.room.read(|mailroom| mailroom.open_self_merges().count())
     }
 
+    /// The end of a check suite.
     fn hears_of(&self, number: Option<u64>, head: Option<&str>) {
+        self.hears(Kind::CheckSuite, number, head, false);
+    }
+
+    fn hears(&self, kind: Kind, number: Option<u64>, head: Option<&str>, going: bool) {
         self.news.hear(&GitHubEvent {
             delivery: None,
-            kind: Kind::PullRequest,
+            kind,
             repo: URL.parse::<PullRequestRef>().expect("a pull request").repo,
             number,
             head: head.map(|head| head.parse().expect("a commit")),
             outside: None,
-            going: false,
+            going,
             change: None,
             branch: None,
         });
@@ -544,6 +555,40 @@ fn a_word_against_it_while_it_is_judged_keeps_it_from_starting() {
     assert_eq!(desk.started(), Vec::<String>::new());
 }
 
+/// Breaks: leave the last look out; or take what it finds for a judgement that failed for good.
+#[test]
+fn what_the_store_holds_against_it_at_the_last_look_keeps_it_from_starting() {
+    let mut desk = Desk::open();
+    desk.judge.rules().against = Some(Refusal::new("all work is held"));
+    assert_eq!(desk.passes(0), Vec::<String>::new());
+    assert_eq!((desk.started(), desk.open_merges()), (vec![], 0));
+    desk.judge.rules().against = None;
+    desk.passes(5);
+    assert_eq!(desk.started(), [URL]);
+}
+
+/// Breaks: wait for checks for ever; count the time anew at each of their events; or keep it for another head.
+#[test]
+fn checks_that_do_not_end_are_told_once_a_head() {
+    let mut desk = Desk::open();
+    desk.says(URL, Ok(Standing::Runs));
+    assert_eq!(desk.passes(0), Vec::<String>::new());
+    desk.hears_of(Some(9), None);
+    assert_eq!(desk.passes(300), Vec::<String>::new());
+    let told = |head: &str| {
+        let why = "its checks have not ended for 6 hours (its author looks why)";
+        vec![format!("- {URL} at {head}: {why}")]
+    };
+    assert_eq!(desk.passes(60), told(HEAD));
+    assert_eq!(desk.passes(360), Vec::<String>::new());
+
+    desk.asks("M-900002", URL, LATER);
+    desk.says(URL, Ok(Standing::Runs));
+    assert_eq!(desk.passes(1), Vec::<String>::new());
+    assert_eq!(desk.passes(360), told(LATER));
+    assert_eq!(desk.started(), Vec::<String>::new());
+}
+
 /// Break: start it, which marks a draft ready.
 #[test]
 fn a_request_that_became_a_draft_since_it_was_judged_is_not_started() {
@@ -641,7 +686,7 @@ fn what_somebody_has_to_clear_is_told_once_a_head() {
 /// Breaks: tell of what only takes time, or of a repository that merges none by itself; or judge a line without the word.
 #[test]
 fn what_nobody_has_to_clear_is_told_to_nobody() {
-    for standing in [Standing::Waits, Standing::Untold, Standing::ByHand] {
+    for standing in [Standing::Waits, Standing::Runs, Standing::Untold, Standing::ByHand] {
         let mut desk = Desk::open();
         desk.says(URL, Ok(standing));
         assert_eq!(desk.passes(0), Vec::<String>::new());
@@ -701,6 +746,12 @@ fn a_line_is_judged_again_when_something_moved() {
     assert_eq!(judged(cleared(false), |desk| desk.hears_of(Some(8), None), 0), 0);
     assert_eq!(judged(cleared(false), of_base, 0), 0, "a commit of nobody's");
     assert_eq!(judged(cleared(true), of_base, 0), 1, "the branch's");
+    let of_another: fn(&Desk) = |desk| desk.hears_of(Some(8), Some(LATER));
+    assert_eq!(judged(cleared(true), of_another, 0), 0, "another request's checks");
+    let pushed: fn(&Desk) = |desk| desk.hears(Kind::Push, None, Some(LATER), false);
+    assert_eq!(judged(cleared(true), pushed, 0), 0, "no check ended");
+    let going: fn(&Desk) = |desk| desk.hears(Kind::CheckRun, Some(9), Some(HEAD), true);
+    assert_eq!(judged(Standing::Runs, going, 0), 0, "its checks go on");
     let verdict: fn(&Desk) = |desk| {
         let verdict = verdict_of("team-lead", Decision::Approve);
         let lead = session("local_team-lead");
@@ -713,7 +764,12 @@ fn a_line_is_judged_again_when_something_moved() {
     assert_eq!(judged(Standing::Waits, nothing, 360), 1, "an event may be lost");
     assert_eq!(judged(Standing::Untold, nothing, 9), 0);
     assert_eq!(judged(Standing::Untold, nothing, 10), 1, "no event tells it");
-    assert_eq!(judged(Standing::ByHand, |desk| desk.hears_of(Some(9), None), 600), 0);
+    assert_eq!(judged(Standing::ByHand, |desk| desk.hears_of(Some(9), None), 300), 0);
+    assert_eq!(
+        judged(Standing::ByHand, nothing, 360),
+        1,
+        "the settings may name it by now"
+    );
 }
 
 /// Breaks: tell a read that failed at once; ask for ever; or print a credential that stands in the answer.
@@ -725,12 +781,19 @@ fn a_line_that_cannot_be_judged_is_tried_three_times_and_then_told() {
     assert_eq!(desk.passes(4), Vec::<String>::new());
     assert_eq!(desk.judged(), 1);
     assert_eq!(desk.passes(1), Vec::<String>::new());
+    desk.says(SECOND, left("its checks failed"));
+    desk.add(Record::MergeLine(line("M-900002", SECOND, LATER, true)));
     let tells = {
         desk.now += Duration::from_secs(300);
         desk.duty.pass(&mut desk.told, desk.now).expect("a pass")
     };
-    assert_eq!((desk.judged(), tells.len()), (3, 1));
-    assert!(!tells[0].text.contains("password"), "{}", tells[0].text);
+    assert_eq!((desk.judged(), tells.len()), (4, 1));
+    let text = &tells[0].text;
+    assert!(!text.contains("password"), "{text}");
+    assert!(
+        text.contains(&format!("- {SECOND} at {LATER}: its checks failed")),
+        "{text}"
+    );
     desk.passes(300);
-    assert_eq!(desk.judged(), 3);
+    assert_eq!(desk.judged(), 4);
 }
