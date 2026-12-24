@@ -142,11 +142,10 @@ pub enum NotHeld {
 }
 
 /// Whether the machine runs.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Power {
     /// Nobody has looked yet, or the last look failed.
-    #[default]
     Unknown,
     /// It is off.
     Off,
@@ -159,7 +158,7 @@ pub enum Power {
 }
 
 /// How the machine stands.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Stands {
     /// Whether it runs.
     pub power: Power,
@@ -176,7 +175,7 @@ pub struct Stands {
 }
 
 /// What the settings give the machine.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Given {
     /// Its processor cores.
     pub cores: u32,
@@ -186,6 +185,20 @@ pub struct Given {
     pub folders: Vec<String>,
     /// How long one hold lasts at most.
     pub longest: SignedDuration,
+}
+
+impl From<Given> for Stands {
+    /// How it stands before the first look at it.
+    fn from(given: Given) -> Stands {
+        Stands {
+            power: Power::Unknown,
+            on_since: None,
+            holds: Vec::new(),
+            off_at: None,
+            refused: None,
+            given,
+        }
+    }
 }
 
 impl From<&DockerRules> for Given {

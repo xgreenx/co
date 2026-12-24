@@ -16,7 +16,7 @@ use co_messages::messages::room::Part;
 use co_messages::send::Secrets;
 use co_store::roster::Change;
 use co_watch::dockerkeep::{Coming, DockerDesk, DockerKeep, Keeping};
-use jiff::Timestamp;
+use jiff::{SignedDuration, Timestamp};
 
 use crate::duties::Desk;
 
@@ -447,6 +447,18 @@ fn under_the_owner_s_stop_it_starts_for_nobody_and_still_goes_off() {
     );
     bench.at("10:35");
     assert_eq!(bench.power(), Power::Off);
+}
+
+/// Break: leave what it is given out until the first look.
+#[test]
+fn what_it_is_given_is_known_before_the_first_look() {
+    let bench = Bench::new();
+    let unseen = bench.mac.on();
+    let next = Bench::keeper(&bench.desk, &bench.mac, &bench.home);
+    let given = next.desk().stands().given;
+    drop(unseen);
+    assert_eq!((given.cores, given.memory_gib), (4, 8));
+    assert_eq!(given.longest, SignedDuration::from_mins(30));
 }
 
 /// Breaks: refuse the owner under the owner's own stop; keep a start that failed from the page; or tell the page nothing

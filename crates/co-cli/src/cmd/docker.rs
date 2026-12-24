@@ -184,8 +184,9 @@ impl DockerArgs {
                     because,
                     span,
                 };
-                let held = ask::<HoldRoute>(daemon, &asked, TURN)?;
+                // Asked first, so that its failure leaves nobody holding the machine.
                 let given = ask::<LookRoute>(daemon, &(), LOOK)?.given;
+                let held = ask::<HoldRoute>(daemon, &asked, TURN)?;
                 Taken { task, held, given }.to_string()
             }
             Some(DockerAct::Extend(ExtendArgs { task, span })) => {

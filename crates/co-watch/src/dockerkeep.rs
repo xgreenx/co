@@ -83,7 +83,6 @@ enum Asked {
 }
 
 /// What the thread shares with who asks.
-#[derive(Default)]
 struct Desk {
     asked: Mutex<VecDeque<Asked>>,
     stands: Mutex<Stands>,
@@ -203,7 +202,10 @@ impl DockerKeep {
     pub fn start(keeping: Keeping) -> io::Result<DockerKeep> {
         let (bell, heard) = mpsc::channel();
         let desk = DockerDesk {
-            desk: Arc::default(),
+            desk: Arc::new(Desk {
+                asked: Mutex::default(),
+                stands: Mutex::new(Given::from(&keeping.rules).into()),
+            }),
             bell: bell.clone(),
             store: Arc::clone(&keeping.store),
             secrets: Arc::clone(&keeping.secrets),
