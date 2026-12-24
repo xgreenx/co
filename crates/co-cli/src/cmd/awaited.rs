@@ -383,6 +383,7 @@ impl fmt::Display for Shown<'_> {
             details: _,
             button: _,
             until,
+            question: _,
         } = self.0;
         write!(f, "{n}. {what} Recommended: {recommend}.")?;
         if let Some(link) = link {

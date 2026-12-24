@@ -13,9 +13,8 @@ use std::str::FromStr;
 use std::sync::Arc;
 
 use clap::{Args, Subcommand};
-use co_core::company::{OWNER, OWNER_WORD};
+use co_core::company::OWNER;
 use co_core::daemon::ask;
-use co_core::details::Draft;
 use co_core::{
     Acts, ActsError, At, Body, CompanySession, Config, Decision, DecisionId, MANAGER, PullRequestRef, Refusal, Routing,
     Row, Sha, ShortSha as _, Subject, TEAM_LEAD, TaskId, Verdict,

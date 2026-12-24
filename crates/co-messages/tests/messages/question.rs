@@ -72,6 +72,7 @@ impl Kitchen {
             told: Vec::new(),
             owner: None,
             kept_by: None,
+            blocks: false,
         }
     }
 
