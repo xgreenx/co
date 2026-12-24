@@ -16,6 +16,8 @@ test = false
 [dependencies]
 co-core.workspace = true
 co-docker.workspace = true
+# co-sys: a disk's free space.
+co-sys.workspace = true
 rustix.workspace = true
 serde.workspace = true
 serde_json.workspace = true

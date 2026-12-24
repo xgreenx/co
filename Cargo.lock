@@ -529,6 +529,7 @@ version = "0.1.0"
 dependencies = [
  "co-core",
  "co-docker",
+ "co-sys",
  "rustix",
  "serde",
  "serde_json",
@@ -644,7 +645,6 @@ dependencies = [
  "p256",
  "percent-encoding",
  "rand 0.10.5",
- "rustix",
  "serde",
  "serde_json",
  "sha2",
@@ -667,6 +667,7 @@ dependencies = [
  "co-messages",
  "co-roles",
  "co-store",
+ "co-sys",
  "jiff",
  "serde",
  "serde_json",
@@ -840,6 +841,7 @@ name = "co-sys"
 version = "0.1.0"
 dependencies = [
  "libc",
+ "rustix",
  "tempfile",
 ]
 

@@ -186,15 +186,13 @@ impl Blockers for KeptBlockers {
             let mut blockers = Vec::new();
             for task in index.tasks().filter(|task| task.open()) {
                 let told = directory.shows(task, &reader, &closed);
-                for (id, raised) in &task.blockers {
-                    if raised.body.to != OWNER_WORD || task.resolutions.contains_key(id) {
-                        continue;
-                    }
+                let open = task.open_blockers().into_iter();
+                for raised in open.filter(|raised| raised.body.to == OWNER_WORD) {
                     let words = told.then_some(&raised.body);
                     blockers.push(OwnersBlocker {
                         blocker: BlockerRef {
                             task: task.id.parse().map_err(|e| Refusal::new(format!("{}: {e}", task.id)))?,
-                            id: id.clone(),
+                            id: raised.body.id.clone(),
                         },
                         what: words.map(|body| body.what.clone()),
                         recommend: words.map(|body| body.recommend.clone()).unwrap_or_default(),
