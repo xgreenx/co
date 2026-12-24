@@ -271,7 +271,7 @@ impl OutsideCalls {
             if !statement.goes_on_with(line) {
                 found.push(mem::replace(&mut statement, Statement::open(line)));
             }
-            statement.reads(line, changed.added.contains(&number));
+            statement.reads(line, number, &changed);
             let Some(rank) = language.rank_of(line) else {
                 continue;
             };
@@ -289,9 +289,8 @@ impl OutsideCalls {
         found.push(statement);
         let called = |statement: Statement<'_>| {
             let kind = language.call.get(statement.rank?)?.kind.clone();
-            let (id, line) = statement
-                .call
-                .filter(|_| statement.added || !statement.lost.is_empty())?;
+            let changed = statement.changed();
+            let (id, line) = statement.call.filter(|_| changed)?;
             Some(OutsideCall { id, kind, line })
         };
         found.into_iter().filter_map(called).collect()
@@ -335,8 +334,10 @@ struct Statement<'t> {
     call: Option<(CallId, usize)>,
     /// Whether the change adds a line to it.
     added: bool,
-    /// The lines the change takes from it and doesn't put back.
+    /// The lines the change takes from it.
     lost: Vec<&'t str>,
+    /// The lines the change moves within it or into it.
+    moved: Vec<&'t str>,
 }
 
 impl<'t> Statement<'t> {
@@ -355,12 +356,12 @@ impl<'t> Statement<'t> {
         !self.ended && !text.is_empty() && self.depth.is_some_and(goes_on)
     }
 
-    /// Reads its next line, `added` where the change brings it.
-    fn reads(&mut self, line: &str, added: bool) {
+    /// Reads its next line, `number` of the head.
+    fn reads(&mut self, line: &'t str, number: usize, changed: &ChangedLines<'_>) {
         let text = line.trim();
-        self.added |= added;
-        if let Some(back) = self.lost.iter().position(|lost| *lost == text) {
-            self.lost.remove(back);
+        self.added |= changed.added.contains(&number);
+        if changed.moved.contains(&number) {
+            self.moved.push(text);
         }
         // An object or a struct among a call's arguments goes on with the call.
         let opens_argument = |before: &str| before.trim_end().ends_with(['(', ',', ':', '=']);
@@ -374,12 +375,21 @@ impl<'t> Statement<'t> {
         let lost: Vec<&str> = code.map(|line| line.trim()).collect();
         self.lost.extend(lost);
     }
+
+    /// Whether the change adds a line to it, or takes one that it doesn't put back, above or below.
+    fn changed(&self) -> bool {
+        let times = |lines: &[&str], text: &str| lines.iter().filter(|line| **line == text).count();
+        let gone = |text: &&str| times(&self.lost, text) > times(&self.moved, text);
+        self.added || self.lost.iter().any(gone)
+    }
 }
 
 /// The lines that a change adds to a file and takes from it.
 struct ChangedLines<'p> {
     /// The numbers at the head, from 1, of those it adds. A line that it only moves or indents is none.
     added: HashSet<usize>,
+    /// The numbers of those it moves or indents.
+    moved: HashSet<usize>,
     /// Those it removes, by the number at the head of the line after them.
     removed: HashMap<usize, Vec<&'p str>>,
 }
@@ -387,15 +397,17 @@ struct ChangedLines<'p> {
 impl<'p> ChangedLines<'p> {
     /// What a file's `patch` changes.
     fn of(patch: &'p str) -> ChangedLines<'p> {
+        let all = Line::all([patch]);
         let mut removed: HashMap<usize, Vec<&str>> = HashMap::new();
-        for line in Line::all([patch]).iter().filter(|line| !line.added) {
+        for line in all.iter().filter(|line| !line.added) {
             removed.entry(line.at).or_default().push(line.text);
         }
-        let added = Line::of([patch]);
-        ChangedLines {
-            added: added.iter().filter(|line| line.added).map(|line| line.at).collect(),
-            removed,
-        }
+        let numbers = |lines: &[Line<'_>]| -> HashSet<usize> {
+            lines.iter().filter(|line| line.added).map(|line| line.at).collect()
+        };
+        let added = numbers(&Line::of([patch]));
+        let moved = &numbers(&all) - &added;
+        ChangedLines { added, moved, removed }
     }
 
     /// The lines that stood right before line `number` of the head.

@@ -4,7 +4,7 @@ use std::fs;
 
 use co_core::Build;
 use co_review::outside::ChangedFile;
-use co_review::scope::{Scopes, Touched};
+use co_review::scope::{ScopeName, Scopes, Touched};
 
 /// A scope for each way a line tells one.
 const SETTINGS: &str = r#"
@@ -53,6 +53,8 @@ fn touched(files: &[(&str, &str, &str)]) -> Vec<(String, String, Option<usize>)>
     );
     fs::write(folder.path().join("scopes.toml"), SETTINGS).expect("the settings");
     let scopes = Scopes::of(&build).expect("the settings").expect("a file");
+    let holds = |name: &str| scopes.holds(&ScopeName::try_from(name.to_owned()).expect("a name"));
+    assert!(holds("large") && !holds("small"), "a scope is known by its name");
     let changed: Vec<ChangedFile<'_>> = files
         .iter()
         .map(|&(path, patch, text)| ChangedFile { path, patch, text })
