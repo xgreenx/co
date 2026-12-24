@@ -3,7 +3,7 @@
 use std::sync::{Arc, Mutex};
 
 use co_core::daemon::{Caller, Handler, Reply, Route};
-use co_core::{Clock as _, EachWay, Line, Refusal, SignIn, SiteName, Way};
+use co_core::{Clock as _, EachWay, Refusal, Way};
 use co_messages::answer::{Asking, Identify};
 use co_messages::door::{
     BringRoute, Brings, BroughtBy, CloseRoute, Company, DoorNews, EnrollRoute, EntryCode, Errand, Holds, Joined, Joins,
@@ -12,6 +12,7 @@ use co_messages::door::{
 };
 use co_messages::messages::mailroom::{History, Mailroom};
 use co_messages::messages::room::Room;
+use co_shown::{Line, SignIn, SiteName};
 use serde_json::value::to_raw_value;
 use tempfile::TempDir;
 

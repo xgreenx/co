@@ -6,7 +6,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use co_core::daemon::{Caller, Handler, Reply, Route};
-use co_core::{At, Build, Clock, Config, PageScreen, PullRequestRef, Refusal, Repo, Screens, Stored, TaskId};
+use co_core::{At, Build, Clock, Config, PullRequestRef, Refusal, Repo, TaskId};
 use co_messages::envelope::{Kind, MessageId};
 use co_messages::members::{Reach, Staff};
 use co_messages::messages::mailroom::{History, Mailroom};
@@ -15,6 +15,7 @@ use co_messages::messages::room::Room;
 use co_messages::msg::press::judged::Judges;
 use co_messages::msg::traffic::{Carried, Works};
 use co_messages::traffic::{Moves, Start, TrafficRoute, Waits};
+use co_shown::{PageList, PageScreen, Screens, Stored};
 use co_store::roster::Directory;
 use jiff::Timestamp;
 use serde_json::value::to_raw_value;
@@ -84,7 +85,7 @@ impl Screened {
             ..Stored::default()
         };
         let stored = [(HIDDEN.parse().expect("an id"), held)].into();
-        let list = build.unnamed().expect("the list reads");
+        let list = PageList::of(&build).expect("the list reads");
         Arc::new(list.screen(&stored, approvals).expect("a judge"))
     }
 

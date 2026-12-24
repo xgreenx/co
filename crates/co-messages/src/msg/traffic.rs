@@ -4,7 +4,8 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::{Arc, Mutex, PoisonError};
 
 use co_core::daemon::Serves;
-use co_core::{At, Clock, CompanySession, MemberName, PageScreen, Refusal, Repo, Screens, TaskId, WordId};
+use co_core::{At, Clock, CompanySession, MemberName, Refusal, Repo, TaskId, WordId};
+use co_shown::{PageScreen, Screens};
 use co_store::roster::Directory;
 
 use crate::envelope::{Kind, MessageId};

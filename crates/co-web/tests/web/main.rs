@@ -10,8 +10,8 @@ use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 
+use co_core::Way;
 use co_core::daemon::{Daemon, Reply, Route, Unanswered};
-use co_core::{PageLook, SignIn, Site, Way};
 use co_messages::button::{Sent, Stand};
 use co_messages::door::{
     AnswersRoute, BringRoute, Brings, Brought, BroughtBy, Encoded, Errand, Holds, Joined, Joins, JoinsRoute, Knock,
@@ -39,6 +39,7 @@ use co_page::talk::{self, Talk, TalkRoute};
 use co_page::tasks::{Standing, TasksRoute};
 use co_page::waits::{OnOwner, WaitsRoute};
 use co_page::wishes::{Wishes, WishesRoute};
+use co_shown::{PageLook, SignIn, Site};
 use co_watch::versions::{Document, Failed, VersionsRoute};
 use co_web::{AtDoor, CONNECTIONS, PAGES, Server};
 use flate2::read::GzDecoder;

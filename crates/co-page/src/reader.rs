@@ -2,8 +2,9 @@
 
 use std::sync::Arc;
 
-use co_core::{Line, MemberName, PageScreen, Refusal, Repo, Screens, TaskId};
+use co_core::{MemberName, Refusal, Repo, TaskId};
 use co_messages::members::{KeptStaff, Members};
+use co_shown::{Line, PageScreen, Screens};
 use co_store::roster::Directory;
 use co_store::task::Task;
 

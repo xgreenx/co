@@ -1,6 +1,7 @@
 //! A task's open blockers.
 
-use co_core::{At, Line, MemberName, Repo};
+use co_core::{At, MemberName, Repo};
+use co_shown::Line;
 use co_store::raised::{Stands, TaskQuestions};
 use co_store::task::Task;
 use serde::{Deserialize, Serialize};

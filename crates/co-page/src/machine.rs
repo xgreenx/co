@@ -1,7 +1,8 @@
 //! The machine that Docker runs in, as the page shows it beside the disk.
 
-use co_core::{At, MemberName, PageScreen, TaskId};
+use co_core::{At, MemberName, TaskId};
 use co_docker::{Given, Hold, Holder, Power, Stands};
+use co_shown::PageScreen;
 use serde::{Deserialize, Serialize};
 
 /// How the machine stands.

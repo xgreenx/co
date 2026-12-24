@@ -7,11 +7,11 @@ use std::str::FromStr;
 use regex::{Captures, Regex};
 use serde::{Deserialize, Serialize};
 
-use crate::line::readings;
 use crate::named;
+use crate::seen::AsSeen;
 
 use super::merge::{MergeRow, MergeTable};
-use super::{ConfigError, Group, expanded};
+use super::{Build, ConfigError, Group};
 
 /// A gate of approvals.toml.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
@@ -169,7 +169,7 @@ impl Approvals {
     /// The first credential-shaped string in `text`, shortened, or none: also one that marks a reader does not see split.
     pub fn split_secret(&self, text: &str) -> Option<String> {
         self.secret(text)
-            .or_else(|| readings(text).find_map(|text| self.secret(&text)))
+            .or_else(|| text.readings().find_map(|text| self.secret(&text)))
     }
 
     /// The first credential-shaped string in a note's `text`, shortened, or none: a note is held to more kinds than a
@@ -220,7 +220,7 @@ impl TryFrom<ApprovalsFile> for Approvals {
         let secrets = raw.threads.patterns("threads")?;
         let note_secrets = raw.notes.patterns("notes")?;
         let writer = match raw.store.writer {
-            Some(path) => Some(expanded(path)?),
+            Some(path) => Some(Build::expanded(path)?),
             None => None,
         };
         Ok(Approvals {
