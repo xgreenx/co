@@ -77,7 +77,7 @@ impl StopKind {
     /// Whether it keeps `co pr merge` from merging until it is lifted: a merger lifts what is to be read by reading it,
     /// and what is only told lifts nothing.
     fn stands(self) -> bool {
-        !matches!(self, StopKind::Review | StopKind::Run | StopKind::ToRead)
+        !matches!(self, StopKind::Review | StopKind::ToRead)
     }
 }
 

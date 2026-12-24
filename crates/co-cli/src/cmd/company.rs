@@ -849,7 +849,7 @@ impl MergeArgs {
                 unnamed: line.unnamed.clone(),
                 read: *read,
             };
-            match requests.iter_mut().find(|same| same.is(&request)) {
+            match requests.iter_mut().find(|same| **same == request) {
                 Some(same) => same.joined(request.unnamed),
                 None => requests.push(request),
             }
