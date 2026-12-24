@@ -13,6 +13,7 @@ use co_cli::cmd::hook::repaired::Repaired;
 use co_cli::cmd::hook::write::{LINE, WriteHook};
 use co_cli::{Company, Context};
 use co_core::{Build, Env, Home, SystemClock};
+use co_fixtures::tasks::{TaskFolder, assigned, session};
 use co_store::log::LogRow as _;
 use co_store::roster::{Change, FOLDER};
 use serde::Deserialize;
@@ -27,7 +28,9 @@ const ON: &str = "on = true\nmembers = [\"dry-developer\"]\n";
 struct Desk {
     home: TempDir,
     build: TempDir,
-    tasks: TempDir,
+    tasks: TaskFolder,
+    /// Whose calls the hook hears.
+    session: &'static str,
 }
 
 impl Desk {
@@ -36,7 +39,8 @@ impl Desk {
         let desk = Desk {
             home: tempfile::tempdir()?,
             build: tempfile::tempdir()?,
-            tasks: tempfile::tempdir()?,
+            tasks: TaskFolder::open(),
+            session: "local_developer",
         };
         fs::write(desk.build.path().join("memory.toml"), "only_way = true\n")?;
         fs::write(desk.build.path().join("shell.toml"), shell)?;
@@ -47,7 +51,7 @@ impl Desk {
             role: "developer".to_owned(),
             harness: "claude".to_owned(),
         };
-        let folder = desk.tasks.path().join(FOLDER);
+        let folder = desk.tasks.root().join(FOLDER);
         fs::create_dir_all(&folder)?;
         let mut log = OpenOptions::new()
             .append(true)
@@ -67,8 +71,8 @@ impl Desk {
         let env = Env(BTreeMap::from(
             [
                 ("HOME", self.home.path().as_os_str()),
-                ("CO_STORE", self.tasks.path().as_os_str()),
-                ("CLAUDE_CODE_HOST_SESSION_ID", "local_developer".as_ref()),
+                ("CO_STORE", self.tasks.root().as_os_str()),
+                ("CLAUDE_CODE_HOST_SESSION_ID", self.session.as_ref()),
             ]
             .map(|(name, value)| (OsString::from(name), value.to_owned())),
         ));
@@ -190,6 +194,51 @@ fn both_forms_are_written_down_for_the_owner_alone() -> Outcome {
     Ok(())
 }
 
+/// Break: look the name up on the staff alone, where a manager does not stand.
+#[test]
+fn a_manager_s_line_is_put_right_under_that_name() -> Outcome {
+    let mut desk = Desk::open("on = true\nmembers = [\"manager\"]\n")?;
+    assert_eq!(desk.answer("cat $H:src/a")?, None, "a developer's line");
+    desk.tasks.create("The menu", &session("local_manager"));
+    desk.session = "local_manager";
+    let runs = desk
+        .answer("cat $H:src/a")?
+        .and_then(|answer| answer.updated_input)
+        .map(|given| given.command);
+    assert_eq!(runs.as_deref(), Some("cat ${H}:src/a"));
+    let log = desk.log()?;
+    let members: Vec<&str> = log.iter().map(|one| one.member.as_str()).collect();
+    assert_eq!(members, ["manager"]);
+    desk.session = "local_stranger";
+    assert_eq!(desk.answer("cat $H:src/a")?, None, "a session of no member");
+    Ok(())
+}
+
+/// Breaks: serve nobody without the list, or everybody; leave the manager out.
+#[test]
+fn without_a_list_every_standing_member_and_the_manager_are_served() -> Outcome {
+    let mut desk = Desk::open("on = true\n")?;
+    let task = desk.tasks.create("The menu", &session("local_manager"));
+    desk.tasks.append(
+        &task.id,
+        &session("local_manager"),
+        assigned("developer", "local_guest", "dry-guest"),
+        None,
+    )?;
+    for (caller, served) in [
+        ("local_developer", true),
+        ("local_manager", true),
+        ("local_guest", false),
+        ("local_stranger", false),
+    ] {
+        desk.session = caller;
+        assert_eq!(desk.answer("cat $H:src/a")?.is_some(), served, "{caller}");
+    }
+    let nobody = Desk::open("on = true\nmembers = []\n")?;
+    assert_eq!(nobody.answer("cat $H:src/a")?, None, "a list of nobody");
+    Ok(())
+}
+
 /// Break: the word or the names unread.
 #[test]
 fn nobody_else_s_line_changes() -> Outcome {
@@ -197,6 +246,7 @@ fn nobody_else_s_line_changes() -> Outcome {
         "on = false\nmembers = [\"dry-developer\"]\n",
         "on = true\nmembers = [\"dry-lead\"]\n",
         "members = [\"dry-developer\"]\n",
+        "on = false\n",
         "",
     ] {
         let desk = Desk::open(shell)?;

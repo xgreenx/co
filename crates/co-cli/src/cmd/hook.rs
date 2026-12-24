@@ -76,7 +76,7 @@ pub enum Hook {
     /// name records no message as posted: Claude Code refuses a prompt's text that names a tool's event.
     Prompt(PostHook),
     /// Claude Code's PreToolUse hook: reads its input on standard input and prints a Bash call whose line zsh would
-    /// misread, put right, for the members `build/shell.toml` names. While `build/memory.toml` has `only_way = true`,
+    /// misread, put right, for the members `build/shell.toml` serves. While `build/memory.toml` has `only_way = true`,
     /// it refuses a call that writes into Claude Code's own memory folders; while `build/shell.toml` has `closed = true`,
     /// a command that names a path `.claude/settings.json` closes. Else nothing.
     Write(WriteHook),

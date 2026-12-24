@@ -1,4 +1,4 @@
-//! A Bash call whose line zsh would misread, put right before it runs: for the members `build/shell.toml` names, with
+//! A Bash call whose line zsh would misread, put right before it runs: for the members `build/shell.toml` serves, with
 //! each change written down.
 
 use std::collections::BTreeMap;
@@ -26,9 +26,9 @@ pub struct ShellToml {
     /// Whether any line is.
     #[serde(default)]
     on: bool,
-    /// The members, by name.
+    /// The members, by name; without the list, every standing member and the manager.
     #[serde(default)]
-    members: Vec<String>,
+    members: Option<Vec<String>>,
     /// Whether a line that names a path `.claude/settings.json` closes is refused.
     #[serde(default)]
     pub(crate) closed: bool,
@@ -41,6 +41,13 @@ impl ShellToml {
     /// The table in `build`, read live, so a change holds from the next command on.
     pub fn of(build: &Build) -> Result<ShellToml, ConfigError> {
         Ok(build.read_if_there(FILE)?.unwrap_or_default())
+    }
+
+    /// Whether the lines of `member`, one of the staff or the manager, are put right.
+    fn serves(&self, member: &str) -> bool {
+        self.members
+            .as_ref()
+            .is_none_or(|named| named.iter().any(|name| name == member))
     }
 }
 
@@ -80,7 +87,7 @@ impl Repaired {
     }
 
     /// `call`'s line put right and written down, with what the member reads of it; none when zsh reads it as it is
-    /// meant, or the settings name no such member.
+    /// meant, or the settings leave the caller out.
     pub(crate) fn of(company: &Company<'_>, call: &Call<'_>) -> Result<Option<(Repaired, String)>, Refusal> {
         let settings = ShellToml::of(company.build())?;
         if !settings.on {
@@ -90,15 +97,18 @@ impl Repaired {
         if misread.repairs().is_empty() {
             return Ok(None);
         }
-        let Some(member) = company.staff_member(company.reader()?) else {
+        let store = company.reader()?;
+        // The staff is one file; only for a session that is not on it are the tasks read, which name the manager.
+        let member = match company.staff_member(store) {
+            Some(member) => Some(member.name),
+            None => company.manager(store)?,
+        };
+        let Some(member) = member.filter(|name| settings.serves(name)) else {
             return Ok(None);
         };
-        if !settings.members.contains(&member.name) {
-            return Ok(None);
-        }
         let repaired = Repaired {
             at: At::from(SystemClock.now()),
-            member: member.name,
+            member,
             conversation: call.conversation.map(str::to_owned),
             call: call.id.cloned(),
             written: call.line.to_owned(),
