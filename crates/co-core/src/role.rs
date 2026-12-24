@@ -1,7 +1,9 @@
 //! The names the company's crates share: roles, what a company calls them, and the members that are no role's.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::fmt;
 
+use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
 pub use crate::company::PANEL;
@@ -40,6 +42,47 @@ const KNOWN: [&str; 9] = [
     REVIEWER,
     CODE_OWNER,
 ];
+
+/// The key of a role, as the store holds it. It takes every text: a store of another company, or an old line, may hold
+/// one that no settings name.
+#[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+pub struct RoleKey(String);
+
+impl RoleKey {
+    /// The key as the store spells it.
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+
+    /// Whether it is one of `group`.
+    pub fn is_in(&self, group: &[String]) -> bool {
+        group.contains(&self.0)
+    }
+}
+
+impl From<&str> for RoleKey {
+    fn from(key: &str) -> RoleKey {
+        RoleKey(key.to_owned())
+    }
+}
+
+impl PartialEq<str> for RoleKey {
+    fn eq(&self, key: &str) -> bool {
+        self.0 == key
+    }
+}
+
+impl PartialEq<&str> for RoleKey {
+    fn eq(&self, key: &&str) -> bool {
+        self.0 == *key
+    }
+}
+
+impl fmt::Display for RoleKey {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.0)
+    }
+}
 
 /// A role `roles.toml` calls what it can't be called.
 #[derive(Clone, Debug, PartialEq, Eq, Error)]

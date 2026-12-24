@@ -1743,10 +1743,7 @@ fn a_merge_is_recorded_only_once_it_was_told() {
     assert_eq!(watched.next(), watched.merged());
     assert!(watched.recorded.try_recv().is_err(), "recorded before it was told");
     watched.release();
-    assert_eq!(
-        watched.recorded(),
-        (watched.task.clone(), URL.to_owned(), PrState::Merged)
-    );
+    assert_eq!(watched.recorded(), (watched.task, URL.to_owned(), PrState::Merged));
 }
 
 /// Break: drop the record from the webhook's settle, and PR 12, closed after the worker started, stays open in its
@@ -1817,10 +1814,7 @@ fn a_reopened_pr_is_recorded_open_in_its_task() {
     let watched = Watched::with(github, false, closed);
 
     watched.event(Kind::PullRequest, Some(9));
-    assert_eq!(
-        watched.recorded(),
-        (watched.task.clone(), URL.to_owned(), PrState::Open)
-    );
+    assert_eq!(watched.recorded(), (watched.task, URL.to_owned(), PrState::Open));
 }
 
 #[test]
@@ -2079,7 +2073,7 @@ fn reported<const N: usize>(numbers: [u64; N]) -> FakeGitHub {
     FakeGitHub {
         issues_of: [((repo.to_string(), label, creator), issues(numbers))].into(),
         issue_texts: numbers
-            .map(|number| (pr(number).to_string(), opened_at("2026-12-01T10:00:00+00:00")))
+            .map(|number| (pr(number), opened_at("2026-12-01T10:00:00+00:00")))
             .into(),
         ..merged()
     }
@@ -2210,12 +2204,12 @@ fn an_issue_is_told_as_not_read_after_three_readings_ten_minutes_apart() {
 #[test]
 fn a_new_issue_waits_for_its_first_comment() {
     let mut github = reported([60]);
-    github.issue_texts.insert(pr(60).to_string(), opened_at(AT));
+    github.issue_texts.insert(pr(60), opened_at(AT));
     let watched = Watched::of(github);
     watched.event(Kind::PullRequestReview, Some(9));
     assert_eq!(watched.next(), watched.reviewed());
 
-    let url = pr(60).to_string();
+    let url = pr(60);
     watched.ground.github.say(&url, comment(&OWNER_LOGIN, 1));
     watched.event(Kind::IssueComment, Some(60));
 

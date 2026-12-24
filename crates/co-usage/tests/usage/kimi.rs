@@ -212,7 +212,7 @@ fn a_link_or_fifo_is_no_log_left_to_read() {
     // A link to a wire is no wire of its own, and nothing under a link or a FIFO is pending.
     let red = RedTeam::new();
     let wire = red.logged("kimi-turn.jsonl");
-    red.odd_logs(wire.0.clone());
+    red.odd_logs(wire.0);
     let document = red.answer();
     assert_eq!(document.pending, 0);
     near(document.tasks["T-0003"].total.usd, 0.2461);

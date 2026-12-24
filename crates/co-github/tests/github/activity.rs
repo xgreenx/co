@@ -24,7 +24,7 @@ fn stamp(days: f64) -> String {
     ago(days).to_string().replace("+00:00", "Z")
 }
 
-/// A note of a member, `author`, `days` ago, that says something.
+/// A member's note of `days` ago that says something.
 fn asked(author: &str, days: f64) -> Note {
     Note {
         author: Login::from(author),

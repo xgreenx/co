@@ -236,7 +236,7 @@ impl Case {
         Verdict {
             subject: subject(URL),
             sha: Some(commit_id(sha)),
-            role: self.role(who),
+            role: self.role(who).as_str().into(),
             decision,
             checks: Vec::new(),
             note: String::new(),
@@ -285,7 +285,7 @@ impl Case {
         let read = SinceSize {
             pr: &pull(URL),
             member: "local_peer",
-            role: "developer",
+            role: &"developer".into(),
             diff_bytes,
             patch_bytes: PATCH,
         };
@@ -311,7 +311,7 @@ impl Case {
         let message = Message {
             subject: subject(URL),
             sha: commit_id(sha),
-            role: self.role(who),
+            role: self.role(who).as_str().into(),
             required: groups(required),
             name: String::new(),
         };
@@ -444,9 +444,9 @@ fn the_manager_decides_over_a_changes_where_the_company_has_no_team_lead() {
     }
     assert_eq!(case.who(), (Who::Reviewers, ids(&["peer"])), "it approves or escalates");
     let task = case.task();
-    let Ok(overruled) = task
-        .turns(&mut NoCarry)
-        .overruled(&pull(URL), &commit_id(HEAD), "local_peer", "developer");
+    let Ok(overruled) =
+        task.turns(&mut NoCarry)
+            .overruled(&pull(URL), &commit_id(HEAD), "local_peer", &"developer".into());
     assert!(overruled.is_some());
     case.verdict("peer", Decision::Approve, on);
     assert_eq!(case.who(), (Who::Merge, ids(&["manager"])));
@@ -881,7 +881,7 @@ fn a_members_own_verdicts_in_its_role_come_oldest_first() {
     case.review("peer", SECOND, Decision::Changes);
     let task = case.task();
     let mine: Vec<(Option<&str>, Decision)> = task
-        .verdicts_of(&pull(URL), "local_peer", "developer")
+        .verdicts_of(&pull(URL), "local_peer", &"developer".into())
         .into_iter()
         .map(|v| (v.sha.as_ref().map(Sha::as_str), v.decision))
         .collect();
@@ -901,7 +901,10 @@ fn the_prior_findings_are_those_of_the_members_own_last_changes() {
         ..case.typed_verdict("peer", SECOND, Decision::Changes, None)
     };
     case.by("peer", changes);
-    assert_eq!(case.task().prior(&pull(URL), "local_peer", "developer"), [found()]);
+    assert_eq!(
+        case.task().prior(&pull(URL), "local_peer", &"developer".into()),
+        [found()]
+    );
     let theirs = Verdict {
         findings: vec![Tags {
             place: "b.txt:1".into(),
@@ -910,13 +913,16 @@ fn the_prior_findings_are_those_of_the_members_own_last_changes() {
         ..case.typed_verdict("developer", SECOND, Decision::Changes, None)
     };
     case.by("developer", theirs);
-    assert_eq!(case.task().prior(&pull(URL), "local_peer", "developer"), [found()]);
+    assert_eq!(
+        case.task().prior(&pull(URL), "local_peer", &"developer".into()),
+        [found()]
+    );
     let approve = Verdict {
         findings: vec![found()],
         ..case.typed_verdict("peer", SECOND, Decision::Approve, None)
     };
     case.by("peer", approve);
-    assert_eq!(case.task().prior(&pull(URL), "local_peer", "developer"), []);
+    assert_eq!(case.task().prior(&pull(URL), "local_peer", &"developer".into()), []);
 }
 
 /// A member that read the whole change as the PR's author reads on from there once another is its author: what it read
@@ -1048,7 +1054,7 @@ fn a_leads_since_read_approve_decides_no_other_members_changes() {
         &pull(URL),
         &commit_id(SECOND),
         "local_security-auditor",
-        "security-auditor",
+        &"security-auditor".into(),
     );
     assert_eq!(overruled, None);
     let Ok(objectors) = turns.objectors(&pull(URL), Some(&commit_id(SECOND)), None);
@@ -1083,7 +1089,7 @@ fn a_since_run_an_older_co_recorded_decides_no_other_members_changes_and_still_c
         &pull(URL),
         &commit_id(SECOND),
         "local_security-auditor",
-        "security-auditor",
+        &"security-auditor".into(),
     );
     assert_eq!(overruled, None);
     let Ok(objectors) = turns.objectors(&pull(URL), Some(&commit_id(SECOND)), None);

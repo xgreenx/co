@@ -219,7 +219,7 @@ fn an_output_pattern_finds_a_failed_call_s_text_without_its_exit_code() {
     let mut silent = merge.clone();
     silent.error = Some("Exit code 1".to_owned());
     assert_eq!(rule("Exit code").take(CONVERSATION, &silent), Vec::<String>::new());
-    let mut read = merge.clone();
+    let mut read = merge;
     read.error = Some("File does not exist.".to_owned());
     assert_eq!(rule(r"\AFile does not").take(CONVERSATION, &read), ["Mind it."]);
 }

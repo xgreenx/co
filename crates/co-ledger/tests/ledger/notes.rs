@@ -184,7 +184,7 @@ fn a_live_note_is_needed_for_its_reader_s_topic_before_its_own() -> Outcome {
         found: None,
         text: None,
     };
-    log.move_to(id, to.clone())?;
+    log.move_to(id, to)?;
     assert_eq!(
         (needed(&log, id), log.shown()),
         (Needed::Topic(topic.clone()), vec![id])

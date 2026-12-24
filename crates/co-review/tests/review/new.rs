@@ -126,8 +126,9 @@ fn the_manager_writes_the_new_task_s_intake_and_its_team_lead_does_not() -> Outc
     let desk = Desk::open()?;
     let task = desk.opens("manager", PIN)?;
     let intake = "# Intake\n\n- **The owner, 2026-12-18T13:00Z, chat:** \"Postcards in every room.\"\n";
+    let id = task.id.parse()?;
     let rewrite = |text| Rewrite {
-        task_id: &task.id,
+        task_id: &id,
         file: HandFile::Intake,
         text,
         base: None,

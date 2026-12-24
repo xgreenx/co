@@ -163,7 +163,7 @@ impl Bench {
     /// Asserts that removing the folder names each reason, a pattern, and removes nothing; the refusal.
     fn refused(&self, why: &[&str]) -> Outcome<String> {
         let before = self.work().entries();
-        let Err(refused) = Folder::new("dev", &self.work())?.remove() else {
+        let Err(refused) = Folder::new(&"dev".parse()?, &self.work())?.remove() else {
             return Err("the folder was removed".into());
         };
         let text = refused.to_string();
@@ -175,7 +175,7 @@ impl Bench {
     }
 
     fn removed(&self) -> Outcome {
-        assert_eq!(Folder::new("dev", &self.work())?.remove()?, Some(self.mine()));
+        assert_eq!(Folder::new(&"dev".parse()?, &self.work())?.remove()?, Some(self.mine()));
         assert!(!self.mine().exists());
         Ok(())
     }
@@ -204,22 +204,15 @@ fn release_removes_the_work_folder_and_unregisters_its_worktrees() -> Outcome {
     fs::write(b.mine().join("notes.txt"), "scratch")?;
     b.removed()?;
     assert!(!b.repo().run(&["worktree", "list"]).contains(&b.mine().arg()));
-    assert_eq!(Folder::new("dev", &b.work())?.remove()?, None);
+    assert_eq!(Folder::new(&"dev".parse()?, &b.work())?.remove()?, None);
     Ok(())
 }
 
 #[test]
-fn a_path_or_a_link_is_refused() -> Outcome {
+fn a_link_is_refused() -> Outcome {
     let b = Bench::new()?;
-    for name in ["..", "../repo", "a/b", ""] {
-        let refused = Folder::new(name, &b.work())
-            .err()
-            .map(|e| e.to_string())
-            .unwrap_or_default();
-        assert!(refused.contains("not a session name"), "{name:?}: {refused:?}");
-    }
     symlink(b.repo(), b.work().join("linked"))?;
-    let refused = Folder::new("linked", &b.work())
+    let refused = Folder::new(&"linked".parse()?, &b.work())
         .err()
         .map(|e| e.to_string())
         .unwrap_or_default();

@@ -1,5 +1,7 @@
 # A function with more parameters takes a type that holds them.
 too-many-arguments-threshold = 5
+# Two flags side by side swap without a word: they stand in a type that names them.
+max-fn-params-bools = 1
 disallowed-macros = [
     { path = "serde_json::json", reason = "a serde type owns each JSON document" },
 ]

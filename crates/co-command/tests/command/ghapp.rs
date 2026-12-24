@@ -156,7 +156,7 @@ impl Warned {
     }
 }
 
-impl io::Write for Warned {
+impl Write for Warned {
     fn write(&mut self, text: &[u8]) -> io::Result<usize> {
         self.0.lock().expect("the log").extend_from_slice(text);
         Ok(text.len())

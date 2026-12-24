@@ -13,7 +13,7 @@ impl Desk {
     /// `member`, named `name`, given `role` on the task.
     fn assignment<'a>(&'a self, role: &'a str, member: &'a str, name: &'a str) -> Assignment<'a> {
         Assignment {
-            task_id: &self.task,
+            task_id: self.id(),
             role,
             member,
             name,

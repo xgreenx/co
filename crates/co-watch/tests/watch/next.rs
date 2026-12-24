@@ -150,7 +150,10 @@ struct OneQuestion;
 
 impl Waits for OneQuestion {
     fn waiting(&self, _: &str) -> Vec<Waiting> {
-        vec![question("Q-0001", "M-0008", true, false)]
+        vec![Waiting {
+            mine: true,
+            ..question("Q-0001", "M-0008")
+        }]
     }
 }
 
@@ -219,8 +222,8 @@ fn task(id: &str) -> TaskId {
     id.parse().expect("a task id")
 }
 
-/// Question `id`, carried by the ask `ask`: the member's to answer, or its own.
-fn question(id: &str, ask: &str, mine: bool, late: bool) -> Waiting {
+/// Question `id` in time, carried by the ask `ask`: the member's to answer.
+fn question(id: &str, ask: &str) -> Waiting {
     Waiting {
         id: id.parse().expect("a question"),
         about: "T-0071/Menu".parse().expect("a row"),
@@ -228,8 +231,8 @@ fn question(id: &str, ask: &str, mine: bool, late: bool) -> Waiting {
         to: "team-lead".to_owned(),
         since: "2026-12-18T10:00:00+00:00".parse().expect("a moment"),
         ask: ask.parse().expect("an id"),
-        mine,
-        late,
+        mine: false,
+        late: false,
     }
 }
 
@@ -346,8 +349,14 @@ fn a_late_question_stands_on_top_and_the_ask_that_carries_one_stands_there_once(
         ..every()
     };
     let next = next.asked(vec![
-        question("Q-0001", "M-0001", true, false),
-        question("Q-0002", "M-0009", false, true),
+        Waiting {
+            mine: true,
+            ..question("Q-0001", "M-0001")
+        },
+        Waiting {
+            late: true,
+            ..question("Q-0002", "M-0009")
+        },
     ]);
     assert_eq!(
         next.to_string(),
@@ -457,7 +466,7 @@ fn a_pr_github_did_not_tell_is_unread() {
     };
     let next = desk.next("developer", Some(&untold), &mut NoCarry).expect("the moves");
     let unread = Unread {
-        task: desk.task.clone(),
+        task: desk.task,
         pr: pull(URL),
         unknown: Unknown::Merge,
     };

@@ -308,7 +308,7 @@ fn a_copy_of_the_small_company_takes_a_request_to_its_merge() -> Outcome {
     office.hire("dev-1", "developer")?;
     office.hire("rev-1", "reviewer")?;
     office.member("manager").assign(&Assignment {
-        task_id: task,
+        task_id: &task.parse()?,
         role: "developer",
         member: "local_dev-1",
         name: "dev-1",

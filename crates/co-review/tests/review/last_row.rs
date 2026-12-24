@@ -56,7 +56,7 @@ impl Desk {
     /// What the leads hear of dev-row after a write closed its rows `ended`, or after a link for none.
     fn heard(&self, ended: &[&str]) -> Outcome<Option<LastRow>> {
         let ended: Vec<String> = ended.iter().map(|row| (*row).to_owned()).collect();
-        Ok(self.co("dev-row").last_row(&self.task, DEV, &ended)?)
+        Ok(self.co("dev-row").last_row(&self.task.parse()?, DEV, &ended)?)
     }
 }
 
@@ -219,7 +219,7 @@ fn the_record_of_one_member_silences_no_other() -> Outcome {
     assert!(desk.heard(&["A"])?.is_some());
     let two = desk
         .co("dev-two")
-        .last_row(&desk.task, "local_dev-two", &["A".to_owned()])?;
+        .last_row(&desk.task.parse()?, "local_dev-two", &["A".to_owned()])?;
     assert!(two.is_some());
     Ok(())
 }

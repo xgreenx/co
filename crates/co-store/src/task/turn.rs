@@ -9,7 +9,7 @@ use std::str::FromStr;
 
 use co_core::{
     ARCHITECT, At, Body, DEVELOPER, Decision, Event, Group, Groups as _, MANAGER, Message, PrState, PrStateError,
-    PullRequestRef, Refusal, SECURITY_AUDITOR, Scope, Sha, ShortSha, Subject, TEAM_LEAD, Tags, Verdict,
+    PullRequestRef, Refusal, RoleKey, SECURITY_AUDITOR, Scope, Sha, ShortSha, Subject, TEAM_LEAD, Tags, Verdict,
 };
 use indexmap::{IndexMap, IndexSet};
 use serde::{Deserialize, Serialize};
@@ -92,7 +92,7 @@ impl<'t> Entry<'t> {
     }
 
     /// The position its writer wrote in.
-    pub fn role(&self) -> &'t str {
+    pub fn role(&self) -> &'t RoleKey {
         match self.said {
             Said::Message(message) => &message.role,
             Said::Verdict(verdict) => &verdict.role,
@@ -124,7 +124,7 @@ impl<'v> Cast<'v> {
     /// The groups no verdict approves with every one of `checks` among its checks.
     pub fn unmet(&self, groups: &[Group], checks: &[String]) -> Vec<Group> {
         let counts = |v: &Verdict, group: &Group| {
-            group.contains(&v.role) && v.decision == Decision::Approve && checks.iter().all(|c| v.checks.contains(c))
+            v.role.is_in(group) && v.decision == Decision::Approve && checks.iter().all(|c| v.checks.contains(c))
         };
         groups
             .iter()
@@ -139,7 +139,7 @@ impl<'v> Cast<'v> {
         required
             .iter()
             .filter(|g| !g.iter().any(|r| r == TEAM_LEAD || r == MANAGER))
-            .filter(|g| !later.contains(g) && !self.0.iter().any(|v| g.contains(&v.role)))
+            .filter(|g| !later.contains(g) && !self.0.iter().any(|v| v.role.is_in(g)))
             .cloned()
             .collect()
     }
@@ -213,7 +213,7 @@ pub struct SinceSize<'r> {
     /// The member reading it.
     pub member: &'r str,
     /// The role it reads in.
-    pub role: &'r str,
+    pub role: &'r RoleKey,
     /// The size of the tree diff it reads.
     pub diff_bytes: u64,
     /// The size of the PR's whole patch.
@@ -475,8 +475,8 @@ impl Task {
             }
             let sha = verdict.sha.as_ref();
             let mut by = heads.get(&sha).map(|round| round.by.clone()).unwrap_or_default();
-            if !by.contains(&verdict.role) {
-                by.push(verdict.role.clone());
+            if !verdict.role.is_in(&by) {
+                by.push(verdict.role.to_string());
             }
             let round = Round {
                 sha: verdict.sha.clone(),
@@ -506,26 +506,26 @@ impl Task {
     }
 
     /// `member`'s own verdicts in `role` on a PR, oldest first.
-    pub fn verdicts_of(&self, pr: &PullRequestRef, member: &str, role: &str) -> Vec<&Verdict> {
+    pub fn verdicts_of(&self, pr: &PullRequestRef, member: &str, role: &RoleKey) -> Vec<&Verdict> {
         self.given(pr, member, role).map(|(_, verdict)| verdict).collect()
     }
 
     /// When `member` gave each verdict in `role` on a PR, in the order they were recorded.
-    pub fn verdict_times(&self, pr: &PullRequestRef, member: &str, role: &str) -> Vec<At> {
+    pub fn verdict_times(&self, pr: &PullRequestRef, member: &str, role: &RoleKey) -> Vec<At> {
         self.given(pr, member, role).map(|(at, _)| at).collect()
     }
 
     /// Each verdict `member` gave in `role` on a PR, with when, oldest first.
-    fn given(&self, pr: &PullRequestRef, member: &str, role: &str) -> impl Iterator<Item = (At, &Verdict)> {
+    fn given(&self, pr: &PullRequestRef, member: &str, role: &RoleKey) -> impl Iterator<Item = (At, &Verdict)> {
         let own = self.thread(&pr.into()).into_iter();
         own.filter(move |entry| self.member_id(&entry.event.session) == member)
             .filter_map(|entry| Some((entry.event.at, entry.verdict()?)))
-            .filter(move |(_, verdict)| verdict.role == role)
+            .filter(move |(_, verdict)| verdict.role == *role)
     }
 
     /// The typed findings of `member`'s own last verdict in `role` on a PR when it was a `changes`, which its next
     /// typed verdict judges; none otherwise.
-    pub fn prior(&self, pr: &PullRequestRef, member: &str, role: &str) -> &[Tags] {
+    pub fn prior(&self, pr: &PullRequestRef, member: &str, role: &RoleKey) -> &[Tags] {
         match self.verdicts_of(pr, member, role).last() {
             Some(last) if last.decision == Decision::Changes => &last.findings,
             _ => &[],
@@ -533,7 +533,7 @@ impl Task {
     }
 
     /// Whether `member`'s own last verdict in `role` on a PR approves what its one before asked to change.
-    pub fn corrected(&self, pr: &PullRequestRef, member: &str, role: &str) -> bool {
+    pub fn corrected(&self, pr: &PullRequestRef, member: &str, role: &RoleKey) -> bool {
         matches!(
             self.verdicts_of(pr, member, role).as_slice(),
             [.., before, last] if before.decision == Decision::Changes && last.decision == Decision::Approve
@@ -720,7 +720,7 @@ impl<'t, C: Carries + ?Sized> Turns<'t, '_, C> {
         let mut last: IndexMap<(&str, &str), &'t Verdict> = IndexMap::new();
         for entry in task.thread(&pr.into()) {
             if let Some(verdict) = entry.verdict() {
-                last.insert((task.member_id(&entry.event.session), &verdict.role), verdict);
+                last.insert((task.member_id(&entry.event.session), verdict.role.as_str()), verdict);
             }
         }
         let mut kept = Vec::new();
@@ -826,7 +826,7 @@ impl<'t, C: Carries + ?Sized> Turns<'t, '_, C> {
         pr: &PullRequestRef,
         sha: &Sha,
         member: &str,
-        role: &str,
+        role: &RoleKey,
     ) -> Result<Option<&'t Verdict>, C::Error> {
         let task = self.task;
         let Some(lead) = self.reviews(pr, Some(sha))?.get(task.judge(pr)).copied() else {
@@ -842,8 +842,8 @@ impl<'t, C: Carries + ?Sized> Turns<'t, '_, C> {
             |v: Option<&&Verdict>| v.is_some_and(|v| v.decision == Decision::Changes && v.sha.as_ref() == Some(sha));
         let stood = self.ballots(&pr.into(), Some(sha), Some(at))?;
         let now = self.ballots(&pr.into(), Some(sha), None)?;
-        let now = now.get(&(member, role));
-        let overruled = changes(stood.get(&(member, role))) && changes(now);
+        let now = now.get(&(member, role.as_str()));
+        let overruled = changes(stood.get(&(member, role.as_str()))) && changes(now);
         Ok(now.copied().filter(|_| overruled))
     }
 
@@ -1068,7 +1068,7 @@ impl<'t, C: Carries + ?Sized> Turns<'t, '_, C> {
         for group in task.required_at(&pr.into(), &entries, sha) {
             let mut cast: IndexMap<&str, Decision> = IndexMap::new();
             for (member, verdict) in &ballots {
-                if group.contains(&verdict.role) {
+                if verdict.role.is_in(&group) {
                     cast.insert(member, verdict.decision);
                 }
             }
