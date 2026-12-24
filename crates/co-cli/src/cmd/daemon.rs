@@ -25,7 +25,8 @@ use std::time::{Duration, Instant};
 use clap::Args;
 use co_command::ghapp::{App, AppConfig, Asked, Signals, Waits};
 use co_command::git::GitValue;
-use co_core::daemon::{Socket, StoreId, StoreKind};
+use co_core::company::LAUNCHD_PREFIX;
+use co_core::daemon::{Handler, Socket, StoreId, StoreKind};
 use co_core::{
     At, Build, Clock, Command, CommandRunner, Config, Env, Home, PrState, QuestionId, Refusal, SessionRecords,
     StaffLimits, System, SystemClock, TaskId, Unwound, WATCHER, Wakes,
@@ -37,7 +38,7 @@ use co_messages::messages::room::Room;
 use co_messages::msg::begun::Begun;
 use co_messages::msg::notices::WatcherSends;
 use co_messages::queue::QueueCheck;
-use co_messages::server::Server;
+use co_messages::server::{Limits, Server};
 use co_messages::underway::Underway;
 use co_reader::{ReaderToml, ReportReader};
 use co_review::company::Company;
@@ -46,6 +47,7 @@ use co_review::questions::Questions;
 use co_review::step::Seen;
 use co_run::Runs as Queue;
 use co_session::conversation::Reads;
+use co_slack::Doorkeeper;
 use co_staff::harness::Launchers;
 use co_staff::staff::Standings;
 use co_store::publish::{LOG, Spawn};
@@ -82,6 +84,7 @@ use co_watch::weekly::WeeklyRuns;
 
 use super::listening::Listening;
 use super::msg::ring::Machine;
+use super::slack::merged::{Merged, RULES, SETTINGS, TellsRules, TellsSettings};
 use hearing::StoreHearing;
 use present::Present;
 use pressing::Tended;
@@ -195,10 +198,27 @@ struct Missed {
     signals: Signals,
 }
 
+/// The door of the company's application in Slack: a socket that answers it alone.
+struct SlackDoor {
+    server: Arc<Server>,
+    listener: UnixListener,
+}
+
+/// `handler`, for the company's application in Slack alone.
+fn kept(handler: impl Handler + 'static) -> Arc<dyn Handler> {
+    Arc::new(Doorkeeper {
+        label: format!("{LAUNCHD_PREFIX}.slack"),
+        runner: System::default(),
+        handler,
+    })
+}
+
 /// A daemon that holds its mailroom's writer lock and its socket bound, until it is dropped; it opens its log once it
 /// serves.
 pub struct Started {
     server: Arc<Server>,
+    /// The door of the company's application in Slack; the company's daemon's alone.
+    slack: Option<SlackDoor>,
     /// The room every answer reads, which the log opens into.
     room: Arc<Room>,
     log: Log,
@@ -227,6 +247,7 @@ impl Started {
     pub fn serve(self, unwound: &Unwound) -> Result<(), Refusal> {
         let Started {
             server,
+            slack,
             room,
             log,
             listener,
@@ -291,6 +312,16 @@ impl Started {
                 let _ = ended.send(served);
             })
             .map_err(|e| Refusal::new(format!("co daemon: the server's thread: {e}")))?;
+        if let Some(SlackDoor { server, listener }) = slack {
+            thread::Builder::new()
+                .name("co slack door".to_owned())
+                .spawn(move || {
+                    if let Err(e) = server.serve(&listener) {
+                        tracing::error!("co daemon: the door of the application in Slack is shut: {e}");
+                    }
+                })
+                .map_err(|e| Refusal::new(format!("co daemon: the thread of Slack's door: {e}")))?;
+        }
         let served = end
             .recv()
             .unwrap_or_else(|_| Err(Refusal::new("co daemon: the server and the log's open ended unheard")));
@@ -450,9 +481,11 @@ impl Daemon {
             socket: self.socket(),
         }
         .bind()?;
+        let slack = self.company.then(|| self.slack_door()).transpose()?;
         tracing::debug!("co daemon: bound {} ms after its start", began.elapsed().as_millis());
         Ok(Started {
             server: Arc::new(server),
+            slack,
             room,
             log: Log {
                 folder: self.folder(),
@@ -468,6 +501,24 @@ impl Daemon {
             tally,
             missed: self.missed(Signals { arrived, missed }),
             tended,
+        })
+    }
+
+    /// The door of the company's application in Slack, bound beside the daemon's socket.
+    fn slack_door(&self) -> Result<SlackDoor, Refusal> {
+        let settings = Arc::new(Merged::of(Env::current(), self.main.clone(), SETTINGS));
+        let rules = Merged::of(Env::current(), self.main.clone(), RULES);
+        let handlers = [kept(TellsSettings(settings)), kept(TellsRules(rules))];
+        let server = Server::of(handlers, Limits::DAEMON).map_err(|e| Refusal::new(format!("co daemon: {e}")))?;
+        let listener = Listening {
+            command: "co daemon",
+            another: "another daemon",
+            socket: self.home.slack_socket(&self.id),
+        }
+        .bind()?;
+        Ok(SlackDoor {
+            server: Arc::new(server),
+            listener,
         })
     }
 

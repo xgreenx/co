@@ -37,6 +37,8 @@ co-review.workspace = true
 co-roles.workspace = true
 co-run.workspace = true
 co-session.workspace = true
+# co-slack: the door the application in Slack reaches the team by.
+co-slack.workspace = true
 co-staff.workspace = true
 co-store.workspace = true
 # co-sys: the file a running `co msg wait` runs, which it compares with `bin/co-current` after `co update`.

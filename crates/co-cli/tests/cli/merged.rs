@@ -1,0 +1,45 @@
+//! A file of the company, as origin's main holds it.
+
+use std::error::Error;
+use std::fs;
+use std::path::Path;
+
+use co_cli::cmd::slack::merged::Merged;
+use co_core::Env;
+use co_fixtures::github::Repo;
+
+const FILE: &str = "count";
+
+/// Merges `text` as [`FILE`].
+fn merge(root: &Path, text: &str) -> Result<(), Box<dyn Error>> {
+    fs::write(root.join(FILE), text)?;
+    root.run(&["add", FILE]);
+    root.run(&["commit", "-q", "-m", text]);
+    root.run(&["update-ref", "refs/remotes/origin/main", "HEAD"]);
+    Ok(())
+}
+
+/// An edit counts once it is merged, and a merged file that does not read leaves the last that did.
+/// Break: read the working tree's file, or drop the arm that keeps the last.
+#[test]
+fn a_file_is_what_main_last_held_that_reads() -> Result<(), Box<dyn Error>> {
+    let folder = tempfile::tempdir()?;
+    let root = folder.path();
+    root.init("main");
+    let count = Merged::<u32>::of(Env::current(), root.to_owned(), FILE);
+
+    merge(root, "many")?;
+    let refused = count.now().expect_err("no number was ever merged").to_string();
+    assert!(refused.contains("does not read"), "{refused}");
+
+    merge(root, "1")?;
+    fs::write(root.join(FILE), "2")?;
+    assert_eq!(count.now()?.value, 1);
+
+    merge(root, "many")?;
+    assert_eq!(count.now()?.value, 1);
+
+    merge(root, "3")?;
+    assert_eq!(count.now()?.value, 3);
+    Ok(())
+}
