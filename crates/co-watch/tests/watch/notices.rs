@@ -331,7 +331,7 @@ impl Worker {
             routing: routing.clone(),
             recorded: sent,
         });
-        let staff = Arc::new(KeptStaff::of(Arc::clone(&on.store)));
+        let staff = Arc::new(KeptStaff::of(Arc::clone(on.store.reading())));
         let unlinked = Unlinked {
             reviews: on.reviewing.clone().map(|task| Reviews {
                 task,

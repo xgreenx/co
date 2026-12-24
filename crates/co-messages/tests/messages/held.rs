@@ -22,7 +22,7 @@ use co_messages::messages::{HELD, LIFTED, WATCHER};
 use co_messages::msg::held::{HoldNotices, Present};
 use co_store::called::called;
 use co_store::roster::Directory;
-use co_store::store::Store;
+use co_store::store::ReadStore;
 use serde_json::value::RawValue;
 use tempfile::TempDir;
 
@@ -201,7 +201,7 @@ impl Desk {
         HoldNotices {
             room: Arc::clone(&self.room),
             staff: Arc::new(Fixed),
-            store: Arc::new(Store::folder(self.folder.path().join("store"))),
+            store: Arc::new(ReadStore::folder(self.folder.path().join("store"))),
             present,
             clock: Arc::new(StoppedAt(at.into())),
             turn: Mutex::new(()),

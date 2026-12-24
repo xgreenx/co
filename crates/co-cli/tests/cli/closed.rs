@@ -129,6 +129,15 @@ struct Given {
     command: String,
 }
 
+/// Break: have the hook load the approvals before it judges the line.
+#[test]
+fn a_closed_path_is_refused_where_the_approvals_do_not_read() -> Outcome {
+    let desk = Desk::open(SETTINGS)?;
+    fs::write(desk.main.path().join("build/approvals.toml"), "not a table")?;
+    assert!(desk.refuses("cat ~/.vault/a")?);
+    Ok(())
+}
+
 /// Breaks: take one way of naming a path out of `Look`, or keep a heredoc's operator in the line that is read again.
 #[test]
 fn a_line_that_names_a_path_closed_to_reading_is_refused() -> Outcome {

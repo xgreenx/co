@@ -154,7 +154,7 @@ impl Page {
             }),
             clock: Arc::new(SystemClock),
             room: Arc::clone(&room),
-            store: Arc::clone(&store),
+            store: Arc::clone(store.reading()),
             log: home.path().join("runs"),
             screens: Arc::new(Listed(Build::at(company.join("build")))),
             docker: Some(Arc::new(Held(power))),

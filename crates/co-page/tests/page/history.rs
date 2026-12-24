@@ -12,7 +12,7 @@ use co_messages::messages::mailroom::{History, Mailroom};
 use co_messages::messages::record::{Awaited, AwaitedDone, AwaitedRunDone, Ending, Record, RunEnding};
 use co_messages::messages::room::Room;
 use co_page::history::{Ask, Done, HistoryRoute, Past, TaskHistory, What};
-use co_store::store::Store;
+use co_store::store::ReadStore;
 
 use crate::button::HEAD;
 use crate::day::{Page, at, created, settled};
@@ -43,7 +43,7 @@ impl Page {
         fs::write(build.join("projects.toml"), "shop = [\"acme/shop\"]\n").expect("the projects");
         let route = TaskHistory {
             room: Arc::new(room),
-            store: Arc::new(Store::folder(self.home.path().join("tasks"))),
+            store: Arc::new(ReadStore::folder(self.home.path().join("tasks"))),
             staff: Arc::clone(&self.days.staff),
             screens: Arc::clone(&self.days.screens),
             build: Build::at(build),

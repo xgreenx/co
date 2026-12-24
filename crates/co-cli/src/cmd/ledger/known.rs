@@ -9,7 +9,7 @@ use co_memory::{Backend, Passage, Search, SearchError, SearchFiles};
 use co_store::called::called;
 use co_store::log::LogRow as _;
 use co_store::roster::{Directory, Roster, Session};
-use co_store::store::Store;
+use co_store::store::ReadStore;
 
 /// The folder that keeps the notes' vectors, in the home's cache.
 const VECTORS: &str = "co/notes";
@@ -44,7 +44,7 @@ pub(crate) struct Known<'k> {
 
 impl<'k> Known<'k> {
     /// The store's notes for the member of `session`. A line of the log that does not read is left out, logged.
-    pub(crate) fn of(store: &Store, session: &Session, home: &'k Home) -> Result<Known<'k>, Refusal> {
+    pub(crate) fn of(store: &ReadStore, session: &Session, home: &'k Home) -> Result<Known<'k>, Refusal> {
         let (notes, unread) = Notes::readable(&Line::log_text(store)?);
         for error in unread {
             tracing::warn!(%error, "a note did not read");

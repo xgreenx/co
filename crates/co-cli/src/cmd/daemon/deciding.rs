@@ -80,7 +80,7 @@ impl Decides for LedgerDecides {
             let company = Company {
                 config: &self.config,
                 build: &self.build,
-                store: &self.store,
+                store: self.store.as_ref(),
                 session: Session {
                     id: WATCHER.to_owned(),
                     claude: None,

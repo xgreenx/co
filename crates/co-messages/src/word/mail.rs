@@ -4,6 +4,7 @@ use std::sync::Arc;
 
 use co_core::company::OWNER_WORD;
 use co_core::{At, Clock, MANAGER, MemberName, Refusal, Routing, StaffLimits};
+use co_store::store::Store;
 
 use super::{Applied, Came, Changes, Form, NotChanged, PauseNotices, Said, Word, Worded, Words};
 use crate::files::Picked;
@@ -17,6 +18,8 @@ use crate::msg::question::Questioning;
 /// Carries out the owner's words and sends them to who reads them. A word that has its message is done, or was refused
 /// for good.
 pub struct WordMail {
+    /// The store the owner's words change.
+    pub store: Arc<Store>,
     /// The owner's words.
     pub words: Arc<Words>,
     /// The daemon's mailroom.
@@ -82,7 +85,7 @@ impl WordMail {
 
     fn changes(&self) -> Changes<'_> {
         Changes {
-            store: &self.pause.store,
+            store: &self.store,
             routing: &self.routing,
             room: &self.room,
             words: &self.words,

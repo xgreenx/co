@@ -58,7 +58,7 @@ impl Page {
     pub(crate) fn tasks(&self) -> OpenTasks {
         OpenTasks {
             questions: self.questions.clone(),
-            store: self.store(),
+            store: Arc::clone(self.store().reading()),
             staff: Arc::clone(&self.days.staff),
             screens: Arc::clone(&self.days.screens),
             build: Build::at(self.home.path().join("build")),

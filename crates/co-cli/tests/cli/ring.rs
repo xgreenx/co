@@ -50,8 +50,8 @@ fn limited(lines: &[&str], limits: StaffLimits) -> (GitStore, Company) {
         .log(FOLDER, "staff", |_| Ok::<_, StoreError>(lines))
         .expect("the staff lines");
     let store = Arc::new(store);
-    let kept = Arc::new(KeptStaff::of(store.clone()));
-    (git, Company::of(store, kept, limits))
+    let kept = Arc::new(KeptStaff::of(Arc::clone(store.reading())));
+    (git, Company::of(Arc::clone(store.reading()), kept, limits))
 }
 
 /// A standing member's session is a member; a session the tasks and the roster never named is none.
@@ -139,7 +139,7 @@ fn cuts_that_do_not_read_count_every_member_cut() {
         .expect("the staff lines");
     let machine = Machine::of(
         Home::at(dir.root()),
-        Arc::new(KeptStaff::of(Arc::new(store))),
+        Arc::new(KeptStaff::of(Arc::clone(store.reading()))),
         Arc::new(SystemClock),
     );
     assert!(machine.cuts().cut(&company_session("local_peer")));
@@ -150,7 +150,7 @@ fn machine() -> (Suite, GitStore, Machine) {
     let git = GitStore::open();
     let machine = Machine::of(
         Home::at(dir.root()),
-        Arc::new(KeptStaff::of(Arc::new(git.store()))),
+        Arc::new(KeptStaff::of(Arc::clone(git.store().reading()))),
         Arc::new(SystemClock),
     );
     (dir, git, machine)

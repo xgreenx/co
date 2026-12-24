@@ -14,7 +14,7 @@ use co_messages::messages::ended::{EndedBy, EndedItem};
 use co_messages::messages::record::{Ending, RunEnding};
 use co_messages::messages::room::Room;
 use co_shown::{Line, Screens};
-use co_store::store::Store;
+use co_store::store::ReadStore;
 use serde::{Deserialize, Serialize};
 
 use crate::decisions::Places;
@@ -141,7 +141,7 @@ enum Piece<'p> {
 /// The `page.history` route's handler.
 pub struct TaskHistory {
     /// The store, for the decisions.
-    pub store: Arc<Store>,
+    pub store: Arc<ReadStore>,
     /// The mailroom, for what was asked of the owner.
     pub room: Arc<Room>,
     /// The tasks and the members.

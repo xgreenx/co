@@ -10,7 +10,7 @@ use co_core::company::OWNER;
 use co_core::{At, Clock, MANAGER, Refusal, Whole as _};
 use co_store::called::called;
 use co_store::roster::Roster;
-use co_store::store::Store;
+use co_store::store::ReadStore;
 use jiff::Timestamp;
 
 use crate::answer::{Answer, Asking};
@@ -35,7 +35,7 @@ pub struct HoldNotices {
     /// Who the members are, and which of them manage.
     pub staff: Arc<dyn Staff>,
     /// The store whose roster holds the owner's hold.
-    pub store: Arc<Store>,
+    pub store: Arc<ReadStore>,
     /// Which members run now.
     pub present: Arc<dyn Present>,
     /// The daemon's clock.

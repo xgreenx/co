@@ -11,14 +11,14 @@ use std::path::PathBuf;
 use co_core::{FileStamp, IfThere as _};
 
 use super::files::OnDisk;
-use super::{Store, StoreError};
+use super::{ReadStore, Store, StoreError};
 
 /// The journal's file.
 pub const JOURNAL: &str = "co-written";
 /// The journal's size past which the next write starts it anew.
 pub const JOURNAL_LIMIT: u64 = 1024 * 1024;
 
-impl Store {
+impl ReadStore {
     /// How the journal stands, which every write changes; none before the first.
     pub fn written(&self) -> Result<Option<FileStamp>, StoreError> {
         let Some(path) = self.journal()? else {
@@ -26,7 +26,9 @@ impl Store {
         };
         FileStamp::of(&path).map_err(|source| StoreError::Io { path, source })
     }
+}
 
+impl Store {
     /// The store's folder that holds `path`, a task's by its id; none for a file in the store's root.
     pub(crate) fn folder_of(path: &str) -> Option<&str> {
         path.split_once('/').map(|(folder, _)| folder)
@@ -57,7 +59,9 @@ impl Store {
         };
         landed.map_err(|source| StoreError::Io { path, source })
     }
+}
 
+impl ReadStore {
     /// The journal's file, whose every change says that a write landed: in the store's own git folder, none while the
     /// store has no work tree; in the root of a store with no git.
     pub fn journal(&self) -> Result<Option<PathBuf>, StoreError> {

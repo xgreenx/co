@@ -17,7 +17,7 @@ use co_store::Plan;
 use co_store::called::called;
 use co_store::raised::TaskQuestions;
 use co_store::roster::{Directory, Session};
-use co_store::store::Store;
+use co_store::store::ReadStore;
 use co_store::task::{Task, TaskFile, Tasks as _};
 use jiff::{SignedDuration, Timestamp};
 use thiserror::Error;
@@ -49,7 +49,7 @@ pub struct Questioning {
     /// The log, the staff and the check of each text.
     pub sending: Sending,
     /// The tasks.
-    pub store: Arc<Store>,
+    pub store: Arc<ReadStore>,
     /// Whom each role and topic escalates to.
     pub routing: Routing,
     /// The company's settings, whose projects tell where a decision holds.

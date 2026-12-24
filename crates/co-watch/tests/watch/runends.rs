@@ -68,7 +68,7 @@ impl Case {
 
     /// Whom a pass told, and what.
     fn told(&self) -> Vec<(String, String)> {
-        let staff = Arc::new(KeptStaff::of(Arc::clone(&self.desk.store)));
+        let staff = Arc::new(KeptStaff::of(Arc::clone(self.desk.store.reading())));
         let runs = self.runs.clone();
         let Passed::Told(ids) = self.desk.duties.turn(&mut RunEnds { runs, staff }) else {
             panic!("the pass did not run")

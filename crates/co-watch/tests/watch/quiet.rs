@@ -52,7 +52,7 @@ impl Mac {
     /// Whether the file stands after a pass.
     fn slow(&self) -> bool {
         let mut duty = SlowBuilds {
-            store: Arc::clone(&self.store),
+            store: Arc::clone(self.store.reading()),
             file: self.file.clone(),
         };
         let told = duty.pass(&mut (), moment(60)).expect("a pass");

@@ -7,7 +7,7 @@ use co_ledger::notes::{Notes, Source, Standing};
 use co_memory::search::Bm25;
 use co_reader::Opened;
 use co_roles::roles::Catalog;
-use co_store::store::Store;
+use co_store::store::ReadStore;
 
 use super::{NEAREST, ToldLines};
 use crate::Company;
@@ -17,7 +17,7 @@ pub(crate) struct Have<'h, 'c> {
     /// The company.
     pub(crate) company: &'h Company<'c>,
     /// Its store.
-    pub(crate) store: &'h Store,
+    pub(crate) store: &'h ReadStore,
     /// Every note.
     pub(crate) notes: &'h Notes,
     /// The tasks whose decisions the reader is not shown.

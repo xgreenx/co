@@ -11,7 +11,7 @@ use co_ledger::{Day, Projects};
 use co_messages::members::KeptStaff;
 use co_shown::{Line, Screens};
 use co_store::index::Index;
-use co_store::store::Store;
+use co_store::store::ReadStore;
 use co_store::task::Task;
 use serde::{Deserialize, Serialize};
 
@@ -74,7 +74,7 @@ pub struct OwnerSaid {
 /// The `page.decisions` route's handler.
 pub struct EveryDecision {
     /// The store, for the decisions.
-    pub store: Arc<Store>,
+    pub store: Arc<ReadStore>,
     /// The tasks.
     pub staff: Arc<KeptStaff>,
     /// Where each ask gets the judge of what it answers.
