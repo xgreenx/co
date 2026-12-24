@@ -25,6 +25,15 @@ export function listed(waits) {
   ]
 }
 
+/** What may wait besides, in words: what is not shown, and what can't be read. @param {Waits | null | undefined} waits */
+export function missing(waits) {
+  const { hidden = 0, unread = 0 } = waits ?? {}
+  return [
+    ...(hidden ? [`${hidden} more ${hidden === 1 ? 'waits' : 'wait'} whose words are not shown here.`] : []),
+    ...(unread ? [`${unread} ${unread === 1 ? 'task' : 'tasks'} can’t be read, so more may wait.`] : []),
+  ]
+}
+
 /**
  * @param {Hold} hold
  * @param {Task[]} tasks

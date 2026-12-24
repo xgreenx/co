@@ -91,7 +91,5 @@ main:has(> .map:not([hidden])) { display: grid; flex: 1; padding: 0; }
   .map-corner { right: 2.6rem; bottom: 0; padding: 0; border: 0; background: none; }
   .map-corner svg { display: none; }
   .map-edge .quiet { display: none; }
-  /* the first question lies under the map, not over it */
-  main:has(> .map:not([hidden])):has(+ .first:not([hidden])) { padding-bottom: 7rem; }
 }
 @media (forced-colors: active) { .map-planet, .map-edge { border: 1px solid; } }

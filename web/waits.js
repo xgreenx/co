@@ -1,7 +1,7 @@
 // The page of all that waits on the owner: each opens where it stands.
 
 import { called, el, moment, once, swap } from './dom.js'
-import { answer, listed, whole } from './waiting.js'
+import { answer, listed, missing, whole } from './waiting.js'
 
 /** @import { Parts } from './answers.js' */
 /** @import { buttons } from './press.js' */
@@ -50,14 +50,8 @@ export function waits(view, acts, above, says) {
       // What is answered comes last, until the manager takes it off.
       const all = listed(parts.waits).sort((a, b) => Number(!!a.answered) - Number(!!b.answered))
       const first = drawn.size === 0
-      const hidden = parts.waits?.hidden ?? 0
-      const unread = parts.waits?.unread ?? 0
-      const missing = [
-        ...(hidden ? [`${hidden} more ${hidden === 1 ? 'waits' : 'wait'} whose words are not shown here.`] : []),
-        ...(unread ? [`${unread} ${unread === 1 ? 'task' : 'tasks'} can’t be read, so more may wait.`] : []),
-      ]
       note.textContent = parts.waits
-        ? missing.join(' ') || (all.some(({ answered }) => !answered) ? '' : 'Nothing waits on you.')
+        ? missing(parts.waits).join(' ') || (all.some(({ answered }) => !answered) ? '' : 'Nothing waits on you.')
         : parts.waits === null
           ? 'What waits on you has no answer now.'
           : 'Reading what waits on you\u2026'
