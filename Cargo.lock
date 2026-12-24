@@ -674,6 +674,7 @@ dependencies = [
  "co-shown",
  "co-store",
  "co-sys",
+ "indexmap",
  "jiff",
  "serde",
  "serde_json",

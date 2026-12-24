@@ -13,7 +13,7 @@ use co_store::roster::{Change, FOLDER as STAFF};
 use co_store::store::{CURRENT, Store};
 use co_store::task::Step;
 
-use crate::day::{Page, at, created};
+use crate::day::{Page, at, created, taken};
 
 /// A plan of `rows`, each `task | owner | state`.
 pub(crate) fn plan(rows: &[&str]) -> String {
@@ -109,7 +109,7 @@ fn a_piece_has_a_name_and_a_whole_sentence() {
     assert_eq!(texts(task.rows.iter().map(|row| &row.says)), ["Reads cart.md first."]);
 }
 
-/// Break: take the whole goal, count the dropped row, or give the second `Cart` the first one's id; leave
+/// Break: take the whole goal, count the dropped row, give a row its first take, or give the second `Cart` the first one's id; leave
 /// the marks of bold or code in the goal or a state.
 #[test]
 fn a_task_says_what_it_is_for_and_how_full_it_is() {
@@ -123,11 +123,15 @@ fn a_task_says_what_it_is_for_and_how_full_it_is() {
     let rows = [
         "Cart the first | dev-1 | done",
         "**Cart** again | dev-1 (reader: dev-2) | open",
-        "Till | free (developer) | open",
+        "Till | dev-1 (took; was free (developer)) | open",
+        "Shelf | free (developer) | open",
         "Sign | dev-10 | parked (until **spring** and `cart.md`)",
         "Attic | dev-1 | dropped",
     ];
     page.write("T-0001", "plan.md", &plan(&rows));
+    for (hour, row) in [(1, "Cart"), (2, "Till"), (3, "Till")] {
+        page.log("T-0001", hour, "local_dev", taken(row));
+    }
     page.log("T-0001", 9, "local_manager", moved(Orbit::Next));
 
     let tasks = page.standing();
@@ -140,18 +144,23 @@ fn a_task_says_what_it_is_for_and_how_full_it_is() {
         (task.step, task.orbit, task.placed),
         (Step::Intake, Some(Orbit::Next), Some(at(9)))
     );
-    assert_eq!(task.filled, Some(Filled { done: 1, all: 4 }));
-    assert_eq!(texts(task.rows.iter().map(|row| &row.id)), ["Cart~2", "Till", "Sign"]);
+    assert_eq!(task.filled, Some(Filled { done: 1, all: 5 }));
+    assert_eq!(
+        texts(task.rows.iter().map(|row| &row.id)),
+        ["Cart~2", "Till", "Shelf", "Sign"]
+    );
     assert_eq!(
         texts(task.rows.iter().map(|row| &row.free_for)),
-        ["-", "developer", "-"]
+        ["-", "-", "developer", "-"]
     );
     assert_eq!(
         texts(task.rows.iter().map(|row| &row.on_hold)),
-        ["-", "-", "parked (until spring and cart.md)"]
+        ["-", "-", "-", "parked (until spring and cart.md)"]
     );
     let owners: Vec<usize> = task.rows.iter().map(|row| row.owners.len()).collect();
-    assert_eq!(owners, [1, 0, 0]);
+    assert_eq!(owners, [1, 1, 0, 0]);
+    let since: Vec<_> = task.rows.iter().map(|row| row.taken).collect();
+    assert_eq!(since, [None, Some(at(3)), None, None]);
 }
 
 /// The placed tasks come first; a closed one is missing, and one without a plan is neither empty nor full. Break: list

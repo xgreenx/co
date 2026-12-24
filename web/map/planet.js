@@ -63,9 +63,16 @@ export function spoken(task, asks) {
   ].join(', ')
 }
 
-/** The names that fit, and how many more there are. @param {string[]} names */
-const few = (names) =>
-  names.length > 3 ? `${names.slice(0, 2).join(', ')} and ${names.length - 2} more` : names.join(', ')
+/** The names that fit, each to point at, and how many more there are. @param {string[]} names */
+const few = (names) => {
+  const shown = names.length > 3 ? names.slice(0, 2) : names
+  const words = shown.flatMap((name, i) => {
+    const word = el('span', 'map-who', name)
+    word.dataset.member = name
+    return i ? [', ', word] : [word]
+  })
+  return names.length > 3 ? [...words, ` and ${names.length - 2} more`] : words
+}
 
 /** @param {() => void} open */
 export function planet(open) {
@@ -95,7 +102,7 @@ export function planet(open) {
       percent.hidden = share === undefined
       percent.textContent = `${Math.floor((share ?? 0) * 100)}%`
       name.textContent = called(task)
-      on.textContent = names.length ? few(names) : share === undefined ? 'no plan to count' : 'nobody on it'
+      on.replaceChildren(...(names.length ? few(names) : [share === undefined ? 'no plan to count' : 'nobody on it']))
       sign.hidden = asks === 0
       sign.textContent = `${asks}`
       button.ariaLabel = spoken(task, asks)

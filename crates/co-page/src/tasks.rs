@@ -14,8 +14,9 @@ use co_messages::members::KeptStaff;
 use co_shown::{Line, Screens};
 use co_store::raised::{TaskQuestions, TellsQuestions};
 use co_store::store::Store;
-use co_store::task::{Place, Step, Task, TaskFile, Tasks as _};
+use co_store::task::{Place, Step, Take, Task, TaskFile, Tasks as _};
 use co_store::{Plan, Row, unmarked};
+use indexmap::IndexMap;
 use jiff::tz::TimeZone;
 use serde::{Deserialize, Serialize};
 
@@ -93,6 +94,8 @@ pub struct OpenRow {
     pub says: Option<Line>,
     /// The standing members that own it.
     pub owners: Vec<MemberName>,
+    /// Since when the member that took it holds it; none where the plan names its owner itself.
+    pub taken: Option<At>,
     /// The role it is free for.
     pub free_for: Option<Line>,
     /// What it waits for, where its state says so.
@@ -219,6 +222,8 @@ struct Head {
     merges_without_owner: bool,
     prs: Vec<OpenPr>,
     blockers: Vec<OpenBlocker>,
+    /// The last take of each row of its plan.
+    takes: IndexMap<String, Take>,
     last: At,
 }
 
@@ -234,6 +239,7 @@ impl Head {
             merges_without_owner: task.merges_without_owner(),
             prs: reader.prs(task, &repos),
             blockers: reader.blockers(task, questions, &repos),
+            takes: task.row_takes.clone(),
             last: task.events.last()?.at,
             repos,
         })
@@ -273,7 +279,7 @@ impl Reader {
             }
             match self.row_state(row, &waiting) {
                 RowState::Done => filled.done += 1,
-                RowState::Held | RowState::Waiting if row.open() => open.push(self.row(row, &id, &head.repos)),
+                RowState::Held | RowState::Waiting if row.open() => open.push(self.row(row, &id, head)),
                 RowState::Held | RowState::Waiting | RowState::Dropped => continue,
             }
             filled.all += 1;
@@ -282,13 +288,15 @@ impl Reader {
     }
 
     /// `row`, whose id on the page is `id`.
-    fn row(&self, row: &Row, id: &str, repos: &[Repo]) -> OpenRow {
+    fn row(&self, row: &Row, id: &str, head: &Head) -> OpenRow {
+        let repos = &head.repos;
         let label = self.label(row, repos);
         OpenRow {
             id: self.line(id, repos),
             label: label.as_ref().and_then(|label| self.line(&label.name, repos)),
             says: label.and_then(|label| self.line(&label.says?, repos)),
             owners: self.owners(row),
+            taken: row.taken_in(&head.takes).map(|take| take.at),
             free_for: row.free_for().and_then(|role| self.line(role, repos)),
             on_hold: row.waits_as().and_then(|state| self.line(&unmarked(state), repos)),
         }

@@ -30,6 +30,7 @@ co-shown.workspace = true
 co-store.workspace = true
 # co-sys: a disk's free space.
 co-sys.workspace = true
+indexmap.workspace = true
 jiff.workspace = true
 serde.workspace = true
 serde_json.workspace = true

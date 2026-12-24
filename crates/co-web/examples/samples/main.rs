@@ -25,7 +25,7 @@ use std::sync::{Arc, Mutex};
 use co_core::daemon::{Route as _, Serves};
 use co_core::{
     Assigned, At, AtError, Blocker, Body, Build, Clock, Config, Created, Decision, Event, Moved, NoteId, Orbit,
-    PrLinked, Presence, Refusal, StaffList, StaffRoute, StaffRow, StepTaken, TaskId, Verdict, Whole as _,
+    PrLinked, Presence, Refusal, StaffList, StaffRoute, StaffRow, StepTaken, Taken, TaskId, Verdict, Whole as _,
 };
 use co_ledger::Signature;
 use co_ledger::decisions::{Draft, Ends, Ledger, Level, Line, Reach};
@@ -253,7 +253,7 @@ const TASKS: [Sample; 5] = [
         step: "execution",
         done: 18,
         open: &[
-            ("Calendar: days without delivery", "dev-1"),
+            ("Calendar: days without delivery", "dev-1 (took; was free (developer))"),
             ("Basket: seeds by weight", "dev-2, rev-1"),
             ("Receipt", "free (developer)"),
             ("Search", "free (developer)"),
@@ -450,6 +450,16 @@ impl Company {
             note: String::new(),
         };
         self.log(task.id, at, LEAD, step.into())?;
+        for (row, _) in task.open.iter().filter(|(_, owner)| owner.contains("(took")) {
+            let taken = Taken {
+                role: "developer".into(),
+                member: "local_dev".into(),
+                name: "dev-1".into(),
+                row: row.split(' ').next().unwrap_or_default().into(),
+                repos: Vec::new(),
+            };
+            self.log(task.id, "2026-05-04T09:35:00+00:00", "local_dev", taken.into())?;
+        }
         if let Some(to) = task.orbit {
             let placed = format!("2026-05-0{}T08:00:00+00:00", nth + 1);
             self.log(task.id, &placed, LEAD, Moved { to, word: None }.into())?;

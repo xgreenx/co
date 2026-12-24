@@ -245,7 +245,7 @@ export const rows: Rows = {
       "owners": [
         "dev-1"
       ],
-      "taken": null,
+      "taken": "2026-05-04T09:35:00+00:00",
       "state": "held",
       "after": [],
       "elsewhere": [],
