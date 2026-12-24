@@ -2271,6 +2271,7 @@ fn the_newest_review_is_told_once_with_no_word_of_its_text() {
             ],
         )]
         .into(),
+        activities: activity(Some(AT.parse().expect("a moment"))),
         ..merged()
     };
     let watched = Watched::of(github);
