@@ -278,7 +278,7 @@ fn a_merge_tells_the_run_no_line_names_and_goes_on() -> Outcome {
             read: None,
         };
         let mut co = desk.co("manager");
-        let attempt = co.merge(&github, slice::from_ref(&request), AT_ONCE).next();
+        let attempt = co.merge(&github, slice::from_ref(&request), AT_ONCE, |_, _| ()).next();
         let merged = attempt.ok_or("the attempt")?.merged?;
         match (merged.unnamed.as_slice(), told) {
             ([], None) => {}
