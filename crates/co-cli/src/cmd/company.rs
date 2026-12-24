@@ -1529,7 +1529,7 @@ impl Post<'_, '_> {
         Ok(())
     }
 
-    /// Asks each owner of a row the write closed as done for a note and its clean-up, and names the rows free for it:
+    /// Asks each owner of a row the write ended as done for a note and its clean-up, and names the rows free for it:
     /// in a notice, or in a line of this command's output for the writer. The leads of one left without a row hear it.
     fn rows_ended(&mut self, co: &mut Company<'_>, id: &TaskId, planned: &Planned) -> Result<(), Refusal> {
         let task = co.store.load(id.as_str())?;
@@ -1547,12 +1547,11 @@ impl Post<'_, '_> {
     }
 
     /// Offers each row the write turned `free (<role>)` to every standing member whose `co take` accepts it, but the
-    /// writer, `gone` an unassign removed, a member busy with an open PR or a taken open row ([`Company::busy`]), and
-    /// a member a person stopped, naming the row and its take line; a row citing a
-    /// decision the owner took in the last [`ASKED`] goes first, its offer opening with [`RECENT_ASK`] and the ids. A
-    /// row that reaches nobody is said in a line. Every idle taker hears each row it
-    /// may take. The plan has landed, so a
-    /// failure is only said.
+    /// writer, `gone` an unassign removed, a member with a row to work on now ([`Company::busy`]), and a member a
+    /// person stopped, naming the row and its take line; a row citing a decision the owner
+    /// took in the last [`ASKED`] goes first, its offer opening with [`RECENT_ASK`] and the ids. A row that reaches
+    /// nobody is said in a line. Every idle taker hears each row it may take. The plan has landed, so a failure is only
+    /// said.
     fn offer_freed(&mut self, co: &Company<'_>, id: &str, planned: &Planned, gone: Option<&str>) {
         let offered = self.offers(co, id, planned, gone);
         Post::landed(offered, format!("the messages that {id}'s rows are free"));
@@ -1566,8 +1565,7 @@ impl Post<'_, '_> {
         if freed.is_empty() {
             return Ok(());
         }
-        let github = self.place.pr_states()?;
-        let busy = co.busy(&roster, github.as_ref().map(|gh| gh as &dyn GitHub))?;
+        let busy = co.busy(&roster)?;
         let home = self.place.home()?;
         // The staff only reads, so it takes the read-only store whatever the command writes through `co`.
         let kept = Arc::new(KeptStaff::of(Arc::clone(self.place.reader()?)));

@@ -1,13 +1,14 @@
-//! When a member has no row left to start: the line its leads hear once, before it stands idle.
+//! Which members have a row to work on now, and the line the leads of one with none left hear once, before it stands
+//! idle.
 
 use std::collections::BTreeSet;
 use std::fmt;
 use std::sync::Arc;
 
 use co_core::{Body, LastRows, TaskId};
-use co_store::roster::Member;
-use co_store::store::Write;
-use co_store::task::{Task, TaskFile, Tasks};
+use co_store::roster::{Member, Roster};
+use co_store::store::{ReadStore, StoreError};
+use co_store::task::{Listing, Task, TaskFile, Tasks};
 use co_store::{Plan, Row};
 
 use crate::company::{Company, CompanyError};
@@ -23,8 +24,8 @@ pub enum Wait {
 }
 
 impl Wait {
-    /// Why `row` waits among `rows`, the open ones of its plan; none for a row to start.
-    fn of(row: &Row, rows: &[Row]) -> Option<Wait> {
+    /// Why `row` waits among `rows`, the unfinished ones of its plan; none for a row to start.
+    pub(crate) fn of(row: &Row, rows: &[Row]) -> Option<Wait> {
         if let Some(state) = row.on_hold() {
             return Some(Wait::State(Row::cut(state)));
         }
@@ -88,36 +89,84 @@ impl fmt::Display for LastRow {
     }
 }
 
-/// The open tasks as one write reads them.
-struct Board {
-    /// Each with its plan's open rows.
-    tasks: Vec<(Arc<Task>, Vec<Row>)>,
+/// An open task with its plan's unfinished rows.
+struct OpenTask<'r> {
+    task: Arc<Task>,
+    rows: Vec<Row>,
+    /// The member that alone owns each of `rows`.
+    owners: Vec<Option<&'r Member>>,
 }
 
-impl Board {
-    fn of(write: &Write<'_>) -> Result<Board, CompanyError> {
-        let listing = write.tasks()?;
-        let open = listing.tasks.into_iter().filter(|task| task.open());
-        let read = |task: Arc<Task>| {
-            let plan = write.text(&task.id, TaskFile::Plan)?;
-            Ok((task, Plan::from(plan.as_str()).open_rows()))
-        };
-        Ok(Board {
-            tasks: open.map(read).collect::<Result<_, CompanyError>>()?,
-        })
+impl OpenTask<'_> {
+    /// What of it is `member`'s.
+    fn share(&self, member: &Member) -> Share<'_> {
+        let owned = self.rows.iter().zip(&self.owners);
+        let mine = owned.filter(|(_, owner)| owner.is_some_and(|owner| owner.session == member.session));
+        let rows: Vec<&Row> = mine.map(|(row, _)| row).collect();
+        let linked = self.task.unsettled_links().filter(|(_, by)| *by == member.session);
+        Share {
+            waiting: rows
+                .iter()
+                .filter_map(|row| Some((row.id().to_owned(), Wait::of(row, &self.rows)?)))
+                .collect(),
+            rows,
+            prs: linked.count(),
+        }
+    }
+}
+
+/// A member's part of one task.
+struct Share<'p> {
+    /// The unfinished rows it alone owns.
+    rows: Vec<&'p Row>,
+    /// Those that wait, each with why.
+    waiting: Vec<(String, Wait)>,
+    /// How many of its pull requests are open.
+    prs: usize,
+}
+
+impl Share<'_> {
+    /// How many of its rows wait for nothing.
+    fn ready(&self) -> usize {
+        self.rows.len() - self.waiting.len()
     }
 
-    /// The task and rows of `task_id`.
-    fn rows_of(&self, task_id: &str) -> &[Row] {
-        self.tasks
-            .iter()
-            .find(|(task, _)| task.id == task_id)
-            .map_or(&[], |(_, rows)| rows)
+    /// How many rows it can work on now: each open pull request takes one off those that wait for nothing.
+    fn to_start(&self) -> usize {
+        self.ready().saturating_sub(self.prs)
+    }
+}
+
+/// The open tasks as one read has them.
+struct Board<'r> {
+    tasks: Vec<OpenTask<'r>>,
+}
+
+impl<'r> Board<'r> {
+    /// The open ones of `listing`, each with the plan that `text` reads for its id and the owners `roster` knows.
+    fn of(
+        roster: &'r Roster,
+        listing: Listing,
+        text: impl Fn(&str) -> Result<String, StoreError>,
+    ) -> Result<Board<'r>, StoreError> {
+        let open = listing.tasks.into_iter().filter(|task| task.open());
+        let sole = |row: &Row| {
+            let mut owners = roster.members().iter().filter(|one| row.owned_by(&one.name));
+            owners.next().filter(|_| owners.next().is_none())
+        };
+        let read = |task: Arc<Task>| {
+            let rows = Plan::from(text(&task.id)?.as_str()).unfinished();
+            let owners = rows.iter().map(sole).collect();
+            Ok(OpenTask { task, rows, owners })
+        };
+        Ok(Board {
+            tasks: open.map(read).collect::<Result<_, StoreError>>()?,
+        })
     }
 
     /// Whether the leads heard already that `member` has no row after `rows`.
     fn said(&self, member: &Member, rows: &BTreeSet<String>) -> bool {
-        let events = self.tasks.iter().flat_map(|(task, _)| &task.events);
+        let events = self.tasks.iter().flat_map(|planned| &planned.task.events);
         events
             .filter_map(|event| match &event.body {
                 Body::LastRows(last) if last.member == member.session => Some(&last.rows),
@@ -127,13 +176,25 @@ impl Board {
     }
 }
 
+impl<S: AsRef<ReadStore>> Company<'_, S> {
+    /// The sessions of `roster` that a freed row is not offered to: each with a row to work on now, counted as
+    /// [`Company::last_row`] counts them.
+    pub fn busy(&self, roster: &Roster) -> Result<BTreeSet<String>, CompanyError> {
+        let snapshot = self.store.as_ref().snapshot()?;
+        let board = Board::of(roster, snapshot.tasks()?, |id| snapshot.planned(id))?;
+        let at_work = |member: &&Member| board.tasks.iter().any(|planned| planned.share(member).to_start() > 0);
+        let busy = roster.members().iter().filter(at_work);
+        Ok(busy.map(|member| member.session.clone()).collect())
+    }
+}
+
 impl Company<'_> {
     /// What the leads of `task_id` hear of the staff member `session` after its pull request was linked there, or after
     /// a write closed its rows `ended` there: that it has no row left to start. None while it has one, when it owns no
     /// open row there and `ended` none, and when they heard it for these rows before; the task records that they did.
     ///
-    /// A row counts when the member alone owns it and nothing holds it ([`Wait`]); each open pull request it linked takes
-    /// one off among the rows of its own task.
+    /// A row counts when it is unfinished, the member alone owns it and nothing holds it ([`Wait`]); each open pull
+    /// request it linked takes one off among the rows of its own task.
     pub fn last_row(
         &mut self,
         task_id: &TaskId,
@@ -147,12 +208,10 @@ impl Company<'_> {
         let limits = self.build.limits()?;
         let store = self.store;
         store.write(|write| {
-            let board = Board::of(write)?;
-            let own = |row: &&Row| {
-                let owners = roster.members().iter().filter(|one| row.owned_by(&one.name));
-                owners.map(|one| &one.session).eq([&member.session])
-            };
-            if ended.is_empty() && !board.rows_of(task_id.as_str()).iter().any(|row| own(&row)) {
+            let board = Board::of(&roster, write.tasks()?, |id| write.text(id, TaskFile::Plan))?;
+            let here = |planned: &&OpenTask<'_>| planned.task.id == task_id.as_str();
+            let owns_here = board.tasks.iter().find(here);
+            if ended.is_empty() && owns_here.is_none_or(|planned| planned.share(member).rows.is_empty()) {
                 return Ok(None);
             }
             let mut held: BTreeSet<String> = ended.iter().map(|row| format!("{task_id} {row}")).collect();
@@ -164,24 +223,17 @@ impl Company<'_> {
                 free: Vec::new(),
             };
             let (mut to_start, mut had_one) = (0, ended.is_empty());
-            for (task, rows) in &board.tasks {
-                let mine: Vec<&Row> = rows.iter().filter(own).collect();
-                let waits: Vec<(String, Wait)> = mine
-                    .iter()
-                    .filter_map(|row| Some((row.id().to_owned(), Wait::of(row, rows)?)))
-                    .collect();
-                let linked = task.unsettled_links().filter(|(_, by)| *by == session);
-                let (free_to_start, prs) = (mine.len() - waits.len(), linked.count());
-                to_start += free_to_start.saturating_sub(prs);
-                had_one |= task.id == task_id.as_str() && free_to_start + ended.len() > prs;
-                held.extend(mine.iter().map(|row| format!("{} {}", task.id, row.id())));
-                last.rows += mine.len();
-                last.prs += if mine.is_empty() { 0 } else { prs };
-                last.waiting.extend(waits);
-                let free = rows.iter().filter(|row| {
-                    row.free_for().is_some() && Wait::of(row, rows).is_none() && Freed::to(member, row, task, &limits)
-                });
-                last.free.extend(free.map(|row| format!("{} {}", task.id, row.id())));
+            for planned in &board.tasks {
+                let (task, share) = (&planned.task, planned.share(member));
+                to_start += share.to_start();
+                had_one |= here(&planned) && share.ready() + ended.len() > share.prs;
+                held.extend(share.rows.iter().map(|row| format!("{} {}", task.id, row.id())));
+                last.rows += share.rows.len();
+                last.prs += if share.rows.is_empty() { 0 } else { share.prs };
+                last.waiting.extend(share.waiting);
+                let free = Freed::fitting(member, &planned.rows, task, &limits);
+                last.free
+                    .extend(free.iter().map(|row| format!("{} {}", task.id, row.id())));
             }
             if to_start > 0 || !had_one || board.said(member, &held) {
                 return Ok(None);

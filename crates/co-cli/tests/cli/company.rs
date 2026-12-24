@@ -793,10 +793,10 @@ fn an_offer_skips_a_member_a_person_stopped() {
     assert_eq!(post.inbox("dev-c"), [case.offer("", "C", row)]);
 }
 
-/// A freed row reaches only idle developers: one that linked a PR still open, and one whose take holds an open row,
-/// hear nothing. Break: offer every developer, and both busy ones hear row D.
+/// A freed row reaches every developer but the one with a row to work on; one whose request waits for its reviews hears
+/// it. Breaks: offer every developer, and dev-row hears row D; count an open request as work, and dev-pr hears nothing.
 #[test]
-fn a_freed_row_is_offered_only_to_developers_with_no_open_pr_or_taken_row() {
+fn a_freed_row_is_offered_to_developers_with_no_row_to_work_on() {
     let case = Case::new();
     let post = case.daemon();
     for key in ["dev-pr", "dev-row", "dev-idle"] {
@@ -809,9 +809,12 @@ fn a_freed_row_is_offered_only_to_developers_with_no_open_pr_or_taken_row() {
     case.folder
         .append(&case.task, &session("local_dev-pr"), Body::PrLinked(linked), None)
         .expect("dev-pr's open PR");
-    case.plan(&format!("{OWNED}| C. ring | free (developer) | `build/co/cli.py` |\n"));
-    let ran = case.co("dev-row", &["take", &case.task, "C"], "");
-    assert_eq!(ran.code, Some(0), "{}", ran.err);
+    let free = ["C. ring", "E. bell"].map(|label| format!("| {label} | free (developer) | `build/co/cli.py` |\n"));
+    case.plan(&format!("{OWNED}{}", free.concat()));
+    for (key, row) in [("dev-row", "C"), ("dev-pr", "E")] {
+        let ran = case.co(key, &["take", &case.task, row], "");
+        assert_eq!(ran.code, Some(0), "{}", ran.err);
+    }
     for key in ["dev-pr", "dev-row", "dev-idle", "developer", "team-lead"] {
         post.mail(key);
     }
@@ -819,7 +822,11 @@ fn a_freed_row_is_offered_only_to_developers_with_no_open_pr_or_taken_row() {
     let row = "| D. docs | free (developer) | `docs/flow.md` |";
     case.plan(&format!("{held}{row}\n"));
     assert_eq!(post.inbox("dev-idle"), [case.offer("", "D", row)]);
-    assert_eq!(post.inbox("dev-pr"), Vec::<String>::new(), "its PR is open");
+    assert_eq!(
+        post.inbox("dev-pr"),
+        [case.offer("", "D", row)],
+        "its request is in review"
+    );
     assert_eq!(post.inbox("dev-row"), Vec::<String>::new(), "its taken row C is open");
 }
 
