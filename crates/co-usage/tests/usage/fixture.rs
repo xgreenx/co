@@ -717,7 +717,12 @@ impl Reading for Read {
 
     fn turns(&self) -> Vec<(Vec<String>, u64)> {
         self.every_turn()
-            .map(|turn| (turn.named.iter().map(ToString::to_string).collect(), turn.total().input))
+            .map(|turn| {
+                (
+                    turn.named().iter().map(ToString::to_string).collect(),
+                    turn.tokens().input,
+                )
+            })
             .collect()
     }
 }

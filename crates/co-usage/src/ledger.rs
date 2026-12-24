@@ -15,7 +15,7 @@ use crate::document::{Active, Ask, Document, MemberSpend, StepTime, TaskSpend, V
 use crate::job::JobSpend;
 use crate::stamp::UtcDay;
 use crate::tokens::{Tokens, round4};
-use crate::turn::Turn;
+use crate::turn::ClosedTurn;
 
 /// The manager's role: its turns cover every task, so one naming none is tied to none.
 const MANAGER: &str = "manager";
@@ -171,8 +171,8 @@ impl Tasks {
     /// manager's turns cover every task, so one naming none is tied to none. A standing member serves the task a
     /// request names, by its prompt, the messages its inbox read printed or a hook carried to it, or its verdict, until
     /// the next request; an id its tools only read about names nothing.
-    pub fn focus(&self, turn: &Turn, member: &Member, current: &[String]) -> Vec<String> {
-        let named = self.resolve(&turn.named, member);
+    pub fn focus(&self, turn: &ClosedTurn, member: &Member, current: &[String]) -> Vec<String> {
+        let named = self.resolve(turn.named(), member);
         if member.standing.is_some() {
             return match (&turn.asked, named.is_empty()) {
                 (_, false) => named,

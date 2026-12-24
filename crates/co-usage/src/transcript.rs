@@ -13,7 +13,7 @@ use crate::json::{Raw, object};
 use crate::mail::MessageNumber;
 use crate::refs::{COMMAND, Carried, MESSAGE_ID, NOTICE, READ, REMINDER, REVIEW, SEND, SENT, Sorted, head, refs};
 use crate::tokens::ClaudeUsage;
-use crate::turn::Turn;
+use crate::turn::{ClosedTurn, Turn};
 
 /// How much of a subagent's first prompt names its tasks.
 const FIRST: usize = 4000;
@@ -214,7 +214,7 @@ pub struct SessionRead {
 #[derive(Debug, Default)]
 pub struct SessionGrowth {
     /// Turns no later record changes.
-    pub closed: Vec<Turn>,
+    pub closed: Vec<ClosedTurn>,
     /// Messages its own `co msg send` reported sending.
     pub sent: Vec<MessageNumber>,
     /// Messages its `co msg read` marked read, and those carried to it whole, which count as read.
@@ -256,9 +256,8 @@ impl SessionRead {
             if prompt {
                 let body = REMINDER.replace_all(&text, "");
                 let turn = Turn::new(at, refs(&body), NOTICE.is_match(&text) || body.trim().is_empty());
-                if let Some(mut closed) = self.open.replace(turn) {
-                    closed.close();
-                    grown.closed.push(closed);
+                if let Some(closed) = self.open.replace(turn) {
+                    grown.closed.push(closed.into());
                 }
                 return;
             }
