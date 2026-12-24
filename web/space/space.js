@@ -65,12 +65,13 @@ const SLOW_PICTURE_MS = 20
  * It throws where the browser has no 3D.
  * @param {HTMLElement} place
  * @param {(task: string) => void} open
- * @param {{ bar: HTMLElement, over: HTMLElement[] }} head the bar its button stands in, and what lies over it
+ * @param {{ bar: HTMLElement, over: HTMLElement[], beside?: HTMLElement[] }} head the bar its button stands in, what lies over
+ *   it at its top and its foot, and what stands in it anywhere: words and arrows keep clear of both
  * @param {(canvas: HTMLCanvasElement) => void} lost the browser took its 3D away; the canvas hears when it is back
  * @param {Look} [look]
  * @returns {Shape}
  */
-export function space(place, open, { bar, over }, lost, look = plain) {
+export function space(place, open, { bar, over, beside = [] }, lost, look = plain) {
   const renderer = new WebGLRenderer({ powerPreference: 'low-power' })
   const off = new AbortController()
   const { signal } = off
@@ -145,7 +146,7 @@ export function space(place, open, { bar, over }, lost, look = plain) {
     V.fly(thing.at, { far, still: still.matches })
     moved()
   }
-  const covers = () => over.filter((one) => one.offsetWidth).map(box)
+  const covers = (all = over) => all.filter((one) => one.offsetWidth).map(box)
   /** How far what lies over the space reaches down from its top, and up from its foot. */
   function edges(boxes = covers()) {
     const high = boxes.filter(({ y, bottom }) => y + bottom < V.size.h)
@@ -345,7 +346,8 @@ export function space(place, open, { bar, over }, lost, look = plain) {
       ...byDepth.toSorted((a, b) => rank(b) - rank(a)).map(title),
       ...named(fliers, V),
     ]
-    const covered = covers()
+    const head = covers()
+    const covered = [...head, ...covers(beside)]
     const written = setTitles(shown, covered)
     const fastest = signed(fliers, V)
 
@@ -362,14 +364,15 @@ export function space(place, open, { bar, over }, lost, look = plain) {
       .sort((a, b) => Number(!!b.one.asks) - Number(!!a.one.asks) || Math.hypot(a.x, a.y) - Math.hypot(b.x, b.y))
       .map(({ one, x, y }) => ({ words: one.asks ? `${called(one.task)} · ${one.asks}` : called(one.task), asks: !!one.asks, x, y, go: () => fly(one) }))
     if (!inside(sun)) out.unshift({ words: `${count.textContent} ${words.textContent}`.trim() || 'Sun', asks: asksAll > 0, ...way(sun), go: () => fly(sun) })
-    outside.draw(out, { ...V.size, ...edges(covered) }, [...covered, ...written])
+    outside.draw(out, { ...V.size, ...edges(head) }, [...covered, ...written])
     return fastest
   }
 
   /** The room that one over the space takes. @param {HTMLElement} one */
   function box(one) {
-    const { offsetLeft: x, offsetTop: y, offsetWidth, offsetHeight } = one
-    return { x: x - 6, y: y - 6, right: x + offsetWidth + 6, bottom: y + offsetHeight + 6 }
+    const { x, y, right, bottom } = one.getBoundingClientRect()
+    const { x: left, y: top } = sky.getBoundingClientRect()
+    return { x: x - left - 6, y: y - top - 6, right: right - left + 6, bottom: bottom - top + 6 }
   }
 
   /** @param {Task} task */

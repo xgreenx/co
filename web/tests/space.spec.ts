@@ -67,8 +67,20 @@ test('a press flies to a planet, a second one opens its task', async ({ company,
   const box = (await title(page, 'T-0001').boundingBox())!
   await page.mouse.click(words.x, box.y - OVER)
   // Close by, its name stays; the others and the sun lie outside, each with its arrow.
-  await expect(page.locator('.space-arrow:visible')).toHaveCount(5)
+  const arrows = page.locator('.space-arrow:visible')
+  await expect(arrows).toHaveCount(5)
   await expect(seen(page, 'T-0001')).toBeVisible()
+  // None lies under the button of what waits, wherever that stands.
+  const { x, y } = (await arrows.first().boundingBox())!
+  await page.addStyleTag({ content: `#needs { inset: ${y}px auto auto ${x}px !important; transform: none !important; }` })
+  await expect
+    .poll(() => page.evaluate(() => {
+      const button = document.querySelector('#needs')!.getBoundingClientRect()
+      const under = ({ left, right, top, bottom }: DOMRect) => left < button.right && button.left < right && top < button.bottom && button.top < bottom
+      return [...document.querySelectorAll('.space-arrow:not([hidden])')].filter((one) => under(one.getBoundingClientRect())).length
+    }))
+    .toBe(0)
+  await page.addStyleTag({ content: '#needs { visibility: hidden; }' })
   await expect(page.getByRole('dialog')).toBeHidden()
   const sky = await middle(page, '.space-sky')
   await expect
