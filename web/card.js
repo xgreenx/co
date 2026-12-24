@@ -4,7 +4,7 @@
 import { COUNTS, deployments } from './deploys.js'
 import { held } from './held.js'
 import { crew, everyone, mates } from './team.js'
-import { called, day, el, ending, linked, moment, prLink, swap } from './dom.js'
+import { SETTLES, called, day, el, ending, linked, moment, prLink, swap } from './dom.js'
 import { settled } from './press.js'
 import { plan, said } from './source.js'
 import { svg } from './svg.js'
@@ -37,8 +37,6 @@ const MOVES = { author: 'its author goes on', reviewers: 'waits for its reviewer
 const SHOWN = 6
 /** How long an answered question shows what became of it before the next one comes, ms. */
 const STAYS = 1_600
-/** How long the next one takes no press, which was meant for the one before it, ms. */
-const SETTLES = 500
 
 const ICONS = {
   back: 'M15 5l-7 7 7 7',
