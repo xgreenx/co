@@ -377,6 +377,7 @@ impl Case {
 #[test]
 fn a_take_without_a_row_lists_the_rows_the_member_can_take() {
     let case = Case::new();
+    let _post = case.daemon();
     case.hire("dev-9", "developer");
     case.hire("arch-9", "architect");
     fs::write(case.path("plan.md"), PLAN).expect("a plan");
@@ -413,7 +414,7 @@ fn a_member_whose_last_row_ends_is_offered_the_free_ones() {
         "Free for you, the one to take first at the top:\n- co take {} C: ring",
         case.task
     );
-    let mut heard = |a: &str, b: &str| {
+    let heard = |a: &str, b: &str| {
         case.plan(&plan(a, b));
         let mail = post.mail("dev-ring").into_iter();
         let ended = mail.filter(|(_, text)| text.contains(" done. Did you learn"));
