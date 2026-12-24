@@ -35,7 +35,7 @@ checked_text!(
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Scopes {
-    /// The files that no scope reads, by their path.
+    /// The files that a scope reads only if it names its own exceptions, by their path.
     #[serde(default)]
     skip: AnyOf,
     /// A line that is a comment.
@@ -56,9 +56,8 @@ struct Scope {
     name: ScopeName,
     /// Its files, by their path.
     files: AnyOf,
-    /// And those of them it doesn't read.
-    #[serde(default)]
-    skip: AnyOf,
+    /// Those of them it doesn't read, in place of the settings' own.
+    skip: Option<AnyOf>,
     /// The line that opens an item it reads; the whole file where it names none.
     within: Option<AnyOf>,
     /// An added line that tells it.
@@ -126,7 +125,7 @@ impl Scopes {
 
     /// Whether a scope reads the file at `path`.
     pub fn reads(&self, path: &str) -> bool {
-        !self.skip.0.is_match(path) && self.scope.iter().any(|scope| scope.reads(path))
+        self.scope.iter().any(|scope| scope.reads(path, &self.skip))
     }
 
     /// The lines that put the change of `files` in a scope, in the settings' order.
@@ -138,11 +137,7 @@ impl Scopes {
         let tests: Vec<Items> = texts.iter().map(|text| self.tests.items(text)).collect();
         let mut found = Vec::new();
         for scope in &self.scope {
-            let read = |file: usize| {
-                files
-                    .get(file)
-                    .filter(|file| !self.skip.0.is_match(file.path) && scope.reads(file.path))
-            };
+            let read = |file: usize| files.get(file).filter(|file| scope.reads(file.path, &self.skip));
             let within: Vec<Option<Items>> = (0..)
                 .zip(&texts)
                 .map(|(file, text)| {
@@ -177,8 +172,8 @@ impl Scopes {
 }
 
 impl Scope {
-    /// Whether it reads the file at `path`.
-    fn reads(&self, path: &str) -> bool {
-        self.files.0.is_match(path) && !self.skip.0.is_match(path)
+    /// Whether it reads the file at `path`, when the settings leave out `skip`.
+    fn reads(&self, path: &str, skip: &AnyOf) -> bool {
+        self.files.0.is_match(path) && !self.skip.as_ref().unwrap_or(skip).0.is_match(path)
     }
 }

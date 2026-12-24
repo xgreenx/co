@@ -27,6 +27,11 @@ within = ['^#\[derive\(Serialize\)\]']
 added = ['^\s+\w+: ']
 unless = ['skipped']
 [[scope]]
+name = "test"
+files = ['(^|/)tests/']
+skip = []
+added = ['#\[test\]']
+[[scope]]
 name = "dependency"
 files = ['Cargo\.toml$']
 within = ['^\[dependencies\]']
@@ -103,5 +108,16 @@ fn tests_and_comments_put_a_change_in_no_scope() {
     assert_eq!(
         touched(&[("a.rs", patch, text), ("tests/a.rs", file, "pub fn c() {}\n")]),
         []
+    );
+}
+
+/// Break: leave out the settings' `skip` for each scope, and no test is found.
+#[test]
+fn a_scope_with_exceptions_of_its_own_reads_what_the_others_leave_out() {
+    let text = "#[test]\npub fn a() {}\n";
+    let file = "@@ -0,0 +1,2 @@\n+#[test]\n+pub fn a() {}\n";
+    assert_eq!(
+        touched(&[("tests/a.rs", file, text)]),
+        [found("test", "tests/a.rs", Some(1))]
     );
 }
