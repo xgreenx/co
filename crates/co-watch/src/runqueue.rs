@@ -38,7 +38,7 @@ pub enum Said {
         /// The failed jobs.
         jobs: Vec<String>,
     },
-    /// They ended without an answer, such as cancelled ones, or their log lacks a test that the command names.
+    /// They ended without an answer, such as cancelled ones, or their log lacks a test that the command picks.
     Silent(RunRef),
     /// No pull request has the commit.
     Unseen,
@@ -49,7 +49,7 @@ pub enum Said {
 pub struct Answer {
     /// The workflow run.
     pub run: RunRef,
-    /// How the tests that the command names ended; none for a command that names none, whose jobs all passed.
+    /// How the tests that the command picks ended; none for a command that picks none, whose jobs all passed.
     pub tests: Option<Results>,
 }
 
@@ -71,7 +71,7 @@ impl fmt::Display for Answer {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str("on GitHub, on Linux, with the commit merged into its base, ")?;
         match &self.tests {
-            None => f.write_str("all passed")?,
+            None => f.write_str("every job passed")?,
             Some(Results { passed, failed }) if failed.is_empty() => write!(f, "these passed: {}", Few(passed))?,
             Some(Results { failed, .. }) => write!(f, "these failed: {}", Few(failed))?,
         }
@@ -115,27 +115,34 @@ impl Asked<'_> {
 
     fn of(&self, run: RunRef, jobs: &BTreeMap<String, JobAttempt>, github: &dyn GitHub) -> Result<Said, GitHubError> {
         let check = jobs.get(&self.ci.check).and_then(|job| job.conclusion.as_ref());
-        // The log alone tells a test that passed from one that no job ran.
-        if let Some(named) = NamedTests::of(self.command) {
+        // The log alone tells a test that passed from one that no job ran. Where no job lists the tests, a command for
+        // whole crates goes by the check.
+        let named = NamedTests::of(self.command).filter(|named| self.ci.tests.is_some() || !named.whole_crates());
+        if let Some(named) = named {
             let Some(tests) = self.tests(jobs) else {
                 return Ok(Said::Silent(run));
             };
-            return Ok(match tests.conclusion {
-                None => Said::Going(run),
-                Some(Conclusion::Success | Conclusion::Failure) => {
-                    let log = github.job_log(self.repo, tests.id)?;
-                    JobLog(&log).results(&named).map_or_else(
-                        || Said::Silent(run.clone()),
-                        |results| {
-                            Said::Answered(Answer {
-                                run: run.clone(),
-                                tests: Some(results),
-                            })
-                        },
-                    )
-                }
-                Some(_) => Said::Silent(run),
-            });
+            let failed = match tests.conclusion {
+                None => return Ok(Said::Going(run)),
+                Some(Conclusion::Success) => false,
+                Some(Conclusion::Failure) => true,
+                Some(_) => return Ok(Said::Silent(run)),
+            };
+            let log = github.job_log(self.repo, tests.id)?;
+            let Some(results) = JobLog(&log).results(&named) else {
+                return Ok(Said::Silent(run));
+            };
+            // What failed may be a part of the crates that the log does not list, such as the tests in their texts.
+            if failed && results.failed.is_empty() && named.whole_crates() {
+                return Ok(Said::Red {
+                    run,
+                    jobs: vec![tests.name.clone()],
+                });
+            }
+            return Ok(Said::Answered(Answer {
+                run,
+                tests: Some(results),
+            }));
         }
         if check == Some(&Conclusion::Success) {
             return Ok(Said::Answered(Answer { run, tests: None }));
