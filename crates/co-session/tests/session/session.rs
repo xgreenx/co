@@ -22,7 +22,7 @@ fn a_path_a_parent_or_a_glob_is_refused() {
     }
 }
 
-/// The watcher's `woken.json` keeps a session id as its JSON string.
+/// The watcher's `ring.json` keeps a session id as its JSON string.
 #[test]
 fn an_id_reads_and_writes_as_its_json_string() {
     let id: SessionId = serde_json::from_str(r#""0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3cc2""#).unwrap();

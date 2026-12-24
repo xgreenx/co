@@ -9,7 +9,7 @@ use std::path::PathBuf;
 use std::process::{Command, Output};
 
 use co_core::daemon::{Stamp, StoreId};
-use co_core::{Build, Home};
+use co_core::{Acts, Build, Home};
 use co_fixtures::github::Repo;
 use co_fixtures::store::GitStore;
 use tempfile::TempDir;
@@ -108,6 +108,24 @@ fn one_program_serves_the_company_of_the_file_beside_it() -> Outcome {
         let out = String::from_utf8(ran.stdout)?;
         assert!(out.contains(&format!("$HOME/{checkout}/bin/co")), "{out}");
     }
+    Ok(())
+}
+
+/// The App's settings beside the program alone make a company with an App, so that a checkout that lost them moves no
+/// call to the owner's account. Break: ask the checkout's folder alone.
+#[test]
+fn the_app_s_settings_beside_the_program_name_an_app() -> Outcome {
+    let installed = Installed::with(&settings("office"))?;
+    let git_settings = || -> Result<bool, Box<dyn Error>> {
+        Ok(String::from_utf8(installed.hooks()?.stdout)?.contains("GIT_CONFIG_COUNT"))
+    };
+    assert!(!git_settings()?, "neither folder names an App");
+
+    let beside = Acts::beside(&installed.program()?);
+    fs::create_dir(&beside)?;
+    fs::write(beside.join("app.toml"), "")?;
+
+    assert!(git_settings()?);
     Ok(())
 }
 

@@ -172,11 +172,6 @@ impl Checkout {
         }
     }
 
-    /// The folder.
-    pub fn path(&self) -> &Path {
-        &self.path
-    }
-
     /// The commit a read names: the checkout's ref, else `HEAD`.
     fn rev(&self) -> &str {
         self.at.as_deref().unwrap_or("HEAD")

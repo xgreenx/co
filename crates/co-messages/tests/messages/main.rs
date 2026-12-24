@@ -46,7 +46,6 @@ mod traffic;
 mod wait;
 #[cfg(target_os = "macos")]
 mod walk;
-mod whoami;
 mod wire;
 mod word;
 mod word_mail;

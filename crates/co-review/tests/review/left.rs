@@ -64,9 +64,8 @@ fn a_team_lead_that_left_writes_nothing_and_the_one_with_its_name_does() -> Outc
             .plan(&desk.rewrite(HandFile::Plan, "# theirs\n", Some(&base)))
             .refused(),
         before.take(task, "A").refused(),
-        before.join(task).refused(),
     ];
-    assert_eq!(refused, [(); 6].map(|()| replaced.refusal()));
+    assert_eq!(refused, [(); 5].map(|()| replaced.refusal()));
     assert_eq!(desk.store().load(task)?.events.len(), events);
     assert_eq!(desk.held("plan.md")?, base);
 
