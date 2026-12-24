@@ -1,5 +1,6 @@
 //! What a member does in the chat: who may, what the thread then hears, and what is let go.
 
+use std::fs;
 use std::sync::Arc;
 use std::time::Instant;
 
@@ -9,6 +10,7 @@ use co_core::{ChatTaskId, KeptBack, PrLinked, Released, SlackLink};
 use co_fixtures::tasks::{URL, step};
 use co_messages::answer::Answer;
 use co_messages::envelope::Asking;
+use co_messages::messages::room::Part;
 use co_slack::{Handover, News, NewsId, NewsKind, TaskNews, TaskNewsKind};
 use co_store::task::Step;
 
@@ -123,6 +125,36 @@ fn words_that_may_not_leave_are_refused_to_whoever_says_them() -> Outcome {
         );
     }
     assert_eq!(desk.said()?, [""; 0]);
+    Ok(())
+}
+
+/// Break: let what was said before the application asks keep the number of a new file.
+#[test]
+fn words_said_after_the_file_is_gone_still_reach_the_thread() -> Outcome {
+    let desk = Desk::open()?;
+    let id = desk.office.opens(&message(1))?.to_string();
+    fs::remove_file(desk.office.folder.path().join("slack.json"))?;
+    assert_eq!(desk.says(MANAGER, &id, "Which door?")?, None);
+    // Above any number the new file comes to by itself.
+    let last = NewsId(100);
+    let heard = desk.fetches(Some(last))?;
+    let said = heard.iter().find(|news| {
+        matches!(&news.what, NewsKind::Task(TaskNews { kind: TaskNewsKind::Says { words }, .. }) if words == "Which door?")
+    });
+    assert!(said.is_some_and(|said| said.id > last), "{heard:?}");
+    assert_eq!(desk.fetches(heard.last().map(|news| news.id))?, []);
+    Ok(())
+}
+
+/// Break: let the words wait for the application's next question.
+#[test]
+fn an_application_that_waits_hears_words_as_they_are_said() -> Outcome {
+    let desk = Desk::open()?;
+    let room = &desk.tasks().now.room;
+    // The wait looks again at each move that is counted here.
+    let before = room.moves(Part::Chat);
+    assert_eq!(desk.says(MANAGER, "S-0001", "Which door?")?, None);
+    assert_ne!(room.moves(Part::Chat), before);
     Ok(())
 }
 
