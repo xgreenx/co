@@ -248,7 +248,7 @@ mod gate {
                     open = landing.wait(deadline, look)?;
                 }
                 if !open.is_empty() {
-                    return Err(Refusal::new(self.held(open).to_string()));
+                    return Err(Refusal::of(self.held(open)));
                 }
             }
             command.run(self, Checked::at(level))

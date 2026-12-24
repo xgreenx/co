@@ -204,7 +204,7 @@ impl StoreHearing {
     pub fn typed(&self, member: &str) -> Result<Vec<Prompted>, Refusal> {
         let company = self
             .company()
-            .ok_or_else(|| Refusal::new(Untold::Store(self.staff.root().to_owned()).to_string()))?;
+            .ok_or_else(|| Refusal::of(Untold::Store(self.staff.root().to_owned())))?;
         let state = RingState::read(&self.ringer)?;
         let Some(claude) = state.current(&self.records.all(), &company.directory, member) else {
             return Ok(Vec::new());

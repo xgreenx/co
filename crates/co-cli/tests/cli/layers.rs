@@ -326,15 +326,24 @@ impl Workspace {
         Ok(found)
     }
 
-    /// Each line of a crate's source that makes a refusal of an error's bare words by hand.
+    /// What stands before the bracket that closes the call `given` goes on with; the whole line where it closes later.
+    fn argument(given: &str) -> &str {
+        let mut open = 0;
+        let end = given.find(|letter| {
+            open += i32::from(letter == '(') - i32::from(letter == ')');
+            open < 0
+        });
+        &given[..end.unwrap_or(given.len())]
+    }
+
+    /// Each line of a crate's source that makes a refusal of the bare words of a value by hand.
     fn refused_by_hand(&self) -> Result<Vec<String>, Box<dyn Error>> {
         let mut found = Vec::new();
         for package in self.0.workspace_packages() {
             found.extend(self.lines_where(package, |line| {
-                let words = line.split("Refusal::new(").skip(1);
-                let bare = |words: &str| words.split_once(".to_string())").map(|(value, _)| value.to_owned());
-                let named = |value: String| value.chars().all(|letter| letter.is_alphanumeric() || letter == '_');
-                words.filter_map(bare).any(named) || line.contains("| Refusal::of(")
+                let bare = |given: &str| Workspace::argument(given).ends_with(".to_string()");
+                let hands_on = line.contains("| Refusal::of(") && !line.contains("|| Refusal::of(");
+                hands_on || line.split("Refusal::new(").skip(1).any(bare)
             })?);
         }
         Ok(found)
