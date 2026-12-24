@@ -123,6 +123,11 @@ impl<T> ByRepo<T> {
     pub(crate) fn of(&self, repo: &Repo) -> &T {
         self.rows.get(repo).unwrap_or(&self.every)
     }
+
+    /// Each setting it holds.
+    pub(crate) fn sets(&self) -> impl Iterator<Item = &T> {
+        self.rows.values().chain([&self.every])
+    }
 }
 
 impl<T> TryFrom<BTreeMap<String, T>> for ByRepo<T> {
