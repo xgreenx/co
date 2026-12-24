@@ -8,8 +8,8 @@ use std::time::Duration;
 
 use co_core::company::OWNER;
 use co_core::{
-    At, Body, Clock as _, Config, Decision, PrSettled, PrState, PullRequestRef, Refusal, Ruling, StaffLimits, TaskId,
-    Verdict,
+    At, Body, Clock as _, Config, Decision, MergesWithoutOwner, PrSettled, PrState, PullRequestRef, Refusal, Ruling,
+    StaffLimits, TaskId, Verdict,
 };
 use co_fixtures::github::{ALL_METHODS, Asked, Batch, FakeGitHub, ci_at};
 use co_fixtures::member_name;
@@ -445,7 +445,8 @@ fn a_pr_github_did_not_tell_is_unread() {
 
 /// Break: judge by the repo alone, and the manager is told to merge what the owner merges; take files GitHub did not
 /// list for the company's, or for the owner's, and the report guesses; read them for a member who merges nothing; or
-/// judge without the checks its approves say, and nobody merges what the auditor cleared.
+/// judge without the checks its approves say, and nobody merges what the auditor cleared; or without its task, and the
+/// manager is told to merge what the task asks the owner about.
 #[test]
 fn a_pr_at_merge_is_the_managers_by_its_files_and_unread_without_them() {
     let desk = Desk::open();
@@ -475,6 +476,13 @@ fn a_pr_at_merge_is_the_managers_by_its_files_and_unread_without_them() {
     };
     desk.write("security-auditor", cleared);
     assert_eq!(next(Some("build/routing.toml"), "manager").moves, [merge]);
+    let asks = MergesWithoutOwner {
+        on: false,
+        decision: None,
+        word: None,
+    };
+    desk.write("developer", asks);
+    assert_eq!(next(Some("src/lib.rs"), "manager"), Next::default());
 }
 
 /// A PR whose carry GitHub does not tell prints as unread to its author and is nobody's move. Break: take the failed

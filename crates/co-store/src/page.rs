@@ -52,7 +52,7 @@ impl Page {
         if !blockers.is_empty() {
             page += "open blockers\n";
         }
-        for blocker in blockers {
+        for blocker in blockers.into_iter().map(|raised| &raised.body) {
             page += &format!(
                 "  {} to {}: {}\n",
                 blocker.id,

@@ -402,10 +402,9 @@ impl Reader {
             return Vec::new();
         };
         let repos = repos(task);
-        let raised = task.blockers.iter();
-        raised
-            .filter(|(id, raised)| raised.body.to == OWNER_WORD && !task.resolutions.contains_key(*id))
-            .map(|(_, raised)| self.blocker(&id, raised, &repos))
+        let open = task.open_blockers().into_iter();
+        open.filter(|raised| raised.body.to == OWNER_WORD)
+            .map(|raised| self.blocker(&id, raised, &repos))
             .collect()
     }
 

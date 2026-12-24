@@ -903,10 +903,8 @@ impl<G: GitHub> Teller<G> {
             return;
         }
         let open = self.staff.read(|index, _| {
-            let unsettled = |task: &Task| -> Vec<PullRequestRef> {
-                let urls = task.prs.keys().filter(|url| !task.settled.contains_key(*url));
-                urls.filter_map(|url| url.parse().ok()).collect()
-            };
+            let unsettled =
+                |task: &Task| -> Vec<PullRequestRef> { task.unsettled().filter_map(|url| url.parse().ok()).collect() };
             index.open().flat_map(unsettled).collect::<Vec<_>>()
         });
         let open = open.unwrap_or_else(|e| {
@@ -1177,7 +1175,7 @@ impl<G: GitHub> Teller<G> {
         let read = self.staff.read(|index, roster| {
             let mut waiting = Vec::new();
             for task in index.open() {
-                for (url, by) in task.prs.iter().filter(|(url, _)| !task.settled.contains_key(*url)) {
+                for (url, by) in task.unsettled_links() {
                     let Ok(open) = url.parse::<PullRequestRef>() else {
                         continue;
                     };
@@ -1237,7 +1235,19 @@ impl<G: GitHub> Teller<G> {
         let mut carry = Carry::new(&*self.github, self.known.clone(), Carry::monotonic());
         let mut said = Said::default();
         if let Some((task, url)) = self.linking(&pr.to_string()).first() {
-            said = task.turns(&mut carry).said(url, Some(&settlement.head)).map_err(|e| {
+            let asking = self.staff.read(|index, _| {
+                index
+                    .tasks()
+                    .filter(|task| task.asks_owner(url))
+                    .cloned()
+                    .collect::<Vec<_>>()
+            });
+            let asking = asking.map_err(|e| {
+                tracing::warn!(url = %pr, error = %e, "co watch.github: the tasks linking it were not read");
+                Untold
+            })?;
+            let read = task.turns(&mut carry).said(url, Some(&settlement.head), &asking);
+            said = read.map_err(|e| {
                 tracing::warn!(url = %pr, error = %e, "co watch.github: whose verdicts count at its head was not read");
                 Untold
             })?;

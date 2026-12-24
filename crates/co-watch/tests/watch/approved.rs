@@ -4,7 +4,7 @@
 use std::sync::Arc;
 
 use co_core::company::{APP_LOGIN, OWNER};
-use co_core::{Body, Build, Config, Decision, Group, PrLinked, PrState, Verdict};
+use co_core::{Body, Build, Config, Decision, Group, MergesWithoutOwner, PrLinked, PrState, Verdict};
 use co_fixtures::github::{ALL_METHODS, FakeGitHub};
 use co_fixtures::tasks::{HEAD, URL, blocker, resolved, session, verdict_of};
 use co_github::{Head, Known, Login, MergeState, MergeStatus};
@@ -184,6 +184,20 @@ fn a_pr_the_owner_merges_is_told_to_the_managers() {
         .files
         .insert(OWNERS.into(), vec!["src/till/lib.rs".into()]);
     let line = format!("- {OWNERS} ({TASK}), approved 2026-12-17, waits for {OWNER}'s merge\n");
+    assert_eq!(merges.told(DUE), vec![(MANAGER.to_owned(), line)]);
+}
+
+/// Break: judge without the tasks that link it, and its lead is asked for a merge line the merge then refuses.
+#[test]
+fn a_pr_whose_task_asks_the_owner_is_told_to_the_managers() {
+    let merges = Merges::approved();
+    let asks = MergesWithoutOwner {
+        on: false,
+        decision: None,
+        word: None,
+    };
+    merges.write("developer", asks);
+    let line = format!("- {URL} ({TASK}), approved 2026-12-17, waits for {OWNER}'s merge\n");
     assert_eq!(merges.told(DUE), vec![(MANAGER.to_owned(), line)]);
 }
 

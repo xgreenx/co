@@ -1,11 +1,52 @@
-//! The space a file has for itself on its disk.
+//! The space of a disk: what is free, what a file has for itself, and how a person is told of either.
 
 #[cfg(target_os = "macos")]
 use std::ffi::CString;
+use std::fmt;
 use std::io;
 #[cfg(target_os = "macos")]
 use std::os::unix::ffi::OsStrExt;
 use std::path::Path;
+
+use rustix::fs::statvfs;
+
+/// Bytes as a person is told them, in the units of a thousand that macOS and Docker count in: `340 KB`, `61.2 GB`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub struct Bytes(pub u64);
+
+impl Bytes {
+    /// The bytes of one GB.
+    pub const GB: u64 = 1_000_000_000;
+}
+
+impl fmt::Display for Bytes {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let told = match self.0 {
+            bytes @ ..1_000 => format!("{bytes} bytes"),
+            // The unit is the rounded number's: past 999 KB comes 1 MB, past 999 MB comes 1.0 GB.
+            bytes @ ..=999_000 => format!("{} KB", bytes.div_ceil(1_000)),
+            bytes @ ..=999_000_000 => format!("{} MB", bytes.div_ceil(1_000_000)),
+            bytes => {
+                let tenths = bytes.max(Bytes::GB) / (Bytes::GB / 10);
+                format!("{}.{} GB", tenths / 10, tenths % 10)
+            }
+        };
+        f.pad(&told)
+    }
+}
+
+/// The free space of the disk a folder stands on.
+pub trait FreeSpace {
+    /// The bytes free for this user.
+    fn free_space(&self) -> io::Result<u64>;
+}
+
+impl FreeSpace for Path {
+    fn free_space(&self) -> io::Result<u64> {
+        let disk = statvfs(self)?;
+        Ok(disk.f_bavail.saturating_mul(disk.f_frsize))
+    }
+}
 
 /// The space on disk a file has for itself.
 pub trait OwnSpace {
