@@ -112,6 +112,16 @@ mod head_runs {
         assert!(argv.contains(&format!("repos/o/r/actions/runs?head_sha={}&per_page=100", sha(HEAD))));
     }
 
+    #[test]
+    fn those_of_a_branch_are_asked_by_their_push_and_answered_newest_first() {
+        let answer = format!(r#"{{"workflow_runs": [{}, {}]}}"#, run("5", "1"), run("6", "1"));
+        let script = ScriptedGh::new(&[Answer::ok(answer)]);
+        let runs = script.gh().pushed_runs(&repo("o/r"), "main").expect("the runs");
+        assert_eq!(runs.iter().map(|run| run.id).collect::<Vec<_>>(), [6, 5]);
+        let route = "repos/o/r/actions/runs?event=push&branch=main&per_page=100";
+        assert!(script.calls()[0].contains(&route.to_owned()));
+    }
+
     /// Break: refuse a status or an event the crate does not name.
     #[test]
     fn a_run_that_waits_keeps_githubs_word_for_it() {

@@ -3,7 +3,7 @@
 use std::collections::BTreeSet;
 use std::slice;
 
-use co_core::{At, ByHand, Changed, PrState, PullRequestRef, Refusal, Sha};
+use co_core::{At, ByHand, Changed, Conclusion, PrState, PullRequestRef, Refusal, Repo, RunRef, Sha};
 use co_github::{Committed, GitHub, GitHubError, Login, MergeStatus, Note, RequiredChecks, Touched};
 use co_messages::messages::record::{ByItself, MergeLine};
 use co_store::task::Tasks as _;
@@ -97,9 +97,48 @@ pub enum Leaves {
     /// The repository requires no check, or none ran at its head.
     #[error("no check is required of it, or none ran at its head")]
     Unchecked,
+    /// The branch it goes into is red, and stays so until a run of the same workflow passes there.
+    #[error("{branch} is red: the job \"{job}\" failed, {run}")]
+    Red {
+        /// The branch.
+        branch: String,
+        /// The job.
+        job: String,
+        /// Its run.
+        run: RunRef,
+    },
 }
 
 impl Leaves {
+    /// Each workflow whose last run on the default branch of `repo` that says something of its files failed, where the
+    /// checks `gates` are required. A run that got no machine says nothing, nor one that goes on with no job failed.
+    fn red(github: &impl GitHub, repo: &Repo, gates: &[String]) -> Result<Vec<Leaves>, GitHubError> {
+        let branch = github.repo_default_branch(repo)?;
+        let mut told = BTreeSet::new();
+        let mut red = Vec::new();
+        for run in github.pushed_runs(repo, &branch)? {
+            if told.contains(&run.path) {
+                continue;
+            }
+            if run.conclusion != Some(Conclusion::Success) {
+                let jobs = github.job_attempts(repo, run.id)?;
+                let Some(job) = run.red(&jobs, gates) else {
+                    continue;
+                };
+                red.push(Leaves::Red {
+                    branch: branch.clone(),
+                    job: job.name.clone(),
+                    run: RunRef {
+                        repo: repo.clone(),
+                        id: run.id,
+                    },
+                });
+            }
+            told.insert(run.path);
+        }
+        Ok(red)
+    }
+
     /// What is not the company's own among those who `touched` a request whose head is `head`.
     fn touched(touched: &Touched, head: &Sha) -> Vec<Leaves> {
         let foreign = touched.commits.iter().filter(|commit| {
@@ -227,6 +266,7 @@ impl Company<'_> {
         if ci.cross {
             leaves.push(Leaves::Fork);
         }
+        leaves.extend(Leaves::red(github, &pr.repo, &ci.required)?);
         let files = match github.pr_files(pr) {
             Err(GitHubError::Capped { .. }) => Vec::new(),
             read => read?,

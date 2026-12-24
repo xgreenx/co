@@ -3,11 +3,13 @@
 use std::collections::BTreeMap;
 
 use co_core::company::OWNER_LOGIN;
-use co_core::{Decision, MergesWithoutOwner, PrState, PrTagged, PullRequestRef, Refusal, Verdict};
-use co_fixtures::github::FakeGitHub;
+use co_core::{Conclusion, Decision, MergesWithoutOwner, PrState, PrTagged, PullRequestRef, Refusal, Verdict};
+use co_fixtures::github::{FakeGitHub, TRUNK};
 use co_fixtures::pr;
 use co_fixtures::tasks::{HEAD, REPO, URL, verdict_of};
-use co_github::{Committed, IssueText, Login, MergeStatus, Note, RollupState, Touched};
+use co_github::{
+    ActionsRun, Committed, IssueText, JobAttempt, Login, MergeStatus, Note, RollupState, RunEvent, RunStatus, Touched,
+};
 use co_messages::messages::record::{ByItself, MergeLine};
 use co_review::by_itself::{Leaves, MergeLines};
 use co_store::roster::Change;
@@ -291,6 +293,69 @@ fn each_reason_alone_keeps_a_complete_request_from_merging_by_itself() -> Outcom
         Vec::<String>::new(),
         "a stranger's word from before the head"
     );
+    Ok(())
+}
+
+/// A run of `workflow` that a push to the default branch started, which ended as `conclusion`.
+fn pushed(id: u64, workflow: &str, conclusion: Conclusion) -> Outcome<ActionsRun> {
+    Ok(ActionsRun {
+        path: workflow.to_owned(),
+        head_repo: REPO.to_owned(),
+        head_branch: TRUNK.to_owned(),
+        head_sha: OLDER.parse()?,
+        status: RunStatus::Completed,
+        conclusion: Some(conclusion),
+        event: RunEvent::Other,
+        id,
+        attempt: 1,
+    })
+}
+
+/// Breaks: read the newest run alone, and one that was dropped hides the red one under it; read past a pass, and a
+/// repaired branch stays red; count a run no machine took, and GitHub's trouble stops every merge.
+#[test]
+fn a_red_default_branch_keeps_every_request_until_the_same_workflow_passes() -> Outcome {
+    let job = |name: &str, machine, conclusion| JobAttempt {
+        id: 1,
+        name: name.to_owned(),
+        attempt: 1,
+        machine,
+        status: RunStatus::Completed,
+        conclusion: Some(conclusion),
+        started: None,
+        ended: None,
+    };
+    let failed = || vec![job("Tests on macOS", true, Conclusion::Failure)];
+    let given_up = || {
+        vec![
+            job("Tests on Linux", false, Conclusion::Cancelled),
+            job("tests", true, Conclusion::Failure),
+        ]
+    };
+    let told = |runs: Vec<ActionsRun>, jobs: Vec<(u64, Vec<JobAttempt>)>| -> Outcome<Vec<String>> {
+        let mut request = Complete::open()?;
+        let trunk = (REPO.to_owned(), TRUNK.to_owned());
+        request.github.pushed_runs.insert(trunk, runs);
+        let jobs = jobs.into_iter().map(|(run, jobs)| ((REPO.to_owned(), run), jobs));
+        request.github.attempts.extend(jobs);
+        request.leaves()
+    };
+    let red = [format!(
+        "{TRUNK} is red: the job \"Tests on macOS\" failed, https://github.com/{REPO}/actions/runs/7"
+    )];
+    let run = |id, conclusion| pushed(id, "macos.yml", conclusion);
+
+    assert_eq!(told(vec![run(7, Conclusion::Failure)?], vec![(7, failed())])?, red);
+    let dropped = vec![
+        run(9, Conclusion::Cancelled)?,
+        pushed(8, "ci.yml", Conclusion::Success)?,
+        run(7, Conclusion::Failure)?,
+    ];
+    assert_eq!(told(dropped, vec![(7, failed())])?, red);
+    let repaired = vec![run(8, Conclusion::Success)?, run(7, Conclusion::Failure)?];
+    assert_eq!(told(repaired, vec![(7, failed())])?, Vec::<String>::new());
+    let unserved = vec![run(7, Conclusion::Failure)?];
+    assert_eq!(told(unserved, vec![(7, given_up())])?, Vec::<String>::new());
     Ok(())
 }
 

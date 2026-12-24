@@ -97,6 +97,8 @@ pub trait GitHub {
     fn repo_default_branch(&self, repo: &Repo) -> Result<String>;
     /// Every workflow run Actions made for a commit, each at its latest attempt.
     fn head_runs(&self, repo: &Repo, sha: &Sha) -> Result<Vec<ActionsRun>>;
+    /// The last hundred runs that pushes to `branch` started, of every workflow, newest first.
+    fn pushed_runs(&self, repo: &Repo, branch: &str) -> Result<Vec<ActionsRun>>;
     /// Whether a run waits for a person's approval, who approved or rejected it, and how it ended.
     fn run_stand(&self, run: &RunRef) -> Result<RunStand>;
     /// The id of each job of a run's latest attempt, which is its check run's.

@@ -2,7 +2,7 @@
 
 use co_core::Conclusion;
 
-use super::actions::JobAttempt;
+use super::actions::{ActionsRun, JobAttempt};
 
 /// What is said of a run whose tests got no machine.
 pub const NO_MACHINE: &str = "no machine came, nothing was tested";
@@ -24,6 +24,18 @@ pub enum Tested {
     NoMachine,
     /// None of these: a job waits or runs, or the run ended before any job started.
     Open,
+}
+
+impl ActionsRun {
+    /// The job of `jobs`, the run's own at every attempt, that failed on its files. One of `gates`, the checks that pass
+    /// when the others did, tells nothing where another job got no machine.
+    pub fn red<'j>(&self, jobs: &'j [JobAttempt], gates: &[String]) -> Option<&'j JobAttempt> {
+        let given_up = |job: &JobAttempt| !job.machine && job.conclusion == Some(Conclusion::Cancelled);
+        let unserved = jobs.iter().any(|job| job.attempt == self.attempt && given_up(job));
+        // No job has an empty name, so each counts.
+        let failed = Gate("").failed(self.attempt, jobs);
+        failed.into_iter().find(|job| !unserved || !gates.contains(&job.name))
+    }
 }
 
 impl Gate<'_> {
