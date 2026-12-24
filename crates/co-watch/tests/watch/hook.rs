@@ -644,7 +644,8 @@ fn a_body_sent_too_slowly_is_refused_at_the_read_deadline_and_handed_to_no_one()
 
     assert_eq!(answer, Status::NotFound.answer());
     let elapsed = started.elapsed();
-    assert!(elapsed > deadlines.read - Duration::from_millis(100), "{elapsed:?}");
+    // Without a deadline of its own the body is refused at the head's.
+    assert!((deadlines.read..deadlines.head).contains(&elapsed), "{elapsed:?}");
     assert_eq!(hook.taken(), []);
     hook.taken.missed.wait(1);
 }
