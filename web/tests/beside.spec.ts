@@ -17,7 +17,9 @@ async function planet(page: Page) {
   await expect(async () => {
     const { x, y, width, height } = (await title(page).boundingBox({ timeout: 500 }))!
     const middle = { x: x + width / 2, y: y + height / 2 }
-    for (at of [{ ...middle, y: y - 12 }, { ...middle, y: y + height + 12 }, { ...middle, x: x - 14 }, { ...middle, x: x + width + 14 }]) {
+    // Where members work on it, its words keep off their ring.
+    const ways = [14, 37].flatMap((off) => [{ ...middle, y: y - off }, { ...middle, y: y + height + off }, { ...middle, x: x - off }, { ...middle, x: x + width + off }])
+    for (at of ways) {
       await page.mouse.move(at.x, at.y)
       if (await page.locator('.space-sky.space-over').count()) return
     }
