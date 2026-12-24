@@ -25,7 +25,7 @@ impl MergesAlone for Alone {
 
 impl Page {
     /// What the route answers once the messages' log holds `records`.
-    fn merges(&self, records: Vec<Record>, alone: Alone) -> Merges {
+    fn alone_says(&self, records: Vec<Record>, alone: Alone) -> Merges {
         let route = RequestMerges {
             room: self.room(records),
             staff: Arc::clone(&self.days.staff),
@@ -57,7 +57,7 @@ fn switch(by: &str, second: u32) -> Switch {
 /// Break: answer the switch only while it is on, and nobody reads who ended it.
 #[test]
 fn the_last_switch_says_who_and_when_whichever_way_it_went() {
-    let last = |records| Page::open().merges(records, Alone(Some("acme/shop"))).switched;
+    let last = |records| Page::open().alone_says(records, Alone(Some("acme/shop"))).switched;
     let on = Record::SelfMergeOn(switch(OWNER_WORD, 10));
     let off = Record::SelfMergeOff(switch(WATCHER, 20));
     let switched = |to, by, second| Some(Switched { to, by, at: at(second) });
@@ -70,7 +70,7 @@ fn the_last_switch_says_who_and_when_whichever_way_it_went() {
 /// Break: take settings that do not read for ones that name none.
 #[test]
 fn the_repositories_are_the_settings_word_or_unknown() {
-    let repos = |alone| Page::open().merges(Vec::new(), Alone(alone)).repos;
+    let repos = |alone| Page::open().alone_says(Vec::new(), Alone(alone)).repos;
     let names = |repos: Vec<_>| repos.iter().map(ToString::to_string).collect::<Vec<_>>();
     assert_eq!(repos(Some("acme/shop")).map(names), Some(vec!["shop".to_owned()]));
     assert_eq!(repos(None), None);
@@ -80,7 +80,7 @@ fn the_repositories_are_the_settings_word_or_unknown() {
 #[test]
 fn a_hold_ends_with_its_request() {
     let page = Page::open();
-    let holds = |page: &Page| page.merges(vec![hold(OPEN, 10, "Wait.")], Alone(None)).holds.len();
+    let holds = |page: &Page| page.alone_says(vec![hold(OPEN, 10, "Wait.")], Alone(None)).holds.len();
     assert_eq!(holds(&page), 1);
     let merged = Body::PrSettled(PrSettled {
         url: OPEN.into(),
@@ -99,7 +99,7 @@ fn a_hold_names_its_request_unless_the_page_never_shows_it() {
         hold(HIDDEN, 10, "The price is wrong."),
         hold(OPEN, 30, "The menu\u{202e} is missing."),
     ];
-    let Merges { holds, hidden, .. } = page.merges(records, Alone(None));
+    let Merges { holds, hidden, .. } = page.alone_says(records, Alone(None));
     let [HeldRequest { pr, by, since, reason }] = &holds[..] else {
         panic!("one is shown: {holds:?}");
     };
