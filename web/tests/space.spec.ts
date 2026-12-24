@@ -228,7 +228,8 @@ test('a planet that went and came back is painted again', async ({ company, page
     let count = 0
     const planet = (of: object) => ({ ...plain.planet(of), paint: async () => { count++ } })
     const place = document.body.appendChild(document.createElement('div'))
-    const shape = space(place, () => {}, () => {}, { ...plain, planet })
+    const sky = (of: object) => ({ ...plain.sky(of), paint: undefined })
+    const shape = space(place, () => {}, () => {}, { ...plain, planet, sky })
     const after: number[] = []
     for (const answer of [tasks, tasks, undefined, tasks]) {
       shape.update({ tasks: answer })

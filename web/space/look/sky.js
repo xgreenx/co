@@ -26,22 +26,26 @@ function chipless(renderer) {
 export function sky({ radius }) {
   const colours = chosen()
   const time = { value: 0 }
+  let painted = /** @type {Promise<void> | undefined} */ (undefined)
   const gas = clouds({ sun: radius, time, colours: SKIES[colours.sky] })
   const dots = stars({ time })
   const fire = sun({ radius, time, light: SUNS[colours.sun].light })
+  /** @param {WebGLRenderer} renderer */
+  async function paint(renderer) {
+    // Clouds fill the whole picture each time, which a processor can't do in time: it draws the stars and the sun alone.
+    const alone = chipless(renderer)
+    gas.object.visible = !alone
+    fire.paint(renderer, alone ? COARSE_FIRE : FIRE)
+    if (!alone) await gas.paint(renderer, CLOUDS)
+  }
   return {
     sun: fire.object,
     behind: new Group().add(gas.object, dots.object),
     time(seconds) {
       time.value = seconds
     },
-    async paint(renderer) {
-      // Clouds fill the whole picture each time, which a processor can't do in time: it draws the stars and the sun alone.
-      const alone = chipless(renderer)
-      gas.object.visible = !alone
-      fire.paint(renderer, alone ? COARSE_FIRE : FIRE)
-      if (!alone) await gas.paint(renderer, CLOUDS)
-    },
+    /** Once: who asks again meanwhile waits for the same. */
+    paint: (renderer) => (painted ??= paint(renderer)),
     close() {
       gas.close()
       dots.close()

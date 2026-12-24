@@ -164,6 +164,7 @@ export function clouds({ sun, time, colours }) {
     material.uniforms.back.value.multiplyMatrices(camera.matrixWorld, camera.projectionMatrixInverse)
     material.uniforms.eye.value.setFromMatrixPosition(camera.matrixWorld)
   }
+  let closed = false
   return {
     object,
     /** @param {WebGLRenderer} renderer @param {number} side of the tile, px */
@@ -181,7 +182,7 @@ export function clouds({ sun, time, colours }) {
       const scene = new Scene().add(wall)
       const eye = new Camera()
       tile.scissorTest = true
-      for (let i = 0; i < STRIPS; i++) {
+      for (let i = 0; i < STRIPS && !closed; i++) {
         tile.scissor.set(0, (side / STRIPS) * i, side, side / STRIPS)
         // The smaller sizes come from the whole tile, so with the last strip.
         tile.texture.generateMipmaps = i === STRIPS - 1
@@ -193,6 +194,7 @@ export function clouds({ sun, time, colours }) {
       paint.dispose()
     },
     close() {
+      closed = true
       tile.dispose()
       geometry.dispose()
       material.dispose()
