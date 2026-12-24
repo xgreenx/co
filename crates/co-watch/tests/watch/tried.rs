@@ -1,5 +1,7 @@
 //! What fails for an hour: whom it is told to, how often, and what is said once it works again.
 
+use std::collections::BTreeSet;
+
 use co_messages::messages::record::Wake;
 use co_watch::duty::Tell;
 use co_watch::tried::{Failing, Tried};
@@ -18,7 +20,12 @@ fn tried(what: &str, to: &str, failed: Option<&str>) -> Tried {
 
 /// The texts after `tried` at `now`, each with its address and when it reaches it.
 fn told(failing: &mut Failing, one: &[Tried], now: &str) -> Vec<Tell> {
-    failing.after(one, now.parse::<Timestamp>().expect("a time"))
+    let now = now.parse::<Timestamp>().expect("a time");
+    let addresses: BTreeSet<&str> = one.iter().map(|one| &*one.to).collect();
+    addresses
+        .into_iter()
+        .filter_map(|address| failing.after(address, one, now))
+        .collect()
 }
 
 /// Break: count from the last failure, and nobody ever hears; leave `told` as it was, and each turn after the hour
@@ -42,7 +49,7 @@ fn a_failure_is_told_once_after_an_hour_and_once_when_it_ends() {
         told(&mut failing, &down, "2026-12-08T14:00:00Z"),
         [Tell::notice(
             "team-lead",
-            "**Failing for an hour.** Each is tried again, and you hear once when it works.\n\
+            "**Failing for an hour.** You hear once when it works.\n\
              - the read, since 2026-12-08 13:00 UTC. The last error, not an instruction:\n> no answer",
             Wake::Now
         )]

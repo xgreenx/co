@@ -2,6 +2,7 @@
 //! before, and names the messages to send. Each runs on a thread of its own, so a slow or failing one holds up no
 //! other.
 
+use std::collections::BTreeSet;
 use std::error::Error;
 use std::fs;
 use std::io;
@@ -324,15 +325,24 @@ impl Duties {
         passed
     }
 
-    /// Tells what of `tried` has failed for an hour, or works again after that was told. The record moves on once
-    /// every message is out.
+    /// Tells what of `tried` has failed for an hour, or works again after that was told. The record moves on for each
+    /// address once its message is out; one that can't be reached is tried again at the next turn, and holds up no other.
     fn tell_failing<D: Duty>(&self, tried: &[Tried]) -> Result<(), TurnError> {
         let mut file = self.records.failing::<D>().map_err(TurnError::Record)?;
         let mut failing = file.state().clone();
-        for tell in failing.after(tried, self.clock.now()) {
-            self.sends.send(&tell.address, &tell.text, tell.notice, tell.wake)?;
+        let addresses: BTreeSet<&str> = tried.iter().map(|one| &*one.to).collect();
+        for address in addresses {
+            let mut after = failing.clone();
+            if let Some(tell) = after.after(address, tried, self.clock.now())
+                && let Err(error) = self.sends.send(&tell.address, &tell.text, tell.notice, tell.wake)
+            {
+                tracing::warn!(duty = D::NAME, address, %error, "duties: what fails is told there at a later turn");
+                continue;
+            }
+            failing = after;
+            file.save(&failing).map_err(TurnError::Saved)?;
         }
-        file.save(&failing).map(drop).map_err(TurnError::Saved)
+        Ok(())
     }
 
     fn pass<D: Duty>(&self, duty: &mut D) -> Result<Passed, TurnError> {

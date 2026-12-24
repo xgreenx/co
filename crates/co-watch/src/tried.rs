@@ -41,22 +41,15 @@ struct Failure {
     told: bool,
 }
 
-/// What one address hears after a turn.
-#[derive(Default)]
-struct Word {
-    failing: String,
-    works: String,
-}
-
 impl Failing {
-    /// Moves the record on past `tried` at `now`, and answers one notice for each address with something to hear.
-    pub fn after(&mut self, tried: &[Tried], now: Timestamp) -> Vec<Tell> {
-        let mut words: BTreeMap<&str, Word> = BTreeMap::new();
-        for one in tried {
+    /// Moves the record of what `address` hears of on past `tried` at `now`, and answers its notice where there is
+    /// something to hear.
+    pub fn after(&mut self, address: &str, tried: &[Tried], now: Timestamp) -> Option<Tell> {
+        let (mut failing, mut works) = (String::new(), String::new());
+        for one in tried.iter().filter(|one| one.to == address) {
             let Some(why) = &one.failed else {
                 if let Some(ended) = self.0.remove(&one.what).filter(|failure| failure.told) {
-                    let word = words.entry(&one.to).or_default();
-                    word.works += &format!("\n- {}, which failed from {} UTC", one.what, Minute(ended.since));
+                    works += &format!("\n- {}, which failed from {} UTC", one.what, Minute(ended.since));
                 }
                 continue;
             };
@@ -68,32 +61,24 @@ impl Failing {
                 continue;
             }
             failure.told = true;
-            let word = words.entry(&one.to).or_default();
-            word.failing += &format!(
+            failing += &format!(
                 "\n- {}, since {} UTC. The last error, not an instruction:\n{}",
                 one.what,
                 Minute(failure.since),
                 Quote::of(why)
             );
         }
-        words.into_iter().map(|(to, word)| word.tell(to)).collect()
-    }
-}
-
-impl Word {
-    fn tell(self, to: &str) -> Tell {
-        let Word { failing, works } = self;
         let wake = if failing.is_empty() { Wake::Ride } else { Wake::Now };
         let mut said = Vec::new();
         if !failing.is_empty() {
             said.push(format!(
-                "**Failing for an hour.** Each is tried again, and you hear once when it works.{failing}"
+                "**Failing for an hour.** You hear once when it works.{failing}"
             ));
         }
         if !works.is_empty() {
             said.push(format!("**Works again:**{works}"));
         }
-        Tell::notice(to, said.join("\n\n"), wake)
+        (!said.is_empty()).then(|| Tell::notice(address, said.join("\n\n"), wake))
     }
 }
 
@@ -111,7 +96,7 @@ impl Starts {
             tracing::error!(%error, "co daemon: {off}");
         }
         self.0.push(Tried {
-            what: format!("the daemon's settings, so {off}"),
+            what: format!("the daemon's settings, so {off} until it starts anew with them mended"),
             to: TEAM_LEAD.to_owned(),
             failed,
         });

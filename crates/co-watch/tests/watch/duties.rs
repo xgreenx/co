@@ -28,6 +28,7 @@ use co_store::store::Store;
 use co_watch::alertwatch::{AlertSource, AlertsTold, ClusterError, DailyLine, Kube, Kubectl, SiteAlerts};
 use co_watch::duty::{Duties, Duty, News, Passed, RETRY, Records, Running, Tell};
 use co_watch::runwatch::{Runs, RunsTold};
+use co_watch::tried::Tried;
 use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 use tempfile::TempDir;
@@ -520,6 +521,53 @@ fn a_duty_that_fails_for_an_hour_is_told_to_a_team_lead_once() {
     *desk.clusters.broken.lock().unwrap() = false;
     assert_eq!(desk.alerts_turn(), Passed::Told(Vec::new()));
     assert_eq!(desk.messages(), 2, "it works again");
+}
+
+/// A duty that tries things and can do none of them.
+struct Trying(Vec<Tried>);
+
+impl Duty for Trying {
+    const NAME: &'static str = "trying";
+    type Told = ();
+    type Error = Infallible;
+
+    fn every(&self, _: Timestamp) -> Duration {
+        RETRY
+    }
+
+    fn pass(&mut self, (): &mut (), _: Timestamp) -> Result<Vec<Tell>, Infallible> {
+        Ok(Vec::new())
+    }
+
+    fn tried(&self) -> &[Tried] {
+        &self.0
+    }
+}
+
+/// An address that can't be reached holds up no other, and hears once it can be. Breaks, each in turn: save the record
+/// after the last message alone; end at the first that doesn't go out.
+#[test]
+fn an_address_that_cannot_be_reached_makes_no_other_hear_twice() {
+    let desk = Desk::new();
+    let failing = |what: &str, to: &str| Tried {
+        what: what.to_owned(),
+        to: to.to_owned(),
+        failed: Some("no answer".to_owned()),
+    };
+    let mut trying = Trying(vec![
+        failing("one", "manager"),
+        failing("two", "no-such-role"),
+        failing("three", "team-lead"),
+    ]);
+    desk.duties.turn(&mut trying);
+    desk.at("2026-12-06T08:05:00Z");
+    desk.duties.turn(&mut trying);
+    assert_eq!(desk.messages(), 2, "the two that can be reached");
+    desk.duties.turn(&mut trying);
+    assert_eq!(desk.messages(), 2, "they hear once");
+    trying.0[1].to = "manager".to_owned();
+    desk.duties.turn(&mut trying);
+    assert_eq!(desk.messages(), 3, "the other one's word is not lost");
 }
 
 /// Under the owner's hold no turn runs; the first turn after the lift tells what came meanwhile.
