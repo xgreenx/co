@@ -1510,6 +1510,7 @@ fn the_owner_s_own_network_is_served_while_the_internet_s_connections_are_held()
     };
     assert_eq!(page.get("/").status, "HTTP/1.1 200 OK");
     drop(held);
+}
 
 /// Break: keep a copy of the answer, and the second press on "Look again" begins no look.
 #[test]
