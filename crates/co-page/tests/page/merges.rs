@@ -32,7 +32,7 @@ impl MergesAlone for Alone {
 
 impl Page {
     /// The route once the messages' log holds `records`.
-    fn merges(&self, records: Vec<Record>, alone: Alone) -> RequestMerges {
+    fn lists_alone(&self, records: Vec<Record>, alone: Alone) -> RequestMerges {
         RequestMerges {
             room: self.room(records),
             staff: Arc::clone(&self.days.staff),
@@ -44,7 +44,7 @@ impl Page {
 
     /// What the route answers once the messages' log holds `records`.
     fn alone_says(&self, records: Vec<Record>, alone: Alone) -> Merges {
-        self.merges(records, alone).serve(()).expect("an answer")
+        self.lists_alone(records, alone).serve(()).expect("an answer")
     }
 }
 
@@ -287,7 +287,7 @@ fn titles_are_asked_for_the_listed_requests_alone() {
         asked: Mutex::default(),
     });
     let route = ListedTitles {
-        merges: Arc::new(page.merges(records, Alone(None))),
+        merges: Arc::new(page.lists_alone(records, Alone(None))),
         titles: called.clone(),
     };
     let pr = PrLink::from(link(&held));
