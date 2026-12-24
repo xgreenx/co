@@ -1122,16 +1122,21 @@ async function rested(page: Page) {
 
 /** The middle of the planet that has this name. */
 async function planet(page: Page, name: string) {
-  const all = await rested(page)
-  const words = (await page.locator('.space-title', { hasText: name }).boundingBox())!
-  const away = ({ x, y }: Point) => Math.hypot(Math.max(words.x - x, x - words.x - words.width, 0), Math.max(words.y - y, y - words.y - words.height, 0))
   const mouse = hand(page, 'mouse')
-  for (const at of all.sort((a, b) => away(a) - away(b))) {
+  for (let i = 0; i < 6; i++) {
+    const all = await rested(page)
+    const words = (await page.locator('.space-title', { hasText: name }).boundingBox())!
+    const away = ({ x, y }: Point) => Math.hypot(Math.max(words.x - x, x - words.x - words.width, 0), Math.max(words.y - y, y - words.y - words.height, 0))
+    const at = all.sort((a, b) => away(a) - away(b))[i]
+    if (!at) break
     await mouse.down(at)
     await mouse.move({ x: at.x + 90, y: at.y })
     const found = await page.locator('.space-carry').filter({ hasText: name }).isVisible()
     await page.keyboard.press('Escape')
     await mouse.up(at)
+    // A pull at the sun has shifted the view.
+    await page.locator('.space-sky').focus()
+    await page.keyboard.press('Home')
     await rested(page)
     if (found) return at
   }
