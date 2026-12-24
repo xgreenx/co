@@ -5,7 +5,7 @@ use co_core::company::{OWNER, OWNER_LOGIN};
 use co_core::daemon::{Caller, Handler, Reply, Route as _};
 use co_core::{
     Assigned, At, Body, Build, Clock as _, Command, CommandRunner, Config, Decision, Done, Env, Home, Limit, MANAGER,
-    MergesWithoutOwner, Never, PrLinked, PrSettled, PrState, PullRequestRef, Refusal, Routing, RunError, RunRef,
+    MergesWithoutOwner, Never, PrLinked, PrSettled, PrState, PullRequestRef, Refusal, Repo, Routing, RunError, RunRef,
     StaffLimits, Unassigned, Verdict,
 };
 use co_fixtures::github::{Batch, FakeGitHub, ci_at};
