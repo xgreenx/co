@@ -690,7 +690,7 @@ impl MergeStateRaw {
     /// The open PR this one is stacked on: the one whose head is its base branch, where that is not the repository's
     /// default branch. A fork's branch of that name heads another PR.
     pub(crate) fn stacked_on(&self) -> Option<PullRequestRef> {
-        if self.state != PrState::Open || self.into_default() {
+        if self.state != PrState::Open || self.based_on_default() {
             return None;
         }
         let headed = &self.base_ref.as_ref()?.prs.nodes;
@@ -700,8 +700,8 @@ impl MergeStateRaw {
             .map(|pr| pr.url.clone())
     }
 
-    /// Whether it merges into the repository's default branch.
-    pub(crate) fn into_default(&self) -> bool {
+    /// Whether its base is the repository's default branch.
+    pub(crate) fn based_on_default(&self) -> bool {
         self.base_ref_name == self.base_repository.default_branch_ref.name
     }
 }
@@ -749,7 +749,7 @@ impl From<MergeStateRaw> for MergeState {
     fn from(raw: MergeStateRaw) -> Self {
         Self {
             stacked_on: raw.stacked_on(),
-            into_default: raw.into_default(),
+            into_default: raw.based_on_default(),
             methods: MergeMethods::from(&raw.base_repository),
             status: raw.merge_state_status,
             decision: raw.review_decision,

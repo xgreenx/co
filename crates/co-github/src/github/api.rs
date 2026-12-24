@@ -1,10 +1,9 @@
 //! The calls of `gh`: what a command prints, GitHub's REST answers with all their pages, and GraphQL.
 
 use std::collections::{BTreeMap, HashSet};
-use std::panic::resume_unwind;
 use std::thread;
 
-use co_core::{PullRequestRef, Repo, UrlPath};
+use co_core::{Joined, PullRequestRef, Repo, UrlPath};
 use serde::de::DeserializeOwned;
 
 use crate::github::error::GitHubError;
@@ -153,19 +152,17 @@ impl Api {
 
     /// The answer of [`Api::batch`] to each of `batches`, in their order, [`AT_ONCE`] of them asked together.
     fn batches<F: Fragment>(&self, batches: &[(&[PullRequestRef], Option<&AppLogin>)]) -> Vec<Result<ByPr<Option<F>>>> {
-        let together = |batches: &[(&[PullRequestRef], Option<&AppLogin>)]| {
+        let mut answers = Vec::new();
+        for together in batches.chunks(AT_ONCE) {
             thread::scope(|scope| {
-                let asked = batches
+                let asked = together
                     .iter()
                     .map(|&(batch, app)| scope.spawn(move || self.batch(batch, app)));
                 let asked: Vec<_> = asked.collect();
-                let answers = asked
-                    .into_iter()
-                    .map(|one| one.join().unwrap_or_else(|panic| resume_unwind(panic)));
-                answers.collect::<Vec<_>>()
-            })
-        };
-        batches.chunks(AT_ONCE).flat_map(together).collect()
+                answers.extend(asked.into_iter().map(Joined::joined));
+            });
+        }
+        answers
     }
 
     /// Each PR of `prs` as the `T` its fragment `F` reads as; none of a PR [`Api::pull_requests`] leaves out.
