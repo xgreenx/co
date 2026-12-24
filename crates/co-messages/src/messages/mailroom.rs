@@ -205,8 +205,7 @@ impl Mailroom {
             .mode(0o700)
             .create(folder)
             .map_err(in_folder)?;
-        let turn = File::create(folder.join(START_LOCK)).map_err(in_folder)?;
-        turn.lock().map_err(in_folder)?;
+        let turn = FileLock::open(&folder.join(START_LOCK)).map_err(in_folder)?;
         let own = LogFile::of(folder, CURRENT);
         if own.path.exists() {
             return Err(started());

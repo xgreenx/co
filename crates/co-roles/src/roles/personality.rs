@@ -17,6 +17,7 @@ use std::sync::LazyLock;
 use std::time::Duration;
 
 use co_core::{Command, CommandRunner, Env, Replace as _, RunError, StoreJson, System, pattern};
+use co_sys::FileLock;
 use globset::{GlobBuilder, GlobMatcher};
 use indexmap::IndexMap;
 use regex::Regex;
@@ -282,20 +283,6 @@ impl Object {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Checkout(pub PathBuf);
 
-/// The machine's writer lock over the cache and every checkout's exports, held until dropped.
-pub struct Lock(File);
-
-impl Drop for Lock {
-    fn drop(&mut self) {
-        if let Err(error) = self.0.unlock() {
-            tracing::warn!(
-                %error,
-                "co_roles::roles::personality::Lock::drop: the personality lock stays until its file closes"
-            );
-        }
-    }
-}
-
 impl Checkout {
     /// git's standard output with `args`, run in this checkout, as text.
     fn git(&self, args: &[&str]) -> Result<String, PersonalityError> {
@@ -317,8 +304,8 @@ impl Checkout {
         Ok(PathBuf::from(common.trim()).join("personality.git"))
     }
 
-    /// One writer at a time for the machine's cache and every checkout's exports.
-    pub fn lock(&self) -> Result<Lock, PersonalityError> {
+    /// The machine's writer lock over the cache and every checkout's exports, once no other writer has it.
+    pub fn lock(&self) -> Result<FileLock, PersonalityError> {
         let cache = self.cache()?;
         if let Some(parent) = cache.parent() {
             fs::create_dir_all(parent).map_err(PersonalityError::io(parent))?;
@@ -326,14 +313,7 @@ impl Checkout {
         let mut path = cache.into_os_string();
         path.push(".lock");
         let path = PathBuf::from(path);
-        let file = OpenOptions::new()
-            .write(true)
-            .create(true)
-            .truncate(true)
-            .open(&path)
-            .map_err(PersonalityError::io(&path))?;
-        file.lock().map_err(PersonalityError::io(&path))?;
-        Ok(Lock(file))
+        FileLock::open(&path).map_err(PersonalityError::io(&path))
     }
 
     /// The pins this checkout's tasks recorded, each with the tasks that keep it, in the list's order.

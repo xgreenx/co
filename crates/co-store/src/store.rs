@@ -28,6 +28,7 @@ use std::thread::{self, ThreadId};
 use std::time::{Duration, Instant};
 
 use co_core::{Approvals, Clock, CommandRunner, Done, Env, Fold as _, Refusal, RunError, System, SystemClock};
+use co_sys::FileLock;
 use jiff::Timestamp;
 use thiserror::Error;
 
@@ -1038,18 +1039,9 @@ impl Store {
 
     /// The lock a writer holds while it makes the store's work tree: a `flock` in the main checkout's git folder, since
     /// the store lock lives in the work tree it makes.
-    fn start_lock(&self) -> Result<File, StoreError> {
+    fn start_lock(&self) -> Result<FileLock, StoreError> {
         let path = self.common_dir()?.join("co-store-start.lock");
-        let lock = OpenOptions::new()
-            .append(true)
-            .create(true)
-            .open(&path)
-            .map_err(|source| StoreError::Io {
-                path: path.clone(),
-                source,
-            })?;
-        lock.lock().map_err(|source| StoreError::Io { path, source })?;
-        Ok(lock)
+        FileLock::open(&path).map_err(|source| StoreError::Io { path, source })
     }
 
     /// Keeps the store's folder out of the main checkout's own changes, on a line of its own.
@@ -1088,7 +1080,8 @@ impl Store {
     }
 
     /// The store lock: one writer at a time across the store, which also orders its git commits. It is a `flock`, so a
-    /// git that inherited it keeps it after its writer is killed.
+    /// git that inherited it keeps it after its writer is killed. Its file is closed and never unlocked: an unlock would
+    /// free the store under a git the writer gave up on.
     fn lock(&self) -> Result<File, StoreError> {
         let path = self.root.join(".lock");
         let lock = OpenOptions::new()
