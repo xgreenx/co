@@ -13,7 +13,7 @@ use jiff::{SignedDuration, Timestamp};
 use tungstenite::Message;
 
 use crate::made_up::{MadeUp, Reply};
-use crate::office::{FAILED, Office, POSTED, Post, attendant, heard, slack};
+use crate::office::{FAILED, Office, POSTED, Post, UNREADABLE, attendant, heard, slack};
 
 const EMPTY: Reply = Reply(200, "", r#"{"ok":true,"messages":[]}"#);
 /// What was said in the channel after its first and its second message.
@@ -181,11 +181,6 @@ fn a_limit_of_slacks_makes_nothing_be_looked_through_twice() {
 /// Break: count a right the application lacks as what every call meets, and try the place again first.
 #[test]
 fn a_place_the_application_may_not_read_holds_no_other_up() {
-    const UNREADABLE: Reply = Reply(
-        200,
-        "",
-        r#"{"ok":false,"error":"missing_scope","needed":"mpim:history"}"#,
-    );
     let (first, second, third) = (ago(60), ago(50), ago(40));
     let slack = slack(&[
         (since_in("C0GROUP", None, &first), &[UNREADABLE]),

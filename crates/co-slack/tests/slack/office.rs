@@ -67,6 +67,12 @@ const USERS: Reply = Reply(
 );
 pub(crate) const POSTED: Reply = Reply(200, "", r#"{"ok":true,"channel":"C0SHOP","ts":"1760000005.000100"}"#);
 pub(crate) const FAILED: Reply = Reply(500, "", "");
+/// A place whose history the application may not read.
+pub(crate) const UNREADABLE: Reply = Reply(
+    200,
+    "",
+    r#"{"ok":false,"error":"missing_scope","needed":"mpim:history"}"#,
+);
 pub(crate) const DELETED: Reply = Reply(200, "", r#"{"ok":true}"#);
 pub(crate) const MEMBERS: &str = "conversations.members?channel=C0SHOP&limit=200";
 pub(crate) const REPLIES: &str =

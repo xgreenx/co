@@ -227,7 +227,7 @@ impl<T: Team, M: Mind> Attendant<T, M> {
             match self.posted(&heard.spot()) {
                 Ok(None) => {}
                 Ok(Some(post)) => self.unsay(&post)?,
-                Err(error) if !error.is_general() => {
+                Err(error) if error.is_places_own() || !error.is_general() => {
                     tracing::warn!(%error, "slack: whether a forgotten message has an answer is not known");
                 }
                 Err(error) => return Err(error.into()),
@@ -484,7 +484,7 @@ impl<T: Team, M: Mind> Attendant<T, M> {
     }
 
     /// Says `news`, the piece `id`, in its task's thread. Where somebody from outside reads along now, it
-    /// goes to whoever gave the task, alone; so it does where Slack takes nothing there.
+    /// goes to whoever gave the task, alone; so it does where Slack takes nothing there or the thread may not be read.
     fn say(&self, id: NewsId, news: &TaskNews) -> Result<(), Unsettled> {
         let ChatMessage::Slack { conversation, time } = &news.thread;
         let spot = Spot {
@@ -503,7 +503,9 @@ impl<T: Team, M: Mind> Attendant<T, M> {
         };
         let said = match said {
             Err(Unsaid::Overheard) => self.slack.tell(person, &spot.mark, &utterance),
-            Err(Unsaid::Call(error)) if error.is_final() => self.slack.tell(person, &spot.mark, &utterance),
+            Err(Unsaid::Call(error)) if error.is_final() || error.is_places_own() => {
+                self.slack.tell(person, &spot.mark, &utterance)
+            }
             said => said,
         };
         match said {
