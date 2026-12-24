@@ -12,8 +12,8 @@ use co_core::{At, PrState, PullRequestRef};
 use co_fixtures::Program as _;
 use co_fixtures::github::{Answer, ScriptedGh, ci_at, opened};
 use co_github::{
-    Asked, Association, Base, ByPr, Ci, Gh, GitHub, GitHubError, GitHubReview, Head, Login, MergeStatus, Merged, Note,
-    Outcome, PostId, PullRequest, RequiredChecks, ReviewDecision, ReviewState, RollupState, Tips,
+    Asked, Association, Base, ByPr, CheckStands, Ci, Gh, GitHub, GitHubError, GitHubReview, Head, Login, MergeStatus,
+    Merged, Note, Outcome, PostId, PullRequest, RequiredChecks, ReviewDecision, ReviewState, RollupState, Tips,
 };
 use tempfile::TempDir;
 
@@ -911,12 +911,13 @@ fn ci_is_red_since_the_first_check_that_ran_and_failed() {
 }
 
 /// A made-up answer for PR 31: one machine's first try was cancelled, `lints` was cancelled once and failed once, `docs`
-/// runs, and the base's rules require `ci` and `sign-off`.
+/// runs, `tests on windows` waits for a machine, and the base's rules require `ci` and `sign-off`.
 const CANCELLED: &str = include_str!("../checks/cancelled-try.json");
 
 /// A cancelled check is told from a failed one, one that runs from both, and the rules' checks are named whether they
 /// run or not. One that started after the last failure is owed since its start. Break: drop `baseRef` from
-/// checks.graphql; count a check that also failed as cancelled; or take the time of the failed ones alone.
+/// checks.graphql; count a check that also failed as cancelled; take the time of the failed ones alone; or drop `status`
+/// from the query, and a check that waits seems to run.
 #[test]
 fn a_heads_checks_tell_the_cancelled_the_running_and_the_required() {
     let pr = reference("https://github.com/acme/site/pull/31");
@@ -924,12 +925,26 @@ fn a_heads_checks_tell_the_cancelled_the_running_and_the_required() {
     let ci = script.gh().checks(slice::from_ref(&pr)).expect("the checks")[&pr].clone();
     assert_eq!(ci.failing, ["tests on macos", "lints"]);
     assert_eq!(ci.cancelled, ["tests on macos"]);
-    assert_eq!(ci.running, ["docs"]);
-    let started = "2026-12-02T07:33:10+00:00".parse().expect("co's form of a time");
-    assert_eq!(ci.last_owed, Some(started));
+    assert_eq!(ci.running, ["tests on windows", "docs"]);
+    let at = |time: &str| -> Option<At> { Some(time.parse().expect("co's form of a time")) };
+    let stands = |name: &str| {
+        ci.checks
+            .iter()
+            .rfind(|check| check.name == name)
+            .map(|check| check.stands)
+    };
+    assert_eq!(
+        stands("tests on windows"),
+        Some(CheckStands::Waits(at("2026-12-02T07:31:20+00:00")))
+    );
+    assert_eq!(stands("docs"), Some(CheckStands::Runs(at("2026-12-02T07:33:10+00:00"))));
+    let (started, ended) = (at("2026-12-02T07:30:05+00:00"), at("2026-12-02T07:32:40+00:00"));
+    assert_eq!(stands("lints"), Some(CheckStands::Ended { started, ended }));
+    assert_eq!(ci.last_owed, at("2026-12-02T07:33:10+00:00"));
     assert_eq!(ci.required, ["ci", "sign-off"]);
     let query = script.calls()[0].last().cloned().expect("the query");
     assert!(query.contains("requiredStatusChecks { context }"), "{query}");
+    assert!(query.split_whitespace().any(|field| field == "status"), "{query}");
 }
 
 /// A made-up answer for PRs 51 to 56, whose heads each ran their checks twice; on the last two, `tests` runs anew and
