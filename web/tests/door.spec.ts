@@ -1,89 +1,202 @@
+import type { Page } from '@playwright/test'
+import type { SignInStart } from '../answers.js'
 import { expect, test } from './open.js'
 
-const CODE = { is: 'code', code: 'K7P4-Q2MX', pass: 'a'.repeat(64), until: '2099-05-04T10:00:00+00:00' } as const
+const START: SignInStart = {
+  challenge: 'AQID',
+  providers: [
+    { provider: 'mail', name: 'Mail' },
+    { provider: 'chat', name: 'Chat' },
+  ],
+}
+const UNTIL = '2099-05-04T10:00:00+00:00'
+const PASS = 'b'.repeat(64)
+const STATE = 'c'.repeat(64)
+/** Who makes the passkeys of Apple's Passwords, as a device names it. */
+const APPLE = [0xfb, 0xfc, 0x30, 0x07, 0x15, 0x4e, 0x4e, 0xcc, 0x8c, 0x0b, 0x6e, 0x02, 0x05, 0x57, 0xd7, 0xbd]
 
-// Break: ask for the code as the page loads, and a page that somebody only opened pushes a waiting browser out.
-test('a code is asked for by a press, and stays the same after a reload', async ({ company, page }) => {
-  const steps: string[] = []
+const shows = (page: Page, name: string) => page.getByRole('button', { name, exact: true })
+
+/** Gives the browser a device whose passkey signs whatever it is asked; none is there on an address without TLS. */
+async function device(page: Page) {
+  await page.addInitScript((maker) => {
+    const bytes = (...all: number[]) => new Uint8Array(all).buffer
+    const kept = { rawId: bytes(9), asked: [] as unknown[] }
+    const client = (options: { publicKey: { challenge: Uint8Array } }) => bytes(...options.publicKey.challenge)
+    const credentials = {
+      get: async (options: { publicKey: { challenge: Uint8Array; userVerification: string } }) => ({
+        rawId: kept.rawId,
+        response: {
+          clientDataJSON: client(options),
+          authenticatorData: bytes(options.publicKey.userVerification === 'required' ? 5 : 1),
+          signature: bytes(255, 254),
+        },
+      }),
+      create: async (options: { publicKey: { challenge: Uint8Array } }) => ({
+        rawId: kept.rawId,
+        response: {
+          clientDataJSON: client(options),
+          getAuthenticatorData: () => bytes(...new Array(37).fill(0), ...maker),
+          getPublicKey: () => bytes(7),
+        },
+      }),
+    }
+    Object.defineProperty(navigator, 'credentials', { value: credentials })
+  }, APPLE)
+}
+
+// Break: give the page the kinds that were shown already, and the owner shows one twice and gets no further.
+test('two kinds of proofs sign a new browser in, and the page opens by itself', async ({ company, page }) => {
+  await device(page)
+  const steps: [string, unknown][] = []
   company.inside = false
-  company.door = (step) => {
-    steps.push(step)
-    return step === 'knock' ? CODE : { is: 'waits', until: CODE.until }
+  company.door = (step, body) => {
+    if (step === 'start') return START
+    steps.push([step, body])
+    if (step === 'passkey') return { is: 'one_more', shown: ['passkey'], until: UNTIL }
+    if (step === 'leave') return { is: 'leaves', to: `http://page.test/door/back/mail?state=${STATE}&code=c-1` }
+    company.inside = true
+    return { is: 'in', press: PASS }
   }
   await company.open()
-  const ask = page.getByRole('button', { name: 'Ask for a code' })
-  await expect(ask).toBeVisible()
-  expect(steps).toEqual([])
-  await ask.click()
-  await expect(page.getByText(CODE.code)).toBeVisible()
-  await page.reload()
-  await expect(page.getByText(CODE.code)).toBeVisible()
-  expect(steps.filter((step) => step === 'knock')).toHaveLength(1)
+  await shows(page, 'Passkey').click()
+  await expect(page.getByRole('heading', { name: 'One more' })).toBeVisible()
+  await expect(shows(page, 'Passkey')).toHaveCount(0)
+  await shows(page, 'Mail').click()
+  await expect(page.getByRole('navigation', { name: 'Views' })).toBeVisible()
+  expect(steps).toEqual([
+    ['passkey', { number: 'CQ', told: { client: 'AQID', device: 'BQ' }, signature: '__4' }],
+    ['leave', { provider: 'mail', errand: 'sign_in' }],
+    ['back', { state: STATE, code: 'c-1' }],
+  ])
+  expect(new URL(page.url()).pathname).toBe('/')
+  expect(await page.evaluate(() => [localStorage.getItem('press'), sessionStorage.length])).toEqual([PASS, 0])
 })
 
-// Break: keep the pass of the code, and it lies in the browser beside the one that took its place.
-test('the page opens by itself once the browser is let in, with the pass for presses alone', async ({ company, page }) => {
-  let typed = false
-  const passes = new Set<string | null>()
+// Break: ask the server for what a passkey signs once the button is clicked, and Safari offers none: the click is over.
+test('a passkey is offered with the click, without another question', async ({ company, page }) => {
+  await device(page)
   company.inside = false
-  company.door = (step, pass) => {
-    if (step === 'knock') return CODE
-    passes.add(pass)
-    if (!typed) return { is: 'waits', until: CODE.until }
-    company.inside = true
-    return { is: 'in', name: 'Safari at home', press: 'b'.repeat(64) }
+  let open = true
+  company.door = (step) => (step === 'start' ? (open ? START : undefined) : { is: 'one_more', shown: ['passkey'], until: UNTIL })
+  await company.open()
+  await expect(shows(page, 'Passkey')).toBeVisible()
+  open = false
+  const sent = page.waitForRequest('**/door/passkey')
+  await shows(page, 'Passkey').click()
+  await sent
+})
+
+// Break: send the code on first, and it stands in the address, and in the browser's history, while the answer is out.
+test('the code of a provider leaves the address before anybody is asked', async ({ company, page }) => {
+  company.inside = false
+  let at = ''
+  company.door = (step) => {
+    if (step !== 'back') return START
+    at = page.url()
+    return undefined
   }
-  await company.open('/#waits')
-  await page.getByRole('button', { name: 'Ask for a code' }).click()
-  await expect(page.getByText(CODE.code)).toBeVisible()
+  await company.open(`/door/back/mail?state=${STATE}&code=c-1`)
+  await expect(page.getByText('That did not sign you in.')).toBeVisible()
+  await expect(shows(page, 'Mail')).toBeEnabled()
+  expect(at).toBe('http://page.test/')
+  await page.reload()
+  await expect(page.getByRole('heading', { name: 'Sign in' })).toBeVisible()
+})
+
+// Break: leave out what an account is called, or where the passkey lies, and the owner types a code for a stranger's.
+test('new proofs stand beside the one code that takes them', async ({ company, page }) => {
+  await device(page)
+  company.inside = false
+  let typed = false
+  const errands: unknown[] = []
+  company.door = (step, body) => {
+    switch (step) {
+      case 'start':
+        errands.push(body)
+        return START
+      case 'new-passkey':
+        expect(body).toMatchObject({ passkey: { number: 'CQ', key: 'Bw' }, told: { client: 'AQID' } })
+        return { is: 'code', code: 'K7P4-Q2MX', brought: [{ kind: 'passkey', called: null }], until: UNTIL }
+      case 'leave':
+        return { is: 'leaves', to: `http://page.test/door/back/mail?state=${STATE}&code=c-1` }
+      case 'back': {
+        const brought = [
+          { kind: 'passkey' as const, called: null },
+          { kind: { account: 'mail' }, called: 'ada@example.com' },
+        ]
+        return { is: 'code', code: 'R3T9-W8HN', brought, until: UNTIL }
+      }
+      default:
+        if (!typed) return { is: 'waits', until: UNTIL }
+        company.inside = true
+        return { is: 'in', press: PASS }
+    }
+  }
+  await company.open('/door/new')
+  await shows(page, 'Passkey').click()
+  await expect(page.getByText('K7P4-Q2MX')).toBeVisible()
+  await expect(page.getByText('A passkey in Apple’s Passwords')).toBeVisible()
+  await expect(shows(page, 'Passkey')).toHaveCount(0)
+  await shows(page, 'Mail').click()
+  await expect(page.getByText('R3T9-W8HN')).toBeVisible()
+  await expect(page.getByText('K7P4-Q2MX')).toHaveCount(0)
+  await expect(page.getByText('Mail: ada@example.com')).toBeVisible()
+  await expect(page.getByText('A passkey in Apple’s Passwords')).toBeVisible()
+  await page.reload()
+  await expect(page.getByText('R3T9-W8HN')).toBeVisible()
+  expect(new Set(errands)).toEqual(new Set(['join']))
   typed = true
   await expect(page.getByRole('navigation', { name: 'Views' })).toBeVisible()
-  await expect(page).toHaveURL(/#waits$/)
-  expect([...passes]).toEqual([CODE.pass])
-  expect(await page.evaluate(() => [localStorage.getItem('press'), sessionStorage.length])).toEqual(['b'.repeat(64), 0])
 })
 
-// Break: go on asking with a code that has run out, and the page shows one that nobody can use.
-test('a code that has run out goes, and another can be asked for', async ({ company, page }) => {
+// Break: go on showing a code that has run out, and the owner types one that nobody can use.
+test('a code that has run out goes, and new proofs can be brought again', async ({ company, page }) => {
+  await device(page)
   company.inside = false
-  company.door = (step) => (step === 'knock' ? CODE : { is: 'gone' })
-  await company.open()
-  await page.getByRole('button', { name: 'Ask for a code' }).click()
-  await expect(page.getByRole('button', { name: 'Ask for another code' })).toBeVisible()
-  await expect(page.getByText(CODE.code)).toHaveCount(0)
+  company.door = (step) => {
+    if (step === 'start') return START
+    if (step === 'joins') return { is: 'gone' }
+    return { is: 'code', code: 'K7P4-Q2MX', brought: [{ kind: 'passkey', called: null }], until: UNTIL }
+  }
+  await company.open('/door/new')
+  await shows(page, 'Passkey').click()
+  await expect(page.getByText('That code has run out')).toBeVisible()
+  await expect(shows(page, 'Passkey')).toBeEnabled()
+  await expect(page.getByText('K7P4-Q2MX')).toHaveCount(0)
 })
 
 test('a browser without an answer can ask again', async ({ company, page }) => {
   company.inside = false
   await company.open()
-  await page.getByRole('button', { name: 'Ask for a code' }).click()
-  const again = page.getByRole('button', { name: 'Ask again' })
+  const again = shows(page, 'Ask again')
   await expect(again).toBeVisible()
-  company.door = () => CODE
+  company.door = () => START
   await again.click()
-  await expect(page.getByText(CODE.code)).toBeVisible()
+  await expect(shows(page, 'Chat')).toBeVisible()
 })
 
-// Break: leave the page as it stands, and a browser that was taken out goes on showing what it read.
-test('a browser that is taken out sees the door at its next question', async ({ company, page }) => {
+// Break: leave the page as it stands, and a browser whose sign-in ended goes on showing what it read.
+test('a browser whose sign-in ended sees the door at its next question', async ({ company, page }) => {
   await company.open()
   await expect(page.getByRole('navigation', { name: 'Views' })).toBeVisible()
   company.inside = false
+  company.door = () => START
   company.move('store')
-  await expect(page.getByRole('button', { name: 'Ask for a code' })).toBeVisible()
+  await expect(shows(page, 'Passkey')).toBeVisible()
 })
 
 // Break: load the page anew instead, and a browser that lost its pass for presses never gets another.
-test('a browser without its pass for presses is let in anew', async ({ company, page }) => {
-  company.door = (step) =>
-    step === 'knock' ? CODE : { is: 'in', name: 'Safari at home', press: company.pass }
+test('a browser without its pass for presses signs in anew', async ({ company, page }) => {
+  await device(page)
+  company.door = (step) => (step === 'start' ? START : { is: 'in', press: company.pass })
   await company.open()
   await page.evaluate(async () => {
     localStorage.removeItem('press')
     const { press } = await import('/source.js' as string)
     await press({ item: 1, mark: 'a' }).catch(() => {})
   })
-  await page.getByRole('button', { name: 'Ask for a code' }).click()
+  await shows(page, 'Passkey').click()
   await expect(page.getByRole('navigation', { name: 'Views' })).toBeVisible()
   expect(company.sent).toEqual([])
   expect(new URL(page.url()).pathname).toBe('/')

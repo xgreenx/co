@@ -1,7 +1,7 @@
 // The page of all that waits on the owner: each opens where it stands.
 
-import { called, el, moment, once, redraw } from './dom.js'
-import { waiting, whole } from './waiting.js'
+import { called, el, moment, once, swap } from './dom.js'
+import { answer, listed, whole } from './waiting.js'
 
 /** @import { Parts } from './answers.js' */
 /** @import { buttons } from './press.js' */
@@ -47,7 +47,8 @@ export function waits(view, acts, above, says) {
      * @param {string} [named] the one to open first
      */
     update(parts, named) {
-      const all = waiting(parts.waits)
+      // What is answered comes last, until the manager takes it off.
+      const all = listed(parts.waits).sort((a, b) => Number(!!a.answered) - Number(!!b.answered))
       const first = drawn.size === 0
       const hidden = parts.waits?.hidden ?? 0
       const unread = parts.waits?.unread ?? 0
@@ -56,7 +57,7 @@ export function waits(view, acts, above, says) {
         ...(unread ? [`${unread} ${unread === 1 ? 'task' : 'tasks'} can’t be read, so more may wait.`] : []),
       ]
       note.textContent = parts.waits
-        ? missing.join(' ') || (all.length ? '' : 'Nothing waits on you.')
+        ? missing.join(' ') || (all.some(({ answered }) => !answered) ? '' : 'Nothing waits on you.')
         : parts.waits === null
           ? 'What waits on you has no answer now.'
           : 'Reading what waits on you\u2026'
@@ -71,12 +72,10 @@ export function waits(view, acts, above, says) {
         const { item, what, task, body } = drawn.get(wait.key) ?? make(wait.key)
         what.textContent = wait.what
         const its = parts.tasks?.tasks.find((one) => one.id === wait.task)
-        task.textContent = its ? called(its) : ''
-        const fresh = el('div', '', ...whole(wait, parts, wait.n === undefined ? undefined : acts.of(wait.n, item.open)), ...says.wait(wait))
-        // The same words stay as they are. The press button keeps the keyboard when its words change: it takes no held key.
-        if (!fresh.isEqualNode(body)) {
-          redraw(body, () => body.replaceChildren(...fresh.childNodes), (had) => (had.matches('.press') ? body.querySelector('button.press') : null) ?? item.querySelector('summary'))
-        }
+        task.textContent = [...(its ? [called(its)] : []), ...(wait.answered ? ['answered'] : [])].join(' · ')
+        item.classList.toggle('answered', !!wait.answered)
+        const fresh = el('div', '', ...answer(wait), ...whole(wait, parts, wait.n === undefined ? undefined : acts.of(wait.n, item.open)), ...says.wait(wait))
+        swap(body, fresh, item.querySelector('summary'))
         if (place.children[i] !== item) place.insertBefore(item, place.children[i] ?? null)
         if (first && (named && keys.has(named) ? wait.key === named : i === 0)) item.open = true
       })

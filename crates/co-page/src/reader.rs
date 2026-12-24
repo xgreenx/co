@@ -2,7 +2,7 @@
 
 use std::sync::Arc;
 
-use co_core::{Line, MemberName, PageScreen, Refusal, Repo, Screens};
+use co_core::{Line, MemberName, PageScreen, Refusal, Repo, Screens, TaskId};
 use co_messages::members::{KeptStaff, Members};
 use co_store::roster::Directory;
 use co_store::task::Task;
@@ -22,6 +22,21 @@ impl Reader {
         // Outside a read of the staff, which the judge itself reads.
         let screen = screens.screen()?;
         Ok(Reader { screen, directory })
+    }
+
+    /// Refuses an ask of `route` for `task`, whose title is `title`, where the page never shows it: in the words for one
+    /// that does not exist, which has no title.
+    pub(crate) fn may_show(
+        &self,
+        route: &str,
+        task: &TaskId,
+        title: Option<&str>,
+        repos: &[Repo],
+    ) -> Result<(), Refusal> {
+        match title {
+            Some(title) if !self.screen.names([task.as_str(), title], repos) => Ok(()),
+            Some(_) | None => Err(Refusal::new(format!("{route}: no task {task}"))),
+        }
     }
 
     /// The name of the member with session `session`, one that left too.

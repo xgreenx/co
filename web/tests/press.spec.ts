@@ -199,11 +199,126 @@ test('each stand says itself, and a failed one can be pressed again', async ({ c
   await expect(open(page)).toContainText('It runs.')
 })
 
-test('the card at a task leads to the button on the list', async ({ company, page }) => {
+test('a held merge has its button, grey, with who holds it and why, until the hold is lifted', async ({ company, page }, info) => {
+  const free = ready(company)
+  const by = [{ by: 'lead-1', since: AT, reason: ['The index is missing.', 'It comes today.'] }]
+  stand(company, { is: 'held', by, why: [] })
+  await company.open('/#waits/2')
+  const grey = open(page).getByRole('button', { name: 'On hold' })
+  await expect(grey).toBeDisabled()
+  await expect(button(page)).toHaveCount(0)
+  await expect(open(page)).toContainText(/lead-1 holds it since .*The index is missing\.It comes today\./)
+  await expect(open(page)).not.toContainText('This stops it too')
+  await page.screenshot({ path: info.outputPath('held.png') })
+  stand(company, { is: 'held', by, why: ['A check is red.'] })
+  await expect(open(page)).toContainText('This stops it tooA check is red.')
+  stand(company, { is: 'ready', ...free })
+  await expect(button(page)).toBeEnabled()
+  await expect(grey).toHaveCount(0)
+})
+
+test('a held merge stands on the card with its grey button and why, and a line without room is left out whole', async ({ company, page }, info) => {
+  await page.setViewportSize({ width: 360, height: 560 })
+  const { first } = two(company)
+  first.stand = { is: 'held', by: [{ by: 'lead-1', since: AT, reason: ['The index is missing, so the first read of each shop would take minutes.', 'It comes today.'] }], why: [] }
+  await company.open('/#task/T-0001')
+  const card = page.locator('#card')
+  await expect(card.locator('.needs').getByRole('button', { name: 'On hold' })).toBeDisabled()
+  await expect(card.locator('.needs')).toContainText('It comes today.')
+  await expect(card.locator('.needs').getByRole('link', { name: 'acme/site#12' })).toBeInViewport({ ratio: 1 })
+  await page.screenshot({ path: info.outputPath('held.png') })
+  const cut = await card.locator('.status .some').evaluate((list) => [...list.children].some((line) => {
+    const [all, one] = [list.getBoundingClientRect(), line.getBoundingClientRect()]
+    return one.left < all.right && one.bottom > all.bottom + 1
+  }))
+  expect(cut).toBe(false)
+})
+
+test('a button on the page of what waits acts at once and tells there what became of it', async ({ company, page }, info) => {
+  company.press = () => pressed
   await company.open('/#task/T-0001')
   const card = page.getByRole('dialog', { name: 'Garden shop' })
-  await expect(card.locator('.press')).toHaveCount(0)
-  await card.getByRole('link', { name: 'Its button is on the list' }).click()
-  await expect(card).toBeHidden()
-  await expect(button(page)).toBeVisible()
+  await card.getByRole('button', { name: 'Open Needs you' }).click({ position: { x: 20, y: 12 } })
+  const ask = card.locator('.ask', { hasText: 'Merge the calendar' })
+  const all = ask.locator('details')
+  await expect(ask.locator('.press')).toBeVisible()
+  await expect(all.locator('dl')).toBeHidden()
+  await all.locator('summary').click()
+  for (const { name, text } of ready(company).shown.facts) await expect(all.locator('dl')).toContainText(name + text)
+  await page.screenshot({ path: info.outputPath('ask.png') })
+  await ask.locator('.press').dblclick()
+  await expect(ask).toContainText('It runs.')
+  await expect(ask.locator('.press')).toHaveCount(0)
+  await expect(all).toHaveAttribute('open')
+  expect(company.sent).toEqual([{ send: 'press', item: 2, mark: '5f1c' }])
+  stand(company, { is: 'done', at: AT, link: 'https://github.com/acme/site/pull/12' })
+  await expect(ask.getByRole('heading', { name: /^Done, / })).toBeVisible()
+})
+
+test('what changed while a card was open is marked on it, whatever the list showed', async ({ company, page }) => {
+  await company.open('/#waits/2')
+  await expect(button(page)).toHaveText('Merge')
+  await page.evaluate(() => { location.hash = 'task/T-0001' })
+  await page.getByRole('button', { name: 'Open Needs you' }).click({ position: { x: 20, y: 12 } })
+  const ask = page.getByRole('dialog').locator('.ask', { hasText: 'Merge the calendar' })
+  await expect(ask.locator('.press')).toBeVisible()
+  await expect(ask).not.toContainText('This changed while it was open')
+  stand(company, changed(company))
+  await expect(ask).toContainText('This changed while it was open: Commit.')
+  await expect(ask.locator('.press')).toHaveText('Merge')
+})
+
+/** The merge stands first on the card, a second one after it. */
+function two(company: Company) {
+  const waits = company.answers['page.waits']!
+  const first = merge(company)
+  const second = { ...structuredClone(first), n: 7, what: 'Merge the bill', link: 'https://github.com/acme/site/pull/14' }
+  if (second.stand?.is === 'ready') second.stand.mark = 'c3d4'
+  waits.items = [first, second]
+  return { first, second }
+}
+
+test('the red tile merges at once beside its link, then the next one takes its place', async ({ company, page }, info) => {
+  await page.clock.install({ time: '2026-05-04T12:00:00Z' })
+  two(company)
+  company.press = () => pressed
+  await company.open('/#task/T-0001')
+  const tile = page.locator('#card .needs')
+  await expect(tile).toContainText('Merge the calendar')
+  await page.clock.pauseAt('2026-05-04T12:01:00Z')
+  await expect(tile).toContainText('1 more')
+  await expect(tile.getByRole('link', { name: 'acme/site#12' })).toHaveAttribute('href', 'https://github.com/acme/site/pull/12')
+  await tile.locator('.press').click()
+  await expect(tile).toContainText('It runs.')
+  await expect(tile).toContainText('You pressed')
+  await expect(page.getByRole('button', { name: 'Chat, 1 question waits on you' })).toBeVisible()
+  await page.screenshot({ path: info.outputPath('pressed.png') })
+  await page.clock.runFor(1_600)
+  await expect(tile).toContainText('Merge the bill')
+  await expect(tile).not.toContainText('more')
+  // A press meant for the one before it falls on nothing.
+  await expect(tile.locator('.acts')).toHaveAttribute('inert')
+  await page.clock.runFor(500)
+  await tile.locator('.press').click()
+  await expect(tile).toContainText('It runs.')
+  expect(company.sent.map((sent) => sent.send === 'press' && [sent.item, sent.mark])).toEqual([[2, '5f1c'], [7, 'c3d4']])
+})
+
+test('one that is answered elsewhere gives its place to the next, which takes no press at first', async ({ company, page }) => {
+  await page.clock.install({ time: '2026-05-04T12:00:00Z' })
+  const { second } = two(company)
+  await company.open('/#task/T-0001')
+  const tile = page.locator('#card .needs')
+  await expect(tile).toContainText('Merge the calendar')
+  await page.clock.pauseAt('2026-05-04T12:01:00Z')
+  company.answers['page.waits']!.items = [second]
+  company.move('waits')
+  await expect(tile).toContainText('Merge the bill')
+  await expect(tile.locator('.acts')).toHaveAttribute('inert')
+  await page.clock.runFor(500)
+  await expect(tile.locator('.acts')).not.toHaveAttribute('inert')
+  company.answers['page.waits']!.items = []
+  company.move('waits')
+  await expect(tile).toBeHidden()
+  await expect(page.getByRole('button', { name: 'Chat', exact: true })).toBeVisible()
 })

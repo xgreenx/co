@@ -11,37 +11,45 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use co_core::daemon::{Daemon, Reply, Route, Unanswered};
-use co_core::{PageLook, Site};
+use co_core::{PageLook, SignIn, Site, Way};
 use co_messages::button::{Sent, Stand};
-use co_messages::door::{EnterRoute, Entered, Knock, KnockRoute, Knocked, Look, LookRoute, Pass};
+use co_messages::door::{
+    AnswersRoute, BringRoute, Brings, Brought, BroughtBy, Errand, Holds, Joined, Joins, JoinsRoute, Knock, LeaveRoute,
+    Leaves, Leaving, Let, Look, LookRoute, Pass, ProofKind, ProveRoute, ProvenWith, Proves, Returns, SignInStart,
+    Signed, StartRoute, Stood, Through, Trip,
+};
 use co_messages::envelope::Seq;
 use co_messages::msg::press::routes::{Became, FromBrowser, PressRoute};
 use co_messages::traffic::{Moves, Start, TrafficRoute};
 use co_messages::word::LONGEST;
 use co_page::day::{Ask, Day, DayRoute};
 use co_page::decisions::{self, Decisions, DecisionsRoute};
+use co_page::disk::{AskDisk, DiskRoute, DiskStands};
 use co_page::follow::{Follow, FollowRoute, Followed, Marks};
+use co_page::history::{self, HistoryRoute, Past};
 use co_page::look;
 use co_page::members::{Crew, MembersRoute};
 use co_page::notes::{Learned, NotesRoute};
 use co_page::roles::{RolesRoute, Setups};
+use co_page::rows::{self, Rows, RowsRoute};
 use co_page::switches::{Quiet, Switches, SwitchesRoute};
 use co_page::talk::{self, Talk, TalkRoute};
 use co_page::tasks::{Standing, TasksRoute};
 use co_page::waits::{OnOwner, WaitsRoute};
 use co_page::wishes::{Wishes, WishesRoute};
 use co_watch::versions::{Document, Failed, VersionsRoute};
-use co_web::{AtDoor, PAGES, Server};
+use co_web::{AtDoor, CONNECTIONS, PAGES, Server};
 use flate2::read::GzDecoder;
 use regex::Regex;
 use serde_json::value::RawValue;
 use tempfile::TempDir;
 
-/// The door of a daemon that lets one browser in, and keeps each look of it.
+/// The door of a daemon where one browser is signed in, and that keeps each look of it.
 #[derive(Clone, Default)]
 struct Door {
     shut: Arc<AtomicBool>,
     silent: Arc<AtomicBool>,
+    closed: Arc<AtomicBool>,
     looks: Arc<Mutex<Vec<Look>>>,
 }
 
@@ -51,7 +59,7 @@ impl Door {
         "a".repeat(64).try_into().expect("a pass")
     }
 
-    /// Takes the browser out.
+    /// Ends the sign-in of the browser.
     fn shut(&self) {
         self.shut.store(true, Ordering::SeqCst);
     }
@@ -67,11 +75,37 @@ impl Door {
         self.silent.store(true, Ordering::SeqCst);
     }
 
+    /// Closes the page to the internet.
+    fn closes(&self) {
+        self.closed.store(true, Ordering::SeqCst);
+    }
+
+    /// The answer to one of the door's own routes; none to any other.
+    fn takes(&self, route: &str, ask: &RawValue) -> Option<Result<Box<RawValue>, Unanswered>> {
+        match route {
+            LookRoute::NAME => Some(self.answer(ask)),
+            AnswersRoute::NAME => Some(self.answers(ask)),
+            _ => None,
+        }
+    }
+
+    fn answers(&self, ask: &RawValue) -> Result<Box<RawValue>, Unanswered> {
+        let Through { way, ask: () } = serde_json::from_str(ask.get()).expect("the route's own ask");
+        assert_eq!(way, Way::Internet, "the inner door is never closed");
+        let reply = match self.closed.load(Ordering::SeqCst) {
+            true => Reply::Refused("the page is closed".to_owned()),
+            false => Reply::Answer(()),
+        };
+        Ok(RawValue::from_string(
+            serde_json::to_string(&reply).expect("a reply is JSON"),
+        )?)
+    }
+
     fn answer(&self, ask: &RawValue) -> Result<Box<RawValue>, Unanswered> {
         if self.silent.load(Ordering::SeqCst) {
             return Err(Unanswered::NotRunning);
         }
-        let look: Look = serde_json::from_str(ask.get()).expect("the route's own ask");
+        let Through { ask: look, .. }: Through<Look> = serde_json::from_str(ask.get()).expect("the route's own ask");
         let inside = look.pass == Door::pass() && !self.shut.load(Ordering::SeqCst);
         self.looks.lock().expect("the looks").push(look);
         let name = inside.then(|| "Safari at home".parse().expect("a name"));
@@ -106,12 +140,21 @@ impl Company {
         };
         asked.into_iter().map(of).collect()
     }
+
+    /// What browsers asked of a route since the last call, each by `way`.
+    fn asked_by<R: Route<Ask = Through<A>>, A>(&self, way: Way) -> Vec<A> {
+        let own = |through: Through<A>| {
+            assert_eq!(through.way, way);
+            through.ask
+        };
+        self.asked::<R>().into_iter().map(own).collect()
+    }
 }
 
 impl Daemon for Company {
     fn ask_line(&self, route: &str, ask: &RawValue, _: Duration) -> Result<Box<RawValue>, Unanswered> {
-        if route == LookRoute::NAME {
-            return self.door.answer(ask);
+        if let Some(answer) = self.door.takes(route, ask) {
+            return answer;
         }
         let mut asked = self.asked.lock().expect("the asks");
         asked.push((route.to_owned(), ask.get().to_owned()));
@@ -165,8 +208,8 @@ struct Breaks {
 
 impl Daemon for Breaks {
     fn ask_line(&self, route: &str, ask: &RawValue, _: Duration) -> Result<Box<RawValue>, Unanswered> {
-        if route == LookRoute::NAME {
-            return self.door.answer(ask);
+        if let Some(answer) = self.door.takes(route, ask) {
+            return answer;
         }
         let waited = self.waits.fetch_add(1, Ordering::Relaxed);
         assert!(waited >= PAGES, "the test breaks this ask");
@@ -186,6 +229,7 @@ fn marks(moves: u64) -> Marks {
         prs: 0,
         unnamed: 1,
         quiet: 0,
+        disk: 0,
         deploys: 0,
     }
 }
@@ -193,7 +237,7 @@ fn marks(moves: u64) -> Marks {
 /// The question of a page that holds the marks after `moves` changes.
 fn follows(moves: u64) -> String {
     format!(
-        "/answers/page.follow?started=2026-05-04T09%3A00%3A00%2B00%3A00&mail=7&store={moves}&staff=0&waits=3&prs=0&unnamed=1&quiet=0&deploys=0"
+        "/answers/page.follow?started=2026-05-04T09%3A00%3A00%2B00%3A00&mail=7&store={moves}&staff=0&waits=3&prs=0&unnamed=1&quiet=0&disk=0&deploys=0"
     )
 }
 
@@ -201,7 +245,7 @@ fn follows(moves: u64) -> String {
 const OWNER: &str =
     "Host: localhost\r\nProxy-Host: page.test\r\nProxy-Login: owner@page.test\r\nX-Forwarded-For: 192.0.2.7\r\n";
 
-/// The cookie of the browser that is let in.
+/// The cookie of the browser that is signed in.
 fn cookie() -> String {
     format!("Cookie: other=1; __Host-look={}\r\n", String::from(Door::pass()))
 }
@@ -216,6 +260,8 @@ struct Page {
 struct Answered {
     status: String,
     headers: BTreeMap<String, String>,
+    /// The cookies it sets.
+    cookies: Vec<String>,
     body: String,
 }
 
@@ -224,20 +270,33 @@ impl Page {
         Page::of(Company::default())
     }
 
-    /// The page of a company.
-    fn of(company: impl Daemon + Send + Sync + 'static) -> Page {
-        let folder = tempfile::tempdir().expect("a folder");
-        let socket = folder.path().join("page.sock");
-        let listener = UnixListener::bind(&socket).expect("the socket binds");
-        let site = Site {
+    fn site() -> Site {
+        Site {
             host: "page.test".parse().expect("a host"),
             owner: "Owner@page.test".parse().expect("a login"),
             asked: "Proxy-Host".parse().expect("a header"),
             login: "Proxy-Login".parse().expect("a header"),
             outside: "Proxy-Outside".parse().expect("a header"),
-            sign_in: None,
-        };
-        thread::spawn(move || Server::new(site, company).serve(&listener));
+            sign_in: Some(SignIn {
+                new: 2,
+                known: 1,
+                providers: BTreeMap::new(),
+                internet: Some("page.test:10000".parse().expect("a host")),
+            }),
+        }
+    }
+
+    /// The page of a company, as the proxy brings browsers of the owner's own network to it.
+    fn of(company: impl Daemon + Send + Sync + 'static) -> Page {
+        Page::by(Way::Inside, company)
+    }
+
+    /// The page of a company at the door of `way`.
+    fn by(way: Way, company: impl Daemon + Send + Sync + 'static) -> Page {
+        let folder = tempfile::tempdir().expect("a folder");
+        let socket = folder.path().join("page.sock");
+        let listener = UnixListener::bind(&socket).expect("the socket binds");
+        thread::spawn(move || Server::new(Page::site(), company).serve(way, &listener));
         Page {
             socket,
             _folder: folder,
@@ -250,10 +309,14 @@ impl Page {
         let (head, body) = answer.split_once("\r\n\r\n").expect("a whole head");
         let mut lines = head.lines();
         let status = lines.next().expect("a status line").to_owned();
-        let headers = lines.filter_map(|line| line.split_once(": "));
+        let (cookies, headers): (Vec<_>, Vec<_>) = lines
+            .filter_map(|line| line.split_once(": "))
+            .partition(|(name, _)| *name == "Set-Cookie");
         Answered {
             status,
+            cookies: cookies.into_iter().map(|(_, value)| value.to_owned()).collect(),
             headers: headers
+                .into_iter()
                 .map(|(name, value)| (name.to_owned(), value.to_owned()))
                 .collect(),
             body: body.to_owned(),
@@ -458,14 +521,14 @@ fn a_question_from_another_sites_page_never_reaches_the_daemon() {
 /// Break: leave out the proxy's word, and the page opens to whoever reaches its address.
 #[test]
 fn a_request_that_the_proxy_does_not_bring_from_the_owner_gets_nothing() {
-    let company = Company::default().replies::<KnockRoute>(&Reply::Answer(knocked()));
+    let company = Company::default().replies::<StartRoute>(&Reply::Answer(begun()));
     let page = Page::of(company.clone());
     for headers in [
         "",
         "Proxy-Login: stranger@page.test\r\n",
         "Proxy-Login: owner@page.test\r\nProxy-Outside: ?1\r\n",
     ] {
-        for start in ["GET / HTTP/1.1", "GET /look.css HTTP/1.1", "POST /door/knock HTTP/1.1"] {
+        for start in ["GET / HTTP/1.1", "GET /look.css HTTP/1.1", "POST /door/start HTTP/1.1"] {
             let answer = page.send(&format!(
                 "{start}\r\nHost: localhost\r\nProxy-Host: page.test\r\n{headers}{}\r\n",
                 cookie()
@@ -477,22 +540,23 @@ fn a_request_that_the_proxy_does_not_bring_from_the_owner_gets_nothing() {
             );
         }
     }
-    assert!(company.asked::<KnockRoute>().is_empty());
+    assert!(company.asked_by::<StartRoute, _>(Way::Inside).is_empty());
     assert!(company.door.uses().is_empty());
 }
 
-/// What a browser that knocked is given.
-fn knocked() -> Knocked {
-    Knocked {
-        code: "K7P4-Q2MX".parse().expect("a code"),
-        pass: Door::pass(),
-        until: "2026-05-04T10:00:00+00:00".parse().expect("a moment"),
-    }
+/// What a page needs to ask for proofs.
+fn begun() -> SignInStart {
+    serde_json::from_str(r#"{"challenge":"AQID","providers":[{"provider":"mail","name":"Mail"}]}"#).expect("a start")
 }
 
-/// Break: answer a question before the look, and a browser that nobody let in reads what the daemon says.
+/// A pass of one digit.
+fn pass(digit: &str) -> Pass {
+    digit.repeat(64).try_into().expect("a pass")
+}
+
+/// Break: answer a question before the look, and a browser that showed nothing reads what the daemon says.
 #[test]
-fn a_browser_that_is_not_let_in_sees_the_door_alone() {
+fn a_browser_that_is_not_signed_in_sees_the_door_alone() {
     let standing = Standing {
         tasks: Vec::new(),
         unread: 0,
@@ -504,8 +568,18 @@ fn a_browser_that_is_not_let_in_sees_the_door_alone() {
     let strange = format!("__Host-look={}", "b".repeat(64));
     for cookie in ["", "look=1", "__Host-look=", "__Host-look=x", &strange] {
         let get = |path: &str| page.send(&format!("GET {path} HTTP/1.1\r\n{OWNER}Cookie: {cookie}\r\n\r\n"));
-        assert_eq!(get("/").body, door, "{cookie}");
-        assert_eq!(get("/answers/page.tasks").status, "HTTP/1.1 403 Forbidden", "{cookie}");
+        for path in ["/", "/door/new", "/door/back/mail?state=x&code=y"] {
+            assert_eq!(get(path).body, door, "{path} {cookie}");
+        }
+        for path in ["/main.js", "/map/map.js", "/none"] {
+            assert_eq!(get(path).body, door, "{path} {cookie}");
+        }
+        for path in ["/answers/page.tasks", "/answers/page.none"] {
+            assert_eq!(get(path).status, "HTTP/1.1 403 Forbidden", "{path} {cookie}");
+        }
+        for path in ["/door.js", "/door.css", "/look.css", "/dom.js"] {
+            assert_eq!(get(path).body, page.get(path).body, "{path} {cookie}");
+        }
     }
     assert!(company.asked::<TasksRoute>().is_empty());
 
@@ -514,7 +588,7 @@ fn a_browser_that_is_not_let_in_sees_the_door_alone() {
     assert_eq!(page.get("/answers/page.tasks").status, "HTTP/1.1 403 Forbidden");
 }
 
-/// Break: count each question as a use, and a page that stands open somewhere keeps its browser let in for good.
+/// Break: count each question as a use, and a page that stands open somewhere keeps its browser signed in for good.
 #[test]
 fn a_load_of_the_page_is_a_use_and_a_question_is_none() {
     let standing = Standing {
@@ -527,9 +601,11 @@ fn a_load_of_the_page_is_a_use_and_a_question_is_none() {
     page.get("/look.css");
     page.get("/answers/page.tasks");
     assert_eq!(company.door.uses(), [true, false]);
+    page.get("/main.js");
+    assert_eq!(company.door.uses(), [false]);
 }
 
-/// Break: look only as the wait begins, and a browser taken out meanwhile hears of the next change; or take a daemon that
+/// Break: look only as the wait begins, and a browser whose sign-in ended meanwhile hears of the next change; or take a daemon that
 /// starts anew for a no, and its page goes to a door that nobody opens.
 #[test]
 fn a_wait_ends_with_another_look() {
@@ -550,15 +626,36 @@ fn a_wait_ends_with_another_look() {
     }
 }
 
+/// A public key on the curve secp256r1, as a browser writes one: the curve's own base point.
+const KEY: &str = "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEaxfR8uEsQkf4vOblY6RA8ncDfYEt6zOg9KE5RdiYwpZP40Li_hp_m47n60p8D54WK84zV2sxXs7LtkBoN79R9Q";
+
 /// What the browsers send of themselves.
 const SAFARI: &str = "User-Agent: Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.0 Safari/605.1.15\r\n";
 const CHROME: &str = "User-Agent: Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/143.0.0.0 Safari/537.36\r\n";
 
+/// Where the browser stands after a step at the door.
+fn at_door(answer: &Answered) -> AtDoor {
+    serde_json::from_str(&answer.body).unwrap_or_else(|e| panic!("{} {}: {e}", answer.status, answer.body))
+}
+
+/// The cookie `name` that a browser keeps for `seconds`.
+fn keeps(name: &str, value: &str, seconds: u32) -> String {
+    format!("__Host-{name}={value}; Path=/; Max-Age={seconds}; Secure; HttpOnly; SameSite=Lax")
+}
+
 /// Break: take the browser's name from `User-Agent` alone, and Brave passes for Chrome, or Chrome for Safari.
 #[test]
-fn a_browser_that_knocks_is_named_and_gets_a_code() {
-    let company = Company::default().replies::<KnockRoute>(&Reply::Answer(knocked()));
+fn a_browser_at_the_door_is_named_by_what_it_sends() {
+    let until = "2026-05-04T10:00:00+00:00".parse().expect("a moment");
+    let shown = BTreeSet::from([ProofKind::Passkey]);
+    let more = Stood::OneMore {
+        halfway: pass("b"),
+        shown: shown.clone(),
+        until,
+    };
+    let company = Company::default().replies::<ProveRoute>(&Reply::Answer(more));
     let page = Page::of(company.clone());
+    let signed = r#"{"number":"CQ","told":{"client":"AQID","device":"BQ"},"signature":"__4"}"#;
     let brave = format!("{CHROME}Sec-CH-UA: \"Brave\";v=\"143\", \"Chromium\";v=\"143\"\r\n");
     let chrome = format!("{CHROME}Sec-CH-UA: \"Google Chrome\";v=\"143\", \"Chromium\";v=\"143\"\r\n");
     let posing = format!("{SAFARI}Sec-CH-UA: \"Google Chrome\";v=\"143\", \"Chromium\";v=\"143\"\r\n");
@@ -573,70 +670,197 @@ fn a_browser_that_knocks_is_named_and_gets_a_code() {
         ),
         ("", "A browser, unknown system"),
     ] {
-        let answer = page.post("/door/knock", headers, "");
-        assert_eq!(answer.status, "HTTP/1.1 200 OK", "{name}");
-        assert!(!answer.headers.contains_key("Set-Cookie"), "{name}");
-        assert_eq!(at_door(&answer), AtDoor::Code(knocked()), "{name}");
-        let knock = Knock {
-            device: "192.0.2.7".parse().expect("a device"),
-            browser: name.parse().expect("a browser"),
+        let answer = page.post("/door/passkey", headers, signed);
+        let shown = shown.clone();
+        assert_eq!(at_door(&answer), AtDoor::OneMore { shown, until }, "{name}");
+        assert_eq!(
+            answer.cookies,
+            [keeps("halfway", &"b".repeat(64), 600), keeps("trip", "", 0)]
+        );
+        let proves = Proves {
+            knock: Knock {
+                device: "192.0.2.7".parse().expect("a device"),
+                browser: name.parse().expect("a browser"),
+            },
+            holds: Holds::default(),
+            with: ProvenWith::Passkey(serde_json::from_str::<Signed>(signed).expect("a signature")),
         };
-        assert_eq!(company.asked::<KnockRoute>(), [knock]);
+        assert_eq!(company.asked_by::<ProveRoute, _>(Way::Inside), [proves]);
     }
 }
 
-/// The answer of the door.
-fn at_door(answer: &Answered) -> AtDoor {
-    serde_json::from_str(&answer.body).expect("where the browser stands")
-}
-
-/// Break: hand the page the pass for looks too, and any script on it can take that pass elsewhere.
+/// Breaks: hand the page any pass but the one for presses, and a script on it can take that pass elsewhere; or keep the
+/// cookies of the way in, and the next sign-in starts with what this one left.
 #[test]
-fn a_browser_that_is_let_in_gets_a_cookie_and_the_pass_for_presses() {
-    let press: Pass = "c".repeat(64).try_into().expect("a pass");
-    let name = "Safari at home";
-    let inside = Entered::In {
-        name: name.parse().expect("a name"),
-        look: "d".repeat(64).try_into().expect("a pass"),
-        press: press.clone(),
+fn a_browser_comes_back_from_a_provider_and_signs_in() {
+    let trip = Trip {
+        provider: "mail".parse().expect("a provider"),
+        errand: Errand::SignIn,
+        state: pass("1"),
+        nonce: pass("2"),
+        verifier: pass("3"),
     };
-    let company = Company::default().replies::<EnterRoute>(&Reply::Answer(inside));
+    let leaves = Leaves {
+        address: "https://mail.test/auth?client_id=page".to_owned(),
+        trip: trip.clone(),
+    };
+    let passes = Let {
+        look: pass("d"),
+        press: pass("c"),
+        known: pass("e"),
+    };
+    let shown = BTreeSet::new();
+    let company = Company::default()
+        .replies::<LeaveRoute>(&Reply::Answer(leaves.clone()))
+        .replies::<ProveRoute>(&Reply::Answer(Stood::In { passes, shown }));
     let page = Page::of(company.clone());
-    let pass = serde_json::to_string(&Door::pass()).expect("a pass is JSON");
-    let answer = page.post("/door/enter", SAFARI, &pass);
-    let cookie = format!(
-        "__Host-look={}; Path=/; Max-Age=34560000; Secure; HttpOnly; SameSite=Lax",
-        "d".repeat(64)
+
+    let left = page.post("/door/leave", SAFARI, r#"{"provider":"mail","errand":"sign_in"}"#);
+    assert_eq!(at_door(&left), AtDoor::Leaves { to: leaves.address });
+    let leaving = Leaving {
+        provider: trip.provider.clone(),
+        errand: Errand::SignIn,
+    };
+    assert_eq!(company.asked_by::<LeaveRoute, _>(Way::Inside), [leaving]);
+    let [cookie] = left.cookies.as_slice() else {
+        panic!("one cookie: {:?}", left.cookies)
+    };
+    let (kept, how) = cookie.split_once(';').expect("how it is kept");
+    assert_eq!(how, " Path=/; Max-Age=600; Secure; HttpOnly; SameSite=Lax");
+    assert!(!left.body.contains(&"3".repeat(64)), "{}", left.body);
+
+    let back = format!(r#"{{"state":"{}","code":"c-1"}}"#, "1".repeat(64));
+    let holds = format!(
+        "{SAFARI}Cookie: {kept}; __Host-halfway={}; __Host-known={}\r\n",
+        "8".repeat(64),
+        "9".repeat(64)
     );
-    assert_eq!(answer.headers["Set-Cookie"], cookie);
-    assert!(!answer.body.contains(&"d".repeat(64)));
-    let name = name.parse().expect("a name");
-    assert_eq!(at_door(&answer), AtDoor::In { name, press });
-    assert_eq!(company.asked::<EnterRoute>(), [Door::pass()]);
-
-    for body in ["", "\"x\"", "{}", &format!("{pass}{}", " ".repeat(1024))] {
-        let answer = page.post("/door/enter", SAFARI, body);
-        assert_eq!(answer.status, "HTTP/1.1 400 Bad Request", "{body}");
+    let signed_in = page.post("/door/back", &holds, &back);
+    assert_eq!(at_door(&signed_in), AtDoor::In { press: pass("c") });
+    let set = [
+        keeps("look", &"d".repeat(64), 34_560_000),
+        keeps("known", &"e".repeat(64), 34_560_000),
+        keeps("halfway", "", 0),
+        keeps("joining", "", 0),
+        keeps("trip", "", 0),
+    ];
+    assert_eq!(signed_in.cookies, set);
+    for secret in ["d", "e"] {
+        assert!(!signed_in.body.contains(&secret.repeat(64)), "{}", signed_in.body);
     }
-    assert!(company.asked::<EnterRoute>().is_empty());
+    let proves = Proves {
+        knock: safari(),
+        holds: Holds {
+            halfway: Some(pass("8")),
+            known: Some(pass("9")),
+        },
+        with: ProvenWith::Account(Returns {
+            trip,
+            state: pass("1"),
+            code: "c-1".to_owned().try_into().expect("a code"),
+        }),
+    };
+    assert_eq!(company.asked_by::<ProveRoute, _>(Way::Inside), [proves]);
 
-    let until = knocked().until;
-    for (stands, told) in [
-        (Entered::Waits { until }, AtDoor::Waits { until }),
-        (Entered::Gone, AtDoor::Gone),
+    for (headers, body) in [
+        (SAFARI, back.as_str()),
+        ("Cookie: __Host-trip=e30\r\n", &back),
+        ("Cookie: __Host-trip=%\r\n", &back),
+        (&holds, ""),
+        (&holds, r#"{"state":"x","code":"c-1"}"#),
     ] {
-        let page = Page::of(Company::default().replies::<EnterRoute>(&Reply::Answer(stands)));
-        let answer = page.post("/door/enter", SAFARI, &pass);
-        assert!(!answer.headers.contains_key("Set-Cookie"), "{told:?}");
-        assert_eq!(at_door(&answer), told);
+        let answer = page.post("/door/back", headers, body);
+        assert_eq!(answer.status, "HTTP/1.1 400 Bad Request", "{headers} {body}");
+        assert!(answer.cookies.is_empty());
+    }
+    // The head alone: the server answers a body that is too long before it reads it.
+    let own = "Origin: https://page.test\r\nSec-Fetch-Site: same-origin\r\n";
+    let long = page.send(&format!(
+        "POST /door/back HTTP/1.1\r\n{OWNER}{own}{holds}Content-Length: 4097\r\n\r\n"
+    ));
+    assert_eq!(long.status, "HTTP/1.1 400 Bad Request");
+    assert!(company.asked_by::<ProveRoute, _>(Way::Inside).is_empty());
+}
+
+fn safari() -> Knock {
+    Knock {
+        device: "192.0.2.7".parse().expect("a device"),
+        browser: "Safari, Mac".parse().expect("a browser"),
     }
 }
 
-/// Break: take a missing `Origin` or `Sec-Fetch-Site` for the page's own, and another site's page knocks.
+/// Break: answer the page with the pass that the code is worth, and a script on it signs another browser in.
+#[test]
+fn a_browser_brings_new_proofs_and_waits_for_their_code() {
+    let until = "2026-05-04T10:00:00+00:00".parse().expect("a moment");
+    let brought = vec![Brought {
+        kind: ProofKind::Passkey,
+        called: None,
+    }];
+    let joined = Joined {
+        code: "K7P4-Q2MX".parse().expect("a code"),
+        pass: pass("5"),
+        brought: brought.clone(),
+        until,
+    };
+    let code = AtDoor::Code {
+        code: joined.code.clone(),
+        brought,
+        until,
+    };
+    let made = r#"{"passkey":{"number":"CQ","key":"KEY"},"told":{"client":"AQID","device":"BQ"}}"#.replace("KEY", KEY);
+    let with = BroughtBy::Passkey(serde_json::from_str(&made).expect("a passkey"));
+    let company = Company::default().replies::<BringRoute>(&Reply::Answer(joined));
+    let page = Page::of(company.clone());
+    let answer = page.post("/door/new-passkey", SAFARI, &made);
+    assert_eq!(at_door(&answer), code);
+    let joining = keeps("joining", &"5".repeat(64), 600);
+    assert_eq!(answer.cookies, [joining, keeps("trip", "", 0)]);
+    assert!(!answer.body.contains(&"5".repeat(64)), "{}", answer.body);
+    let holds = format!("{SAFARI}Cookie: __Host-joining={}\r\n", "5".repeat(64));
+    page.post("/door/new-passkey", &holds, &made);
+    let brings = |pass| Brings {
+        knock: safari(),
+        pass,
+        with: with.clone(),
+    };
+    assert_eq!(
+        company.asked_by::<BringRoute, _>(Way::Inside),
+        [brings(None), brings(Some(pass("5")))]
+    );
+
+    let passes = Let {
+        look: pass("d"),
+        press: pass("c"),
+        known: pass("e"),
+    };
+    for (joins, told, set) in [
+        (Joins::Waits { until }, AtDoor::Waits { until }, 0),
+        (Joins::In { passes }, AtDoor::In { press: pass("c") }, 5),
+        (Joins::Gone, AtDoor::Gone, 1),
+    ] {
+        let company = Company::default().replies::<JoinsRoute>(&Reply::Answer(joins));
+        let page = Page::of(company.clone());
+        let answer = page.post("/door/joins", &holds, "");
+        assert_eq!((at_door(&answer), answer.cookies.len()), (told, set));
+        assert_eq!(company.asked_by::<JoinsRoute, _>(Way::Inside), [pass("5")]);
+        assert_eq!(at_door(&page.post("/door/joins", SAFARI, "")), AtDoor::Gone);
+        assert!(company.asked_by::<JoinsRoute, _>(Way::Inside).is_empty());
+    }
+}
+
+/// Break: take a missing `Origin` or `Sec-Fetch-Site` for the page's own, and another site's page starts a sign-in.
 #[test]
 fn a_step_at_the_door_comes_from_a_page_of_this_site_alone() {
-    let company = Company::default().replies::<KnockRoute>(&Reply::Answer(knocked()));
+    let company = Company::default().replies::<StartRoute>(&Reply::Answer(begun()));
     let page = Page::of(company.clone());
+    let answer = page.post("/door/start", SAFARI, r#""join""#);
+    assert_eq!(
+        serde_json::from_str::<SignInStart>(&answer.body).expect("a start"),
+        begun()
+    );
+    assert_eq!(company.asked_by::<StartRoute, _>(Way::Inside), [Errand::Join]);
+    assert_eq!(page.post("/door/none", SAFARI, "").status, "HTTP/1.1 404 Not Found");
     for from in [
         "",
         "Origin: https://page.test\r\n",
@@ -647,10 +871,10 @@ fn a_step_at_the_door_comes_from_a_page_of_this_site_alone() {
         "Origin: https://page.test\r\nSec-Fetch-Site: same-site\r\n",
         "Origin: https://stranger.test\r\nSec-Fetch-Site: cross-site\r\n",
     ] {
-        let request = format!("POST /door/knock HTTP/1.1\r\n{OWNER}{SAFARI}{from}Content-Length: 0\r\n\r\n");
+        let request = format!("POST /door/start HTTP/1.1\r\n{OWNER}{SAFARI}{from}Content-Length: 9\r\n\r\n\"sign_in\"");
         assert_eq!(page.send(&request).status, "HTTP/1.1 403 Forbidden", "{from}");
     }
-    assert!(company.asked::<KnockRoute>().is_empty());
+    assert!(company.asked_by::<StartRoute, _>(Way::Inside).is_empty());
 }
 
 /// Breaks: take the cookie for the pass, and what the browser sends of itself presses; answer a press that the daemon
@@ -680,7 +904,7 @@ fn a_press_brings_its_own_pass_and_the_daemon_says_whether_it_is_good() {
             pass: pass.clone().try_into().expect("a pass"),
             sent: serde_json::from_str::<Sent>(body).expect("a press"),
         };
-        assert_eq!(company.asked::<PressRoute>(), [ask]);
+        assert_eq!(company.asked_by::<PressRoute, _>(Way::Inside), [ask]);
     }
 
     let twice = format!("{own}Press-Pass: {pass}\r\n");
@@ -705,7 +929,7 @@ fn a_press_brings_its_own_pass_and_the_daemon_says_whether_it_is_good() {
         end.len()
     );
     assert_eq!(page.send(&elsewhere).status, "HTTP/1.1 403 Forbidden");
-    assert!(company.asked::<PressRoute>().is_empty());
+    assert!(company.asked_by::<PressRoute, _>(Way::Inside).is_empty());
 
     for (reply, status) in [
         (Reply::Answer(None), "403 Forbidden"),
@@ -775,14 +999,26 @@ fn a_question_reaches_the_daemon_as_the_routes_own_ask() {
         next: Some("2026-05-04T09:30:00/W-0001".parse().expect("a place")),
         hidden: 5,
     };
+    let plan = Rows { rows: Vec::new() };
+    let past = Past {
+        entries: Vec::new(),
+        next: Some(
+            "2026-05-04T09:30:00/https://github.com/acme/shop/pull/7"
+                .parse()
+                .expect("a place"),
+        ),
+        hidden: 1,
+    };
     let company = Company::default()
         .replies::<TalkRoute>(&Reply::Answer(talk.clone()))
+        .replies::<HistoryRoute>(&Reply::Answer(past.clone()))
         .replies::<SwitchesRoute>(&Reply::Answer(switches.clone()))
         .replies::<TasksRoute>(&Reply::Answer(standing.clone()))
         .replies::<WaitsRoute>(&Reply::Answer(waits.clone()))
         .replies::<MembersRoute>(&Reply::Answer(crew.clone()))
         .replies::<DayRoute>(&Reply::Answer(day.clone()))
-        .replies::<TrafficRoute>(&Reply::Answer(moves.clone()));
+        .replies::<TrafficRoute>(&Reply::Answer(moves.clone()))
+        .replies::<RowsRoute>(&Reply::Answer(plan.clone()));
     let page = Page::of(company.clone());
 
     let tasks = page.get("/answers/page.tasks");
@@ -836,6 +1072,20 @@ fn a_question_reaches_the_daemon_as_the_routes_own_ask() {
         before: talk.next,
     };
     assert_eq!(company.asked::<TalkRoute>(), [ask]);
+
+    let answer = page.get("/answers/page.rows?task=T-0001");
+    assert_eq!(serde_json::from_str::<Rows>(&answer.body).expect("the answer"), plan);
+    let task = "T-0001".parse().expect("a task");
+    assert_eq!(company.asked::<RowsRoute>(), [rows::Ask { task }]);
+
+    let place = "2026-05-04T09%3A30%3A00%2Fhttps%3A%2F%2Fgithub.com%2Facme%2Fshop%2Fpull%2F7";
+    let answer = page.get(&format!("/answers/page.history?task=T-0001&before={place}"));
+    assert_eq!(serde_json::from_str::<Past>(&answer.body).expect("the answer"), past);
+    let ask = history::Ask {
+        task: "T-0001".parse().expect("a task"),
+        before: past.next,
+    };
+    assert_eq!(company.asked::<HistoryRoute>(), [ask]);
 }
 
 /// Break: leave the route of a view out of the questions, and the view opens empty.
@@ -941,8 +1191,8 @@ fn a_question_that_does_not_fit_its_route_is_refused_without_its_words() {
         "msg.traffic",
         "msg.traffic?since=2026-05-04T09:30:00%2B00:00&after=M-000001",
         "page.follow?store=1",
-        "page.follow?started=2026-05-04T09:00:00%2B00:00&mail=7&store=-1&staff=0&waits=3&prs=0&unnamed=1&quiet=0&deploys=0",
-        "page.follow?started=2026-05-04T09:00:00%2B00:00&mail=7&store=1&staff=0&waits=3&prs=0&unnamed=1&quiet=0&deploys=0&poll=9",
+        "page.follow?started=2026-05-04T09:00:00%2B00:00&mail=7&store=-1&staff=0&waits=3&prs=0&unnamed=1&quiet=0&disk=0&deploys=0",
+        "page.follow?started=2026-05-04T09:00:00%2B00:00&mail=7&store=1&staff=0&waits=3&prs=0&unnamed=1&quiet=0&disk=0&deploys=0&poll=9",
     ] {
         let answer = page.get(&format!("/answers/{question}"));
         assert_eq!(
@@ -1069,7 +1319,7 @@ fn what_one_page_read_serves_the_others_until_something_changes() {
         page.post("/press", &cookie(), r#"{"send":"end","list":3}"#);
         assert_eq!(reads(), 0, "a sender without a pass makes nobody read again");
         page.post("/press", &own, r#"{"send":"end","list":3}"#);
-        assert_eq!(company.asked::<PressRoute>().len(), 1);
+        assert_eq!(company.asked_by::<PressRoute, _>(Way::Inside).len(), 1);
         assert_eq!(reads(), 1, "read again after the page sent something");
         reply.send(Reply::Answer(Followed::Marks(marks(2)))).expect("a reply");
         woken.join().expect("a page");
@@ -1131,4 +1381,167 @@ fn an_ask_that_panics_gives_its_place_back() {
         assert_eq!(lost, "");
     }
     assert_eq!(page.get("/answers/page.follow").status, "HTTP/1.1 200 OK");
+}
+
+/// The headers of a request that the proxy brings from the internet.
+const STRANGER: &str = "Host: localhost\r\nProxy-Host: page.test:10000\r\nX-Forwarded-For: 198.51.100.4\r\n";
+
+/// Breaks, each in turn: believe what a stranger says of itself, and a header of theirs opens the page; tell one address from
+/// another before the sign-in, and a stranger learns which files and questions the page has; or serve the owner's own
+/// address there.
+#[test]
+fn whoever_comes_over_the_internet_is_a_stranger_until_signed_in() {
+    let standing = Standing {
+        tasks: Vec::new(),
+        unread: 0,
+    };
+    let company = Company::default().replies::<TasksRoute>(&Reply::Answer(standing));
+    let page = Page::by(Way::Internet, company.clone());
+    let get = |path: &str, more: &str| page.send(&format!("GET {path} HTTP/1.1\r\n{STRANGER}{more}\r\n"));
+    let door = get("/door.html", "").body;
+    let inner = cookie();
+    for more in [
+        "",
+        "Proxy-Login: owner@page.test\r\n",
+        "Proxy-Login: owner@page.test\r\nProxy-Outside: ?1\r\n",
+        inner.as_str(),
+    ] {
+        for path in ["/", "/main.js", "/none", "/door/new", "/index.html"] {
+            let answer = get(path, more);
+            assert_eq!(
+                (answer.status.as_str(), &answer.body),
+                ("HTTP/1.1 200 OK", &door),
+                "{path} {more}"
+            );
+        }
+        for path in ["/answers/page.tasks", "/answers/page.none"] {
+            assert_eq!(get(path, more).status, "HTTP/1.1 403 Forbidden", "{path} {more}");
+        }
+    }
+    let own = page.send(&format!("GET / HTTP/1.1\r\n{OWNER}\r\n"));
+    assert_eq!((own.status.as_str(), own.body.as_str()), ("HTTP/1.1 403 Forbidden", ""));
+    assert!(company.asked::<TasksRoute>().is_empty());
+
+    let away = format!("Cookie: __Host-away-look={}\r\n", String::from(Door::pass()));
+    assert_ne!(get("/", &away).body, door);
+    assert_eq!(get("/answers/page.tasks", &away).status, "HTTP/1.1 200 OK");
+}
+
+/// Breaks, each in turn: ask whether the page is open once as the server starts, or for its answers alone; or take a daemon
+/// that does not say for one that says yes.
+#[test]
+fn a_closed_page_gives_the_internet_nothing() {
+    let company = Company::default().replies::<StartRoute>(&Reply::Answer(begun()));
+    let page = Page::by(Way::Internet, company.clone());
+    let own = "Origin: https://page.test:10000\r\nSec-Fetch-Site: same-origin\r\nContent-Length: 9\r\n";
+    let away = format!("Cookie: __Host-away-look={}\r\n", String::from(Door::pass()));
+    let start = format!("POST /door/start HTTP/1.1\r\n{STRANGER}{SAFARI}{own}\r\n\"sign_in\"");
+    let asks = [
+        start.clone(),
+        format!("GET / HTTP/1.1\r\n{STRANGER}\r\n"),
+        format!("GET /door.js HTTP/1.1\r\n{STRANGER}\r\n"),
+        format!("GET /answers/page.tasks HTTP/1.1\r\n{STRANGER}{away}\r\n"),
+    ];
+    assert_eq!(page.send(&start).status, "HTTP/1.1 200 OK");
+    assert_eq!(company.asked_by::<StartRoute, _>(Way::Internet), [Errand::SignIn]);
+    company.door.closes();
+    let inside = Page::of(company.clone());
+    for ask in asks {
+        let answer = page.send(&ask);
+        assert_eq!(
+            (answer.status.as_str(), answer.body.as_str()),
+            ("HTTP/1.1 403 Forbidden", ""),
+            "{ask}"
+        );
+    }
+    assert!(company.asked_by::<StartRoute, _>(Way::Internet).is_empty());
+    assert_eq!(inside.get("/").status, "HTTP/1.1 200 OK");
+}
+
+/// Break: set the cookies of both doors by one name, and a sign-in at one ends the browser's sign-in at the other.
+#[test]
+fn a_browser_keeps_the_cookies_of_the_two_doors_apart() {
+    let passes = Let {
+        look: pass("d"),
+        press: pass("c"),
+        known: pass("e"),
+    };
+    let shown = BTreeSet::new();
+    let company = Company::default().replies::<ProveRoute>(&Reply::Answer(Stood::In { passes, shown }));
+    let page = Page::by(Way::Internet, company.clone());
+    let signed = r#"{"number":"CQ","told":{"client":"AQID","device":"BQ"},"signature":"__4"}"#;
+    let both = format!(
+        "Cookie: __Host-known={}; __Host-away-known={}\r\n",
+        "8".repeat(64),
+        "9".repeat(64)
+    );
+    let signed_in = page.send(&format!(
+        "POST /door/passkey HTTP/1.1\r\n{STRANGER}{SAFARI}{both}Origin: https://page.test:10000\r\n\
+         Sec-Fetch-Site: same-origin\r\nContent-Length: {}\r\n\r\n{signed}",
+        signed.len()
+    ));
+    assert_eq!(at_door(&signed_in), AtDoor::In { press: pass("c") });
+    assert!(
+        signed_in
+            .cookies
+            .iter()
+            .all(|cookie| cookie.starts_with("__Host-away-")),
+        "{:?}",
+        signed_in.cookies
+    );
+    let asked = company.asked_by::<ProveRoute, _>(Way::Internet);
+    assert_eq!(asked.len(), 1);
+    assert_eq!(asked[0].holds.known, Some(pass("9")));
+}
+
+/// Break: count the connections of both doors together, and whoever holds the internet's open keeps the owner out at home.
+#[test]
+fn the_owner_s_own_network_is_served_while_the_internet_s_connections_are_held() {
+    let folder = tempfile::tempdir().expect("a folder");
+    let at = |name: &str| {
+        let socket = folder.path().join(name);
+        let listener = UnixListener::bind(&socket).expect("the socket binds");
+        (socket, listener)
+    };
+    let ((inner, inside), (outer, internet)) = (at("page.sock"), at("page-internet.sock"));
+    let server = Arc::new(Server::new(Page::site(), Company::default()));
+    for (way, listener) in [(Way::Inside, inside), (Way::Internet, internet)] {
+        let server = Arc::clone(&server);
+        thread::spawn(move || server.serve(way, &listener));
+    }
+    let held: Vec<UnixStream> = (0..CONNECTIONS)
+        .map(|_| UnixStream::connect(&outer).expect("a connection"))
+        .collect();
+    let page = Page {
+        socket: inner,
+        _folder: folder,
+    };
+    assert_eq!(page.get("/").status, "HTTP/1.1 200 OK");
+    drop(held);
+}
+
+/// Break: keep a copy of the answer, and the second press on "Look again" begins no look.
+#[test]
+fn each_ask_for_a_new_look_at_the_disk_reaches_the_daemon() {
+    let stands = DiskStands {
+        looked_at: None,
+        looking: true,
+        failed: None,
+        free: 7,
+        kinds: Vec::new(),
+        docker_off: false,
+    };
+    let company = Company::default().replies::<DiskRoute>(&Reply::Answer(stands.clone()));
+    let page = Page::of(company.clone());
+
+    for _ in 0..2 {
+        let answer = page.get("/answers/disk.look?again=true");
+        assert_eq!(
+            serde_json::from_str::<DiskStands>(&answer.body).expect("the answer"),
+            stands
+        );
+        assert_eq!(company.asked::<DiskRoute>(), [AskDisk { again: true }]);
+    }
+    page.get("/answers/disk.look");
+    assert_eq!(company.asked::<DiskRoute>(), [AskDisk { again: false }]);
 }

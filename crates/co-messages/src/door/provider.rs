@@ -2,18 +2,20 @@
 
 use std::collections::BTreeMap;
 use std::fmt;
-use std::fs::File;
+use std::fs::{DirBuilder, File};
 use std::io::{self, Read as _};
-use std::os::unix::fs::PermissionsExt as _;
-use std::path::PathBuf;
+use std::net::IpAddr;
+use std::os::unix::fs::{DirBuilderExt as _, PermissionsExt as _};
+use std::path::{Path, PathBuf};
+use std::str::FromStr;
 use std::sync::Arc;
 use std::time::Duration;
 
 use base64::Engine as _;
 use base64::engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD};
 use co_core::{
-    AccountNumber, Clock, Command, CommandRunner, Env, Identity, Lenient, Line, Provider, ProviderId, RunError,
-    SiteName,
+    AccountNumber, Clock, Command, CommandRunner, EachWay, Env, Identity, Lenient, Line, Provider, ProviderId,
+    Replace as _, RunError, SiteName, Way,
 };
 use jiff::Timestamp;
 use percent_encoding::{AsciiSet, NON_ALPHANUMERIC, utf8_percent_encode};
@@ -22,6 +24,7 @@ use sha2::{Digest as _, Sha256};
 use thiserror::Error;
 
 use crate::door::pass::Pass;
+use crate::door::turns::Turns;
 
 /// Where the page takes a browser back that comes from a provider, whose name follows. Nothing else stands below it, so
 /// no provider's name takes another address of the page.
@@ -37,7 +40,7 @@ const SLACK: Duration = Duration::from_secs(1);
 const LONGEST: u64 = 64 * 1024;
 
 /// The most bytes of a provider's secret, and of the reason it gives for a refusal.
-const LONGEST_SECRET: u64 = 1024;
+const LONGEST_SECRET: usize = 1024;
 const LONGEST_REASON: usize = 100;
 
 /// Who may read or write a file beside its account.
@@ -123,6 +126,12 @@ pub enum ProviderError {
     /// The browser left for another trip than the one it came back from.
     #[error("the browser came back from another sign-in than the one it left for")]
     State,
+    /// The page has no address for whoever comes this way.
+    #[error("the page has no address there")]
+    Nowhere,
+    /// The browser waits already, or too many others do.
+    #[error("too many sign-ins wait for an answer of their provider: try again in some seconds")]
+    Busy,
     /// The system gave no random bytes.
     #[error("no random bytes: {0}")]
     Undrawn(#[source] io::Error),
@@ -180,18 +189,25 @@ pub enum Claim {
 pub struct Providers {
     /// Who they are.
     pub all: BTreeMap<ProviderId, Provider>,
-    /// The page's host.
-    pub host: SiteName,
+    /// The page's host at each way in.
+    pub hosts: EachWay<SiteName>,
     /// The folder with the page's secret at each provider, in a file of the provider's name that no other account reads.
     pub secrets: PathBuf,
     /// What runs `curl`.
     pub runner: Arc<dyn CommandRunner + Send + Sync>,
+    /// Who waits for its answer.
+    pub turns: Turns,
     /// The time.
     pub clock: Arc<dyn Clock + Send + Sync>,
 }
 
-/// The page's secret at a provider.
-struct Secret(String);
+/// The page's secret at a provider. Nothing prints it.
+pub struct PageSecret(String);
+
+/// A text that is no provider's secret.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Error)]
+#[error("no secret: it is one word of 1 to {LONGEST_SECRET} letters, digits and marks")]
+pub struct NotASecret;
 
 /// The answer to a code, a credential in it that nothing here prints.
 #[derive(Deserialize)]
@@ -230,6 +246,43 @@ impl Code {
 impl fmt::Debug for Code {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str("Code(..)")
+    }
+}
+
+impl FromStr for PageSecret {
+    type Err = NotASecret;
+
+    /// Without the space around it, which a copy often brings.
+    fn from_str(text: &str) -> Result<PageSecret, NotASecret> {
+        let text = text.trim();
+        match (1..=LONGEST_SECRET).contains(&text.len()) && text.bytes().all(|byte| byte.is_ascii_graphic()) {
+            true => Ok(PageSecret(text.to_owned())),
+            false => Err(NotASecret),
+        }
+    }
+}
+
+impl PageSecret {
+    /// Keeps it in `folder` as the page's secret at `provider`, where this account alone reads it.
+    pub fn keep(&self, folder: &Path, provider: &ProviderId) -> io::Result<()> {
+        DirBuilder::new().recursive(true).mode(0o700).create(folder)?;
+        folder.join(provider.as_str()).replace_with(self.0.as_bytes())
+    }
+
+    /// The one that [`PageSecret::keep`] left in `folder`.
+    fn kept(folder: &Path, provider: &ProviderId) -> io::Result<PageSecret> {
+        let refused = |why: String| io::Error::new(io::ErrorKind::InvalidData, why);
+        let file = File::open(folder.join(provider.as_str()))?;
+        let found = file.metadata()?;
+        if !found.is_file() || found.permissions().mode() & OTHERS != 0 {
+            return Err(refused(
+                "its file is not one that this account alone can read".to_owned(),
+            ));
+        }
+        let mut text = String::new();
+        // One byte more, so that a longer text is refused and not cut.
+        file.take(LONGEST_SECRET as u64 + 1).read_to_string(&mut text)?;
+        text.parse().map_err(|error: NotASecret| refused(error.to_string()))
     }
 }
 
@@ -279,13 +332,14 @@ impl Providers {
         self.all.get(id).ok_or_else(|| ProviderError::Unknown(id.clone()))
     }
 
-    /// Where `provider` sends a browser back to, as it is written down there.
-    pub fn back(&self, provider: &ProviderId) -> String {
-        format!("https://{}{BACK}{}", self.host, provider.as_str())
+    /// Where `provider` sends a browser back to that came by `way`, as it is written down there.
+    pub fn back(&self, way: Way, provider: &ProviderId) -> Result<String, ProviderError> {
+        let host = self.hosts.at(way).ok_or(ProviderError::Nowhere)?;
+        Ok(format!("https://{host}{BACK}{}", provider.as_str()))
     }
 
-    /// Sends a browser to `provider`. Nothing is kept here of a browser that leaves.
-    pub fn leave(&self, id: &ProviderId, errand: Errand) -> Result<Leaves, ProviderError> {
+    /// Sends a browser that came by `way` to `provider`. Nothing is kept here of a browser that leaves.
+    pub fn leave(&self, way: Way, id: &ProviderId, errand: Errand) -> Result<Leaves, ProviderError> {
         let provider = self.provider(id)?;
         let draw = || Pass::draw().map_err(ProviderError::Undrawn);
         let trip = Trip {
@@ -303,7 +357,7 @@ impl Providers {
         let query = Fields(&[
             ("response_type", "code"),
             ("client_id", &provider.client),
-            ("redirect_uri", &self.back(id)),
+            ("redirect_uri", &self.back(way, id)?),
             ("scope", &scope),
             ("state", &String::from(trip.state.clone())),
             ("nonce", &String::from(trip.nonce.clone())),
@@ -317,33 +371,35 @@ impl Providers {
         })
     }
 
-    /// The account that the browser showed at its provider. The answer comes from the provider's own address over TLS,
-    /// which vouches for it as its signature would.
-    pub fn account(&self, back: &Returns) -> Result<Vouched, ProviderError> {
+    /// The account that the browser at `address`, which came by `way`, showed at its provider. The answer comes from the
+    /// provider's own address over TLS, which vouches for it as its signature would.
+    pub fn account(&self, way: Way, address: IpAddr, back: &Returns) -> Result<Vouched, ProviderError> {
         let Returns { trip, state, code } = back;
         let id = &trip.provider;
         let provider = self.provider(id)?;
         if trip.state != *state {
             return Err(ProviderError::State);
         }
-        let secret = self.secret(id).map_err(|source| ProviderError::Secret {
+        let secret = PageSecret::kept(&self.secrets, id).map_err(|source| ProviderError::Secret {
             provider: id.clone(),
             source,
         })?;
         let form = Fields(&[
             ("grant_type", "authorization_code"),
             ("code", &code.0),
-            ("redirect_uri", &self.back(id)),
+            ("redirect_uri", &self.back(way, id)?),
             ("client_id", &provider.client),
             ("code_verifier", &String::from(trip.verifier.clone())),
         ])
         .to_string();
+        let turn = self.turns.take(way, address).ok_or(ProviderError::Busy)?;
         let answer = self
             .asks(provider, &secret, &form)
             .map_err(|source| ProviderError::Unreached {
                 provider: id.clone(),
                 source,
             })?;
+        drop(turn);
 
         let unread = || ProviderError::Unread(id.clone());
         let token: Token = serde_json::from_slice(&answer).map_err(|_| unread())?;
@@ -379,27 +435,10 @@ impl Providers {
         })
     }
 
-    /// The page's secret at `provider`, read anew each time.
-    fn secret(&self, provider: &ProviderId) -> io::Result<Secret> {
-        let refused = |why: &str| Err(io::Error::new(io::ErrorKind::InvalidData, why));
-        let file = File::open(self.secrets.join(provider.as_str()))?;
-        let found = file.metadata()?;
-        if !found.is_file() || found.permissions().mode() & OTHERS != 0 {
-            return refused("its file is not one that this account alone can read");
-        }
-        let mut text = String::new();
-        file.take(LONGEST_SECRET).read_to_string(&mut text)?;
-        let text = text.trim_end();
-        match !text.is_empty() && text.bytes().all(|byte| byte.is_ascii_graphic()) {
-            true => Ok(Secret(text.to_owned())),
-            false => refused("its file holds no secret"),
-        }
-    }
-
     /// What `provider` answers to `form`. All of it but fixed words goes over standard input: every account of the
     /// machine reads a program's arguments. Each text in there is of letters, digits and marks that `curl` reads as they
     /// stand.
-    fn asks(&self, provider: &Provider, Secret(secret): &Secret, form: &str) -> Result<Vec<u8>, RunError> {
+    fn asks(&self, provider: &Provider, PageSecret(secret): &PageSecret, form: &str) -> Result<Vec<u8>, RunError> {
         let client = utf8_percent_encode(&provider.client, FORM);
         let login = STANDARD.encode(format!("{client}:{}", utf8_percent_encode(secret, FORM)));
         let input = format!(
