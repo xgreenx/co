@@ -231,14 +231,14 @@ pub struct Reads<'r> {
 }
 
 impl Reads<'_> {
-    /// The requests of `task` whose conflict the author was told of and that are `member`'s to mend, or all where it leads
-    /// the task.
+    /// The requests of `task` that conflict and are `member`'s to mend, or all where it leads the task; none that a
+    /// block holds up.
     fn conflicting(&self, task: &Task, member: &str, roster: &Roster) -> Vec<Conflicting> {
         let leads = task.lead(&roster.fired) == Some(member);
         let conflicts = task
             .unsettled()
             .filter_map(|url| Some((url, self.conflicts?.of(url)?, task.developer(url, &roster.fired)?)))
-            .filter(|(_, conflict, _)| !conflict.untold);
+            .filter(|(_, conflict, _)| !conflict.blocked);
         conflicts
             .filter(|(.., author)| leads || *author == member)
             .map(|(url, conflict, author)| Conflicting {

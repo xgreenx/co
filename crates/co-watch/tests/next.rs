@@ -752,7 +752,7 @@ fn only_the_queues_asks_and_owed_answers_print() {
 }
 
 /// Breaks: show them to the author alone, or to every member of the task; or take a record that does not read for one
-/// without a conflict; or list one its author has not heard of.
+/// without a conflict; or list one that a block holds up.
 #[test]
 fn a_conflict_waits_on_the_author_and_on_the_team_lead() {
     let conflict = Conflict {
@@ -761,23 +761,24 @@ fn a_conflict_waits_on_the_author_and_on_the_team_lead() {
         cause: None,
         since: "2026-12-17T10:00:00Z".parse().expect("a moment"),
         noticed: false,
+        blocked: false,
         untold: false,
     };
-    let told = |untold| {
+    let found = |blocked| {
         let request = Request {
             base: "main".to_owned(),
             head: HEAD.parse().expect("a commit"),
             draft: false,
             clean: None,
             conflict: Some(Conflict {
-                untold,
+                blocked,
                 ..conflict.clone()
             }),
         };
         Some(ConflictsTold([(URL.parse().expect("a link"), request)].into()))
     };
     let mut desk = Desk {
-        conflicts: told(false),
+        conflicts: found(false),
         ..Desk::open()
     };
     let shown = |desk: &Desk, key: &str| {
@@ -795,7 +796,7 @@ fn a_conflict_waits_on_the_author_and_on_the_team_lead() {
     );
     assert_eq!(shown(&desk, "team-lead"), shown(&desk, "developer"));
     assert_eq!(shown(&desk, "security-auditor"), []);
-    desk.conflicts = told(true);
+    desk.conflicts = found(true);
     assert_eq!(
         (shown(&desk, "developer"), shown(&desk, "team-lead")),
         (Vec::new(), Vec::new())
