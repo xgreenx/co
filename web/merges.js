@@ -2,6 +2,7 @@
 // merged by itself lately.
 
 import { commitLink, el, linked, moment, once, prLink, swap } from './dom.js'
+import { nameOf } from './named.js'
 
 /** @import { HeldRequest, MergedRequest, Merges, Parts, Refused, Switching, Switched } from './answers.js' */
 
@@ -14,7 +15,7 @@ const isOn = ({ switched }) => switched?.to === 'on'
 function last({ to, by, at }) {
   const when = moment(at)
   if (by === 'owner') return [`You turned it ${to}, ${when}.`]
-  if ('member' in by) return [`${by.member ?? 'A member'} turned it ${to}, ${when}.`]
+  if ('member' in by) return [`${by.member ? nameOf(by.member) : 'A member'} turned it ${to}, ${when}.`]
   const which = by.co ? prLink(by.co) : 'one that is kept off this page'
   return [`co turned it ${to} itself, ${when}: a merge didn’t end as it was started, `, which, '.']
 }
@@ -43,7 +44,7 @@ const line = ({ pr, by, since, reason }) =>
     '',
     el('strong', '', prLink(pr)),
     el('p', '', ...linked(reason ?? 'The reason is kept off this page; ask in the chat.')),
-    el('p', 'quiet', `Held by ${by ?? 'a member'} since ${moment(since)}`),
+    el('p', 'quiet', `Held by ${by ? nameOf(by) : 'a member'} since ${moment(since)}`),
   )
 
 /** How it ended. @param {MergedRequest} merged */
@@ -65,7 +66,7 @@ const outcome = (merged) =>
     '',
     el('strong', '', prLink(merged.pr)),
     el('p', '', ...ended(merged)),
-    ...(merged.approved.length ? [el('p', 'quiet', `Approved by ${lists.format(merged.approved)}`)] : []),
+    ...(merged.approved.length ? [el('p', 'quiet', `Approved by ${lists.format(merged.approved.map(nameOf))}`)] : []),
   )
 
 /**

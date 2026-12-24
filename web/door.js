@@ -18,7 +18,7 @@ const OUT = '/door/out'
 const ENDS = /** @type {const} */ ([
   ['here', 'Sign out here', 'This browser alone.'],
   ['all', 'Sign out everywhere', 'Every browser. What was pressed in a list starts no further item.'],
-  ['page', 'Close the page', 'Every browser, and nobody gets in over the internet until your manager opens the page again at your word.'],
+  ['page', 'Close the page', 'Every browser, and nobody gets in over the internet until you have the page opened again in your chat.'],
 ])
 /** Where every address begins that a provider sends the browser back to. */
 const BACK = '/door/back/'
@@ -38,7 +38,7 @@ const MAKERS = new Map([
 /** Said where the browser has no passkeys at all, as one inside another app. */
 const NONE_HERE = 'This browser can’t use passkeys. Open the page in Safari.'
 /** Said at `/`, where only a passkey made before gets anybody in. */
-const FIRST = 'No passkey yet? Your manager opens the page for a first one.'
+const FIRST = 'No passkey yet? Ask in your chat to have the page opened for a first one.'
 /** Where that number stands in what a device says of itself. */
 const MAKER = [37, 53]
 
@@ -130,7 +130,7 @@ async function ask(words, shown = [], { why = '', next = '' } = {}) {
     return place.replaceChildren(el('h1', '', title), ...lines, kinds(from, shown))
   }
   const closed = joins()
-    ? 'New proofs are taken for ten minutes after your manager opened the page for them.'
+    ? 'New proofs are taken for ten minutes after you had the page opened for them.'
     : 'The page can’t sign anybody in right now.'
   place.replaceChildren(el('h1', '', 'No answer now'), el('p', 'quiet', closed), button('Ask again', () => ask(words, shown, { why, next })))
 }
@@ -220,10 +220,10 @@ async function wait({ code, brought, until }) {
   const from = await start()
   if (mine !== turn) return
   place.replaceChildren(
-    el('h1', '', 'Type this code to your manager'),
+    el('h1', '', 'Type this code in the chat where you had the page opened'),
     el('p', 'code', code),
     el('ul', '', ...brought.map((one) => el('li', '', named(one, from)))),
-    el('p', 'quiet', `It stands for exactly these: type it only if each is yours. By hand, in your own chat with them, until ${clock(new Date(until))}; a pasted code does not count. This page then opens by itself.`),
+    el('p', 'quiet', `It stands for exactly these: type it only if each is yours. By hand, until ${clock(new Date(until))}; a pasted code does not count. This page then opens by itself.`),
     ...(from ? [el('p', 'quiet', 'Or bring one more first, which gives a new code:'), kinds(from, brought.map(({ kind }) => kind))] : []),
   )
   for (;;) {

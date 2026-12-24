@@ -13,6 +13,7 @@ mod members;
 mod merges;
 mod notes;
 mod parts;
+mod renamed;
 mod roles;
 mod rows;
 mod steps;

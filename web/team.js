@@ -2,6 +2,7 @@
 
 import { lasted } from './deploys.js'
 import { el, moment } from './dom.js'
+import { nameOf } from './named.js'
 import { sigil } from './sigils.js'
 
 /** @import { Member, Parts, Row, Task } from './answers.js' */
@@ -37,7 +38,7 @@ export function mates(task, { members, tasks, traffic }, taken) {
 }
 
 /** The role in words; nothing for a member that nobody knows. @param {Mate} mate */
-const role = ({ member }) => member?.role?.replaceAll('-', ' ') ?? ''
+const role = ({ member }) => (member?.role ? nameOf(member.role).replaceAll('-', ' ') : '')
 
 /** @param {Mate} mate */
 const state = ({ works, waits }) => (works ? 'works' : waits ? 'waits' : 'rests')
@@ -68,12 +69,12 @@ export function everyone(all, parts) {
   const list = all.filter((mate) => !under(mate)).flatMap((mate) => [mate, ...all.filter((one) => under(one) === mate)])
   return el('ul', '', ...list.map((mate) => {
     const { name, member, row, works, sure, waits, since } = mate
-    const now = works ? ((sure && (row?.label ?? row?.id)) || 'At work') : waits ? `Waits for ${waits}` : member ? RESTS[member.state] : 'Not known here'
+    const now = works ? ((sure && (row?.label ?? row?.id)) || 'At work') : waits ? `Waits for ${nameOf(waits)}` : member ? RESTS[member.state] : 'Not known here'
     const has = !sure && row ? `has ${row.label ?? row.id ?? 'a piece not shown here'}` : ''
     const from = since ? `since ${moment(since)}` : ''
     return el('li', `${state(mate)}${under(mate) ? ' under' : ''}`,
       emblem(mate, parts, 40),
-      el('div', '', el('small', '', [role(mate), name].filter(Boolean).join(', ')), el('b', '', now), el('small', '', [from, has].filter(Boolean).join(', '))),
+      el('div', '', el('small', '', [role(mate), nameOf(name)].filter(Boolean).join(', ')), el('b', '', now), el('small', '', [from, has].filter(Boolean).join(', '))),
       el('span', 'long', long(mate)))
   }))
 }

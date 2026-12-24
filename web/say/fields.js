@@ -1,6 +1,7 @@
 // The fields of each form the owner speaks with, loaded when the first one is opened.
 
 import { called, el, style } from '../dom.js'
+import { nameOf } from '../named.js'
 import { field } from './field.js'
 import { form } from './form.js'
 import { stamp } from './words.js'
@@ -90,15 +91,15 @@ export function fields(send) {
 
   /** @param {string[]} names */
   function line(names) {
-    const { field, label } = pick('To', names.map((name) => [name, name]))
+    const { field, label } = pick('To', names.map((name) => [name, nameOf(name)]))
     const own = text('line', 'Your line')
     const make = () => (own.ready() ? /** @type {const} */ ({ says: 'line', to: field.value, text: own.text() }) : null)
-    open({ title: 'Write to a member', note: 'The manager gets a copy.', fields: [label, own.place], files: own.files, tools: own.tools, make, said: own.clear })
+    open({ title: 'Write to a member', note: `The ${nameOf('manager')} gets a copy.`, fields: [label, own.place], files: own.files, tools: own.tools, make, said: own.clear })
   }
 
   /** @param {Task} task @param {string[]} names */
   function assign(task, names) {
-    const { field, label } = pick('Who', names.map((name) => [name, name]))
+    const { field, label } = pick('Who', names.map((name) => [name, nameOf(name)]))
     open({ title: `Somebody for ${called(task)}`, fields: [label], make: () => ({ says: 'assign', member: field.value, task: task.id }) })
   }
 

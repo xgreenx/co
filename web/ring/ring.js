@@ -1,6 +1,7 @@
 // Who works with whom: the members in a ring, a line for each ask that waits, a faint one where two wrote.
 
 import { called, el, moment, style } from '../dom.js'
+import { nameOf } from '../named.js'
 import { line, send } from './lines.js'
 import { links, ties } from './links.js'
 import { load, order, seats } from './seats.js'
@@ -59,7 +60,7 @@ export function ring(place, open) {
 
   /** @param {string} name */
   function button(name) {
-    const made = el('button', 'seat', el('i', 'ball'), el('span', '', name))
+    const made = el('button', 'seat', el('i', 'ball'), el('span', '', nameOf(name)))
     made.type = 'button'
     made.addEventListener('click', () => {
       pressed = pressed === name ? undefined : name
@@ -92,15 +93,15 @@ export function ring(place, open) {
     const all = [
       ...(onOwner.includes(name) ? [entry('waits for you', null)] : []),
       ...asks.filter(({ from }) => from === name).map(({ to, since, review, task }) =>
-        entry(`waits for ${review ? `a review by ${to}` : to} since ${moment(since)}`, task)),
+        entry(`waits for ${review ? `a review by ${nameOf(to)}` : nameOf(to)} since ${moment(since)}`, task)),
       ...asks.filter(({ to }) => to === name).map(({ from, since, review, task }) =>
-        entry(`owes ${from} ${review ? 'a review' : 'an answer'} since ${moment(since)}`, task)),
+        entry(`owes ${nameOf(from)} ${review ? 'a review' : 'an answer'} since ${moment(since)}`, task)),
       ...pairs.filter(({ one, other }) => one === name || other === name).map(({ one, other, times }) =>
-        entry(`${some(times, 'message', 'messages')} with ${one === name ? other : one}`, null)),
+        entry(`${some(times, 'message', 'messages')} with ${nameOf(one === name ? other : one)}`, null)),
     ]
     const role = members.find((member) => member.name === name)?.role ?? ''
     return [
-      el('h3', '', name, ...(role ? [el('small', 'quiet', ` ${role}`)] : [])),
+      el('h3', '', nameOf(name), ...(role ? [el('small', 'quiet', ` ${nameOf(role)}`)] : [])),
       all.length ? el('ul', '', ...all) : el('p', 'quiet', 'Nothing with anybody now'),
     ]
   }
