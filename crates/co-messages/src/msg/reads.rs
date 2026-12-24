@@ -1,15 +1,14 @@
-//! `msg.inbox`, `msg.show`, `msg.read`, `msg.unread`, `queue.open` and `queue.merge_lines`: what a member reads of
-//! its mail, the answers its queue holds it to and the merges it is asked for. The staff and the answers owed are read, and each message is shaped, with the
-//! mailroom's lock let go; under it run only the fold's reads and the read marks' append.
+//! `msg.inbox`, `msg.show`, `msg.read`, `queue.open` and `queue.merge_lines`: what a member reads of its
+//! mail, the answers its queue holds it to and the merges it is asked for. The staff and the answers owed are read, and
+//! each message is shaped, with the mailroom's lock let go; under it run only the fold's reads and the read marks'
+//! append.
 
 use std::sync::Arc;
 
 use co_core::{At, Clock, MemberName, PullRequestRef, Refusal};
 
 use crate::answer::{Answer, Asking};
-use crate::envelope::{
-    EndedRoute, InboxAsk, InboxRoute, MessageId, ReadRoute, Received, ShowRoute, Unread, UnreadRoute,
-};
+use crate::envelope::{EndedRoute, InboxAsk, InboxRoute, MessageId, ReadRoute, Received, ShowRoute};
 use crate::members::{Reach, Staff};
 use crate::messages::record::{MergeLine, Sent};
 use crate::messages::room::Room;
@@ -175,32 +174,5 @@ impl Answer<OpenRoute> for Reading {
         let learned = self.owing.learned(asking.member.as_str())?;
         let learned = learned.into_iter().map(|task| Item::Learned { task });
         Ok(unread.chain(asks).chain(learned).collect())
-    }
-}
-
-impl Answer<UnreadRoute> for Reading {
-    /// Each name's unread count: the unread messages of every member the name resolves to. A name that names no
-    /// member refuses the ask.
-    fn answer(&self, _: &Asking, names: Vec<MemberName>) -> Result<Vec<Unread>, Refusal> {
-        let reach = self.reach()?;
-        let members: Vec<(MemberName, Vec<String>)> = names
-            .into_iter()
-            .map(|name| reach.directory.resolve(name.as_str()).map(|members| (name, members)))
-            .collect::<Result<_, _>>()?;
-        Ok(self.room.read(|mailroom| {
-            members
-                .into_iter()
-                .map(|(name, members)| {
-                    let count: usize = members
-                        .iter()
-                        .map(|member| mailroom.inbox(member).unread().count())
-                        .sum();
-                    Unread {
-                        name,
-                        count: u32::try_from(count).unwrap_or(u32::MAX),
-                    }
-                })
-                .collect()
-        }))
     }
 }

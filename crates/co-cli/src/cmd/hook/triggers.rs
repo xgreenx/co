@@ -174,12 +174,6 @@ impl Table {
         &self.rule
     }
 
-    /// The table with `rules` after its own.
-    pub fn with(mut self, rules: impl IntoIterator<Item = Rule>) -> Table {
-        self.rule.extend(rules);
-        self
-    }
-
     /// The rules a member of `role` reads: those for every role and those that name it. An unknown role reads the
     /// first alone.
     pub fn for_role(mut self, role: Option<&str>) -> Table {
