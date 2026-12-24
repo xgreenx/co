@@ -61,6 +61,12 @@ const line = (text) => el('p', '', ...linked(text))
 /** What an answer ends, as the end of a sentence. @param {Ended} ends */
 export const ended = (ends) => (ends === 'earlier' ? 'an earlier decision.' : `${ends.decision.id}: ${ends.decision.settles}`)
 
+/** What the owner no longer decides after an answer, as a sentence, where that ends. @param {Ended} [ends] */
+const released = (ends) =>
+  ends && ends !== 'earlier' && ends.decision.keeps
+    ? [line(`${ends.decision.id} then no longer keeps this for you: ${ends.decision.keeps}`)]
+    : []
+
 /** Why it is the owner's to decide, as a sentence. @param {Owned} his */
 export function owned(his) {
   if (his === 'earlier') return 'An earlier decision keeps this for you.'
@@ -88,7 +94,7 @@ export function whole({ by: asker, recommend, link, since, details }, { tasks },
     part(`What to do: ${takes}`, el('ol', '', ...act.map((one) => el('li', '', ...linked(one))))),
     ...ends,
     part(advice, line(because)),
-    ...choices.map(({ say, then, ends }) => part(`With \u201c${say}\u201d`, line(then), ...(ends ? [line(`This ends ${ended(ends)}`)] : []))),
+    ...choices.map(({ say, then, ends }) => part(`With \u201c${say}\u201d`, line(then), ...(ends ? [line(`This ends ${ended(ends)}`)] : []), ...released(ends))),
     ...(holds?.length ? [part('What stands still', line(`${[...new Set(holds.map((hold) => held(hold, tasks?.tasks ?? [])))].join(', ')}.`))] : []),
     part('To take it back', line(undo)),
     el('p', 'quiet', `${asked}${by ? `. An answer helps: ${by}` : ''}`),
