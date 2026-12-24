@@ -12,7 +12,7 @@ use crate::fixture::{Desk, Outcome, Refused, SECOND_REPO};
 /// `member`, named `name`, given `role` on the desk's task.
 fn assignment<'a>(desk: &'a Desk, role: &'a str, member: &'a str, name: &'a str) -> Assignment<'a> {
     Assignment {
-        task_id: &desk.task,
+        task_id: desk.id(),
         role,
         member,
         name,

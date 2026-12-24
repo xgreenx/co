@@ -45,7 +45,7 @@ fn desk() -> Outcome<Desk> {
         desk.write_as(key, linked)?;
     }
     fs::write(desk.path("plan.md"), PLAN)?;
-    desk.co("dev-row").take(&desk.task, "A")?;
+    desk.co("dev-row").take(desk.id(), "A")?;
     Ok(desk)
 }
 
