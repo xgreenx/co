@@ -1,7 +1,7 @@
 //! What an item that waits for the owner says of itself: read from a command's options, and whole or refused.
 
 use co_core::LONGEST_TEXT;
-use co_core::details::{Choice, Details, Draft, DraftError, Hint, Hold, Say};
+use co_core::details::{Choice, ChoiceError, Details, Draft, DraftError, Hint, Hold, Say};
 
 /// The answer `text`.
 fn say(text: &str) -> Say {
@@ -72,6 +72,23 @@ fn an_answer_is_short_and_says_what_follows() {
     ] {
         assert!(wrong.parse::<Choice>().is_err(), "{wrong:?}");
     }
+}
+
+/// Breaks: keep the decision in the answer's words; write the field where there is none, and every item gets another
+/// mark.
+#[test]
+fn an_answer_names_the_decision_it_replaces() {
+    let choice: Choice = "yes (replaces P-0007): it goes live".parse().expect("a choice");
+    assert_eq!((choice.say.as_str(), choice.then.as_str()), ("yes", "it goes live"));
+    assert_eq!(choice.replaces, Some(DecisionId::after(6)));
+    assert_eq!(choice.to_string(), "yes (replaces P-0007): it goes live");
+    let wrong = "yes (replaces nothing): it goes live".parse::<Choice>();
+    assert_eq!(wrong, Err(ChoiceError::Replaces("nothing".to_owned())));
+
+    let plain: Choice = "yes: it goes live".parse().expect("a choice");
+    let kept = serde_json::to_string(&plain).expect("a line");
+    assert!(!kept.contains("replaces"), "{kept}");
+    assert_eq!(serde_json::from_str::<Choice>(&kept).expect("a choice"), plain);
 }
 
 /// Break: read a task's id, or an item's number, as a member's name, and its sign stands on nobody.

@@ -30,6 +30,16 @@ test('all that waits stands on one page, and the first is open in full', async (
   await expect(list).toBeHidden()
 })
 
+/** Break: leave out what the answer ends. */
+test('an answer that ends a decision says which', async ({ company, page }) => {
+  const [asked] = company.answers['page.waits']!.items
+  asked.details!.choices[0].ends = { id: 'P-0007', settles: 'No delivery on Sundays.' }
+  await company.open('/#waits')
+  const open = page.locator('#waits details[open]')
+  await expect(open).toContainText('This ends P-0007: No delivery on Sundays.')
+  await expect(open.getByText('This ends')).toHaveCount(1)
+})
+
 test('what is answered keeps its words and waits no more', async ({ company, page }, info) => {
   const [asked] = company.answers['page.waits']!.items
   asked.answered = { at: '2026-05-04T10:00:00Z', words: 'Yes, from June.' }

@@ -7,7 +7,7 @@ use std::str::FromStr;
 
 use serde::{Deserialize, Serialize};
 
-use crate::{Fold as _, MemberName, OneLine as _, PullRequestRef, Refusal, TaskId, TooLong};
+use crate::{DecisionId, Fold as _, MemberName, OneLine as _, PullRequestRef, Refusal, TaskId, TooLong};
 
 /// What the owner reads of an item that waits for them, whole.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -166,6 +166,9 @@ pub struct Choice {
     pub say: Say,
     /// What follows it.
     pub then: String,
+    /// The decision it replaces.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub replaces: Option<DecisionId>,
 }
 
 /// A text that gives no answer with what follows it.
@@ -177,6 +180,9 @@ pub enum ChoiceError {
     /// The answer before the colon is none.
     #[error(transparent)]
     Say(#[from] SayError),
+    /// Something else than a decision's id where one goes.
+    #[error("{0:?} is no decision to replace: write it as `yes (replaces P-0001): the menu goes live`")]
+    Replaces(String),
 }
 
 impl FromStr for Choice {
@@ -188,9 +194,21 @@ impl FromStr for Choice {
             .map(|(say, then)| (say, then.trim()))
             .filter(|(_, then)| !then.is_empty())
             .ok_or_else(|| ChoiceError::Then(text.to_owned()))?;
+        let replaced = say
+            .trim_end()
+            .strip_suffix(')')
+            .and_then(|say| say.rsplit_once("(replaces "));
+        let (say, replaces) = match replaced {
+            Some((say, id)) => {
+                let id = id.trim().parse().map_err(|_| ChoiceError::Replaces(id.to_owned()))?;
+                (say, Some(id))
+            }
+            None => (say, None),
+        };
         Ok(Choice {
-            say: say.parse()?,
+            say: say.trim_end().parse()?,
             then: then.to_owned(),
+            replaces,
         })
     }
 }
@@ -214,7 +232,11 @@ impl Choice {
 
 impl fmt::Display for Choice {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "{}: {}", self.say, self.then)
+        self.say.fmt(f)?;
+        if let Some(older) = self.replaces {
+            write!(f, " (replaces {older})")?;
+        }
+        write!(f, ": {}", self.then)
     }
 }
 
@@ -353,6 +375,9 @@ pub enum DraftError {
     /// The recommended answer is none of them.
     #[error("the recommended answer {0:?} is none of the choices: {1}")]
     Recommended(String, String),
+    /// A choice replaces a decision where the answer becomes none.
+    #[error("a choice replaces {0}, and only the answer to a question becomes a decision: ask it with `co ask`")]
+    Replaces(DecisionId),
 }
 
 impl From<DraftError> for Refusal {
@@ -382,6 +407,18 @@ impl Missing {
 }
 
 impl Draft {
+    /// Refused where one of its choices replaces a decision and none of `held` does: only the answer to a question is
+    /// recorded as a decision.
+    pub fn decides_nothing(&self, held: Option<&Details>) -> Result<(), DraftError> {
+        let known = held.into_iter().flat_map(|held| &held.choices);
+        let known: Vec<DecisionId> = known.filter_map(|choice| choice.replaces).collect();
+        let mut replaced = self.choices.iter().flatten().filter_map(|choice| choice.replaces);
+        match replaced.find(|id| !known.contains(id)) {
+            Some(id) => Err(DraftError::Replaces(id)),
+            None => Ok(()),
+        }
+    }
+
     /// Each text it gives.
     pub fn texts(&self) -> impl Iterator<Item = &str> {
         [&self.step, &self.why, &self.because, &self.takes, &self.by, &self.undo]

@@ -1,13 +1,14 @@
 //! `page.waits`: what waits on the owner as it stands now.
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::ops::Not;
 use std::sync::Arc;
 
 use co_core::company::OWNER_WORD;
 use co_core::daemon::{Route, Serves};
 use co_core::details::{Details, Hold};
-use co_core::{At, Blocker, Clock, Held, Line, MemberName, Refusal, Repo, Screens, TaskId};
+use co_core::{At, Blocker, Clock, DecisionId, Held, Line, MemberName, Refusal, Repo, Screens, TaskId};
+use co_ledger::decisions::Ledger;
 use co_messages::awaited::{Item, Link};
 use co_messages::button::Mark;
 use co_messages::members::KeptStaff;
@@ -15,6 +16,7 @@ use co_messages::messages::record::Awaited;
 use co_messages::messages::room::Room;
 use co_messages::msg::buttons::{KeptButtons, Standing};
 use co_messages::word::{Answered, Words};
+use co_store::store::Store;
 use co_store::task::{Recorded, Task};
 use serde::{Deserialize, Serialize};
 
@@ -169,6 +171,19 @@ pub struct WaitingChoice {
     pub say: Line,
     /// What follows it.
     pub then: Line,
+    /// The decision it ends, as the ledger says it now.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ends: Option<Ended>,
+}
+
+/// A decision that an answer ends.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Ended {
+    /// The decision.
+    pub id: DecisionId,
+    /// What it says; none for one nobody recorded.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub settles: Option<Line>,
 }
 
 /// What stands still until the owner answers.
@@ -190,6 +205,8 @@ pub enum WaitingHold {
 
 /// The `page.waits` route's handler.
 pub struct OwnerWaits {
+    /// The store, for the decisions that an answer ends.
+    pub store: Arc<Store>,
     /// The mailroom that holds the owner's list.
     pub room: Arc<Room>,
     /// The owner's words, for the answers to the items.
@@ -202,6 +219,26 @@ pub struct OwnerWaits {
     pub screens: Arc<dyn Screens>,
     /// What tells which items put off are back.
     pub clock: Arc<dyn Clock + Send + Sync>,
+}
+
+/// What each decision that an answer ends says.
+type Settled = BTreeMap<DecisionId, String>;
+
+impl OwnerWaits {
+    /// What the decisions say that a choice of `awaited` ends.
+    fn ended(&self, awaited: &[Marked]) -> Result<Settled, Refusal> {
+        let details = awaited.iter().filter_map(|marked| marked.awaited.details.as_ref());
+        let choices = details.flat_map(|details| &details.choices);
+        let mut ids = choices.filter_map(|choice| choice.replaces).peekable();
+        // Few items end a decision, and only those read the ledger.
+        if ids.peek().is_none() {
+            return Ok(Settled::new());
+        }
+        let ledger = Ledger::of(&*self.store)?;
+        Ok(ids
+            .filter_map(|id| Some((id, ledger.recorded(id)?.settles.clone())))
+            .collect())
+    }
 }
 
 impl Serves for OwnerWaits {
@@ -231,6 +268,7 @@ impl Serves for OwnerWaits {
             .map(|awaited| Marked::of(awaited, self.buttons.as_deref(), &mut answers))
             .collect::<Result<_, _>>()
             .map_err(|error| Refusal::new(format!("an item gives no mark: {error}")))?;
+        let ended = self.ended(&awaited)?;
         let numbered = |n: u32| awaited.iter().find(|marked| marked.awaited.n == n);
         self.staff.read(|index, _| {
             let read = |marked: &Marked| {
@@ -245,7 +283,7 @@ impl Serves for OwnerWaits {
                     Some(task) => repos(task),
                     None => index.tasks().flat_map(repos).collect(),
                 };
-                reader.awaited(marked, repos)
+                reader.awaited(marked, repos, &ended)
             };
             let waiting = awaited
                 .iter()
@@ -357,7 +395,7 @@ impl Reader {
 
     /// `marked` as the page shows it. A bare `#7` is a pull request of one of `repos`, of what the item links or of what
     /// its button is about.
-    fn awaited(&self, marked: &Marked, mut repos: Vec<Repo>) -> Result<WaitingItem, Held> {
+    fn awaited(&self, marked: &Marked, mut repos: Vec<Repo>, ended: &Settled) -> Result<WaitingItem, Held> {
         let Marked {
             awaited: item,
             mark,
@@ -368,7 +406,10 @@ impl Reader {
         let link = Item::from(item).link;
         let stands: Vec<&str> = stand.iter().flat_map(|now| now.stand.texts()).collect();
         self.item(item, &stands, &mut repos)?;
-        let details = item.details.as_ref().map(|details| self.details(details, &repos));
+        let details = item
+            .details
+            .as_ref()
+            .map(|details| self.details(details, &repos, ended));
         let button = stand.as_ref().zip(item.button.as_ref());
         Ok(WaitingItem {
             n: item.n,
@@ -419,7 +460,10 @@ impl Reader {
             .chain(by.as_ref().map(MemberName::as_str));
         self.nameless(texts, repos)?;
         let recommend = Some(body.recommend.as_str()).filter(|text| !text.trim().is_empty());
-        let details = body.details.as_ref().map(|details| self.details(details, repos));
+        let details = body
+            .details
+            .as_ref()
+            .map(|details| self.details(details, repos, &Settled::new()));
         Ok(WaitingBlocker {
             blocker: WaitingRef {
                 task: task.clone(),
@@ -433,13 +477,20 @@ impl Reader {
         })
     }
 
-    /// `details` as the page shows them.
-    fn details(&self, details: &Details, repos: &[Repo]) -> Result<WaitingDetails, Held> {
+    /// `details` as the page shows them, with what the decisions `ended` say.
+    fn details(&self, details: &Details, repos: &[Repo], ended: &Settled) -> Result<WaitingDetails, Held> {
         let line = |text: &str| self.shows(text, repos);
         let choices = details.choices.iter().map(|choice| {
             Ok(WaitingChoice {
                 say: line(choice.say.as_str())?,
                 then: line(&choice.then)?,
+                ends: choice
+                    .replaces
+                    .map(|id| {
+                        let settles = ended.get(&id).map(|settles| line(settles)).transpose()?;
+                        Ok(Ended { id, settles })
+                    })
+                    .transpose()?,
             })
         });
         let holds = details.holds.iter().map(|hold| {

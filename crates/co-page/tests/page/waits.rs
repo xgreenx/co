@@ -18,6 +18,7 @@ use jiff::Timestamp;
 
 use crate::button::Told;
 use crate::day::{Page, assigned, at, blocker, created, linked, resolved, step};
+use crate::decisions::cart;
 use crate::talk::Everybody;
 
 /// A text that shows nothing of what turns it around, and carries its markup as it is.
@@ -159,6 +160,7 @@ impl Page {
             Arc::new(buttons)
         });
         OwnerWaits {
+            store: Arc::new(Store::folder(self.home.path().join("tasks"))),
             room,
             words: Arc::new(self.words(item(1, "Pick a name"))),
             buttons,
@@ -198,6 +200,26 @@ fn an_item_comes_whole_with_who_asks() {
     let read: Option<Details> = serde_json::from_str(&shown).expect("the same shape");
     assert_eq!(read, Some(details("Close it again.")));
     assert_eq!((waits.hidden, waits.unread), (0, 0));
+}
+
+/// Breaks: leave out what an answer ends; say of every answer that it does.
+#[test]
+fn an_answer_that_ends_a_decision_says_what_that_one_settled() {
+    let page = Page::open();
+    let red = page.says([cart()]).pop().expect("a decision");
+    let mut ending = details("Paint it again.");
+    ending.choices[0].replaces = Some(red);
+    let waits = page.waits(vec![Awaited {
+        details: Some(ending),
+        ..item(1, "Paint the cart blue")
+    }]);
+    let choices = &waits.items[0].details.as_ref().expect("the details").choices;
+    let ends: Vec<_> = choices.iter().map(|choice| choice.ends.as_ref()).collect();
+    let [Some(ends), None] = ends[..] else {
+        panic!("the first alone ends one: {ends:?}");
+    };
+    assert_eq!(ends.id, red);
+    assert_eq!(ends.settles.as_ref().map(Line::as_str), Some("The cart is red."));
 }
 
 /// Break: leave the answer out, or read it from anything else than the log.
