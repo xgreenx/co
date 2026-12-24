@@ -9,7 +9,9 @@ use std::process::{Command, Stdio};
 use co_cli::cmd::hook::lines::Lines;
 use co_core::{Approvals, Build, Config, Home};
 use co_ledger::Signature;
-use co_ledger::notes::{AnyOf, Event, Form, LOG, Move, Moving, Needed, Notes, On, Showing, Shown, Source, Without};
+use co_ledger::notes::{
+    AnyOf, Event, Form, LOG, Move, Moving, Needed, Notes, On, Showing, Showings, Shown, Source, Without,
+};
 use co_store::roster::{Change, FOLDER};
 use tempfile::TempDir;
 
@@ -134,7 +136,7 @@ impl Desk {
 
     /// The showings written down.
     fn shown(&self) -> Result<Vec<Showing>, Box<dyn Error>> {
-        let path = Home::at(self.home.path()).notes_shown();
+        let path = Showings::log(&Home::at(self.home.path()));
         let log = fs::read_to_string(path)?;
         Ok(log.lines().map(serde_json::from_str).collect::<Result<_, _>>()?)
     }

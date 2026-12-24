@@ -105,7 +105,7 @@ fn a_name_that_climbs_or_a_linked_folder_adds_no_directory() {
     let (_dir, home) = home();
     symlink(home.work(), home.work().join("linked")).expect("a link");
     fs::create_dir(home.watcher()).expect("the watcher's folder");
-    fs::create_dir(home.review_pass()).expect("the passes' folder");
+    fs::create_dir(home.work().join("review-pass")).expect("the passes' folder");
     let added: Vec<(&str, Vec<PathBuf>)> = [
         "..",
         "dev-2/../..",
