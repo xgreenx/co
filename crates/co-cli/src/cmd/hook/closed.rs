@@ -616,7 +616,10 @@ impl Look<'_> {
                 let below = rule.below(&folder).filter(|below| !below.is_empty());
                 let name = rule.stem.rsplit('/').next().unwrap_or_default();
                 let names = &search.names;
-                let kept = rule.folder || names.is_empty() || names.iter().any(|kept| stands_for(kept, name));
+                let kept = match rule.folder {
+                    true => !search.by_name,
+                    false => names.is_empty() || names.iter().any(|kept| stands_for(kept, name)),
+                };
                 kept && below.is_some_and(|below| {
                     let (written, searched) = search.written(&spelled, &folder, &run_in, below);
                     let first = search
@@ -775,6 +778,8 @@ struct Search<'r> {
     hidden: bool,
     /// The names of the files it keeps to, in small letters: every file where it says none.
     names: Vec<String>,
+    /// Whether it prints files of these names alone: that one of them lies in a closed folder is no guess to make.
+    by_name: bool,
     /// What it leaves out, and what it takes all the same: the first that matches decides.
     left: Vec<LeftOut>,
 }
@@ -925,11 +930,10 @@ impl<'r> Search<'r> {
                 (named(valued), true)
             }
             ("find", None) => {
-                // What it prints is taken for files only where it asks for no name, and for files among the rest.
+                // What it prints is taken for files only where files are among it.
                 let mut tests = args().zip(args().skip(1));
                 let mut other = || tests.any(|(test, kind)| test == "-type" && !kind.contains('f'));
-                let mut limited = || other() || !Search::found(ran).0.is_empty();
-                if !has(&RUNNERS) && (!goes_on || limited()) {
+                if !has(&RUNNERS) && (!goes_on || other()) {
                     return None;
                 }
                 (args().take_while(|arg| !arg.starts_with('-')).collect(), true)
@@ -943,7 +947,10 @@ impl<'r> Search<'r> {
             "find" => Search::found(ran),
             _ => Search::chosen(ran),
         };
+        // One made of wildcards alone keeps to nothing.
+        let named = !names.is_empty() && names.iter().all(|name| !name.trim_matches(['*', '?', '.']).is_empty());
         Some(Search {
+            by_name: program == "find" && named && !has(&RUNNERS),
             program,
             folders,
             hidden,
@@ -1133,7 +1140,8 @@ fn opens_named(ran: &Ran) -> bool {
         let valued = HANDED.contains(&mem::replace(&mut before, arg));
         !valued && !arg.starts_with('-')
     });
-    TAKERS.contains(&ran.program.as_str()) && !args.next().is_some_and(|program| LISTERS.contains(&program))
+    let lists = |program: &str| LISTERS.contains(&program);
+    TAKERS.contains(&ran.program.as_str()) && (ran.program == "read" || !args.next().is_some_and(lists))
 }
 
 /// Whether the text after `code` goes on a path that `code` holds in a variable, as the one after `root + ` does.

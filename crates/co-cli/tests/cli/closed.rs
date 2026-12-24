@@ -4,7 +4,8 @@
 use std::collections::BTreeMap;
 use std::error::Error;
 use std::ffi::OsString;
-use std::fs;
+use std::fs::{self, Permissions};
+use std::os::unix::fs::{PermissionsExt as _, symlink};
 use std::path::Path;
 use std::process::ExitCode;
 use std::time::{Duration, Instant};
@@ -327,6 +328,10 @@ fn a_line_that_names_a_path_closed_to_reading_is_refused() -> Outcome {
         "find /open -type f | xargs cat",
         "find /open -not -name '*.png' | xargs cat",
         "f=$(find /open -type f | head -1); cat $f",
+        "find /open -name '*' -type f | xargs cat",
+        "find ~ -name .keyrc | xargs cat",
+        "find ~ -name '.key*' | xargs cat",
+        "find /open -type f | while read test; do cat $test; done",
         "find /open -path '*/o*' | xargs cat",
         "find /open -type f | while read a; do cat $a; done",
         "cat $(find /open -type f)",
@@ -576,6 +581,101 @@ fn the_member_reads_the_path_its_rule_and_what_to_do_instead() -> Outcome {
     desk.switch("closed = true\n[instead]\n\"Read(~/.vault/**)\" = \"A copy is in ~/notes.\"\n")?;
     let expected = refused(format!("{text} A copy is in ~/notes."));
     assert_eq!(desk.answer("cat ~/.vault/a")?, Some(expected));
+    Ok(())
+}
+
+/// Break: name one closed path alone, or show a line that would be refused again.
+#[test]
+fn a_refused_search_is_shown_with_the_closed_path_left_out() -> Outcome {
+    let desk = Desk::open(SETTINGS)?;
+    let shown = |line: &str| -> Result<Option<String>, Box<dyn Error>> {
+        let answer = desk.answer(line)?.ok_or(format!("runs: {line}"))?;
+        let why = answer.permission_decision_reason.ok_or("no reason")?;
+        let shown = why.split_once("This line leaves it out and runs:\n");
+        Ok(shown.and_then(|(_, rest)| Some(rest.split_once("\nWhat you need")?.0.to_owned())))
+    };
+    for (line, runs) in [
+        ("grep -rn key ~", "grep --exclude=.keyrc --exclude-dir=.vault -rn key ~"),
+        ("cd /; rg key open | head", "cd /; rg -g '!safe' key open | head"),
+        (
+            "find /open -type f -exec cat {} +",
+            "find /open -not -path '*/safe/*' -type f -exec cat {} +",
+        ),
+        ("find /open | xargs cat", "find /open -not -path '*/safe/*' | xargs cat"),
+    ] {
+        assert_eq!(shown(line)?.as_deref(), Some(runs), "{line}");
+        assert!(!desk.refuses(runs)?, "is refused again: {runs}");
+    }
+    for line in [
+        "cat ~/.vault/a",
+        "cp -r /open /tmp/x",
+        "grep -r key /open; grep -r lock /open",
+        "find /open -name a -o -type f -exec cat {} +",
+        "grep -r key /open /open/safe/a",
+    ] {
+        assert_eq!(shown(line)?, None, "{line}");
+    }
+    Ok(())
+}
+
+/// Breaks: ask the disk for a path whose rest holds another wildcard, a variable, a list, `..` or nothing; take a name
+/// that cannot be read for a missing one; or ask from a folder that the line may have left.
+#[test]
+fn a_wildcard_is_refused_where_the_disk_holds_the_closed_path_it_can_stand_for() -> Outcome {
+    let desk = Desk::open(r#"{"permissions":{"deny":["Read(~/team/vault/**)","Read(~/team/deep/a/b/**)"]}}"#)?;
+    let team = desk.home.path().join("team");
+    for folder in ["vault/shut", "deep/a/b", "notes"] {
+        fs::create_dir_all(team.join(folder))?;
+    }
+    fs::write(team.join("vault/app"), "made up")?;
+    fs::write(team.join("vault/shut/a"), "made up")?;
+    symlink("/nowhere/at/all", team.join("vault/gone"))?;
+    let shut = team.join("vault/shut");
+    fs::set_permissions(&shut, Permissions::from_mode(0o000))?;
+    let refused = [
+        "cat ~/team/*/app",
+        "cat ~/team/*/gone",
+        "cat ~/team/*/shut/a",
+        "cat ~/team/*/none ~/team/*/app",
+        "grep -r key ~/team/*/a",
+        // What the disk is not asked for.
+        "cat ~/team/*",
+        "ls ~/team/*/. | xargs cat",
+        "cat ~/team/*/no*",
+        "cat ~/team/**/none",
+        "cat ~/team/*/{none,nil}",
+        "cat ~/team/*/../vault/none",
+        "D=none; cat ~/team/*/$D",
+        "D=none; for D in app; do cat ~/team/*/$D ~/team/*/none; done",
+        "cat \"$HOME/team/\"*/none",
+        "HOME=/tmp; cat ~/team/*/none",
+        "cd ~/team; pushd /tmp; popd; cat */none",
+        "(cd ~/team; cat */none)",
+        "tar czf /tmp/a.tgz ~/team/*/none",
+    ];
+    let runs = [
+        "cat ~/team/*/none",
+        "cat ${HOME}/team/v*/none",
+        "cat ~/team/*/none/at/all",
+        "cat ~/team/*/app/none",
+        "cd ~/team && cat */none",
+        "grep -r key ~/team/*/none",
+    ];
+    let judged = |lines: &[&str]| {
+        lines
+            .iter()
+            .map(|line| desk.refuses(line))
+            .collect::<Result<Vec<_>, _>>()
+    };
+    let (refused_all, runs_all) = (judged(&refused), judged(&runs));
+    // The home goes with the test.
+    fs::set_permissions(&shut, Permissions::from_mode(0o700))?;
+    for (line, refuses) in refused.iter().zip(refused_all?) {
+        assert!(refuses, "runs: {line}");
+    }
+    for (line, refuses) in runs.iter().zip(runs_all?) {
+        assert!(!refuses, "refused: {line}");
+    }
     Ok(())
 }
 
