@@ -7,13 +7,13 @@ use std::time::Duration;
 
 use co_core::company::APP_LOGIN;
 use co_core::details::{Choice, Details, His};
-use co_core::{MANAGER, MergesWithoutOwner, PrState, PullRequestRef, Refusal, RunRef};
+use co_core::{Decision, MANAGER, MergesWithoutOwner, PrState, PullRequestRef, Refusal, RunRef};
 use co_fixtures::github::FakeGitHub;
-use co_fixtures::tasks::{HEAD, TaskFolder, URL, session};
-use co_github::{Act, Head, Login, MergeMethod};
+use co_fixtures::tasks::{HEAD, TaskFolder, URL, session, verdict_of};
+use co_github::{Act, Before, Head, Login, MergeMethod};
 use co_messages::members::KeptStaff;
 use co_messages::messages::record::{
-    Awaited, AwaitedDone, ByItself, Ending, MergeLine, PrHold, PrUnhold, Record, RunNow, Wake,
+    Awaited, AwaitedDone, ByItself, Ending, MergeLine, PrHold, PrUnhold, Pressed, Record, RunNow, Sent, Wake,
 };
 use co_messages::messages::room::{Part, Room};
 use co_messages::msg::merge::{Offer, Whose};
@@ -76,7 +76,8 @@ impl co_core::Clock for At {
 struct Told(Arc<Mutex<(Result<Whose, Refusal>, u32)>>);
 
 impl Judges for Told {
-    fn whose(&self, _: &MergeLine) -> Result<Whose, Refusal> {
+    fn whose(&self, line: &MergeLine) -> Result<Whose, Refusal> {
+        assert_eq!(line.by, AUTHOR, "another member's line asks for nothing");
         let mut told = self.0.lock().expect("the answer");
         told.1 += 1;
         told.0.clone()
@@ -180,13 +181,36 @@ impl Desk {
 
     /// The author's line for `sha`.
     fn lines(&self, id: &str, sha: &str) {
-        self.adds_line(id, sha, None);
+        self.adds_line(AUTHOR, id, sha, None);
     }
 
-    fn adds_line(&self, id: &str, sha: &str, by_itself: Option<ByItself>) {
+    /// The manager's answer to the line `id`.
+    fn answers(&self, id: &str) {
+        self.add(Record::Sent(Sent {
+            id: "M-900009".parse().expect("a message"),
+            at: self.now.into(),
+            sender: MANAGER.to_owned(),
+            name: MANAGER.to_owned(),
+            to: vec![AUTHOR.to_owned()],
+            address: AUTHOR.to_owned(),
+            text: "It waits.".to_owned(),
+            answer: true,
+            reply: Some(id.parse().expect("a message")),
+            meeting: None,
+            notice: false,
+            no_deadline: false,
+            moved_from: None,
+            asks_back: false,
+            follows: None,
+            offer: false,
+            wake: None,
+        }));
+    }
+
+    fn adds_line(&self, by: &str, id: &str, sha: &str, by_itself: Option<ByItself>) {
         self.add(Record::MergeLine(MergeLine {
             id: id.parse().expect("a message"),
-            by: AUTHOR.to_owned(),
+            by: by.to_owned(),
             pr: URL.parse().expect("a pull request"),
             sha: sha.to_owned(),
             tested_on: None,
@@ -219,16 +243,16 @@ impl Desk {
 
     /// GitHub's event of request 9.
     fn hears(&self) {
-        self.hears_of(9);
+        self.hears_of(Some(9), None);
     }
 
-    fn hears_of(&self, number: u64) {
+    fn hears_of(&self, number: Option<u64>, head: Option<&str>) {
         self.news.hear(&GitHubEvent {
             delivery: None,
             kind: Kind::PullRequest,
             repo: URL.parse::<PullRequestRef>().expect("a pull request").repo,
-            number: Some(number),
-            head: None,
+            number,
+            head: head.map(|head| head.parse().expect("a commit")),
             outside: None,
             going: false,
             change: None,
@@ -293,7 +317,16 @@ fn a_commit_is_offered_once_and_a_new_one_anew() {
     assert_ne!(listed[0].n, n);
 }
 
-/// Break: leave the older item, and the owner presses a merge that is refused.
+/// Break: follow the last line whoever sent it, and the merge whose author asked before their lead is never offered.
+#[test]
+fn a_later_line_of_another_member_does_not_hide_the_authors() {
+    let mut desk = Desk::open(owners(HEAD));
+    desk.adds_line("local_lead", "M-900002", HEAD, None);
+    assert_eq!(desk.passes(0).1.len(), 1);
+}
+
+/// Breaks: leave the older item, and the owner presses a merge that is refused; follow only the requests with an open
+/// line; or take off an item whose press still runs.
 #[test]
 fn a_new_commit_takes_the_older_merge_off_the_list() {
     let mut desk = Desk::open(owners(HEAD));
@@ -301,6 +334,36 @@ fn a_new_commit_takes_the_older_merge_off_the_list() {
     desk.head().sha = LATER.to_owned();
     desk.hears();
     assert_eq!(desk.passes(1), (0, vec![]));
+
+    let mut answered = Desk::open(owners(HEAD));
+    answered.passes(0);
+    answered.answers("M-900001");
+    answered.head().sha = LATER.to_owned();
+    answered.hears();
+    assert_eq!(answered.passes(1), (0, vec![]));
+
+    let mut pressed = Desk::open(owners(HEAD));
+    let item = pressed.passes(0).1.remove(0);
+    let at = pressed.now.into();
+    pressed.add(Record::Pressed(Pressed {
+        n: item.n,
+        at,
+        browser: "the laptop".to_owned(),
+        button: item.button,
+        step: 0,
+        before: Before {
+            at,
+            by: None,
+            program: false,
+            newest: None,
+            approvals: Vec::new(),
+            base: None,
+            draft: false,
+        },
+    }));
+    pressed.head().sha = LATER.to_owned();
+    pressed.hears();
+    assert_eq!(pressed.passes(1).1.len(), 1);
 }
 
 /// Breaks: offer past a hold set since the judge looked; or beside an item a member made for the same request.
@@ -337,7 +400,9 @@ fn a_held_or_listed_request_is_not_offered() {
     assert_eq!(desk.passes(1).1, [own]);
 }
 
-/// GitHub is asked again for what can have changed the answer. Breaks: ask at each pass; hear no event; or ask again at
+/// GitHub is asked again for what can have changed the answer. Breaks: ask at each pass; hear no event, or none that
+/// names only a commit; leave the verdicts out; ask every ten
+/// minutes what an event tells; or ask again at
 /// once after a read that was refused.
 #[test]
 fn github_is_asked_again_only_after_a_change_or_a_while() {
@@ -346,6 +411,13 @@ fn github_is_asked_again_only_after_a_change_or_a_while() {
     assert_eq!(desk.passes(1).0, 0);
     desk.hears();
     assert_eq!(desk.passes(1).0, 1);
+    desk.hears_of(None, Some(LATER));
+    assert_eq!(desk.passes(1).0, 0);
+    desk.hears_of(None, Some(HEAD));
+    assert_eq!(desk.passes(1).0, 1);
+    assert_eq!(desk.passes(5 * 60).0, 0);
+    desk.says(Ok(Whose::Untold));
+    assert_eq!(desk.passes(60).0, 1);
     assert_eq!(desk.passes(10).0, 1);
     desk.says(Err(Refusal::new("GitHub does not answer")));
     assert_eq!(desk.passes(10).0, 1);
@@ -357,6 +429,11 @@ fn github_is_asked_again_only_after_a_change_or_a_while() {
     assert_eq!(desk.passes(10).0, 1);
     desk.hears();
     assert_eq!(desk.passes(60).0, 0);
+    let approve = verdict_of("developer", Decision::Approve);
+    desk.tasks
+        .append(TASK, &session("local_peer"), approve.into(), None)
+        .expect("a verdict");
+    assert_eq!(desk.passes(1).0, 1);
     desk.lines("M-900002", HEAD);
     assert_eq!(desk.passes(1).0, 1);
 }
@@ -369,11 +446,11 @@ fn an_event_of_the_request_that_merges_first_brings_a_read() {
         number: 8,
         ..URL.parse().expect("a pull request")
     };
-    desk.adds_line("M-900002", HEAD, Some(ByItself { after: vec![first] }));
+    desk.adds_line(AUTHOR, "M-900002", HEAD, Some(ByItself { after: vec![first] }));
     assert_eq!(desk.passes(0).0, 1);
-    desk.hears_of(7);
+    desk.hears_of(Some(7), None);
     assert_eq!(desk.passes(1).0, 0);
-    desk.hears_of(8);
+    desk.hears_of(Some(8), None);
     assert_eq!(desk.passes(1).0, 1);
 }
 
@@ -398,7 +475,7 @@ fn a_task_that_starts_to_ask_the_owner_brings_a_read() {
 /// Breaks: turn at a pace of its own; turn without a pause once a read is overdue; or leave one of these out of what wakes it.
 #[test]
 fn the_duty_sleeps_until_something_it_reads_changes() {
-    let mut desk = Desk::open(Whose::NotYet);
+    let mut desk = Desk::open(Whose::Untold);
     desk.passes(0);
     assert_eq!(desk.duty.every(desk.now), Duration::from_secs(10 * 60));
     let overdue = desk.now + Duration::from_secs(11 * 60);

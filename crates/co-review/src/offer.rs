@@ -30,7 +30,10 @@ impl Company<'_> {
         let Ok(sha) = line.sha.parse::<Sha>() else {
             return Ok(Whose::NotYet);
         };
-        if line.joint || self.staff()?.hold.is_some() || !Self::is_next(github, line)? {
+        if self.staff()?.hold.is_some() {
+            return Ok(Whose::Untold);
+        }
+        if line.joint || !Self::is_next(github, line)? {
             return Ok(Whose::NotYet);
         }
         let state = self.state(github, pr)?;
@@ -41,6 +44,9 @@ impl Company<'_> {
         let Ruling::Owner(why) = self.ruling(github, pr, &state)? else {
             return Ok(Whose::Company);
         };
+        if state.standing.merge.status == MergeStatus::Unknown {
+            return Ok(Whose::Untold);
+        }
         let request = MergeRequest {
             pr: pr.clone(),
             sha: sha.clone(),
@@ -58,10 +64,7 @@ impl Company<'_> {
             }
             _ => false,
         };
-        if stops.iter().any(|stop| stop.kind != StopKind::Approval)
-            || standing.merge.status == MergeStatus::Unknown
-            || unchecked
-        {
+        if unchecked || stops.iter().any(|stop| stop.kind != StopKind::Approval) {
             return Ok(Whose::NotYet);
         }
         let approves = !stops.is_empty();

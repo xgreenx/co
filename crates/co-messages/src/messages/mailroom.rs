@@ -523,10 +523,9 @@ impl Mailroom {
         lasts.map(|(_, line)| line).filter(|line| !self.answered(line.id))
     }
 
-    /// The last open merge line of each pull request that has one.
+    /// The last merge line of each member naming each pull request, but for an answered one.
     pub fn last_lines(&self) -> impl Iterator<Item = &MergeLine> {
-        let lines = self.index.merging.values();
-        lines.filter_map(|lines| lines.iter().rfind(|line| !self.answered(line.id)))
+        self.index.merging.keys().flat_map(|pr| self.last_merge_lines(pr))
     }
 
     /// Whether the owner's list has or had a button that merges or approves `pr` at `head`.
