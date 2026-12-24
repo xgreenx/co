@@ -33,10 +33,10 @@ impl Happened {
                     }
                 }
                 Body::PrLinked(linked) => TaskNewsKind::RequestOpened {
-                    request: linked.url.parse().ok()?,
+                    request: linked.url.clone(),
                 },
                 Body::PrSettled(settled) if settled.state == PrState::Merged => TaskNewsKind::RequestMerged {
-                    request: settled.url.parse().ok()?,
+                    request: settled.url.clone(),
                 },
                 _ => return None,
             };

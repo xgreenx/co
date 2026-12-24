@@ -4,9 +4,10 @@ use std::collections::BTreeSet;
 use std::fmt;
 
 use co_core::daemon::Serves as _;
-use co_core::{Line, Refusal, SlackLevel, TaskId};
+use co_core::{Refusal, SlackLevel, TaskId};
 use co_page::tasks::{OpenTask, OpenTasks};
 use co_reader::Page;
+use co_shown::Line;
 use co_store::task::Telling;
 
 use super::shelf::Pages;
