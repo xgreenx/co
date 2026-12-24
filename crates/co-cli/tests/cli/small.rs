@@ -114,6 +114,21 @@ impl Small {
     }
 
     /// What `bin/co <args>` prints for the manager; a refusal fails the test with its words.
+    /// Has its program read folders of acts, as `co update` does: nothing goes to a folder without a table, and a doer
+    /// that is none is named.
+    fn reads_acts(&self) -> Outcome {
+        let acts = self.root().join("build/acts");
+        let folder = acts.to_str().ok_or("no text")?;
+        self.co(&["settings", "acts", folder])?;
+        fs::create_dir(&acts)?;
+        fs::write(acts.join("acts.toml"), "[press]\nmerge = \"nobody\"\n")?;
+        for args in [&["settings", "acts", folder][..], &["settings"]] {
+            let refused = self.co(args).expect_err("a bad doer").to_string();
+            assert!(refused.contains("[press] merge"), "{refused}");
+        }
+        Ok(fs::remove_dir_all(&acts)?)
+    }
+
     fn co(&self, args: &[&str]) -> Outcome<String> {
         let path = std::env::var_os("PATH").unwrap_or_default();
         let env: BTreeMap<&str, OsString> = BTreeMap::from([
@@ -275,6 +290,7 @@ fn a_copy_of_the_small_company_takes_a_request_to_its_merge() -> Outcome {
     let settings = small.root().join("build/company.toml");
     fs::write(&settings, fs::read_to_string(&settings)?.replace("sample = true\n", ""))?;
     small.co(&["settings"])?;
+    small.reads_acts()?;
     small.co(&["roles", "gen"])?;
     small.co(&["roles", "check"])?;
     small.push(&["build", ".claude"], "The prompts");
