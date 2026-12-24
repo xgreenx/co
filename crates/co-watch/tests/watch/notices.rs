@@ -548,6 +548,12 @@ struct Watched {
     recorded: Receiver<Recorded>,
 }
 
+/// A store and the task in it that is staffed.
+struct Staffed {
+    folder: TaskFolder,
+    task: String,
+}
+
 impl Watched {
     /// The route reading `github`, over the staffed task.
     fn of(github: FakeGitHub) -> Watched {
@@ -623,7 +629,7 @@ impl Watched {
             reviewing,
             ..Ground::of(&folder, github)
         };
-        Watched::on(ground, folder, task, held, settles)
+        Watched::wired(ground, Staffed { folder, task }, held, settles)
     }
 
     /// The route over a staffed task whose linked PR merged, some of its members ones no session can take a notice for.
@@ -635,7 +641,7 @@ impl Watched {
             reach: Arc::new(lost),
             ..Ground::of(&folder, merged())
         };
-        Watched::on(ground, folder, task, false, Arc::new(NoParks))
+        Watched::on(ground, folder, task)
     }
 
     /// The route reading `github`, over a staffed task that also reviews what requests the owner's review, after `setup`
@@ -656,11 +662,16 @@ impl Watched {
             },
             ..Ground::of(&folder, github)
         };
-        Watched::on(ground, folder, task.id, false, Arc::new(NoParks))
+        Watched::on(ground, folder, task.id)
     }
 
     /// The route over `ground`, whose staffed task in `folder` is `task`.
-    fn on(ground: Ground, folder: TaskFolder, task: String, held: bool, settles: Arc<dyn Settles>) -> Watched {
+    fn on(ground: Ground, folder: TaskFolder, task: String) -> Watched {
+        Watched::wired(ground, Staffed { folder, task }, false, Arc::new(NoParks))
+    }
+
+    /// The same, its worker started `held` or not and with `settles`.
+    fn wired(ground: Ground, Staffed { folder, task }: Staffed, held: bool, settles: Arc<dyn Settles>) -> Watched {
         let worker = Worker::start(&ground, folder.routing(), held, settles);
         Watched {
             folder,
@@ -1600,7 +1611,7 @@ fn a_released_tag_s_run_wakes_the_manager_of_a_company_without_a_release_operato
         roles: CompanyRoles::of([("manager", false), ("developer", false)]),
         ..Ground::of(&folder, running(vec![run("v1.2.0", "completed", "failure", 1)]))
     };
-    let watched = Watched::on(ground, folder, task, false, Arc::new(NoParks));
+    let watched = Watched::on(ground, folder, task);
 
     assert_eq!(watched.ask(&run_ended(MERGE)), Reply::Answer(()));
     let (told, text, _) = watched.next();
@@ -2192,7 +2203,7 @@ fn an_issue_is_told_as_not_read_after_three_readings_ten_minutes_apart() {
         claude: claude.clone(),
         ..Ground::of(&folder, reported([60]))
     };
-    let watched = Watched::on(ground, folder, task, false, Arc::new(NoParks));
+    let watched = Watched::on(ground, folder, task);
     for readings in 1..READINGS {
         for turn in 0..2 {
             let minute = (readings * 2 + turn) as u32;
@@ -3826,12 +3837,6 @@ impl Merges for Watched {
     }
 }
 
-/// What a standing manager hears of `url`, which changes `path`, linked and merged by `by`, with `items` on the owner's
-/// list: each text the worker tells it, then each the list's end told it.
-fn manager_hears(url: &str, path: &str, by: &str, items: &[Record]) -> (Vec<String>, Vec<String>) {
-    manager_hears_after(&Before::default(), url, path, by, items)
-}
-
 /// What stands in the task before the merge.
 #[derive(Clone, Copy, Debug, Default)]
 struct Before {
@@ -3841,76 +3846,83 @@ struct Before {
     asks_owner: bool,
 }
 
-/// What it hears after `before`.
-fn manager_hears_after(
-    before: &Before,
-    url: &str,
-    path: &str,
-    by: &str,
-    items: &[Record],
-) -> (Vec<String>, Vec<String>) {
-    let mail = tempfile::tempdir().expect("a folder");
-    let room = mail.room(items);
-    let settles = Arc::new(RoomNotices {
-        room: Arc::clone(&room),
-        clock: Arc::new(Stopped),
-    });
-    let merge = Settlement {
-        by: by.into(),
-        at: Some(AT.parse().expect("a moment")),
-        ..settlement(PrState::Merged)
-    };
-    let mut github = FakeGitHub {
-        settled: [(url.to_owned(), merge), (URL.to_owned(), settlement(PrState::Merged))].into(),
-        files: [
-            (url.to_owned(), vec![path.to_owned()]),
-            (URL.to_owned(), vec!["src/lib.rs".to_owned()]),
-        ]
-        .into(),
-        ..merged()
-    };
-    github.add(url, HEAD, &[path]);
-    let staffed = |folder: &TaskFolder, task: &Task| {
-        folder.log_staff(&[managing("local_boss")]);
-        folder.link(&task.id, url);
-        let approve = Verdict {
-            subject: subject(url),
-            sha: Some(commit_id(HEAD)),
-            checks: before.checks.iter().map(|check| (*check).to_owned()).collect(),
-            ..verdict_of("security-auditor", Decision::Approve)
+/// A merge of the linked `url`, which changes `path`, by `by`, after `before`.
+#[derive(Clone, Copy)]
+struct Merge<'a> {
+    url: &'a str,
+    path: &'a str,
+    by: &'a str,
+    before: Before,
+}
+
+impl Merge<'_> {
+    /// What a standing manager hears of it with `items` on the owner's list: each text the worker tells it, then each the
+    /// list's end told it.
+    fn hears(self, items: &[Record]) -> (Vec<String>, Vec<String>) {
+        let Merge { url, path, by, before } = self;
+        let mail = tempfile::tempdir().expect("a folder");
+        let room = mail.room(items);
+        let settles = Arc::new(RoomNotices {
+            room: Arc::clone(&room),
+            clock: Arc::new(Stopped),
+        });
+        let merge = Settlement {
+            by: by.into(),
+            at: Some(AT.parse().expect("a moment")),
+            ..settlement(PrState::Merged)
         };
-        let auditor = session("local_security-auditor");
-        let written = folder.append(&task.id, &auditor, approve.into(), None);
-        written.expect("the approve");
-        if before.asks_owner {
-            let asks = MergesWithoutOwner {
-                on: false,
-                decision: None,
-                word: None,
+        let mut github = FakeGitHub {
+            settled: [(url.to_owned(), merge), (URL.to_owned(), settlement(PrState::Merged))].into(),
+            files: [
+                (url.to_owned(), vec![path.to_owned()]),
+                (URL.to_owned(), vec!["src/lib.rs".to_owned()]),
+            ]
+            .into(),
+            ..merged()
+        };
+        github.add(url, HEAD, &[path]);
+        let staffed = |folder: &TaskFolder, task: &Task| {
+            folder.log_staff(&[managing("local_boss")]);
+            folder.link(&task.id, url);
+            let approve = Verdict {
+                subject: subject(url),
+                sha: Some(commit_id(HEAD)),
+                checks: before.checks.iter().map(|check| (*check).to_owned()).collect(),
+                ..verdict_of("security-auditor", Decision::Approve)
             };
-            let written = folder.append(&task.id, &auditor, asks.into(), None);
-            written.expect("the setting");
+            let auditor = session("local_security-auditor");
+            let written = folder.append(&task.id, &auditor, approve.into(), None);
+            written.expect("the approve");
+            if before.asks_owner {
+                let asks = MergesWithoutOwner {
+                    on: false,
+                    decision: None,
+                    word: None,
+                };
+                let written = folder.append(&task.id, &auditor, asks.into(), None);
+                written.expect("the setting");
+            }
+        };
+        let watched = Watched::settling(github, false, staffed, settles);
+        watched.merge_of(url);
+        watched.merge_of(url);
+        watched.event(Kind::PullRequest, Some(9));
+        let mut heard = Vec::new();
+        loop {
+            let next = watched.next();
+            if next == watched.merged() {
+                break;
+            }
+            if next.0 == "local_boss" {
+                assert_eq!(next.2, Wake::Now);
+                heard.push(next.1.replace(&watched.task, "T"));
+            }
         }
-    };
-    let watched = Watched::settling(github, false, staffed, settles);
-    watched.merge_of(url);
-    watched.merge_of(url);
-    watched.event(Kind::PullRequest, Some(9));
-    let mut heard = Vec::new();
-    loop {
-        let next = watched.next();
-        if next == watched.merged() {
-            break;
-        }
-        if next.0 == "local_boss" {
-            assert_eq!(next.2, Wake::Now);
-            heard.push(next.1.replace(&watched.task, "T"));
-        }
+        (
+            heard,
+            room.told("local_boss").into_iter().map(|(text, _)| text).collect(),
+        )
     }
-    (
-        heard,
-        room.told("local_boss").into_iter().map(|(text, _)| text).collect(),
-    )
 }
 
 /// The owner alone merges `acme/infra`, the company the task's repo but for the paths he keeps. Break: judge by the repo
@@ -3921,13 +3933,16 @@ fn a_manager_hears_once_of_a_linked_pr_the_owner_merged_himself() {
     const INFRA: &str = "https://github.com/acme/infra/pull/46";
     const CODE: &str = "src/lib.rs";
     let merge = format!("{INFRA} was merged by {OWNER_LOGIN} at {AT}.");
+    let infra = Merge {
+        url: INFRA,
+        path: CODE,
+        by: &OWNER_LOGIN,
+        before: Before::default(),
+    };
 
+    assert_eq!(infra.hears(&[]), (vec![format!("T: {merge}")], vec![]));
     assert_eq!(
-        manager_hears(INFRA, CODE, &OWNER_LOGIN, &[]),
-        (vec![format!("T: {merge}")], vec![])
-    );
-    assert_eq!(
-        manager_hears(INFRA, CODE, &OWNER_LOGIN, &[item(1, "local_boss", INFRA)]),
+        infra.hears(&[item(1, "local_boss", INFRA)]),
         (vec![], vec![format!("{merge} Off the owner's list:\n- 1: Do 1.")])
     );
     // The item's end stands in the log and the worker, just started, told of nothing yet.
@@ -3937,32 +3952,41 @@ fn a_manager_hears_once_of_a_linked_pr_the_owner_merged_himself() {
         ending: Ending::Merged(OWNER_LOGIN.to_owned()),
     });
     assert_eq!(
-        manager_hears(INFRA, CODE, &OWNER_LOGIN, &[item(1, "local_boss", INFRA), ended]),
+        infra.hears(&[item(1, "local_boss", INFRA), ended]),
         (vec![], vec![]),
         "told by the item's end before the worker started"
     );
     assert_eq!(
-        manager_hears(INFRA, CODE, "bo", &[]),
+        Merge { by: "bo", ..infra }.hears(&[]),
         (vec![], vec![]),
         "a colleague's merge"
     );
+    let kept = pr(12);
     assert_eq!(
-        manager_hears(&pr(12), CODE, &OWNER_LOGIN, &[]),
+        Merge { url: &kept, ..infra }.hears(&[]),
         (vec![], vec![]),
         "the company's merge"
     );
-    let kept = pr(12);
+    let keeps = Merge {
+        url: &kept,
+        path: "build/routing.toml",
+        ..infra
+    };
     let cleared = Before {
         checks: &["not-critical"],
         ..Before::default()
     };
     assert_eq!(
-        manager_hears(&kept, "build/routing.toml", &OWNER_LOGIN, &[]),
+        keeps.hears(&[]),
         (vec![format!("T: {kept} was merged by {OWNER_LOGIN} at {AT}.")], vec![]),
         "a path of the company's repo the owner keeps"
     );
     assert_eq!(
-        manager_hears_after(&cleared, &kept, "build/routing.toml", &OWNER_LOGIN, &[]),
+        Merge {
+            before: cleared,
+            ..keeps
+        }
+        .hears(&[]),
         (vec![], vec![]),
         "the same path, cleared by the auditor"
     );
@@ -3971,7 +3995,12 @@ fn a_manager_hears_once_of_a_linked_pr_the_owner_merged_himself() {
         ..Before::default()
     };
     assert_eq!(
-        manager_hears_after(&asks, &kept, CODE, &OWNER_LOGIN, &[]),
+        Merge {
+            path: CODE,
+            before: asks,
+            ..keeps
+        }
+        .hears(&[]),
         (
             vec![
                 format!("T: {kept} was merged by {OWNER_LOGIN} at {AT}."),

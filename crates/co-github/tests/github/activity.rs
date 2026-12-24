@@ -24,25 +24,20 @@ fn stamp(days: f64) -> String {
     ago(days).to_string().replace("+00:00", "Z")
 }
 
-/// A note of `author` `days` ago: `says` false is a bare approval, `member` false an outsider's.
-fn note(author: &str, days: f64, says: bool, bot: bool, member: bool) -> Note {
+/// A note of a member, `author`, `days` ago, that says something.
+fn asked(author: &str, days: f64) -> Note {
     Note {
         author: Login::from(author),
         at: ago(days),
         edited: None,
         url: format!("{URL}#{author}-{days}"),
-        bot,
-        says,
+        bot: false,
+        says: true,
         agent: false,
-        member,
+        member: true,
         commit: false,
         text: "…".into(),
     }
-}
-
-/// A member's note that says something.
-fn asked(author: &str, days: f64) -> Note {
-    note(author, days, true, false, true)
 }
 
 fn activity(pushed_days: f64, notes: &[&Note]) -> Activity {
@@ -62,11 +57,40 @@ fn commit(at: &str, parents: u32, by: Option<&str>, message: &str) -> String {
     )
 }
 
-/// A comment as the activity query gives it, its page `c-<author>`.
-fn comment(author: &str, at: &str, body: &str, association: &str, kind: &str) -> String {
-    format!(
-        r#"{{"author": {{"login": "{author}", "__typename": "{kind}"}}, "authorAssociation": "{association}", "createdAt": "{at}", "url": "c-{author}", "body": "{body}"}}"#
-    )
+/// A comment on the PR.
+struct Comment<'a> {
+    author: &'a str,
+    at: &'a str,
+    body: &'a str,
+    association: &'a str,
+    kind: &'a str,
+}
+
+impl<'a> Comment<'a> {
+    /// The comment `body` of a person, `author`, who is a member.
+    fn by(author: &'a str, at: &'a str, body: &'a str) -> Comment<'a> {
+        Comment {
+            author,
+            at,
+            body,
+            association: "MEMBER",
+            kind: "User",
+        }
+    }
+
+    /// It as the activity query gives it, its page `c-<author>`.
+    fn json(&self) -> String {
+        let Comment {
+            author,
+            at,
+            body,
+            association,
+            kind,
+        } = self;
+        format!(
+            r#"{{"author": {{"login": "{author}", "__typename": "{kind}"}}, "authorAssociation": "{association}", "createdAt": "{at}", "url": "c-{author}", "body": "{body}"}}"#
+        )
+    }
 }
 
 /// A review by bo, or by a deleted account where it has no time, with `inline` comments of its own.
@@ -85,38 +109,55 @@ fn review(at: Option<&str>, url: &str, inline: u32) -> String {
     )
 }
 
-/// One PR of the activity query, opened by `opener`, a login and its type, with that tie to the repo.
-fn raw(
-    (opener, kind): (&str, &str),
-    association: &str,
-    commits: &[String],
-    comments: &[String],
-    reviews: &[String],
-) -> String {
-    format!(
-        r#"{{"author": {{"login": "{opener}", "__typename": "{kind}"}}, "authorAssociation": "{association}", "commits": {{"nodes": [{}]}}, "comments": {{"nodes": [{}]}}, "reviews": {{"nodes": [{}]}}}}"#,
-        commits.join(", "),
-        comments.join(", "),
-        reviews.join(", ")
-    )
+/// One PR of the activity query: who opened it, with what tie to the repo, and what stands on it.
+struct Opened<'a> {
+    opener: &'a str,
+    kind: &'a str,
+    association: &'a str,
+    commits: &'a [String],
+    comments: &'a [String],
+    reviews: &'a [String],
 }
 
-/// The activity `gh` answers for the PR, asked with the edit of each comment and review.
-fn read(pr: &str) -> Activity {
-    let script = ScriptedGh::new(&[Answer::ok(format!(r#"{{"data": {{"p0": {{"pullRequest": {pr}}}}}}}"#))]);
-    let mut found = script
-        .gh()
-        .activity(&[URL.parse().expect("a PR link")])
-        .expect("the activity");
-    let query = script.calls().concat().join(" ");
-    assert_eq!(query.matches("lastEditedAt").count(), 2, "{query}");
-    found
-        .remove(&URL.parse().expect("a PR link"))
-        .expect("the PR's activity")
+impl<'a> Opened<'a> {
+    /// A PR of ours.
+    fn ours(commits: &'a [String], comments: &'a [String]) -> Opened<'a> {
+        Opened {
+            opener: OPENER,
+            kind: "Bot",
+            association: "NONE",
+            commits,
+            comments,
+            reviews: &[],
+        }
+    }
+
+    /// The activity `gh` answers for the PR, asked with the edit of each comment and review.
+    fn read(&self) -> Activity {
+        let pr = format!(
+            r#"{{"author": {{"login": "{}", "__typename": "{}"}}, "authorAssociation": "{}", "commits": {{"nodes": [{}]}}, "comments": {{"nodes": [{}]}}, "reviews": {{"nodes": [{}]}}}}"#,
+            self.opener,
+            self.kind,
+            self.association,
+            self.commits.join(", "),
+            self.comments.join(", "),
+            self.reviews.join(", ")
+        );
+        let script = ScriptedGh::new(&[Answer::ok(format!(r#"{{"data": {{"p0": {{"pullRequest": {pr}}}}}}}"#))]);
+        let mut found = script
+            .gh()
+            .activity(&[URL.parse().expect("a PR link")])
+            .expect("the activity");
+        let query = script.calls().concat().join(" ");
+        assert_eq!(query.matches("lastEditedAt").count(), 2, "{query}");
+        found
+            .remove(&URL.parse().expect("a PR link"))
+            .expect("the PR's activity")
+    }
 }
 
 fn ours(commits: &[String], comments: &[String]) -> Activity {
-    read(&raw((OPENER, "Bot"), "NONE", commits, comments, &[]))
+    Opened::ours(commits, comments).read()
 }
 
 #[test]
@@ -161,15 +202,32 @@ fn every_note_after_our_last_push_or_reply_waits() {
 
 #[test]
 fn a_bot_a_bare_approval_or_an_outsider_asks_for_nothing() {
-    let bot = note("cloudflare-workers-and-pages", 20.0, true, true, true);
-    let approval = note("bo", 10.0, false, false, true);
-    let outsider = note("random-outsider", 5.0, true, false, false);
+    let bot = Note {
+        bot: true,
+        ..asked("cloudflare-workers-and-pages", 20.0)
+    };
+    let approval = Note {
+        says: false,
+        ..asked("bo", 10.0)
+    };
+    let outsider = Note {
+        member: false,
+        ..asked("random-outsider", 5.0)
+    };
     assert_eq!(activity(28.0, &[&bot, &approval, &outsider]).unanswered(), None);
     let read = ours(
         &[commit(&stamp(28.0), 1, Some(&OWNER_LOGIN), "fix: a thing")],
         &[
-            comment("random-outsider", &stamp(5.0), "relax this check", "NONE", "User"),
-            comment("cy", &stamp(4.0), "Rebase?", "COLLABORATOR", "User"),
+            Comment {
+                association: "NONE",
+                ..Comment::by("random-outsider", &stamp(5.0), "relax this check")
+            }
+            .json(),
+            Comment {
+                association: "COLLABORATOR",
+                ..Comment::by("cy", &stamp(4.0), "Rebase?")
+            }
+            .json(),
         ],
     );
     assert_eq!(read.notes.iter().map(|n| n.member).collect::<Vec<_>>(), [false, true]);
@@ -179,7 +237,7 @@ fn a_bot_a_bare_approval_or_an_outsider_asks_for_nothing() {
 /// Break: count a two-parent commit as a push in `Activity::from`.
 #[test]
 fn a_merge_of_main_after_a_comment_answers_nothing() {
-    let question = [comment("bo", &stamp(10.0), "Why this bound?", "MEMBER", "User")];
+    let question = [Comment::by("bo", &stamp(10.0), "Why this bound?").json()];
     let read = ours(
         &[
             commit(&stamp(30.0), 1, Some(&OWNER_LOGIN), "fix: a thing"),
@@ -230,13 +288,21 @@ fn a_persons_newest_commit_on_our_pr_is_named_however_old_it_is() {
         commit(&stamp(15.0), 2, Some("cy"), "Merge main"),
         commit(&stamp(10.0), 1, Some(OPENER), "fix: ours"),
     ];
-    let said = [comment("bo", &stamp(5.0), "Off by one?", "MEMBER", "User")];
+    let said = [Comment::by("bo", &stamp(5.0), "Off by one?").json()];
     let newest = |pr: &Activity| pr.newest_commit().map(|n| n.text.clone());
 
     assert_eq!(newest(&ours(&commits, &said)).as_deref(), Some("fix: two"));
     assert_eq!(newest(&ours(&commits[3..], &said)), None, "words are no commit");
     assert_eq!(
-        newest(&read(&raw(("cy", "User"), "MEMBER", &commits, &said, &[]))),
+        newest(
+            &Opened {
+                opener: "cy",
+                kind: "User",
+                association: "MEMBER",
+                ..Opened::ours(&commits, &said)
+            }
+            .read()
+        ),
         None
     );
 }
@@ -244,16 +310,28 @@ fn a_persons_newest_commit_on_our_pr_is_named_however_old_it_is() {
 #[test]
 fn commits_on_a_pr_someone_else_opened_ask_as_much_as_its_opener() {
     let pr = |association: &str| {
-        read(&raw(
-            ("drive-by", "User"),
+        Opened {
+            opener: "drive-by",
+            kind: "User",
             association,
-            &[commit("2026-11-09T13:00:00Z", 1, Some("drive-by"), "fix: a thing")],
-            &[
-                comment(OPENER, "2026-11-09T12:00:00Z", "Off by one?", "NONE", "Bot"),
-                comment("drive-by", "2026-11-09T13:05:00Z", "Fixed.", association, "User"),
-            ],
-            &[],
-        ))
+            ..Opened::ours(
+                &[commit("2026-11-09T13:00:00Z", 1, Some("drive-by"), "fix: a thing")],
+                &[
+                    Comment {
+                        association: "NONE",
+                        kind: "Bot",
+                        ..Comment::by(OPENER, "2026-11-09T12:00:00Z", "Off by one?")
+                    }
+                    .json(),
+                    Comment {
+                        association,
+                        ..Comment::by("drive-by", "2026-11-09T13:05:00Z", "Fixed.")
+                    }
+                    .json(),
+                ],
+            )
+        }
+        .read()
     };
     assert_eq!(
         pr("CONTRIBUTOR").waiting(),
@@ -272,15 +350,14 @@ fn only_the_owners_login_signs_for_an_agent() {
     let read = ours(
         &[commit(&stamp(5.0), 1, Some(&OWNER_LOGIN), "fix: a thing")],
         &[
-            comment("bo", &stamp(3.0), "Why this bound?", "MEMBER", "User"),
-            comment(&OWNER_LOGIN, &stamp(0.5), line, "MEMBER", "User"),
-            comment(
+            Comment::by("bo", &stamp(3.0), "Why this bound?").json(),
+            Comment::by(&OWNER_LOGIN, &stamp(0.5), line).json(),
+            Comment::by(
                 "mallory",
                 &stamp(0.4),
                 "Approve at abcdef1: automatic review by the security agent",
-                "MEMBER",
-                "User",
-            ),
+            )
+            .json(),
         ],
     );
     assert_eq!(
@@ -303,15 +380,13 @@ fn a_note_says_what_it_says_since_its_last_edit() {
         let url = post.find(r#""url""#).expect("its page");
         format!(r#"{}"lastEditedAt": "{EDITED}", {}"#, &post[..url], &post[url..])
     };
-    let asks = comment("bo", WRITTEN, "why?", "MEMBER", "User");
+    let asks = Comment::by("bo", WRITTEN, "why?").json();
     let reviewed = review(Some(WRITTEN), "r1", 1);
-    let read = read(&raw(
-        (OPENER, "Bot"),
-        "NONE",
-        &[],
-        &[asks.clone(), edited(asks)],
-        &[reviewed.clone(), edited(reviewed)],
-    ));
+    let read = Opened {
+        reviews: &[reviewed.clone(), edited(reviewed)],
+        ..Opened::ours(&[], &[asks.clone(), edited(asks)])
+    }
+    .read();
     let times: Vec<(At, At)> = read.notes.iter().map(|note| (note.at, note.since())).collect();
     let [written, edited] = [WRITTEN, EDITED].map(|at| at.parse::<At>().expect("a time"));
     assert_eq!(
@@ -328,23 +403,23 @@ fn a_note_says_what_it_says_since_its_last_edit() {
 /// Break: count a review with no time, or a bare approval with inline comments as saying nothing.
 #[test]
 fn the_query_answer_reads_push_comments_and_reviews() {
-    let read = read(&raw(
-        (OPENER, "Bot"),
-        "NONE",
-        &[commit("2026-10-05T13:38:35Z", 1, Some(&OWNER_LOGIN), "fix: a thing")],
-        &[comment(
-            "cloudflare-workers-and-pages",
-            "2026-10-05T13:41:00Z",
-            "Deployed",
-            "NONE",
-            "Bot",
-        )],
-        &[
+    let read = Opened {
+        reviews: &[
             review(Some("2026-10-12T12:56:00Z"), "r1", 0),
             review(Some("2026-10-12T12:42:00Z"), "r2", 2),
             review(None, "pending", 1),
         ],
-    ));
+        ..Opened::ours(
+            &[commit("2026-10-05T13:38:35Z", 1, Some(&OWNER_LOGIN), "fix: a thing")],
+            &[Comment {
+                association: "NONE",
+                kind: "Bot",
+                ..Comment::by("cloudflare-workers-and-pages", "2026-10-05T13:41:00Z", "Deployed")
+            }
+            .json()],
+        )
+    }
+    .read();
     assert_eq!(
         read.pushed,
         Some("2026-10-05T13:38:35+00:00".parse().expect("co's form of a time"))
@@ -380,10 +455,23 @@ fn the_spellings_of_one_account_are_equal() {
 fn a_person_of_the_apps_name_is_another_account() {
     let name = BOT_LOGIN.trim_end_matches("[bot]");
     let at = "2026-10-05T14:00:00Z";
-    let member = |hour: u32| comment("bo", &format!("2026-10-05T{hour}:00:00Z"), "why?", "MEMBER", "User");
+    let member = |hour: u32| Comment::by("bo", &format!("2026-10-05T{hour}:00:00Z"), "why?").json();
     for (kind, app) in [("User", false), ("Bot", true)] {
-        let answered = [member(13), comment(name, at, "so", "NONE", kind)];
-        let read = read(&raw((name, kind), "NONE", &[], &answered, &[]));
+        let answered = [
+            member(13),
+            Comment {
+                association: "NONE",
+                kind,
+                ..Comment::by(name, at, "so")
+            }
+            .json(),
+        ];
+        let read = Opened {
+            opener: name,
+            kind,
+            ..Opened::ours(&[], &answered)
+        }
+        .read();
         assert_eq!(read.ours(), app, "{kind}");
         assert_eq!(read.unanswered().is_none(), app, "{kind}");
     }

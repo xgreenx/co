@@ -16,9 +16,8 @@ fn what_a_wait_receives_has_no_body() {
         senders: vec![member_name("lead-2")],
         unread: 1,
     };
-    let written = serde_json::to_value(&arrived).unwrap_or_else(|e| panic!("{e}"));
-    let fields: Vec<&String> = written.as_object().map(|o| o.keys().collect()).unwrap_or_default();
-    assert_eq!(fields, ["ids", "senders", "unread"]);
+    let written = serde_json::to_string(&arrived).unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(written, r#"{"ids":["M-0001"],"senders":["lead-2"],"unread":1}"#);
 }
 
 #[test]

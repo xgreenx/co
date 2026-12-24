@@ -7,7 +7,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use co_core::{
-    Assigned, At, Body, Build, Clock, Config, Decision, PrLinked, PrSettled, PrState, PullRequestRef, Routing, Sha,
+    Assigned, At, Body, Build, Config, Decision, PrLinked, PrSettled, PrState, PullRequestRef, Routing, Sha,
     StaffLimits, StepTaken, Verdict,
 };
 use co_fixtures::Suite;

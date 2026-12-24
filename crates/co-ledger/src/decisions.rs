@@ -190,8 +190,8 @@ pub enum CheckError {
 impl Refuses for CheckError {}
 
 impl Decision {
-    /// The line that records it.
-    pub fn line(&self) -> String {
+    /// The log's line that records it.
+    pub fn log_line(&self) -> String {
         LOG.line(&Line {
             v: Version,
             row: Row::Added(self.clone()),
@@ -453,7 +453,7 @@ impl Ledger {
             word: draft.word,
             asked: None,
         };
-        let line = decision.line();
+        let line = decision.log_line();
         Ok((decision, line))
     }
 

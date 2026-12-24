@@ -5,6 +5,7 @@ use std::ffi::OsString;
 use std::fs::{self, File};
 use std::io;
 use std::path::Path;
+use std::process::Stdio;
 
 use co_command::shim::{Public, Shim, ShimError};
 use co_core::{Acts, Env};
@@ -62,7 +63,7 @@ impl Folder {
         let words: Vec<String> = args.iter().map(|arg| (*arg).to_owned()).collect();
         let mut gh = shim.gh(&words, kept, &mut input.as_bytes(), &App)?;
         if !args.iter().any(|arg| arg.ends_with('-')) {
-            gh.stdin(std::process::Stdio::null());
+            gh.stdin(Stdio::null());
         }
         let done = gh.output().expect("gh ran");
         Ok(String::from_utf8(done.stdout).expect("text"))

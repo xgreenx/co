@@ -3,7 +3,6 @@
 use std::error::Error;
 use std::fs;
 use std::os::unix::fs::symlink;
-use std::path::Path;
 
 use co_core::company::OWNER;
 use co_core::{At, Build};
@@ -34,8 +33,7 @@ impl Company {
         let company = Company(TempDir::new()?);
         let build = company.0.path().join("build");
         fs::create_dir(&build)?;
-        let sample = Path::new(env!("CARGO_MANIFEST_DIR")).join("../co-fixtures/build/templates");
-        symlink(sample, build.join("templates"))?;
+        symlink(Build::compiled().path().join("templates"), build.join("templates"))?;
         fs::write(build.join("reviews.toml"), "task = \"\"\nroles = [\"developer\"]\n")?;
         let briefed = "[role.process-contractor]\nbrief = \"build/briefs/process-contractor.md\"\n";
         fs::write(

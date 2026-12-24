@@ -220,7 +220,7 @@ fn a_closed_tasks_decision_stays_out_of_the_reader_s_prompt() -> Outcome {
             word: None,
             asked: None,
         };
-        fs::write(desk.folder("tasks/decisions/events.jsonl"), decision.line() + "\n")?;
+        fs::write(desk.folder("tasks/decisions/events.jsonl"), decision.log_line() + "\n")?;
         let form = Form {
             source: Source::Decision { id: "P-0001".parse()? },
             ..Form::from(Desk::form("run waits 30 s.", Vec::new(), None)?)

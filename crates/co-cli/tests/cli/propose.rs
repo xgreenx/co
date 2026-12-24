@@ -4,6 +4,7 @@
 use std::collections::BTreeSet;
 use std::error::Error;
 use std::fs;
+use std::io;
 use std::path::PathBuf;
 use std::thread;
 use std::time::Duration;
@@ -158,7 +159,7 @@ impl Member {
                 word: None,
                 asked: None,
             };
-            decision.line() + "\n"
+            decision.log_line() + "\n"
         });
         let log: String = added.collect();
         let ledger: Ledger = log.parse().expect("a ledger");
@@ -459,7 +460,7 @@ fn a_note_is_held_against_what_members_read_already() -> Outcome {
 #[test]
 fn members_read_their_prompts_the_rules_and_the_live_triggers() -> Outcome {
     let checkout = tempfile::tempdir()?;
-    let write = |name: &str, text: &str| -> std::io::Result<()> {
+    let write = |name: &str, text: &str| -> io::Result<()> {
         let path = checkout.path().join(name);
         fs::create_dir_all(path.parent().unwrap_or(checkout.path()))?;
         fs::write(path, text)

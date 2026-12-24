@@ -1,6 +1,7 @@
 //! What a member is shown of the owner's decisions: in its brief, on the task's page and as the board's count.
 
 use std::collections::BTreeMap;
+use std::error::Error;
 use std::fs;
 
 use co_core::company::OWNER;
@@ -41,7 +42,7 @@ impl Desk {
                 word: None,
                 asked: None,
             };
-            lines += &(decision.line() + "\n");
+            lines += &(decision.log_line() + "\n");
         }
         fs::write(folder.join("events.jsonl"), lines)?;
         Ok(())
@@ -111,7 +112,7 @@ fn the_page_moves_a_decision_to_over_as_its_row_and_its_task_close() -> Outcome 
     let done = PLAN.replace("| dry-developer | open |", "| dry-developer | done |");
     co.plan(&desk.rewrite(HandFile::Plan, &done, Some(PLAN)))?;
     assert_eq!(over(&desk.file(PAGE.name())), ["P-0001"]);
-    let counts = || Ok::<_, Box<dyn std::error::Error>>(holding_counts(desk.store(), &Projects::of(co.build)?)?);
+    let counts = || Ok::<_, Box<dyn Error>>(holding_counts(desk.store(), &Projects::of(co.build)?)?);
     assert_eq!(counts()?, BTreeMap::from([(desk.task.clone(), 2)]));
     desk.co("manager").step(&desk.task, Step::Done, "stopped: dry run")?;
     assert_eq!(over(&desk.file(PAGE.name())), ["P-0001", "P-0002", "P-0003"]);

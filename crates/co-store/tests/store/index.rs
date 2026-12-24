@@ -5,6 +5,7 @@ use std::error::Error;
 use std::fs::{self, OpenOptions};
 use std::io::Write as _;
 use std::path::PathBuf;
+use std::process::Command;
 
 use co_core::{Assigned, Body, Created, Decision, Event, Joined, StepTaken, Unassigned, Verdict, WindowGranted};
 use co_fixtures::Suite;
@@ -207,9 +208,7 @@ fn a_log_that_is_a_link_or_a_named_pipe_is_no_log() -> Outcome {
         linked.join("events.jsonl"),
     )?;
     fs::create_dir_all(&piped)?;
-    let made = std::process::Command::new("mkfifo")
-        .arg(piped.join("events.jsonl"))
-        .status()?;
+    let made = Command::new("mkfifo").arg(piped.join("events.jsonl")).status()?;
     assert!(made.success(), "mkfifo");
     logs.updated(&mut index, "T-0005")?;
     logs.updated(&mut index, "T-0006")?;

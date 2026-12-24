@@ -38,19 +38,50 @@ fn approve_run() -> Act {
     }
 }
 
-/// The run `id` on `main` at `head`, its `attempt` started by `by`; `ended` as this, or still queued.
-fn run(id: u64, head: &str, attempt: u32, by: &str, ended: Option<&str>) -> String {
-    let (status, conclusion) = match ended {
-        Some(ended) => ("completed", format!(r#""{ended}""#)),
-        None => ("queued", "null".into()),
-    };
-    format!(
-        r#"{{"id":{id},"html_url":"https://github.com/acme/site/actions/runs/{id}","path":".github/workflows/roll.yml",
+/// A run of `roll.yml` on `main`.
+#[derive(Clone, Copy)]
+struct Rolled<'a> {
+    id: u64,
+    head: &'a str,
+    attempt: u32,
+    by: &'a str,
+    /// What it ended as; none while it is queued.
+    ended: Option<&'a str>,
+}
+
+impl<'a> Rolled<'a> {
+    /// The first attempt of run 41 at [`HEAD`], started by `by`.
+    fn by(by: &'a str, ended: Option<&'a str>) -> Rolled<'a> {
+        Rolled {
+            id: 41,
+            head: HEAD,
+            attempt: 1,
+            by,
+            ended,
+        }
+    }
+
+    /// It as GitHub prints it.
+    fn json(&self) -> String {
+        let Rolled {
+            id,
+            head,
+            attempt,
+            by,
+            ended,
+        } = self;
+        let (status, conclusion) = match ended {
+            Some(ended) => ("completed", format!(r#""{ended}""#)),
+            None => ("queued", "null".into()),
+        };
+        format!(
+            r#"{{"id":{id},"html_url":"https://github.com/acme/site/actions/runs/{id}","path":".github/workflows/roll.yml",
             "head_repository":{{"full_name":"acme/site"}},"head_branch":"main","head_sha":"{head}",
             "event":"workflow_dispatch","status":"{status}","conclusion":{conclusion},"run_attempt":{attempt},
             "run_started_at":"2026-12-03T08:00:05Z","updated_at":"2026-12-03T08:00:05Z","display_title":"Roll testnet",
             "triggering_actor":{{"login":"{by}","type":"User"}}}}"#
-    )
+        )
+    }
 }
 
 /// A list of `runs`.
@@ -60,7 +91,15 @@ fn list(runs: &[String]) -> Answer {
 
 /// The answers of a start whose run is at `head` and `ended` so.
 fn starts(head: &str, ended: Option<&str>) -> Vec<Answer> {
-    let run = || Answer::ok(run(41, head, 1, &OWNER_LOGIN, ended));
+    let run = || {
+        Answer::ok(
+            Rolled {
+                head,
+                ..Rolled::by(&OWNER_LOGIN, ended)
+            }
+            .json(),
+        )
+    };
     let given = Answer::ok(r#"{"workflow_run_id":41}"#);
     vec![list(&[]), commit(HEAD), given, run()]
 }
@@ -82,7 +121,7 @@ fn a_start_follows_the_run_github_names() {
         r#"{"ref":"refs/heads/main","inputs":{"network":"testnet"},"return_run_details":true}"#
     );
     assert_eq!(writes(&script), 1);
-    let ended = ScriptedGh::new(&[Answer::ok(run(41, HEAD, 1, &OWNER_LOGIN, Some("success")))]);
+    let ended = ScriptedGh::new(&[Answer::ok(Rolled::by(&OWNER_LOGIN, Some("success")).json())]);
     let company = Company::new(ended.gh());
     let seen = company.doers().seen(&start(), &before(&OWNER_LOGIN), Some(RUN));
     assert!(matches!(seen, Seen::Done { .. }), "{seen:?}");
@@ -94,7 +133,13 @@ fn a_run_on_another_commit_is_cancelled() {
     for (ended, over) in [(Some("cancelled"), true), (None, false)] {
         let mut answers = starts(OTHER, None);
         answers.push(Answer::ok("{}"));
-        answers.push(Answer::ok(run(41, OTHER, 1, &OWNER_LOGIN, ended)));
+        answers.push(Answer::ok(
+            Rolled {
+                head: OTHER,
+                ..Rolled::by(&OWNER_LOGIN, ended)
+            }
+            .json(),
+        ));
         let script = ScriptedGh::new(&answers);
         let company = Company::new(script.gh());
         let seen = company.doers().start(&start(), &doer("owner"), &before(&OWNER_LOGIN));
@@ -113,7 +158,13 @@ fn a_run_github_does_not_show_yet_is_read_again() {
     let mut answers = starts(OTHER, None);
     answers.insert(3, Answer::failed("gh: Not Found (HTTP 404)"));
     answers.push(Answer::ok("{}"));
-    answers.push(Answer::ok(run(41, OTHER, 1, &OWNER_LOGIN, Some("cancelled"))));
+    answers.push(Answer::ok(
+        Rolled {
+            head: OTHER,
+            ..Rolled::by(&OWNER_LOGIN, Some("cancelled"))
+        }
+        .json(),
+    ));
     let script = ScriptedGh::new(&answers);
     let company = Company::new(script.gh());
     let seen = company.doers().start(&start(), &doer("owner"), &before(&OWNER_LOGIN));
@@ -135,10 +186,16 @@ fn a_branch_that_moved_starts_nothing() {
 /// give the link of one that goes on, pick one of two, or count a run that was there before.
 #[test]
 fn a_run_found_in_the_list_is_never_done() {
-    let ended = |id| run(id, HEAD, 1, &OWNER_LOGIN, Some("success"));
+    let ended = |id| {
+        Rolled {
+            id,
+            ..Rolled::by(&OWNER_LOGIN, Some("success"))
+        }
+        .json()
+    };
     for (runs, again) in [
         (vec![ended(41)], false),
-        (vec![run(41, HEAD, 1, &OWNER_LOGIN, None)], true),
+        (vec![Rolled::by(&OWNER_LOGIN, None).json()], true),
         (vec![ended(42), ended(41)], false),
         (vec![ended(40)], true),
     ] {
@@ -155,7 +212,7 @@ fn a_run_found_in_the_list_is_never_done() {
 /// Break: forget that a program started it, once its run is known.
 #[test]
 fn a_programs_run_is_never_done() {
-    let script = ScriptedGh::new(&[Answer::ok(run(41, HEAD, 1, "ada", Some("success")))]);
+    let script = ScriptedGh::new(&[Answer::ok(Rolled::by("ada", Some("success")).json())]);
     let company = Company::new(script.gh());
     let before = Before {
         program: true,
@@ -170,7 +227,15 @@ fn a_programs_run_is_never_done() {
 /// Break: take any later attempt, whoever started it.
 #[test]
 fn another_attempt_is_the_one_after_the_named() {
-    let read = |attempt, by: &str, ended| Answer::ok(run(41, HEAD, attempt, by, ended));
+    let read = |attempt, by: &str, ended| {
+        Answer::ok(
+            Rolled {
+                attempt,
+                ..Rolled::by(by, ended)
+            }
+            .json(),
+        )
+    };
     let seen = |answer: Answer| {
         let script = ScriptedGh::new(&[answer]);
         let company = Company::new(script.gh());
@@ -211,7 +276,7 @@ fn a_run_is_let_on_by_one_new_yes_of_ours() {
         ..before("ada")
     };
     let seen = |given: &[(&str, bool)], waits: &str| {
-        let goes_on = Answer::ok(run(41, HEAD, 1, "ada", None));
+        let goes_on = Answer::ok(Rolled::by("ada", None).json());
         let script = ScriptedGh::new(&[approvals(given), goes_on, Answer::ok(waits)]);
         let company = Company::new(script.gh());
         company.doers().seen(&approve_run(), &before, None)
@@ -244,7 +309,7 @@ fn an_approval_names_its_environment() {
         r#"[{"environment":{"id":30,"name":"mainnet"},"current_user_can_approve":true},
             {"environment":{"id":31,"name":"testnet"},"current_user_can_approve":true}]"#,
     );
-    let goes_on = Answer::ok(run(41, HEAD, 1, "ada", None));
+    let goes_on = Answer::ok(Rolled::by("ada", None).json());
     let (none, given) = (approvals(&[]), approvals(&[(&*OWNER_LOGIN, true)]));
     let script = ScriptedGh::new(&[none, goes_on, waits.clone(), waits, Answer::ok("[]"), given]);
     let company = Company::new(script.gh());

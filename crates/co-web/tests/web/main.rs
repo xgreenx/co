@@ -1,7 +1,9 @@
 //! The server of the owner's page, asked over its socket as a proxy asks it.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::fs::DirEntry;
 use std::io::{Read, Write};
+use std::net::Shutdown;
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
@@ -1511,7 +1513,7 @@ impl Page {
         let Ok(listed) = std::fs::read_dir(self.folder.path().join("files")) else {
             return Vec::new();
         };
-        let name = |entry: std::fs::DirEntry| entry.file_name().into_string().expect("a name");
+        let name = |entry: DirEntry| entry.file_name().into_string().expect("a name");
         listed.map(|entry| name(entry.expect("an entry"))).collect()
     }
 
@@ -1652,7 +1654,7 @@ fn a_file_that_stops_halfway_leaves_nothing() {
         sends()
     );
     stream.write_all(head.as_bytes()).expect("the request is sent");
-    stream.shutdown(std::net::Shutdown::Write).expect("it stops");
+    stream.shutdown(Shutdown::Write).expect("it stops");
     let mut answer = String::new();
     stream.read_to_string(&mut answer).expect("the answer");
     assert!(answer.starts_with("HTTP/1.1 400 Bad Request"), "{answer}");
