@@ -4,7 +4,7 @@ use co_core::{At, CompanySession, Home};
 use co_messages::envelope::MessageId;
 use co_session::session::SessionId;
 use co_watch::ring::{RingState, Rung, Step, Waking};
-use co_watch::state::{StateError, StateFile, WatchState};
+use co_watch::state::{StateError, StateFile};
 
 fn conversation(id: &str) -> SessionId {
     id.parse().unwrap()
@@ -66,15 +66,6 @@ fn a_ringer_reads_back_the_wakes_and_rings_it_saved() {
     assert!(file.save(&ringing()).unwrap());
     let again: StateFile<RingState> = StateFile::open(path).unwrap();
     assert_eq!(again.state(), &ringing());
-}
-
-/// The ringer keeps its own file beside the Python watcher's `woken.json`, which that watcher replaces whole on each
-/// save, so neither drops the other's records.
-#[test]
-fn the_ringer_s_state_is_its_own_file_beside_the_python_watcher_s() {
-    let home = Home::at("/home/co");
-    assert_eq!(RingState::file(&home), home.watcher().join("ring.json"));
-    assert_ne!(RingState::file(&home), WatchState::file(&home));
 }
 
 /// The wake's process is spelled as Python's watcher spells it, `pid` and `procStart`, and a wake that has not

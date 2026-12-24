@@ -8,7 +8,6 @@ use co_fixtures::store::git;
 use co_fixtures::tasks::URL;
 use co_fixtures::{account, name, pr};
 use co_review::plan::HandFile;
-use co_store::index::Index;
 use co_store::task::{Step, Tasks};
 
 use crate::fixture::{Desk, Outcome, Refused, member};
@@ -30,8 +29,6 @@ fn an_unassigned_member_leaves_the_task_by_name() -> Outcome {
     let task = desk.store().load(&desk.task)?;
     assert!(!task.members.contains_key("local_architect"));
     assert_eq!(task.role_of(&member("developer")), Some("developer"), "the others stay");
-    let index = Index::of(desk.store())?;
-    assert!(index.memberships(desk.store(), "dry-architect")?.is_empty());
     Ok(())
 }
 

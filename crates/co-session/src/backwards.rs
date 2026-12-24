@@ -62,11 +62,6 @@ impl<'a, T> Backwards<'a, T> {
         Ok((0, holds))
     }
 
-    /// Where the next line back that holds one of the kinds starts; none once no line before holds one.
-    pub(crate) fn start(&mut self) -> io::Result<Option<u64>> {
-        Ok(self.span()?.map(|(start, _)| start))
-    }
-
     /// Where the next line back that holds one of the kinds starts and ends.
     fn span(&mut self) -> io::Result<Option<(u64, u64)>> {
         while let Some(end) = self.end {

@@ -6,12 +6,12 @@ use std::process::ExitCode;
 use std::time::{Duration, Instant};
 
 use clap::{Args, Subcommand};
-use co_core::{Home, Orbit, Refusal, TaskId, daemon};
+use co_core::{DecisionId, Home, Orbit, Refusal, TaskId, daemon};
 use co_github::Carry;
 use co_github::github::GitHub;
 use co_messages::envelope::{UnpublishedAsk, UnpublishedRoute};
 use co_messages::queue::QueueCheck;
-use co_review::company::{Company as Review, NewTask, Pin};
+use co_review::company::{Company as Review, Merges, NewTask, Pin};
 use co_review::holds::Untold;
 use co_store::board::{BoardRoute, Form};
 use co_store::page::Page;
@@ -57,6 +57,8 @@ pub enum TaskCommand {
     Show(ShowArgs),
     /// place an open task on an orbit, last of those there: how soon it is wanted (manager)
     Move(MoveArgs),
+    /// whether the owner is asked before each merge of a task: off by any member, on by the manager's decision
+    Merges(MergesArgs),
     /// add repos to a running task, or take them off (manager)
     Repos(ReposArgs),
     /// open a task folder; this session becomes its manager (the manager of an open task, or anyone in an empty store)
@@ -241,6 +243,53 @@ impl MoveArgs {
     }
 }
 
+/// `co task merges <id> on --by <decision>|off`.
+#[derive(Debug, Args)]
+pub struct MergesArgs {
+    /// the task
+    pub id: TaskId,
+    /// on: the company merges what the table of `approvals.toml` leaves to it (manager); off: the owner is asked first
+    pub to: MergesSwitch,
+    /// the owner's decision that switches it on, for the whole of this task and newer than its off
+    #[arg(long, value_name = "decision", required_if_eq("to", "on"))]
+    pub by: Option<DecisionId>,
+}
+
+/// What `co task merges` sets.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, clap::ValueEnum)]
+pub enum MergesSwitch {
+    /// The company merges without the owner.
+    On,
+    /// The owner is asked about each merge.
+    Off,
+}
+
+impl MergesArgs {
+    /// Writes the switch through `store` as the caller's, and returns how it stands after it.
+    fn write(&self, company: &Company<'_>, store: &Store) -> Result<&'static str, Refusal> {
+        let to = match (self.to, self.by) {
+            (MergesSwitch::On, Some(id)) => Merges::Company(id),
+            (MergesSwitch::Off, None) => Merges::AskOwner,
+            (MergesSwitch::On, None) => return Err(Refusal::new("on needs --by <decision>")),
+            (MergesSwitch::Off, Some(_)) => return Err(Refusal::new("--by goes with on alone")),
+        };
+        let mut co = Review {
+            config: company.config()?,
+            build: company.build(),
+            store,
+            session: company.session()?.clone(),
+            carry: Box::new(None::<Carry<'_>>),
+            holds: Box::new(Untold),
+            questions: Box::new(Untold),
+        };
+        let task = co.set_merges(&self.id, to)?;
+        Ok(match task.merges_without_owner() {
+            true => "the company merges what approvals.toml leaves to it",
+            false => "the owner is asked about each merge",
+        })
+    }
+}
+
 impl Command for TaskArgs {
     fn queue(&self) -> QueueCheck {
         match self {
@@ -249,6 +298,7 @@ impl Command for TaskArgs {
             TaskArgs::Queue(_) => QueueCheck::Read,
             TaskArgs::Task(TaskCommand::Move(_)) => QueueCheck::Forward,
             TaskArgs::Task(TaskCommand::Repos(_)) => QueueCheck::Forward,
+            TaskArgs::Task(TaskCommand::Merges(_)) => QueueCheck::Forward,
             TaskArgs::Task(TaskCommand::New(_)) => QueueCheck::Forward,
             // A process each write starts, which waits on no one's queue.
             TaskArgs::Publish => QueueCheck::Read,
@@ -285,6 +335,13 @@ impl Command for TaskArgs {
                 ctx.out
                     .write_all(format!("{} repos: {}\n", repos.id, after.join(", ")).as_bytes())
                     .map_err(|e| Refusal::new(format!("co task repos: {e}")))?;
+                Ok(ExitCode::SUCCESS)
+            }
+            TaskArgs::Task(TaskCommand::Merges(merges)) => {
+                let now = merges.write(&ctx.company, ctx.company.store(&checked)?)?;
+                ctx.out
+                    .write_all(format!("{}: {now}\n", merges.id).as_bytes())
+                    .map_err(|e| Refusal::new(format!("co task merges: {e}")))?;
                 Ok(ExitCode::SUCCESS)
             }
             TaskArgs::Task(TaskCommand::New(new)) => {
