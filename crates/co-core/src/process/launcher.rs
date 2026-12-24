@@ -13,6 +13,7 @@ use sha2::{Digest, Sha256};
 use super::{CommandRunner, Pid, Proc, ProcessStart};
 use crate::company::LAUNCHD_PREFIX;
 use crate::replace::Replace as _;
+use crate::there::IfThere as _;
 use crate::{Home, LaunchdJob, MemberName};
 
 /// What a launcher keeps beside its lock, `record.json`: the launcher and the vendor CLI it runs, each by its pid and
@@ -149,12 +150,20 @@ impl LauncherRecord {
         dropped
     }
 
-    /// The record in `folder`; the default, which names no process, when it is missing or does not parse.
-    pub fn read(folder: &Path) -> LauncherRecord {
-        fs::read(folder.join(LauncherRecord::FILE))
-            .ok()
-            .and_then(|raw| serde_json::from_slice(&raw).ok())
-            .unwrap_or_default()
+    /// The record in `folder`; the default, which names no process, where there is none.
+    pub fn read(folder: &Path) -> io::Result<LauncherRecord> {
+        match fs::read(folder.join(LauncherRecord::FILE)).if_there()? {
+            Some(raw) => Ok(serde_json::from_slice(&raw)?),
+            None => Ok(LauncherRecord::default()),
+        }
+    }
+
+    /// The record in `folder` for a caller that only looks; the default, with a warning, where it does not read.
+    pub fn look(folder: &Path) -> LauncherRecord {
+        LauncherRecord::read(folder).unwrap_or_else(|error| {
+            tracing::warn!(folder = %folder.display(), %error, "co_core::process::LauncherRecord: the record does not read");
+            LauncherRecord::default()
+        })
     }
 
     /// Writes the record whole into `folder`, readable by this user alone, so a reader never sees half of it.
@@ -211,7 +220,7 @@ impl LauncherRoots {
         let entries = fs::read_dir(&self.folder).ok()?;
         entries.filter_map(Result::ok).find_map(|entry| {
             let member: MemberName = entry.file_name().into_string().ok()?.parse().ok()?;
-            let launcher = LauncherRecord::read(&entry.path()).launcher_in(chain)?.pid;
+            let launcher = LauncherRecord::look(&entry.path()).launcher_in(chain)?.pid;
             let label = LauncherRoots::label(&member);
             match (LaunchdJob { label: &label }).pid(self.launchd.as_ref()) {
                 Ok(Some(job)) if job == launcher => Some(format!("local_{member}")),

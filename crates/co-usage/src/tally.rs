@@ -107,7 +107,7 @@ pub(crate) struct Inner {
     seen: BTreeMap<String, BTreeSet<String>>,
     /// The logs the first pass has not read to their end.
     pending: BTreeSet<PathBuf>,
-    /// The folders and files the last listing could not read.
+    /// The folders and files the last look could not read.
     unlisted: usize,
     /// The last answer that had read every log, kept, whose totals answer while the first pass reads every log again
     /// after another build's reads went.
@@ -244,11 +244,16 @@ impl Tally {
         for path in self.look(inner) {
             self.read_whole(inner, &path);
         }
-        let mut reader = self.reader();
-        let grew = inner.mail.grow(&self.places.messages, &mut reader);
-        reader.release();
-        drop(reader);
-        self.count(usize::from(grew));
+        self.read_mail(inner);
+        self.reader().release();
+    }
+
+    /// Reads on the message log; a folder of it that does not list counts among the places not read.
+    fn read_mail(&self, inner: &mut Inner) {
+        match inner.mail.grow(&self.places.messages, &mut self.reader()) {
+            Ok(grew) => self.count(usize::from(grew)),
+            Err(_) => inner.unlisted += 1,
+        }
     }
 
     /// Loads the kept reads and lists the logs, once: what grew since is left for the first pass.
@@ -274,8 +279,7 @@ impl Tally {
         inner.seen = self.kept.seen();
         let todo = self.look(inner);
         inner.pending = todo.into_iter().collect();
-        let grew = inner.mail.grow(&self.places.messages, &mut self.reader());
-        self.count(usize::from(grew));
+        self.read_mail(inner);
         inner.phase = Phase::Reading;
     }
 

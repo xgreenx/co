@@ -14,6 +14,7 @@ use std::time::{Duration, Instant};
 
 use co_cli::cmd::msg::ring::{Company, Machine};
 use co_core::{Home, Limit, Never, SessionRecord, StaffLimits, SystemClock};
+use co_fixtures::logs::Warnings;
 use co_fixtures::store::GitStore;
 use co_fixtures::{Suite, company_session, member_name};
 use co_messages::members::KeptStaff;
@@ -408,4 +409,21 @@ impl Said {
             }
         }
     }
+}
+
+/// Transcripts that do not list are told, for the member they are read for is then taken for one with no conversation.
+/// Break: answer no transcript without a word.
+#[test]
+fn transcripts_that_do_not_list_are_told() {
+    let (dir, _git, machine) = machine();
+    let conversation: SessionId = CONVERSATION.parse().expect("a session id");
+    let (folder, log) = Warnings::during(|| machine.folder(&conversation));
+    assert_eq!((folder, log), (None, String::new()), "no folder of transcripts yet");
+    let projects = dir.root().join(".claude/projects");
+    fs::create_dir_all(dir.root().join(".claude")).expect("a folder");
+    fs::write(&projects, "").expect("a file in the folder's place");
+    let (limited, log) = Warnings::during(|| machine.limited(&conversation));
+    assert!(!limited);
+    assert!(log.contains("the transcripts did not list"), "{log}");
+    assert!(log.contains(&projects.display().to_string()), "{log}");
 }

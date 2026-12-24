@@ -14,7 +14,7 @@ use co_messages::messages::mailroom::{History, Mailroom};
 use co_messages::messages::record::{MessageId, Record, Sent};
 use co_messages::messages::room::Room;
 use co_staff::harness::Launchers;
-use co_staff::staff::Standings;
+use co_staff::staff::{Standings, StandingsError};
 use co_store::roster::Change;
 use co_store::store::Store;
 
@@ -265,5 +265,15 @@ fn a_member_that_is_off_lists_as_off_with_nothing_unread() -> Outcome {
             "lead-1               team-lead              off      0 unread, takes nothing (a test)",
         ]
     );
+    Ok(())
+}
+
+/// With no session records read, nobody can tell who works, so there is no list. Break: list every member as down.
+#[test]
+fn a_list_whose_session_records_do_not_read_is_refused() -> Outcome {
+    let staff = Staff::open()?;
+    fs::write(staff.suite.root().join("sessions"), "")?;
+    let refused = staff.standings.list().err().ok_or("no list")?;
+    assert!(matches!(refused, StandingsError::Sessions(_)), "{refused}");
     Ok(())
 }

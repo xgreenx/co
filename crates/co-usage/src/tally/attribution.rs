@@ -22,7 +22,10 @@ use crate::turn::{ClosedTurn, Turn};
 impl Tally {
     /// Attributes every member's kept turns, those from the day it counts from on, to the tasks of `ask`, at `now`.
     pub(crate) fn attribute(&self, inner: &mut Inner, ask: &Ask, now: Timestamp) -> Document {
-        let records = self.places.sessions.all();
+        let records = self.places.sessions.all().unwrap_or_else(|_| {
+            inner.unlisted += 1;
+            Sessions::default()
+        });
         self.see(inner, &records);
         let inner = &*inner;
         let answering = self.answering(inner, ask, records, now);

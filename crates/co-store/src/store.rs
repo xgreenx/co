@@ -593,17 +593,25 @@ impl Store {
     }
 
     /// The size of the whole message log, which every command that needs a message reads.
-    pub fn message_bytes(&self) -> u64 {
-        let Ok(entries) = fs::read_dir(self.root.join(MESSAGES)) else {
-            return 0;
+    pub fn message_bytes(&self) -> Result<u64, StoreError> {
+        let folder = self.root.join(MESSAGES);
+        let unread = |source| StoreError::Io {
+            path: folder.clone(),
+            source,
         };
-        entries
-            .flatten()
-            .filter(|entry| entry.file_name().as_encoded_bytes().ends_with(b".jsonl"))
-            .filter_map(|entry| fs::metadata(entry.path()).ok())
-            .filter(fs::Metadata::is_file)
-            .map(|info| info.len())
-            .sum()
+        let Some(entries) = fs::read_dir(&folder).if_there().map_err(unread)? else {
+            return Ok(0);
+        };
+        let mut bytes = 0;
+        for entry in entries {
+            let entry = entry.map_err(unread)?;
+            if !entry.file_name().as_encoded_bytes().ends_with(b".jsonl") {
+                continue;
+            }
+            let info = fs::metadata(entry.path()).if_there().map_err(unread)?;
+            bytes += info.filter(fs::Metadata::is_file).map_or(0, |info| info.len());
+        }
+        Ok(bytes)
     }
 
     /// Holds the store lock over one write: what `decide` adds through its [`Write`], and whatever it decides from,

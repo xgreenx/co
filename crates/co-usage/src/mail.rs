@@ -3,10 +3,11 @@
 
 use std::borrow::Cow;
 use std::collections::{BTreeMap, HashMap};
-use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::str::FromStr;
+use std::{fs, io};
 
+use co_core::IfThere as _;
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
@@ -131,16 +132,15 @@ struct Named {
 
 impl Mail {
     /// Folds every line the log's files hold past what was read, read with `reader`: the files sorted by name. Returns
-    /// whether any grew.
-    pub fn grow(&mut self, folder: &Path, reader: &mut Reader) -> bool {
-        let Ok(entries) = fs::read_dir(folder) else {
-            return false;
+    /// whether any grew; a folder that is not there holds none.
+    pub fn grow(&mut self, folder: &Path, reader: &mut Reader) -> io::Result<bool> {
+        let Some(entries) = fs::read_dir(folder).if_there()? else {
+            return Ok(false);
         };
-        let mut files: Vec<_> = entries
-            .flatten()
-            .map(|entry| entry.path())
-            .filter(|path| path.extension().is_some_and(|extension| extension == "jsonl"))
-            .collect();
+        let mut files = entries
+            .map(|entry| Ok(entry?.path()))
+            .collect::<io::Result<Vec<PathBuf>>>()?;
+        files.retain(|path| path.extension().is_some_and(|extension| extension == "jsonl"));
         files.sort();
         let mut grew = false;
         for file in files {
@@ -167,7 +167,7 @@ impl Mail {
             }
             self.read.insert(name, offset);
         }
-        grew
+        Ok(grew)
     }
 
     fn fold(&mut self, line: &[u8], outer: bool) {

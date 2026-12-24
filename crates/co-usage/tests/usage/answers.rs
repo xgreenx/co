@@ -260,3 +260,18 @@ fn a_projects_folder_gone_drops_every_transcripts_spend() {
     assert!(after.tasks.is_empty());
     assert_eq!(after.unlisted, 0);
 }
+
+/// Break: take a message log or session records that do not list for none, and the answer counts as whole.
+#[test]
+fn a_message_log_or_session_records_that_do_not_list_count_as_not_read() {
+    let places = |company: &Company| [company.places().messages, company.places().sessions.0];
+    for place in 0..2 {
+        let company = company();
+        let folder = &places(&company)[place];
+        if folder.is_dir() {
+            fs::remove_dir_all(folder).unwrap_or_else(|e| panic!("{e}"));
+        }
+        fs::write(folder, "").unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(company.answer(&co()).unlisted, 1, "{}", folder.display());
+    }
+}

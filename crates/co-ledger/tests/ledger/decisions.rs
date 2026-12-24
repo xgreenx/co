@@ -965,7 +965,7 @@ fn a_source_in_a_task_folder_spelt_unlike_it_is_refused() -> Outcome {
 ///
 /// Break: read the source's file without checking each part's spelling, and a case-blind disk quotes `intake.md`
 /// for `Intake.md` and `./T-0014/intake.md`, paths the gate's git tree does not hold. A folder reached through a link
-/// is no folder of that tree either, and a folder that cannot be listed holds no source.
+/// is no folder of that tree either, and a folder that cannot be listed is refused as unread.
 #[test]
 fn a_source_spelt_unlike_the_store_lists_it_is_refused() -> Outcome {
     let disk = Disk::open()?;
@@ -1005,7 +1005,8 @@ fn a_source_spelt_unlike_the_store_lists_it_is_refused() -> Outcome {
     assert_eq!(linked, unlisted("T-0014/linked/said.md"));
     // Root lists a folder whatever its mode.
     if !listed {
-        assert_eq!(unreadable, unlisted("T-0014/shut/said.md"));
+        let unreadable = unreadable.1.err().unwrap_or_default();
+        assert!(unreadable.starts_with(&shut.display().to_string()), "{unreadable}");
     }
     let added = disk.add(row("2026-11-26", ".tasks/T-0014/intake.md:1", "s", TRUSTED))?;
     assert_eq!(added.id.to_string(), "P-0001");

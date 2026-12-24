@@ -9,7 +9,7 @@ use std::sync::{Arc, LazyLock, Mutex, MutexGuard};
 
 use co_core::company::OWNER;
 use co_core::daemon::Daemon;
-use co_core::{At, Clock, CompanySession, Home, MemberName, SessionRecord, Sessions, Whole as _};
+use co_core::{At, Clock, CompanySession, Home, MemberName, SessionRecord, Sessions, SessionsError, Whole as _};
 use co_messages::envelope::{Due, MessageId, UnheardAsk};
 use co_messages::messages::Ring;
 use co_session::session::SessionId;
@@ -62,7 +62,7 @@ pub trait Staffed {
 /// The machine's processes as the ringer reads and ends them.
 pub trait Processes: Send + Sync {
     /// Claude Code's session records now, live or not.
-    fn records(&self) -> Sessions;
+    fn records(&self) -> Result<Sessions, SessionsError>;
     /// Whether the process `record` names still runs.
     fn alive(&self, record: &SessionRecord) -> bool;
     /// When `pid` started, as `ps -o lstart` prints it; none once it is gone.
@@ -389,6 +389,10 @@ pub static HELD: LazyLock<String> = LazyLock::new(|| format!("{OWNER}'s hold sta
 /// Why a claimed wake launched nothing: the roster did not read, so whether the owner's hold stands is unknown.
 pub const UNREAD: &str = "the roster did not read";
 
+/// Why a claimed wake launched nothing: the session records did not read, so whether its member's session runs is
+/// unknown.
+pub const UNLISTED: &str = "the session records did not read";
+
 /// A wake a tick found due, with its oldest message, which orders the wakes.
 struct Found {
     oldest: MessageId,
@@ -424,7 +428,8 @@ impl Ringer {
     /// One tick over `due`, the daemon's last `msg.due` answer, none when it gave none. It first ends the record of
     /// each wake an earlier ringer left whose claude no longer runs. Under the owner's hold it then ends the wakes that
     /// run and does nothing else. With no roster read it does nothing else either, so it neither wakes a member a hold
-    /// may cover nor ends a wake no hold covers. Otherwise it rings each due member's live session or launcher for the
+    /// may cover nor ends a wake no hold covers, and with no session records read it wakes no member whose session may
+    /// run. Otherwise it rings each due member's live session or launcher for the
     /// messages it was not yet rung for, and claims a wake for each down Claude member with messages it was not yet
     /// woken for, while fewer than [`WAKES_AT_ONCE`] run. A live session that sits idle on what it was rung for is rung
     /// a second time, and then the messages' senders are told; one idle after a turn its plan's limit ended is told to
@@ -445,7 +450,13 @@ impl Ringer {
         let Some(due) = due else {
             return Ok(Tick::default());
         };
-        let records = self.processes.records();
+        let records = match self.processes.records() {
+            Ok(records) => records,
+            Err(error) => {
+                tracing::warn!(%error, "co_watch::ring: nobody is rung or woken");
+                return Ok(Tick::default());
+            }
+        };
         let cuts = OnceCell::new();
         let mut tick = Tick::default();
         let mut found = Vec::new();
@@ -803,8 +814,13 @@ impl Ringer {
 
     /// Why a claimed wake must launch nothing now, if it must not.
     fn left(&self, wake: &Wake) -> Option<&'static str> {
-        if self.live(&self.processes.records(), &wake.member, Some(&wake.claude)) {
-            return Some(LIVE);
+        match self.processes.records() {
+            Ok(records) if self.live(&records, &wake.member, Some(&wake.claude)) => return Some(LIVE),
+            Ok(_) => {}
+            Err(error) => {
+                tracing::warn!(member = wake.member.as_str(), %error, "co_watch::ring: the wake launches nothing");
+                return Some(UNLISTED);
+            }
         }
         match self.staff.read().held() {
             Some(false) => None,

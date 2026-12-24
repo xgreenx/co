@@ -38,7 +38,7 @@ impl StoreStaffed {
 }
 
 impl Staffed for StoreStaffed {
-    /// None, with a warning, while the store or the ringer's state does not read.
+    /// None, with a warning, while the store, the ringer's state or the session records do not read.
     fn transcripts(&self) -> Vec<(String, Transcript)> {
         let members = match self.staff.members() {
             Ok(members) => members,
@@ -54,7 +54,13 @@ impl Staffed for StoreStaffed {
                 return Vec::new();
             }
         };
-        let records = self.records.all();
+        let records = match self.records.all() {
+            Ok(records) => records,
+            Err(error) => {
+                tracing::warn!(%error, "co daemon: safeguard stops are not read");
+                return Vec::new();
+            }
+        };
         let directory = &members.directory;
         let counted: BTreeSet<&String> = directory
             .staff

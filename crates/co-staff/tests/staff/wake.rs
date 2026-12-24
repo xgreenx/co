@@ -84,7 +84,7 @@ impl Records {
     }
 
     fn all(&self) -> Sessions {
-        SessionRecords(self.0.path().to_owned()).all()
+        SessionRecords(self.0.path().to_owned()).all().expect("the records")
     }
 
     /// Records process `pid`, started at `started`, as claude records a session.

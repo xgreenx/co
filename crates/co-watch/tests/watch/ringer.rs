@@ -14,7 +14,7 @@ use co_core::daemon::{Daemon, Reply, Route, Unanswered};
 use co_fixtures::logs::Warnings;
 use co_fixtures::member_name;
 
-use co_core::{At, Clock, CompanySession, Home, SessionRecord, Sessions};
+use co_core::{At, Clock, CompanySession, Home, SessionRecord, SessionRecords, Sessions, SessionsError};
 use co_messages::envelope::{
     Due, DueAsk, DueSet, HandedOver, HandoverAsk, HandoverRoute, LimitedAsk, LimitedRoute, MessageId, Prompting,
     SentTo, Seq, SizedAsk, SizedRoute, UnheardAsk, UnheardRoute, WaitRoute,
@@ -23,8 +23,8 @@ use co_messages::messages::Ring;
 use co_session::session::SessionId;
 use co_watch::hook::{Reach, Wakeable};
 use co_watch::ring::{
-    Cuts, HELD, HOLD_GRACE, LIVE, Ports, Processes, RETRY, Ran, RingState, Ringer, Staff, Staffed, Tick, UNREAD,
-    WAKE_LIMIT, WAKES_AT_ONCE, Wake, WakeEnd, Waker, Waking,
+    Cuts, HELD, HOLD_GRACE, LIVE, Ports, Processes, RETRY, Ran, RingState, Ringer, Staff, Staffed, Tick, UNLISTED,
+    UNREAD, WAKE_LIMIT, WAKES_AT_ONCE, Wake, WakeEnd, Waker, Waking,
 };
 use co_watch::ringing::Ringing;
 use co_watch::state::StateFile;
@@ -158,6 +158,8 @@ impl Staffed for &Roster {
 #[derive(Default)]
 struct Machine {
     records: Mutex<Vec<SessionRecord>>,
+    /// Whether the session records do not read.
+    unlisted: Mutex<bool>,
     running: Mutex<BTreeMap<u32, String>>,
     cut: BTreeSet<String>,
     ended: Mutex<Vec<(u32, bool)>>,
@@ -197,8 +199,12 @@ impl Machine {
 }
 
 impl Processes for Machine {
-    fn records(&self) -> Sessions {
-        Sessions(self.records.lock().unwrap().clone())
+    fn records(&self) -> Result<Sessions, SessionsError> {
+        if *self.unlisted.lock().unwrap() {
+            // No folder, so it does not list.
+            return SessionRecords("/dev/null".into()).all();
+        }
+        Ok(Sessions(self.records.lock().unwrap().clone()))
     }
 
     fn alive(&self, record: &SessionRecord) -> bool {
@@ -982,6 +988,23 @@ fn a_roster_that_does_not_read_wakes_nobody() {
     );
 }
 
+/// With no session records read, whether a member's session runs is unknown, so a tick rings and wakes nobody; the next
+/// one that reads them rings the session. Break: take records that do not read for none, and the member is woken beside
+/// its session.
+#[test]
+fn session_records_that_do_not_read_wake_nobody() {
+    let bench = Bench::peer();
+    let ringer = bench.ringer();
+    bench.machine.runs(7, Some(PEER), CONVERSATION);
+    *bench.machine.unlisted.lock().unwrap() = true;
+    bench.mail.owes("peer", &[("M-200001", false)]);
+    assert_eq!(ringer.tick(bench.mail.due().as_deref()).unwrap(), Tick::default());
+    assert_eq!(bench.ring().wakes, BTreeMap::new(), "nothing claimed");
+    *bench.machine.unlisted.lock().unwrap() = false;
+    let tick = ringer.tick(bench.mail.due().as_deref()).unwrap();
+    assert_eq!((tick.wakes.len(), tick.rung), (0, vec![member(PEER)]));
+}
+
 /// One tick rings, wakes or names stranded every member due, each once, for a message imported into the daemon's log
 /// too. Break: leave one member out of the tick.
 #[test]
@@ -1074,6 +1097,18 @@ fn a_wake_claimed_before_the_roster_stopped_reading_launches_nothing() {
     let tick = ringer.tick(bench.mail.due().as_deref()).unwrap();
     *bench.staff.unread.lock().unwrap() = true;
     assert_eq!(ringer.run(&tick.wakes[0], &|| ()).unwrap(), Ran::Left(UNREAD));
+    assert_eq!(bench.launched(), []);
+}
+
+/// Break: take session records that do not read for none, and the wake starts beside the member's session.
+#[test]
+fn a_wake_claimed_before_the_session_records_stopped_reading_launches_nothing() {
+    let bench = Bench::peer();
+    let ringer = bench.ringer();
+    bench.mail.owes("peer", &[("M-200001", false)]);
+    let tick = ringer.tick(bench.mail.due().as_deref()).unwrap();
+    *bench.machine.unlisted.lock().unwrap() = true;
+    assert_eq!(ringer.run(&tick.wakes[0], &|| ()).unwrap(), Ran::Left(UNLISTED));
     assert_eq!(bench.launched(), []);
 }
 
@@ -2079,7 +2114,8 @@ fn with_no_append_the_loop_keeps_one_ask_of_at_most_a_minute() {
     assert_eq!(after, [Seq(0), Seq(1), Seq(2)], "no ask queued behind the one waiting");
 }
 
-/// Break: count a member as reached by the conversation kept for it alone, and one whose transcript is gone is.
+/// Break: count a member as reached by the conversation kept for it alone, and one whose transcript is gone is; take
+/// session records that do not read for none, and one whose session runs is not.
 #[test]
 fn a_member_is_reached_by_a_running_session_or_a_conversation_a_wake_can_resume() {
     let folder = tempfile::tempdir().expect("a temporary folder");
@@ -2102,6 +2138,9 @@ fn a_member_is_reached_by_a_running_session_or_a_conversation_a_wake_can_resume(
     let running = removed();
     running.runs(7, Some(PEER), NEWER);
     assert!(reached(running, PEER), "its session runs");
+    let unread = removed();
+    *unread.unlisted.lock().unwrap() = true;
+    assert!(reached(unread, PEER), "whether its session runs is not known");
     let ended = removed();
     ended.left(PEER, NEWER);
     assert!(!reached(ended, PEER), "its session ended");

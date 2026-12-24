@@ -6,6 +6,7 @@ use std::time::Duration;
 
 use co_core::{
     ClosedTasks, CompanySession, MANAGER, MemberName, Refusal, Refuses, RoleNames, SessionRecord, SessionRecords,
+    SessionsError,
 };
 use indexmap::IndexMap;
 use thiserror::Error;
@@ -99,15 +100,15 @@ impl Directory {
     }
 
     /// The Claude conversations of every session that is or was a member, as `records` and the tasks name them.
-    pub fn conversations(&self, records: &SessionRecords) -> BTreeSet<String> {
+    pub fn conversations(&self, records: &SessionRecords) -> Result<BTreeSet<String>, SessionsError> {
         let ours: Vec<&String> = self.names.keys().chain(self.former.keys()).collect();
-        let sessions = records.all().0;
+        let sessions = records.all()?.0;
         let ran = sessions
             .iter()
             .filter(|record| ours.iter().any(|member| record.runs_for(member)))
             .flat_map(SessionRecord::conversations)
             .map(str::to_owned);
-        ran.chain(self.aliases.keys().cloned()).collect()
+        Ok(ran.chain(self.aliases.keys().cloned()).collect())
     }
 
     /// The store's members: its readable tasks' and its roster's.

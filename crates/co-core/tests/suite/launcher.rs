@@ -159,7 +159,7 @@ fn a_process_under_no_recorded_launcher_names_no_member() {
         .expect("the record is removed");
     assert_eq!(callers.session(&chain()), None);
     assert_eq!(
-        LauncherRecord::read(&dir.path().join("co-harness").join("ruby-1")),
+        LauncherRecord::read(&dir.path().join("co-harness").join("ruby-1")).expect("no record"),
         LauncherRecord::default()
     );
 }
@@ -174,7 +174,7 @@ fn a_record_holding_an_earlier_launchers_usage_text_reads_with_no_limits() {
     )
     .expect("a record");
 
-    let record = LauncherRecord::read(folder.path());
+    let record = LauncherRecord::read(folder.path()).expect("the record");
 
     let launcher = ProcessStart {
         pid: Pid(LAUNCHER),
@@ -215,5 +215,5 @@ fn a_record_keeps_the_keys_an_earlier_build_reads() {
             launcher_started: launcher.started,
         }
     );
-    assert_eq!(LauncherRecord::read(folder.path()), record);
+    assert_eq!(LauncherRecord::read(folder.path()).expect("the record"), record);
 }
