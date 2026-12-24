@@ -6,9 +6,10 @@ use co_core::{Buttons, Critical, Doing, PullRequestRef, Refusal, Ruling, Sha};
 use co_github::{Carry, FileDiff, Gh, GitHub, GitHubError, MergeMethod, MergeStatus};
 use co_messages::button::fixed::{Fixed, Look};
 use co_messages::button::{Act, Shown, ShownPart};
+use co_store::task::Task;
 
 use crate::company::{Company, CompanyError};
-use crate::merge::{MergeRequest, Stop, StopKind};
+use crate::merge::{MergeRequest, PartStop, Stop, StopKind};
 use crate::state::State;
 
 impl State {
@@ -56,6 +57,21 @@ impl<'a> Company<'a> {
             pr: pr.clone(),
             head: Self::head(pr, &standing.ci.head)?,
         })
+    }
+
+    /// Each request that `request` joins and whose task asks the owner, with that task. Nothing tells a press that it is
+    /// of a joint request but the parts its head holds.
+    fn asking_parts(&self, github: &impl GitHub, request: MergeRequest) -> Result<Vec<String>, CompanyError> {
+        // Its description is read from GitHub only where a task asks at all.
+        if self.store.tasks()?.tasks.iter().all(Task::merges_without_owner) {
+            return Ok(Vec::new());
+        }
+        let parts = self.stopped_parts(github, &MergeRequest { joint: true, ..request })?;
+        let asking = parts.into_iter().filter_map(|stop| match stop {
+            PartStop::AsksOwner { part, task } => Some(format!("{part}, which it joins: {}", Critical::Task(task))),
+            PartStop::Held(_) => None,
+        });
+        Ok(asking.collect())
     }
 
     /// `why` in the words written for its path, where somebody wrote some.
@@ -214,8 +230,13 @@ impl<'a> Company<'a> {
             more.push(ShownPart::new("Approved by", approvers.join(", ")));
         }
         let table = &self.config.approvals.merge;
-        if let Ruling::Owner(why) = state.approved.said.ruling(table, &pr.repo, &files) {
-            more.push(ShownPart::new("It needs you for", Self::plain(why)));
+        let mut needs = match state.approved.said.ruling(table, &pr.repo, &files) {
+            Ruling::Owner(why) => vec![Self::plain(why)],
+            Ruling::Company => Vec::new(),
+        };
+        needs.extend(self.asking_parts(github, request)?);
+        if !needs.is_empty() {
+            more.push(ShownPart::new("It needs you for", needs.join("; ")));
         }
         if merges.is_none() && by_itself {
             let lands = "This approval merges it: GitHub does so by itself once nothing else is missing.";
