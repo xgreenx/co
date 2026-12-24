@@ -16,7 +16,7 @@ use co_ledger::decisions::{
     Asker, Decision, Draft, Ends, Hold, Ledger, Level, Moment, Over, Reach, Recall, Said, SaidError, Sorting, Source,
     SourceError, Unit, WORDS_DECIDE,
 };
-use co_ledger::{LogError, Signature};
+use co_ledger::{LogError, Projects, Signature};
 use co_store::store::{CURRENT, Store, StoreError};
 use co_store::task::{Task, TaskFile, Tasks};
 use jiff::civil::date;
@@ -288,7 +288,7 @@ impl Records {
             repos: vec!["acme/site".to_owned()],
             ..Task::default()
         };
-        let projects = Build::compiled().projects()?;
+        let projects = Projects::of(&Build::compiled())?;
         let asker = Asker::of(Moment::at(self, date(2026, 12, 22)), [&mine], &projects);
         let units = self.units(everything);
         let hits = Recall::new(terms.iter().copied())?.search(&self.ledger()?, &units, &asker, limit);

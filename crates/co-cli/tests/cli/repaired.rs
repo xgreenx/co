@@ -89,7 +89,7 @@ impl Desk {
 
     /// The lines written down.
     fn log(&self) -> Result<Vec<Repaired>, Box<dyn Error>> {
-        let path = Home::at(self.home.path()).lines_repaired();
+        let path = Repaired::log(&Home::at(self.home.path()));
         if !path.exists() {
             return Ok(Vec::new());
         }
@@ -182,7 +182,7 @@ fn both_forms_are_written_down_for_the_owner_alone() -> Outcome {
     );
     assert_eq!(one.conversation.as_deref(), Some("5f1c-a7"));
     assert_eq!(one.call.as_ref().map(|call| call.0.as_str()), Some("toolu_1"));
-    let mode = fs::metadata(Home::at(desk.home.path()).lines_repaired())?
+    let mode = fs::metadata(Repaired::log(&Home::at(desk.home.path())))?
         .permissions()
         .mode();
     assert_eq!(mode & 0o777, 0o600);

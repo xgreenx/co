@@ -27,7 +27,7 @@ pub use citation::{Citation, Quote};
 pub use finding::{Check, Finding, Level};
 pub use playbook::{Item, PLAYBOOK, Playbook, PlaybookError, Playbooks, Problem};
 pub use record::Record;
-pub use scope::{Projects, Scope};
+pub use scope::{ProjectRepos, Scope};
 pub use sentence::{Outside, OutsideError, Sentence};
 pub use words::Words;
 
@@ -147,7 +147,7 @@ pub struct Knowledge {
     root: PathBuf,
     records: IndexMap<String, Record>,
     playbooks: IndexMap<String, Playbook>,
-    projects: Projects,
+    projects: ProjectRepos,
     findings: Vec<Finding>,
 }
 
@@ -167,7 +167,7 @@ impl Knowledge {
             Finding::error(Check::Link, &rel, "a link, not a file")
         }));
         let mut records = IndexMap::new();
-        let mut projects = Projects::new();
+        let mut projects = ProjectRepos::new();
         for (rel, text) in source.files(".json")? {
             let (folder, name) = rel.rsplit_once('/').unwrap_or(("", &rel));
             if name == PROJECT {

@@ -158,19 +158,7 @@ impl FromStr for Say {
     }
 }
 
-impl TryFrom<String> for Say {
-    type Error = SayError;
-
-    fn try_from(text: String) -> Result<Say, SayError> {
-        text.parse()
-    }
-}
-
-impl From<Say> for String {
-    fn from(say: Say) -> String {
-        say.0
-    }
-}
+crate::as_text!(Say);
 
 impl fmt::Display for Say {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {

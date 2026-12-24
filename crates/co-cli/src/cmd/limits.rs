@@ -2,7 +2,6 @@
 
 use std::io::Write;
 use std::process::ExitCode;
-use std::thread;
 use std::time::SystemTime;
 
 use clap::Subcommand;
@@ -110,8 +109,7 @@ impl Cut<'_> {
             }
             // The other members' markers of the same cut are written within the settle time of this one, and no event
             // says the last of them came: so a wait to the settle deadline.
-            #[expect(clippy::disallowed_methods, reason = "no event says the last marker of a cut came")]
-            thread::sleep(left);
+            self.company.clock().sleep(left);
         }
     }
 

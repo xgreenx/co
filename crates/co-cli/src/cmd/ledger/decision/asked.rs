@@ -5,6 +5,7 @@
 use std::fmt;
 
 use co_core::Refusal;
+use co_ledger::Projects;
 use co_ledger::decisions::{Ledger, Moment};
 use co_store::task::Tasks as _;
 use shlex::try_quote;
@@ -47,9 +48,11 @@ impl DecisionAdd {
         let moment = Moment::at(office.store, office.today());
         let holding = match (&self.reach.whom, &self.task) {
             (Some(Whom::Wider(level)), _) => Some(ledger.holding_for(level, &moment)),
-            (Some(Whom::Task(task)), _) | (_, Some(task)) => {
-                Some(ledger.holding(&office.store.load(task.as_str())?, &office.build.projects()?, &moment))
-            }
+            (Some(Whom::Task(task)), _) | (_, Some(task)) => Some(ledger.holding(
+                &office.store.load(task.as_str())?,
+                &Projects::of(office.build)?,
+                &moment,
+            )),
             (_, None) => None,
         };
         let text = format!("{} {words}", self.settles);

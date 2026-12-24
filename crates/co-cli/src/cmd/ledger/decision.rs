@@ -16,9 +16,9 @@ use co_core::company::OWNER;
 use co_core::daemon::{Daemon, ask};
 use co_core::{DecisionId, NoteId, Plan, Refusal, TaskId, WordId};
 use co_github::Carry;
-use co_ledger::Signature;
 use co_ledger::decisions::{self, Decision, Draft, Ledger, Level, Said, Settles as _, Spoken};
 use co_ledger::notes::{self, Move, Moving, Notes, Source, State};
+use co_ledger::{Projects, Signature};
 use co_messages::envelope::{Kind, Outgoing, SendRoute};
 use co_messages::word::ShowRoute;
 use co_review::company::Company;
@@ -206,7 +206,7 @@ impl DecisionAdd {
         let given = self.given(daemon)?;
         self.settles.as_str().decided()?;
         let reach = self.reach.reach(self.task.as_ref())?;
-        let projects = office.build.projects()?;
+        let projects = Projects::of(office.build)?;
         office.store.write(|write| {
             office.managers("the decision ledger belongs")?;
             if let Some(reach) = &reach {

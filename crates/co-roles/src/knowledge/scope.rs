@@ -5,7 +5,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use thiserror::Error;
 
 /// Each project by its folder name, with the repositories it groups, lowercased.
-pub type Projects = BTreeMap<String, BTreeSet<String>>;
+pub type ProjectRepos = BTreeMap<String, BTreeSet<String>>;
 
 /// A record's folder that is no layer, by its parts joined: `the root` for the knowledge root itself.
 #[derive(Clone, Debug, PartialEq, Eq, Error)]
@@ -48,7 +48,7 @@ impl Scope {
     }
 
     /// The repositories this scope covers; none for every repository.
-    fn repos(&self, projects: &Projects) -> Option<BTreeSet<String>> {
+    fn repos(&self, projects: &ProjectRepos) -> Option<BTreeSet<String>> {
         match self {
             Scope::Repo(repo) => Some(BTreeSet::from([repo.clone()])),
             Scope::Project(project) => Some(projects.get(project).cloned().unwrap_or_default()),
@@ -57,7 +57,7 @@ impl Scope {
     }
 
     /// Whether the two scopes cover a repository in common.
-    pub fn overlaps(&self, other: &Scope, projects: &Projects) -> bool {
+    pub fn overlaps(&self, other: &Scope, projects: &ProjectRepos) -> bool {
         match (self.repos(projects), other.repos(projects)) {
             (Some(mine), Some(theirs)) => !mine.is_disjoint(&theirs),
             _ => true,

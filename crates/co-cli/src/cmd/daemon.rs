@@ -66,7 +66,9 @@ use co_watch::drillwatch::DrillWatch;
 use co_watch::duerows::DueRows;
 use co_watch::duty::{Duties, Records, Running};
 use co_watch::headchecks::HeadChecks;
-use co_watch::hook::{GitHubPorts, Ledgers, Notices, Reports, Reviews, RoomNotices, TaskSettles, Unlinked, Wakeable};
+use co_watch::hook::{
+    GitHubPorts, IssueWatch, Ledgers, Notices, Reports, Reviews, RoomNotices, TaskSettles, Unlinked, Wakeable,
+};
 use co_watch::moves::{Moves, Sources};
 use co_watch::notesources::NoteSources;
 use co_watch::pace::{Budget, Pace};
@@ -607,9 +609,7 @@ impl Daemon {
         if !self.company {
             return Ok(None);
         }
-        let rows = self
-            .build
-            .issue_watch()
+        let rows = IssueWatch::all(&self.build)
             .inspect_err(|error| tracing::error!(%error, "co daemon: no watched issue is told"));
         let Ok(rows) = rows else {
             return Ok(None);
