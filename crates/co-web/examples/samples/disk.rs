@@ -53,12 +53,19 @@ impl CommandRunner for Quiet {
     }
 }
 
-/// A file of `bytes` at `path`, its folders made.
-fn write(path: &Path, bytes: usize) -> Outcome {
-    if let Some(folder) = path.parent() {
-        fs::create_dir_all(folder)?;
+/// A file of the made-up machine.
+trait Filled {
+    /// Writes it with `bytes` in it, its folders made.
+    fn fill(&self, bytes: usize) -> Outcome;
+}
+
+impl Filled for Path {
+    fn fill(&self, bytes: usize) -> Outcome {
+        if let Some(folder) = self.parent() {
+            fs::create_dir_all(folder)?;
+        }
+        Ok(fs::write(self, "x".repeat(bytes))?)
     }
-    Ok(fs::write(path, "x".repeat(bytes))?)
 }
 
 pub(crate) fn sample() -> Outcome<DiskStands> {
@@ -74,17 +81,17 @@ pub(crate) fn sample() -> Outcome<DiskStands> {
         clone.init("main");
         clone.git(&["remote", "add", "origin", "https://github.com/acme/site.git"])?;
         let target = clone.join("target");
-        write(&target.join("CACHEDIR.TAG"), 1)?;
-        write(&target.join(".rustc_info.json"), 1)?;
-        write(&target.join("debug/.cargo-lock"), 0)?;
-        write(&target.join("debug/deps/shop"), bytes)?;
+        target.join("CACHEDIR.TAG").fill(1)?;
+        target.join(".rustc_info.json").fill(1)?;
+        target.join("debug/.cargo-lock").fill(0)?;
+        target.join("debug/deps/shop").fill(bytes)?;
     }
     let site = home.join("work/site");
-    write(&site.join("package-lock.json"), 1)?;
+    site.join("package-lock.json").fill(1)?;
     site.git(&["add", "package-lock.json"])?;
     site.git(&["commit", "-qm", "The packages"])?;
-    write(&site.join("node_modules/paint/index.js"), 1_000)?;
-    write(&home.join("downloads/npm/paint.tgz"), 1_000)?;
+    site.join("node_modules/paint/index.js").fill(1_000)?;
+    home.join("downloads/npm/paint.tgz").fill(1_000)?;
     let build = File::open(home.join("work").join(BUILDING).join("target/debug/.cargo-lock"))?;
     build.lock()?;
 
