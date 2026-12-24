@@ -179,17 +179,7 @@ enum Row {
     },
 }
 
-impl fmt::Display for Ending {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(match self {
-            Ending::Refused => "refused",
-            Ending::Overturned => "overturned",
-            Ending::Built => "built",
-            Ending::Wrong => "wrong",
-            Ending::Unhelpful => "unhelpful",
-        })
-    }
-}
+co_core::named!(Ending);
 
 impl fmt::Display for State {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {

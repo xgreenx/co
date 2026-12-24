@@ -105,3 +105,4 @@ pub use text::{EveryLine, Fold, Headed, Hex, LONGEST_TEXT, OneLine, STOPWORDS, T
 pub use tool_use::ToolUseId;
 pub use verdict::VerdictText;
 pub use way::{EachWay, Way};
+pub use written::named;

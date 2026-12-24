@@ -1,7 +1,6 @@
 //! `roles.toml`: the settings of a role that decide how its members' sessions run and what they may record.
 
 use std::collections::BTreeMap;
-use std::fmt;
 
 use serde::{Deserialize, Serialize};
 
@@ -52,15 +51,4 @@ pub enum Effort {
     Max,
 }
 
-/// The effort as `claude --effort` takes it.
-impl fmt::Display for Effort {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(match self {
-            Effort::Low => "low",
-            Effort::Medium => "medium",
-            Effort::High => "high",
-            Effort::Xhigh => "xhigh",
-            Effort::Max => "max",
-        })
-    }
-}
+crate::named!(Effort);

@@ -415,14 +415,7 @@ impl fmt::Display for Text {
     }
 }
 
-impl fmt::Display for How {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(match self {
-            How::Extends => "extends",
-            How::Replaces => "replaces",
-        })
-    }
-}
+co_core::named!(How);
 
 impl fmt::Display for Known {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
