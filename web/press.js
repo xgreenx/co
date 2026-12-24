@@ -1,6 +1,6 @@
 // The buttons of what waits on the owner: all that one does, and what became of a press.
 
-import { el, onGitHub, once } from './dom.js'
+import { el, onGitHub, once, stands, takes } from './dom.js'
 import { next, parts, refusal, said, same } from './stands.js'
 
 /** @import { Item, Press, Ready, Refused, Shown, Stand } from './answers.js' */
@@ -22,6 +22,8 @@ export function buttons(send, look, draw, sending) {
    * @type {Map<number, { at: Stand | null | undefined, answer: Stand | null, refused: string }>}
    */
   const pressed = new Map()
+  /** The mark that each button has. @type {import('./dom.js').Shows} */
+  const marks = new Map()
 
   /** The answer to a press stands until the list has one of its own. @param {number} n */
   function standOf(n) {
@@ -55,11 +57,12 @@ export function buttons(send, look, draw, sending) {
     const unanswered = last?.answer === null && same(stand, last.at)
     const before = read.get(n)
     const changed = before && before.mark !== mark ? differences(before.shown, shown) : undefined
+    stands(marks, n, mark)
     const button = el('button', 'button advise press', shown.words)
     button.type = 'button'
     button.dataset.mark = mark
     // The second of two quick presses would fall on whatever stands here by then.
-    button.addEventListener('click', ({ detail }) => detail < 2 && void go(n, { shown, mark }))
+    button.addEventListener('click', ({ detail }) => detail < 2 && takes(marks, n) && void go(n, { shown, mark }))
     button.addEventListener('keydown', once)
     return [
       el('h4', '', 'What the button does'),
@@ -77,7 +80,7 @@ export function buttons(send, look, draw, sending) {
     /** @param {Item[]} all */
     update(all) {
       items = new Map(all.map((item) => [item.n, item]))
-      for (const kept of [read, pressed]) for (const n of kept.keys()) if (!items.has(n)) kept.delete(n)
+      for (const kept of [read, pressed, marks]) for (const n of kept.keys()) if (!items.has(n)) kept.delete(n)
     },
     /**
      * What stands at an item instead of the way to GitHub; none for one without an act.
