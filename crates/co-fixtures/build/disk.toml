@@ -7,3 +7,4 @@ keep = ["work/ada/results"]
 [[caches]]
 name = "cargo's downloads"
 path = ".cargo/registry/cache"
+locks = [".cargo/.package-cache", ".cargo/.package-cache-mutate"]

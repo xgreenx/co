@@ -190,6 +190,17 @@ pub struct Place {
     pub since: At,
 }
 
+/// A member's take of a plan row.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Take {
+    /// When.
+    pub at: At,
+    /// The taker's name.
+    pub name: String,
+    /// The repos it recorded.
+    pub repos: Vec<String>,
+}
+
 /// The owner's pause of a task.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Pause {
@@ -217,8 +228,8 @@ pub struct Task {
     /// The repos each member works in, when its assignment or take names them; a member with none works in every
     /// repo.
     pub scopes: IndexMap<String, Vec<String>>,
-    /// Each plan row's last take, by row id: the taker's name and the repos it recorded.
-    pub row_takes: IndexMap<String, (String, Vec<String>)>,
+    /// Each plan row's last take, by row id.
+    pub row_takes: IndexMap<String, Take>,
     /// The member each joined Claude session runs as, by that session.
     pub aliases: IndexMap<String, String>,
     /// Each bound peer reviewer, with the author whose PRs it reviews.
@@ -349,7 +360,11 @@ impl Task {
                     self.scopes.insert(member.clone(), taken.repos.clone());
                     self.binds.shift_remove(&member);
                 }
-                let take = (taken.name.clone(), taken.repos.clone());
+                let take = Take {
+                    at: event.at,
+                    name: taken.name.clone(),
+                    repos: taken.repos.clone(),
+                };
                 self.row_takes.insert(Row::id_of(&taken.row).to_owned(), take);
             }
             Body::Unassigned(unassigned) => {
@@ -593,18 +608,21 @@ impl Task {
             .collect()
     }
 
+    /// The take that wrote the owner cell of `row`; none where the plan names its owner itself.
+    pub fn take_of(&self, row: &Row) -> Option<&Take> {
+        let take = self.row_takes.get(row.id())?;
+        (row.taker() == Some(take.name.as_str())).then_some(take)
+    }
+
     /// The task's repos an open plan row works in: for a row a take wrote, those that take recorded, so neither a
     /// later `co repos` change nor the taker's other rows move it; for any other row, a took cell naming another
     /// member included, those its files cell names.
     pub fn row_repos(&self, row: &Row) -> Vec<&str> {
-        let taken = self
-            .row_takes
-            .get(row.id())
-            .filter(|(name, _)| row.taker() == Some(name.as_str()));
+        let taken = self.take_of(row);
         self.repos
             .iter()
             .filter(|repo| match taken {
-                Some((_, repos)) => repos.contains(repo),
+                Some(take) => take.repos.contains(repo),
                 None => row.names_repo(repo),
             })
             .map(String::as_str)

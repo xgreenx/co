@@ -24,7 +24,9 @@ use co_messages::traffic::{Moves, Start, TrafficRoute};
 use co_messages::word::LONGEST;
 use co_page::day::{Ask, Day, DayRoute};
 use co_page::decisions::{self, Decisions, DecisionsRoute};
+use co_page::disk::{AskDisk, DiskRoute, DiskStands};
 use co_page::follow::{Follow, FollowRoute, Followed, Marks};
+use co_page::history::{self, HistoryRoute, Past};
 use co_page::look;
 use co_page::members::{Crew, MembersRoute};
 use co_page::notes::{Learned, NotesRoute};
@@ -226,6 +228,7 @@ fn marks(moves: u64) -> Marks {
         prs: 0,
         unnamed: 1,
         quiet: 0,
+        disk: 0,
         deploys: 0,
     }
 }
@@ -233,7 +236,7 @@ fn marks(moves: u64) -> Marks {
 /// The question of a page that holds the marks after `moves` changes.
 fn follows(moves: u64) -> String {
     format!(
-        "/answers/page.follow?started=2026-05-04T09%3A00%3A00%2B00%3A00&mail=7&store={moves}&staff=0&waits=3&prs=0&unnamed=1&quiet=0&deploys=0"
+        "/answers/page.follow?started=2026-05-04T09%3A00%3A00%2B00%3A00&mail=7&store={moves}&staff=0&waits=3&prs=0&unnamed=1&quiet=0&disk=0&deploys=0"
     )
 }
 
@@ -1058,8 +1061,18 @@ fn a_question_reaches_the_daemon_as_the_routes_own_ask() {
         next: Some("2026-05-04T09:30:00/W-0001".parse().expect("a place")),
         hidden: 5,
     };
+    let past = Past {
+        entries: Vec::new(),
+        next: Some(
+            "2026-05-04T09:30:00/https://github.com/acme/shop/pull/7"
+                .parse()
+                .expect("a place"),
+        ),
+        hidden: 1,
+    };
     let company = Company::default()
         .replies::<TalkRoute>(&Reply::Answer(talk.clone()))
+        .replies::<HistoryRoute>(&Reply::Answer(past.clone()))
         .replies::<SwitchesRoute>(&Reply::Answer(switches.clone()))
         .replies::<TasksRoute>(&Reply::Answer(standing.clone()))
         .replies::<WaitsRoute>(&Reply::Answer(waits.clone()))
@@ -1119,6 +1132,15 @@ fn a_question_reaches_the_daemon_as_the_routes_own_ask() {
         before: talk.next,
     };
     assert_eq!(company.asked::<TalkRoute>(), [ask]);
+
+    let place = "2026-05-04T09%3A30%3A00%2Fhttps%3A%2F%2Fgithub.com%2Facme%2Fshop%2Fpull%2F7";
+    let answer = page.get(&format!("/answers/page.history?task=T-0001&before={place}"));
+    assert_eq!(serde_json::from_str::<Past>(&answer.body).expect("the answer"), past);
+    let ask = history::Ask {
+        task: "T-0001".parse().expect("a task"),
+        before: past.next,
+    };
+    assert_eq!(company.asked::<HistoryRoute>(), [ask]);
 }
 
 /// Break: leave the route of a view out of the questions, and the view opens empty.
@@ -1224,8 +1246,8 @@ fn a_question_that_does_not_fit_its_route_is_refused_without_its_words() {
         "msg.traffic",
         "msg.traffic?since=2026-05-04T09:30:00%2B00:00&after=M-000001",
         "page.follow?store=1",
-        "page.follow?started=2026-05-04T09:00:00%2B00:00&mail=7&store=-1&staff=0&waits=3&prs=0&unnamed=1&quiet=0&deploys=0",
-        "page.follow?started=2026-05-04T09:00:00%2B00:00&mail=7&store=1&staff=0&waits=3&prs=0&unnamed=1&quiet=0&deploys=0&poll=9",
+        "page.follow?started=2026-05-04T09:00:00%2B00:00&mail=7&store=-1&staff=0&waits=3&prs=0&unnamed=1&quiet=0&disk=0&deploys=0",
+        "page.follow?started=2026-05-04T09:00:00%2B00:00&mail=7&store=1&staff=0&waits=3&prs=0&unnamed=1&quiet=0&disk=0&deploys=0&poll=9",
     ] {
         let answer = page.get(&format!("/answers/{question}"));
         assert_eq!(
@@ -1551,4 +1573,30 @@ fn the_owner_s_own_network_is_served_while_the_internet_s_connections_are_held()
     };
     assert_eq!(page.get("/").status, "HTTP/1.1 200 OK");
     drop(held);
+}
+
+/// Break: keep a copy of the answer, and the second press on "Look again" begins no look.
+#[test]
+fn each_ask_for_a_new_look_at_the_disk_reaches_the_daemon() {
+    let stands = DiskStands {
+        looked_at: None,
+        looking: true,
+        failed: None,
+        free: 7,
+        kinds: Vec::new(),
+        docker_off: false,
+    };
+    let company = Company::default().replies::<DiskRoute>(&Reply::Answer(stands.clone()));
+    let page = Page::of(company.clone());
+
+    for _ in 0..2 {
+        let answer = page.get("/answers/disk.look?again=true");
+        assert_eq!(
+            serde_json::from_str::<DiskStands>(&answer.body).expect("the answer"),
+            stands
+        );
+        assert_eq!(company.asked::<DiskRoute>(), [AskDisk { again: true }]);
+    }
+    page.get("/answers/disk.look");
+    assert_eq!(company.asked::<DiskRoute>(), [AskDisk { again: false }]);
 }
