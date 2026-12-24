@@ -81,6 +81,8 @@ export function talk(send) {
       inputs.disabled = false
       told.replaceChildren(why)
       check()
+      // The browser drops the focus of what was disabled.
+      if (document.activeElement === document.body) own.focus()
     }
 
     /** @param {Went} answer */

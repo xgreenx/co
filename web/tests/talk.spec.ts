@@ -212,6 +212,7 @@ test('a line without an answer goes again as the same one, and a refused one sta
   await send.click()
   await expect(talk).toContainText('That holds a credential.')
   await expect(text).toHaveValue('A line')
+  await expect(text).toBeFocused()
   company.press = (sent) => (sent.send === 'ask' ? written(sent) : undefined)
   await send.click()
   await expect(talk).toContainText('Sent again, it still counts once.')

@@ -199,6 +199,7 @@ export function field(words) {
     files: () => held.flatMap(({ sum, file: { name } }) => (sum ? [{ sum, name }] : [])),
     /** Whether something can go out, all of it. */
     ready: () => held.every(({ sum }) => sum) && (held.length > 0 || text.value.trim() !== ''),
+    focus: () => text.focus(),
     /** @param {number} rows */
     rows: (rows) => void (text.rows = rows),
     clear() {
