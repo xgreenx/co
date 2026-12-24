@@ -11,6 +11,9 @@ const RESTS = { working: 'At work', idle: 'At rest', headless: 'Wakes for messag
 
 /** @typedef {{ name: string, member?: Member, row?: Row, works: boolean, sure: boolean, waits?: string, since: string | null }} Mate `sure`: the row is what they work on now */
 
+/** Sorts behind every moment. */
+const LAST = '9999'
+
 /**
  * Those of a task: at work first, the longest first, then who waits, then the others.
  * @param {Task} task @param {Parts} parts @param {Map<string | null, string | null>} taken since when each row is taken
@@ -30,7 +33,7 @@ export function mates(task, { members, tasks, traffic }, taken) {
     return { name, member, row, works, sure, waits: ask?.to, since: ask?.since ?? (sure && row ? at(row) || null : null) }
   })
   const place = (/** @type {Mate} */ { works, waits }) => (works ? 0 : waits ? 1 : 2)
-  return all.sort((a, b) => place(a) - place(b) || (a.since ?? '~').localeCompare(b.since ?? '~'))
+  return all.sort((a, b) => place(a) - place(b) || (a.since ?? LAST).localeCompare(b.since ?? LAST))
 }
 
 /** The role in words; nothing for a member that nobody knows. @param {Mate} mate */
