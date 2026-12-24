@@ -329,7 +329,7 @@ fn the_message_names_ten_files_one_line_each() {
     let mut desk = Desk::open();
     let write = |desk: &Desk, text: &str| {
         for n in 10..22 {
-            desk.put(&format!("{n}\nnot a line"), text);
+            desk.put(&format!("{n}\n\u{202e}not a line"), text);
         }
     };
     write(&desk, "the request\n");
@@ -339,7 +339,7 @@ fn the_message_names_ten_files_one_line_each() {
     let told = desk.look();
     let lines: Vec<&str> = told[0].text.lines().skip(1).collect();
     assert_eq!(lines.len(), 11, "{lines:?}");
-    assert_eq!((lines[0], lines[10]), ("- 10?not a line", "- and 2 more"));
+    assert_eq!((lines[0], lines[10]), ("- 10?⟨U+202E⟩not a line", "- and 2 more"));
 }
 
 /// Break: keep every head once fetched.

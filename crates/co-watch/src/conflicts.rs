@@ -10,7 +10,7 @@ use std::sync::mpsc::{self, Receiver, SyncSender};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
-use co_core::{MANAGER, PrState, PullRequestRef, Refusal, Repo, Sha};
+use co_core::{MANAGER, PrState, PullRequestRef, Refusal, Repo, Sha, WrittenOut};
 use co_github::{GitHub, GitHubError, Head, Landing, Merging, Mirror, Mirrors};
 use co_messages::members::KeptStaff;
 use co_messages::messages::record::Wake;
@@ -182,7 +182,7 @@ impl Conflict {
     /// The first of `files`, one line each whatever a name holds, and how many more there are.
     fn files(files: &[String]) -> (Vec<String>, usize) {
         let shown = files.iter().take(NAMED);
-        let line = |file: &String| file.replace(char::is_control, "?");
+        let line = |file: &String| WrittenOut(&file.replace(char::is_control, "?")).to_string();
         (shown.map(line).collect(), files.len().saturating_sub(NAMED))
     }
 }
