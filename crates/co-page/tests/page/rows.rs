@@ -107,7 +107,7 @@ fn a_row_waits_for_none_that_is_done_with_a_note() {
     assert_eq!(holds, [None; 4]);
 }
 
-/// Breaks: take the name past the screen; or take the text past it.
+/// Break: judge the name alone, so that a row with the secret behind its name still shows that name.
 #[test]
 fn a_row_whose_words_hold_a_secret_shows_none_of_them() {
     let page = Page::open();
@@ -120,7 +120,7 @@ fn a_row_whose_words_hold_a_secret_shows_none_of_them() {
 
     let rows = page.rows("T-0001").expect("the rows");
 
-    assert_eq!(texts(rows.iter().map(|row| &row.label)), ["-", "The till counts them"]);
+    assert_eq!(texts(rows.iter().map(|row| &row.label)), ["-", "-"]);
     assert!(rows.iter().all(|row| row.text.is_none()));
 }
 
