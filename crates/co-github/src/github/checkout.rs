@@ -2,9 +2,10 @@
 
 use std::path::{Path, PathBuf};
 
-use co_core::{Command, Sha};
+use co_core::{Command, CommandRunner, Done, RunError, Sha};
 
 use crate::github::Result;
+use crate::github::ancestry::{Ancestry, Holds};
 use crate::github::error::GitHubError;
 use crate::github::process::{Run, Tool};
 use crate::github::pull_request::PinState;
@@ -41,30 +42,43 @@ impl Git {
         if self.commit(cwd, commit.as_str())?.as_ref() != Some(commit) {
             return Ok(PinState::Unknown);
         }
-        let done = self
-            .command(cwd, &["merge-base", "--is-ancestor", commit.as_str(), ORIGIN_MAIN])
-            .within(&self.git.process)?;
-        Ok(if done.ok() {
-            PinState::Merged
-        } else {
-            PinState::Unmerged
+        let held = At { git: self, cwd }
+            .holds(ORIGIN_MAIN, commit.as_str())
+            .map_err(|source| GitHubError::Run {
+                command: format!("git merge-base in {}", cwd.display()),
+                source,
+            })?;
+        Ok(match held {
+            Holds::Yes => PinState::Merged,
+            Holds::No | Holds::NotHere => PinState::Unmerged,
         })
+    }
+}
+
+/// The checkout a folder is in, as `git` reads it.
+struct At<'g> {
+    git: &'g Git,
+    cwd: &'g Path,
+}
+
+impl Ancestry for At<'_> {
+    fn ran(&self, args: &[&str]) -> std::result::Result<Done, RunError> {
+        self.git.git.process.run(&self.git.command(self.cwd, args))
     }
 }
 
 impl GitReads for Git {
     fn commit(&self, cwd: &Path, rev: &str) -> Result<Option<Sha>> {
-        let named = format!("{rev}^{{commit}}");
-        let done = self
-            .command(cwd, &["rev-parse", "--verify", "--quiet", &named])
-            .within(&self.git.process)?;
-        if !done.ok() {
+        let named = At { git: self, cwd }.named(rev).map_err(|source| GitHubError::Run {
+            command: format!("git rev-parse {rev} in {}", cwd.display()),
+            source,
+        })?;
+        let Some(printed) = named else {
             return Ok(None);
-        }
-        let printed = done.stdout.trim();
+        };
         printed.parse().map(Some).map_err(|_| GitHubError::Shape {
             what: format!("the commit {rev} names in {}", cwd.display()),
-            answer: printed.to_owned(),
+            answer: printed,
         })
     }
 

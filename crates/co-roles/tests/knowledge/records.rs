@@ -7,7 +7,7 @@ use std::os::unix::fs::{PermissionsExt, symlink};
 use co_fixtures::knowledge::LIB;
 use co_roles::knowledge::{
     Check, Checkout, CheckoutError, Checkouts, Finding, KnowledgeError, Level, Outside, OutsideError, Playbooks,
-    PrVerdicts, Scope, Sentence, State, Verdict,
+    PrVerdicts, Quote, Scope, Sentence, State, Verdict,
 };
 
 use crate::fixture::{
@@ -804,7 +804,30 @@ fn a_citation_it_cannot_read_is_unverified() -> Outcome {
     let read = w.status("repos/acme/station/heat-source");
     fs::set_permissions(&cited, fs::Permissions::from_mode(0o600))?;
     let missing = Checkout::on_disk(w.product().join("no-such-clone"));
-    for verdict in [read?.1[0].clone(), missing.has(&w.first)] {
+    let folder = tempfile::tempdir()?;
+    let outside = Checkout::on_disk(folder.path());
+    let blob = Repo(&w.product()).git(&["rev-parse", "HEAD:src/lib.rs"])?;
+    let quote = Quote {
+        repo: "acme/station".to_owned(),
+        path: "src/lib.rs".to_owned(),
+        line: 1,
+        quote: "gone".to_owned(),
+    };
+    let committed = Checkout::at(w.product(), "HEAD");
+    assert_eq!(
+        committed.find(&Quote {
+            path: "src/none.rs".to_owned(),
+            ..quote.clone()
+        }),
+        Verdict::Stale("src/none.rs is gone".to_owned())
+    );
+    fs::remove_file(w.product().join(".git/objects").join(&blob[..2]).join(&blob[2..]))?;
+    for verdict in [
+        read?.1[0].clone(),
+        missing.has(&w.first),
+        outside.has(&w.first),
+        committed.find(&quote),
+    ] {
         assert!(matches!(verdict, Verdict::Unverified(_)), "{verdict:?}");
     }
     Ok(())
