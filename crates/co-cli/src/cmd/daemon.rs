@@ -727,8 +727,8 @@ impl Daemon {
 
     /// The watcher's timed duties over `room`, each on its thread, for the company's daemon alone: a test's copy of a
     /// store must reach no cluster. A message waits for the room's log to open. A duty whose settings do not read does
-    /// not start: the log says why, and a team lead hears of it. The safeguard stops, the due rows, the weekly runs and the approved PRs read
-    /// the members and their plans through what the routes hold too, `shared`.
+    /// not start: the log says why, and a team lead hears of it. The safeguard stops, the due rows, the weekly runs and
+    /// the approved PRs read the members and their plans through what the routes hold too, `shared`.
     fn duties(&self, room: &Arc<Room>, shared: Shared) -> Result<Option<Running>, Refusal> {
         if !self.company {
             return Ok(None);
