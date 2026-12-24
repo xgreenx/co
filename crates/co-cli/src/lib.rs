@@ -143,6 +143,10 @@ impl Clock for Shared {
     fn now(&self) -> Timestamp {
         self.0.now()
     }
+
+    fn sleep(&self, time: Duration) {
+        self.0.sleep(time);
+    }
 }
 
 pub use gate::Checked;

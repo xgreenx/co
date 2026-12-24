@@ -1,7 +1,7 @@
 //! `page.decisions`: what it says of each decision, in which pieces, and what it keeps off the page.
 
-use std::fs;
 use std::sync::Arc;
+use std::{fs, iter};
 
 use co_core::daemon::Serves as _;
 use co_core::{Build, Config, DecisionId, Line, Way};
@@ -61,6 +61,24 @@ impl Page {
             })
             .collect();
         fs::write(log, text).expect("the log");
+        ids
+    }
+
+    /// `draft` recorded as [`Page::says`] and then `times` - 1 times more, each with the next id.
+    fn says_often(&self, draft: Draft, times: usize) -> Vec<DecisionId> {
+        let [first] = self.says([draft])[..] else {
+            panic!("one decision")
+        };
+        let log = self.home.path().join("tasks").join(LOG.folder).join(CURRENT);
+        let text = fs::read_to_string(&log).expect("the log");
+        let line = text.lines().last().expect("its line");
+        let ids: Vec<DecisionId> = iter::successors(Some(first), |id| Some(DecisionId::after(Some(*id))))
+            .take(times)
+            .collect();
+        let more = ids[1..]
+            .iter()
+            .map(|id| line.replace(&first.to_string(), &id.to_string()) + "\n");
+        fs::write(&log, text.clone() + &more.collect::<String>()).expect("the log");
         ids
     }
 
@@ -161,7 +179,7 @@ fn a_long_list_comes_in_pieces() {
     let most = DecisionsRoute::MOST;
     // P-0012 is on the list.
     let nowhere = Draft { task: None, ..cart() };
-    let recorded = page.says(vec![nowhere; most + 2]);
+    let recorded = page.says_often(nowhere, most + 2);
 
     let first = page.decisions(Ask::default());
     assert_eq!((first.decisions.len(), first.next), (most, Some(recorded[1])));

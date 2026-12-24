@@ -9,6 +9,6 @@ mod tree;
 mod turn;
 
 pub use entry::{End, Entry, Out, State, What};
-pub use runs::{Place, Runs, RunsError, Seen};
+pub use runs::{GRACE, Place, Runs, RunsError, Seen};
 pub use tree::{Files, TreeError};
 pub use turn::{Stop, Turn, TurnError};

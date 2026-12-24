@@ -34,7 +34,7 @@ use co_messages::msg::reads::Reading;
 use co_messages::msg::stands::Standing;
 use co_messages::msg::taken::TakenRoute;
 use co_messages::msg::traffic::Carried;
-use co_messages::msg::wait::Wait;
+use co_messages::msg::wait::{LOOK, Wait};
 use co_messages::msg::whoami::Whoami;
 use co_messages::question;
 use co_messages::queue::{GateRoute, HoldRoute, HoldsRoute, MergeLinesRoute, OpenRoute, ResolveRoute, UnholdRoute};
@@ -349,6 +349,7 @@ impl<'d> Routes<'d> {
             self.hearing.clone(),
             Arc::clone(&deliveries),
             self.clock.clone(),
+            LOOK,
         );
         let decisions = Arc::new(StoreDecisions::of(
             self.daemon.store.clone(),

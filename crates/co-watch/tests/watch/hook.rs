@@ -16,9 +16,7 @@ use co_core::company::APP_LOGIN;
 use co_core::daemon::{Caller, Daemon, Handler, Reply, Route, Unanswered};
 use co_github::PostId;
 use co_watch::event::{By, GitHubEvent, GitHubRoute, MissedRoute, OutsidePost, PrChange};
-use co_watch::hook::{
-    Arrivals, BODIES, BODY_MAX, CONNECTIONS, HEAD_DEADLINE, Kind, Listener, READ_DEADLINE, Secret, SecretError, Status,
-};
+use co_watch::hook::{Arrivals, BODIES, BODY_MAX, CONNECTIONS, Deadlines, Kind, Listener, Secret, SecretError, Status};
 use co_watch::prs::Hears;
 use hmac::{Hmac, KeyInit, Mac};
 use serde_json::value::{RawValue, to_raw_value};
@@ -164,13 +162,18 @@ impl SecretFile for TempDir {
 impl Hook {
     /// Starts a listener holding [`KEY`]; its thread serves until the suite exits.
     fn start() -> Hook {
+        Hook::within(Deadlines::default())
+    }
+
+    /// A listener as [`Hook::start`], whose connections have until `deadlines`.
+    fn within(deadlines: Deadlines) -> Hook {
         let secrets = tempfile::tempdir().unwrap();
         let secret = Secret::read(&secrets.secret(KEY.as_bytes(), 0o600)).unwrap();
         drop(secrets);
         let taken = Taken::default();
         let tcp = TcpListener::bind("127.0.0.1:0").unwrap();
         let addr = tcp.local_addr().unwrap();
-        let listener = Listener::new(secret, taken.clone());
+        let listener = Listener::new(secret, taken.clone(), deadlines);
         thread::spawn(move || listener.serve(&tcp));
         Hook { addr, taken }
     }
@@ -602,7 +605,11 @@ fn a_connection_past_the_limit_waits_for_a_slot_and_is_answered() {
 
 #[test]
 fn a_head_sent_too_slowly_is_refused_at_the_head_deadline() {
-    let hook = Hook::start();
+    let deadlines = Deadlines {
+        head: Duration::from_millis(200),
+        read: Duration::from_secs(20),
+    };
+    let hook = Hook::within(deadlines);
     let mut stream = TcpStream::connect(hook.addr).unwrap();
     stream.set_read_timeout(Some(UNANSWERED)).unwrap();
     stream.write_all(b"POST /github HTTP/1.1\r\n").unwrap();
@@ -614,13 +621,18 @@ fn a_head_sent_too_slowly_is_refused_at_the_head_deadline() {
     assert_eq!(answer, Status::NotFound.answer());
     // Without a deadline of its own the head is refused with the body, at the read deadline.
     let elapsed = started.elapsed();
-    assert!((HEAD_DEADLINE..READ_DEADLINE).contains(&elapsed), "{elapsed:?}");
+    assert!((deadlines.head..deadlines.read).contains(&elapsed), "{elapsed:?}");
     hook.taken.missed.wait(1);
 }
 
 #[test]
 fn a_body_sent_too_slowly_is_refused_at_the_read_deadline_and_handed_to_no_one() {
-    let hook = Hook::start();
+    // The head keeps its deadline, so a slow machine refuses none.
+    let deadlines = Deadlines {
+        read: Duration::from_millis(300),
+        ..Deadlines::default()
+    };
+    let hook = Hook::within(deadlines);
     let request = Sent::github("pull_request", PULL_REQUEST).request();
     let mut stream = TcpStream::connect(hook.addr).unwrap();
     stream.set_read_timeout(Some(UNANSWERED)).unwrap();
@@ -632,7 +644,7 @@ fn a_body_sent_too_slowly_is_refused_at_the_read_deadline_and_handed_to_no_one()
 
     assert_eq!(answer, Status::NotFound.answer());
     let elapsed = started.elapsed();
-    assert!(elapsed > READ_DEADLINE - Duration::from_secs(1), "{elapsed:?}");
+    assert!(elapsed > deadlines.read - Duration::from_millis(100), "{elapsed:?}");
     assert_eq!(hook.taken(), []);
     hook.taken.missed.wait(1);
 }
