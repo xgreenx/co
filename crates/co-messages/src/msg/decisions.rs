@@ -11,7 +11,7 @@ use std::{fmt, fs};
 
 use co_core::company::OWNER;
 use co_core::daemon::Route;
-use co_core::{At, Clock, CompanySession, HookRoom, Plan, Refusal, TaskId};
+use co_core::{At, Clock, CompanySession, HookRoom, Plan, Refusal, Row, TaskId};
 use co_ledger::decisions::{Held, LOG, Ledger, Level, Moment, OwnRows, Since, WORDS_DECIDE};
 use co_store::store::{CURRENT, Store};
 use co_store::task::{TaskFile, Tasks};
@@ -96,7 +96,7 @@ struct Read {
 /// A plan as one read found it.
 struct KeptPlan {
     stamp: Stamp,
-    plan: Arc<Plan>,
+    rows: Arc<[Row]>,
 }
 
 /// A file's identity, length and last write: another one means that its text may differ.
@@ -128,6 +128,8 @@ struct Look {
     /// The line of the last time; none for a member nothing was ever shown to.
     last: Option<DecisionsShown>,
     shown: DecisionsShown,
+    /// The plan rows of each open task the member is on.
+    plans: Vec<(TaskId, Arc<[Row]>)>,
 }
 
 impl StoreDecisions {
@@ -186,40 +188,44 @@ impl StoreDecisions {
         }
     }
 
-    /// The open rows `member` owns in the plans of the open tasks. A plan that does not read has none.
-    fn rows(&self, member: &CompanySession) -> Result<OwnRows, Refusal> {
+    /// The plan rows of each open task `member` is on, and the open ones it owns. A plan that does not read has none.
+    fn rows(&self, member: &CompanySession) -> Result<(OwnRows, Vec<(TaskId, Arc<[Row]>)>), Refusal> {
         let named: Vec<(TaskId, String)> = self.staff.read(|index, _| {
             let named = index
                 .open()
                 .filter_map(|task| Some((task.id.parse().ok()?, task.names.get(member.as_str())?.clone())));
             named.collect()
         })?;
-        let mut plans = self.plans.lock().unwrap_or_else(PoisonError::into_inner);
-        let mut rows = OwnRows::default();
+        let mut kept = self.plans.lock().unwrap_or_else(PoisonError::into_inner);
+        let (mut own, mut plans) = (OwnRows::default(), Vec::new());
         for (task, name) in named {
-            match self.plan(&mut plans, &task) {
-                Ok(plan) => rows.add(&task, &plan, &name),
+            match self.plan(&mut kept, &task) {
+                Ok(rows) => {
+                    own.add(&task, &rows, &name);
+                    plans.push((task, rows));
+                }
                 Err(error) => tracing::warn!(%task, %error, "co daemon: a plan does not read; its decisions wait"),
             }
         }
-        Ok(rows)
+        Ok((own, plans))
     }
 
-    /// `task`'s plan, by its last read in `plans` while its file stands as it stood. The file is stamped before it is
+    /// The rows of `task`'s plan, by its last read in `plans` while its file stands as it stood. The file is stamped before it is
     /// read, so one written meanwhile is read again.
-    fn plan(&self, plans: &mut HashMap<TaskId, KeptPlan>, task: &TaskId) -> Result<Arc<Plan>, Refusal> {
+    fn plan(&self, plans: &mut HashMap<TaskId, KeptPlan>, task: &TaskId) -> Result<Arc<[Row]>, Refusal> {
         let file = self.store.root().join(task.as_str()).join(TaskFile::Plan.name());
         let stamp = Stamp::of(&file).map_err(|error| Refusal::new(error.to_string()))?;
         if let Some(kept) = plans.get(task).filter(|kept| kept.stamp == stamp) {
-            return Ok(Arc::clone(&kept.plan));
+            return Ok(Arc::clone(&kept.rows));
         }
-        let plan = Arc::new(Plan::from(self.store.text(task.as_str(), TaskFile::Plan)?.as_str()));
+        let plan = Plan::from(self.store.text(task.as_str(), TaskFile::Plan)?.as_str());
+        let rows: Arc<[Row]> = plan.rows().into();
         let kept = KeptPlan {
             stamp,
-            plan: Arc::clone(&plan),
+            rows: Arc::clone(&rows),
         };
         plans.insert(task.clone(), kept);
-        Ok(plan)
+        Ok(rows)
     }
 
     /// `member`'s look at `now`.
@@ -228,10 +234,11 @@ impl StoreDecisions {
         let last = self
             .room
             .read(|mailroom| mailroom.decisions_shown(member.as_str()).cloned());
+        let (rows, plans) = self.rows(member)?;
         let shown = DecisionsShown {
             member: member.as_str().to_owned(),
             up_to: ledger.lines(),
-            rows: self.rows(member)?,
+            rows,
             at: At::exact(now),
         };
         Ok(Look {
@@ -239,12 +246,16 @@ impl StoreDecisions {
             log,
             last,
             shown,
+            plans,
         })
     }
 
     /// Of `look`'s decisions those that hold at `now` and were not shown by `since`.
     fn held<'l>(&self, look: &'l Look, since: Option<Since<'_>>, now: Timestamp) -> Vec<Held<'l>> {
-        let moment = Moment::at(&*self.store, now.to_zoned(TimeZone::UTC).date());
+        let moment = look.plans.iter().fold(
+            Moment::at(&*self.store, now.to_zoned(TimeZone::UTC).date()),
+            |moment, (task, rows)| moment.open(task, Arc::clone(rows)),
+        );
         look.ledger.unseen(&look.shown.rows, since, &moment)
     }
 

@@ -16,7 +16,8 @@ use co_messages::messages::mailroom::{History, Mailroom};
 use co_messages::messages::record::{Record, Sent, Wake};
 use co_messages::messages::room::Room;
 use co_messages::msg::decisions::{Decisions as _, StoreDecisions};
-use co_store::store::{CURRENT, StoreError, TaskFile};
+use co_store::store::{CURRENT, StoreError};
+use co_store::task::TaskFile;
 use jiff::Timestamp;
 use tempfile::TempDir;
 

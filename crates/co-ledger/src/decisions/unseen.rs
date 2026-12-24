@@ -2,7 +2,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use co_core::{Plan, TaskId};
+use co_core::{Row, TaskId};
 use co_store::task::Tasks;
 use serde::{Deserialize, Serialize};
 
@@ -23,9 +23,9 @@ pub struct Since<'s> {
 }
 
 impl OwnRows {
-    /// Adds the open rows of `plan`, the plan of `task`, that `name` owns.
-    pub fn add(&mut self, task: &TaskId, plan: &Plan, name: &str) {
-        let own = plan.open_rows().into_iter().filter(|row| row.owned_by(name));
+    /// Adds those of `rows`, the plan rows of `task`, that are open and `name` owns.
+    pub fn add(&mut self, task: &TaskId, rows: &[Row], name: &str) {
+        let own = rows.iter().filter(|row| row.open() && row.owned_by(name));
         let rows: BTreeSet<RowName> = own.filter_map(|row| row.id().parse().ok()).collect();
         if !rows.is_empty() {
             self.0.entry(task.clone()).or_default().extend(rows);

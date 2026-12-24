@@ -137,7 +137,7 @@ impl Office {
     fn own(&self, name: &str) -> Result<OwnRows, Box<dyn Error>> {
         let mut own = OwnRows::default();
         let plan = Plan::from(self.folder.file(&self.task.id, "plan.md").as_str());
-        own.add(&self.task.id.parse()?, &plan, name);
+        own.add(&self.task.id.parse()?, &plan.rows(), name);
         Ok(own)
     }
 
