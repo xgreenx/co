@@ -57,23 +57,19 @@ test('the head lies over the space, its buttons in one bar at the bottom left', 
   await expect.poll(async () => (await stop.boundingBox())!.y).toBeLessThan(height / 4)
 })
 
-test('a press flies to a planet, a second one opens its task', async ({ company, page }, info) => {
+/** Break: open the card alone, and the space behind it stays far. */
+test('a press opens the task of a planet and flies there', async ({ company, page }, info) => {
   await company.open()
   await enter(page)
   const words = await middle(page, '.space-title[data-task="T-0001"]')
   const box = (await title(page, 'T-0001').boundingBox())!
   await page.mouse.click(words.x, box.y - 12)
+  await expect(page.getByRole('dialog', { name: 'Garden shop' })).toBeVisible()
+  await page.keyboard.press('Escape')
+  await expect(page.getByRole('dialog')).toBeHidden()
   // Close by, its name stays; the others and the sun lie outside, each with its arrow.
   await expect(page.locator('.space-arrow:visible')).toHaveCount(5)
   await expect(seen(page, 'T-0001')).toBeVisible()
-  await expect(page.getByRole('dialog')).toBeHidden()
-  const sky = await middle(page, '.space-sky')
-  await expect
-    .poll(async () => {
-      await page.mouse.click(sky.x, sky.y)
-      return page.getByRole('dialog', { name: 'Garden shop' }).isVisible()
-    })
-    .toBe(true)
   await page.screenshot({ path: info.outputPath('near.png') })
 })
 
