@@ -72,18 +72,23 @@ impl Presses {
         }
     }
 
-    /// Runs list `list`, or ends that of a browser whose sign-in ended since it pressed.
-    fn run_list(&self, list: u32) {
-        let Some(kept) = self.pressing.list(list) else { return };
-        let Some(door) = &self.door else { return };
+    /// Whether the next item of list `list` may start: its browser is signed in. Where that ended since it pressed, its lists
+    /// end.
+    fn may_run(&self, list: u32) -> bool {
+        let (Some(kept), Some(door)) = (self.pressing.list(list), &self.door) else {
+            return false;
+        };
         match door.holds(&kept.browser) {
-            Ok(true) => {}
-            Ok(false) => self.pressing.end_lists_of(|browser| *browser == kept.browser),
+            Ok(true) => true,
+            Ok(false) => {
+                self.pressing.end_lists_of(|browser| *browser == kept.browser);
+                false
+            }
             Err(error) => {
-                return tracing::error!(%error, "a list waits: nobody can tell whether its browser is signed in");
+                tracing::error!(%error, "a list waits: nobody can tell whether its browser is signed in");
+                false
             }
         }
-        self.pressing.run_list(list);
     }
 
     /// Writes down what `sent` of `browser` asks for and starts it.
@@ -127,7 +132,7 @@ impl Presses {
                 begun.finish();
             }
             if let Some(list) = list {
-                presses.run_list(list);
+                presses.pressing.run_list(list, || presses.may_run(list));
             }
         };
         if let Err(error) = thread::Builder::new().name("press".to_owned()).spawn(run) {
