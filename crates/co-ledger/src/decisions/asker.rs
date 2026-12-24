@@ -2,10 +2,12 @@
 
 use std::collections::BTreeSet;
 
-use co_core::{DecisionId, ProjectName, Projects, Repo};
+use co_core::{DecisionId, Repo};
 use co_store::task::{Task, Tasks};
 
 use super::{Decision, Hold, Ledger, Level, Moment};
+
+use crate::projects::{ProjectName, Projects};
 
 /// Who asks, at a moment: their tasks, the repositories of those and the projects of these.
 pub struct Asker<'t, T: Tasks + ?Sized> {

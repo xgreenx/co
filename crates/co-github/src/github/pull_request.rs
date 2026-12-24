@@ -565,10 +565,7 @@ impl Ci {
         } else {
             self.required.iter().collect()
         };
-        let failed = |name: &String| {
-            let ran_again = self.cancelled.contains(name) && self.passed.contains(name);
-            self.failing.contains(name) && !ran_again
-        };
+        let failed = |name: &String| self.failing.contains(name);
         let open = |name: &String| self.running.contains(name) || !self.passed.contains(name);
         let named = |stands: &dyn Fn(&String) -> bool| -> Vec<String> {
             must.iter()

@@ -4,9 +4,9 @@ use std::fs;
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use co_core::{At, Lane};
+use co_core::At;
 use co_messages::members::KeptStaff;
-use co_run::{End, Entry, Out, Place, Runs, What};
+use co_run::{End, Entry, GRACE, Lane, Out, Place, Runs, What};
 use co_watch::duty::Passed;
 use co_watch::runends::RunEnds;
 use tempfile::TempDir;
@@ -129,7 +129,7 @@ fn a_run_taken_out_is_told_unless_its_owner_did_it() {
             why: "answered".to_owned(),
             at: now(),
         };
-        case.runs.take_out(place.id(), &out).expect("it is out");
+        case.runs.take_out(place.id(), &out, GRACE).expect("it is out");
         drop(place);
     }
     assert_eq!(case.told(), case.notice(2, "taken out by dry-manager: answered"));
@@ -146,7 +146,7 @@ fn a_hold_somebody_else_ended_is_told_without_a_command() {
         why: "enough".to_owned(),
         at: now(),
     };
-    case.runs.take_out(hold.id(), &out).expect("it is out");
+    case.runs.take_out(hold.id(), &out, GRACE).expect("it is out");
     drop(hold);
     let text = "**Run 1 taken out by dry-manager: enough.** It was your hold of the queue.";
     assert_eq!(case.told(), [("local_ada".to_owned(), text.to_owned())]);

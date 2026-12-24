@@ -205,6 +205,17 @@ fn a_line_of_a_kind_nobody_knows_is_skipped_named_once_and_keeps_its_place_in_th
     assert_eq!(unread, 2, "two and three; one was read");
 }
 
+/// A later co may have written the stop. Break: read past such a line, and merges go on after a stop this one can't read.
+#[test]
+fn a_line_of_a_kind_nobody_knows_ends_merging_by_itself() {
+    let daemon = Daemon::started();
+    daemon.chain_line(r#"{"v": 1, "kind": "self_merge_on", "by": "local_lead", "at": "2026-12-17T16:00:00+00:00"}"#);
+    let stands = |daemon: &Daemon| daemon.room().read(|mailroom| mailroom.self_merge().is_some());
+    assert!(stands(&daemon));
+    daemon.chain_line(r#"{"v": 1, "kind": "postcard"}"#);
+    assert!(!stands(&daemon));
+}
+
 /// Break: take every line that does not read for one of an unknown kind, and a damaged message is lost unsaid.
 #[test]
 fn a_line_of_a_known_kind_that_does_not_read_still_stops_the_start() {

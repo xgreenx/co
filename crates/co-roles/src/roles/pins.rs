@@ -12,7 +12,7 @@ use std::path::{Path, PathBuf};
 use std::sync::LazyLock;
 use std::{process, slice};
 
-use co_core::{At, Refusal, pattern};
+use co_core::{At, Refusal, ShortSha as _, pattern};
 use co_github::{GitHubError, PinState};
 use jiff::Timestamp;
 use regex::Regex;
@@ -137,7 +137,7 @@ impl TaskPin {
 
     /// The commit's first seven characters.
     pub fn short(&self) -> &str {
-        self.commit.get(..7).unwrap_or(&self.commit)
+        self.commit.short_sha()
     }
 
     /// The text of `path` at the pin.

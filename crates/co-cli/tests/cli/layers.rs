@@ -1,7 +1,7 @@
 //! The layer table: every workspace crate names its layer, and depends only on crates of a lower layer; its tests
 //! also use the test drivers of a crate marked `harness`. Every crate takes the workspace's lints, which forbid
-//! `unsafe`, but the one marked `unsafe_allowed`. A library or binary that builds no test program holds no test, and
-//! no two test programs share a name.
+//! `unsafe`, but the one marked `unsafe_allowed`. A library or binary that builds no test program holds no test. No
+//! two test programs share a name, and a crate's tests are one program but for those in [`APART`].
 
 use cargo_metadata::{DependencyKind, Metadata, MetadataCommand, Package, Target};
 use serde::Deserialize;
@@ -9,6 +9,19 @@ use std::collections::BTreeMap;
 use std::error::Error;
 use std::fs;
 use std::path::Path;
+
+/// The test programs beside their crate's own, each `<crate>: <program>`, since `cargo test` runs a program's tests as
+/// threads of one process. Each is linked in every build of the crate's tests.
+const APART: [&str; 4] = [
+    // It runs a binary it has just written, which Linux refuses while a child another test started still holds it open.
+    "co-cli: update",
+    // Its code takes over its process's signals.
+    "co-command: timeout",
+    // A child another test starts holds a copy of a listener until it execs.
+    "co-core: daemon_client",
+    // A child another test starts holds a copy of the publisher's lock until it execs.
+    "co-store: publish",
+];
 
 /// A lint table: each tool's lints by name, each with its level, or its level and priority.
 type LintTable = BTreeMap<String, BTreeMap<String, Lint>>;
@@ -213,6 +226,20 @@ impl Workspace {
             .collect()
     }
 
+    /// The test programs of each crate beside the one of its folder, each `<crate>: <program>`, in the order of names.
+    fn programs_apart(&self) -> Vec<String> {
+        let mut apart = Vec::new();
+        for package in self.0.workspace_packages() {
+            let mut tests: Vec<&Target> = package.targets.iter().filter(|target| target.is_test()).collect();
+            if let Some(own) = tests.iter().position(|test| test.src_path.ends_with("main.rs")) {
+                tests.remove(own);
+            }
+            apart.extend(tests.iter().map(|test| format!("{}: {}", package.name, test.name)));
+        }
+        apart.sort();
+        apart
+    }
+
     /// Each line that marks a test under the `src/` of a crate with a library or binary there set `test = false`:
     /// cargo builds no test program for that target, so its tests never run, and no lint names them.
     fn unrun_tests(&self) -> Result<Vec<String>, Box<dyn Error>> {
@@ -344,6 +371,13 @@ fn a_target_that_builds_no_test_program_holds_no_test() -> Result<(), Box<dyn Er
 #[test]
 fn every_test_program_has_a_name_of_its_own() -> Result<(), Box<dyn Error>> {
     assert_eq!(Workspace::read()?.shared_test_names(), Vec::<String>::new());
+    Ok(())
+}
+
+/// Break: move a crate's test file beside its folder of tests.
+#[test]
+fn a_crate_s_tests_are_one_program_but_for_those_named() -> Result<(), Box<dyn Error>> {
+    assert_eq!(Workspace::read()?.programs_apart(), APART);
     Ok(())
 }
 

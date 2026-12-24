@@ -5,7 +5,6 @@
 //! waits for its unread messages, as the daemon's `queue.open` names them.
 //!
 //! macOS only: the daemon names its callers by `LOCAL_PEERTOKEN` and answers no one it cannot name.
-#![cfg(target_os = "macos")]
 
 use std::collections::BTreeSet;
 use std::env;
@@ -55,15 +54,15 @@ use serde::{Deserialize, Serialize};
 use tempfile::TempDir;
 
 /// The test that runs as a daemon child or a sender child, by the variable set below.
-const RESTART: &str = "a_daemon_restarts_over_its_log_and_a_second_start_while_it_runs_touches_nothing";
+const RESTART: &str = "daemon::a_daemon_restarts_over_its_log_and_a_second_start_while_it_runs_touches_nothing";
 /// The test whose children ask a question and take its delivery, each through the daemon then running.
-const DELIVERS: &str = "a_daemon_keeps_each_session_s_deliveries_across_a_restart";
+const DELIVERS: &str = "daemon::a_daemon_keeps_each_session_s_deliveries_across_a_restart";
 /// Set in a delivering child: `ask` to ask dev-2 a question, `prompt` to take the delivery as `co msg prompt --text`.
 const DELIVER: &str = "CO_DAEMON_TEST_DELIVER";
 /// What a delivering child prints before the ids its delivery carried.
 const CARRIED: &str = "co-daemon-test: carried ";
 /// The test whose children run the co binary as dev-2's session.
-const QUEUE: &str = "a_forward_step_runs_only_once_its_caller_read_its_messages";
+const QUEUE: &str = "daemon::a_forward_step_runs_only_once_its_caller_read_its_messages";
 /// Set in a co-running child: the home whose session records name it.
 const RUN_HOME: &str = "CO_DAEMON_TEST_RUN_HOME";
 /// Set in a co-running child: the socket the daemon listens on.
@@ -77,7 +76,7 @@ const RUN_STDIN: &str = "CO_DAEMON_TEST_RUN_STDIN";
 /// The line a co-running child prints before what the co binary did.
 const RAN: &str = "co-daemon-test: ran ";
 /// The test whose daemon child starts through `Daemon::of`, its `HOME` a temporary folder.
-const OWN_HOME: &str = "a_daemon_knows_its_callers_by_the_session_records_under_its_own_home";
+const OWN_HOME: &str = "daemon::a_daemon_knows_its_callers_by_the_session_records_under_its_own_home";
 /// Set in a daemon child: the home it keeps its folders and socket under.
 const SERVE_HOME: &str = "CO_DAEMON_TEST_SERVE_HOME";
 /// Set in a daemon child: the store it serves.
@@ -89,7 +88,7 @@ const SEND_SOCKET: &str = "CO_DAEMON_TEST_SEND_SOCKET";
 /// Set in a sender child: what it sends.
 const SEND_TEXT: &str = "CO_DAEMON_TEST_SEND_TEXT";
 /// The test whose children ask one route each while the daemon's log cannot open.
-const OPENING: &str = "a_daemon_names_its_callers_before_its_log_opens_and_a_read_waits_for_the_log";
+const OPENING: &str = "daemon::a_daemon_names_its_callers_before_its_log_opens_and_a_read_waits_for_the_log";
 /// Set in an asking child: the route it asks, `stands` or `inbox`.
 const ASK: &str = "CO_DAEMON_TEST_ASK";
 /// The line an asking child prints before the daemon's answer.

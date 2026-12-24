@@ -111,7 +111,7 @@ fn locking_child() {
 }
 
 fn held(path: &Path) -> Helper {
-    let mut child = Helper::start("held_child", &path.display().to_string());
+    let mut child = Helper::start("process::held_child", &path.display().to_string());
     child.ready();
     child
 }
@@ -306,7 +306,7 @@ fn a_held_lock_outlives_its_killed_taker_until_the_command_ends() {
         .write(true)
         .open(end)
         .expect("the end's pipe");
-    let mut taker = Helper::start("locking_child", &path.display().to_string());
+    let mut taker = Helper::start("process::locking_child", &path.display().to_string());
     taker.ready();
     let heard = within(Duration::from_secs(10), move || {
         std::fs::read_to_string(started).expect("the pipe reads")

@@ -4,9 +4,9 @@ use crate::duties::Moved;
 use co_core::company::{OWNER, OWNER_LOGIN};
 use co_core::daemon::{Caller, Handler, Reply, Route as _};
 use co_core::{
-    Assigned, At, Body, Build, Clock as _, Command, CommandRunner, Config, Decision, Done, Env, FieldList, Home,
-    IssueWatch, Limit, MANAGER, MergesWithoutOwner, Never, PrLinked, PrSettled, PrState, PullRequestRef, Refusal,
-    Routing, RunError, RunRef, StaffLimits, Unassigned, Verdict,
+    Assigned, At, Body, Build, Clock as _, Command, CommandRunner, Config, Decision, Done, Env, Home, Limit, MANAGER,
+    MergesWithoutOwner, Never, PrLinked, PrSettled, PrState, PullRequestRef, Refusal, Repo, Routing, RunError, RunRef,
+    StaffLimits, Unassigned, Verdict,
 };
 use co_fixtures::github::{Batch, FakeGitHub, ci_at};
 use co_fixtures::member_name;
@@ -24,15 +24,15 @@ use co_messages::messages::record::{
     Answers, Awaited, AwaitedDone, AwaitedRun, Ending, Merge, MergeLine, Parked, Record, RunNow, Sent, Until, Wake,
 };
 use co_messages::messages::room::Room;
-use co_reader::ReportReader;
+use co_reader::{FieldList, ReportReader};
 use co_store::roster::{Change, FOLDER};
 use co_store::store::{Store, Writer};
 use co_store::task::{LoadError, NoCarry, Step, Task, Tasks as _};
 use co_watch::event::{By, GitHubEvent, GitHubRoute, OutsidePost, PrChange};
 use co_watch::headchecks::HeadChecks;
 use co_watch::hook::{
-    AGAIN, AN_HOUR, Addressed, GitHubPorts, Kind, Ledgers, Notices, Notify, READINGS, Reach, Reports, Reviews,
-    RoomNotices, Settles, TaskSettles, Unlinked,
+    AGAIN, AN_HOUR, Addressed, GitHubPorts, IssueWatch, Kind, Ledgers, Notices, Notify, READINGS, Reach, Reports,
+    Reviews, RoomNotices, Settles, TaskSettles, Unlinked,
 };
 use co_watch::runwatch::MainRow;
 use jiff::SignedDuration;
@@ -2039,6 +2039,15 @@ fn a_review_requested_while_no_daemon_ran_is_told_at_the_next_start_once() {
     let again = watched.again();
     again.event(Kind::PullRequestReview, Some(9));
     assert_eq!(again.next(), watched.reviewed());
+}
+
+/// `issues.toml` names whom the site's bug reports are told to.
+#[test]
+fn the_issue_watch_reads() {
+    let rows = IssueWatch::all(&Build::compiled()).expect("issues.toml reads");
+    let site: Repo = "acme/site".parse().expect("a repo");
+    let row = rows.iter().find(|row| row.repo == site).expect("the site's row");
+    assert_eq!((row.label.as_str(), row.to.as_str()), ("bug-report", "team-lead"));
 }
 
 /// The watched repository's issues `numbers`, newest first, as GitHub lists them.
