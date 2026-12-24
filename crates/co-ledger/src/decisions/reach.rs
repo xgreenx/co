@@ -8,7 +8,7 @@ use std::rc::Rc;
 use std::str::FromStr;
 use std::sync::Arc;
 
-use co_core::{DecisionId, Plan, ProjectName, Projects, Refusal, Repo, Row, TaskId};
+use co_core::{DecisionId, OneLine as _, Plan, ProjectName, Projects, Refusal, Repo, Row, TaskId};
 use co_store::task::{LoadError, TaskFile, Tasks};
 use jiff::civil::Date;
 use serde::{Deserialize, Serialize};
@@ -16,7 +16,6 @@ use thiserror::Error;
 
 use super::CheckError;
 use crate::day::Day;
-use crate::text::Words;
 
 /// For whom a decision holds, and what ends it: only the pairs that fit each other.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
