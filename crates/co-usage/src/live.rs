@@ -5,7 +5,7 @@ use std::fs;
 use std::io::Read as _;
 use std::path::{Path, PathBuf};
 
-use co_core::LauncherRecord;
+use co_core::{LastChange as _, LauncherRecord};
 use co_sys::PlainFile as _;
 use jiff::{SignedDuration, Timestamp};
 use serde::Deserialize;
@@ -59,7 +59,7 @@ impl Launcher {
     /// conversation, and at its end; the flag and the file's time come from one open file, so a turn that ends during
     /// the board's read reads ended.
     pub fn turn_start(&self) -> Option<Timestamp> {
-        let file = self.folder.join("record.json").open_plain().ok()??;
+        let file = self.folder.join(LauncherRecord::FILE).open_plain().ok()??;
         let saved = file.metadata().ok()?;
         let mut text = Vec::new();
         file.take(RECORD_READ).read_to_end(&mut text).ok()?;
@@ -67,7 +67,7 @@ impl Launcher {
         if !record.busy {
             return None;
         }
-        Timestamp::try_from(saved.modified().ok()?).ok()
+        saved.changed()
     }
 }
 

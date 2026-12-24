@@ -239,12 +239,7 @@ impl Looks for ShelfLooks<'_> {
             Call::Pulls(pulls) => Ok(self.pulls(&pulls)),
             Call::Page(page) => Ok(self.page(&page)),
         }?;
-        match self.approvals.note_secret(&text) {
-            Some(_) => Err(LookError::refused(
-                "the answer holds a credential: ask for another part",
-            )),
-            None => Ok(text),
-        }
+        LookError::unless_secret(text, self.approvals)
     }
 }
 

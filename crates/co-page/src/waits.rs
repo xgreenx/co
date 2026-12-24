@@ -308,7 +308,7 @@ impl Serves for OwnerWaits {
                     .details
                     .as_ref()
                     .and_then(|details| details.task.as_ref());
-                let task = named.and_then(|id| index.tasks().find(|task| task.id == id.as_str()));
+                let task = named.and_then(|id| index.task(id));
                 // A bare `#7` may be a pull request of any repository where no task that reads says which.
                 let repos = match task {
                     Some(task) => repos(task),
@@ -334,8 +334,6 @@ impl Serves for OwnerWaits {
                 reader.pressed(kept, |n| now(n).map(|now| &now.stand))
             });
             let (lists, hidden_lists) = shown(lists);
-            let broken = index.broken().keys();
-            let unread = broken.filter(|id| !reader.screen.names([id.as_str()], &[]));
             OnOwner {
                 items,
                 blockers,
@@ -343,7 +341,7 @@ impl Serves for OwnerWaits {
                 hidden: hidden_items + hidden_blockers + hidden_lists,
                 later,
                 later_hidden,
-                unread: unread.count(),
+                unread: reader.unread(index).count(),
             }
         })
     }

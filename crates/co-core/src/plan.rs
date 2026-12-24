@@ -154,14 +154,7 @@ impl Row {
     /// The part of the owner cell that gives its owners: the text before its first `;`, or its first `:` that ends a
     /// word, with parenthesised text left out as notes.
     pub fn own_part(&self) -> String {
-        let mut cell = self.owner.clone();
-        loop {
-            let bare = PARENS.replace_all(&cell, "").into_owned();
-            if bare == cell {
-                break;
-            }
-            cell = bare;
-        }
+        let mut cell = label::without_parens(self.owner.clone());
         let end = cell
             .char_indices()
             .find(|&(at, c)| c == ';' || c == ':' && cell[at + 1..].chars().next().is_none_or(char::is_whitespace))

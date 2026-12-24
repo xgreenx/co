@@ -4,7 +4,8 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 use std::{fs, process};
 
-use co_core::{Command, CommandRunner, Done, Env, RunError};
+use co_core::{Command, CommandRunner, Env, RunError};
+use co_docker::Docker;
 use serde::Deserialize;
 
 use crate::look::PACKAGES;
@@ -84,13 +85,12 @@ impl Users {
     /// Docker's machine, off now, starts again; none where nobody knows. With them no Docker has to be there, and one
     /// that answers is another.
     pub fn now(runner: &dyn CommandRunner, next: Option<Vec<PathBuf>>) -> Result<Users, UsersError> {
-        let run = |argv: &[&str]| {
-            let argv = argv.iter().map(|word| (*word).to_owned());
-            runner.run(&Command::new(argv, DEADLINE).env(Env::current().real()))
-        };
-        let docker = |argv: &[&str]| run(argv).and_then(Done::checked).map_err(UsersError::Docker);
+        let docker = Docker::of_account(runner);
+        let lsof = ["lsof", "-nP", "-w", "-Fpcfn"].map(str::to_owned);
         // It exits with 1 where one process of many could not be read.
-        let files = run(&["lsof", "-nP", "-w", "-Fpcfn"]).map_err(UsersError::Files)?;
+        let files = runner
+            .run(&Command::new(lsof, DEADLINE).env(Env::current().real()))
+            .map_err(UsersError::Files)?;
         if !matches!(files.code, Some(0 | 1)) {
             return Err(UsersError::CutOff);
         }
@@ -104,24 +104,23 @@ impl Users {
             next: next.into_iter().flatten().map(Users::real).collect(),
             ..Users::default()
         };
-        let ids = match docker(&["docker", "ps", "--all", "--quiet", "--no-trunc"]) {
+        let ids = match docker.call(["ps", "--all", "--quiet", "--no-trunc"], DEADLINE) {
             Ok(ids) => ids,
             // One that runs into its deadline is there, and its containers are not known.
-            Err(UsersError::Docker(RunError::Failed { .. } | RunError::Spawn { .. })) if off => {
+            Err(RunError::Failed { .. } | RunError::Spawn { .. }) if off => {
                 users.docker_off = true;
                 return Ok(users);
             }
-            Err(error) => return Err(error),
+            Err(error) => return Err(UsersError::Docker(error)),
         };
         let ids = String::from_utf8_lossy(&ids.stdout).into_owned();
         let ids: Vec<&str> = ids.split_whitespace().collect();
         if !ids.is_empty() {
-            let asked = [
-                &["docker", "inspect", "--format", "{{.Image}} {{json .Mounts}}"],
-                ids.as_slice(),
-            ]
-            .concat();
-            users.containers(&String::from_utf8_lossy(&docker(&asked)?.stdout))?;
+            let asked = ["inspect", "--format", "{{.Image}} {{json .Mounts}}"]
+                .into_iter()
+                .chain(ids);
+            let printed = docker.call(asked, DEADLINE).map_err(UsersError::Docker)?;
+            users.containers(&String::from_utf8_lossy(&printed.stdout))?;
         }
         Ok(users)
     }

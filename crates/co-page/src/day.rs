@@ -156,14 +156,11 @@ impl Serves for Days {
                 .filter(|logged| told.contains(&logged.task))
                 .filter_map(|logged| Some((logged.task.clone(), reader.line(logged.title, &logged.repos)?)))
                 .collect();
-            let broken = index.broken().keys();
             Day {
                 events,
                 titles,
                 next,
-                unread: broken
-                    .filter(|id| asked(id) && !reader.screen.names([id.as_str()], &[]))
-                    .count(),
+                unread: reader.unread(index).filter(|id| asked(id)).count(),
             }
         })
     }

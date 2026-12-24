@@ -9,8 +9,8 @@ use std::sync::Arc;
 use co_core::company::{OWNER, OWNER_WORD};
 use co_core::details::{Choice, Draft, Say};
 use co_core::{
-    At, Build, DecisionId, MANAGER, MemberName, OneLine as _, Plan, QuestionId, Refusal, Routing, TEAM_LEAD, TaskId,
-    TooLong,
+    At, Build, DecisionId, EveryLine as _, MANAGER, MemberName, OneLine as _, Plan, QuestionId, Refusal, Routing,
+    TEAM_LEAD, TaskId, TooLong,
 };
 use co_ledger::decisions::Settles as _;
 use co_store::raised::TaskQuestions;
@@ -292,10 +292,10 @@ struct Quoted<'t>(&'t str);
 
 impl fmt::Display for Quoted<'_> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        // Each character a reader may start a new line at.
-        let breaks = ['\r', '\u{b}', '\u{c}', '\u{85}', '\u{2028}', '\u{2029}'];
-        let mut lines = self.0.lines().flat_map(|line| line.split(breaks));
-        lines.try_for_each(|line| writeln!(f, "> {line}"))
+        self.0
+            .every_line()
+            .into_iter()
+            .try_for_each(|line| writeln!(f, "> {line}"))
     }
 }
 
@@ -731,11 +731,8 @@ impl Questioning {
                 }));
             }
             records.push(Record::QuestionEnded(ended));
-            let mut id = mailroom.next_id();
-            for sent in messages {
-                records.push(Record::Sent(Sent { id, ..sent }));
-                id = id.next();
-            }
+            let numbered = messages.into_iter().zip(mailroom.next_ids());
+            records.extend(numbered.map(|(sent, id)| Record::Sent(Sent { id, ..sent })));
             Ok((records, ()))
         })?;
         Ok(heard)
