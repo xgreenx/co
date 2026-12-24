@@ -16,7 +16,7 @@ use super::{AskRoute, Asked, FileRoom, FileRoomRoute, Form, Said, ShowRoute, Wor
 use crate::answer::{Answer, Asking};
 use crate::awaited::{Item, NotListed};
 use crate::button::Mark;
-use crate::door::{Pass, SignIns};
+use crate::door::{Pass, SignIns, Through};
 use crate::files::{Attached, FileName, Files, MOST as MOST_FILES, Picked, Stored};
 
 /// The most characters the owner types into one form.
@@ -428,11 +428,11 @@ impl Serves for FileRooms {
     type Route = FileRoomRoute;
     type Error = Refusal;
 
-    fn serve(&self, pass: Pass) -> Result<FileRoom, Refusal> {
+    fn serve(&self, Through { way, ask: pass }: Through<Pass>) -> Result<FileRoom, Refusal> {
         let Some(door) = &self.door else {
             return Ok(FileRoom::Stranger);
         };
-        if door.press(&pass)?.is_none() {
+        if door.press(way, &pass)?.is_none() {
             return Ok(FileRoom::Stranger);
         }
         let room = self.words.room().map_err(|e| Refusal::new(e.to_string()))?;

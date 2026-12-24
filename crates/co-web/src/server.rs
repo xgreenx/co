@@ -7,8 +7,8 @@ use std::os::unix::net::{UnixListener, UnixStream};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use co_core::Site;
 use co_core::daemon::Daemon;
+use co_core::{Site, Way};
 use co_messages::files::{Files, LARGEST, MOST, Stored};
 use co_messages::word::LONGEST;
 use co_watch::request::{Bodies, Connection, RequestError, RequestHead};
@@ -20,7 +20,7 @@ use crate::files::File as PageFile;
 use crate::question::{NoAnswer, Question, Shared};
 use crate::site::Admits as _;
 
-/// The most connections served at once; past them the next waits in the kernel's queue until one ends.
+/// The most connections served at once at each door; past them the next waits in the kernel's queue until one ends.
 pub const CONNECTIONS: usize = 16;
 /// The largest head read: the request line and every header.
 const HEAD_MAX: usize = 8 * 1024;
@@ -47,12 +47,10 @@ const FILES: &str = "/files";
 /// The server of the owner's page.
 pub struct Server<D> {
     site: Site,
-    bodies: Bodies,
-    slots: Slots,
     daemon: D,
     shared: Shared,
     files: Files,
-    /// The files that arrive.
+    /// The files that arrive, by both doors: only a signed-in browser's take a place.
     uploads: Slots,
 }
 
@@ -69,13 +67,19 @@ impl From<Answer> for Takes {
     }
 }
 
+/// One of the two doors. Each has connections of its own, so that a flood from the internet keeps nobody out who comes
+/// from the owner's own network.
+struct Doorway<'s, D> {
+    server: &'s Server<D>,
+    way: Way,
+    bodies: Bodies,
+}
+
 impl<D: Daemon + Sync> Server<D> {
     /// The server of the page at `site`, which asks `daemon` and keeps what the owner sends in `files`.
     pub fn new(site: Site, daemon: D, files: Files) -> Server<D> {
         Server {
             site,
-            bodies: Bodies::new(CONNECTIONS * PRESS_MAX),
-            slots: Slots::new(CONNECTIONS),
             daemon,
             shared: Shared::default(),
             files,
@@ -83,15 +87,22 @@ impl<D: Daemon + Sync> Server<D> {
         }
     }
 
-    /// Serves `listener` until accepting fails, each connection on its own thread, at most [`CONNECTIONS`] at once.
-    pub fn serve(&self, listener: &UnixListener) -> io::Error {
+    /// Serves `listener`, to which the proxy brings what comes by `way`, until accepting fails: each connection on its own
+    /// thread, at most [`CONNECTIONS`] at once.
+    pub fn serve(&self, way: Way, listener: &UnixListener) -> io::Error {
+        let doorway = &Doorway {
+            server: self,
+            way,
+            bodies: Bodies::new(CONNECTIONS * PRESS_MAX),
+        };
+        let slots = &Slots::new(CONNECTIONS);
         thread::scope(|scope| {
             loop {
-                let (slot, _) = self.slots.take();
+                let (slot, _) = slots.take();
                 match listener.accept() {
                     Ok((stream, _)) => {
                         scope.spawn(move || {
-                            self.answer(stream);
+                            doorway.answer(stream);
                             drop(slot);
                         });
                     }
@@ -101,7 +112,9 @@ impl<D: Daemon + Sync> Server<D> {
             }
         })
     }
+}
 
+impl<D: Daemon + Sync> Doorway<'_, D> {
     /// Reads one request off `stream` and answers it.
     fn answer(&self, stream: UnixStream) {
         let mut connection = Connection::new(stream, Instant::now() + HEAD_DEADLINE);
@@ -127,14 +140,14 @@ impl<D: Daemon + Sync> Server<D> {
         if !posts {
             head.bodiless()?;
         }
-        if !self.site.admits(&head)? {
+        if !self.server.site.admits(self.way, &head)? || !self.answers(&head) {
             return Ok(Answer::Forbidden.into());
         }
         let named = head.path().strip_prefix(FILES).and_then(|path| path.strip_prefix('/'));
         match (head.method(), named) {
             ("GET", Some(sum)) => self.file(&head, sum),
             ("GET", None) => self.get(&head).map(Takes::from),
-            ("POST", _) if !self.site.sent(&head)? => Ok(Answer::Forbidden.into()),
+            ("POST", _) if !self.server.site.sent(self.way, &head)? => Ok(Answer::Forbidden.into()),
             ("POST", _) if head.path() == FILES => self.receive(connection, &head).map(Takes::from),
             ("POST", _) => self.post(connection, head).map(Takes::from),
             _ => Ok(Answer::NotFound.into()),
@@ -146,18 +159,15 @@ impl<D: Daemon + Sync> Server<D> {
         if head.one("sec-fetch-site")? != Some("same-origin") {
             return Ok(Answer::Forbidden.into());
         }
-        let door = Door {
-            head,
-            daemon: &self.daemon,
-        };
+        let door = self.door(head);
         if let Some(shut) = door.shut()? {
             return Ok(shut.into());
         }
         let Ok(sum) = named.parse() else {
             return Ok(Answer::NotFound.into());
         };
-        let found = self.files.get(&sum).and_then(|stored| {
-            let path = self.files.path(&sum)?;
+        let found = self.server.files.get(&sum).and_then(|stored| {
+            let path = self.server.files.path(&sum)?;
             let open = |(path, stored)| Ok::<_, io::Error>((File::open(path)?, stored));
             path.zip(stored).map(open).transpose()
         });
@@ -178,18 +188,16 @@ impl<D: Daemon + Sync> Server<D> {
         if length == 0 {
             return Ok(Answer::Without(NoAnswer::Unfit));
         }
-        let door = Door {
-            head,
-            daemon: &self.daemon,
-        };
+        let door = self.door(head);
         if let Some(shut) = door.sends()? {
             return Ok(shut);
         }
-        let Some(slot) = self.uploads.free() else {
+        let Some(slot) = self.server.uploads.free() else {
             return Ok(Answer::Without(NoAnswer::Arriving));
         };
         connection.until(Instant::now() + FILE_DEADLINE);
         let kept = self
+            .server
             .files
             .receive()
             .map_err(RequestError::Kept)
@@ -208,41 +216,57 @@ impl<D: Daemon + Sync> Server<D> {
         }
     }
 
+    /// Whether the page answers there now. Over the internet the daemon says so before each request, and without its word
+    /// nothing answers.
+    fn answers(&self, head: &RequestHead) -> bool {
+        match self.way {
+            Way::Inside => true,
+            Way::Internet => self.door(head).answers(),
+        }
+    }
+
+    fn door<'r>(&'r self, head: &'r RequestHead) -> Door<'r> {
+        Door {
+            head,
+            way: self.way,
+            daemon: &self.server.daemon,
+        }
+    }
+
     /// The daemon's answer to the route that the path names, else the file it names, whatever its query says.
     ///
     /// A question another site's page sends is refused before the daemon hears it: the browser would keep the answer
     /// from that page, but the connection and the daemon would be busy all the same.
     fn get(&self, head: &RequestHead) -> Result<Answer, RequestError> {
-        let door = Door {
-            head,
-            daemon: &self.daemon,
-        };
+        let door = self.door(head);
         let (path, query) = head.path().split_once('?').unwrap_or((head.path(), ""));
         let Some(name) = path.strip_prefix(ANSWERS) else {
-            let path = match path {
-                "/" => match door.lets(true)? {
+            let path = if path.starts_with(STEPS) {
+                PAGE
+            } else if PageFile::is_at_the_door(path) {
+                path
+            } else {
+                match door.lets(path == "/")? {
                     Ok(true) => path,
                     Ok(false) => PAGE,
                     Err(reason) => return Ok(Answer::Without(reason)),
-                },
-                path if path.starts_with(STEPS) => PAGE,
-                path => path,
+                }
             };
             return Ok(PageFile::at(path).map_or(Answer::NotFound, Answer::File));
         };
         if head.one("sec-fetch-site")?.is_some_and(|site| site != "same-origin") {
             return Ok(Answer::Forbidden);
         }
-        let Some(question) = Question::named(name) else {
-            return Ok(Answer::NotFound);
-        };
         if let Some(shut) = door.shut()? {
             return Ok(shut);
         }
+        let Some(question) = Question::named(name) else {
+            return Ok(Answer::NotFound);
+        };
         // Whoever names gzip with a weight gets the answer as it is.
         let names_gzip = |takes: &str| takes.split(',').any(|one| one.trim() == "gzip");
         let gzip = question.packs() && head.one("accept-encoding")?.is_some_and(names_gzip);
-        let answer = question.ask(query, &self.daemon, &self.shared);
+        let answer = question.ask(query, &self.server.daemon, &self.server.shared);
         // A wait for a change is long enough for the browser's sign-in to end meanwhile.
         if matches!(question, Question::Follow)
             && let Some(shut) = door.shut()?
@@ -266,10 +290,7 @@ impl<D: Daemon + Sync> Server<D> {
         })?;
         let mut reserved = self.bodies.reserve();
         let body = connection.body(mem::take(&mut head.rest), length, &mut reserved)?;
-        let door = Door {
-            head: &head,
-            daemon: &self.daemon,
-        };
+        let door = self.door(&head);
         if let Some(step) = head.path().strip_prefix(STEPS) {
             return door.step(step, &body);
         }
@@ -281,7 +302,7 @@ impl<D: Daemon + Sync> Server<D> {
                     answer,
                     Err(_) | Ok(Answer::Forbidden | Answer::Without(NoAnswer::Unfit))
                 ) {
-                    self.shared.forget();
+                    self.server.shared.forget();
                 }
                 answer
             }

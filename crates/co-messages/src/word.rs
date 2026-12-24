@@ -10,7 +10,7 @@ use serde::{Deserialize, Deserializer, Serialize};
 use thiserror::Error;
 
 use crate::button::Mark;
-use crate::door::Pass;
+use crate::door::{Pass, Through};
 use crate::files::{Attached, Picked};
 
 mod change;
@@ -480,7 +480,7 @@ pub enum FileRoom {
 
 impl Route for FileRoomRoute {
     const NAME: &'static str = "word.file_room";
-    type Ask = Pass;
+    type Ask = Through<Pass>;
     type Answer = FileRoom;
 }
 

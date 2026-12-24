@@ -21,12 +21,24 @@ export function el(tag, className, ...children) {
  * that starts nothing by itself, since the next key may fall on it.
  * @param {Element} place @param {() => void} draw @param {(had: Element) => HTMLElement | null} calm
  */
-export function redraw(place, draw, calm) {
+function redraw(place, draw, calm) {
   const had = place.contains(document.activeElement) && document.activeElement !== place ? document.activeElement : null
   draw()
   if (!had) return
   const same = [...place.querySelectorAll(had.localName)].find((one) => one.textContent === had.textContent)
   ;(same instanceof HTMLElement ? same : calm(had))?.focus({ preventScroll: true })
+}
+
+/**
+ * Puts what `fresh` holds into `body`; the same words stay as they are. The press button keeps the keyboard when its
+ * words change: it takes no held key.
+ * @param {HTMLElement} body
+ * @param {HTMLElement} fresh an element of the same kind
+ * @param {HTMLElement | null} [calm] what gets the keyboard where nothing is like the one that had it
+ */
+export function swap(body, fresh, calm = null) {
+  if (fresh.isEqualNode(body)) return
+  redraw(body, () => body.replaceChildren(...fresh.childNodes), (had) => (had.matches('.press') ? body.querySelector('button.press') : null) ?? calm)
 }
 
 const clockTime = new Intl.DateTimeFormat('en-GB', { hour: '2-digit', minute: '2-digit' })
@@ -44,6 +56,9 @@ export function moment(at) {
   const today = then.toDateString() === new Date().toDateString()
   return today ? clock(then) : `${dayMonth.format(then)}, ${clock(then)}`
 }
+
+/** What somebody waits for: a moment, or words. @param {string} until */
+export const term = (until) => (/^\d{4}-\d\d-\d\dT/.test(until) ? `until ${moment(until)}` : `for ${until}`)
 
 /** The start of every address outside the page that it links. */
 const GITHUB = 'https://github.com/'
@@ -94,6 +109,9 @@ export function linked(text) {
  */
 export const onGitHub = (address, words = 'Open it on GitHub') =>
   address.startsWith(GITHUB) ? [el('p', '', away(address, words))] : []
+
+/** The name of a page on GitHub: a pull request by its repository and number. @param {string} address */
+export const short = (address) => address.slice(GITHUB.length).replace(/^([^/]+\/[^/]+)\/pull\/(\d+)$/, '$1#$2')
 
 /**
  * The button for what ends a question: a merge, or a run that waits for a yes. It opens it on GitHub.

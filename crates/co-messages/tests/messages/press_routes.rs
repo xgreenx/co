@@ -4,9 +4,10 @@ use std::fs;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use co_core::Way;
 use co_core::daemon::Serves as _;
 use co_messages::button::{Sent, Stand};
-use co_messages::door::{Let, Pass};
+use co_messages::door::{Let, Pass, Through};
 use co_messages::messages::mailroom::Mailroom;
 use co_messages::msg::buttons::KeptButtons;
 use co_messages::msg::press::routes::{Became, FromBrowser, Presses};
@@ -54,7 +55,9 @@ impl Office {
             pass: pass.clone(),
             sent,
         };
-        self.presses().serve(ask).expect("an answer")
+        self.presses()
+            .serve(Through { way: Way::Inside, ask })
+            .expect("an answer")
     }
 
     /// The browser that presses with `pass` presses the items 1 and 2 together.
@@ -99,7 +102,7 @@ fn a_daemon_that_starts_runs_the_list_of_a_browser_that_is_still_in() {
         office.presses_two(&press);
         if out {
             let door = &office.desk.page;
-            let browser = door.press(&press).expect("an answer").expect("it is in");
+            let browser = door.press(Way::Inside, &press).expect("an answer").expect("it is in");
             door.end(&browser).expect("ended");
             office.desk.wind(SignedDuration::from_mins(1));
             office.desk.inside("Safari");
@@ -354,8 +357,8 @@ fn a_word_and_its_answers_have_the_page_s_shape() {
     }
 }
 
-/// Breaks: judge the pass that looks, and whoever reads the cookie fills the disk; or let a browser send whose sign-in
-/// ended.
+/// Breaks: judge the pass that looks, and whoever reads the cookie fills the disk; take a pass at the other door than its
+/// own; or let a browser send whose sign-in ended.
 #[test]
 fn only_the_pass_for_presses_sends_files() {
     let office = Office::new();
@@ -364,14 +367,18 @@ fn only_the_pass_for_presses_sends_files() {
         door: Some(Arc::clone(&office.desk.page)),
         words: Arc::clone(&office.post.mail.words),
     };
+    let asks = |rooms: &FileRooms, way: Way, pass: &Pass| {
+        let ask = pass.clone();
+        rooms.serve(Through { way, ask }).expect("an answer")
+    };
     let made_up = "a".repeat(64).try_into().expect("a pass");
-    for pass in [look, made_up] {
-        assert_eq!(rooms.serve(pass).expect("an answer"), FileRoom::Stranger);
+    for (way, pass) in [(Way::Inside, &look), (Way::Inside, &made_up), (Way::Internet, &press)] {
+        assert_eq!(asks(&rooms, way, pass), FileRoom::Stranger);
     }
-    assert_eq!(rooms.serve(press.clone()).expect("an answer"), FileRoom::Free);
+    assert_eq!(asks(&rooms, Way::Inside, &press), FileRoom::Free);
     office.desk.wind(SignedDuration::from_hours(25));
-    assert_eq!(rooms.serve(press).expect("an answer"), FileRoom::Stranger);
+    assert_eq!(asks(&rooms, Way::Inside, &press), FileRoom::Stranger);
     let nowhere = FileRooms { door: None, ..rooms };
     let pass = office.desk.inside("Safari").press;
-    assert_eq!(nowhere.serve(pass).expect("an answer"), FileRoom::Stranger);
+    assert_eq!(asks(&nowhere, Way::Inside, &pass), FileRoom::Stranger);
 }

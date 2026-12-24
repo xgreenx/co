@@ -6,12 +6,12 @@ use std::net::IpAddr;
 
 use base64::Engine as _;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
-use co_core::At;
 use co_core::daemon::{self, Daemon, Route};
+use co_core::{At, Way};
 use co_messages::door::{
-    BringRoute, Brings, Brought, BroughtBy, BrowserLabel, Code, EntryCode, Errand, Holds, Joins, JoinsRoute, Knock,
-    LeaveRoute, Let, Look, LookRoute, Pass, ProofKind, ProveRoute, ProvenWith, Proves, Returns, StartRoute, Stood,
-    Trip,
+    AnswersRoute, BringRoute, Brings, Brought, BroughtBy, BrowserLabel, Code, EntryCode, Errand, Holds, Joins,
+    JoinsRoute, Knock, LeaveRoute, Let, Look, LookRoute, Pass, ProofKind, ProveRoute, ProvenWith, Proves, Returns,
+    StartRoute, Stood, Through, Trip,
 };
 use co_messages::msg::press::routes::{FromBrowser, PressRoute};
 use co_messages::word::{FileRoom, FileRoomRoute};
@@ -129,34 +129,40 @@ enum Cookie {
 }
 
 impl Cookie {
-    /// Its name. The prefix keeps every other host from setting it.
-    const fn name(self) -> &'static str {
-        match self {
-            Cookie::Look => "__Host-look",
-            Cookie::Known => "__Host-known",
-            Cookie::Halfway => "__Host-halfway",
-            Cookie::Joining => "__Host-joining",
-            Cookie::Trip => "__Host-trip",
+    /// Its name at the door of `way`: a browser sends a host's cookies to each of its ports, and both doors have one host.
+    /// The prefix keeps every other host from setting it.
+    const fn name(self, way: Way) -> &'static str {
+        match (way, self) {
+            (Way::Inside, Cookie::Look) => "__Host-look",
+            (Way::Inside, Cookie::Known) => "__Host-known",
+            (Way::Inside, Cookie::Halfway) => "__Host-halfway",
+            (Way::Inside, Cookie::Joining) => "__Host-joining",
+            (Way::Inside, Cookie::Trip) => "__Host-trip",
+            (Way::Internet, Cookie::Look) => "__Host-away-look",
+            (Way::Internet, Cookie::Known) => "__Host-away-known",
+            (Way::Internet, Cookie::Halfway) => "__Host-away-halfway",
+            (Way::Internet, Cookie::Joining) => "__Host-away-joining",
+            (Way::Internet, Cookie::Trip) => "__Host-away-trip",
         }
     }
 
-    /// What sets it to `value`.
-    fn set(self, value: &str) -> String {
+    /// What sets it to `value` at the door of `way`.
+    fn set(self, way: Way, value: &str) -> String {
         let lasts = match self {
             Cookie::Look | Cookie::Known => SIGNED_IN_S,
             Cookie::Halfway | Cookie::Joining | Cookie::Trip => ON_ITS_WAY_S,
         };
-        self.lasts(value, lasts)
+        self.lasts(way, value, lasts)
     }
 
-    /// What takes it away.
-    fn unset(self) -> String {
-        self.lasts("", 0)
+    /// What takes it away there.
+    fn unset(self, way: Way) -> String {
+        self.lasts(way, "", 0)
     }
 
     /// Lax, for a link to the page from elsewhere: a strict cookie stays away on that first load.
-    fn lasts(self, value: &str, seconds: u32) -> String {
-        let name = self.name();
+    fn lasts(self, way: Way, value: &str, seconds: u32) -> String {
+        let name = self.name(way);
         format!("{name}={value}; Path=/; Max-Age={seconds}; Secure; HttpOnly; SameSite=Lax")
     }
 }
@@ -165,13 +171,13 @@ impl Cookie {
 trait Browser {
     /// What the browser calls itself.
     fn browser(&self) -> Result<Option<BrowserLabel>, RequestError>;
-    /// The address of its device in the owner's network, as the proxy writes it.
-    fn device(&self) -> Result<Option<BrowserLabel>, RequestError>;
+    /// The address of its device, as the proxy writes it.
+    fn device(&self) -> Result<Option<IpAddr>, RequestError>;
 
-    /// Both; none where one of them is no label.
+    /// Both; none without an address or a name.
     fn knock(&self) -> Result<Option<Knock>, RequestError> {
-        let labels = self.browser()?.zip(self.device()?);
-        Ok(labels.map(|(browser, device)| Knock { device, browser }))
+        let both = self.browser()?.zip(self.device()?);
+        Ok(both.map(|(browser, device)| Knock { device, browser }))
     }
 }
 
@@ -187,11 +193,8 @@ impl Browser for RequestHead {
         Ok(label.parse().ok())
     }
 
-    fn device(&self) -> Result<Option<BrowserLabel>, RequestError> {
-        let address = self
-            .one("x-forwarded-for")?
-            .and_then(|text| text.parse::<IpAddr>().ok());
-        Ok(address.and_then(|address| address.to_string().parse().ok()))
+    fn device(&self) -> Result<Option<IpAddr>, RequestError> {
+        Ok(self.one("x-forwarded-for")?.and_then(|text| text.parse().ok()))
     }
 }
 
@@ -216,6 +219,8 @@ impl From<NoAnswer> for Stopped {
 /// The daemon's door, for the browser of one request.
 pub(crate) struct Door<'r> {
     pub(crate) head: &'r RequestHead,
+    /// The way the request came by.
+    pub(crate) way: Way,
     pub(crate) daemon: &'r dyn Daemon,
 }
 
@@ -223,7 +228,7 @@ impl Door<'_> {
     /// What the browser holds as `cookie`.
     fn held(&self, cookie: Cookie) -> Result<Option<&str>, RequestError> {
         let mut cookies = self.head.one("cookie")?.unwrap_or_default().split("; ");
-        Ok(cookies.find_map(|held| held.strip_prefix(cookie.name())?.strip_prefix('=')))
+        Ok(cookies.find_map(|held| held.strip_prefix(cookie.name(self.way))?.strip_prefix('=')))
     }
 
     /// The pass it holds as `cookie`; none for a text that is no pass.
@@ -237,12 +242,18 @@ impl Door<'_> {
         let Some(pass) = self.pass(Cookie::Look)? else {
             return Ok(Ok(false));
         };
-        let named = self.ask::<LookRoute>(&Look { pass, uses });
+        let named = self.ask::<LookRoute, _>(Look { pass, uses });
         Ok(named.map(|name| name.is_some()))
     }
 
-    fn ask<R: Route>(&self, ask: &R::Ask) -> Result<R::Answer, NoAnswer> {
-        daemon::ask::<R>(self.daemon, ask, DEADLINE).map_err(|unanswered| {
+    /// Whether the page answers this way at all.
+    pub(crate) fn answers(&self) -> bool {
+        self.ask::<AnswersRoute, _>(()).is_ok()
+    }
+
+    fn ask<R: Route<Ask = Through<A>>, A>(&self, ask: A) -> Result<R::Answer, NoAnswer> {
+        let ask = Through { way: self.way, ask };
+        daemon::ask::<R>(self.daemon, &ask, DEADLINE).map_err(|unanswered| {
             tracing::debug!(%unanswered, route = R::NAME, "co web: a step at the door has no answer");
             NoAnswer::from(&unanswered)
         })
@@ -277,17 +288,17 @@ impl Door<'_> {
 
     /// What its page needs to ask for proofs.
     fn start(&self, body: &[u8]) -> Result<Answer, Stopped> {
-        Ok(Answer::at_door(&self.ask::<StartRoute>(&sent(body)?)?, Vec::new()))
+        Ok(Answer::at_door(&self.ask::<StartRoute, _>(sent(body)?)?, Vec::new()))
     }
 
     /// Sends it to a provider. What it needs on its way back is a cookie, so the server keeps nothing for a stranger.
     fn leave(&self, body: &[u8]) -> Result<Answer, Stopped> {
-        let leaves = self.ask::<LeaveRoute>(&sent(body)?)?;
+        let leaves = self.ask::<LeaveRoute, _>(sent(body)?)?;
         let trip = serde_json::to_vec(&leaves.trip).map_err(|_| NoAnswer::Silent)?;
         let at = AtDoor::Leaves { to: leaves.address };
         Ok(Answer::at_door(
             &at,
-            vec![Cookie::Trip.set(&URL_SAFE_NO_PAD.encode(trip))],
+            vec![Cookie::Trip.set(self.way, &URL_SAFE_NO_PAD.encode(trip))],
         ))
     }
 
@@ -313,11 +324,11 @@ impl Door<'_> {
         let Ok(pass) = Pass::try_from(pass.to_owned()) else {
             return Ok(Some(Answer::Forbidden));
         };
-        Ok(match daemon::ask::<FileRoomRoute>(self.daemon, &pass, DEADLINE) {
+        Ok(match self.ask::<FileRoomRoute, _>(pass) {
             Ok(FileRoom::Free) => None,
             Ok(FileRoom::Full) => Some(Answer::Without(NoAnswer::NoRoom)),
             Ok(FileRoom::Stranger) => Some(Answer::Forbidden),
-            Err(unanswered) => Some(Answer::Without(NoAnswer::from(&unanswered))),
+            Err(reason) => Some(Answer::Without(reason)),
         })
     }
 
@@ -327,10 +338,13 @@ impl Door<'_> {
             known: self.pass(Cookie::Known)?,
         };
         let knock = self.head.knock()?.ok_or(NoAnswer::Unfit)?;
-        Ok(match self.ask::<ProveRoute>(&Proves { knock, holds, with })? {
-            Stood::In { passes, .. } => Answer::signed_in(passes),
+        Ok(match self.ask::<ProveRoute, _>(Proves { knock, holds, with })? {
+            Stood::In { passes, .. } => self.signed_in(passes),
             Stood::OneMore { halfway, shown, until } => {
-                let cookies = vec![Cookie::Halfway.set(&String::from(halfway)), Cookie::Trip.unset()];
+                let cookies = vec![
+                    Cookie::Halfway.set(self.way, &String::from(halfway)),
+                    Cookie::Trip.unset(self.way),
+                ];
                 Answer::at_door(&AtDoor::OneMore { shown, until }, cookies)
             }
         })
@@ -339,13 +353,16 @@ impl Door<'_> {
     fn bring(&self, with: BroughtBy) -> Result<Answer, Stopped> {
         let pass = self.pass(Cookie::Joining)?;
         let knock = self.head.knock()?.ok_or(NoAnswer::Unfit)?;
-        let joined = self.ask::<BringRoute>(&Brings { knock, pass, with })?;
+        let joined = self.ask::<BringRoute, _>(Brings { knock, pass, with })?;
         let at = AtDoor::Code {
             code: joined.code,
             brought: joined.brought,
             until: joined.until,
         };
-        let cookies = vec![Cookie::Joining.set(&String::from(joined.pass)), Cookie::Trip.unset()];
+        let cookies = vec![
+            Cookie::Joining.set(self.way, &String::from(joined.pass)),
+            Cookie::Trip.unset(self.way),
+        ];
         Ok(Answer::at_door(&at, cookies))
     }
 
@@ -354,11 +371,24 @@ impl Door<'_> {
         let Some(pass) = self.pass(Cookie::Joining)? else {
             return Ok(Answer::at_door(&AtDoor::Gone, Vec::new()));
         };
-        Ok(match self.ask::<JoinsRoute>(&pass)? {
+        Ok(match self.ask::<JoinsRoute, _>(pass)? {
             Joins::Waits { until } => Answer::at_door(&AtDoor::Waits { until }, Vec::new()),
-            Joins::In { passes } => Answer::signed_in(passes),
-            Joins::Gone => Answer::at_door(&AtDoor::Gone, vec![Cookie::Joining.unset()]),
+            Joins::In { passes } => self.signed_in(passes),
+            Joins::Gone => Answer::at_door(&AtDoor::Gone, vec![Cookie::Joining.unset(self.way)]),
         })
+    }
+
+    /// The answer to a browser that is signed in: the page gets the pass for presses, and every other stays out of its
+    /// reach.
+    fn signed_in(&self, Let { look, press, known }: Let) -> Answer {
+        let cookies = vec![
+            Cookie::Look.set(self.way, &String::from(look)),
+            Cookie::Known.set(self.way, &String::from(known)),
+            Cookie::Halfway.unset(self.way),
+            Cookie::Joining.unset(self.way),
+            Cookie::Trip.unset(self.way),
+        ];
+        Answer::at_door(&AtDoor::In { press }, cookies)
     }
 
     /// Hands on what the owner pressed, and answers where that stands then. The daemon says whether the pass is good.
@@ -370,7 +400,11 @@ impl Door<'_> {
         let Ok(sent) = serde_json::from_slice(body) else {
             return Ok(Answer::Without(NoAnswer::Unfit));
         };
-        let became = daemon::ask::<PressRoute>(self.daemon, &FromBrowser { pass, sent }, GITHUB_DEADLINE);
+        let ask = Through {
+            way: self.way,
+            ask: FromBrowser { pass, sent },
+        };
+        let became = daemon::ask::<PressRoute>(self.daemon, &ask, GITHUB_DEADLINE);
         Ok(match became {
             Ok(Some(became)) => Answer::became(&became),
             Ok(None) => Answer::Forbidden,
@@ -385,18 +419,4 @@ impl Door<'_> {
 /// What a step at the door brought.
 fn sent<T: DeserializeOwned>(body: &[u8]) -> Result<T, Stopped> {
     serde_json::from_slice(body).map_err(|_| Stopped::Without(NoAnswer::Unfit))
-}
-
-impl Answer {
-    /// A browser that is signed in: the page gets the pass for presses, and every other stays out of its reach.
-    fn signed_in(Let { look, press, known }: Let) -> Answer {
-        let cookies = vec![
-            Cookie::Look.set(&String::from(look)),
-            Cookie::Known.set(&String::from(known)),
-            Cookie::Halfway.unset(),
-            Cookie::Joining.unset(),
-            Cookie::Trip.unset(),
-        ];
-        Answer::at_door(&AtDoor::In { press }, cookies)
-    }
 }
