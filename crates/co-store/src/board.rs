@@ -276,7 +276,7 @@ impl Refuses for BoardError {}
 /// The store's tasks in the order `co task list` prints them: the open ones by orbit, then the closed ones by id.
 struct Lineup {
     /// Each task that loads.
-    tasks: Vec<Task>,
+    tasks: Vec<Arc<Task>>,
     /// Each task whose log does not load, with why.
     broken: BTreeMap<String, String>,
 }
@@ -285,7 +285,7 @@ impl Lineup {
     /// The tasks of `store`, read without its lock.
     fn of(store: &Store) -> Result<Lineup, BoardError> {
         let mut listing = store.tasks()?;
-        listing.tasks.sort_by(Task::by_orbit);
+        listing.tasks.sort_by(|a, b| a.by_orbit(b));
         Ok(Lineup {
             tasks: listing.tasks,
             broken: listing.broken,
@@ -410,7 +410,7 @@ impl Table {
         decisions: &BTreeMap<String, usize>,
     ) -> Result<Table, BoardError> {
         let lineup = Lineup::of(store)?;
-        let open = lineup.tasks.iter().filter(|task| task.open());
+        let open = lineup.tasks.iter().map(|task| &**task).filter(|task| task.open());
         let links = Links::of(github, open);
         let mut table = String::new();
         for task in &lineup.tasks {

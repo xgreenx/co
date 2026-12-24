@@ -24,7 +24,7 @@ impl Ahead for KeptCarry {
     fn read_ahead(&self, store: &Store) -> Result<(), StoreError> {
         self.ahead(|| {
             let listing = store.tasks()?;
-            let open = listing.tasks.iter().filter(|task| task.open());
+            let open = listing.iter().filter(|task| task.open());
             let prs: Vec<(&Task, &PullRequestRef)> = open
                 .flat_map(|task| task.unsettled().map(move |pr| (task, pr)))
                 .collect();

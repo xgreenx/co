@@ -32,7 +32,7 @@ impl Holdings for Store {
         let moment = Moment::at(self, day(self.now()));
         let listing = self.tasks()?;
         let mut counts = BTreeMap::new();
-        for task in listing.tasks.iter().filter(|task| task.open()) {
+        for task in listing.iter().filter(|task| task.open()) {
             let held = ledger.holding(task, projects, &moment).own.len();
             if held > 0 {
                 counts.insert(task.id.clone(), held);

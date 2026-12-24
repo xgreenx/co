@@ -88,7 +88,7 @@ impl Members<'_> {
     pub fn alive(&self) -> Result<BTreeSet<String>, PersonalityError> {
         let listing = self.store.tasks()?;
         let roster = Roster::of(self.store)?;
-        let open = listing.tasks.iter().filter(|t| t.open());
+        let open = listing.iter().filter(|t| t.open());
         let tasks = open.flat_map(|t| iter::once(t.id.clone()).chain(t.names.values().cloned()));
         let staff = roster.members().iter().map(|m| m.name.clone());
         Ok(tasks.chain(staff).filter(|name| !name.is_empty()).collect())

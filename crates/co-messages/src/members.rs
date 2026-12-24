@@ -1,7 +1,7 @@
 //! Who the daemon's callers and recipients are: the store's tasks and roster, read with no mailroom lock held, the
 //! member each caller runs as, and the closed tasks each member still owes its answer on.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use std::fmt;
 use std::path::Path;
 use std::sync::{Arc, Mutex, TryLockError};
@@ -40,17 +40,17 @@ impl Staff for Store {
         let roster = Roster::of(self).map_err(Reach::unread)?;
         let listing = self.tasks().map_err(Reach::unread)?;
         Ok(Reach {
-            directory: Arc::new(Directory::of(&listing.tasks, &roster)),
+            directory: Arc::new(Directory::of(listing.iter(), &roster)),
         })
     }
 }
 
-/// The store's staff kept between asks: each ask reads again only the task logs the store's journal names as written
-/// since the ask before, and the roster when its file changed, so it counts a member hired a moment ago, as
-/// a read of the whole store would, at the cost of a look at the journal. A log changed outside the store's writes
-/// counts once a write to its task, or a journal the ask has not read, has it read again. An ask of the members while
-/// another ask reads the store takes what the last finished members ask found, with no wait for that one.
-/// [`KeptStaff::read`] lends the same tasks and roster to any other reader, so a daemon holds one fold of its store.
+/// The store's staff kept between asks: an ask takes the store's index anew once the store's journal names a write, and
+/// the roster when its file changed, so it counts a member hired a moment ago, as a read of the whole store would, at
+/// the cost of a look at the journal. A log changed outside the store's writes counts at the first ask after the next
+/// write. An ask of the members while another ask reads the store takes what the last finished members ask found, with
+/// no wait for that one. [`KeptStaff::read`] lends the same tasks and roster to any other reader; the tasks are those
+/// of the store's index, so a daemon holds one fold of its store.
 pub struct KeptStaff {
     store: Arc<Store>,
     called: RoleNames,
@@ -71,7 +71,8 @@ pub struct Members {
 /// What the asks so far read of the store.
 #[derive(Default)]
 struct Kept {
-    index: Index,
+    /// The store's own index, as the last look took it.
+    index: Arc<Index>,
     /// Where the last refresh stood in the store's journal; none before the first.
     place: Option<JournalPlace>,
     roster: Option<(Option<FileStamp>, Arc<Roster>)>,
@@ -100,8 +101,8 @@ impl KeptStaff {
         self.store.root()
     }
 
-    /// The members and the roster as the store holds them now: each task log the journal names since the last look
-    /// folded on from where the index left it, the roster read again when its file changed. The journal and a file are
+    /// The members and the roster as the store holds them now: the store's index taken anew when the journal names a
+    /// write since the last look, the roster read again when its file changed. The journal and a file are
     /// looked at before what they name is read. While another ask reads the store, the members and the roster the last
     /// finished members ask found, with no wait for that ask: a write is in the answer to every ask that starts after a
     /// members ask that read it finished. A write that [`KeptStaff::read`] took in reaches such an answer once a
@@ -184,29 +185,11 @@ impl Blockers for KeptBlockers {
 }
 
 impl Kept {
-    /// Takes in each task log of `store` the journal names since the last look; when the journal is not the one the
-    /// last look read, each log, dropping each task whose folder is gone.
+    /// Takes the index of `store` as it is now when the journal names a write since the last look.
     fn refresh(&mut self, store: &Store) -> Result<(), Refusal> {
         let (journaled, place) = store.journaled(self.place).map_err(Reach::unread)?;
-        let ids: BTreeSet<String> = match journaled {
-            Journaled::Nothing => BTreeSet::new(),
-            Journaled::Tasks(ids) => ids,
-            Journaled::Any => {
-                let folders = store.folders().map_err(Reach::unread)?;
-                let kept = self.index.tasks().map(|task| task.id.clone());
-                let broken = self.index.broken().keys().cloned();
-                folders
-                    .into_iter()
-                    .filter(|name| Task::is_id(name))
-                    .chain(kept)
-                    .chain(broken)
-                    .collect()
-            }
-        };
-        for id in &ids {
-            self.index.update(store, id).map_err(Reach::unread)?;
-        }
-        if !ids.is_empty() {
+        if journaled != Journaled::Nothing {
+            self.index = store.index().map_err(Reach::unread)?;
             self.directory = None;
         }
         self.place = Some(place);
