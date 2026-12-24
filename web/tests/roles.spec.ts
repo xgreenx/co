@@ -3,7 +3,7 @@ import { expect, test } from './open.js'
 test('each role is shown with its setup and its whole prompt', async ({ company, page }, info) => {
   company.answers['page.roles']!.roles[1]!.changed = null
   await company.open()
-  await page.getByRole('link', { name: 'Roles' }).click()
+  await company.see('Roles')
   const view = page.getByRole('region', { name: 'Roles' })
   await expect(view.getByRole('navigation').getByRole('link')).toHaveText(['Developer3', 'Reviewer1'])
   const role = view.getByRole('article')
@@ -26,7 +26,7 @@ test('the roles are read once, when their view opens', async ({ company, page })
   await company.open()
   await expect(page.locator('#read')).toContainText('Read at')
   expect(company.reads()).not.toContain('page.roles')
-  await page.getByRole('link', { name: 'Roles' }).click()
+  await company.see('Roles')
   await expect(page.locator('#roles article')).toContainText('You build the shop.')
   await page.getByRole('link', { name: 'Reviewer' }).click()
   await page.goBack()
@@ -89,8 +89,8 @@ test('who holds a role follows the staff', async ({ company, page }) => {
   await expect(role).toContainText('dev-9')
   // Nothing tells of this one, but the view is opened again.
   company.answers['page.roles']!.roles[0]!.members = [{ name: 'dev-8', current: true }]
-  await page.getByRole('link', { name: 'Versions' }).click()
-  await page.getByRole('link', { name: 'Roles' }).click()
+  await company.see('Versions')
+  await company.see('Roles')
   await expect(role).toContainText('dev-8')
 })
 

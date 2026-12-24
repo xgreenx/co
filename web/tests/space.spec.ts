@@ -83,7 +83,7 @@ test('the head lies over the space, its buttons in one bar at the bottom left', 
   expect(under).toEqual([])
 
   // Every other view keeps its head at the top.
-  await page.getByRole('link', { name: 'Roles' }).click()
+  await company.see('Roles')
   await expect(page.getByRole('button', { name: 'Whole space' })).toBeHidden()
   await expect.poll(async () => (await stop.boundingBox())!.y).toBeLessThan(height / 4)
 })

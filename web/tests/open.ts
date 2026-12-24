@@ -52,6 +52,14 @@ export class Company {
     if (!(await first.isVisible())) await this.page.locator('#more').click()
   }
 
+  /** Opens a view by its tab, or under "More" where it is not in the menu. */
+  async see(name: string) {
+    const tab = this.page.locator('.switch').getByRole('link', { name, exact: true })
+    if (await tab.isVisible()) return tab.click()
+    await this.page.locator('#more').click()
+    await this.page.locator('#views').getByRole('link', { name, exact: true }).click()
+  }
+
   async open(path = '/') {
     // WebKit asks for a picture made in the page here too.
     await this.page.route(({ protocol }) => protocol !== 'blob:', async (route) => {

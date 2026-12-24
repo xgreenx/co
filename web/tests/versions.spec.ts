@@ -2,7 +2,7 @@ import { expect, test } from './open.js'
 
 test('the versions of both networks stand side by side', async ({ company, page }, info) => {
   await company.open()
-  await page.getByRole('link', { name: 'Versions' }).click()
+  await company.see('Versions')
   const view = page.getByRole('region', { name: 'Versions' })
   await expect(view.getByRole('heading')).toHaveText('2 of the 4 shown differ, 1 not known')
   await expect(view.locator('tbody tr')).toHaveText([
@@ -21,7 +21,7 @@ test('versions are read when their view opens, and again while it is open', asyn
   await company.open()
   await expect(page.locator('#read')).toContainText('Read at')
   expect(company.reads()).not.toContain('versions.read')
-  await page.getByRole('link', { name: 'Versions' }).click()
+  await company.see('Versions')
   await expect(page.locator('#versions table')).toBeVisible()
   expect(company.reads()).toEqual(['versions.read'])
   company.answers['versions.read']!.failed = { why: '/usr/bin/gh run list: no such run' }
