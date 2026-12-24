@@ -155,11 +155,10 @@ impl Machine<'_> {
             }
         }
         let path = self.folder().join("colima.yaml");
-        let Some(text) = fs::read_to_string(&path)
-            .if_there()
-            .map_err(|error| MachineError::Unread { path, error })?
-        else {
-            return Ok(());
+        let text = match fs::read_to_string(&path).if_there() {
+            Ok(Some(text)) => text,
+            Ok(None) => return Ok(()),
+            Err(error) => return Err(MachineError::Unread { path, error }),
         };
         let documents = match YamlLoader::load_from_str(&text) {
             Ok(documents) => documents,
