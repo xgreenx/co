@@ -5,7 +5,7 @@ use std::fmt;
 
 use co_core::{Home, HookRoom, Repo};
 use co_ledger::notes::{LOG, Notes, Source, Standing};
-use co_memory::{Backend, Passage, Search, SearchError, SearchFiles, Searcher as _};
+use co_memory::{Backend, Passage, Search, SearchError, SearchFiles};
 use co_store::roster::{Directory, Roster, Session};
 use co_store::store::Store;
 

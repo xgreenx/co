@@ -59,6 +59,24 @@ pub enum Step {
     Done,
 }
 
+/// Whether a task may be told of in a chat with people outside this tool.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Telling {
+    /// It may.
+    Released,
+    /// It may not, its pull requests least of all.
+    KeptBack,
+}
+
+impl fmt::Display for Telling {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            Telling::Released => "released",
+            Telling::KeptBack => "kept back",
+        })
+    }
+}
+
 /// The steps of a direct route: triage straight to execution.
 const DIRECT: [Step; 6] = [
     Step::Intake,
@@ -286,6 +304,10 @@ pub struct Task {
     pub paused: Option<Pause>,
     /// The last setting of whether its pull requests merge without the owner; none before the first.
     pub without_owner: Option<bool>,
+    /// Whether it may be told of in a chat, as somebody said last; none before anybody did, and then it may not.
+    pub telling: Option<Telling>,
+    /// The security auditor who kept it back since it was released last.
+    pub kept_by: Option<String>,
     /// Every event, in order.
     pub events: Vec<Event>,
     /// Where in `events` the links, messages and verdicts on each PR or other subject stand, in order.
@@ -475,6 +497,14 @@ impl Task {
             }
             Body::Resumed(_) => self.paused = None,
             Body::MergesWithoutOwner(set) => self.without_owner = Some(set.on),
+            Body::Released(_) => {
+                self.telling = Some(Telling::Released);
+                self.kept_by = None;
+            }
+            Body::KeptBack(kept) => {
+                self.telling = Some(Telling::KeptBack);
+                self.kept_by = kept.auditor.clone().or(self.kept_by.take());
+            }
             Body::ReposAdded(added) => self.repos.extend(added.repos.iter().cloned()),
             Body::ReposRemoved(removed) => self.repos.retain(|r| !removed.repos.contains(r)),
             // A grant, a window, what they ran, what its leads heard and an old landing order stay in `events`; the
@@ -636,12 +666,6 @@ impl Task {
         }
         let member = self.aliases.get(session.claude.as_deref()?)?;
         self.members.get_key_value(member).map(|(member, _)| member.as_str())
-    }
-
-    /// The task's managers, in the order assigned.
-    pub fn managers(&self) -> Vec<&str> {
-        let managers = self.members.iter().filter(|(_, role)| *role == MANAGER);
-        managers.map(|(member, _)| member.as_str()).collect()
     }
 
     /// The role `session` holds.

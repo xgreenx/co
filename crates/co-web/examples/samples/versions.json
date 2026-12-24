@@ -1,0 +1,59 @@
+{
+  "schema": 1,
+  "head": "0123",
+  "images": [
+    {
+      "repository": "ghcr.io/acme/shop",
+      "name": "shop",
+      "state": "same",
+      "testnet": { "newest": "1.4.0", "versions": [] },
+      "mainnet": { "newest": "1.4.0", "versions": [] },
+      "hold": null,
+      "releases": []
+    },
+    {
+      "repository": "ghcr.io/acme/timetable",
+      "name": "timetable",
+      "state": "testnet_ahead",
+      "testnet": { "newest": "2.2.0", "versions": [] },
+      "mainnet": { "newest": "2.0.0", "versions": [] },
+      "hold": {
+        "reason": "the new stops open in June",
+        "owner": "dev-2",
+        "expires": "2026-06-01",
+        "link": "https://github.com/acme/site/pull/9"
+      },
+      "releases": [
+        {
+          "tag": "v2.1.0",
+          "url": "https://github.com/acme/timetable/releases/tag/v2.1.0",
+          "published": "2026-05-02T09:00:00Z"
+        },
+        {
+          "tag": "v2.2.0",
+          "url": "https://github.com/acme/timetable/releases/tag/v2.2.0",
+          "published": "2026-05-03T09:00:00Z"
+        }
+      ]
+    },
+    {
+      "repository": "ghcr.io/acme/scanner",
+      "name": "scanner",
+      "state": "testnet_only",
+      "testnet": { "newest": "0.1.0", "versions": [] },
+      "mainnet": { "newest": null, "versions": [] },
+      "hold": null,
+      "releases": []
+    },
+    {
+      "repository": "postgres",
+      "name": "database",
+      "state": "unparsed",
+      "testnet": { "newest": null, "versions": [] },
+      "mainnet": { "newest": null, "versions": [] },
+      "hold": null,
+      "releases": []
+    }
+  ],
+  "stale_holds": []
+}
