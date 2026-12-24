@@ -18,6 +18,16 @@ test('shows every task with its share, its people and what waits', async ({ comp
   await page.screenshot({ path: info.outputPath('tasks.png'), fullPage: true })
 })
 
+test('a member with a name of its own is told by it on the planet and to a voice', async ({ company, page }) => {
+  company.answers['page.look']!.names = { 'dev-1': 'Ada' }
+  await company.open()
+  const planet = page.locator('.map-planet').nth(0)
+  await expect(planet).toHaveAccessibleName(
+    'Garden shop, 72 percent done, on Now, on it: Ada, dev-2, rev-1, 2 wait on you',
+  )
+  await expect(planet.locator('.map-who').first()).toHaveText('Ada')
+})
+
 test('the card opens by a press, tells the task, and closes by "back"', async ({ company, page }, info) => {
   await page.clock.setFixedTime('2026-05-04T12:00:00Z')
   company.answers['page.deploys']!.deploys = []
