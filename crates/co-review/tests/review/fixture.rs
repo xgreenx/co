@@ -58,14 +58,19 @@ enum Place {
     Branch { store: Store, clones: Clones },
 }
 
-/// The holds a test sets; none, and nobody tells them.
+/// The holds a test sets, each told for its own pull request; none, and nobody tells them.
 pub(crate) struct Told(pub(crate) RefCell<Option<Vec<HeldPr>>>);
 
 impl Told {
     /// The hold of dev-1 on PR 9.
     pub(crate) fn hold() -> Outcome<HeldPr> {
+        Told::hold_on(URL)
+    }
+
+    /// The hold of dev-1 on `pr`.
+    pub(crate) fn hold_on(pr: &str) -> Outcome<HeldPr> {
         Ok(HeldPr {
-            pr: URL.parse()?,
+            pr: pr.parse()?,
             by: "dev-1".to_owned(),
             at: "2026-12-23T10:00:00+00:00".parse()?,
             reason: "it drops the old column".to_owned(),
@@ -76,7 +81,8 @@ impl Told {
 impl Holds for &Told {
     fn on(&self, pr: &PullRequestRef) -> Result<Vec<HeldPr>, Refusal> {
         let told = self.0.borrow().clone();
-        told.ok_or_else(|| Refusal::new(format!("nobody tells whether {pr} is held")))
+        let told = told.ok_or_else(|| Refusal::new(format!("nobody tells whether {pr} is held")))?;
+        Ok(told.into_iter().filter(|hold| hold.pr == *pr).collect())
     }
 }
 
@@ -85,7 +91,7 @@ pub(crate) struct Desk {
     place: Place,
     build: Build,
     config: Config,
-    /// The holds on every pull request.
+    /// The holds on the pull requests.
     pub(crate) holds: Told,
     /// Its store once [`Desk::later`].
     later: Option<Store>,
