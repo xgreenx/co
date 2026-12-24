@@ -1,6 +1,5 @@
 //! The Unix socket a server of the store takes its calls on.
 
-use co_core::IfThere;
 use std::fs;
 use std::io;
 use std::os::unix::fs::PermissionsExt as _;
@@ -8,7 +7,7 @@ use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::PathBuf;
 use std::process;
 
-use co_core::Refusal;
+use co_core::{IfThere as _, Refusal};
 use co_sys::OwnFolder as _;
 
 /// What everybody but this user may do in a folder, among its mode's bits.

@@ -1,12 +1,11 @@
 //! A checkout's git folders, read from the files git keeps there, so finding the main checkout or a shared ref starts
 //! no git process.
 
-use crate::IfThere;
 use std::fs;
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 
-use crate::{Repo, Sha};
+use crate::{IfThere as _, Repo, Sha};
 
 /// A checkout's git entry: the git folder in the main checkout, a file naming it in a linked work tree.
 const DOT_GIT: &str = ".git";

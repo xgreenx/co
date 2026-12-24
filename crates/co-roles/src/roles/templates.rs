@@ -1,11 +1,10 @@
 //! The company's own paragraphs, `build/templates/`: what the staff cards, the briefs and the agent files say around
 //! the values co fills in.
 
-use co_core::IfThere;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use co_core::{Build, Template};
+use co_core::{Build, IfThere as _, Template};
 
 use super::personality::PersonalityError;
 

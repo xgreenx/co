@@ -2,7 +2,6 @@
 //! an event whose attempt failed comes again only when GitHub is asked for another: at the daemon's start, and once the
 //! listener took none for a while.
 
-use co_core::IfThere;
 use std::collections::HashSet;
 use std::fs;
 use std::io;
@@ -11,7 +10,7 @@ use std::sync::mpsc::{Receiver, RecvTimeoutError};
 use std::thread;
 use std::time::Duration;
 
-use co_core::Clock;
+use co_core::{Clock, IfThere as _};
 use jiff::{SignedDuration, Timestamp};
 use serde::Deserialize;
 

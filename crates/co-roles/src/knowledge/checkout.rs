@@ -1,13 +1,12 @@
 //! A git repository on disk, read at a commit or as its working tree, and what re-reading a citation in it found.
 
-use co_core::IfThere;
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::str::FromStr;
 use std::time::Duration;
 
-use co_core::{Command, CommandRunner, Done, Env, Home, Repo, RunError, System};
+use co_core::{Command, CommandRunner, Done, Env, Home, IfThere as _, Repo, RunError, System};
 use co_github::{Ancestry, Holds};
 use indexmap::IndexMap;
 use thiserror::Error;

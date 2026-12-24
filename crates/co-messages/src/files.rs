@@ -1,6 +1,5 @@
 //! The files the owner sends with a word, as this machine keeps them: each once, under the sum of its bytes.
 
-use co_core::IfThere;
 use std::collections::BTreeSet;
 use std::fmt;
 use std::fs::{self, File, OpenOptions};
@@ -9,7 +8,7 @@ use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
 use std::str::{self, FromStr};
 
-use co_core::WrittenOut;
+use co_core::{IfThere as _, WrittenOut};
 use co_sys::{Bytes, FreeSpace as _, OwnFolder as _};
 use jiff::{SignedDuration, Timestamp};
 use serde::{Deserialize, Serialize};

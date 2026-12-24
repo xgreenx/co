@@ -2,7 +2,6 @@
 //!
 //! It judges a line as it is written. A path that no program may reach is closed in the system.
 
-use co_core::IfThere;
 use std::fmt;
 use std::fs;
 use std::mem;
@@ -10,7 +9,7 @@ use std::path::{Path, PathBuf};
 use std::sync::LazyLock;
 
 use co_core::shell::{Heredoc, Ran, Script, Then};
-use co_core::{Globs, Refusal, pattern};
+use co_core::{Globs, IfThere as _, Refusal, pattern};
 use regex::Regex;
 use serde::Deserialize;
 

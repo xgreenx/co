@@ -5,13 +5,12 @@
 //! words, in a conversation the owner reads, name a pull request without its link is told at the next prompt or tool
 //! result, each time.
 
-use co_core::IfThere;
 use std::fs::{self, OpenOptions};
 use std::io::{self, Write as _};
 use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
 
-use co_core::{Build, Headed as _, Home, HookRoom, MANAGER, Refusal};
+use co_core::{Build, Headed as _, Home, HookRoom, IfThere as _, MANAGER, Refusal};
 use co_sys::OwnFolder as _;
 use co_watch::power::PowerTold;
 use serde::Deserialize;

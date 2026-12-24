@@ -5,7 +5,6 @@
 //! their task's version. A checkout serves its own pin and the company commits its tasks recorded
 //! (`personality/.keep`), each with its prompts at `personality/<commit>.agents/`.
 
-use co_core::IfThere;
 use std::cell::{OnceCell, RefCell};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::ffi::OsString;
@@ -17,7 +16,7 @@ use std::process;
 use std::sync::LazyLock;
 use std::time::Duration;
 
-use co_core::{Command, CommandRunner, Env, Replace as _, RunError, StoreJson, System, pattern};
+use co_core::{Command, CommandRunner, Env, IfThere as _, Replace as _, RunError, StoreJson, System, pattern};
 use co_sys::FileLock;
 use globset::{GlobBuilder, GlobMatcher};
 use indexmap::IndexMap;

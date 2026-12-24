@@ -1,12 +1,11 @@
 //! The virtual machine itself: whether it runs, its start and its stop, each a call of `colima`.
 
-use co_core::IfThere;
 use std::fs;
 use std::io;
 use std::path::PathBuf;
 use std::time::Duration;
 
-use co_core::{Command, CommandRunner, DockerRules, Done, Env, Home, RunError};
+use co_core::{Command, CommandRunner, DockerRules, Done, Env, Home, IfThere as _, RunError};
 use serde::Deserialize;
 use yaml_rust2::{ScanError, Yaml, YamlLoader};
 

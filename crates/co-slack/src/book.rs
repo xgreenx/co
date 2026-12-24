@@ -1,7 +1,6 @@
 //! What became of each message, in a file of the application's own: a line a step, each on the disk before what it
 //! names is done. It keeps questions and answers for thirty days.
 
-use co_core::IfThere;
 use std::collections::BTreeMap;
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, ErrorKind, Write as _};
@@ -9,7 +8,8 @@ use std::os::unix::fs::OpenOptionsExt as _;
 use std::path::{Path, PathBuf};
 
 use co_core::{
-    At, ChatMessage, ChatPerson, ChatRecord, ChatRecordError, ChatStep, SlackConversation, SlackPerson, SlackTime,
+    At, ChatMessage, ChatPerson, ChatRecord, ChatRecordError, ChatStep, IfThere as _, SlackConversation, SlackPerson,
+    SlackTime,
 };
 use co_sys::FileLock;
 use jiff::{SignedDuration, Timestamp};

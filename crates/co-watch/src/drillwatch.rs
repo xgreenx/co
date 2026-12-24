@@ -1,6 +1,5 @@
 //! The nightly drill's history: a night that failed, and a morning with no night, are told to the team lead.
 
-use co_core::IfThere;
 use std::fs;
 use std::io;
 use std::path::PathBuf;
@@ -8,7 +7,7 @@ use std::str::FromStr;
 use std::time::Duration;
 
 use co_core::company::LAUNCHD_PREFIX;
-use co_core::{Home, TEAM_LEAD};
+use co_core::{Home, IfThere as _, TEAM_LEAD};
 use co_messages::messages::record::Wake;
 use jiff::civil::Date;
 use jiff::tz::TimeZone;

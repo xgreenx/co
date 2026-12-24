@@ -4,7 +4,6 @@
 //! changed and still read; `commands`, that list; and the ask by which the daemon tells the managers what stopped an
 //! update.
 
-use co_core::IfThere;
 use std::convert::Infallible;
 use std::env;
 use std::ffi::OsString;
@@ -22,7 +21,7 @@ use cargo_metadata::Message;
 use clap::{Args, CommandFactory};
 use co_core::company::{LAUNCHD_PREFIX, Settings, SettingsError};
 use co_core::daemon::{Route, Socket, StoreId, StoreKind, ask};
-use co_core::{Command, CommandRunner, Done, Env, Refusal, Replace, RunError, System};
+use co_core::{Command, CommandRunner, Done, Env, IfThere as _, Refusal, Replace, RunError, System};
 use co_github::github::checkout::ORIGIN_MAIN;
 use co_github::{Ancestry, GitHub, Holds};
 use co_messages::queue::QueueCheck;

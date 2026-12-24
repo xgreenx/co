@@ -1,11 +1,11 @@
 //! The calls a permission rule of the settings refused. Claude Code runs no hook after such a call, so the
 //! conversation's next hook reads them from the lines its transcript gained since the last one.
 
-use co_core::IfThere;
 use std::fs::{self, File};
 use std::io::{self, BufRead as _, BufReader, Seek as _, SeekFrom};
 use std::path::PathBuf;
 
+use co_core::IfThere as _;
 use serde::Deserialize;
 use serde::de::IgnoredAny;
 

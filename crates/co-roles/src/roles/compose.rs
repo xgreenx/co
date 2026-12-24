@@ -1,14 +1,13 @@
 //! The files composed from the catalog and the pinned personality: one Claude Code subagent per role, and session and
 //! review briefs.
 
-use co_core::IfThere;
 use std::collections::BTreeSet;
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::LazyLock;
 
-use co_core::{StoreJson, pattern};
+use co_core::{IfThere as _, StoreJson, pattern};
 use indexmap::IndexMap;
 use regex::Regex;
 

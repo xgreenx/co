@@ -1,11 +1,11 @@
 //! The answers Claude Code's safeguards refused in a transcript, and how each turn went on: another model answered,
 //! or the turn ended unanswered. Read from Claude Code's own line fields, never from a message's content.
 
-use co_core::IfThere;
 use std::fs::File;
 use std::io;
 use std::time::SystemTime;
 
+use co_core::IfThere as _;
 use memchr::memmem;
 use serde::{Deserialize, Serialize};
 

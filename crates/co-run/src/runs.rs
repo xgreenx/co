@@ -1,7 +1,6 @@
 //! The queue's folder. Each run has `<id>.json`, which says what it is; `<id>.lock`, which its process holds while it
 //! lives; `<id>.build`, which what it started holds; `<id>.log`, the output; and `<id>.out` once somebody took it out.
 
-use co_core::IfThere;
 use std::collections::BTreeSet;
 use std::fs::{self, File, TryLockError};
 use std::io::{self, Read as _, Seek as _, Write as _};
@@ -13,7 +12,7 @@ use std::sync::mpsc;
 use std::thread;
 use std::time::Duration;
 
-use co_core::{At, Home, Refusal, Replace as _};
+use co_core::{At, Home, IfThere as _, Refusal, Replace as _};
 use co_sys::{NewSession as _, OwnFolder as _};
 use jiff::{SignedDuration, Timestamp};
 use rustix::io::Errno;

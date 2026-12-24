@@ -1,10 +1,9 @@
 //! A Bash call whose line zsh would misread, put right before it runs: for the members `build/shell.toml` names, with
 //! each change written down.
 
-use co_core::IfThere;
 use std::collections::BTreeMap;
 
-use co_core::{At, Build, Clock as _, ConfigError, Refusal, SystemClock, ToolUseId};
+use co_core::{At, Build, Clock as _, ConfigError, IfThere as _, Refusal, SystemClock, ToolUseId};
 use serde::{Deserialize, Serialize};
 
 use crate::Company;

@@ -5,14 +5,13 @@
 //! build whose readers wrote it: one that reads logs otherwise starts over, and answers from `answered.json`, the last
 //! answer that had read every log, until it has read them all again.
 
-use co_core::IfThere;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, BufWriter, ErrorKind, Read as _, Seek as _, SeekFrom, Write as _};
 use std::os::unix::fs::OpenOptionsExt as _;
 use std::path::{Path, PathBuf};
 
-use co_core::Replace as _;
+use co_core::{IfThere as _, Replace as _};
 use co_sys::OwnFolder as _;
 use jiff::Timestamp;
 use serde::{Deserialize, Serialize};

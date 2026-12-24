@@ -6,12 +6,13 @@ use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
+
+use crate::IfThere as _;
 use toml::de::Error as TomlError;
 
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
 
-use crate::IfThere;
 use crate::company::{self, OWNER_WORD};
 use crate::git_dir::GitDir;
 use crate::home::Home;

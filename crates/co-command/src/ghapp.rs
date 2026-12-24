@@ -6,7 +6,6 @@
 //! system's `openssl`; GitHub is asked with the system's `curl`, its headers and body on standard input, out of the
 //! process list. The key's path comes from `app.toml` at run time.
 
-use co_core::IfThere;
 use std::collections::BTreeMap;
 use std::convert::Infallible;
 use std::ffi::OsString;
@@ -22,7 +21,9 @@ use std::time::Duration;
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use co_core::company::OWNER;
-use co_core::{Acts, Build, Clock, Command, CommandRunner, ConfigError, Env, RunError, System, SystemClock};
+use co_core::{
+    Acts, Build, Clock, Command, CommandRunner, ConfigError, Env, IfThere as _, RunError, System, SystemClock,
+};
 use indexmap::IndexMap;
 use jiff::{SignedDuration, Timestamp};
 use nix::errno::Errno;

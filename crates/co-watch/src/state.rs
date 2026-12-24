@@ -1,11 +1,10 @@
 //! The watcher's state between passes, kept in one JSON file replaced whole.
 
-use co_core::IfThere;
 use std::fs;
 use std::io;
 use std::path::PathBuf;
 
-use co_core::{Refusal, Replace as _};
+use co_core::{IfThere as _, Refusal, Replace as _};
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 use thiserror::Error;

@@ -3,13 +3,13 @@
 //! sign-in, its sessions and its settings in `.kimi-code` under the CLI's home; the adapter writes the card there and
 //! reads which models the sign-in lists.
 
-use co_core::IfThere;
 use std::collections::BTreeMap;
 use std::ffi::OsString;
 use std::fs;
 use std::io::{self, ErrorKind};
 use std::path::{Path, PathBuf};
 
+use co_core::IfThere as _;
 use co_core::company::OWNER;
 use serde::Deserialize;
 use serde::de::IgnoredAny;

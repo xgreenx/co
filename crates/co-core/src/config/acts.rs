@@ -1,13 +1,13 @@
 //! acts.toml: who does each kind of act on GitHub, for the members and for the buttons of the owner's page. It stands in
 //! one folder with the company's own programs that do some.
 
-use crate::IfThere;
 use std::collections::BTreeMap;
 use std::ffi::OsString;
 use std::path::{Component, Path, PathBuf};
 use std::str::FromStr;
 use std::{env, fmt, fs, io};
 
+use crate::IfThere as _;
 use serde::Deserialize;
 use thiserror::Error;
 use toml::de::Error as TomlError;

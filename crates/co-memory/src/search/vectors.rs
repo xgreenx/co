@@ -1,12 +1,11 @@
 //! The passages' vectors kept on disk, keyed by each passage's SHA-256, so a changed graph encodes only its new
 //! passages: one record per passage, its 32-byte digest then its vector as little-endian f32.
 
-use co_core::IfThere;
 use std::collections::HashMap;
 use std::fs;
 use std::path::PathBuf;
 
-use co_core::Replace as _;
+use co_core::{IfThere as _, Replace as _};
 use sha2::{Digest, Sha256};
 
 use crate::rank::SearchError;

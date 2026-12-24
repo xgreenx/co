@@ -1,10 +1,10 @@
 //! What a member in another vendor's CLI spent as its launcher or the CLI's own store counted it.
 
-use co_core::IfThere;
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::Path;
 
+use co_core::IfThere as _;
 use jiff::Timestamp;
 use jiff::civil::Date;
 use serde::{Deserialize, Serialize};

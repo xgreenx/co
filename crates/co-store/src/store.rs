@@ -13,7 +13,6 @@ mod snapshot;
 mod tasks;
 mod write;
 
-use co_core::IfThere;
 use std::cell::Cell;
 use std::collections::hash_map::Entry;
 use std::collections::{BTreeMap, HashMap};
@@ -28,7 +27,9 @@ use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::thread::{self, ThreadId};
 use std::time::{Duration, Instant};
 
-use co_core::{Approvals, Clock, CommandRunner, Done, Env, Fold as _, Refusal, RunError, System, SystemClock};
+use co_core::{
+    Approvals, Clock, CommandRunner, Done, Env, Fold as _, IfThere as _, Refusal, RunError, System, SystemClock,
+};
 use co_sys::FileLock;
 use jiff::Timestamp;
 use thiserror::Error;

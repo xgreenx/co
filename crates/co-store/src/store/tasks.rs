@@ -1,10 +1,9 @@
 //! Tasks on the store's disk, and the writes that open a task and append its events.
 
-use co_core::IfThere;
 use std::collections::BTreeSet;
 use std::fs;
 
-use co_core::{At, Body, Build, Created, Event, Routing, Template};
+use co_core::{At, Body, Build, Created, Event, IfThere as _, Routing, Template};
 
 use super::{CURRENT, Store, StoreError, Write};
 use crate::roster::Session;

@@ -1,11 +1,12 @@
 //! How many bytes of the disk files take.
 
-use co_core::IfThere;
 use std::collections::HashSet;
 use std::fs::{self, Metadata};
 use std::io;
 use std::os::unix::fs::MetadataExt as _;
 use std::path::{Path, PathBuf};
+
+use co_core::IfThere as _;
 
 /// The bytes of the files counted so far, each file once however many names it has.
 #[derive(Default)]

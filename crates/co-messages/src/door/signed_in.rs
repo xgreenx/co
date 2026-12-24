@@ -3,13 +3,12 @@
 //! A proof is an account at a provider, or a passkey. It joins the list on a code that the owner types to a manager, and
 //! no other way. A browser signs in by showing proofs of the list, of as many kinds as the settings ask for.
 
-use co_core::IfThere;
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::{fmt, fs, io};
 
-use co_core::{At, Clock, EachWay, Identity, Line, ProviderId, Refusal, Replace as _, SignIn, Way};
+use co_core::{At, Clock, EachWay, Identity, IfThere as _, Line, ProviderId, Refusal, Replace as _, SignIn, Way};
 use jiff::{SignedDuration, Timestamp};
 use serde::{Deserialize, Serialize};
 use thiserror::Error;

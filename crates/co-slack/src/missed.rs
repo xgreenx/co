@@ -1,12 +1,11 @@
 //! The places and threads that are still to be looked through for what was said while nobody listened, over a restart.
 
-use co_core::IfThere;
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::{Condvar, Mutex, PoisonError};
 
-use co_core::{SlackConversation, SlackTime};
+use co_core::{IfThere as _, SlackConversation, SlackTime};
 use serde::{Deserialize, Serialize};
 
 /// The file with them, in the application's folder.

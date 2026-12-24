@@ -1,7 +1,6 @@
 //! The file Claude Code sources before each Bash command of a session.
 
-use co_core::Env;
-use co_core::IfThere;
+use co_core::{Env, IfThere as _};
 use std::ffi::OsStr;
 use std::fs::{self, OpenOptions};
 use std::io::{self, Write as _};

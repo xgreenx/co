@@ -3,7 +3,6 @@
 //! to the task of the member's rows, any other to the tasks that link the pull request its commit came with; a run that
 //! belongs to none is written nowhere.
 
-use co_core::IfThere;
 use std::collections::{BTreeMap, BTreeSet};
 use std::convert::Infallible;
 use std::fs;
@@ -14,7 +13,7 @@ use std::sync::mpsc::{self, Receiver, SyncSender};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
-use co_core::{Conclusion, Deployed, MemberName, Refusal, Repo, Routing, RunRef, Sha, WATCHER};
+use co_core::{Conclusion, Deployed, IfThere as _, MemberName, Refusal, Repo, Routing, RunRef, Sha, WATCHER};
 use co_github::{GitHub, GitHubError, NoCarry, WorkflowRun};
 use co_messages::members::KeptStaff;
 use co_messages::msg::prompt::Starts;

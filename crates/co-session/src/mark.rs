@@ -1,10 +1,10 @@
 //! The cut markers a transcript holds since co began reading them, and its lines that may be one and do not parse.
 
-use co_core::IfThere;
 use std::fs::File;
 use std::io;
 use std::time::SystemTime;
 
+use co_core::IfThere as _;
 use memchr::memmem;
 use serde::{Deserialize, Serialize};
 

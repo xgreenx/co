@@ -1,12 +1,12 @@
 //! The files of a log outside every task: the message log's older ones in their order, and a read of them that no
 //! rotation's rename crosses.
 
-use co_core::IfThere;
 use std::ffi::{OsStr, OsString};
 use std::fs;
 use std::os::unix::ffi::OsStrExt;
 
 use super::{CURRENT, MESSAGES, Store, StoreError};
+use co_core::IfThere as _;
 
 /// How often a read of a log starts while a rotation crosses each: one rotation takes [`ROTATE_AT`](super::ROTATE_AT)
 /// bytes of new messages, so a log that crosses every read is broken, not busy.

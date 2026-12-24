@@ -1,7 +1,6 @@
 //! The doorbell: one line on the socket a member's session listens on, which a mod that delivers reads as a
 //! ring and answers by delivering the member's unread messages between turns.
 
-use co_core::IfThere;
 use std::fs::{self, Permissions};
 use std::io::{self, ErrorKind, Write};
 use std::os::fd::AsRawFd;
@@ -10,7 +9,7 @@ use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::PathBuf;
 use std::time::Duration;
 
-use co_core::{CompanySession, Home, StoreJson};
+use co_core::{CompanySession, Home, IfThere as _, StoreJson};
 use co_messages::messages::Ring;
 use co_sys::OwnFolder as _;
 #[cfg(target_vendor = "apple")]

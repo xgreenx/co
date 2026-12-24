@@ -1,10 +1,9 @@
 //! Which notes members were shown, when and beside which call.
 
-use co_core::IfThere;
 use std::io;
 use std::path::Path;
 
-use co_core::{At, NoteId, ToolUseId};
+use co_core::{At, IfThere as _, NoteId, ToolUseId};
 use serde::{Deserialize, Serialize};
 
 /// One showing of a note, a line of the log at [`co_core::Home::notes_shown`].

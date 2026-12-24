@@ -2,7 +2,6 @@
 //! message counts as read once the model answered after its text, and one the model answered without, or whose request
 //! the API refused, is delivered again. Held in the daemon's memory and whole in its state file, so a restart keeps it.
 
-use co_core::IfThere;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::io;
@@ -10,7 +9,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
-use co_core::{At, CompanySession, Replace};
+use co_core::{At, CompanySession, IfThere as _, Replace};
 use co_session::session::SessionId;
 use co_session::stood::{Fate, Since, Stood};
 use co_session::transcript::Transcript;

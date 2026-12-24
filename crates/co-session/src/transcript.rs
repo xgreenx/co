@@ -1,11 +1,11 @@
 //! A Claude Code session's transcript and what its last turn says.
 
-use co_core::IfThere;
 use std::fs::{self, File};
 use std::io;
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
+use co_core::IfThere as _;
 use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 

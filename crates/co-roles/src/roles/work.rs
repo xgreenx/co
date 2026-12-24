@@ -4,7 +4,6 @@
 //! Code asks the owner to approve. It refuses while a repository in the folder holds work no other place has. Files git
 //! ignores, files outside every repository and a build tool's caches go.
 
-use co_core::IfThere;
 use std::collections::{HashMap, HashSet};
 use std::ffi::{OsStr, OsString};
 use std::fs;
@@ -13,7 +12,7 @@ use std::path::{Path, PathBuf};
 use std::sync::LazyLock;
 use std::time::Duration;
 
-use co_core::{Command, CommandRunner, Env, Realpath, System, pattern};
+use co_core::{Command, CommandRunner, Env, IfThere as _, Realpath, System, pattern};
 use percent_encoding::percent_decode_str;
 use regex::Regex;
 use thiserror::Error;

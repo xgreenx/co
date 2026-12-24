@@ -1,11 +1,11 @@
 //! What cargo wrote into a build folder, told by cargo's own names; anything else in it stays.
 
-use co_core::IfThere;
 use std::ffi::OsStr;
 use std::fs::{self, DirEntry, File};
 use std::io;
 use std::path::{Path, PathBuf};
 
+use co_core::IfThere as _;
 use co_sys::FileLock;
 
 /// The files by which cargo marks a folder as its own.

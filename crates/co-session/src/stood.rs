@@ -2,11 +2,11 @@
 //! since: a hook's text reaches the
 //! model only as a line of the transcript, so a delivery is known to have reached the session once that line is there.
 
-use co_core::IfThere;
 use std::fs::File;
 use std::io;
 use std::path::{Path, PathBuf};
 
+use co_core::IfThere as _;
 use memchr::memmem;
 use serde::de::IgnoredAny;
 use serde::{Deserialize, Serialize};

@@ -1,12 +1,11 @@
 //! What the runs did: a file of JSON lines, each on the disk before the step it names.
 
-use co_core::IfThere;
 use std::collections::BTreeMap;
 use std::fs::{self, File};
 use std::io::{self, Write as _};
 use std::path::PathBuf;
 
-use co_core::At;
+use co_core::{At, IfThere as _};
 use serde::{Deserialize, Serialize};
 
 use crate::look::{KindName, Stay};

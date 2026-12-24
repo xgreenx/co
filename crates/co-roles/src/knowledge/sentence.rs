@@ -1,7 +1,6 @@
 //! Text outside the records: a product repository's docs, the company's decisions, the owner's rules; sentence by
 //! sentence, for a record or a playbook item that only restates one.
 
-use co_core::IfThere;
 use std::collections::BTreeSet;
 use std::fs;
 use std::io;
@@ -9,7 +8,7 @@ use std::path::{Path, PathBuf};
 use std::sync::LazyLock;
 
 use co_core::company::OWNER;
-use co_core::{Home, json_lines, pattern};
+use co_core::{Home, IfThere as _, json_lines, pattern};
 use globset::{GlobBuilder, GlobMatcher};
 use indexmap::IndexMap;
 use regex::Regex;

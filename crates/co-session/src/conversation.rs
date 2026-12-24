@@ -1,6 +1,5 @@
 //! A member's conversations: its current transcript and the earlier ones beside it that the app restarted it from.
 
-use co_core::IfThere;
 use std::collections::{HashMap, HashSet};
 use std::fs::{self, File};
 use std::io::{self, ErrorKind};
@@ -9,8 +8,8 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, LazyLock, Mutex, PoisonError, TryLockError};
 use std::time::SystemTime;
 
-use co_core::Replace as _;
 use co_core::pattern;
+use co_core::{IfThere as _, Replace as _};
 use hex::FromHexError;
 use regex::bytes::Regex;
 use serde::{Deserialize, Deserializer, Serialize, Serializer, de};

@@ -1,10 +1,9 @@
 //! The store brought to its last commit before a write: people's edits are committed, and a change to a file only co
 //! writes is dropped.
 
-use co_core::IfThere;
 use std::{fs, io};
 
-use co_core::{Fold as _, RunError};
+use co_core::{Fold as _, IfThere as _, RunError};
 
 use super::{HEADS, Store, StoreError};
 

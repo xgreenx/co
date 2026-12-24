@@ -1,13 +1,13 @@
 //! The slow build duty: keeps the file that slows this machine's builds as the staff log says, so the owner's press
 //! stands until it is taken back there.
 
-use co_core::IfThere;
 use std::fs::{self, OpenOptions};
 use std::io;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
+use co_core::IfThere as _;
 use co_store::roster::{FOLDER, Roster, RosterError};
 use co_store::store::{CURRENT, Store};
 use jiff::Timestamp;

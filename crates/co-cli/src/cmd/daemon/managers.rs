@@ -1,9 +1,8 @@
 //! The daemon's `update.failed` route, which tells the managers what stopped an update.
 
 use crate::cmd::update::{Failed, FailedRoute, Told};
-use co_core::IfThere;
 use co_core::daemon::Serves;
-use co_core::{At, Clock, Home, MANAGER, Refusal, Replace as _, WATCHER};
+use co_core::{At, Clock, Home, IfThere as _, MANAGER, Refusal, Replace as _, WATCHER};
 use co_messages::members::Staff;
 use co_messages::messages::mailroom::Mailroom;
 use co_messages::messages::record::{Record, Sent, Wake};

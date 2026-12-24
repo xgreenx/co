@@ -1,12 +1,11 @@
 //! What would go now, by kind, and what stays and why. A look deletes nothing.
 
-use co_core::IfThere;
 use std::fs;
 use std::io;
 use std::os::unix::fs::MetadataExt as _;
 use std::path::{Component, Path, PathBuf};
 
-use co_core::{At, Cache, CommandRunner, DiskRules, RunError};
+use co_core::{At, Cache, CommandRunner, DiskRules, IfThere as _, RunError};
 use co_sys::FreeSpace as _;
 use serde::{Deserialize, Serialize};
 

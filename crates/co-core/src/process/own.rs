@@ -1,12 +1,13 @@
 //! A process a session started, recorded by its pid and start time, so the session stops that process and no other.
 
-use crate::IfThere;
 use rustix::process::{Pid as RawPid, Signal, kill_process};
 use std::fs::{self, File};
 use std::path::PathBuf;
 
 use super::{Pid, ProcessStart};
 use std::io;
+
+use crate::IfThere as _;
 
 /// The record of a process a session started, at `path`: every session runs as one system user, so a name or
 /// pattern matches every session's processes. A pid the kernel gave to a later process has another start time and
