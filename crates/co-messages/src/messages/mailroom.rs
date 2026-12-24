@@ -670,12 +670,19 @@ impl Mailroom {
         self.awaited_items().map(|item| self.item(item))
     }
 
-    /// `item` as it is read, with the time it comes back at, where the owner put it off, and the question it asks.
+    /// `item` as it is read, with the time it comes back at, where the owner put it off, and the question it asks. Every
+    /// [`Item`] of a log is made here, so its mark is the same for whoever asks for it.
     pub fn item(&self, item: &Awaited) -> Item {
         Item {
+            n: item.n,
+            what: item.what.clone(),
+            recommend: item.recommend.clone(),
+            link: item.ends(),
+            since: item.at,
+            details: item.details.clone(),
+            button: item.button.clone(),
             until: self.put_off(item.n).last().and_then(|later| later.until),
             question: self.questions().on_item(item.n).map(|open| open.question.id),
-            ..Item::from(item)
         }
     }
 

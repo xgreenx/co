@@ -99,7 +99,7 @@ pub enum SinceError {
     OtherBase {
         /// The reviewer's role.
         role: RoleKey,
-        /// The PR's base tip.
+        /// The commit of the base branch GitHub last compared the PR with.
         base_sha: Sha,
     },
     /// A git that failed or ran past its deadline.
@@ -136,7 +136,7 @@ pub struct SinceRead<'a> {
     pub since: &'a Sha,
     /// The PR's head now.
     pub head: &'a Sha,
-    /// The base branch's tip, as GitHub read it with the head.
+    /// The commit of the base branch GitHub last compared the PR with, read with the head; it can lag behind the tip.
     pub base_sha: &'a Sha,
     /// The base tip the last typed verdict was given on; none where it names none.
     pub read_on: Option<&'a Sha>,
