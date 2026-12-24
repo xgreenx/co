@@ -1,5 +1,6 @@
 //! A turn: a prompt and every request until the next.
 
+use std::collections::BTreeSet;
 use std::ops::Not;
 use std::sync::Arc;
 
@@ -111,14 +112,6 @@ impl Turn {
         }
     }
 
-    /// Holds the refs it names in `words`, so that turns naming one ref hold its text once.
-    pub(crate) fn share(&mut self, words: &mut Words) {
-        words.share(&mut self.named);
-        words.share(&mut self.used);
-        words.share(self.asked.as_deref_mut().unwrap_or_default());
-        words.share(&mut self.verdicts);
-    }
-
     /// Moves its end to `at` when `at` is later.
     pub fn reach(&mut self, at: Option<Timestamp>) {
         if at > self.end {
@@ -206,10 +199,145 @@ impl Turn {
         total
     }
 
-    /// Closes it: a later record goes to the turn after it, so its requests are summed and what it held open goes.
-    pub fn close(&mut self) {
-        self.tokens = self.total();
-        self.open = Open::default();
+    /// Gives back the room its lists hold past their ends.
+    pub(crate) fn trim(&mut self) {
+        self.used.shrink_to_fit();
+        self.open.requests.shrink_to_fit();
+    }
+}
+
+/// A turn that no later record changes, in the room its count needs: a tally holds those of every log at once. It is
+/// stored as the [`Turn`] it was, its requests summed.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(from = "Turn", into = "Turn")]
+pub struct ClosedTurn {
+    /// When its prompt came.
+    pub at: Option<Timestamp>,
+    /// Its last record's time.
+    pub end: Option<Timestamp>,
+    /// What its tool calls' arguments name.
+    pub used: Box<[Arc<str>]>,
+    /// What the requests it read name; none when it read none.
+    pub asked: Option<Box<[Arc<str>]>>,
+    /// A notice started it.
+    pub notice: bool,
+    /// It did more than look.
+    pub acted: bool,
+    input: u64,
+    cache_write: u64,
+    cache_read: u64,
+    output: u64,
+    usd: f64,
+    rare: Option<Box<Rare>>,
+}
+
+/// What few turns have.
+#[derive(Clone, Debug, Default, PartialEq)]
+struct Rare {
+    named: Vec<Arc<str>>,
+    agents: Vec<String>,
+    verdicts: Vec<Arc<str>>,
+    unpriced: BTreeSet<String>,
+}
+
+impl ClosedTurn {
+    /// What its prompt names.
+    pub fn named(&self) -> &[Arc<str>] {
+        self.rare.as_deref().map_or(&[], |rare| &rare.named)
+    }
+
+    /// The tool calls that launched its subagents.
+    pub fn agents(&self) -> &[String] {
+        self.rare.as_deref().map_or(&[], |rare| &rare.agents)
+    }
+
+    /// The tasks it gave a verdict on.
+    pub fn verdicts(&self) -> &[Arc<str>] {
+        self.rare.as_deref().map_or(&[], |rare| &rare.verdicts)
+    }
+
+    /// Its requests' tokens.
+    pub fn tokens(&self) -> Tokens {
+        Tokens {
+            input: self.input,
+            cache_write: self.cache_write,
+            cache_read: self.cache_read,
+            output: self.output,
+            usd: self.usd,
+            unpriced: self
+                .rare
+                .as_deref()
+                .map_or_else(BTreeSet::new, |rare| rare.unpriced.clone()),
+        }
+    }
+
+    /// Holds the refs it names in `words`, so that turns naming one ref hold its text once.
+    pub(crate) fn share(&mut self, words: &mut Words) {
+        words.share(&mut self.used);
+        words.share(self.asked.as_deref_mut().unwrap_or_default());
+        if let Some(rare) = &mut self.rare {
+            words.share(&mut rare.named);
+            words.share(&mut rare.verdicts);
+        }
+    }
+}
+
+impl From<&Turn> for ClosedTurn {
+    fn from(turn: &Turn) -> ClosedTurn {
+        let Tokens {
+            input,
+            cache_write,
+            cache_read,
+            output,
+            usd,
+            unpriced,
+        } = turn.total();
+        let rare = Rare {
+            named: turn.named.clone(),
+            agents: turn.agents.clone(),
+            verdicts: turn.verdicts.clone(),
+            unpriced,
+        };
+        ClosedTurn {
+            at: turn.at,
+            end: turn.end,
+            used: turn.used.as_slice().into(),
+            asked: turn.asked.as_deref().map(Box::from),
+            notice: turn.notice,
+            acted: turn.acted,
+            input,
+            cache_write,
+            cache_read,
+            output,
+            usd,
+            rare: (rare != Rare::default()).then(|| Box::new(rare)),
+        }
+    }
+}
+
+impl From<Turn> for ClosedTurn {
+    fn from(turn: Turn) -> ClosedTurn {
+        ClosedTurn::from(&turn)
+    }
+}
+
+impl From<ClosedTurn> for Turn {
+    fn from(closed: ClosedTurn) -> Turn {
+        let tokens = closed.tokens();
+        let rare = closed.rare.map(|rare| *rare).unwrap_or_default();
+        Turn {
+            at: closed.at,
+            end: closed.end,
+            named: rare.named,
+            used: closed.used.into_vec(),
+            notice: closed.notice,
+            acted: closed.acted,
+            agents: rare.agents,
+            asked: closed.asked.map(Vec::from),
+            verdicts: rare.verdicts,
+            tokens,
+            open: Open::default(),
+        }
     }
 }
 

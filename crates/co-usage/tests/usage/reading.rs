@@ -7,7 +7,7 @@ use co_store::board::Listed;
 use co_usage::Ask;
 use co_usage::log::{Cursor, Entry, Kind, Log as Read, PIECE};
 use co_usage::refs::Words;
-use co_usage::turn::Turn;
+use co_usage::turn::{ClosedTurn, Turn};
 use jiff::Timestamp;
 
 use crate::fixture::{Company, Counts, Line, Log, Reading, listed, seat};
@@ -44,16 +44,28 @@ fn a_transcript_is_read_on_from_the_last_whole_line() {
 
 #[test]
 fn logs_whose_turns_name_one_task_hold_its_text_once() {
-    let turn = || Entry::Turn(Turn::new(None, vec!["T-0001".to_owned()], false));
+    let turn = || Entry::Turn(Turn::new(None, vec!["T-0001".to_owned()], false).into());
     let mut words = Words::default();
     let logs = [(); 2].map(|()| {
         let mut log = Read::new(Kind::Session);
         log.add(&[turn()], &mut words);
         log
     });
-    let [first, second] = logs.map(|log| Arc::clone(&log.turns[0].named[0]));
+    let [first, second] = logs.map(|log| Arc::clone(&log.turns[0].named()[0]));
     assert_eq!(*first, *"T-0001");
     assert!(Arc::ptr_eq(&first, &second));
+}
+
+#[test]
+fn a_closed_turn_takes_half_the_room_and_is_stored_as_the_turn_it_was() {
+    assert!(size_of::<ClosedTurn>() * 2 <= size_of::<Turn>());
+    let stored = concat!(
+        r#"{"at":"2026-11-01T10:00:00Z","end":"2026-11-01T10:06:00Z","named":["T-0001"],"used":["T-0002"],"#,
+        r##""notice":true,"acted":true,"agents":["call"],"asked":["#7"],"verdicts":["T-0003"],"##,
+        r#""tokens":{"input":1,"cache_write":2,"cache_read":3,"output":4,"usd":0.5,"unpriced":["new"]}}"#,
+    );
+    let turn: ClosedTurn = serde_json::from_str(stored).unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(serde_json::to_string(&turn).unwrap_or_else(|e| panic!("{e}")), stored);
 }
 
 /// The developer `local_d`, whose Claude id is `d`, on two tasks.

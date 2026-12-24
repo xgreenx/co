@@ -629,7 +629,10 @@ async function takeDay(signal, moved = true) {
 function readOpened(opens = false) {
   if (view === 'versions') readBeside('versions', 'versions.read')
   if (view === 'notes') readBeside('notes', 'page.notes')
-  if (view === 'merges') readBeside('merges', 'page.merges')
+  if (view === 'merges') {
+    readBeside('merges', 'page.merges')
+    takeTitles()
+  }
   if (view === 'wishes') readBeside('wishes', 'page.wishes')
   if (view === 'disk' && (opens || !parts.disk || told?.disk !== diskAsked)) readBeside('disk', 'disk.look')
   if (view === 'roles' && (opens || !parts.roles || told?.staff !== staffAsked)) readBeside('roles', 'page.roles')
@@ -669,6 +672,17 @@ function readBeside(part, route, fields) {
       // What a mark told of while the answer was on its way may not be in it.
       if (told !== then) readOpened()
     })
+}
+
+/** The last ask for the titles of the requests that merge. @type {AbortController | undefined} */
+let titling
+
+/** Reads those titles in an ask of their own, so that the list never waits for GitHub. A new ask ends the one before. */
+function takeTitles() {
+  if (!running) return
+  titling?.abort()
+  titling = new AbortController()
+  take('titles', 'page.merge_titles', AbortSignal.any([titling.signal, running.signal])).catch(() => {})
 }
 
 /** When the tasks were last read for a change, and whether they changed since. */
@@ -754,6 +768,7 @@ async function live(signal) {
       if (held && (held.started !== next.started || held.unnamed !== next.unnamed)) {
         // What may be shown has changed: nothing read before stays, nor what is on its way.
         asked?.stop.abort()
+        titling?.abort()
         missing?.abort()
         missing = undefined
         asking?.abort()

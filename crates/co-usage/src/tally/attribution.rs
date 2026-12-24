@@ -17,7 +17,7 @@ use crate::log::{Cursor, Kind};
 use crate::spend::Counted;
 use crate::stamp::UtcDay;
 use crate::transcript::AgentRead;
-use crate::turn::Turn;
+use crate::turn::{ClosedTurn, Turn};
 
 impl Tally {
     /// Attributes every member's kept turns, those from the day it counts from on, to the tasks of `ask`, at `now`.
@@ -287,20 +287,20 @@ impl<'a> Walk<'a> {
                     .collect();
                 self.turn(
                     ledger,
-                    &Turn::summed(spend.at, asked.into_iter().collect(), spend.tokens.clone()),
+                    &Turn::summed(spend.at, asked.into_iter().collect(), spend.tokens.clone()).into(),
                     true,
                 );
             }
         } else {
             for turn in held.log.every_turn() {
-                self.turn(ledger, turn, false);
+                self.turn(ledger, &turn, false);
             }
         }
         self.subagents(ledger, path);
     }
 
     /// Charges `turn` to the tasks it works on, from the launcher's record when `spends`.
-    fn turn(&mut self, ledger: &mut Ledger, turn: &Turn, spends: bool) {
+    fn turn(&mut self, ledger: &mut Ledger, turn: &ClosedTurn, spends: bool) {
         // A turn the history counted is no turn of the launcher's record: the record starts after it.
         if spends
             && let (Some(until), Some(at)) = (self.counted_until, turn.at)
@@ -314,15 +314,15 @@ impl<'a> Walk<'a> {
         } else {
             Use::Work
         };
-        for agent in &turn.agents {
+        for agent in turn.agents() {
             self.launched.insert(agent.clone(), self.current.clone());
         }
         ledger.add(&Charge {
             tasks: &self.current,
             member: self.member,
             kind,
-            verdicts: &turn.verdicts,
-            tokens: &turn.total(),
+            verdicts: turn.verdicts(),
+            tokens: &turn.tokens(),
             day: turn.at.map(UtcDay::utc_day),
             agent: false,
         });
