@@ -274,8 +274,8 @@ impl Office<'_> {
     }
 
     /// Refused when `what` stays with the members of `task`, and the caller is none.
-    fn shown(&self, what: &str, task: &str) -> Result<(), Refusal> {
-        match Staffed::of(self.store, self.build)?.shows(task, self.session) {
+    fn shown(&self, what: &str, task: &TaskId) -> Result<(), Refusal> {
+        match Staffed::of(self.store, self.build)?.shows(task.as_str(), self.session) {
             true => Ok(()),
             false => Err(Refusal::new(format!("{what} stays with the members of {task}"))),
         }
