@@ -5,9 +5,10 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use co_core::daemon::{Route, Serves};
-use co_core::{At, Line, MemberName, NoteId, Refusal, Screens};
+use co_core::{At, MemberName, NoteId, Refusal};
 use co_ledger::notes::{AnyOf, LOG, Needed, Notes, On, Showing, Showings, Standing, Topic};
 use co_messages::members::KeptStaff;
+use co_shown::{Line, Screens};
 use co_store::store::Store;
 use serde::{Deserialize, Serialize};
 

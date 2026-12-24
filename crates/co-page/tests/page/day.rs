@@ -7,12 +7,12 @@ use std::sync::{Arc, Mutex};
 use co_core::daemon::Serves as _;
 use co_core::details::Details;
 use co_core::{
-    Assigned, At, Blocker, Body, Build, Config, Created, Decision, Event, Fix, Line, Moved, Orbit, PageScreen,
-    PrLinked, PrSettled, PrState, Refusal, ReposAdded, Resolved, Screens, StepTaken, Stored, Tags, Taken, TaskId,
-    Trigger, Verdict,
+    Assigned, At, Blocker, Body, Build, Config, Created, Decision, Event, Fix, Moved, Orbit, PrLinked, PrSettled,
+    PrState, Refusal, ReposAdded, Resolved, StepTaken, Tags, Taken, TaskId, Trigger, Verdict,
 };
 use co_messages::members::KeptStaff;
 use co_page::day::{Ask, Day, DayRoute, Days, Did, Happened};
+use co_shown::{Line, PageList, PageScreen, Screens, Stored};
 use co_store::raised::{Raised, TaskQuestions, TellsQuestions};
 use co_store::store::{CURRENT, Store};
 use tempfile::TempDir;
@@ -42,7 +42,7 @@ impl Screens for Listed {
         let stored = [("T-0004", prices), ("T-0008", hidden)];
         let stored = stored.map(|(task, held)| (task.parse().expect("a task"), held)).into();
         let approvals = Config::load(&Build::compiled()).expect("the settings").approvals;
-        Ok(Arc::new(self.0.unnamed()?.screen(&stored, approvals)?))
+        Ok(Arc::new(PageList::of(&self.0)?.screen(&stored, approvals)?))
     }
 }
 

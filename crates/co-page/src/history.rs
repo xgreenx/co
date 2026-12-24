@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use co_core::daemon::{Route, Serves};
-use co_core::{At, Build, DecisionId, Line, PrState, PullRequestRef, Refusal, Repo, Screens, TaskId};
+use co_core::{At, Build, DecisionId, PrState, PullRequestRef, Refusal, Repo, TaskId};
 use co_ledger::decisions::{Decision, Ledger};
 use co_ledger::{Day, Projects};
 use co_messages::button::{Act, Shown};
@@ -13,6 +13,7 @@ use co_messages::members::KeptStaff;
 use co_messages::messages::ended::{EndedBy, EndedItem};
 use co_messages::messages::record::{Ending, RunEnding};
 use co_messages::messages::room::Room;
+use co_shown::{Line, Screens};
 use co_store::store::Store;
 use co_store::task::Task;
 use serde::{Deserialize, Serialize};

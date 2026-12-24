@@ -1,12 +1,13 @@
 //! What GitHub's checks say of a run the machine's queue was asked for.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use std::fmt;
 
 use co_core::{Repo, RunRef, Sha};
 use co_github::{Conclusion, GitHub, GitHubError, JobAttempt, RunEvent};
 use co_run::{Ci, NamedTests};
 
+use crate::listed::Listed;
 use crate::runwatch::{JobLog, Results};
 
 /// How many tests an answer names.
@@ -54,27 +55,15 @@ pub struct Answer {
     pub tests: Option<Results>,
 }
 
-/// The first few names of a list, and how many more it has.
-struct Few<'a>(&'a BTreeSet<String>);
-
-impl fmt::Display for Few<'_> {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let names: Vec<&str> = self.0.iter().take(FEW).map(String::as_str).collect();
-        f.write_str(&names.join(", "))?;
-        match self.0.len().saturating_sub(FEW) {
-            0 => Ok(()),
-            more => write!(f, " and {more} more"),
-        }
-    }
-}
-
 impl fmt::Display for Answer {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str("on GitHub, on Linux, with the commit merged into its base, ")?;
         match &self.tests {
             None => f.write_str("every job passed")?,
-            Some(Results { passed, failed }) if failed.is_empty() => write!(f, "these passed: {}", Few(passed))?,
-            Some(Results { failed, .. }) => write!(f, "these failed: {}", Few(failed))?,
+            Some(Results { passed, failed }) if failed.is_empty() => {
+                write!(f, "these passed: {}", Listed::<FEW>::of(passed.iter().cloned()))?
+            }
+            Some(Results { failed, .. }) => write!(f, "these failed: {}", Listed::<FEW>::of(failed.iter().cloned()))?,
         }
         write!(f, ": {}", self.run)
     }
