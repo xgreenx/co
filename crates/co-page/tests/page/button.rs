@@ -210,10 +210,8 @@ fn no_text_of_a_button_is_shortened() {
     assert_eq!(texts(&shown.notes).join(" "), text.trim_end());
 }
 
-/// Break: leave out when the last press failed, and an item chosen with others looks as if it was never pressed.
-#[test]
-fn a_button_whose_press_failed_says_when() {
-    let act = button().button;
+/// The press of `button` at item 1, which failed for `why`.
+fn failed(button: Option<Act>, why: &str) -> [Record; 2] {
     let before = Before {
         at: at(2),
         by: None,
@@ -226,18 +224,23 @@ fn a_button_whose_press_failed_says_when() {
         n: 1,
         at: at(2),
         browser: "the laptop".to_owned(),
-        button: act,
+        button,
         step: 0,
         before,
     };
     let seen = PressSeen {
         n: 1,
         at: at(3),
-        seen: Seen::NotDone {
-            why: "A rule holds it back.".to_owned(),
-        },
+        seen: Seen::NotDone { why: why.to_owned() },
     };
-    let records = vec![button().into(), Record::Pressed(pressed), Record::PressSeen(seen)];
+    [Record::Pressed(pressed), Record::PressSeen(seen)]
+}
+
+/// Break: leave out when the last press failed, and an item chosen with others looks as if it was never pressed.
+#[test]
+fn a_button_whose_press_failed_says_when() {
+    let mut records = vec![button().into()];
+    records.extend(failed(button().button, "A rule holds it back."));
     let waits = Page::open().waits_with(records, Some(ready(&[], &[])));
     let Some(WaitingStand::Failed { next: Some(next), .. }) = &waits.items[0].stand else {
         panic!("it failed and can be pressed: {waits:?}");
@@ -322,7 +325,8 @@ fn a_button_stands_before_github_says_anything_and_an_item_without_one_has_none(
     assert_eq!(why(stand(told)), "A check is red. A review is owed.");
 }
 
-/// Break: show a hold as any other stop, and the owner can't tell that a member waits with it, nor who.
+/// Breaks, each in turn: show a hold as any other stop, and the owner can't tell that a member waits with it, nor who;
+/// leave out the last press that failed; or show its reason unjudged.
 #[test]
 fn a_held_merge_says_who_holds_it_and_why_apart_from_what_else_stops_it() {
     let pr = "https://github.com/acme/shop/pull/9";
@@ -333,7 +337,7 @@ fn a_held_merge_says_who_holds_it_and_why_apart_from_what_else_stops_it() {
         how: MergeMethod::Squash,
         approves: false,
     };
-    let held = |told: Told| {
+    let stands = |told: Told, past: Vec<Record>| {
         let item = Awaited {
             button: Some(merge.clone()),
             ..item(1, "Merge the shop")
@@ -344,21 +348,40 @@ fn a_held_merge_says_who_holds_it_and_why_apart_from_what_else_stops_it() {
             at: at(3),
             reason: "The index is missing.".to_owned(),
         };
-        let waits = Page::open().waits_with(vec![item.into(), Record::PrHeld(hold)], Some(told));
-        match waits.items[0].stand.clone() {
-            Some(WaitingStand::Held { by, why }) => {
-                let by = by
-                    .iter()
-                    .map(|hold| (hold.by.to_string(), hold.since, texts(&hold.reason).join(" ")));
-                (by.collect::<Vec<_>>(), texts(&why).join(" "))
-            }
-            stand => panic!("it is held: {stand:?}"),
+        let mut records = vec![item.into()];
+        records.extend(past);
+        records.push(Record::PrHeld(hold));
+        let waits = Page::open().waits_with(records, Some(told));
+        waits.items.first().and_then(|item| item.stand.clone())
+    };
+    let held = |told: Told| match stands(told, Vec::new()) {
+        Some(WaitingStand::Held { by, why, failed: None }) => {
+            let by = by
+                .iter()
+                .map(|hold| (hold.by.to_string(), hold.since, texts(&hold.reason).join(" ")));
+            (by.collect::<Vec<_>>(), texts(&why).join(" "))
         }
+        stand => panic!("it is held: {stand:?}"),
     };
     let by = vec![("lead-1".to_owned(), at(3), "The index is missing.".to_owned())];
     assert_eq!(held(ready(&[], &[])), (by.clone(), String::new()));
     let red = Told::Stopped(vec!["A check is red.".to_owned()]);
     assert_eq!(held(red), (by, "A check is red.".to_owned()));
+
+    let past = |why: &str| failed(Some(merge.clone()), why).to_vec();
+    let last = |why: &str| match stands(ready(&[], &[]), past(why)) {
+        Some(WaitingStand::Held { failed: Some(last), .. }) => (last.at, last.why.to_string()),
+        stand => panic!("its last press failed: {stand:?}"),
+    };
+    assert_eq!(last("The branch moved."), (at(3), "The branch moved.".to_owned()));
+    assert_eq!(
+        last("Ask @bob."),
+        (
+            at(3),
+            "A text stands here that is not shown: read it on GitHub.".to_owned()
+        )
+    );
+    assert_eq!(stands(ready(&[], &[]), past("T-0008 is not merged.")), None);
 }
 
 /// Break: show the start of a long name alone, and the owner presses for a file he can't tell from another; stop the

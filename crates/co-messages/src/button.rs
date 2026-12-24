@@ -353,6 +353,18 @@ pub struct Ready {
     pub mark: Mark,
 }
 
+/// How the last press of a button failed.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct LastFailure {
+    /// When.
+    pub at: At,
+    /// What GitHub answered.
+    pub why: String,
+    /// The page on GitHub that shows it, where there is one.
+    pub link: Option<String>,
+}
+
 /// Where a button stands. An act has ended when what it started has: a workflow is done once its run succeeded.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "is", rename_all = "snake_case", deny_unknown_fields)]
@@ -370,6 +382,9 @@ pub enum Stand {
         by: Vec<HeldPr>,
         /// What else keeps it from being pressed, one reason each.
         why: Vec<String>,
+        /// How its last press failed; none where none did.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        failed: Option<LastFailure>,
     },
     /// It was pressed in a list and waits for its turn there.
     Listed {
@@ -416,9 +431,10 @@ impl Stand {
         match self {
             Stand::Ready(ready) => ready.shown.texts().collect(),
             Stand::Stopped { why } => why.iter().map(String::as_str).collect(),
-            Stand::Held { by, why } => {
+            Stand::Held { by, why, failed } => {
                 let holds = by.iter().flat_map(|hold| [&hold.by, &hold.reason]);
-                holds.chain(why).map(String::as_str).collect()
+                let failed = failed.iter().flat_map(|last| [&last.why].into_iter().chain(&last.link));
+                holds.chain(why).chain(failed).map(String::as_str).collect()
             }
             Stand::Listed { .. } => Vec::new(),
             Stand::Pressed { link, .. } => link.iter().map(String::as_str).collect(),
