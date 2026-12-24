@@ -3,13 +3,11 @@
 //! notice, the lock, the reload and the memories a summon carries.
 
 use std::ffi::OsString;
-use std::fs::{self, File, OpenOptions};
+use std::fs::{self, OpenOptions};
 use std::io::{self, Read, Write};
 use std::net::Shutdown;
-use std::os::fd::AsRawFd as _;
 use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
-use std::process::Command;
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::thread;
 use std::time::Duration;
@@ -18,11 +16,11 @@ use co_adapters::usage::{ReadUsage, UsageRead};
 use co_adapters::{Adapter, AdapterError, Card, Conversation, Ended, Heard, Output, Turn, Vendor, Written};
 use co_core::daemon::Unanswered;
 use co_core::{CompanySession, LauncherRecord, LimitWindow, PlanLimit};
+use co_fixtures::crowded::{At, Crowded};
 use co_fixtures::member_name;
 use co_messages::envelope::MessageId;
 use co_staff::doorbell::{Doorbell, RING_TIMEOUT};
 use co_staff::harness::launcher::{Exit, Launch, LaunchError, Mail, Stopper, Timing, Unread};
-use nix::sys::socket::{AddressFamily, SockFlag, SockType, UnixAddr, connect, socket};
 use tempfile::TempDir;
 
 /// A CLI that names its conversation, keeps the summon's prompt, and ends its turn.
@@ -673,26 +671,13 @@ fn a_lost_conversation_is_started_anew_at_once() {
     assert!(place.state("prompts").contains("M-0004"), "{}", place.state("prompts"));
 }
 
-/// Set in the child that a test runs itself in, under a soft limit of 64 descriptors.
-const CHILD: &str = "CO_LAUNCHER_FDS_CHILD";
-
-/// macOS drops a connection it has no descriptor for, and the ring with it. The test runs itself in a child, since the
-/// limit is the whole process's. Break: go on after a failed accept without a ring.
+/// macOS drops a connection it has no descriptor for, and the ring with it. Break: go on after a failed accept without a
+/// ring.
 #[test]
 fn a_ring_the_launcher_has_no_descriptor_for_is_heard() {
-    if std::env::var_os(CHILD).is_none() {
-        let ran = Command::new("/bin/sh")
-            .args(["-c", "ulimit -n 64 && exec \"$0\" --exact \"$1\""])
-            .arg(std::env::current_exe().expect("this test"))
-            .arg("launcher::a_ring_the_launcher_has_no_descriptor_for_is_heard")
-            .env(CHILD, "1")
-            .output()
-            .expect("the child");
-        let said = String::from_utf8_lossy(&ran.stdout);
-        assert!(ran.status.success() && said.contains("1 passed"), "the child: {said}");
+    let Some(process) = Crowded::child("launcher::a_ring_the_launcher_has_no_descriptor_for_is_heard") else {
         return;
-    }
-
+    };
     let place = Place::new();
     let mailbox = Mailbox::holding(&[]);
     let launcher = place.launch(DONE, &mailbox).open().expect("the launcher opens");
@@ -701,17 +686,10 @@ fn a_ring_the_launcher_has_no_descriptor_for_is_heard() {
 
     thread::scope(|scope| {
         scope.spawn(|| {
-            let stop = stop;
+            let (stop, process) = (stop, process);
             mailbox.asked(1);
-            // The ring's own end is open before every other descriptor is taken.
-            let ring = socket(AddressFamily::Unix, SockType::Stream, SockFlag::empty(), None).expect("a socket");
-            let mut held = Vec::new();
-            while let Ok(file) = File::open("/dev/null") {
-                held.push(file);
-            }
-            connect(ring.as_raw_fd(), &UnixAddr::new(&path).expect("its address")).expect("the launcher listens");
+            process.knock(&At::Unix(&path));
             mailbox.asked(2);
-            drop(held);
             drop(stop);
         });
         launcher.run()

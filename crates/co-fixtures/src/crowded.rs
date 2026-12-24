@@ -1,0 +1,100 @@
+//! A process that has no descriptor left as a connection comes: macOS drops the connection, Linux keeps it waiting.
+
+use std::env;
+use std::fs::File;
+use std::io;
+use std::net::SocketAddr;
+use std::os::fd::AsRawFd as _;
+use std::path::Path;
+use std::process::Command;
+use std::sync::mpsc::{self, Receiver, Sender};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use co_core::Whole as _;
+use nix::sys::socket::{SockFlag, SockType, SockaddrIn, SockaddrIn6, SockaddrLike, UnixAddr, connect, socket};
+
+/// Set in the child a test runs itself in.
+const CHILD: &str = "CO_CROWDED_CHILD";
+
+/// How long a listener has to say that it is out of descriptors.
+const PATIENCE: Duration = Duration::from_secs(10);
+
+/// A test's own process, which may hold 64 descriptors: the limit is the whole process's, so no other test runs in it.
+pub struct Crowded(Receiver<String>);
+
+/// Where a connection goes.
+pub enum At<'p> {
+    /// The socket at a path.
+    Unix(&'p Path),
+    /// A port.
+    Tcp(SocketAddr),
+}
+
+/// Sends each line the process logs.
+#[derive(Clone)]
+struct Lines(Arc<Mutex<Sender<String>>>);
+
+impl io::Write for Lines {
+    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+        let line = String::from_utf8_lossy(bytes).into_owned();
+        // Nobody hears the lines after the test's end.
+        drop(self.0.lock().whole().send(line));
+        Ok(bytes.len())
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
+    }
+}
+
+impl Crowded {
+    /// Runs `test`, the calling test's whole name, in a child of this process. In the child it is the process; in the
+    /// parent it is none, once the child has passed.
+    pub fn child(test: &str) -> Option<Crowded> {
+        if env::var_os(CHILD).is_none() {
+            let ran = Command::new("/bin/sh")
+                .args(["-c", "ulimit -n 64 && exec \"$0\" --exact \"$1\""])
+                .arg(env::current_exe().expect("this program"))
+                .arg(test)
+                .env(CHILD, "1")
+                .output()
+                .expect("the child starts");
+            let said = String::from_utf8_lossy(&ran.stdout);
+            assert!(ran.status.success() && said.contains("1 passed"), "the child: {said}");
+            return None;
+        }
+        let (sender, lines) = mpsc::channel();
+        let writer = Lines(Arc::new(Mutex::new(sender)));
+        tracing_subscriber::fmt()
+            .with_writer(move || writer.clone())
+            .with_ansi(false)
+            .init();
+        Some(Crowded(lines))
+    }
+
+    /// Connects to the listener at `at` while no descriptor is left, and returns once it has said so and they are free
+    /// again.
+    pub fn knock(&self, at: &At<'_>) {
+        let address: Box<dyn SockaddrLike> = match at {
+            At::Unix(path) => Box::new(UnixAddr::new(*path).expect("a socket's address")),
+            At::Tcp(SocketAddr::V4(address)) => Box::new(SockaddrIn::from(*address)),
+            At::Tcp(SocketAddr::V6(address)) => Box::new(SockaddrIn6::from(*address)),
+        };
+        // The connection's own end is open before every other descriptor is taken: one freed for it later could go to
+        // the listener's accept instead.
+        let family = address.family().expect("an address's family");
+        let knock = socket(family, SockType::Stream, SockFlag::empty(), None).expect("a socket");
+        let mut held = Vec::new();
+        while let Ok(file) = File::open("/dev/null") {
+            held.push(file);
+        }
+        connect(knock.as_raw_fd(), &*address).expect("a listener");
+        loop {
+            let line = self.0.recv_timeout(PATIENCE).expect("the listener's warning");
+            if line.contains("no connection accepted for now") {
+                return;
+            }
+        }
+    }
+}

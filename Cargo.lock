@@ -565,6 +565,7 @@ dependencies = [
  "co-store",
  "indexmap",
  "jiff",
+ "nix",
  "rustix",
  "serde",
  "serde_json",
