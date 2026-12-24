@@ -4,10 +4,11 @@
 use std::ffi::OsString;
 use std::fs::{self, File};
 use std::io;
+use std::path::Path;
 
 use co_command::ghapp::{Age, AppError, Mint};
 use co_command::shim::{Public, Shim, ShimError};
-use co_core::Env;
+use co_core::{Acts, Env};
 use co_fixtures::Program;
 use tempfile::TempDir;
 
@@ -54,6 +55,11 @@ impl Folder {
 
     /// The same, where the shim has already read `kept`.
     fn run_kept(&self, args: &[&str], kept: Option<File>, input: &str) -> Result<String, ShimError> {
+        self.run_by(true, args, kept, input)
+    }
+
+    /// The same, in a company that has an App or none.
+    fn run_by(&self, app: bool, args: &[&str], kept: Option<File>, input: &str) -> Result<String, ShimError> {
         let real = self.dir.path().join("gh").display().to_string();
         let cwd = self.dir.path().display().to_string();
         let env = Env([(OsString::from("PATH"), OsString::from("/usr/bin:/bin"))].into());
@@ -63,6 +69,7 @@ impl Folder {
             env: &env,
             cwd: &cwd,
             public: Some(&public),
+            acts: &Acts::read(Path::new("no folder"), app),
         };
         let words: Vec<String> = args.iter().map(|arg| (*arg).to_owned()).collect();
         let mut gh = shim.gh(&words, kept, &mut input.as_bytes(), &App)?;
@@ -83,6 +90,7 @@ impl Folder {
             env: &Env::default(),
             cwd: &cwd,
             public: Some(&public),
+            acts: &Acts::read(Path::new("no folder"), true),
         };
         let words: Vec<String> = args.iter().map(|arg| (*arg).to_owned()).collect();
         shim.advice(&words, &mut io::empty()).expect("no input").lines
@@ -189,6 +197,22 @@ fn a_call_that_names_no_repository_is_the_folders() {
             matches!(folder.run(args, ""), Err(ShimError::Public { .. })),
             "{args:?}"
         );
+    }
+}
+
+/// The owner's login opens the repository strangers read under any name gh takes for it. Break: search only what is
+/// read as its link.
+#[test]
+fn an_address_nobody_reads_is_searched_on_the_owners_login() {
+    let folder = Folder::new("ada/other");
+    for link in [
+        "http://www.github.com/ada/co/pull/9",
+        "https://github.com:443/ada/co/pull/9",
+        "https://x@github.com/ada/co/pull/9",
+        "https://github.com/ada/%63o/pull/9",
+    ] {
+        let merge = folder.run_by(false, &["pr", "merge", link, "--subject", "hidden"], None, "");
+        assert!(matches!(merge, Err(ShimError::Public { .. })), "{link}: {merge:?}");
     }
 }
 
