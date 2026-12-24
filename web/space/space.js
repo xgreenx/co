@@ -28,7 +28,7 @@ import { view } from './view.js'
 await style('space.css')
 
 /** @import { Object3D } from 'three' */
-/** @import { Parts, Shape, Task } from '../answers.js' */
+/** @import { Parts, Shape, Task, Tasks } from '../answers.js' */
 /** @import { Places } from '../map/places.js' */
 /** @import { Put } from './carry.js' */
 /** @import { Thing } from './hands.js' */
@@ -214,7 +214,8 @@ export function space(place, open, { bar, over, beside = [], put }, lost, look =
   const decided = said(sky, layer, V, (task) => bodies.get(task), (task) => called(/** @type {Body} */ (bodies.get(task)).task), meant, moved)
   decided.show(chooser?.decisions() ?? true)
   scene.add(decided.object)
-  let saidOf = ''
+  /** The answer of the tasks with which the decisions were asked last. @type {Tasks | null | undefined} */
+  let askedWith
   /** What was written over the last picture. @type {ReturnType<typeof setTitles>} */
   let written = []
 
@@ -607,10 +608,12 @@ export function space(place, open, { bar, over, beside = [], put }, lost, look =
       none.textContent = tasks ? 'No open task.' : tasks === null ? 'The tasks have no answer now.' : 'Reading the tasks…'
       lay(parts)
       crew.update(parts)
-      const now = JSON.stringify(tasks?.tasks.map(({ decisions }) => decisions.length))
-      if (tasks && now !== saidOf) {
-        saidOf = now
-        decided.ask()
+      // One mark tells of tasks and decisions, and the page reads the tasks anew when it moves, not too often. With no
+      // tasks the page has put away all it read: what may be shown has changed.
+      if (tasks !== askedWith) {
+        askedWith = tasks
+        if (tasks) decided.ask()
+        else decided.clear()
       }
       ask()
     },

@@ -67,6 +67,32 @@ test('the look has a switch for them, and it is kept', async ({ company, page })
   await expect(pressed).toHaveAttribute('aria-pressed', 'false')
 })
 
+// Break: ask only when a task's count of decisions changes.
+test('a decision without a task is read too when the store moves', async ({ company, page }) => {
+  await company.open()
+  await enter(page)
+  const reads: string[] = []
+  const times = () => (reads.push(...company.reads()), reads.filter((read) => read === 'page.decisions').length)
+  await expect.poll(times).toBe(1)
+  company.move('store')
+  await expect.poll(times).toBe(2)
+})
+
+// Break: leave `decided.clear()` out.
+test('they go at once when what may be shown changes', async ({ company, page }) => {
+  company.answers['page.decisions'] = { decisions: ten, next: null, unread: 0 }
+  await company.open()
+  await enter(page)
+  await expect.poll(() => star(page)).not.toBeNull()
+  const at = (await star(page))!
+  await page.mouse.click(at.x, at.y)
+  await expect(page.locator('.space-said')).toBeVisible()
+  company.answers['page.decisions'] = undefined
+  company.move('unnamed')
+  await expect(page.locator('.space-said')).toBeHidden()
+  expect(await star(page)).toBeNull()
+})
+
 /** The stars alone, before an eye that has all of them side by side; what `frame` sends to be drawn. */
 async function alone(page: Page) {
   await page.evaluate(async () => {

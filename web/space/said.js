@@ -249,6 +249,17 @@ void main() {
     },
     /** Something may have been decided since. */
     ask: () => asked.again(),
+    /** Forgets them all. */
+    clear() {
+      asked.stop()
+      stars = []
+      falls = []
+      first = true
+      over = undefined
+      sky.classList.remove('space-star')
+      show(undefined)
+      moved()
+    },
     /** @param {boolean} on */
     show(on) {
       shown = on
