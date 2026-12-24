@@ -367,6 +367,7 @@ fn a_line_that_names_a_path_closed_to_reading_is_refused() -> Outcome {
         "du -a /open | awk '{print $2}' | xargs cat",
         "git grep --no-index key /open",
         "cd /open; git grep --no-index -e key",
+        "git grep --no-index -O key /open",
         "xargs cat < <(find /open -type f)",
         "xargs -a <(find /open -type f) cat",
         "while read a; do cat $a; done < <(find /open -type f)",

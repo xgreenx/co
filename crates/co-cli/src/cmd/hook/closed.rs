@@ -40,8 +40,8 @@ const SEARCHERS: [(&str, &str); 4] = [
     ("rg", "ABCMTdefgjmrt"),
     ("ugrep", "ABCDdefgmt"),
 ];
-/// The short options of `git grep` that take a value.
-const GIT_GREP_VALUED: &str = "ABCOefm";
+/// The short options of `git grep` that take the next word as their value; `-O` takes one in its own word alone.
+const GIT_GREP_VALUED: &str = "ABCefm";
 /// The long options of these searchers that take a value.
 const VALUED: [&str; 12] = [
     "--after-context",
