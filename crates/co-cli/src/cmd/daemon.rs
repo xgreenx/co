@@ -4,6 +4,7 @@ pub mod deciding;
 pub mod hearing;
 pub mod managers;
 pub mod now;
+pub mod parts;
 pub mod present;
 pub mod pressing;
 pub mod routes;
@@ -28,8 +29,8 @@ use co_command::ghapp::{App, AppConfig, Asked, Signals, Waits};
 use co_command::git::GitValue;
 use co_core::daemon::{Socket, StoreId, StoreKind};
 use co_core::{
-    At, Build, Clock, Command, CommandRunner, Config, Env, Home, MainRow, PrState, Refusal, SessionRecords,
-    StaffLimits, System, SystemClock, Unwound, WATCHER, Wakes,
+    At, Build, Clock, Command, CommandRunner, Config, Env, Home, PrState, Refusal, SessionRecords, StaffLimits, System,
+    SystemClock, Unwound, WATCHER, Wakes,
 };
 use co_docker::DockerRules;
 use co_github::{Carry, Gh, Known, Mirrors, Source};
@@ -41,7 +42,7 @@ use co_messages::msg::notices::WatcherSends;
 use co_messages::queue::QueueCheck;
 use co_messages::server::Server;
 use co_messages::underway::Underway;
-use co_reader::{ReaderToml, ReportReader};
+use co_reader::ReportReader;
 use co_review::company::Company;
 use co_review::holds::Untold;
 use co_review::step::Seen;
@@ -56,9 +57,9 @@ use co_store::store::{Store, Writers};
 use co_store::task::Task;
 use co_sys::ThisThread;
 use co_usage::{Places, Tally};
-use co_watch::alertwatch::{AlertSource, DailyLine, Kubectl, SiteAlerts};
+use co_watch::alertwatch::{DailyLine, Kubectl, SiteAlerts};
 use co_watch::approved::Approved;
-use co_watch::checks::{Check, Checks};
+use co_watch::checks::Checks;
 use co_watch::conflicts::{ConflictNews, Conflicts, ConflictsHeard};
 use co_watch::deploys::{DeployRow, Deploys, Heard, RunNews};
 use co_watch::diskspace::{DiskOf, DiskSpace};
@@ -67,9 +68,7 @@ use co_watch::drillwatch::DrillWatch;
 use co_watch::duerows::DueRows;
 use co_watch::duty::{Duties, Records, Running};
 use co_watch::headchecks::HeadChecks;
-use co_watch::hook::{
-    GitHubPorts, IssueWatch, Ledgers, Notices, Reports, Reviews, RoomNotices, TaskSettles, Unlinked, Wakeable,
-};
+use co_watch::hook::{GitHubPorts, Ledgers, Notices, Reports, Reviews, RoomNotices, TaskSettles, Unlinked, Wakeable};
 use co_watch::moves::{Moves, Sources};
 use co_watch::notesources::NoteSources;
 use co_watch::pace::{Budget, Pace};
@@ -78,7 +77,7 @@ use co_watch::quiet::SlowBuilds;
 use co_watch::reminders::DueReminders;
 use co_watch::ring::RingState;
 use co_watch::runends::RunEnds;
-use co_watch::runwatch::{Runs, Watched};
+use co_watch::runwatch::Runs;
 use co_watch::safeguards::Safeguards;
 use co_watch::storelink::StoreLink;
 use co_watch::unbegun::{Clocks, Unbegun};
@@ -88,6 +87,7 @@ use co_watch::weekly::WeeklyRuns;
 use super::listening::Listening;
 use super::msg::ring::Machine;
 use hearing::StoreHearing;
+use parts::Parts;
 use present::Present;
 use pressing::Tended;
 use routes::{Followed, Routes};
@@ -334,6 +334,8 @@ pub struct Daemon {
     main: PathBuf,
     /// Whether it serves the company's own store, not a copy for a test: only then does it run the watcher's duties.
     company: bool,
+    /// What the settings of its optional parts say; nothing for a copy of a store, which must watch and tell nobody.
+    parts: Parts,
 }
 
 impl Daemon {
@@ -387,6 +389,11 @@ impl Daemon {
             config,
             store,
             id,
+            parts: if company {
+                Parts::of(&Build::at(main.join(BUILD)))
+            } else {
+                Parts::default()
+            },
             main,
             company,
         })
@@ -510,7 +517,7 @@ impl Daemon {
         let unlinked = Unlinked {
             reviews: self.reviews(),
             reports: self.reports(room, &staff, clock.clone())?,
-            mains: self.mains(),
+            mains: self.parts.mains.clone(),
         };
         let notify = Arc::new(RoomNotices {
             room: Arc::clone(room),
@@ -571,40 +578,17 @@ impl Daemon {
         })
     }
 
-    /// The main branches `runs.toml` has watched, for the company's daemon alone. None where the file does not read; the
-    /// log says why.
-    fn mains(&self) -> Vec<MainRow> {
-        if !self.company {
-            return Vec::new();
-        }
-        MainRow::all(&Build::at(self.main.join(BUILD))).unwrap_or_else(|error| {
-            tracing::error!(%error, "co daemon: no main branch is watched");
-            Vec::new()
-        })
-    }
-
-    /// The issues `issues.toml` has somebody told of, for the company's daemon alone: a test's copy of a store must
-    /// tell nobody. None where the file does not read; the log says why.
+    /// The issues `issues.toml` has somebody told of; none where the daemon's parts have none.
     fn reports(
         &self,
         room: &Arc<Room>,
         staff: &Arc<KeptStaff>,
         clock: Arc<SystemClock>,
     ) -> Result<Option<Reports>, Refusal> {
-        if !self.company {
-            return Ok(None);
-        }
-        let rows = IssueWatch::all(&self.build)
-            .inspect_err(|error| tracing::error!(%error, "co daemon: no watched issue is told"));
-        let Ok(rows) = rows else {
+        let Some((rows, config)) = self.parts.issues.clone() else {
             return Ok(None);
         };
         let sends = Arc::new(self.sends(room, staff, clock.clone())?);
-        let config = ReaderToml::of(&self.build)
-            .inspect_err(|error| tracing::error!(%error, "co daemon: no watched issue is told"));
-        let Ok(config) = config else {
-            return Ok(None);
-        };
         let reader = ReportReader {
             runner: Arc::new(System::default()),
             program: self.home.claude(),
@@ -749,56 +733,46 @@ impl Daemon {
         let mut running = Running::default();
         let started = |e: io::Error| Refusal::new(format!("co daemon: a duty's thread: {e}"));
         let build = Build::at(self.main.join(BUILD));
-        match AlertSource::of(&build) {
-            Ok(source) => {
-                let (source, kube) = (Arc::new(source), Kubectl { runner });
-                let alerts = SiteAlerts {
-                    source: Arc::clone(&source),
-                    kube: kube.clone(),
-                };
-                running.start(&duties, alerts).map_err(started)?;
-                running.start(&duties, DailyLine { source, kube }).map_err(started)?;
-            }
-            Err(error) => tracing::error!(%error, "co daemon: the site alerts and the daily line do not run"),
+        if let Some(source) = self.parts.alerts.clone() {
+            let (source, kube) = (Arc::new(source), Kubectl { runner });
+            let alerts = SiteAlerts {
+                source: Arc::clone(&source),
+                kube: kube.clone(),
+            };
+            running.start(&duties, alerts).map_err(started)?;
+            running.start(&duties, DailyLine { source, kube }).map_err(started)?;
         }
-        match Watched::all(&build) {
-            Ok(rows) => running
+        if let Some(rows) = self.parts.runs.clone() {
+            running
                 .start(&duties, Runs::new(rows, self.github()))
-                .map_err(started)?,
-            Err(error) => tracing::error!(%error, "co daemon: the run watch does not run"),
+                .map_err(started)?;
         }
         match WeeklyRuns::of(&build, Arc::clone(&kept)) {
             Ok(weekly) => running.start(&duties, weekly).map_err(started)?,
             Err(error) => tracing::error!(%error, "co daemon: the weekly runs are not told"),
         }
-        match Check::all(&build) {
-            Ok(checks) => {
-                let checks = Checks::new(checks, self.main.clone(), System::default(), Env::current());
-                let checks = checks.hearing(docker);
-                running.start(&duties, checks).map_err(started)?;
-            }
-            Err(error) => tracing::error!(%error, "co daemon: the company's own checks do not run"),
+        if let Some(checks) = self.parts.checks.clone() {
+            let checks = Checks::new(checks, self.main.clone(), System::default(), Env::current());
+            let checks = checks.hearing(docker);
+            running.start(&duties, checks).map_err(started)?;
         }
-        match Budget::of(&build) {
-            Ok(Budget {
-                accounts: Some(file),
-                counted,
-            }) => {
-                let limits = self.limits()?;
-                let spending = TallySpending {
-                    tally,
-                    standings: self.standings(room, limits.clone()),
-                    limits,
-                };
-                let pace = Pace {
-                    file: self.home.path().join(file),
-                    counted: counted.map(|counted| self.home.path().join(counted)),
-                    spending,
-                };
-                running.start(&duties, pace).map_err(started)?;
-            }
-            Ok(Budget { accounts: None, .. }) => {}
-            Err(error) => tracing::error!(%error, "co daemon: the weekly budget's pace is not told"),
+        if let Some(Budget {
+            accounts: Some(file),
+            counted,
+        }) = self.parts.budget.clone()
+        {
+            let limits = self.limits()?;
+            let spending = TallySpending {
+                tally,
+                standings: self.standings(room, limits.clone()),
+                limits,
+            };
+            let pace = Pace {
+                file: self.home.path().join(file),
+                counted: counted.map(|counted| self.home.path().join(counted)),
+                spending,
+            };
+            running.start(&duties, pace).map_err(started)?;
         }
         let list = PageFile::path(&Build::at(self.main.join(BUILD)));
         running.start(&duties, LostEntries { screens, list }).map_err(started)?;
