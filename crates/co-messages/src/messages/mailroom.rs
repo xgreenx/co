@@ -613,6 +613,12 @@ impl Mailroom {
         self.index.later.get(&n).map_or(&[], Vec::as_slice)
     }
 
+    /// When the item `n` of the owner's list was last written, added or anew; none for one off the list.
+    pub fn asked_at(&self, n: u32) -> Option<At> {
+        let added = self.index.items.get(&n)?.at;
+        Some(self.index.rewritten.get(&n).copied().unwrap_or(added))
+    }
+
     /// How often the owner's list changed since the log's start, or a hold that may close a button of it: it tells one
     /// state of the list from another, over a restart too.
     pub fn list_changes(&self) -> u64 {
@@ -1103,6 +1109,8 @@ struct Index {
     items: BTreeMap<u32, Awaited>,
     /// The items of a task that left it, by their numbers.
     ended: BTreeMap<u32, EndedItem>,
+    /// When each of them that was written anew was, the last time.
+    rewritten: BTreeMap<u32, At>,
     /// The task of each item that ever stood on that list, by the item's number.
     item_tasks: BTreeMap<u32, TaskId>,
     /// Each time an item on it was put off or taken back, by its number.
@@ -1241,6 +1249,7 @@ impl Index {
                 self.list_changes += 1;
                 if let Some(item) = self.items.get_mut(&edited.n) {
                     edited.write_on(item);
+                    self.rewritten.insert(edited.n, edited.at);
                     self.places(edited.n, Some(&edited.details));
                 }
                 self.presses.edited(edited.n);
@@ -1371,6 +1380,7 @@ impl Index {
     /// is kept for what was done in it.
     fn ends(&mut self, n: u32, at: At, by: EndedBy) -> Option<Awaited> {
         let item = self.items.remove(&n)?;
+        self.rewritten.remove(&n);
         if self.item_tasks.contains_key(&n) {
             let item = item.clone();
             self.ended.insert(n, EndedItem { item, at, by });

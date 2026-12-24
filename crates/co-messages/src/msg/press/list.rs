@@ -17,6 +17,7 @@ use crate::messages::lists::{KeptList, ListLine};
 use crate::messages::mailroom::Mailroom;
 use crate::messages::presses::PressedAct;
 use crate::messages::record::Record;
+use crate::queue::HeldPr;
 
 /// A list before and after one of its steps. The step is written only while the log still holds the list as it was
 /// before.
@@ -240,7 +241,9 @@ impl Pressing {
                     Err(why) => Self::stopped(&why),
                 }
             }
-            (_, now @ (Stand::Stopped { .. } | Stand::Failed { .. })) => self.done_by_another(&from, n).unwrap_or(now),
+            (_, now @ (Stand::Stopped { .. } | Stand::Held { .. } | Stand::Failed { .. })) => {
+                self.done_by_another(&from, n).unwrap_or(now)
+            }
             (_, now) => now,
         };
         let now = match self.secrets.secret(&serde_json::to_string(&now)?) {
@@ -272,7 +275,7 @@ impl Pressing {
 
     /// Where the button of `item` stands at its turn: one whose last press failed is ready where it can be pressed again.
     fn at_its_turn(&self, item: &Item) -> Stand {
-        match self.ready_or_not(item) {
+        match self.ready_or_not(item, |act| self.look(act)) {
             Ok(Some(Stand::Failed { next: Some(ready), .. })) => Stand::Ready(ready),
             Ok(Some(stand)) => stand,
             Ok(None) => Self::stopped(&NotPressed::NoButton(item.n)),
@@ -312,9 +315,13 @@ impl Pressing {
     /// What a press on `item` does now, where GitHub lets it. The write of the press looks for holds and lists.
     pub(crate) fn ready(&self, item: &Item) -> Result<Ready, NotPressed> {
         let n = item.n;
-        match self.ready_or_not(item)?.ok_or(NotPressed::NoButton(n))? {
+        match self
+            .ready_or_not(item, |act| self.look(act))?
+            .ok_or(NotPressed::NoButton(n))?
+        {
             Stand::Ready(ready) | Stand::Failed { next: Some(ready), .. } => Ok(ready),
             Stand::Stopped { why } => Err(NotPressed::Stopped(n, why.join(" "))),
+            Stand::Held { by, .. } => Err(NotPressed::OnHold(n, HeldPr::closes(&by))),
             Stand::Failed { why, next: None, .. } => Err(NotPressed::Stopped(n, why)),
             Stand::Listed { .. } => Err(NotPressed::InList(n)),
             Stand::Pressed { .. } | Stand::Done { .. } | Stand::Unanswered { .. } => Err(NotPressed::Already(n)),

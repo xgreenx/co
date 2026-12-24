@@ -42,7 +42,9 @@ use co_messages::word::{self, PauseNotices, WordMail, Words};
 use co_page::day::Days;
 use co_page::decisions::EveryDecision;
 use co_page::deploys::TaskDeploys;
+use co_page::disk::{DiskLooker, DiskLooks};
 use co_page::follow::Follows;
+use co_page::history::TaskHistory;
 use co_page::look::Looks;
 use co_page::members::Crews;
 use co_page::notes::LiveNotes;
@@ -341,6 +343,7 @@ impl<'d> Routes<'d> {
             github: self.github.clone(),
             carry: self.carry.clone(),
             files: KeptFiles::default(),
+            holds: Arc::new(sending.clone()),
             items: Arc::new(reading.clone()),
             taken: Arc::new(reading.clone()),
         };
@@ -495,6 +498,7 @@ impl<'d> Routes<'d> {
         };
         let waits = OwnerWaits {
             room: self.room.clone(),
+            words: self.words.clone(),
             buttons,
             staff: self.staff.clone(),
             screens: self.screens.clone(),
@@ -508,6 +512,13 @@ impl<'d> Routes<'d> {
             screens: self.screens.clone(),
             build: self.daemon.build.clone(),
             clock: self.clock.clone(),
+        };
+        let history = TaskHistory {
+            store: store.clone(),
+            room: self.room.clone(),
+            staff: self.staff.clone(),
+            screens: self.screens.clone(),
+            build: self.daemon.build.clone(),
         };
         let deploys = TaskDeploys {
             underway: self.runs.underway.clone(),
@@ -529,6 +540,13 @@ impl<'d> Routes<'d> {
             staff: self.staff.clone(),
             quiet: self.daemon.quiet_file(),
         };
+        let disk = DiskLooks::of(DiskLooker {
+            build: self.daemon.build.clone(),
+            home: self.daemon.home.path().to_owned(),
+            runner: Arc::new(System::default()),
+            clock: self.clock.clone(),
+            room: self.room.clone(),
+        });
         vec![
             Arc::new(setups),
             Arc::new(boards),
@@ -545,8 +563,10 @@ impl<'d> Routes<'d> {
             Arc::new(crews),
             Arc::new(open),
             Arc::new(switched),
+            Arc::new(disk),
             Arc::new(waits),
             Arc::new(talk),
+            Arc::new(history),
         ]
     }
 }

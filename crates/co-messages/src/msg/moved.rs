@@ -32,6 +32,8 @@ pub struct Move<'a> {
     pub from: &'a str,
     /// The members it may go to.
     pub able: &'a [&'a str],
+    /// The names of all three.
+    pub directory: &'a Directory,
 }
 
 impl Move<'_> {
@@ -39,13 +41,8 @@ impl Move<'_> {
     /// member it leaves and to its asker; with the member it goes to. None once the ask left its member's queue or
     /// was begun, and while no such member is free. A member is free with nothing unread that prompts, nothing in its
     /// queue and no other ask about the pull request.
-    fn records(
-        &self,
-        mailroom: &Mailroom,
-        begun: &Begun,
-        directory: &Directory,
-        at: At,
-    ) -> Option<(Vec<Record>, String)> {
+    fn records(&self, mailroom: &Mailroom, begun: &Begun, at: At) -> Option<(Vec<Record>, String)> {
+        let directory = self.directory;
         let ask = mailroom.inbox(self.from).queue(at).find(|ask| ask.id == self.ask)?;
         if begun.holds(self.from, ask.id) {
             return None;
@@ -91,12 +88,15 @@ impl Move<'_> {
 impl WatcherSends {
     /// Moves an ask to a free member, told to the member it leaves and to its asker in the same write, and answers who
     /// holds it now; none where it stays. The ask and who is free are looked at inside the write, so neither an answer
-    /// nor a first call just before it leaves two readers, and two moves never pick one member.
+    /// nor a first call just before it leaves two readers, and two moves never pick one member. A look before keeps an
+    /// ask that stays from the write.
     pub fn move_on(&self, moving: &Move<'_>, begun: &Begun) -> Result<Option<String>, NoticeError> {
         let at: At = self.clock.now().into();
-        let directory = self.staff.reach()?.directory;
+        if self.room.read(|mailroom| moving.records(mailroom, begun, at).is_none()) {
+            return Ok(None);
+        }
         let staged = |mailroom: &Mailroom| {
-            let (records, to) = moving.records(mailroom, begun, &directory, at).unzip();
+            let (records, to) = moving.records(mailroom, begun, at).unzip();
             Ok::<_, NoticeError>((records.unwrap_or_default(), to))
         };
         self.room
