@@ -211,6 +211,8 @@ export type Word =
   | { says: 'answer'; item: number; mark: string; text: string }
   | { says: 'task'; text: string }
   | { says: 'line'; to: string; text: string }
+  /** Goes to the task's lead. */
+  | { says: 'about'; task: string; text: string }
   | { says: 'staff'; role: string; more: boolean }
   | { says: 'assign'; member: string; task: string }
   | { says: 'orbit'; task: string; to: Orbit }
@@ -542,6 +544,7 @@ export interface Routes {
   'page.roles': Roles
   'page.rows': Rows
   'page.talk': Talk
+  'page.history': Past
   'page.switches': Switches
   'page.wishes': Wishes
   'page.look': PageLook
@@ -603,6 +606,29 @@ export interface PageLook {
   /** The emblem that stands for a role where its members are small, by role: a name in `sigils.js`. */
   sigils: Record<string, string>
 }
+
+/** `page.history`: what was done in a task, the newest first. */
+export interface Past {
+  entries: Done[]
+  /** The place to ask on from; none at the first entry. */
+  next: string | null
+  /** How many of these the page may not show. */
+  hidden: number
+}
+
+/** One thing done; `at` is none where only the day was written down. A null text is not shown to this reader. */
+export type Done = { place: string; day: string; at: string | null } & (
+  /** `pr` is its address. */
+  | { kind: 'merged'; pr: string }
+  | { kind: 'decided'; id: string; text: string | null; replaced_by: string | null }
+  | { kind: 'asked'; n: number; text: string | null; ended: Outcome }
+)
+
+/** How what was asked of the owner ended. */
+export type Outcome =
+  | { how: 'merged' | 'closed' | 'approved' | 'rejected' | 'removed' | 'started' | 'published' }
+  /** In GitHub's word. */
+  | { how: 'ran'; conclusion: string | null }
 
 /** `page.talk`: what was said about a task, the newest first. */
 export interface Talk {

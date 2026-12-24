@@ -18,7 +18,9 @@ export function forms(ask, send, draw) {
   /** What was answered here, by the question as it was read, with the time of the answer that the list had before it. @type {Map<string, { text: string, before: string | undefined }>} */
   const given = new Map()
   /** @param {Wait} wait */
-  const read = ({ n, mark }) => `${n} ${mark}`
+  const read = ({ key, what, mark }) => `${key} ${mark ?? what}`
+  /** Those whose answer he is about to change, which are open again until then. @type {Set<string>} */
+  const changing = new Set()
   /** What he answered: here, until the list has it itself; null where its words are not shown. @param {Wait} wait */
   const told = (wait) => {
     const here = given.get(read(wait))
@@ -56,6 +58,14 @@ export function forms(ask, send, draw) {
     return it
   }
 
+  /** One that opens no form. @param {string} words @param {() => void} press */
+  function plain(words, press) {
+    const it = el('button', 'button', words)
+    it.type = 'button'
+    it.addEventListener('click', press)
+    return it
+  }
+
   /** A form that turns something on or off. @param {string} words @param {string} note @param {Word} word */
   const turn = (words, note, word) => button(words, ({ open }) => open({ title: words, note, make: () => word }))
 
@@ -89,37 +99,53 @@ export function forms(ask, send, draw) {
       )
     },
     /** Whether it was answered, here or before. @param {Wait} wait */
-    answered: (wait) => told(wait) !== undefined,
+    answered: (wait) => told(wait) !== undefined && !changing.has(read(wait)),
     /**
      * The forms at one that waits; none for one that is off the list.
      * @param {Wait} wait @param {'list' | 'tile'} where a tile says itself that an answer was written down
      */
     wait(wait, where = 'list') {
-      const { n, mark, details, recommend } = wait
-      if (n === undefined || !mark) return []
+      const { n, mark, details, recommend, stand, task, what } = wait
+      if (n === undefined ? !task : !mark) return []
+      /** What blocks a task has no number, so an answer to it is a word about the task. @param {string} text @returns {Word} */
+      const words = (text) => (n === undefined || !mark ? { says: 'about', task: `${task}`, text: `“${what}”: ${text}` } : { says: 'answer', item: n, mark, text })
       const brief = where === 'tile'
       /** @param {string} text */
       const keep = (text) => {
         given.set(read(wait), { text, before: wait.answered?.at })
+        changing.delete(read(wait))
         draw()
       }
+      const answer = told(wait)
+      const line = el('p', 'given', answer ? `You answered: ${answer}` : 'You answered.')
+      // On its page the list says it itself, with its time.
+      const said = brief || !wait.answered ? [line] : []
+      if (answer !== undefined && !changing.has(read(wait))) {
+        return [...said, el('div', 'buttons', plain('Change it', () => { changing.add(read(wait)); draw() }))]
+      }
       const choices = (details?.choices ?? []).map(({ say }) => {
-        const one = button(brief ? say : `Answer: ${say}`, ({ answer }) => answer(n, mark, wait, keep, brief, say))
+        const one = button(brief ? say : `Answer: ${say}`, ({ answer }) => answer(words, wait, keep, brief, say))
         if (say === recommend) {
           one.classList.add('advise')
           if (brief) one.append(el('small', '', 'advised'))
         }
         return one
       })
-      const own = button(choices.length ? 'Another answer' : 'Answer', ({ answer }) => answer(n, mark, wait, keep, brief))
-      const answer = told(wait)
-      const all = el('div', 'buttons says', ...choices, own, button('Later', ({ later }) => later(n, wait)))
+      // Where a button of its own ends it, that one is the advice.
+      if (!choices.length && recommend && !stand) {
+        const one = button('As advised', ({ answer }) => answer(words, wait, keep, brief, recommend))
+        one.classList.add('advise', 'whole')
+        one.append(el('small', '', recommend))
+        choices.push(one)
+      }
+      const own = button(choices.length ? 'Another answer' : 'Answer', ({ answer }) => answer(words, wait, keep, brief))
+      const last = answer !== undefined
+        ? [plain('Keep it', () => { changing.delete(read(wait)); draw() })]
+        : n === undefined ? [] : [button('Later', ({ later }) => later(n, wait))]
+      const all = el('div', 'buttons says', ...choices, own, ...last)
       // An item whose question alone was edited has another mark behind the same buttons.
-      all.dataset.mark = mark
-      const line = el('p', 'given', answer ? `You answered: ${answer}` : 'You answered.')
-      if (brief) return answer === undefined ? [all] : [line]
-      // The list says it itself, with its time.
-      return answer === undefined || wait.answered ? [all] : [line, all]
+      all.dataset.mark = mark ?? what
+      return answer === undefined ? [all] : [...said, all]
     },
     /** The forms at a role. @param {RoleSetup} role */
     role({ id, title, members }) {

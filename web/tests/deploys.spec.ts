@@ -13,15 +13,15 @@ test.beforeEach(({ page }) => page.clock.install({ time: '2026-05-04T08:15:00Z' 
 test('the card shows each step of a deployment with its time, and what is left', async ({ company, page }, info) => {
   await company.open('/#task/T-0001')
   const tile = page.locator('#card .status')
-  await expect(tile.locator('.now')).toHaveText('Roll out')
+  await expect(tile.locator('.now')).toHaveText('The site')
   await page.clock.pauseAt('2026-05-04T08:15:30Z')
-  await expect(tile.locator('.road li')).toHaveText(['Build7 min', 'Try it5 min', 'Roll outabout 4 min left', ''])
+  await expect(tile.locator('.road li')).toHaveText(['Build7 min', 'Try it5 min', 'Roll outabout 4 min left', 'to come'])
   await expect(tile).toContainText('Step 3 of 4')
   await expect(tile.locator('em')).toContainText('about')
   await page.screenshot({ path: info.outputPath('steps.png') })
   // It takes longer than those before it: nobody can tell any more.
   await page.clock.fastForward('10:00')
-  await expect(tile.locator('.road li')).toHaveText(['Build7 min', 'Try it5 min', 'Roll out', ''])
+  await expect(tile.locator('.road li')).toHaveText(['Build7 min', 'Try it5 min', 'Roll out', 'to come'])
   await expect(tile.locator('em')).toHaveText('Step 3 of 4')
 })
 
@@ -30,7 +30,7 @@ test('the card follows a deployment to its end', async ({ company, page }) => {
   await company.open('/#task/T-0001')
   const tile = page.locator('#card .status')
   const deploy = deployment(company)
-  await expect(tile.locator('.now')).toHaveText('Roll out')
+  await expect(tile.locator('.now')).toHaveText('The site')
   deploy.steps.push({ name: 'Look at it', stands: { kind: 'waits' }, started: '2026-05-04T08:15:00Z', ended: null, ends: null })
   deploy.stands = { kind: 'waits', step: 'Look at it' }
   company.move('deploys')
@@ -87,7 +87,7 @@ test('many answers stand whole on a phone while a deployment runs', async ({ com
   item.details!.choices = ['yes, in every town from the first of June', 'yes, but in Berlin alone', 'no', 'ask me again in July'].map((say) => ({ say, then: 'It is done.' }))
   await company.open('/#task/T-0001')
   const tile = page.locator('#card .needs')
-  await expect(page.locator('#card .status .now')).toHaveText('Roll out')
+  await expect(page.locator('#card .status .now')).toHaveText('The site')
   for (const name of ['Another answer', 'Later']) await expect(tile.getByRole('button', { name })).toBeInViewport({ ratio: WHOLE })
   await expect(page.locator('#card .status .steps')).toBeHidden()
   await page.screenshot({ path: info.outputPath('answers.png') })

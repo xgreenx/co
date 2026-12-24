@@ -6,7 +6,7 @@ import { test as base, type Page } from '@playwright/test'
 import type { AskedWord, AtDoor, PressedList, Refused, SaidWord, Sent, SignInStart, Stand } from '../answers.js'
 import { type Answers, marks, sample } from './answers.js'
 
-const TYPES: Record<string, string> = { '.html': 'text/html', '.css': 'text/css', '.js': 'text/javascript' }
+const TYPES: Record<string, string> = { '.html': 'text/html', '.css': 'text/css', '.js': 'text/javascript', '.webp': 'image/webp' }
 
 type Answer = Stand | PressedList | Refused | AskedWord | SaidWord | undefined
 
