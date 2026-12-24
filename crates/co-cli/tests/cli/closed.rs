@@ -132,6 +132,9 @@ struct Given {
 #[test]
 fn a_line_that_names_a_path_closed_to_reading_is_refused() -> Outcome {
     let desk = Desk::open(SETTINGS)?;
+    // A wildcard is judged by what the disk holds.
+    fs::create_dir(desk.home.path().join(".vault"))?;
+    fs::write(desk.home.path().join(".vault/a"), "made up")?;
     let whole = format!("cat {}/.vault/a", desk.home.path().display());
     for line in [
         whole.as_str(),
@@ -259,11 +262,9 @@ fn a_line_that_names_a_path_closed_to_reading_is_refused() -> Outcome {
         "cat ~/.v*/a",
         "cat ~/.vaul?/a",
         "cat ~/.[v]ault/a",
-        "cat /op*/safe/a",
         "cat /open/*",
         "ls /open/* | xargs cat",
         "ls /open/* | while read a; do cat $a; done",
-        "for a in /open/*/a; do cat $a; done",
         "cat /**/a",
         "grep -r --include='*.md' key /open",
         "grep -r --include='.key*' key ~",
@@ -634,6 +635,8 @@ fn a_wildcard_is_refused_where_the_disk_holds_the_closed_path_it_can_stand_for()
     fs::set_permissions(&shut, Permissions::from_mode(0o000))?;
     let refused = [
         "cat ~/team/*/app",
+        "cat ~/t*/vault/app",
+        "for a in ~/team/*/app; do cat $a; done",
         "cat ~/team/*/gone",
         "cat ~/team/*/shut/a",
         "cat ~/team/*/none ~/team/*/app",
