@@ -94,7 +94,7 @@ const SOLID = (/** @type {string} */ belted) => `
     float e = max(.0045, px * 1.2), h0 = high(n);
     vec3 m = normalize(n - (t1 * (high(normalize(n + t1 * e)) - h0) + t2 * (high(normalize(n + t2 * e)) - h0)) / e * bump);
     m = spun(m, -spin);
-    float front = max(dot(-d, ball), 0.), sunny = max(dot(m, l), 0.) * smoothstep(-.12, .14, dot(ball, l)) * .995 + .005;
+    float front = clamp(dot(-d, ball), 0., 1.), sunny = max(dot(m, l), 0.) * smoothstep(-.12, .14, dot(ball, l)) * .995 + .005;
     ${belted}
     float gleam = max(dot(m, normalize(l - d)), 0.);
     glow += ground * sunny * 1.55 * white * mix(.62, 1., smoothstep(0., .55, front));
