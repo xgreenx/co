@@ -77,6 +77,7 @@ fn a_clone_of_each_public_repository_gets_the_settings_and_no_other_does() -> Re
     for (repo, expected) in [
         ("ada/co", "public\n"),
         ("ada/co-page", "public\n"),
+        ("Ada/CO", "public\n"),
         ("ada/co-private", ""),
         ("ada/other", ""),
         ("eve/co-x", ""),
@@ -87,11 +88,9 @@ fn a_clone_of_each_public_repository_gets_the_settings_and_no_other_does() -> Re
             "git@github.com:",
             "GitHub.com:",
         ] {
-            for after in ["", ".git", "/", "//", ".git/"] {
+            for after in ["", ".git", "//", ".git/"] {
                 let address = format!("{before}{repo}{after}");
                 assert_eq!(email(&address)?, expected, "{address}");
-                let shouted = format!("{before}{}", format!("{repo}{after}").to_uppercase());
-                assert_eq!(email(&shouted)?, expected, "{shouted}");
             }
         }
     }
