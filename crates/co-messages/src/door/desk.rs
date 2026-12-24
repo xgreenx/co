@@ -493,7 +493,7 @@ impl Step for ProveRoute {
     /// Asks the account's provider before anything is locked: it may take seconds.
     fn step(desk: &SignInDesk, way: Way, Proves { knock, holds, with }: Proves) -> Result<Stood, NoSignIn> {
         let proven = match with {
-            ProvenWith::Account(back) => Proven::Account(desk.providers.account(way, knock.device, &back)?.account),
+            ProvenWith::Account(back) => Proven::Account(desk.providers.account(way, knock.device, &back)?),
             ProvenWith::Passkey(signed) => Proven::Passkey(signed),
         };
         let stood = desk.page.sign_in(way, knock.clone(), &holds, proven)?;
