@@ -447,16 +447,15 @@ impl Activity {
         self.opener.opened_by_us()
     }
 
+    /// When we last pushed or replied; none where we did neither.
+    pub fn answered(&self) -> Option<At> {
+        let replies = self.notes.iter().filter(|n| n.ours()).map(|n| Some(n.at));
+        replies.chain([self.pushed]).max().flatten()
+    }
+
     /// Each note that asks something and is newer than our last push or reply, oldest first.
     pub fn waiting(&self) -> Vec<&Note> {
-        let last = self
-            .notes
-            .iter()
-            .filter(|n| n.ours())
-            .map(|n| Some(n.at))
-            .chain([self.pushed])
-            .max()
-            .flatten();
+        let last = self.answered();
         self.notes
             .iter()
             .filter(|n| last.is_none_or(|last| n.at > last) && n.asks())
@@ -621,6 +620,8 @@ pub struct Head {
     pub state: PrState,
     /// Whether GitHub marks it a draft.
     pub draft: bool,
+    /// Whether its branch is of another repository, whose people push to it.
+    pub fork: bool,
     /// Who opened it.
     pub author: Login,
     /// Whether the opener is one of the repo's own people.

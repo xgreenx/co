@@ -1,0 +1,82 @@
+//! What git alone says of a merge, and the commits of a base.
+
+use std::fs;
+use std::path::Path;
+
+use co_fixtures::Suite;
+use co_fixtures::github::Repo as _;
+use co_github::{Merging, Mirrors, Source};
+
+use crate::{repo, sha};
+
+/// Break: take every exit but zero for a conflict.
+#[test]
+fn a_merge_is_clean_or_conflicts_or_fails() {
+    let suite = Suite::open().expect("a folder");
+    let at = suite.root().join("work");
+    at.init("main");
+    let commit = |file: &str, text: &str| {
+        fs::write(at.join(file), text).expect("a file");
+        at.run(&["add", "-A"]);
+        at.run(&["commit", "-q", "-m", file]);
+        at.run(&["rev-parse", "HEAD"])
+    };
+    let start = commit("a.txt", "one\n");
+    let ours = commit("a.txt", "ours\n");
+    at.run(&["checkout", "-q", "--detach", &start]);
+    let beside = commit("b.txt", "beside\n");
+    let theirs = commit("a.txt", "theirs\n");
+    let merge = |theirs: &str| Merging::of(&at.join(".git"), &ours, theirs);
+    let Merging::Clean(tree) = merge(&beside).expect("a merge") else {
+        panic!("the two merge")
+    };
+    assert_eq!(at.run(&["cat-file", "-t", &tree]), "tree");
+    assert_eq!(
+        merge(&theirs).expect("a merge"),
+        Merging::Conflicts(vec!["a.txt".to_owned()])
+    );
+    assert!(merge(&"f".repeat(40)).is_err(), "no such commit");
+}
+
+/// Break: list what a merge brought in from its other side, or read any number for a request's.
+#[test]
+fn the_landings_are_the_base_s_own_commits_with_their_requests() {
+    let suite = Suite::open().expect("a folder");
+    let origin = suite.root().join("acme/site.git");
+    fs::create_dir_all(&origin).expect("a folder");
+    origin.run(&["init", "-q", "--bare", "-b", "main"]);
+    let work = suite.root().join("work");
+    work.init("main");
+    let commit = |subject: &str| work.run(&["commit", "-q", "--allow-empty", "-m", subject]);
+    commit("The start");
+    let start = work.run(&["rev-parse", "HEAD"]);
+    commit("Squashed (#10)");
+    work.run(&["checkout", "-q", "-b", "side"]);
+    commit("On the side (#99)");
+    work.run(&["checkout", "-q", "main"]);
+    work.run(&[
+        "merge",
+        "-q",
+        "--no-ff",
+        "-m",
+        "Merge pull request #11 from acme/side",
+        "side",
+    ]);
+    commit("By hand, see (#12) there");
+    let push = |at: &Path| work.run(&["push", "-q", &at.display().to_string(), "main"]);
+    push(&origin);
+    let mirrors = Mirrors {
+        folder: suite.root().join("mirrors"),
+        source: Source {
+            address: format!("file://{}/", suite.root().display()),
+            protocol: "file",
+            helper: None,
+        },
+    };
+    let mirror = mirrors.of(&repo("acme/site"));
+    mirror.fetch(&["main".to_owned()].into(), &[].into()).expect("a fetch");
+    let tip = mirror.base("main").expect("the base");
+    let found = mirror.landings(&sha(&start), &tip).expect("the landings");
+    let found: Vec<Option<u64>> = found.into_iter().map(|one| one.pr.map(|pr| pr.number)).collect();
+    assert_eq!(found, [Some(10), Some(11), None]);
+}

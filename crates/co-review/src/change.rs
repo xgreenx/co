@@ -1,7 +1,6 @@
 //! The change a seat reviews, read from a member's clone holding both heads: a commit named in full, where the head
 //! left its base, and the tree diff `co pr diff` prints and whose size caps a since-read.
 
-use std::ffi::OsString;
 use std::fmt;
 use std::fs;
 use std::io;
@@ -9,6 +8,7 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use co_core::{Command, CommandRunner, Done, Env, Refusal, RunError, System};
+use co_github::Merging;
 use tempfile::TempDir;
 use thiserror::Error;
 
@@ -26,10 +26,6 @@ const DIFF: [&str; 9] = [
     "--dst-prefix=b/",
     "--full-index",
 ];
-/// The diff repository's `info/attributes`, which outranks every `.gitattributes`: each file is stored as its bytes
-/// and diffs as text, so no attribute turns its lines into "Binary files differ", a textconv or a filter's output, and
-/// merges by git's three-way merge, so none settles a conflict.
-const ATTRIBUTES: &str = "* diff merge -text -eol -filter -ident -working-tree-encoding\n";
 /// Pathspec switches git reads from the environment: `GIT_GLOB_PATHSPECS` or `GIT_ICASE_PATHSPECS` makes
 /// `--literal-pathspecs` exit 128.
 const PATHSPEC_SWITCHES: [&str; 4] = [
@@ -334,7 +330,7 @@ impl Checkout {
         fs::create_dir_all(repo.join("objects/info"))?;
         fs::write(repo.join("objects/info/alternates"), format!("{objects}\n"))?;
         fs::create_dir_all(repo.join("info"))?;
-        fs::write(repo.join("info/attributes"), ATTRIBUTES)?;
+        fs::write(repo.join("info/attributes"), Merging::ATTRIBUTES)?;
         Ok(borrowed)
     }
 
@@ -375,12 +371,14 @@ impl Checkout {
                 return Ok(None);
             }
         }
-        let argv = ["git", "merge-tree", "--write-tree", "--no-messages", ours, theirs].map(str::to_owned);
-        let command = Command::new(argv, DEADLINE).cwd(borrowed.path()).env(unconfigured());
-        let done = System::default().run(&command)?;
-        Ok(done
-            .succeeded()
-            .then(|| String::from_utf8_lossy(&done.stdout).trim().to_owned()))
+        match Merging::of(&borrowed.path(), ours, theirs) {
+            Ok(Merging::Clean(tree)) => Ok(Some(tree)),
+            Ok(Merging::Conflicts(_)) => Ok(None),
+            Err(error) => {
+                tracing::warn!(%error, "a step is shown whole: git did not merge its base");
+                Ok(None)
+            }
+        }
     }
 
     /// The read's step and the PR's whole patch, from this clone's git objects; refused where it lacks a commit or
@@ -436,7 +434,7 @@ impl Checkout {
     }
 }
 
-/// A bare repository that borrows a clone's objects and whose `info/attributes` is [`ATTRIBUTES`]: no attribute or
+/// A bare repository that borrows a clone's objects and whose `info/attributes` is [`Merging::ATTRIBUTES`]: no attribute or
 /// setting of the clone or the caller changes what git makes there. What git writes there goes with its folder.
 struct Borrowed {
     root: TempDir,
@@ -452,15 +450,7 @@ impl Borrowed {
     }
 }
 
-/// The caller's environment without its `GIT_*` variables, and with none of the user's or the system's settings: git
-/// reads only the repository it runs in.
+/// The caller's environment for a git that reads only the repository it runs in.
 fn unconfigured() -> Env {
-    let mut env = Env::current().real().for_repo();
-    env.0
-        .retain(|name, _| !name.to_str().is_some_and(|name| name.starts_with("GIT_")));
-    env.0.extend([
-        (OsString::from("GIT_CONFIG_GLOBAL"), OsString::from("/dev/null")),
-        (OsString::from("GIT_CONFIG_NOSYSTEM"), OsString::from("1")),
-    ]);
-    env
+    Env::current().real().own_git()
 }

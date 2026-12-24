@@ -19,7 +19,7 @@ use co_review::merge::{Attempt, MergeRequest, StopKind};
 use co_store::roster::Change;
 use co_store::task::{Carries, CarryError, Step, Turn};
 
-use crate::fixture::{Desk, LATER, Outcome, SECOND_REPO, Told, approve};
+use crate::fixture::{Desk, LATER, Outcome, RUN, SECOND_REPO, Told, approve};
 
 /// A head PR 9 was at before [`HEAD`].
 pub(crate) const OLD: &str = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
@@ -120,6 +120,7 @@ impl Merge<'_> {
             pr: URL.parse()?,
             sha: HEAD.parse()?,
             joint: false,
+            unnamed: None,
             read,
         };
         let mut co = desk.co(key);
@@ -237,6 +238,7 @@ fn a_persons_changes_request_is_one_stop_and_names_them() -> Outcome {
         pr: URL.parse()?,
         sha: HEAD.parse()?,
         joint: false,
+        unnamed: None,
         read: Some(LATER.parse()?),
     };
     let mut co = desk.co("manager");
@@ -250,6 +252,39 @@ fn a_persons_changes_request_is_one_stop_and_names_them() -> Outcome {
         github
             .posted
             .insert(URL.to_owned(), vec![review(1, ReviewState::ChangesRequested)]);
+    }
+    Ok(())
+}
+
+/// Break: tell nothing of the run, and a change of these files merges with no word that nobody ran its tests; take the
+/// missing run for a stop that stands, and it does not merge.
+#[test]
+fn a_merge_tells_the_run_no_line_names_and_goes_on() -> Outcome {
+    let desk = Desk::open()?.approved(URL)?;
+    let cases = [
+        ("build/checks.toml", None, Some(RUN)),
+        ("build/checks.toml", Some(vec![RUN.to_owned()]), Some(RUN)),
+        ("build/checks.toml", Some(Vec::new()), None),
+        ("docs/flow.md", None, None),
+    ];
+    for (file, unnamed, told) in cases {
+        let mut github = github();
+        github.files.insert(URL.to_owned(), vec![file.to_owned()]);
+        let request = MergeRequest {
+            pr: URL.parse()?,
+            sha: HEAD.parse()?,
+            joint: false,
+            unnamed: unnamed.clone(),
+            read: None,
+        };
+        let mut co = desk.co("manager");
+        let attempt = co.merge(&github, slice::from_ref(&request), AT_ONCE).next();
+        let merged = attempt.ok_or("the attempt")?.merged?;
+        match (merged.unnamed.as_slice(), told) {
+            ([], None) => {}
+            ([line], Some(told)) => assert!(line.contains(told), "{line}"),
+            (lines, _) => return Err(format!("{file} {unnamed:?}: {lines:?}").into()),
+        }
     }
     Ok(())
 }
@@ -268,18 +303,23 @@ fn every_stop_of_a_merge_is_listed_with_what_lifts_it() -> Outcome {
     github
         .posted
         .insert(URL.to_owned(), vec![review(1, ReviewState::ChangesRequested)]);
+    github
+        .files
+        .insert(URL.to_owned(), vec!["build/checks.toml".to_owned()]);
     let all = [
         (StopKind::Draft, "is a draft"),
         (StopKind::Approval, "needs an approval"),
         (StopKind::Company, "bo asked for changes"),
         (StopKind::Review, "has no approve that counts at its head"),
+        (StopKind::Run, "names a run of `cargo test -p company`"),
         (StopKind::ToRead, "failed checks: lint"),
     ];
-    for (read, expected) in [(None, &all[..]), (Some(LATER.parse()?), &all[..4])] {
+    for (read, expected) in [(None, &all[..]), (Some(LATER.parse()?), &all[..5])] {
         let request = MergeRequest {
             pr: URL.parse()?,
             sha: HEAD.parse()?,
             joint: false,
+            unnamed: None,
             read,
         };
         let mut co = desk.co("manager");
@@ -505,6 +545,7 @@ fn stops(desk: &Desk, carry: Option<MainMerge>, files: &[&str]) -> Outcome<Vec<S
         pr: URL.parse()?,
         sha: HEAD.parse()?,
         joint: false,
+        unnamed: None,
         read: Some(LATER.parse()?),
     };
     let mut co = desk.co("manager");
@@ -562,6 +603,7 @@ fn a_missing_review_is_told_and_the_pr_merges() -> Outcome {
         pr: URL.parse()?,
         sha: HEAD.parse()?,
         joint: false,
+        unnamed: None,
         read: None,
     };
     let mut co = desk.co("manager");
@@ -735,6 +777,7 @@ fn a_repo_the_owner_merges_and_a_pr_no_task_links_are_refused() -> Outcome {
             pr,
             sha: HEAD.parse()?,
             joint: false,
+            unnamed: None,
             read: Some(LATER.parse()?),
         };
         let why = co.mergeable(&github, &request, &state).err().ok_or("a refusal")?;
@@ -774,6 +817,7 @@ fn a_routine_change_merges_in_the_owners_repo_and_an_asked_one_once_its_check_is
             pr: url.parse()?,
             sha: HEAD.parse()?,
             joint: false,
+            unnamed: None,
             read: Some(LATER.parse()?),
         };
         let mut co = desk.co("manager");
@@ -820,6 +864,7 @@ fn of_several_merges_one_refused_stops_no_other() -> Outcome {
             pr: pr.parse()?,
             sha: HEAD.parse()?,
             joint: false,
+            unnamed: None,
             read: None,
         })
     };
@@ -832,7 +877,8 @@ fn of_several_merges_one_refused_stops_no_other() -> Outcome {
     assert_eq!(unread.request, &requests[0]);
     assert!(unread.state.is_none() && unread.merged.is_err(), "{unread:?}");
     assert!(merged.state.is_some(), "{merged:?}");
-    assert!(matches!(merged.merged, Ok(MergeMethod::Squash)), "{merged:?}");
+    let method = merged.merged.as_ref().map(|merged| merged.method);
+    assert!(matches!(method, Ok(MergeMethod::Squash)), "{merged:?}");
     assert_eq!(
         *github.merged.lock().map_err(|_| "the merges")?,
         [(URL.to_owned(), HEAD.to_owned(), MergeMethod::Squash)]
@@ -890,6 +936,7 @@ impl Unsettled {
                 pr: pr.parse()?,
                 sha: HEAD.parse()?,
                 joint: false,
+                unnamed: None,
                 read: None,
             })
         };
@@ -977,6 +1024,7 @@ fn a_hold_set_while_one_merges_stops_the_next() -> Outcome {
         pr: URL.parse()?,
         sha: HEAD.parse()?,
         joint: false,
+        unnamed: None,
         read: Some(LATER.parse()?),
     };
     let requests = [request.clone(), request];
@@ -1011,6 +1059,7 @@ fn nothing_merges_while_the_owners_stop_of_all_work_stands() -> Outcome {
         pr: URL.parse()?,
         sha: HEAD.parse()?,
         joint: false,
+        unnamed: None,
         read: None,
     };
     let requests = [request.clone(), request];
@@ -1060,6 +1109,7 @@ fn changes_recorded_while_one_merges_stop_the_next() -> Outcome {
             pr: URL.parse()?,
             sha: HEAD.parse()?,
             joint: false,
+            unnamed: None,
             read,
         };
         let requests = [request.clone(), request];
@@ -1088,6 +1138,7 @@ fn a_joint_request_merges_by_a_merge_commit_or_not_at_all() -> Outcome {
         pr: URL.parse()?,
         sha: HEAD.parse()?,
         joint: true,
+        unnamed: None,
         read: None,
     };
     let methods = |merge| MergeMethods {
@@ -1103,7 +1154,8 @@ fn a_joint_request_merges_by_a_merge_commit_or_not_at_all() -> Outcome {
             .merge(&github, slice::from_ref(&request), AT_ONCE)
             .next()
             .ok_or("the attempt")?;
-        Ok(attempt.merged.map_err(|refused| refused.to_string()))
+        let method = attempt.merged.map(|merged| merged.method);
+        Ok(method.map_err(|refused| refused.to_string()))
     };
     assert_eq!(tried(true)?, Ok(MergeMethod::Merge));
     let why = tried(false)?.unwrap_err();
