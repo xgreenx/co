@@ -218,6 +218,27 @@ fn a_refused_message_is_refused_again_and_its_words_are_not_kept() -> Outcome {
     Ok(())
 }
 
+/// Break: look anew at each delivery for the first of its day that was refused, once the true first is let go.
+#[test]
+fn a_full_day_is_told_once_though_its_first_refusal_is_forgotten() -> Outcome {
+    let office = Office::open()?;
+    for n in [1, 2] {
+        office.tasks.hand(&words(ADA, n, n, "Paint"))?;
+    }
+    assert_eq!(office.tasks.hand(&words(ADA, 3, 3, "Paint"))?, Handover::TooMany);
+    office.clock.on(SignedDuration::from_hours(5));
+    assert_eq!(office.tasks.hand(&words(ADA, 4, 4, "Paint"))?, Handover::TooMany);
+    office.clock.on(SignedDuration::from_hours(30 * 24 - 2));
+    office.tasks.deliver()?;
+    let kept = office.tasks.file.read()?;
+    assert!(kept.given().iter().all(|given| given.message != message(3)));
+    assert!(kept.given().iter().any(|given| given.message == message(4)));
+    office.tasks.deliver()?;
+    let full = office.got(MANAGER)?.into_iter().filter(|sent| sent.notice).count();
+    assert_eq!(full, 1);
+    Ok(())
+}
+
 /// Break: keep the words before they are judged, and the token stays in the file and in the messages for good.
 #[test]
 fn words_with_a_credential_are_neither_kept_nor_sent() -> Outcome {
