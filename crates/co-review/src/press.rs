@@ -148,7 +148,7 @@ impl<'a, S: AsRef<ReadStore>> Company<'a, S> {
             decision: None,
         };
         let stops = self.stops(github, &request, &state)?;
-        let files = github.whole_files(pr)?;
+        let files = state.files(github)?;
         let capped = files.is_none();
         let files = files.unwrap_or_default();
         let approvers = &state.approved.by;
@@ -239,7 +239,7 @@ impl<'a, S: AsRef<ReadStore>> Company<'a, S> {
             more.push(ShownPart::new("Approved by", approvers.join(", ")));
         }
         let table = &self.config.approvals.merge;
-        let mut needs = match state.approved.said.ruling(table, &pr.repo, &files) {
+        let mut needs = match state.approved.said.ruling(table, &pr.repo, files) {
             Ruling::Owner(why) => vec![Self::plain(why)],
             Ruling::Company => Vec::new(),
         };

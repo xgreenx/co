@@ -1,6 +1,7 @@
 //! What keeps a merge line from merging by itself: a complete one is kept by nothing, and each reason alone keeps it.
 
 use std::collections::BTreeMap;
+use std::sync::atomic::Ordering;
 
 use co_core::company::OWNER_LOGIN;
 use co_core::{
@@ -406,6 +407,18 @@ fn red(job: &str, run: u32) -> [String; 1] {
     [format!(
         "{TRUNK} is red: the job \"{job}\" failed, https://github.com/{REPO}/actions/runs/{run}"
     )]
+}
+
+/// Whose merge a request is and what keeps it from merging by itself come from one list of its files, read anew at the
+/// next look. Break: let the ruling ask GitHub for a list of its own.
+#[test]
+fn a_look_reads_the_files_of_a_request_once() -> Outcome {
+    let request = Complete::open()?;
+    for looks in 1..=2 {
+        assert_eq!(request.leaves()?, Vec::<String>::new());
+        assert_eq!(request.github.file_reads.load(Ordering::Relaxed), looks);
+    }
+    Ok(())
 }
 
 /// Breaks: read the newest run alone, and one that was dropped hides the red one under it; read past a pass, and a
