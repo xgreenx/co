@@ -89,10 +89,7 @@ impl PageLook {
     /// The look `file` gives a company of `roles`; a creature or an emblem for any other role is refused.
     pub(crate) fn of(file: PageFile, roles: impl IntoIterator<Item = String>) -> Result<PageLook, ConfigError> {
         let known: Vec<String> = roles.into_iter().collect();
-        for (table, what) in [
-            (&file.creatures, "role in page.toml's creatures"),
-            (&file.sigils, "role in page.toml's sigils"),
-        ] {
+        for (table, what) in [(&file.creatures, "role in page.toml's creatures")] {
             let named: Vec<String> = table.keys().filter(|role| !known.contains(role)).cloned().collect();
             if !named.is_empty() {
                 return Err(ConfigError::Unknown { what, named, known });
@@ -100,7 +97,7 @@ impl PageLook {
         }
         Ok(PageLook {
             creatures: file.creatures,
-            sigils: file.sigils,
+            sigils: BTreeMap::new(),
             orbits: file.orbits,
         })
     }

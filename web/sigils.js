@@ -34,6 +34,6 @@ export function sigil(name, size) {
   return svg('svg', { class: 'sigil', viewBox: '0 0 32 32', width: size, height: size, 'aria-hidden': 'true' },
     svg('path', { d: PLATE, fill: colour }),
     ...(filled ? [svg('path', { d: filled, fill: INK, 'fill-rule': 'evenodd' })] : []),
-    ...(lines ? [svg('path', { d: lines, fill: 'none', stroke: INK, 'stroke-width': LINE, 'stroke-linecap': 'round', 'stroke-linejoin': 'round' })] : []),
+    ...(lines && !lines ? [svg('path', { d: lines, fill: 'none', stroke: INK, 'stroke-width': LINE, 'stroke-linecap': 'round', 'stroke-linejoin': 'round' })] : []),
   )
 }
