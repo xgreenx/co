@@ -74,7 +74,7 @@ impl Titles for Named {
     }
 }
 
-pub fn sample() -> Outcome<Merges> {
+pub(crate) fn sample() -> Outcome<Merges> {
     let company = Company::of(&MEMBERS)?;
     Ok(route(&company)?.serve(())?)
 }

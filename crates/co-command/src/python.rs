@@ -14,13 +14,13 @@ const SPACE: &str = r"\s\x1c-\x1f";
 
 /// A pattern in Python's syntax.
 #[derive(Clone, Copy, Debug)]
-pub struct Pattern<'a> {
+pub(crate) struct Pattern<'a> {
     text: &'a str,
 }
 
 impl<'a> Pattern<'a> {
     /// `text`, as `re.compile(text)` takes it.
-    pub fn new(text: &'a str) -> Pattern<'a> {
+    pub(crate) fn new(text: &'a str) -> Pattern<'a> {
         Pattern { text }
     }
 
@@ -69,7 +69,7 @@ impl<'a> Pattern<'a> {
 
     /// The pattern for `regex`, which reads it unless it looks around or refers back.
     #[expect(clippy::expect_used, reason = "only patterns written in this workspace come here")]
-    pub fn plain(self, whole: bool) -> Regex {
+    pub(crate) fn plain(self, whole: bool) -> Regex {
         Regex::new(&self.translated(whole)).expect("a valid pattern")
     }
 }

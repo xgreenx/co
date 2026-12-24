@@ -112,7 +112,7 @@ impl From<MessageNumber> for String {
 
 /// The log folded: senders, readers and what each text names, members and names held once each.
 #[derive(Debug, Default)]
-pub struct Mail {
+pub(crate) struct Mail {
     /// Each file's offset after its last whole line read.
     read: BTreeMap<String, u64>,
     members: Interner,
@@ -132,7 +132,7 @@ struct Named {
 impl Mail {
     /// Folds every line the log's files hold past what was read, read with `reader`: the files sorted by name. Returns
     /// whether any grew.
-    pub fn grow(&mut self, folder: &Path, reader: &mut Reader) -> bool {
+    pub(crate) fn grow(&mut self, folder: &Path, reader: &mut Reader) -> bool {
         let Ok(entries) = fs::read_dir(folder) else {
             return false;
         };
@@ -207,13 +207,13 @@ impl Mail {
     }
 
     /// Who sent message `id`.
-    pub fn sender(&self, id: MessageNumber) -> Option<&str> {
+    pub(crate) fn sender(&self, id: MessageNumber) -> Option<&str> {
         let member = self.senders.get(&id)?;
         self.members.text(*member)
     }
 
     /// The one member that marked message `id` read; none when none or several did.
-    pub fn only_reader(&self, id: MessageNumber) -> Option<&str> {
+    pub(crate) fn only_reader(&self, id: MessageNumber) -> Option<&str> {
         match self.readers.get(&id)? {
             Readers::One(member) => self.members.text(*member),
             Readers::Several => None,
@@ -222,7 +222,7 @@ impl Mail {
 
     /// What message `id`'s text names, when it reached one of `members`: a launcher records the tasks of its turns
     /// only by the messages that summoned them.
-    pub fn named(&self, id: &str, members: &[&str]) -> Vec<String> {
+    pub(crate) fn named(&self, id: &str, members: &[&str]) -> Vec<String> {
         let Some(named) = id
             .parse()
             .ok()

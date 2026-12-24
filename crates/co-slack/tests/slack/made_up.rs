@@ -16,7 +16,7 @@ use tempfile::TempDir;
 use tungstenite::WebSocket;
 
 /// The stand-in.
-pub struct MadeUp {
+pub(crate) struct MadeUp {
     port: u16,
     folder: TempDir,
     heard: Receiver<Request>,
@@ -25,7 +25,7 @@ pub struct MadeUp {
 
 /// A call that reached it.
 #[derive(Debug, PartialEq, Eq)]
-pub struct Request {
+pub(crate) struct Request {
     /// `GET /api/users.list?limit=200`.
     pub line: String,
     /// The `Authorization` header.
@@ -36,7 +36,7 @@ pub struct Request {
 
 /// An answer: the status, a header, and the body.
 #[derive(Clone, Copy)]
-pub struct Reply(pub u16, pub &'static str, pub &'static str);
+pub(crate) struct Reply(pub u16, pub &'static str, pub &'static str);
 
 /// How long a test waits for the application before it fails.
 const LONG: Duration = Duration::from_secs(30);
@@ -46,7 +46,7 @@ type Replies = Arc<Mutex<BTreeMap<&'static str, Vec<Reply>>>>;
 
 impl MadeUp {
     /// One that answers `replies`: a method with the query it is asked with, and its answers in turn.
-    pub fn with(replies: &[(&'static str, &[Reply])]) -> MadeUp {
+    pub(crate) fn with(replies: &[(&'static str, &[Reply])]) -> MadeUp {
         let folder = TempDir::new().expect("a folder");
         fs::write(folder.path().join(APP_TOKEN), "xapp-made-up\n").expect("a token");
         fs::write(folder.path().join(BOT_TOKEN), "xoxb-made-up\n").expect("a token");
@@ -133,34 +133,34 @@ impl MadeUp {
     }
 
     /// The application's folder.
-    pub fn folder(&self) -> &Path {
+    pub(crate) fn folder(&self) -> &Path {
         self.folder.path()
     }
 
     /// The calls to it.
-    pub fn slack(&self) -> Slack {
+    pub(crate) fn slack(&self) -> Slack {
         let curl = PathBuf::from("/usr/bin/curl");
         Slack::open(SlackHost::Loopback(self.port), self.folder(), &curl).expect("the tokens")
     }
 
     /// The call that came next.
-    pub fn heard(&self) -> Request {
+    pub(crate) fn heard(&self) -> Request {
         self.heard.recv_timeout(LONG).expect("a call")
     }
 
     /// The calls that came since the last look, without waiting for one.
-    pub fn calls(&self) -> Vec<Request> {
+    pub(crate) fn calls(&self) -> Vec<Request> {
         self.heard.try_iter().collect()
     }
 
     /// The other end of the connection that came next.
-    pub fn socket(&self) -> WebSocket<TcpStream> {
+    pub(crate) fn socket(&self) -> WebSocket<TcpStream> {
         self.sockets.recv_timeout(LONG).expect("a connection")
     }
 }
 
 /// The application, as the tests' events name it.
-pub fn own() -> SlackSelf {
+pub(crate) fn own() -> SlackSelf {
     SlackSelf {
         workspace: "T0EXAMPLE".parse().expect("a workspace"),
         user: "T0EXAMPLE/U0BOT".parse().expect("a user"),

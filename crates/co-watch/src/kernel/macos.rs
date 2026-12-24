@@ -25,7 +25,7 @@ const CHANGES: FilterFlag = FilterFlag::NOTE_WRITE
     .union(FilterFlag::NOTE_REVOKE);
 
 /// The thread that blocks in kqueue and posts what it hears.
-pub struct Listener {
+pub(crate) struct Listener {
     requests: Requests,
     queue: Queue,
 }
@@ -91,7 +91,7 @@ impl Alarm {
 
 impl Listener {
     /// A kqueue that wakes on the request pipe.
-    pub fn new(requests: Requests, inputs: Sender<Input>) -> io::Result<Listener> {
+    pub(crate) fn new(requests: Requests, inputs: Sender<Input>) -> io::Result<Listener> {
         let mut watcher = Watcher::new()?;
         watcher.add_fd(
             requests.woken.as_raw_fd(),
@@ -118,7 +118,7 @@ impl Listener {
 
     /// Blocks in kqueue and posts each change and exit, until asked to stop or the loop is gone; an error from kqueue
     /// or the request pipe ends it. A wait a signal cut short is waited again.
-    pub fn run(mut self) -> io::Result<()> {
+    pub(crate) fn run(mut self) -> io::Result<()> {
         loop {
             let event = self
                 .queue

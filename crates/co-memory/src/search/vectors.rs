@@ -14,7 +14,7 @@ use crate::rank::SearchError;
 type Sum = [u8; 32];
 
 /// The file and the vectors it holds.
-pub struct Vectors {
+pub(crate) struct Vectors {
     path: PathBuf,
     /// Each vector's length.
     width: usize,
@@ -23,7 +23,7 @@ pub struct Vectors {
 
 impl Vectors {
     /// The vectors at `path`, each `width` long; none when the file is missing.
-    pub fn read(path: PathBuf, width: usize) -> Result<Vectors, SearchError> {
+    pub(crate) fn read(path: PathBuf, width: usize) -> Result<Vectors, SearchError> {
         let bytes = fs::read(&path)
             .if_there()
             .map_err(|source| SearchError::file(&path, source))?
@@ -51,13 +51,13 @@ impl Vectors {
     }
 
     /// The passage's vector, when kept.
-    pub fn get(&self, passage: &str) -> Option<&[f32]> {
+    pub(crate) fn get(&self, passage: &str) -> Option<&[f32]> {
         self.known.get(&Self::sum(passage)).map(Vec::as_slice)
     }
 
     /// Keeps the passages' vectors, laid end to end, and writes the file again whole: a reader sees the old file or
     /// the new one, never part of one.
-    pub fn keep(&mut self, passages: &[&str], vectors: &[f32]) -> Result<(), SearchError> {
+    pub(crate) fn keep(&mut self, passages: &[&str], vectors: &[f32]) -> Result<(), SearchError> {
         for (passage, vector) in passages.iter().zip(vectors.chunks_exact(self.width)) {
             self.known.insert(Self::sum(passage), vector.to_vec());
         }

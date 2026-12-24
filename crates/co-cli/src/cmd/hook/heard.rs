@@ -799,7 +799,7 @@ impl Tail {
     }
 
     /// What it tells, oldest first.
-    pub fn tellings(&self) -> io::Result<Tellings<BufReader<File>>> {
+    pub(crate) fn tellings(&self) -> io::Result<Tellings<BufReader<File>>> {
         let mut file = File::open(&self.path)?;
         file.seek(SeekFrom::Start(self.from))?;
         let mut reader = BufReader::with_capacity(1 << 20, file);
