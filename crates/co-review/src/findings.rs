@@ -21,12 +21,13 @@ use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 
-use co_core::{Decision, Fix, Refusal, Scope, TEAM_LEAD, Tags, Trigger, VerdictText};
+use co_core::{Decision, Fix, Refusal, Scope, TEAM_LEAD, Tags, Trigger};
 use co_store::called::called;
 use serde::de::{DeserializeOwned, IntoDeserializer};
 use serde::{Deserialize, Deserializer};
 use thiserror::Error;
 
+use crate::fence::VerdictText;
 use crate::verdict::Said;
 
 /// What separates the paths a `where` names, besides white space: `a.py:12, b.py:30 (its caller)`.

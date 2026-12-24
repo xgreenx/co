@@ -4,7 +4,8 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use co_core::{Build, IfThere as _, Template};
+use co_core::{Build, IfThere as _};
+use co_store::Template;
 
 use super::personality::PersonalityError;
 

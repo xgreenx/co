@@ -21,3 +21,6 @@ pub mod raised;
 pub mod roster;
 pub mod store;
 pub mod task;
+mod template;
+
+pub use template::{Template, TemplateError};
