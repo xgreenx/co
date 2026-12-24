@@ -84,7 +84,8 @@ export function labels(view, open) {
       if (was !== narrow.matches) for (const [id, { title }] of [...all]) make(id, title)
       was = narrow.matches
       for (const one of all.values()) {
-        if (one.cut) continue
+        // On a map out of sight a name has no size yet.
+        if (one.cut || !one.label.clientWidth) continue
         write(one.label, one.title)
         one.cut = true
       }

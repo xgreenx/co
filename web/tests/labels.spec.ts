@@ -117,3 +117,19 @@ test('names are cut at a word on a map that is opened later', async ({ company, 
   await expect(names(page).filter({ hasText: /^Phone testing.*…$/ })).toHaveCount(1)
   expect(await faults(page)).toEqual([])
 })
+
+// Break: measure a name that has no size.
+test('a task that comes while another view is open has its name on the map', async ({ company, page }) => {
+  const { tasks } = company.answers['page.tasks']!
+  await page.setViewportSize({ width: 390, height: 844 })
+  await company.open()
+  await expect(page.locator('.map-label').first()).toBeVisible()
+  await page.getByRole('link', { name: 'Priorities' }).click()
+  tasks.push({ ...tasks[0]!, id: 'T-0009', title: 'Came later' })
+  company.move('store')
+  await expect(page.locator('#priorities').getByRole('button', { name: 'Came later' })).toBeVisible()
+  await page.getByRole('link', { name: 'Tasks' }).click()
+  const name = page.locator('.map-label', { hasText: 'Came later' })
+  await expect(name).toBeVisible()
+  await expect.poll(() => name.evaluate((one) => one.clientWidth)).toBeGreaterThan(30)
+})
