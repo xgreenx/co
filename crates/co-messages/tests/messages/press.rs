@@ -452,7 +452,7 @@ fn the_names_of_those_who_hold_are_read_while_the_log_is_free() {
     page.pressing.staff = Arc::new(Unlocked(Arc::clone(&page.pressing.room)));
     let press = page.read();
     page.is_held();
-    assert!(matches!(page.stand(), Stand::Stopped { why } if why.len() == 1));
+    assert!(matches!(page.stand(), Stand::Held { by, .. } if by.len() == 1));
     assert!(matches!(page.refused(&press), NotPressed::OnHold(1, _)));
 }
 
