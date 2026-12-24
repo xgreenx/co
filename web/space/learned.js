@@ -3,7 +3,7 @@
 
 import { read, reading } from '../source.js'
 import {
-  BufferAttribute, CustomBlending, DoubleSide, DynamicDrawUsage, InstancedBufferAttribute, InstancedBufferGeometry, Mesh, OneFactor,
+  BufferAttribute, CustomBlending, DynamicDrawUsage, InstancedBufferAttribute, InstancedBufferGeometry, Mesh, OneFactor,
   OneMinusSrcAlphaFactor, ShaderMaterial, Vector3,
 } from '../three/three.js'
 import { numbers, seed } from './numbers.js'
@@ -91,7 +91,6 @@ export function learned(sky, V, taken, opens, moved) {
       uniforms,
       transparent: true,
       depthWrite: false,
-      side: DoubleSide,
       // The glass covers what is behind it in part, the light round it only adds.
       blending: CustomBlending,
       blendSrc: OneFactor,
@@ -102,7 +101,7 @@ attribute vec4 place;
 attribute vec3 edge;
 attribute float light;
 uniform float time, ring, unit;
-varying vec3 w, own, side_;
+varying vec3 w, own, side_, from;
 varying float glow, px;
 vec3 about(vec3 v, vec3 a, float r) { return v * cos(r) + cross(a, v) * sin(r) + a * dot(a, v) * (1. - cos(r)); }
 void main() {
@@ -110,34 +109,45 @@ void main() {
   vec3 mid = vec3(cos(turn) * far, ring * place.z, sin(turn) * far);
   vec3 axis = normalize(vec3(sin(place.x * 31.), .6 + .4 * sin(place.x * 17.), cos(place.x * 23.)));
   vec4 seen = viewMatrix * vec4(mid, 1.);
-  float one = unit / max(1., -seen.z), size = max(place.w, mix(4.5, 7., min(light, 1.)) / one);
+  float one = unit / max(1., -seen.z), size = max(place.w, mix(4.5, 6.5, min(light, 1.)) / one);
+  // Four shapes: a needle, a rod, a stout one, and one with a long point. x: how thick, y: how long its sides, z: the whole.
+  float kind = fract(place.x * 97.) * 4.;
+  vec3 shape = kind < 1. ? vec3(.62, 1.2, 1.25) : kind < 2. ? vec3(1., 1., 1.) : kind < 3. ? vec3(1.45, .8, .72) : vec3(1.05, .3, 1.05);
+  own = vec3(position.x * shape.x, abs(position.y) > .9 ? position.y : position.y * shape.y, position.z * shape.x) * shape.z;
   px = size * one;
-  own = position;
   side_ = edge;
   glow = light;
-  w = mid + about(position, axis, place.x * 40. + time * .11 * sin(place.x * 11.)) * size;
-  gl_Position = projectionMatrix * (edge.x < 0. ? seen + vec4(position.xy * size * (1.3 + light), 0., 0.) : viewMatrix * vec4(w, 1.));
+  from = about(own, axis, place.x * 40. + time * .11 * sin(place.x * 11.));
+  w = mid + from * size;
+  gl_Position = projectionMatrix * (edge.x < 0. ? seen + vec4(position.xy * size * (.9 + .8 * light), 0., 0.) : viewMatrix * vec4(w, 1.));
+  if (edge.x < 0.) own = position;
   // One without light has none round it.
   if (edge.x < 0. && light < .08) gl_Position = vec4(2., 2., 2., 1.);
 }`,
       fragmentShader: `
-varying vec3 w, own, side_;
+varying vec3 w, own, side_, from;
 varying float glow, px;
 void main() {
   float live = min(glow, 1.), more = max(glow - 1., 0.);
-  vec3 tone = mix(vec3(.42, .58, .82), vec3(.16, .95, .74), smoothstep(0., .5, live));
+  vec3 tone = mix(vec3(.36, .5, .78), vec3(.14, .95, .72), smoothstep(0., .5, live));
   if (side_.x < 0.) {
     float r = length(own.xy);
-    gl_FragColor = vec4(tone * (exp(-r * r * 7.) - exp(-7.)) * step(r, 1.) * (.34 * live + .5 * more), 0.);
+    gl_FragColor = vec4(tone * (exp(-r * r * 7.) - exp(-7.)) * step(r, 1.) * (.16 * live + .5 * more), 0.);
   } else {
     vec3 n = normalize(cross(dFdx(w), dFdy(w))), eye = normalize(cameraPosition - w), sun = normalize(-w);
-    if (dot(n, eye) < 0.) n = -n;
-    float rim = pow(1. - dot(n, eye), 1.5), lit = max(dot(n, sun), 0.), shine = pow(max(dot(reflect(-sun, n), eye), 0.), 12.);
+    // The body bulges out everywhere, so a face looks away from its middle.
+    if (dot(n, from) < 0.) n = -n;
+    vec3 face = normalize(cross(dFdx(own), dFdy(own)));
+    if (dot(face, own) < 0.) face = -face;
+    float lit = max(dot(n, sun), 0.), rim = pow(1. - max(dot(n, eye), 0.), 2.), shine = pow(max(dot(reflect(-sun, n), eye), 0.), 10.);
+    // Each face has a grey of its own, as cut glass has.
+    float cut = .55 + .45 * sin(dot(face, vec3(5.1, 2.3, 7.7)));
     vec3 d = side_ / max(fwidth(side_), vec3(1e-5));
-    float line = (1. - smoothstep(.4, 1.6, min(d.x, min(d.y, d.z)))) * smoothstep(9., 26., px);
-    float heart = exp(-dot(own * vec3(3., 1.5, 3.), own * vec3(3., 1.5, 3.)));
-    vec3 glass = tone * (.012 + .05 * lit + .05 * rim + .1 * line + (.05 + .2 * heart + .12 * line) * live) + vec3(.8, .95, 1.) * shine * .08;
-    gl_FragColor = vec4(glass * (1. + 1.5 * more), .3 + .25 * rim);
+    float line = (1. - smoothstep(.3, 1.5, min(d.x, min(d.y, d.z)))) * smoothstep(8., 20., px) * smoothstep(.1, .7, dot(normalize(from), sun));
+    float along = smoothstep(-1., 1., own.y);
+    vec3 dark = tone * (.03 + .2 * lit * lit + .07 * cut * along + .05 * rim) + vec3(.7, .85, 1.) * (.3 * shine + .3 * line);
+    vec3 lamp = tone * (.1 + .34 * cut + .3 * lit) + vec3(.6, 1., .9) * (.22 * exp(-dot(own, own) * 5.) + .3 * shine + .35 * line);
+    gl_FragColor = vec4(mix(dark, lamp, smoothstep(0., .6, live)) * (1. + more), mix(.6, .85, live));
   }
   #include <colorspace_fragment>
 }`,

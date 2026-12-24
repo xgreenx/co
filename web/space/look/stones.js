@@ -9,7 +9,7 @@ import { NOISE } from './grounds.js'
 import { tint } from './tint.js'
 
 const STONES = 620
-const DUST = 2600
+export const DUST = 2600
 /** Half the ring's breadth and height. */
 const BROAD = 62
 const HIGH = 16

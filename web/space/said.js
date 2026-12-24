@@ -6,6 +6,7 @@ import { within } from '../map/camera.js'
 import { read, reading } from '../source.js'
 import { AdditiveBlending, BufferAttribute, BufferGeometry, DynamicDrawUsage, Points, ShaderMaterial, Vector3 } from '../three/three.js'
 import { colour } from './look/square.js'
+import { DUST } from './look/stones.js'
 import { numbers, seed } from './numbers.js'
 
 /** @import { OwnerSaid } from '../answers.js' */
@@ -20,6 +21,8 @@ const MOST = 500
 /** Dots of the trail behind one that falls in. */
 const TRAIL = 72
 const FALLS = 4
+/** All that floats has 3,000 points in one picture; the dust takes its share first. */
+const POINTS = 3000 - DUST
 const FALL = 1.7
 const FLASH = 1.8
 /** How far from its planet one may stand, in the space's own length, and how far the rest lie. */
@@ -63,9 +66,8 @@ const spot = new Vector3()
 export function said(sky, layer, V, home, called, taken, moved) {
   const off = new AbortController()
   const { signal } = off
-  const all = MOST + FALLS * TRAIL
-  const place = new BufferAttribute(new Float32Array(all * 3), 3).setUsage(DynamicDrawUsage)
-  const light = new BufferAttribute(new Float32Array(all * 2), 2).setUsage(DynamicDrawUsage)
+  const place = new BufferAttribute(new Float32Array(POINTS * 3), 3).setUsage(DynamicDrawUsage)
+  const light = new BufferAttribute(new Float32Array(POINTS * 2), 2).setUsage(DynamicDrawUsage)
   const geometry = new BufferGeometry()
   geometry.setAttribute('position', place)
   geometry.setAttribute('light', light)
@@ -282,6 +284,9 @@ void main() {
       clock = seconds
       if (!shown) return false
       uniforms.dots.value = dots
+      falls = falls.filter(({ star }) => seconds < star.born)
+      // The newest come first in the list, and those over the number are neither drawn nor pressed.
+      const room = POINTS - falls.length * TRAIL
       let count = 0
       let comes = false
       for (const one of stars) {
@@ -299,7 +304,7 @@ void main() {
         one.come = still.matches ? goal : one.come + Math.max(-dt / COMES_S, Math.min(dt / COMES_S, goal - one.come))
         if (one.come !== goal) comes = true
         const inside = deep > V.eye.near && x > 0 && y > 0 && x < V.size.w && y < V.size.h
-        const free = inside && one.come > 0 ? clear(x, y, its, sun, words) : 0
+        const free = count < room && inside && one.come > 0 ? clear(x, y, its, sun, words) : 0
         Object.assign(one, { x, y, seen: free * one.come > 0.5 })
         if (!free || (born && seconds < born)) continue
         const near = within((unit - 0.35) / 2, 0, 1)
@@ -310,7 +315,6 @@ void main() {
         place.setXYZ(count, at.x, at.y, at.z)
         light.setXY(count++, free * one.come * lit, (chosen ? 1.5 : 1) * (1 + flash * 1.4) * (one.first ? mix(LARGER, 1, near) : 1))
       }
-      falls = falls.filter(({ star }) => seconds < star.born)
       for (const { star, from } of falls) {
         const share = Math.min(1, ((seconds - star.born + FALL) / FALL) * 1.12)
         const far = V.eye.position.distanceTo(star.at)
