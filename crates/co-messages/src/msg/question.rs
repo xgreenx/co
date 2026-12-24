@@ -59,7 +59,7 @@ pub enum QuestionError {
         at: At,
     },
     /// Another role answers it.
-    #[error("{id} is with the {to}: only that role or a manager answers it")]
+    #[error("{id} is with the {to}: only another member of that role or a manager answers it")]
     Elsewhere {
         /// The question.
         id: QuestionId,
@@ -148,9 +148,14 @@ impl Scene {
             .collect()
     }
 
-    /// Whether `member` answers what `role` has.
-    fn answers(&self, role: &str, member: &str) -> bool {
-        self.directory().is_manager(member) || self.holding(role).iter().any(|holder| holder == member)
+    /// Whether `member` has `open` to answer, which its own asker never does.
+    fn has(&self, open: &Open, member: &str) -> bool {
+        self.holding(&open.to).iter().any(|holder| holder == member) && !self.asked(open, member)
+    }
+
+    /// Whether `open` is `member`'s own question.
+    fn asked(&self, open: &Open, member: &str) -> bool {
+        self.directory().heir(&open.question.asker) == member
     }
 
     /// The members `whom` is now.
@@ -667,8 +672,8 @@ impl Waits for Questioning {
                 continue;
             };
             let late = open.late(now);
-            let mine = scene.holding(&open.to).iter().any(|holder| holder == member);
-            let own = scene.directory().heir(&open.question.asker) == member;
+            let mine = scene.has(&open, member);
+            let own = scene.asked(&open, member);
             if scene.task.open() && (mine || own && late) {
                 waiting.push(Waiting {
                     id: open.question.id,
@@ -816,10 +821,10 @@ impl Answer<AnswerRoute> for Questioning {
         let open = self.open(id, &reach.directory)?;
         let scene = self.scene(&open.question.about.task)?;
         let me = by.member.as_str();
-        let own = scene.directory().heir(&open.question.asker) == me;
+        let answers = scene.has(&open, me) || scene.directory().is_manager(me);
         match act {
-            Reply::TakeBack if !own => Err(QuestionError::NotYours(id).into()),
-            Reply::Answer { .. } | Reply::Up { .. } if !scene.answers(&open.to, me) => {
+            Reply::TakeBack if !scene.asked(&open, me) => Err(QuestionError::NotYours(id).into()),
+            Reply::Answer { .. } | Reply::Up { .. } if !answers => {
                 Err(QuestionError::Elsewhere { id, to: open.to }.into())
             }
             Reply::Answer { words, strike } => {
