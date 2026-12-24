@@ -64,6 +64,27 @@ export interface Row {
   on_hold: string | null
 }
 
+/** `page.rows`: the rows of a task's plan, in its order. */
+export interface Rows {
+  rows: PlanRow[]
+}
+
+export interface PlanRow {
+  /** The first word of its label, with `~2` behind it for the second row of that word. */
+  id: string | null
+  label: string | null
+  owners: string[]
+  /** Since when the member that took it holds it; none where the plan names its owner itself. */
+  taken: string | null
+  state: 'waiting' | 'held' | 'done' | 'dropped'
+  /** The ids of the rows of this plan that come first. */
+  after: string[]
+  /** The rows of other tasks that come first. */
+  elsewhere: { task: string; row: string; state: PlanRow['state'] }[]
+  /** What it comes after in the plan's own words. */
+  words: string[]
+}
+
 /** An open pull request of a task. */
 export interface TaskPr {
   owner: string
@@ -494,6 +515,8 @@ export interface Routes {
   'page.members': Members
   'page.notes': Notes
   'page.roles': Roles
+  'page.rows': Rows
+  'page.talk': Talk
   'page.switches': Switches
   'page.wishes': Wishes
   'page.look': PageLook
@@ -552,6 +575,43 @@ export interface Wish {
 export interface PageLook {
   /** The kind of creature the members of a role are, by role. */
   creatures: Record<string, string>
+  /** The emblem that stands for a role where its members are small, by role: a name in `sigils.js`. */
+  sigils: Record<string, string>
+}
+
+/** `page.talk`: what was said about a task, the newest first. */
+export interface Talk {
+  entries: Said[]
+  /** The place to ask on from; none at the first entry. */
+  next: string | null
+  /** How many of these the page may not show. */
+  hidden: number
+}
+
+/** One thing said. `place` is its key in the order; `at` is none where only the day was written down. */
+export type Said = { place: string; day: string; at: string | null } & (
+  /** A sentence or a press of the owner's on the page. */
+  | { kind: 'word'; id: string; text: string; task: string | null; readers: WordReader[]; settled: Settled[] }
+  /** What the owner said elsewhere. */
+  | { kind: 'said'; text: string; settled: Settled[] }
+  /** An answer to a word. */
+  | { kind: 'answer'; to: string; by: string | null; text: string | null }
+)
+
+/** Who got a word: those `asked` answer it, the others got a copy. */
+export interface WordReader {
+  member: string | null
+  asked: boolean
+  read: boolean
+  /** What it waits for before it answers: a moment, a pull request's link or "an answer". */
+  until: string | null
+}
+
+/** A decision that stands on what was said. */
+export interface Settled {
+  id: string
+  text: string | null
+  replaced_by: string | null
 }
 
 /** `page.roles`: how each role is set up, in the company's order. */

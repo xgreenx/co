@@ -46,13 +46,22 @@ export function fields(...way) {
     return { label: labelled(words, field), value: () => field.value.trim(), sent: () => void drafts.delete(key) }
   }
 
-  /** An answer: `ready` as it is, or one to type. @param {number} item @param {string} mark @param {Wait} wait @param {string} [ready] */
-  function answer(item, mark, { what }, ready) {
+  /**
+   * An answer: `ready` as it is, or one to type.
+   * @param {number} item @param {string} mark @param {Wait} wait
+   * @param {(text: string) => void} given @param {boolean} brief @param {string} [ready]
+   */
+  function answer(item, mark, { what }, given, brief, ready) {
     /** @param {string} text @returns {Word} */
     const says = (text) => ({ says: 'answer', item, mark, text })
-    if (ready) return open({ title: what, make: () => says(ready), waits: true })
+    if (ready) return open({ title: what, make: () => says(ready), waits: true, brief, said: () => given(ready) })
     const { label, value, sent } = text(`answer ${item}`, 'Your answer')
-    open({ title: what, fields: [label], make: () => (value() ? says(value()) : null), waits: true, said: sent })
+    const said = () => {
+      const text = value()
+      sent()
+      given(text)
+    }
+    open({ title: what, fields: [label], make: () => (value() ? says(value()) : null), waits: true, brief, said })
   }
 
   /** @param {number} item @param {Wait} wait */

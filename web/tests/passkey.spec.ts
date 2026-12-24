@@ -43,6 +43,22 @@ test('a press over the internet carries what the passkey signed, asked for befor
   expect(company.signed).toEqual([SIGNED])
 })
 
+// Break: get ready for the list's button alone, and a press on the card finds no challenge when it is clicked.
+test("a task's card asks for it before the click too", async ({ company, page }) => {
+  await device(page, true)
+  merge(company)
+  company.press = () => pressed
+  let open = true
+  company.challenge = () => (open ? 'AQID' : undefined)
+  await company.open('/#task/T-0001')
+  await expect.poll(() => company.challenged).toEqual([{ send: 'press', item: 2, mark: '5f1c' }])
+  open = false
+  const card = page.getByRole('dialog', { name: 'Garden shop' })
+  await card.getByRole('button', { name: 'Open Needs you' }).click({ position: { x: 20, y: 12 } })
+  await card.locator('.ask', { hasText: 'Merge the calendar' }).locator('.press').click()
+  await expect.poll(() => company.signed).toEqual([SIGNED])
+})
+
 test('without the passkey nothing is pressed, and the page says so', async ({ company, page }) => {
   await device(page, false)
   merge(company)

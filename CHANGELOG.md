@@ -36,6 +36,7 @@ The first version with a number of its own. "Before" means a program built from 
 - `deploys.toml`: the workflows whose runs deploy something. `co` writes how each run ended into its task's log.
 - `page.deploys`: a task's deployments that go on, each with its steps, how long each took and when it is expected to end, and the last one that ended.
 - `[[main]]` in `runs.toml`: the main branches whose checks `co` watches. Who broke one hears it at once.
+- No file: the author of a request hears at once when it no longer merges into its base, with the files and what brought it, and `co next` lists it until it is mended. The daemon tries the merges in copies of your repositories, under its own state folder.
 - `lanes.toml`: which builds and tests `co run` may start, one after the other for the whole Mac.
 - `shell.toml`: the members whose Bash commands are put right where zsh would misread them. `closed = true` there refuses a Bash command that names a path your `.claude/settings.json` closes.
 - `recall.toml`: the texts of your own that `co recall` searches.
@@ -43,7 +44,7 @@ The first version with a number of its own. "Before" means a program built from 
   - `platforms`: sites and words beside which a person's name stands; a text with one stays off the page
   - `wishes`: the file among your tasks that lists the owner's wishes
   - `quiet`: the file that keeps this Mac's builds quiet while it stands
-  - `[creatures]` and `[orbits]`: how each role looks on the page, and what each orbit is called
+  - `[creatures]`, `[sigils]` and `[orbits]`: the creature and the emblem of each role on the page, and what each orbit is called
   - `[versions]`: the check that reports the versions pinned for testnet and mainnet
   - `[site]`: the page's address, its owner's login and the headers of the proxy before it; `co page` serves the page there
   - `[site.sign_in]`: how many proofs open that page and who vouches for the owner's accounts; `co page take-new` and `co page add` put the first ones on its list, by the code the page shows; with `internet`, the page's address there, `co page` also serves whoever comes over the open internet, on a socket of its own and only once signed in

@@ -31,6 +31,7 @@ use co_page::look;
 use co_page::members::{Crew, MembersRoute};
 use co_page::notes::{Learned, NotesRoute};
 use co_page::roles::{RolesRoute, Setups};
+use co_page::rows::{self, Rows, RowsRoute};
 use co_page::switches::{Quiet, Switches, SwitchesRoute};
 use co_page::talk::{self, Talk, TalkRoute};
 use co_page::tasks::{Standing, TasksRoute};
@@ -1042,6 +1043,7 @@ fn a_question_reaches_the_daemon_as_the_routes_own_ask() {
         next: Some("2026-05-04T09:30:00/W-0001".parse().expect("a place")),
         hidden: 5,
     };
+    let plan = Rows { rows: Vec::new() };
     let past = Past {
         entries: Vec::new(),
         next: Some(
@@ -1059,7 +1061,8 @@ fn a_question_reaches_the_daemon_as_the_routes_own_ask() {
         .replies::<WaitsRoute>(&Reply::Answer(waits.clone()))
         .replies::<MembersRoute>(&Reply::Answer(crew.clone()))
         .replies::<DayRoute>(&Reply::Answer(day.clone()))
-        .replies::<TrafficRoute>(&Reply::Answer(moves.clone()));
+        .replies::<TrafficRoute>(&Reply::Answer(moves.clone()))
+        .replies::<RowsRoute>(&Reply::Answer(plan.clone()));
     let page = Page::of(company.clone());
 
     let tasks = page.get("/answers/page.tasks");
@@ -1114,6 +1117,11 @@ fn a_question_reaches_the_daemon_as_the_routes_own_ask() {
     };
     assert_eq!(company.asked::<TalkRoute>(), [ask]);
 
+    let answer = page.get("/answers/page.rows?task=T-0001");
+    assert_eq!(serde_json::from_str::<Rows>(&answer.body).expect("the answer"), plan);
+    let task = "T-0001".parse().expect("a task");
+    assert_eq!(company.asked::<RowsRoute>(), [rows::Ask { task }]);
+
     let place = "2026-05-04T09%3A30%3A00%2Fhttps%3A%2F%2Fgithub.com%2Facme%2Fshop%2Fpull%2F7";
     let answer = page.get(&format!("/answers/page.history?task=T-0001&before={place}"));
     assert_eq!(serde_json::from_str::<Past>(&answer.body).expect("the answer"), past);
@@ -1147,6 +1155,7 @@ fn each_view_that_loads_by_itself_gets_its_answer() {
     };
     let look = PageLook {
         creatures: BTreeMap::from([("writer".to_owned(), "moth".to_owned())]),
+        sigils: BTreeMap::from([("writer".to_owned(), "flag".to_owned())]),
         orbits: BTreeMap::new(),
     };
     let wishes = Wishes {
@@ -1566,6 +1575,9 @@ fn each_ask_for_a_new_look_at_the_disk_reaches_the_daemon() {
         free: 7,
         kinds: Vec::new(),
         docker_off: false,
+        freeing: None,
+        run: None,
+        run_failed: None,
     };
     let company = Company::default().replies::<DiskRoute>(&Reply::Answer(stands.clone()));
     let page = Page::of(company.clone());

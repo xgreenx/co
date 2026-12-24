@@ -53,6 +53,14 @@ impl<'t> Entry<'t> {
         })
     }
 
+    /// The subject whose thread `event` stands in, a PR's link among its messages and verdicts.
+    pub(super) fn threaded(event: &'t Event) -> Option<&'t str> {
+        match &event.body {
+            Body::PrLinked(linked) => Some(&linked.url),
+            _ => Entry::of(event).map(|entry| entry.subject()),
+        }
+    }
+
     /// The PR or other subject it is on.
     pub fn subject(&self) -> &'t str {
         match self.said {
@@ -337,17 +345,15 @@ impl Task {
     pub fn thread(&self, url: &str) -> Vec<Entry<'_>> {
         let mut author = None;
         let mut thread = Vec::new();
-        for event in &self.events {
+        let on_it = self.threads.get(url).into_iter().flatten();
+        for event in on_it.filter_map(|&index| self.events.get(index)) {
             let member = self.member_id(&event.session);
-            match &event.body {
-                Body::PrLinked(linked) if linked.url == url => author = Some(member),
-                _ => {
-                    let entry = Entry::of(event).filter(|entry| entry.subject() == url);
-                    thread.extend(entry.map(|entry| Entry {
-                        own: author == Some(member),
-                        ..entry
-                    }));
-                }
+            match Entry::of(event) {
+                Some(entry) => thread.push(Entry {
+                    own: author == Some(member),
+                    ..entry
+                }),
+                None => author = Some(member),
             }
         }
         thread
