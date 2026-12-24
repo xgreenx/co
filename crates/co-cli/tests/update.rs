@@ -318,10 +318,15 @@ impl Checkout {
         rev
     }
 
-    /// Pins `rev` with `release`.
+    /// Pins `rev` with `release`, built of it.
     fn release_at(&self, rev: &str, release: &str) {
+        self.release_built(rev, rev, release);
+    }
+
+    /// Pins `rev` with `release`, built of the commit `built`.
+    fn release_built(&self, rev: &str, built: &str, release: &str) {
         self.manifest(&format!(
-            "[package.metadata.co]\n{release}\n[dependencies]\n\
+            "[package.metadata.co]\ncommit = \"{built}\"\n{release}\n[dependencies]\n\
              co-cli = {{ git = \"https://github.com/{PROGRAM_REPOSITORY}\", rev = \"{rev}\" }}\n"
         ));
     }
@@ -823,6 +828,23 @@ fn a_program_that_is_not_there_is_built_here() {
         assert_eq!(checkout.serves(), format!("built {tree}"));
         assert!(ran.err.contains(said) && ran.err.contains("built here"), "{}", ran.err);
     }
+}
+
+/// The lines of a release that stay in the manifest as the pin moves on fetch nothing: the new commit is built here,
+/// and the log says why. Break: fetch without a look at the release's commit.
+#[test]
+fn a_release_of_another_commit_is_not_the_pin_s() {
+    let checkout = Checkout::open();
+    let old = checkout.git(&["rev-parse", "HEAD"]);
+    checkout.git(&["commit", "-qm", "a repair", "--allow-empty"]);
+    let rev = checkout.git(&["rev-parse", "HEAD"]);
+    checkout.release_built(&rev, &old, &release_of(RELEASED));
+    let server = Releases::open(vec![Releases::holds(RELEASED)]);
+    let ran = checkout.fetch(&rev, &server, 0);
+    assert_eq!(ran.result, Ok(()), "{}", ran.err);
+    assert_eq!(server.asked(), Vec::<String>::new());
+    assert_eq!(checkout.builds(), 1);
+    assert!(ran.err.contains(&format!("was built of {old}")), "{}", ran.err);
 }
 
 /// Break: read `[package.metadata.co]` as an `Option` that is none where it does not read.

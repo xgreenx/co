@@ -10,7 +10,7 @@ use std::path::Path;
 use std::time::Duration;
 
 use co_command::ghapp::CurlQuoted;
-use co_core::{Command, CommandRunner as _, Env, Hex as _, IfThere as _, Repo, System, checked_text};
+use co_core::{Command, CommandRunner as _, Env, Hex as _, IfThere as _, Repo, Sha, System, checked_text};
 use serde::Deserialize;
 use sha2::{Digest as _, Sha256};
 use thiserror::Error;
@@ -28,6 +28,8 @@ const LARGEST: u64 = 500_000_000;
 pub struct Release {
     /// Its tag.
     version: Version,
+    /// The commit it was built of.
+    commit: Sha,
     /// The SHA-256 of its program for each platform the pin knows one of, by the name Rust gives the platform.
     #[serde(default)]
     sha256: BTreeMap<String, Sum>,
@@ -70,6 +72,14 @@ impl Sum {
 /// Why a release gave no program.
 #[derive(Debug, Error)]
 pub enum FetchError {
+    /// The release was built of another commit than the pinned one.
+    #[error("the release {version} the pin names was built of {commit}, not of the pinned commit")]
+    Stale {
+        /// The version.
+        version: String,
+        /// The commit it was built of.
+        commit: Sha,
+    },
     /// The pin holds no checksum for the platform this program runs on.
     #[error("the pin holds no checksum of {version} for {platform}")]
     NoSum {
@@ -112,19 +122,14 @@ impl Program {
 }
 
 impl Release {
-    /// Its program for this platform out of the releases of `repo`, asked with `env`. One of another SHA-256 is fetched
-    /// once more, and is the answer unless the right one comes then.
-    pub fn fetch(&self, repo: &Repo, env: &Env) -> Result<Program, FetchError> {
-        let platform = Release::platform();
-        let Some(pinned) = self.sum() else {
-            return Err(FetchError::NoSum {
-                version: self.version.to_string(),
-                platform,
-            });
-        };
+    /// The program of `rev` for this platform out of the releases of `repo`, asked with `env`. One of another SHA-256
+    /// is fetched once more, and is the answer unless the right one comes then.
+    pub fn fetch(&self, repo: &Repo, rev: &Sha, env: &Env) -> Result<Program, FetchError> {
+        let pinned = self.sum(rev)?;
         let url = format!(
-            "https://github.com/{repo}/releases/download/{}/co-{platform}",
-            self.version
+            "https://github.com/{repo}/releases/download/{}/co-{}",
+            self.version,
+            Release::platform()
         );
         let other = match Release::program(&url, pinned, env) {
             Err(other @ FetchError::Other { .. }) => other,
@@ -133,9 +138,17 @@ impl Release {
         Release::program(&url, pinned, env).map_err(|_| other)
     }
 
-    /// The SHA-256 of its program for this platform.
-    pub fn sum(&self) -> Option<&Sum> {
-        self.sha256.get(&Release::platform())
+    /// The SHA-256 of the program of `rev` for this platform.
+    pub fn sum(&self, rev: &Sha) -> Result<&Sum, FetchError> {
+        let version = self.version.to_string();
+        if self.commit != *rev {
+            let commit = self.commit.clone();
+            return Err(FetchError::Stale { version, commit });
+        }
+        let platform = Release::platform();
+        self.sha256
+            .get(&platform)
+            .ok_or(FetchError::NoSum { version, platform })
     }
 
     /// The platform this program runs on: `aarch64-apple-darwin`.

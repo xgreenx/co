@@ -154,10 +154,10 @@ impl Pin {
         self.rev.as_str()
     }
 
-    /// What names its program: the commit and, where the manifest holds one for this platform, the program's checksum,
-    /// each on its line.
+    /// What names its program: the commit and, where the manifest holds one of its program for this platform, the
+    /// checksum, each on its line.
     pub fn names(&self) -> String {
-        let sum = self.release.as_ref().and_then(|release| release.sum());
+        let sum = self.release.as_ref().and_then(|release| release.sum(&self.rev).ok());
         iter::once(self.rev.to_string())
             .chain(sum.map(Sum::to_string))
             .map(|name| name + "\n")
@@ -171,7 +171,9 @@ impl Pin {
 
     /// The program GitHub built of it, asked for with `env`; none where the manifest names no release.
     pub fn fetch(&self, env: &Env) -> Option<Result<Program, FetchError>> {
-        self.release.as_ref().map(|release| release.fetch(&self.repo, env))
+        self.release
+            .as_ref()
+            .map(|release| release.fetch(&self.repo, &self.rev, env))
     }
 
     /// Refused unless GitHub says that the commit is on its repository's main and that its checks on Linux passed.
