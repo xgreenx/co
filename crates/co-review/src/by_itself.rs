@@ -305,12 +305,11 @@ impl Company<'_> {
         mains: &[MainRow],
         pr: &PullRequestRef,
     ) -> Result<Found, CompanyError> {
-        let url = pr.to_string();
         let listing = self.store.tasks()?;
-        let Some(task) = listing.task_of(&url) else {
+        let Some(task) = listing.task_of(&pr.into()) else {
             return Ok(Found::short(None, vec![Leaves::Unlinked]));
         };
-        let author = task.prs.get(&url);
+        let author = task.prs.get(pr);
         let line = lines.last(pr)?.into_iter().rfind(|line| Some(&line.by) == author);
         let Some(line) = line else {
             return Ok(Found::short(None, vec![Leaves::NoLine]));
@@ -459,8 +458,8 @@ impl Company<'_> {
         let table = &self.config.approvals.merge;
         let spared = |job: &str| table.spares(&pr.repo, job, &files);
         leaves.extend(Leaves::red(github, &pr.repo, mains, spared)?);
-        let (url, listing) = (pr.to_string(), self.store.tasks()?);
-        let tags = listing.task_of(&url).and_then(|task| task.tags.get(&url));
+        let listing = self.store.tasks()?;
+        let tags = listing.task_of(&pr.into()).and_then(|task| task.tags.get(pr));
         let tags = tags.map(Vec::as_slice).unwrap_or_default();
         let by_hand = table.by_hand(&pr.repo, &files, tags.iter().map(String::as_str));
         leaves.extend(by_hand.map(Leaves::ByHand));

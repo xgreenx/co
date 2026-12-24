@@ -216,9 +216,7 @@ impl Serves for TaskHistory {
 fn merges(task: &Task) -> Vec<(PullRequestRef, At)> {
     let settled = task.settled.values();
     let merged = settled.filter(|settled| settled.body.state == PrState::Merged);
-    merged
-        .filter_map(|settled| Some((settled.body.url.parse().ok()?, settled.at)))
-        .collect()
+    merged.map(|settled| (settled.body.url.clone(), settled.at)).collect()
 }
 
 impl Reader {

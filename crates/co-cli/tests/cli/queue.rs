@@ -4,7 +4,7 @@
 use std::process::Command;
 
 use co_core::{Decision, Verdict};
-use co_fixtures::tasks::{AT, TaskFolder, URL, session, verdict_of};
+use co_fixtures::tasks::{AT, TaskFolder, URL, pull, session, verdict_of};
 use co_store::queue::{Line, Queue, Wait};
 use tempfile::TempDir;
 
@@ -70,7 +70,7 @@ fn co_queue_json_reads_back_as_the_queue() {
     let line = Line {
         roles: vec!["security-auditor".to_owned()],
         waiting: vec![Wait {
-            url: URL.to_owned(),
+            url: pull(URL),
             since: AT.parse().expect("a moment"),
         }],
         unheld: 0,

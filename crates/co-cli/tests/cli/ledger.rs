@@ -17,7 +17,7 @@ use co_core::{
 };
 use co_fixtures::github::FakeGitHub;
 use co_fixtures::member_name;
-use co_fixtures::tasks::{TaskFolder, URL, session, verdict_of};
+use co_fixtures::tasks::{TaskFolder, URL, pull, session, subject, verdict_of};
 use co_github::github::pull_request::{Account, Label};
 use co_github::{Association, Login, SearchHit, SearchKind};
 use co_ledger::decisions::{self, Draft, Ends, Ledger, Level, Reach};
@@ -222,7 +222,7 @@ impl Desk {
     /// `url` linked and approved by every group it requires and by the team lead: its turn is the merge.
     fn to_merge(&self, url: &str) -> Outcome {
         let linked = PrLinked {
-            url: url.into(),
+            url: pull(url),
             author: String::new(),
         };
         self.write("developer", linked, None)?;
@@ -232,7 +232,7 @@ impl Desk {
                 key => key,
             };
             let verdict = Verdict {
-                subject: url.into(),
+                subject: subject(url),
                 required: GROUPS
                     .iter()
                     .map(|group| group.iter().map(|g| (*g).to_owned()).collect())

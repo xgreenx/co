@@ -10,7 +10,7 @@ use co_core::{
 };
 use co_fixtures::github::{Batch, FakeGitHub, ci_at};
 use co_fixtures::member_name;
-use co_fixtures::tasks::{AT, REPO, Stopped, TaskFolder, URL, session, step, verdict_of};
+use co_fixtures::tasks::{AT, REPO, Stopped, TaskFolder, URL, pull, session, step, subject, verdict_of};
 use co_github::github::pull_request::Account;
 use co_github::{
     ActionsRun, Activity, Asked, Association, Ci, Compare, Conclusion, GitHubReview, Head, Issue, IssueText, Login,
@@ -240,12 +240,9 @@ struct Recording {
 }
 
 impl TaskSettles for Recording {
-    fn settled(&self, task: &Task, states: &[(&str, PrState)]) -> Result<(), Refusal> {
-        for &(url, state) in states {
-            let settled = PrSettled {
-                url: url.to_owned(),
-                state,
-            };
+    fn settled(&self, task: &Task, states: &[(&PullRequestRef, PrState)]) -> Result<(), Refusal> {
+        for &(pr, state) in states {
+            let settled = PrSettled { url: pr.clone(), state };
             let writer = Writer {
                 session: &session(WATCHER),
                 routing: &self.routing,
@@ -254,7 +251,7 @@ impl TaskSettles for Recording {
             let body = Body::from(settled);
             let appended = self.store.append(&task.id, |_| Ok::<_, LoadError>(body), writer, None);
             appended.map_err(|e| Refusal::new(e.to_string()))?;
-            let sent = self.recorded.send((task.id.clone(), url.to_owned(), state));
+            let sent = self.recorded.send((task.id.clone(), pr.to_string(), state));
             sent.map_err(|e| Refusal::new(e.to_string()))?;
         }
         Ok(())
@@ -597,7 +594,7 @@ impl Watched {
         let manager = session("local_manager");
         let closed = folder.create("A review", &manager).id;
         let reviewed = Verdict {
-            subject: pr(12),
+            subject: subject(&pr(12)),
             sha: Some(HEAD.into()),
             ..verdict_of("developer", Decision::Changes)
         };
@@ -1081,7 +1078,7 @@ impl Links for TaskFolder {
 
     fn link_as(&self, member: &str, task: &str, url: &str) {
         let linked = PrLinked {
-            url: url.into(),
+            url: pull(url),
             author: String::new(),
         };
         self.append(task, &session(member), linked.into(), None)
@@ -1111,7 +1108,7 @@ impl Links for TaskFolder {
             .expect("an assignment");
         for role in ["release-operator", "manager"] {
             let verdict = Verdict {
-                subject: release.into(),
+                subject: subject(release),
                 sha: Some(MERGE.into()),
                 ..verdict_of(role, decision)
             };
@@ -1346,7 +1343,7 @@ fn a_merge_told_and_recorded_is_told_at_no_later_event() {
 fn a_merge_a_verdict_recorded_is_told_at_its_event() {
     let recorded = |folder: &TaskFolder, task: &Task| {
         let merged = PrSettled {
-            url: URL.to_owned(),
+            url: pull(URL),
             state: PrState::Merged,
         };
         folder
@@ -1490,10 +1487,7 @@ fn passed_ci_of_a_draft_or_a_merged_pr_is_told_to_no_reviewer() {
         };
         let judged = |folder: &TaskFolder, task: &Task| {
             folder.approve(&task.id, "local_peer", BEFORE);
-            let settled = PrSettled {
-                url: URL.to_owned(),
-                state,
-            };
+            let settled = PrSettled { url: pull(URL), state };
             let settled = folder.append(&task.id, &session("co-watch"), settled.into(), None);
             settled.expect("a settle");
         };
@@ -1815,7 +1809,7 @@ fn a_reopened_pr_is_recorded_open_in_its_task() {
     };
     let closed = |folder: &TaskFolder, task: &Task| {
         let settled = PrSettled {
-            url: URL.to_owned(),
+            url: pull(URL),
             state: PrState::Closed,
         };
         folder
@@ -3877,7 +3871,7 @@ fn manager_hears_after(
         folder.log_staff(&[managing("local_boss")]);
         folder.link(&task.id, url);
         let approve = Verdict {
-            subject: url.to_owned(),
+            subject: subject(url),
             sha: Some(HEAD.into()),
             checks: before.checks.iter().map(|check| (*check).to_owned()).collect(),
             ..verdict_of("security-auditor", Decision::Approve)

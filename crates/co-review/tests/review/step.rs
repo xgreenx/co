@@ -3,7 +3,7 @@
 
 use std::collections::BTreeSet;
 
-use co_core::{Assigned, Blocker, Decision, Learned, Resolved, RouteName, Routed, StepTaken, Verdict};
+use co_core::{Assigned, Blocker, Decision, Learned, Resolved, RouteName, Routed, StepTaken, Subject, Verdict};
 use co_fixtures::tasks::verdict_of;
 use co_store::raised::Stands;
 use co_store::task::{Step, Tasks};
@@ -19,7 +19,7 @@ impl Desk {
     /// `role`'s approve of the task's route.
     pub(crate) fn agree(&self, task_id: &str, role: &str) -> Outcome {
         let route = Verdict {
-            subject: "route".into(),
+            subject: Subject::Route,
             sha: None,
             ..verdict_of(role, Decision::Approve)
         };

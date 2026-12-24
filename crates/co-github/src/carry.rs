@@ -219,13 +219,13 @@ type Answers<Q, A> = Mutex<HashMap<Q, (Duration, A)>>;
 /// held for no read of GitHub.
 struct Read {
     /// The look at each PR that is under way, one at a time: the next finds what it read, a failure too.
-    looks: Mutex<HashMap<String, Arc<Mutex<()>>>>,
+    looks: Mutex<HashMap<PullRequestRef, Arc<Mutex<()>>>>,
     /// Each PR's base branch and that branch's tip, from one read, or why that read did not tell them. Its lock is held
     /// through the read, which is one for all the PRs a caller expects.
     bases: Answers<PullRequestRef, Result<Base, Arc<GitHubError>>>,
-    heads: Answers<(String, String), Vec<String>>,
+    heads: Answers<(PullRequestRef, String), Vec<String>>,
     /// The last failed read of each PR at a commit: until it is asked again, both questions there fail with it.
-    failed: Answers<(String, String), CarryError>,
+    failed: Answers<(PullRequestRef, String), CarryError>,
     /// Each compare of two commits, or why GitHub's list of its files is no whole one.
     compares: Mutex<LruCache<(Repo, String, String), Compared>>,
     /// The merged PRs a PR stood on, by the PR, its head and its base's tip: a PR merges only as the tip moves.
@@ -238,11 +238,11 @@ struct Read {
     told: Mutex<LruCache<Told, ()>>,
 }
 
-/// An answer that shows no carry: who tells of it, the PR's link and the commits asked about.
+/// An answer that shows no carry: who tells of it, the PR and the commits asked about.
 #[derive(PartialEq, Eq, Hash)]
 struct Told {
     teller: &'static str,
-    url: String,
+    pr: PullRequestRef,
     commits: Vec<String>,
 }
 
@@ -348,10 +348,10 @@ impl<'a> Carry<'a> {
         self.held = held;
     }
 
-    /// Names the PRs at `urls` as the ones the caller goes on to ask about: the first of them whose base is needed reads
+    /// Names `prs` as the ones the caller goes on to ask about: the first of them whose base is needed reads
     /// the bases of all in one query, and none is read before one is needed.
-    pub fn expect(&mut self, urls: &[&str]) {
-        self.expected = urls.iter().filter_map(|url| url.parse().ok()).collect();
+    pub fn expect(&mut self, prs: &[&PullRequestRef]) {
+        self.expected = prs.iter().copied().cloned().collect();
     }
 
     /// Whether an answer read at `at` is reused at `now`.
@@ -371,19 +371,19 @@ impl<'a> Carry<'a> {
         Box::new(move || start.elapsed())
     }
 
-    /// The earlier heads whose verdicts count at `sha` of the PR at `url`, nearest first; read again after `FRESH`
+    /// The earlier heads whose verdicts count at `sha` of `pr`, nearest first; read again after `FRESH`
     /// unless held ([`Carry::hold`]).
-    pub fn heads(&mut self, url: &str, sha: &str) -> Result<Vec<String>, CarryError> {
-        self.alone(url, |carry| {
+    pub fn heads(&mut self, pr: &PullRequestRef, sha: &str) -> Result<Vec<String>, CarryError> {
+        self.alone(pr, |carry| {
             let now = (carry.clock)();
-            let key = (url.to_owned(), sha.to_owned());
+            let key = (pr.clone(), sha.to_owned());
             if let Some((at, heads)) = carry.read.heads.enter().get(&key)
                 && carry.fresh(*at, now)
             {
                 return Ok(heads.clone());
             }
-            carry.unfailed(url, sha)?;
-            let heads = carry.chain(url, sha).map_err(|error| carry.fail(url, sha, error))?;
+            carry.unfailed(pr, sha)?;
+            let heads = carry.chain(pr, sha).map_err(|error| carry.fail(pr, sha, error))?;
             let kept = carry.kept_at((carry.clock)());
             let mut read = carry.read.heads.enter();
             read.retain(|_, (at, _)| kept(*at));
@@ -393,12 +393,12 @@ impl<'a> Carry<'a> {
         })
     }
 
-    /// `look`'s answer about the PR at `url`, once no other look at that PR is under way.
-    fn alone<T>(&mut self, url: &str, look: impl FnOnce(&mut Self) -> T) -> T {
+    /// `look`'s answer about `pr`, once no other look at that PR is under way.
+    fn alone<T>(&mut self, pr: &PullRequestRef, look: impl FnOnce(&mut Self) -> T) -> T {
         let under_way = {
             let mut looks = self.read.looks.enter();
             looks.retain(|_, look| Arc::strong_count(look) > 1);
-            looks.entry(url.to_owned()).or_default().clone()
+            looks.entry(pr.clone()).or_default().clone()
         };
         let turn = under_way.enter();
         let answer = look(self);
@@ -406,18 +406,18 @@ impl<'a> Carry<'a> {
         answer
     }
 
-    /// The failure already read for the PR at `url` at `sha`, reused as an answer is.
-    fn unfailed(&self, url: &str, sha: &str) -> Result<(), CarryError> {
-        match self.read.failed.enter().get(&(url.to_owned(), sha.to_owned())) {
+    /// The failure already read for `pr` at `sha`, reused as an answer is.
+    fn unfailed(&self, pr: &PullRequestRef, sha: &str) -> Result<(), CarryError> {
+        match self.read.failed.enter().get(&(pr.clone(), sha.to_owned())) {
             Some((at, error)) if self.fresh(*at, (self.clock)()) => Err(error.clone()),
             _ => Ok(()),
         }
     }
 
     /// Keeps `error` as the PR's at `sha`, timed after the read, which may have waited out its deadline.
-    fn fail(&mut self, url: &str, sha: &str, error: GitHubError) -> CarryError {
+    fn fail(&mut self, pr: &PullRequestRef, sha: &str, error: GitHubError) -> CarryError {
         let error = CarryError {
-            url: url.to_owned(),
+            pr: pr.clone(),
             sha: sha.to_owned(),
             source: Arc::new(error),
         };
@@ -425,37 +425,37 @@ impl<'a> Carry<'a> {
         let kept = self.kept_at(at);
         let mut failed = self.read.failed.enter();
         failed.retain(|_, (at, _)| kept(*at));
-        failed.insert((url.to_owned(), sha.to_owned()), (at, error.clone()));
+        failed.insert((pr.clone(), sha.to_owned()), (at, error.clone()));
         drop(failed);
         error
     }
 
-    /// Whether `teller` tells the log of the PR at `url` and these `commits` for the first time.
-    fn first(&self, teller: &'static str, url: &str, commits: &[&str]) -> bool {
+    /// Whether `teller` tells the log of `pr` and these `commits` for the first time.
+    fn first(&self, teller: &'static str, pr: &PullRequestRef, commits: &[&str]) -> bool {
         let told = Told {
             teller,
-            url: url.to_owned(),
+            pr: pr.clone(),
             commits: commits.iter().copied().map(String::from).collect(),
         };
         self.read.told.enter().put(told, ()).is_none()
     }
 
-    fn chain(&mut self, url: &str, sha: &str) -> Result<Vec<String>> {
-        let (Ok(pr), Ok(tip)) = (url.parse::<PullRequestRef>(), sha.parse::<Sha>()) else {
+    fn chain(&mut self, pr: &PullRequestRef, sha: &str) -> Result<Vec<String>> {
+        let Ok(tip) = sha.parse::<Sha>() else {
             return Ok(Vec::new());
         };
         let mut heads: Vec<Sha> = Vec::new();
         loop {
             let merge = heads.last().unwrap_or(&tip).clone();
-            match self.carried(&pr, &merge) {
+            match self.carried(pr, &merge) {
                 Ok(None) => return Ok(heads.into_iter().map(String::from).collect()),
                 // Only forged parents entries name a sha twice, and they carry nothing.
                 Ok(Some(earlier)) if earlier == tip || heads.contains(&earlier) => return Ok(Vec::new()),
                 Ok(Some(earlier)) => heads.push(earlier),
                 Err(error) if error.answered() => {
-                    if self.first("chain", url, &[sha]) {
+                    if self.first("chain", pr, &[sha]) {
                         tracing::warn!(
-                            pr = url,
+                            %pr,
                             sha,
                             %error,
                             "co_github::Carry::chain: GitHub's answer shows no merge, so no earlier head's verdict counts at \
@@ -471,23 +471,23 @@ impl<'a> Carry<'a> {
 
     /// Whether the PR's base branch holds the base tip `verdict` was given on; no for one with no recorded base tip. The
     /// failure of a read is kept with the commit the verdict was given at.
-    pub fn on_base(&mut self, url: &str, verdict: &Verdict) -> Result<bool, CarryError> {
-        let (Ok(pr), Some(read_on)) = (url.parse::<PullRequestRef>(), read_on(verdict)) else {
+    pub fn on_base(&mut self, pr: &PullRequestRef, verdict: &Verdict) -> Result<bool, CarryError> {
+        let Some(read_on) = read_on(verdict) else {
             return Ok(false);
         };
-        self.shown(url, verdict, &[read_on.as_str()], |carry| {
-            let base = carry.base(&pr)?;
+        self.shown(pr, verdict, &[read_on.as_str()], |carry| {
+            let base = carry.base(pr)?;
             carry.holds(&pr.repo, &base.branch, &base.tip, &read_on)
         })
     }
 
     /// Whether the base tip `after` was given on holds the one `before` was given on; no where either names none. The
     /// failure of a read is kept with the commit `after` was given at.
-    pub fn reads_on(&mut self, url: &str, before: &Verdict, after: &Verdict) -> Result<bool, CarryError> {
-        let (Ok(pr), Some(old), Some(new)) = (url.parse::<PullRequestRef>(), read_on(before), read_on(after)) else {
+    pub fn reads_on(&mut self, pr: &PullRequestRef, before: &Verdict, after: &Verdict) -> Result<bool, CarryError> {
+        let (Some(old), Some(new)) = (read_on(before), read_on(after)) else {
             return Ok(false);
         };
-        self.shown(url, after, &[old.as_str(), new.as_str()], |carry| {
+        self.shown(pr, after, &[old.as_str(), new.as_str()], |carry| {
             carry.holds(&pr.repo, new.as_str(), new.as_str(), &old)
         })
     }
@@ -495,20 +495,20 @@ impl<'a> Carry<'a> {
     /// `held` of the base `verdict` was given on, which looks at `bases`; no where GitHub's answer does not show it.
     fn shown(
         &mut self,
-        url: &str,
+        pr: &PullRequestRef,
         verdict: &Verdict,
         bases: &[&str],
         held: impl FnOnce(&mut Self) -> Result<bool>,
     ) -> Result<bool, CarryError> {
         let given = verdict.sha.as_deref().unwrap_or_default();
-        self.alone(url, |carry| {
-            carry.unfailed(url, given)?;
+        self.alone(pr, |carry| {
+            carry.unfailed(pr, given)?;
             match held(carry) {
                 Ok(held) => Ok(held),
                 Err(error) if error.answered() => {
-                    if carry.first("shown", url, &[&[given], bases].concat()) {
+                    if carry.first("shown", pr, &[&[given], bases].concat()) {
                         tracing::warn!(
-                            pr = url,
+                            %pr,
                             given,
                             %error,
                             "co_github::Carry::shown: GitHub does not show that the base holds the one a verdict was \
@@ -517,7 +517,7 @@ impl<'a> Carry<'a> {
                     }
                     Ok(false)
                 }
-                Err(error) => Err(carry.fail(url, given, error)),
+                Err(error) => Err(carry.fail(pr, given, error)),
             }
         })
     }
@@ -568,27 +568,24 @@ impl<'a> Carry<'a> {
     /// Whether a verdict given at another commit read the PR's own lines as they are at `sha`, against the tip its base
     /// branch has now: against the base it was given on (`same`), or against a PR below that has merged since
     /// (`landed`). A verdict with no recorded base tip, or an answer without those lines, is no.
-    pub fn kept(&mut self, url: &str, sha: &str, verdict: &Verdict) -> Result<bool, CarryError> {
+    pub fn kept(&mut self, pr: &PullRequestRef, sha: &str, verdict: &Verdict) -> Result<bool, CarryError> {
         let Some(given) = verdict.sha.as_deref().filter(|given| !given.is_empty()) else {
-            return Ok(false);
-        };
-        let Ok(pr) = url.parse::<PullRequestRef>() else {
             return Ok(false);
         };
         let Some(base_sha) = verdict.base_sha.as_deref() else {
             return Ok(false);
         };
-        self.alone(url, |carry| {
-            carry.unfailed(url, sha)?;
-            let kept = carry.base(&pr).and_then(|base| {
-                Ok(carry.same(&pr.repo, &base.tip, sha, verdict)? || carry.landed(&pr, &base, sha, verdict)?)
+        self.alone(pr, |carry| {
+            carry.unfailed(pr, sha)?;
+            let kept = carry.base(pr).and_then(|base| {
+                Ok(carry.same(&pr.repo, &base.tip, sha, verdict)? || carry.landed(pr, &base, sha, verdict)?)
             });
             match kept {
                 Ok(same) => Ok(same),
                 Err(error) if error.answered() => {
-                    if carry.first("kept", url, &[sha, given, base_sha]) {
+                    if carry.first("kept", pr, &[sha, given, base_sha]) {
                         tracing::warn!(
-                            pr = url,
+                            %pr,
                             sha,
                             given,
                             %error,
@@ -598,7 +595,7 @@ impl<'a> Carry<'a> {
                     }
                     Ok(false)
                 }
-                Err(error) => Err(carry.fail(url, sha, error)),
+                Err(error) => Err(carry.fail(pr, sha, error)),
             }
         })
     }
@@ -761,10 +758,10 @@ fn read_on(verdict: &Verdict) -> Option<Sha> {
 
 /// GitHub did not answer a read that tells which earlier verdicts count at a PR's commit.
 #[derive(Clone, Debug, Error)]
-#[error("GitHub did not tell which earlier verdicts count on {url} at {sha}: {source}")]
+#[error("GitHub did not tell which earlier verdicts count on {pr} at {sha}: {source}")]
 pub struct CarryError {
-    /// The PR's link.
-    pub url: String,
+    /// The PR.
+    pub pr: PullRequestRef,
     /// The commit asked about.
     pub sha: String,
     /// The read that failed.
@@ -778,47 +775,47 @@ pub trait Carries {
     /// Why an answer was not read; [`Infallible`] for a carry that reads nothing.
     type Error: Error;
 
-    /// The earlier heads whose verdicts count at `sha` of the PR at `url`, nearest first.
-    fn heads(&mut self, url: &str, sha: &str) -> Result<Vec<String>, Self::Error>;
-    /// Whether `verdict`, given at another commit, still counts at `sha` of the PR at `url`.
-    fn kept(&mut self, url: &str, sha: &str, verdict: &Verdict) -> Result<bool, Self::Error>;
-    /// Whether the base `verdict` was given on is in the base branch the PR at `url` has now. An approve given on
+    /// The earlier heads whose verdicts count at `sha` of `pr`, nearest first.
+    fn heads(&mut self, pr: &PullRequestRef, sha: &str) -> Result<Vec<String>, Self::Error>;
+    /// Whether `verdict`, given at another commit, still counts at `sha` of `pr`.
+    fn kept(&mut self, pr: &PullRequestRef, sha: &str, verdict: &Verdict) -> Result<bool, Self::Error>;
+    /// Whether the base `verdict` was given on is in the base branch `pr` has now. An approve given on
     /// another branch counts at no commit by its head alone.
-    fn on_base(&mut self, url: &str, verdict: &Verdict) -> Result<bool, Self::Error>;
+    fn on_base(&mut self, pr: &PullRequestRef, verdict: &Verdict) -> Result<bool, Self::Error>;
     /// Whether the base `after` was given on holds the one `before` was given on.
-    fn reads_on(&mut self, url: &str, before: &Verdict, after: &Verdict) -> Result<bool, Self::Error>;
+    fn reads_on(&mut self, pr: &PullRequestRef, before: &Verdict, after: &Verdict) -> Result<bool, Self::Error>;
     /// While `held`, reuses each answer already read whatever its age, so a store write asks GitHub nothing its read
     /// before the lock already answered.
     fn hold(&mut self, held: bool);
-    /// Names the PRs at `urls` as the ones asked about next, so that one query can answer for all.
-    fn expect(&mut self, urls: &[&str]);
+    /// Names `prs` as the ones asked about next, so that one query can answer for all.
+    fn expect(&mut self, prs: &[&PullRequestRef]);
 }
 
 impl Carries for Carry<'_> {
     type Error = CarryError;
 
-    fn heads(&mut self, url: &str, sha: &str) -> Result<Vec<String>, CarryError> {
-        Carry::heads(self, url, sha)
+    fn heads(&mut self, pr: &PullRequestRef, sha: &str) -> Result<Vec<String>, CarryError> {
+        Carry::heads(self, pr, sha)
     }
 
-    fn kept(&mut self, url: &str, sha: &str, verdict: &Verdict) -> Result<bool, CarryError> {
-        Carry::kept(self, url, sha, verdict)
+    fn kept(&mut self, pr: &PullRequestRef, sha: &str, verdict: &Verdict) -> Result<bool, CarryError> {
+        Carry::kept(self, pr, sha, verdict)
     }
 
-    fn on_base(&mut self, url: &str, verdict: &Verdict) -> Result<bool, CarryError> {
-        Carry::on_base(self, url, verdict)
+    fn on_base(&mut self, pr: &PullRequestRef, verdict: &Verdict) -> Result<bool, CarryError> {
+        Carry::on_base(self, pr, verdict)
     }
 
-    fn reads_on(&mut self, url: &str, before: &Verdict, after: &Verdict) -> Result<bool, CarryError> {
-        Carry::reads_on(self, url, before, after)
+    fn reads_on(&mut self, pr: &PullRequestRef, before: &Verdict, after: &Verdict) -> Result<bool, CarryError> {
+        Carry::reads_on(self, pr, before, after)
     }
 
     fn hold(&mut self, held: bool) {
         Carry::hold(self, held);
     }
 
-    fn expect(&mut self, urls: &[&str]) {
-        Carry::expect(self, urls);
+    fn expect(&mut self, prs: &[&PullRequestRef]) {
+        Carry::expect(self, prs);
     }
 }
 
@@ -829,20 +826,20 @@ pub struct NoCarry;
 impl Carries for NoCarry {
     type Error = Infallible;
 
-    fn heads(&mut self, _url: &str, _sha: &str) -> Result<Vec<String>, Infallible> {
+    fn heads(&mut self, _pr: &PullRequestRef, _sha: &str) -> Result<Vec<String>, Infallible> {
         Ok(Vec::new())
     }
 
-    fn kept(&mut self, _url: &str, _sha: &str, _verdict: &Verdict) -> Result<bool, Infallible> {
+    fn kept(&mut self, _pr: &PullRequestRef, _sha: &str, _verdict: &Verdict) -> Result<bool, Infallible> {
         Ok(false)
     }
 
     /// It knows no base, so a verdict counts at its own commit whatever it was given on.
-    fn on_base(&mut self, _url: &str, _verdict: &Verdict) -> Result<bool, Infallible> {
+    fn on_base(&mut self, _pr: &PullRequestRef, _verdict: &Verdict) -> Result<bool, Infallible> {
         Ok(true)
     }
 
-    fn reads_on(&mut self, _url: &str, _before: &Verdict, _after: &Verdict) -> Result<bool, Infallible> {
+    fn reads_on(&mut self, _pr: &PullRequestRef, _before: &Verdict, _after: &Verdict) -> Result<bool, Infallible> {
         Ok(true)
     }
 
@@ -850,34 +847,34 @@ impl Carries for NoCarry {
     fn hold(&mut self, _held: bool) {}
 
     /// It asks GitHub nothing.
-    fn expect(&mut self, _urls: &[&str]) {}
+    fn expect(&mut self, _prs: &[&PullRequestRef]) {}
 }
 
 impl<C: Carries + ?Sized> Carries for Box<C> {
     type Error = C::Error;
 
-    fn heads(&mut self, url: &str, sha: &str) -> Result<Vec<String>, C::Error> {
-        (**self).heads(url, sha)
+    fn heads(&mut self, pr: &PullRequestRef, sha: &str) -> Result<Vec<String>, C::Error> {
+        (**self).heads(pr, sha)
     }
 
-    fn kept(&mut self, url: &str, sha: &str, verdict: &Verdict) -> Result<bool, C::Error> {
-        (**self).kept(url, sha, verdict)
+    fn kept(&mut self, pr: &PullRequestRef, sha: &str, verdict: &Verdict) -> Result<bool, C::Error> {
+        (**self).kept(pr, sha, verdict)
     }
 
-    fn on_base(&mut self, url: &str, verdict: &Verdict) -> Result<bool, C::Error> {
-        (**self).on_base(url, verdict)
+    fn on_base(&mut self, pr: &PullRequestRef, verdict: &Verdict) -> Result<bool, C::Error> {
+        (**self).on_base(pr, verdict)
     }
 
-    fn reads_on(&mut self, url: &str, before: &Verdict, after: &Verdict) -> Result<bool, C::Error> {
-        (**self).reads_on(url, before, after)
+    fn reads_on(&mut self, pr: &PullRequestRef, before: &Verdict, after: &Verdict) -> Result<bool, C::Error> {
+        (**self).reads_on(pr, before, after)
     }
 
     fn hold(&mut self, held: bool) {
         (**self).hold(held);
     }
 
-    fn expect(&mut self, urls: &[&str]) {
-        (**self).expect(urls);
+    fn expect(&mut self, prs: &[&PullRequestRef]) {
+        (**self).expect(prs);
     }
 }
 
@@ -885,21 +882,21 @@ impl<C: Carries + ?Sized> Carries for Box<C> {
 impl<C: Carries> Carries for Option<C> {
     type Error = C::Error;
 
-    fn heads(&mut self, url: &str, sha: &str) -> Result<Vec<String>, C::Error> {
-        self.as_mut().map_or(Ok(Vec::new()), |carry| carry.heads(url, sha))
+    fn heads(&mut self, pr: &PullRequestRef, sha: &str) -> Result<Vec<String>, C::Error> {
+        self.as_mut().map_or(Ok(Vec::new()), |carry| carry.heads(pr, sha))
     }
 
-    fn kept(&mut self, url: &str, sha: &str, verdict: &Verdict) -> Result<bool, C::Error> {
-        self.as_mut().map_or(Ok(false), |carry| carry.kept(url, sha, verdict))
+    fn kept(&mut self, pr: &PullRequestRef, sha: &str, verdict: &Verdict) -> Result<bool, C::Error> {
+        self.as_mut().map_or(Ok(false), |carry| carry.kept(pr, sha, verdict))
     }
 
-    fn on_base(&mut self, url: &str, verdict: &Verdict) -> Result<bool, C::Error> {
-        self.as_mut().map_or(Ok(true), |carry| carry.on_base(url, verdict))
+    fn on_base(&mut self, pr: &PullRequestRef, verdict: &Verdict) -> Result<bool, C::Error> {
+        self.as_mut().map_or(Ok(true), |carry| carry.on_base(pr, verdict))
     }
 
-    fn reads_on(&mut self, url: &str, before: &Verdict, after: &Verdict) -> Result<bool, C::Error> {
+    fn reads_on(&mut self, pr: &PullRequestRef, before: &Verdict, after: &Verdict) -> Result<bool, C::Error> {
         self.as_mut()
-            .map_or(Ok(true), |carry| carry.reads_on(url, before, after))
+            .map_or(Ok(true), |carry| carry.reads_on(pr, before, after))
     }
 
     fn hold(&mut self, held: bool) {
@@ -908,9 +905,9 @@ impl<C: Carries> Carries for Option<C> {
         }
     }
 
-    fn expect(&mut self, urls: &[&str]) {
+    fn expect(&mut self, prs: &[&PullRequestRef]) {
         if let Some(carry) = self {
-            carry.expect(urls);
+            carry.expect(prs);
         }
     }
 }
