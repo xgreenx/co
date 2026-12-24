@@ -39,8 +39,9 @@ static REDIRECT: LazyLock<Regex> = pattern!(r"\d?>&\d");
 static WHOLE: LazyLock<Regex> = pattern!(r"&>|>\|");
 /// A variable set before a program, as in `CI=1 cargo test`.
 static SET: LazyLock<Regex> = pattern!(r"^\w+=");
-/// A variable set on a line, and its value.
-static ASSIGNED: LazyLock<Regex> = pattern!(r#"(?m)(?:^|[\s;&|(])(\w+)=("[^"\n]*"|'[^'\n]*'|[^\s;&|)]*)"#);
+/// A variable set on a line, and its value, with what a `$(…)` in it runs.
+static ASSIGNED: LazyLock<Regex> =
+    pattern!(r#"(?m)(?:^|[\s;&|(])(\w+)=("[^"\n]*"|'[^'\n]*'|(?:\$\([^()\n]*\)|[^\s;&|)])*)"#);
 /// A variable read, as `$NAME` or `${NAME}`.
 static VARIABLE: LazyLock<Regex> = pattern!(r"\$\{?(\w+)\}?");
 

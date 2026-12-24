@@ -718,7 +718,7 @@ impl LeftOut {
                     None => (inner, Held::Any, what),
                 }
             }
-            "tar" | "bsdtar" | "gtar" => (pattern, Held::Any, what),
+            "tar" | "bsdtar" | "gtar" => (pattern.trim_start_matches("./"), Held::Any, what),
             // `grep` knows names alone.
             _ => (pattern, Held::Name, what),
         };
@@ -735,9 +735,10 @@ impl LeftOut {
         }
         self.what != What::Folders
             && match folder {
-                // Any name in it, and any name below that.
+                // Any name in it, and any name below that, where leaving out a folder leaves its files.
                 true => ["\u{2}", "\u{2}/\u{2}"]
                     .iter()
+                    .take(if self.what == What::Files { 2 } else { 1 })
                     .all(|file| self.matches(&format!("{written}/{file}"))),
                 false => self.matches(written),
             }
@@ -791,9 +792,10 @@ impl<'r> Search<'r> {
                 (named(valued), true)
             }
             ("find", None) => {
-                // What it prints is taken for files only where it asks for no name and for no folders.
-                let folders = || args().zip(args().skip(1)).any(|test| test == ("-type", "d"));
-                let limited = || folders() || !Search::found(ran).0.is_empty();
+                // What it prints is taken for files only where it asks for no name, and for files among the rest.
+                let mut tests = args().zip(args().skip(1));
+                let mut other = || tests.any(|(test, kind)| test == "-type" && !kind.contains('f'));
+                let mut limited = || other() || !Search::found(ran).0.is_empty();
                 if !has(&RUNNERS) && (!goes_on || limited()) {
                     return None;
                 }
@@ -826,6 +828,7 @@ impl<'r> Search<'r> {
         };
         let searched = match self.program {
             "zip" => spelled.trim_start_matches("./").trim_start_matches('/'),
+            "tar" | "bsdtar" | "gtar" => spelled.trim_start_matches("./"),
             // From the folder it runs in.
             "rg" => {
                 let inner = Path::new(folder).strip_prefix(run_in).ok();
@@ -836,7 +839,7 @@ impl<'r> Search<'r> {
             _ => spelled,
         };
         let searched = match (self.program, searched) {
-            ("zip" | "rsync", ".") => "",
+            ("zip" | "rsync" | "tar" | "bsdtar" | "gtar", ".") => "",
             // The root.
             (_, "/") => return (format!("/{below}"), 0),
             _ => searched.trim_end_matches('/'),
@@ -866,13 +869,16 @@ impl<'r> Search<'r> {
             if !(before == "-x" && !arg.starts_with('-')) {
                 before = arg;
             }
+            // `rsync` holds a pattern with `**` by rules of its own, which differ from one `rsync` to another.
+            let unread = program == "rsync" && name.trim_end_matches("/***").contains("**");
             match (option, name.strip_prefix('!')) {
+                ("--exclude", _) if unread => {}
                 ("--exclude", _) => left.extend(LeftOut::option(program, name, excluded)),
                 ("--exclude-dir", _) => left.extend(LeftOut::option(program, name, What::Folders)),
                 ("-x", _) if program == "zip" => left.extend(LeftOut::option(program, name, What::Files)),
                 // `rsync` takes all that no option leaves out.
                 ("--include", _) if program == "rsync" => {
-                    let taken = LeftOut::option(program, name, What::Both);
+                    let taken = LeftOut::option(program, if unread { "*" } else { name }, What::Both);
                     left.extend(taken.map(|taken| LeftOut { taken: true, ..taken }));
                 }
                 (option, Some(name)) if KEEPERS.contains(&option) => {
@@ -927,7 +933,11 @@ impl<'r> Search<'r> {
             }
         }
         names.append(&mut tested);
-        names.retain(|(test, _)| NAMES.contains(test));
+        // A path keeps to its last name where nothing before the end of that can stand for a `/`.
+        names.retain(|(test, pattern)| {
+            let last = pattern.rsplit('/').next().unwrap_or_default();
+            NAMES.contains(test) || !last.trim_start_matches('*').contains(['*', '?', '[']) && !last.ends_with('*')
+        });
         (
             names.into_iter().flat_map(|(_, name)| Search::last(name)).collect(),
             left,
