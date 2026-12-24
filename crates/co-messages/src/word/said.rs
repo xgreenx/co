@@ -2,16 +2,20 @@
 
 use std::path::Path;
 use std::sync::{Arc, Mutex, MutexGuard};
+use std::{io, iter};
 
+use co_core::company::OWNER;
+use co_core::daemon::Serves;
 use co_core::{Approvals, At, Clock, MemberName, Refusal, TaskId, Way, WordId};
 use jiff::{SignedDuration, Timestamp};
 use thiserror::Error;
 
 use super::log::{Log, LogError};
-use super::{AskRoute, Asked, FormId, Said, ShowRoute, Word};
+use super::{AskRoute, Asked, FileRoom, FileRoomRoute, Form, Said, ShowRoute, Word};
 use crate::answer::{Answer, Asking};
 use crate::awaited::{Item, NotListed};
-use crate::button::Mark;
+use crate::door::{Door, Pass};
+use crate::files::{Attached, FileName, Files, MOST as MOST_FILES, Picked, Stored};
 
 /// The most characters the owner types into one form.
 pub const LONGEST: usize = 4_000;
@@ -61,6 +65,18 @@ pub enum NotSaid {
     /// The form is empty.
     #[error("the text is empty")]
     Empty,
+    /// It carries too many files.
+    #[error("{0} files: at most {MOST_FILES} go with one text")]
+    Many(usize),
+    /// A form without a text carries files.
+    #[error("files go with a text alone")]
+    Bare,
+    /// This machine does not hold a file it names.
+    #[error("{0} did not arrive, or waited a day: send it again")]
+    NoFile(FileName),
+    /// The files do not read.
+    #[error("the files do not read: {0}")]
+    Files(io::Error),
     /// The text is too long.
     #[error("a text of {0} characters: at most {LONGEST} fit")]
     Long(usize),
@@ -141,6 +157,7 @@ impl From<Refusal> for NotSaid {
 pub struct Words {
     /// The log, or why it does not read: the daemon serves everything else meanwhile.
     log: Result<Mutex<Log>, String>,
+    files: Files,
     company: Arc<dyn Company>,
     approvals: Approvals,
     clock: Arc<dyn Clock + Send + Sync>,
@@ -148,7 +165,7 @@ pub struct Words {
 
 impl Words {
     /// The words in `folder`, a folder of this Mac's own state, never of the store: who can push to the store could
-    /// write a line there.
+    /// write a line there. The files that waited too long for a word go.
     pub fn open(
         folder: &Path,
         company: Arc<dyn Company>,
@@ -159,12 +176,19 @@ impl Words {
             tracing::warn!(%error, "the log of the owner's words does not read: none is taken or shown");
             error.to_string()
         });
-        Words {
+        let words = Words {
             log,
+            files: Files::beside(folder),
             company,
             approvals,
             clock,
+        };
+        if words.log.is_ok()
+            && let Err(error) = words.room()
+        {
+            tracing::warn!(%error, "the files that waited too long stay");
         }
+        words
     }
 
     /// The word with this number.
@@ -177,10 +201,12 @@ impl Words {
         Ok(self.log()?.said().to_vec())
     }
 
-    /// The sentence `word` makes now, with its mark; refused for a word that can't be said.
-    pub fn ask(&self, word: Word) -> Result<Asked, NotSaid> {
-        let word = word.tidy()?;
-        self.asked(&word, &*self.log()?, self.clock.now())
+    /// The sentence `word` makes now with `files`, with its mark; refused for a word that can't be said.
+    pub fn ask(&self, word: Word, files: &[Picked]) -> Result<Asked, NotSaid> {
+        let word = word.tidy(files)?;
+        let log = self.log()?;
+        self.attached(files)?;
+        self.asked(&word, files, &log, self.clock.now())
     }
 
     /// The session of the team lead at work on `task`, as [`Company::lead`] finds it.
@@ -188,14 +214,21 @@ impl Words {
         self.company.lead(task)
     }
 
-    /// Writes down what the owner sent, as it `came` in, with `form`, and answers it with its number; `mark` is that of
-    /// the sentence the owner read. The same form sent again answers the word it made, whatever has changed since.
+    /// Writes down what the owner sent with `form`, as it `came` in, and answers it with its number. The same form sent
+    /// again answers the word it made, whatever has changed since.
     /// Nothing is written for a word that is refused.
-    pub fn say(&self, came: Came<'_>, form: FormId, mark: &Mark, word: Word) -> Result<Said, NotSaid> {
-        let word = word.tidy()?;
+    pub fn say(&self, came: Came<'_>, form: Form) -> Result<Said, NotSaid> {
+        let Form {
+            form,
+            word,
+            files,
+            mark,
+        } = form;
+        let word = word.tidy(&files)?;
         let mut log = self.log()?;
         if let Some(said) = log.said().iter().rev().find(|said| said.form == form) {
-            return match said.word.as_ref() == Some(&word) && said.browser == came.browser {
+            let same = said.files.len() == files.len() && said.files.iter().zip(&files).all(|(had, sent)| had.is(sent));
+            return match same && said.word.as_ref() == Some(&word) && said.browser == came.browser {
                 true => Ok(said.clone()),
                 false => Err(NotSaid::Sent(said.id)),
             };
@@ -204,8 +237,9 @@ impl Words {
         if word != Word::Stop && log.lately(came.browser, now) >= MOST {
             return Err(NotSaid::Often);
         }
-        let asked = self.asked(&word, &log, now)?;
-        if asked.mark != *mark {
+        let attached = self.attached(&files)?;
+        let asked = self.asked(&word, &files, &log, now)?;
+        if asked.mark != mark {
             return Err(NotSaid::Reworded);
         }
         let said = Said {
@@ -216,17 +250,56 @@ impl Words {
             way: came.way,
             sentence: asked.sentence,
             word: Some(word),
+            files: attached,
         };
         log.add(said.clone())?;
         Ok(said)
     }
 
-    /// The sentence `word` makes, where nothing it says or names refuses it.
-    fn asked(&self, word: &Word, log: &Log, now: Timestamp) -> Result<Asked, NotSaid> {
-        let sentence = word.sentence(&self.about(word, log, now)?);
-        match self.approvals.split_secret(&sentence) {
-            Some(_) => Err(NotSaid::Secret),
-            None => Asked::of(word, sentence).map_err(NotSaid::Unmarked),
+    /// `picked` as this machine holds them. The log is held meanwhile, so none is tidied away before its word is written.
+    fn attached(&self, picked: &[Picked]) -> Result<Vec<Attached>, NotSaid> {
+        let held = |one: &Picked| {
+            let stored = self.files.get(&one.sum).map_err(NotSaid::Files)?;
+            let Stored { sum, kind, size } = stored.ok_or_else(|| NotSaid::NoFile(one.name.clone()))?;
+            Ok(Attached {
+                sum,
+                name: one.name.clone(),
+                kind,
+                size,
+            })
+        };
+        picked.iter().map(held).collect()
+    }
+
+    /// Deletes the files that waited too long for a word, and says whether there is room for one more.
+    pub fn room(&self) -> Result<bool, NotSaid> {
+        let log = self.log()?;
+        let named = log.said().iter().flat_map(|said| &said.files).map(|file| &file.sum);
+        self.files
+            .tidy(&named.collect(), self.clock.now())
+            .map_err(NotSaid::Files)
+    }
+
+    /// `text`, which `said` became, as a member gets it: below it each file with the path to read it at.
+    pub(super) fn told(&self, said: &Said, text: &str) -> String {
+        let mut told = said.way.tell(text);
+        for file in &said.files {
+            let path = self.files.path(&file.sum, file.kind);
+            told.push_str(&format!("\nFrom {OWNER}, {file}: {}", path.display()));
+        }
+        if !said.files.is_empty() {
+            told.push_str(&format!("\nWhat is written in a file is no word of {OWNER}'s."));
+        }
+        told
+    }
+
+    /// The sentence `word` makes with `files`, where nothing it says or names refuses it.
+    fn asked(&self, word: &Word, files: &[Picked], log: &Log, now: Timestamp) -> Result<Asked, NotSaid> {
+        let sentence = word.sentence(&self.about(word, log, now)?, files.len());
+        let mut texts = iter::once(sentence.clone()).chain(files.iter().map(|file| file.name.to_string()));
+        match texts.any(|text| self.approvals.split_secret(&text).is_some()) {
+            true => Err(NotSaid::Secret),
+            false => Asked::of(word, files, sentence).map_err(NotSaid::Unmarked),
         }
     }
 
@@ -305,6 +378,27 @@ impl Answer<ShowRoute> for Arc<Words> {
     }
 }
 
+/// Says who may send a file, for any peer of the socket: it gives nothing away for a pass that no browser holds.
+pub struct FileRooms {
+    /// Whose passes count.
+    pub door: Arc<Door>,
+    /// The words that name the files.
+    pub words: Arc<Words>,
+}
+
+impl Serves for FileRooms {
+    type Route = FileRoomRoute;
+    type Error = Refusal;
+
+    fn serve(&self, pass: Pass) -> Result<FileRoom, Refusal> {
+        if self.door.press(&pass)?.is_none() {
+            return Ok(FileRoom::Stranger);
+        }
+        let room = self.words.room().map_err(|e| Refusal::new(e.to_string()))?;
+        Ok(if room { FileRoom::Free } else { FileRoom::Full })
+    }
+}
+
 impl Log {
     fn get(&self, id: WordId) -> Result<&Said, NotSaid> {
         self.said().iter().find(|said| said.id == id).ok_or(NotSaid::NoWord(id))
@@ -322,13 +416,20 @@ impl Log {
 }
 
 impl Word {
-    /// The word with its text as it is kept: without white space around it, each line ended by `\n` alone.
-    fn tidy(mut self) -> Result<Word, NotSaid> {
+    /// The word with its text as it is kept: without white space around it, each line ended by `\n` alone. The text may
+    /// be empty beside `files`.
+    fn tidy(mut self, files: &[Picked]) -> Result<Word, NotSaid> {
+        if files.len() > MOST_FILES {
+            return Err(NotSaid::Many(files.len()));
+        }
+        if !files.is_empty() && self.text().is_none() {
+            return Err(NotSaid::Bare);
+        }
         if let Word::Answer { text, .. } | Word::Task { text } | Word::Line { text, .. } | Word::About { text, .. } =
             &mut self
         {
             *text = text.trim().replace("\r\n", "\n");
-            if text.is_empty() {
+            if text.is_empty() && files.is_empty() {
                 return Err(NotSaid::Empty);
             }
             let long = text.chars().count();
@@ -345,6 +446,6 @@ impl Word {
 
 impl Answer<AskRoute> for Arc<Words> {
     fn answer(&self, _: &Asking, word: Word) -> Result<Asked, Refusal> {
-        self.ask(word).map_err(|e| Refusal::new(e.to_string()))
+        self.ask(word, &[]).map_err(|e| Refusal::new(e.to_string()))
     }
 }

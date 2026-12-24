@@ -205,7 +205,7 @@ impl Company<'_> {
         };
         let listener = listening.bind_private()?;
         tracing::info!(host = %site.host, socket = %listening.socket.display(), "co page: listening");
-        let stopped = Server::new(site, self.socket()?.clone()).serve(&listener);
+        let stopped = Server::new(site, self.socket()?.clone(), self.owners_files()?).serve(&listener);
         Err(refused(&format!("{}: {stopped}", listening.socket.display())))
     }
 }

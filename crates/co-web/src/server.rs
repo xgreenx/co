@@ -1,5 +1,6 @@
 //! The server: it takes each connection of its socket and answers the one request on it.
 
+use std::fs::File;
 use std::io;
 use std::mem;
 use std::os::unix::net::{UnixListener, UnixStream};
@@ -8,13 +9,14 @@ use std::time::{Duration, Instant};
 
 use co_core::Site;
 use co_core::daemon::Daemon;
+use co_messages::files::{Files, LARGEST, MOST, Stored};
 use co_messages::word::LONGEST;
 use co_watch::request::{Bodies, Connection, RequestError, RequestHead};
 use co_watch::slots::Slots;
 
-use crate::answer::Answer;
+use crate::answer::{Answer, file_head};
 use crate::door::{Door, PAGE};
-use crate::files::File;
+use crate::files::File as PageFile;
 use crate::question::{NoAnswer, Question, Shared};
 use crate::site::Admits as _;
 
@@ -24,14 +26,22 @@ pub const CONNECTIONS: usize = 16;
 const HEAD_MAX: usize = 8 * 1024;
 /// The largest body read on the way to the door, where any browser may knock.
 const BODY_MAX: usize = 1024;
-/// The largest press read: the owner's longest text, whose letters take up to 4 bytes each, and the fields around it.
-const PRESS_MAX: usize = 4 * LONGEST + BODY_MAX;
+/// The largest press read: the owner's longest text, whose letters take up to 4 bytes each, the sum and name of each file
+/// with it, and the fields around them.
+const PRESS_MAX: usize = 4 * LONGEST + MOST * 1024 + BODY_MAX;
 /// Where the daemon's routes stand among the paths.
 const ANSWERS: &str = "/answers/";
 /// How long a connection has to send its head.
 const HEAD_DEADLINE: Duration = Duration::from_secs(5);
 /// How long an answer may take to write, over a slow phone too.
 const ANSWER_DEADLINE: Duration = Duration::from_secs(30);
+
+/// How many files arrive at once.
+const UPLOADS: usize = 2;
+/// How long a file may take, to come or to go, over a slow phone too.
+const FILE_DEADLINE: Duration = Duration::from_secs(600);
+/// Where a browser sends a file, and below it each one by its sum.
+const FILES: &str = "/files";
 
 /// The server of the owner's page.
 pub struct Server<D> {
@@ -40,17 +50,35 @@ pub struct Server<D> {
     slots: Slots,
     daemon: D,
     shared: Shared,
+    files: Files,
+    /// The files that arrive.
+    uploads: Slots,
+}
+
+/// What a request gets.
+enum Takes {
+    Answer(Answer),
+    /// A file of the owner's, read as it goes out.
+    File(Stored, File),
+}
+
+impl From<Answer> for Takes {
+    fn from(answer: Answer) -> Takes {
+        Takes::Answer(answer)
+    }
 }
 
 impl<D: Daemon + Sync> Server<D> {
-    /// The server of the page at `site`, which asks `daemon`.
-    pub fn new(site: Site, daemon: D) -> Server<D> {
+    /// The server of the page at `site`, which asks `daemon` and keeps what the owner sends in `files`.
+    pub fn new(site: Site, daemon: D, files: Files) -> Server<D> {
         Server {
             site,
             bodies: Bodies::new(CONNECTIONS * PRESS_MAX),
             slots: Slots::new(CONNECTIONS),
             daemon,
             shared: Shared::default(),
+            files,
+            uploads: Slots::new(UPLOADS),
         }
     }
 
@@ -78,28 +106,103 @@ impl<D: Daemon + Sync> Server<D> {
         let mut connection = Connection::new(stream, Instant::now() + HEAD_DEADLINE);
         let answer = self.take(&mut connection).unwrap_or_else(|reason| {
             tracing::debug!(%reason, "co web: refused a request");
-            Answer::BadRequest
+            Takes::Answer(Answer::BadRequest)
         });
-        if let Err(error) = connection.answer(&answer.bytes(), Instant::now() + ANSWER_DEADLINE) {
+        let sent = match answer {
+            Takes::Answer(answer) => connection.answer(&answer.bytes(), Instant::now() + ANSWER_DEADLINE),
+            Takes::File(stored, mut file) => {
+                connection.answer_from(&file_head(&stored), &mut file, Instant::now() + FILE_DEADLINE)
+            }
+        };
+        if let Err(error) = sent {
             tracing::debug!(%error, "co web: an answer was not taken");
         }
     }
 
     /// The answer to the request on `connection`.
-    fn take(&self, connection: &mut Connection<UnixStream>) -> Result<Answer, RequestError> {
+    fn take(&self, connection: &mut Connection<UnixStream>) -> Result<Takes, RequestError> {
         let head = RequestHead::read(connection, HEAD_MAX)?;
         let posts = head.method() == "POST";
         if !posts {
             head.bodiless()?;
         }
         if !self.site.admits(&head)? {
-            return Ok(Answer::Forbidden);
+            return Ok(Answer::Forbidden.into());
         }
-        match head.method() {
-            "GET" => self.get(&head),
-            "POST" if self.site.sent(&head)? => self.post(connection, head),
-            "POST" => Ok(Answer::Forbidden),
-            _ => Ok(Answer::NotFound),
+        let named = head.path().strip_prefix(FILES).and_then(|path| path.strip_prefix('/'));
+        match (head.method(), named) {
+            ("GET", Some(sum)) => self.file(&head, sum),
+            ("GET", None) => self.get(&head).map(Takes::from),
+            ("POST", _) if !self.site.sent(&head)? => Ok(Answer::Forbidden.into()),
+            ("POST", _) if head.path() == FILES => self.receive(connection, &head).map(Takes::from),
+            ("POST", _) => self.post(connection, head).map(Takes::from),
+            _ => Ok(Answer::NotFound.into()),
+        }
+    }
+
+    /// The file with the sum in `named`, for a page of this site in a browser that is let in.
+    fn file(&self, head: &RequestHead, named: &str) -> Result<Takes, RequestError> {
+        if head.one("sec-fetch-site")? != Some("same-origin") {
+            return Ok(Answer::Forbidden.into());
+        }
+        let door = Door {
+            head,
+            daemon: &self.daemon,
+        };
+        if let Some(shut) = door.shut()? {
+            return Ok(shut.into());
+        }
+        let Ok(sum) = named.parse() else {
+            return Ok(Answer::NotFound.into());
+        };
+        let found = self.files.get(&sum).and_then(|stored| {
+            let open = |stored: Stored| Ok((File::open(self.files.path(&stored.sum, stored.kind))?, stored));
+            stored.map(open).transpose()
+        });
+        Ok(match found {
+            Ok(Some((file, stored))) => Takes::File(stored, file),
+            Ok(None) => Answer::NotFound.into(),
+            Err(error) => {
+                tracing::warn!(%sum, %error, "co web: a file does not read");
+                Answer::NotFound.into()
+            }
+        })
+    }
+
+    /// Keeps the file that a page of this site sends, straight to the disk, and answers what it is. The daemon judges the
+    /// browser's pass before the first byte of it is read.
+    fn receive(&self, connection: &mut Connection<UnixStream>, head: &RequestHead) -> Result<Answer, RequestError> {
+        let length = head.length(usize::try_from(LARGEST).unwrap_or(usize::MAX))?;
+        if length == 0 {
+            return Ok(Answer::Without(NoAnswer::Unfit));
+        }
+        let door = Door {
+            head,
+            daemon: &self.daemon,
+        };
+        if let Some(shut) = door.sends()? {
+            return Ok(shut);
+        }
+        let Some(slot) = self.uploads.free() else {
+            return Ok(Answer::Without(NoAnswer::Arriving));
+        };
+        connection.until(Instant::now() + FILE_DEADLINE);
+        let kept = self
+            .files
+            .receive()
+            .map_err(RequestError::Kept)
+            .and_then(|mut incoming| {
+                connection.body_into(&head.rest, length, &mut incoming)?;
+                incoming.keep().map_err(RequestError::Kept)
+            });
+        drop(slot);
+        match kept {
+            Ok(stored) => Ok(Answer::became(&stored)),
+            Err(RequestError::Kept(error)) => {
+                tracing::warn!(%error, "co web: a file the owner sent was not kept");
+                Ok(Answer::Without(NoAnswer::NotKept))
+            }
+            Err(error) => Err(error),
         }
     }
 
@@ -122,7 +225,7 @@ impl<D: Daemon + Sync> Server<D> {
                 },
                 path => path,
             };
-            return Ok(File::at(path).map_or(Answer::NotFound, Answer::File));
+            return Ok(PageFile::at(path).map_or(Answer::NotFound, Answer::File));
         };
         if head.one("sec-fetch-site")?.is_some_and(|site| site != "same-origin") {
             return Ok(Answer::Forbidden);

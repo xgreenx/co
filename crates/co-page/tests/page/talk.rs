@@ -10,7 +10,7 @@ use co_messages::awaited::Item;
 use co_messages::messages::mailroom::{History, Mailroom};
 use co_messages::messages::record::{Awaited, AwaitedDone, Ending, MessageId, Parked, Record, Sent, Until};
 use co_messages::messages::room::Room;
-use co_messages::word::{Came, Company, PauseNotices, Word, WordMail, Words};
+use co_messages::word::{Came, Company, Form, PauseNotices, Word, WordMail, Words};
 use co_page::talk::{Ask, Entry, Settled, Talk, TalkRoute, TaskTalk, What, WordReader};
 use co_store::store::Store;
 
@@ -105,13 +105,17 @@ impl Said {
 
     /// Writes `word` down as the word `n` from a browser of its own, without sending it.
     fn say(&self, n: u32, word: Word) -> WordId {
-        let mark = self.mail.words.ask(word.clone()).expect("a sentence").mark;
-        let form = format!("{n:032x}").parse().expect("a form's number");
+        let form = Form {
+            form: format!("{n:032x}").parse().expect("a form's number"),
+            mark: self.mail.words.ask(word.clone(), &[]).expect("a sentence").mark,
+            files: Vec::new(),
+            word,
+        };
         let came = Came {
             browser: &format!("browser {n}"),
             way: Way::Inside,
         };
-        self.mail.words.say(came, form, &mark, word).expect("a word");
+        self.mail.words.say(came, form).expect("a word");
         WordId::after(n - 1)
     }
 

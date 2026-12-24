@@ -30,6 +30,8 @@ nix.workspace = true
 p256.workspace = true
 # percent-encoding: what goes to a provider in an address or a form.
 percent-encoding.workspace = true
+# rustix: how much space the disk has left for the owner's files.
+rustix.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 sha2.workspace = true

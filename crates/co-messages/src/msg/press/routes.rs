@@ -87,7 +87,7 @@ impl Presses {
     /// Writes down what `sent` of `browser` asks for and starts it.
     fn take(&self, browser: &Browser, sent: &Sent) -> Result<Became, NotPressed> {
         let (begun, list) = match sent {
-            Sent::Ask { word } => return Ok(Became::Word(self.words.ask(word))),
+            Sent::Ask { word, files } => return Ok(Became::Word(self.words.ask(word, files))),
             Sent::Word(form) => {
                 let came = Came {
                     browser: &browser.name.to_string(),

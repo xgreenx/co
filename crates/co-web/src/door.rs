@@ -7,6 +7,7 @@ use co_core::At;
 use co_core::daemon::{self, Daemon};
 use co_messages::door::{BrowserLabel, EnterRoute, Entered, Knock, KnockRoute, Knocked, Look, LookRoute, Pass};
 use co_messages::msg::press::routes::{FromBrowser, PressRoute};
+use co_messages::word::{FileRoom, FileRoomRoute};
 use co_watch::request::{RequestError, RequestHead};
 use serde::{Deserialize, Serialize};
 
@@ -163,6 +164,20 @@ impl Door<'_> {
         }
     }
 
+    /// What a browser gets that may not send a file now; none for one that may.
+    pub(crate) fn sends(&self) -> Result<Option<Answer>, RequestError> {
+        let pass = self.head.one(PRESS_PASS)?.unwrap_or_default();
+        let Ok(pass) = Pass::try_from(pass.to_owned()) else {
+            return Ok(Some(Answer::Forbidden));
+        };
+        Ok(match daemon::ask::<FileRoomRoute>(self.daemon, &pass, DEADLINE) {
+            Ok(FileRoom::Free) => None,
+            Ok(FileRoom::Full) => Some(Answer::Without(NoAnswer::NoRoom)),
+            Ok(FileRoom::Stranger) => Some(Answer::Forbidden),
+            Err(unanswered) => Some(Answer::Without(NoAnswer::from(&unanswered))),
+        })
+    }
+
     /// Hands on what the owner pressed, and answers where that stands then. The daemon says whether the pass is good.
     pub(crate) fn press(&self, body: &[u8]) -> Result<Answer, RequestError> {
         let pass = self.head.one(PRESS_PASS)?.unwrap_or_default();
@@ -174,7 +189,7 @@ impl Door<'_> {
         };
         let became = daemon::ask::<PressRoute>(self.daemon, &FromBrowser { pass, sent }, GITHUB_DEADLINE);
         Ok(match became {
-            Ok(Some(became)) => Answer::pressed(&became),
+            Ok(Some(became)) => Answer::became(&became),
             Ok(None) => Answer::Forbidden,
             Err(unanswered) => {
                 tracing::debug!(%unanswered, "co web: a press has no answer");

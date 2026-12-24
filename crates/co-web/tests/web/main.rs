@@ -15,9 +15,10 @@ use co_core::{PageLook, Site};
 use co_messages::button::{Sent, Stand};
 use co_messages::door::{EnterRoute, Entered, Knock, KnockRoute, Knocked, Look, LookRoute, Pass};
 use co_messages::envelope::Seq;
+use co_messages::files::{FileKind, Files, LARGEST, Stored};
 use co_messages::msg::press::routes::{Became, FromBrowser, PressRoute};
 use co_messages::traffic::{Moves, Start, TrafficRoute};
-use co_messages::word::LONGEST;
+use co_messages::word::{FileRoom, FileRoomRoute, LONGEST};
 use co_page::day::{Ask, Day, DayRoute};
 use co_page::decisions::{self, Decisions, DecisionsRoute};
 use co_page::follow::{Follow, FollowRoute, Followed, Marks};
@@ -209,7 +210,7 @@ fn cookie() -> String {
 /// A server on a socket of its own, until the test ends.
 struct Page {
     socket: PathBuf,
-    _folder: TempDir,
+    folder: TempDir,
 }
 
 /// What the server answered.
@@ -237,11 +238,9 @@ impl Page {
             outside: "Proxy-Outside".parse().expect("a header"),
             sign_in: None,
         };
-        thread::spawn(move || Server::new(site, company).serve(&listener));
-        Page {
-            socket,
-            _folder: folder,
-        }
+        let files = Files::beside(folder.path());
+        thread::spawn(move || Server::new(site, company, files).serve(&listener));
+        Page { socket, folder }
     }
 
     /// The answer to `request`, sent as it stands.
@@ -1131,4 +1130,145 @@ fn an_ask_that_panics_gives_its_place_back() {
         assert_eq!(lost, "");
     }
     assert_eq!(page.get("/answers/page.follow").status, "HTTP/1.1 200 OK");
+}
+
+/// The headers of a page of this site that sends a file with the pass for presses.
+fn sends() -> String {
+    format!("{}Press-Pass: {}\r\n", cookie(), "c".repeat(64))
+}
+
+impl Page {
+    /// A page whose daemon answers `room` to each file, and that daemon.
+    fn with_room(room: FileRoom) -> (Page, Company) {
+        let company = Company::default().replies::<FileRoomRoute>(&Reply::Answer(room));
+        (Page::of(company.clone()), company)
+    }
+
+    /// The names of the files kept.
+    fn kept(&self) -> Vec<String> {
+        let Ok(listed) = std::fs::read_dir(self.folder.path().join("files")) else {
+            return Vec::new();
+        };
+        let name = |entry: std::fs::DirEntry| entry.file_name().into_string().expect("a name");
+        listed.map(|entry| name(entry.expect("an entry"))).collect()
+    }
+
+    /// Stores the file `body`.
+    fn store(&self, body: &str) -> Stored {
+        let answer = self.post("/files", &sends(), body);
+        assert_eq!(answer.status, "HTTP/1.1 200 OK");
+        serde_json::from_str(&answer.body).expect("what it is")
+    }
+
+    /// What the page gets for the file `sum`, asked for as `from` says.
+    fn file(&self, sum: &str, from: &str) -> Answered {
+        self.send(&format!(
+            "GET /files/{sum} HTTP/1.1\r\n{OWNER}{}Sec-Fetch-Site: {from}\r\n\r\n",
+            cookie()
+        ))
+    }
+}
+
+/// Breaks: give a file the page's own policy, and one that holds a program runs as the page; or name its type by
+/// anything but its bytes.
+#[test]
+fn a_file_comes_back_as_what_it_is_and_may_do_nothing() {
+    let (page, _) = Page::with_room(FileRoom::Free);
+    let html = "<script>alert(1)</script>";
+    let text = page.store(html);
+    assert_eq!((text.kind, text.size), (FileKind::Text, 25));
+    let other = page.store("\u{1}");
+    for (stored, kind, saved, body) in [
+        (&text, "text/plain; charset=utf-8", None, html),
+        (&other, "application/octet-stream", Some("attachment"), "\u{1}"),
+    ] {
+        let answer = page.file(&stored.sum.to_string(), "same-origin");
+        assert_eq!(
+            (answer.status.as_str(), answer.body.as_str()),
+            ("HTTP/1.1 200 OK", body)
+        );
+        assert_eq!(answer.headers["Content-Type"], kind);
+        assert_eq!(answer.headers.get("Content-Disposition").map(String::as_str), saved);
+        let policy = "sandbox; default-src 'none'; frame-ancestors 'none'";
+        assert_eq!(answer.headers["Content-Security-Policy"], policy);
+        assert_eq!(answer.headers["X-Content-Type-Options"], "nosniff");
+        assert_eq!(answer.headers["Cache-Control"], "no-store");
+    }
+}
+
+/// Breaks: give a file to another site's page, to a browser that is not let in, or for a name that is no sum.
+#[test]
+fn a_file_goes_to_this_page_in_a_browser_that_is_let_in_alone() {
+    let (page, company) = Page::with_room(FileRoom::Free);
+    let sum = page.store("a note").sum.to_string();
+    for (name, from, status) in [
+        (sum.as_str(), "cross-site", "403 Forbidden"),
+        (&sum, "none", "403 Forbidden"),
+        ("../../words.jsonl", "same-origin", "404 Not Found"),
+        (&"a".repeat(64), "same-origin", "404 Not Found"),
+    ] {
+        assert_eq!(
+            page.file(name, from).status,
+            format!("HTTP/1.1 {status}"),
+            "{name} {from}"
+        );
+    }
+    company.door.shut();
+    assert_eq!(page.file(&sum, "same-origin").status, "HTTP/1.1 403 Forbidden");
+}
+
+/// Break: read the body first. It never comes here, so a server that waits for it gives no answer.
+#[test]
+fn a_file_is_judged_before_its_first_byte() {
+    let own = "Origin: https://page.test\r\nSec-Fetch-Site: same-origin\r\n";
+    let largest = LARGEST.to_string();
+    let over = (LARGEST + 1).to_string();
+    for (room, headers, length, status) in [
+        (
+            FileRoom::Stranger,
+            format!("{own}{}", sends()),
+            &largest,
+            "403 Forbidden",
+        ),
+        (
+            FileRoom::Full,
+            format!("{own}{}", sends()),
+            &largest,
+            "507 Insufficient Storage",
+        ),
+        (FileRoom::Free, format!("{own}{}", cookie()), &largest, "403 Forbidden"),
+        (FileRoom::Free, sends(), &largest, "403 Forbidden"),
+        (FileRoom::Free, format!("{own}{}", sends()), &over, "400 Bad Request"),
+        (
+            FileRoom::Free,
+            format!("{own}{}", sends()),
+            &"0".to_owned(),
+            "400 Bad Request",
+        ),
+    ] {
+        let (page, _) = Page::with_room(room);
+        let answer = page.send(&format!(
+            "POST /files HTTP/1.1\r\n{OWNER}{headers}Content-Length: {length}\r\n\r\n"
+        ));
+        assert_eq!(answer.status, format!("HTTP/1.1 {status}"), "{room:?} {length}");
+        assert_eq!(page.kept(), Vec::<String>::new());
+    }
+}
+
+/// Break: take a file that stops halfway for a whole one.
+#[test]
+fn a_file_that_stops_halfway_leaves_nothing() {
+    let (page, _) = Page::with_room(FileRoom::Free);
+    let mut stream = UnixStream::connect(&page.socket).expect("a connection");
+    let head = format!(
+        "POST /files HTTP/1.1\r\n{OWNER}Origin: https://page.test\r\nSec-Fetch-Site: same-origin\r\n{}\
+         Content-Length: 10\r\n\r\nhalf",
+        sends()
+    );
+    stream.write_all(head.as_bytes()).expect("the request is sent");
+    stream.shutdown(std::net::Shutdown::Write).expect("it stops");
+    let mut answer = String::new();
+    stream.read_to_string(&mut answer).expect("the answer");
+    assert!(answer.starts_with("HTTP/1.1 400 Bad Request"), "{answer}");
+    assert_eq!(page.kept(), Vec::<String>::new());
 }

@@ -10,6 +10,8 @@ use serde::{Deserialize, Deserializer, Serialize};
 use thiserror::Error;
 
 use crate::button::Mark;
+use crate::door::Pass;
+use crate::files::{Attached, Picked};
 
 mod change;
 mod log;
@@ -20,7 +22,7 @@ mod tell;
 pub use change::{Applied, Changes, NotChanged};
 pub use log::LogError;
 pub use mail::WordMail;
-pub use said::{Came, Company, LONGEST, NotSaid, Words};
+pub use said::{Came, Company, FileRooms, LONGEST, NotSaid, Words};
 pub use tell::PauseNotices;
 
 /// What the owner says with a form of the page.
@@ -120,9 +122,14 @@ impl Word {
         Lenient::deserialize(deserializer).map(Lenient::into_option)
     }
 
-    /// What the owner typed; none where the form alone makes the sentence. Only this is ever quoted as the owner's own
-    /// text.
+    /// What the owner typed; none where the form alone makes the sentence, or files came without a text. Only this is
+    /// ever quoted as the owner's own text.
     pub fn typed(&self) -> Option<&str> {
+        self.text().filter(|text| !text.is_empty())
+    }
+
+    /// The text of a form that has one, empty where files came alone.
+    fn text(&self) -> Option<&str> {
         match self {
             Word::Answer { text, .. } | Word::Task { text } | Word::Line { text, .. } | Word::About { text, .. } => {
                 Some(text)
@@ -185,13 +192,14 @@ impl Word {
     }
 
     /// The sentence it makes. `about` is what it answers or takes back, in words: the item's question, or the sentence of
-    /// the word that [`Word::Undo`] names.
-    fn sentence(&self, about: &str) -> String {
+    /// the word that [`Word::Undo`] names. `files`: how many it carries.
+    fn sentence(&self, about: &str, files: usize) -> String {
+        let written = |text| Written { text, files };
         match self {
-            Word::Answer { item, text, .. } => format!("Item {item}, “{about}”: {text}"),
-            Word::Task { text } => format!("A new task: {text}"),
-            Word::Line { to, text } => format!("To {to}: {text}"),
-            Word::About { task, text } => format!("About {task}: {text}"),
+            Word::Answer { item, text, .. } => format!("Item {item}, “{about}”: {}", written(text)),
+            Word::Task { text } => format!("A new task: {}", written(text)),
+            Word::Line { to, text } => format!("To {to}: {}", written(text)),
+            Word::About { task, text } => format!("About {task}: {}", written(text)),
             Word::Staff { role, more: true } => format!("One more {}.", Kind(role)),
             Word::Staff { role, more: false } => format!("One {} fewer.", Kind(role)),
             Word::Assign { member, task } => format!("{member} goes to {task}."),
@@ -211,6 +219,22 @@ impl Word {
             Word::Quiet { on: true } => "This Mac builds one thing at a time, slowly.".to_owned(),
             Word::Quiet { on: false } => "This Mac builds at full speed.".to_owned(),
             Word::Undo { word } => format!("Take back {word}: {about}"),
+        }
+    }
+}
+
+/// The text of a sentence, or how many files stand for it.
+struct Written<'a> {
+    text: &'a str,
+    files: usize,
+}
+
+impl fmt::Display for Written<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match (self.text, self.files) {
+            ("", 1) => f.write_str("a file"),
+            ("", files) => write!(f, "{files} files"),
+            (text, _) => f.write_str(text),
         }
     }
 }
@@ -297,6 +321,9 @@ pub struct Said {
     /// The form's fields; none for a form that a later `co` wrote.
     #[serde(default, deserialize_with = "Word::known")]
     pub word: Option<Word>,
+    /// The files the owner sent with it.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub files: Vec<Attached>,
 }
 
 impl Said {
@@ -379,14 +406,14 @@ impl From<NoQuote> for Refusal {
 pub struct Asked {
     /// The sentence the form makes.
     pub sentence: String,
-    /// The mark of the form and its sentence.
+    /// The mark of the form, its files and its sentence.
     pub mark: Mark,
 }
 
 impl Asked {
-    /// `sentence`, which `word` makes.
-    fn of(word: &Word, sentence: String) -> Result<Asked, serde_json::Error> {
-        let mark = Mark::of(&(word, &sentence))?;
+    /// `sentence`, which `word` makes with `files`.
+    fn of(word: &Word, files: &[Picked], sentence: String) -> Result<Asked, serde_json::Error> {
+        let mark = Mark::of(&(word, files, &sentence))?;
         Ok(Asked { sentence, mark })
     }
 }
@@ -399,6 +426,9 @@ pub struct Form {
     pub form: FormId,
     /// The word.
     pub word: Word,
+    /// The files it carries.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub files: Vec<Picked>,
     /// The mark of the sentence that was read.
     pub mark: Mark,
 }
@@ -431,6 +461,27 @@ impl Route for AskRoute {
     type Ask = Word;
     type Answer = Asked;
     const WRITES: bool = false;
+}
+
+/// `word.file_room`: whether the browser with this pass may send a file now. It deletes the files that waited too long.
+pub struct FileRoomRoute;
+
+/// Whether a browser may send a file.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum FileRoom {
+    /// It may.
+    Free,
+    /// Too many files wait for a word, or the disk is full.
+    Full,
+    /// No browser holds the pass.
+    Stranger,
+}
+
+impl Route for FileRoomRoute {
+    const NAME: &'static str = "word.file_room";
+    type Ask = Pass;
+    type Answer = FileRoom;
 }
 
 /// `word.show`: the owner's word of a number, for any member. No route writes one.

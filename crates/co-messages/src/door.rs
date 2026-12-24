@@ -27,6 +27,7 @@ pub use desk::{
     ProveRoute, ProvenWith, Proves, ProviderButton, ReopenRoute, SignInDesk, SignInStart, SignOut, SignOutRoute,
     SignedInRoute, SignsOut, StartRoute, TakeNewRoute, TakeOffRoute,
 };
+pub(crate) use pass::Random;
 use pass::Salt;
 pub use pass::{BrowserLabel, EntryCode, NotABrowserLabel, NotAPass, NotAnEntryCode, Pass, PassDigest};
 pub use passkey::{Encoded, Made, Passkey, PasskeyError, PasskeyKey, Passkeys, Purpose, Signed, Told};

@@ -12,7 +12,7 @@ use co_messages::door::Pass;
 use co_messages::messages::mailroom::Mailroom;
 use co_messages::msg::buttons::KeptButtons;
 use co_messages::msg::press::routes::{Became, FromBrowser, Presses};
-use co_messages::word::{Asked, Form, Word, Worded};
+use co_messages::word::{Asked, FileRoom, FileRooms, Form, Word, Worded};
 use co_store::roster::{FOLDER as STAFF, Roster};
 use co_store::store::CURRENT;
 
@@ -159,6 +159,7 @@ fn form(asked: &Asked, n: u8, word: Word) -> Sent {
     Sent::Word(Form {
         form: format!("{n:032x}").parse().expect("a form's number"),
         word,
+        files: Vec::new(),
         mark: asked.mark.clone(),
     })
 }
@@ -169,7 +170,10 @@ fn a_word_goes_out_from_the_pass_for_presses_alone() {
     let office = Office::new();
     let (look, press, _) = office.desk.inside("Safari");
     let word = line("me", "is the oven off?");
-    let ask = Sent::Ask { word: word.clone() };
+    let ask = Sent::Ask {
+        word: word.clone(),
+        files: Vec::new(),
+    };
     assert_eq!(office.takes(&look, ask.clone()), None);
     let Some(Became::Word(Worded::Ask(asked))) = office.takes(&press, ask) else {
         panic!("no sentence")
@@ -200,7 +204,7 @@ fn a_word_that_did_not_go_out_goes_with_the_next_look() {
     let office = Office::new();
     let word = line("me", "is the oven off?");
     let words = &office.post.mail.words;
-    let asked = words.ask(word.clone()).expect("a sentence");
+    let asked = words.ask(word.clone(), &[]).expect("a sentence");
     let number = "1".repeat(32).parse().expect("a form's number");
     let said = words
         .say(inside("Safari"), number, &asked.mark, word)
@@ -219,7 +223,7 @@ fn a_stop_from_the_page_stands_in_the_staff_log_before_the_page_says_so() {
     let (_, press, _) = office.desk.inside("Safari");
     let words = &office.post.mail.words;
     let pressed = |number, word: Word| {
-        let asked = words.ask(word.clone()).expect("a sentence");
+        let asked = words.ask(word.clone(), &[]).expect("a sentence");
         office.takes(&press, form(&asked, number, word))
     };
     let log = office.post.tasks.root().join(STAFF).join(CURRENT);
@@ -251,7 +255,7 @@ fn a_stop_from_the_page_stands_in_the_staff_log_before_the_page_says_so() {
 fn a_pause_stands_in_the_task_before_the_page_says_so() {
     let office = Office::new();
     let (_, press, _) = office.desk.inside("Safari");
-    let asked = office.post.mail.words.ask(pause()).expect("a sentence");
+    let asked = office.post.mail.words.ask(pause(), &[]).expect("a sentence");
     let said = office.takes(&press, form(&asked, 1, pause()));
     let Some(Became::Word(Worded::Said { id, undoable: true, .. })) = said else {
         panic!("not said: {said:?}")
@@ -290,7 +294,7 @@ fn a_word_that_changes_nothing_is_refused_and_the_managers_hear_why() {
 
     let (_, press, _) = office.desk.inside("Safari");
     let undo = Word::Undo { word: first.id };
-    let asked = words.ask(undo.clone()).expect("a sentence");
+    let asked = words.ask(undo.clone(), &[]).expect("a sentence");
     let became = office.takes(&press, form(&asked, 3, undo));
     let Some(Became::Word(Worded::Refused(why))) = became else {
         panic!("not refused: {became:?}")
@@ -328,7 +332,13 @@ fn a_refused_word_says_why_and_repeats_nothing_typed() {
     let office = Office::new();
     let (_, press, _) = office.desk.inside("Safari");
     let word = line("me", &"a".repeat(4_001));
-    let became = office.takes(&press, Sent::Ask { word });
+    let became = office.takes(
+        &press,
+        Sent::Ask {
+            word,
+            files: Vec::new(),
+        },
+    );
     let why = "a text of 4001 characters: at most 4000 fit".to_owned();
     assert_eq!(became, Some(Became::Word(Worded::Refused(why))));
 }
@@ -355,4 +365,20 @@ fn a_word_and_its_answers_have_the_page_s_shape() {
         assert!(matches!(read, Became::Word(_)), "{read:?}");
         assert_eq!(serde_json::to_string(&read).expect("its line"), became);
     }
+}
+
+/// Break: judge the pass that looks, and whoever reads the cookie fills the disk.
+#[test]
+fn only_the_pass_for_presses_sends_files() {
+    let office = Office::new();
+    let (look, press, _) = office.desk.inside("Safari");
+    let rooms = FileRooms {
+        door: office.desk.door.clone(),
+        words: Arc::clone(&office.post.mail.words),
+    };
+    let made_up = "a".repeat(64).try_into().expect("a pass");
+    for pass in [look, made_up] {
+        assert_eq!(rooms.serve(pass).expect("an answer"), FileRoom::Stranger);
+    }
+    assert_eq!(rooms.serve(press).expect("an answer"), FileRoom::Free);
 }

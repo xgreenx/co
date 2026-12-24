@@ -10,6 +10,7 @@ use co_core::daemon::{Route, Serves};
 use co_core::{At, Build, Clock, DecisionId, Line, MemberName, Passage, Refusal, Repo, Screens, TaskId, WordId};
 use co_ledger::Day;
 use co_ledger::decisions::{Decision, Ledger, Saying};
+use co_messages::files::Attached;
 use co_messages::members::KeptStaff;
 use co_messages::messages::mailroom::MailroomError;
 use co_messages::messages::record::{Sent, Until};
@@ -86,6 +87,9 @@ pub enum What {
         id: WordId,
         /// What the owner typed; the form's sentence where nothing was typed.
         text: Passage,
+        /// The files that came with it.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        files: Vec<Attached>,
         /// The task it stands in; none for one of no task.
         task: Option<TaskId>,
         /// Who got it as a message; empty until it goes out.
@@ -261,6 +265,7 @@ impl TaskTalk {
                 let what = What::Word {
                     id: said.id,
                     text,
+                    files: said.files.clone(),
                     task: judge.task.cloned(),
                     readers: self.readers(said, judge)?,
                     settled,
@@ -324,8 +329,12 @@ struct Judge<'j> {
 }
 
 impl Judge<'_> {
-    /// What the owner typed as `said`, or the sentence of a form without text.
+    /// What the owner typed as `said`, or the sentence of a form without text; none where a file's name may not show
+    /// either.
     fn word(&self, said: &Said) -> Option<Passage> {
+        for file in &said.files {
+            self.passage(&file.name.to_string(), &[], self.repos)?;
+        }
         self.passage(said.typed().unwrap_or(&said.sentence), &[&said.sentence], self.repos)
     }
 

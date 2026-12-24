@@ -1,13 +1,16 @@
 //! The owner's words: the sentence each form makes, what is refused before anything is written, and the log that alone
 //! proves one.
 
-use std::fs;
+use std::fs::{self, File};
+use std::io::Write as _;
 use std::path::Path;
 use std::sync::{Arc, Mutex};
 
 use co_core::{At, Build, Clock, Config, MemberName, Orbit, Refusal, TaskId, Way, WordId};
 use co_messages::awaited::Item;
-use co_messages::word::{Came, Company, FormId, NotSaid, Said, Word, Words};
+use co_messages::button::Mark;
+use co_messages::files::{FileKind, Files, MOST, Picked};
+use co_messages::word::{Came, Company, Form, FormId, NotSaid, Said, Word, Words};
 use jiff::{SignedDuration, Timestamp};
 use tempfile::TempDir;
 
@@ -113,8 +116,18 @@ pub(crate) trait Press {
 
 impl Press for Words {
     fn press(&self, browser: &str, form: u8, word: Word) -> Result<Said, NotSaid> {
-        let asked = self.ask(word.clone())?;
-        self.say(inside(browser), self::form(form), &asked.mark, word)
+        let asked = self.ask(word.clone(), &[])?;
+        self.say(inside(browser), sent(form, asked.mark, word))
+    }
+}
+
+/// `word` with the form `n`, read as `mark` says.
+pub(crate) fn sent(n: u8, mark: Mark, word: Word) -> Form {
+    Form {
+        form: form(n),
+        word,
+        files: Vec::new(),
+        mark,
     }
 }
 
@@ -273,18 +286,21 @@ fn only_what_the_owner_typed_is_quoted_as_typed() {
 fn the_same_form_sent_twice_is_written_once() {
     let desk = Desk::open();
     let blue = || answer("Which colour?", "Blue.");
-    let read = desk.words.ask(blue()).expect("a sentence").mark;
-    let first = desk.words.say(inside(SAFARI), form(1), &read, blue()).expect("written");
+    let read = desk.words.ask(blue(), &[]).expect("a sentence").mark;
+    let first = desk
+        .words
+        .say(inside(SAFARI), sent(1, read.clone(), blue()))
+        .expect("written");
     *desk.studio.item.lock().expect("the item") = None;
     for words in [&desk.words, &desk.again()] {
         let again = words
-            .say(inside(SAFARI), form(1), &read, blue())
+            .say(inside(SAFARI), sent(1, read.clone(), blue()))
             .expect("the same word");
         assert_eq!(again, first);
     }
     assert_eq!(desk.log().lines().count(), 1);
     for (browser, word) in [(SAFARI, line("Something else.")), ("a phone, Safari", blue())] {
-        let other = desk.words.say(inside(browser), form(1), &read, word);
+        let other = desk.words.say(inside(browser), sent(1, read.clone(), word));
         assert!(matches!(other, Err(NotSaid::Sent(sent)) if sent == first.id));
     }
 }
@@ -293,15 +309,17 @@ fn the_same_form_sent_twice_is_written_once() {
 #[test]
 fn a_word_goes_only_as_the_owner_read_it() {
     let desk = Desk::open();
-    let read = desk.words.ask(line(" Look here. ")).expect("a sentence");
+    let read = desk.words.ask(line(" Look here. "), &[]).expect("a sentence");
     assert_eq!(read.sentence, "To ada: Look here.");
-    let other = desk.words.say(inside(SAFARI), form(1), &read.mark, line("Look there."));
+    let other = desk
+        .words
+        .say(inside(SAFARI), sent(1, read.mark.clone(), line("Look there.")));
     assert!(matches!(other, Err(NotSaid::Reworded)));
-    let stop = desk.words.say(inside(SAFARI), form(1), &read.mark, Word::Stop);
+    let stop = desk.words.say(inside(SAFARI), sent(1, read.mark.clone(), Word::Stop));
     assert!(matches!(stop, Err(NotSaid::Reworded)));
     assert_eq!(desk.log(), "");
     desk.words
-        .say(inside(SAFARI), form(1), &read.mark, line("Look here."))
+        .say(inside(SAFARI), sent(1, read.mark, line("Look here.")))
         .expect("as read");
 }
 
@@ -537,4 +555,115 @@ fn a_sentence_about_a_task_ends_no_hold() {
         sentence.lifts().map_err(|why| why.to_string()),
         Err("W-0001 is about T-0001: only a line to the manager lifts".to_owned())
     );
+}
+
+impl Desk {
+    /// Says `word` with `files`, with the form `n`.
+    fn send(&self, n: u8, word: Word, files: Vec<Picked>) -> Result<Said, NotSaid> {
+        let mark = self.words.ask(word.clone(), &files)?.mark;
+        let form = Form {
+            files,
+            ..sent(n, mark, word)
+        };
+        self.words.say(inside(SAFARI), form)
+    }
+
+    fn files(&self) -> Files {
+        Files::beside(self.folder.path())
+    }
+
+    /// A file of `bytes` that arrived, by the name `name`.
+    fn picked(&self, name: &str, bytes: &[u8]) -> Picked {
+        let files = self.files();
+        let mut incoming = files.receive().expect("a new file");
+        incoming.write_all(bytes).expect("its bytes");
+        Picked {
+            sum: incoming.keep().expect("it is kept").sum,
+            name: name.to_owned().into(),
+        }
+    }
+}
+
+/// Break: take the kind or the size from the page, or keep no file with the word.
+#[test]
+fn a_word_keeps_the_files_it_was_sent_with() {
+    let desk = Desk::open();
+    let note = desk.picked("note.md", b"# Blue");
+    let said = desk.send(1, line("Look here."), vec![note.clone()]).expect("written");
+    assert_eq!(
+        (said.sentence.as_str(), said.typed()),
+        ("To ada: Look here.", Some("Look here."))
+    );
+    let [file] = said.files.as_slice() else {
+        panic!("{:?}", said.files)
+    };
+    assert!(file.is(&note));
+    assert_eq!((file.kind, file.size), (FileKind::Text, 6));
+    assert_eq!(desk.again().get(said.id).expect("the word"), said);
+    let mark = desk.words.ask(line("Look here."), &[]).expect("a sentence").mark;
+    let other = desk.words.say(inside(SAFARI), sent(1, mark, line("Look here.")));
+    assert!(
+        matches!(other, Err(NotSaid::Sent(sent)) if sent == said.id),
+        "{other:?}"
+    );
+}
+
+/// Break: quote the program's "a file" as what the owner typed.
+#[test]
+fn files_without_a_text_are_a_word_that_quotes_nothing() {
+    let desk = Desk::open();
+    let note = desk.picked("note.md", b"# Blue");
+    let one = desk.send(1, line(" "), vec![note.clone()]).expect("written");
+    assert_eq!((one.sentence.as_str(), one.typed()), ("To ada: a file", None));
+    assert!(one.quote().is_err());
+    let two = desk.send(2, line(""), vec![note.clone(), note]).expect("written");
+    assert_eq!(two.sentence, "To ada: 2 files");
+}
+
+/// Break: write the word down first, and it names a file nobody can open.
+#[test]
+fn a_word_whose_files_do_not_go_is_not_written() {
+    let desk = Desk::open();
+    let note = desk.picked("note.md", b"# Blue");
+    let missing = Picked {
+        sum: "a".repeat(64).parse().expect("a sum"),
+        ..note.clone()
+    };
+    let lost = desk.send(1, line("Look."), vec![missing]);
+    assert!(matches!(lost, Err(NotSaid::NoFile(_))), "{lost:?}");
+    let many = desk.send(1, line("Look."), vec![note.clone(); MOST + 1]);
+    assert!(matches!(many, Err(NotSaid::Many(11))), "{many:?}");
+    let bare = desk.send(1, Word::Stop, vec![note]);
+    assert!(matches!(bare, Err(NotSaid::Bare)), "{bare:?}");
+    assert_eq!(desk.log(), "");
+}
+
+/// Break: delete by age alone, and a file the owner sent is gone a day later.
+#[test]
+fn a_file_no_word_names_goes_after_a_day() {
+    let desk = Desk::open();
+    let (sent, left) = (desk.picked("sent.txt", b"sent"), desk.picked("left.txt", b"left"));
+    desk.send(1, line("Look."), vec![sent.clone()]).expect("written");
+    let half = desk.folder.path().join("files/00.part");
+    fs::write(&half, "half").expect("a file cut short");
+    let age = |hours: i64| {
+        let then = Timestamp::from(at(NOW)) - SignedDuration::from_hours(hours);
+        for entry in fs::read_dir(desk.folder.path().join("files")).expect("the files") {
+            let file = File::options()
+                .append(true)
+                .open(entry.expect("a file").path())
+                .expect("it opens");
+            file.set_modified(then.into()).expect("its time");
+        }
+    };
+    let held = |picked: &Picked| desk.files().get(&picked.sum).expect("the folder reads").is_some();
+    age(0);
+    assert!(desk.words.room().expect("the files read"));
+    assert!(held(&sent) && held(&left) && half.exists());
+    age(2);
+    desk.words.room().expect("the files read");
+    assert!(held(&left) && !half.exists());
+    age(25);
+    desk.words.room().expect("the files read");
+    assert!(held(&sent) && !held(&left));
 }

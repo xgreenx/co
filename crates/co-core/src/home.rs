@@ -105,6 +105,11 @@ impl Home {
         self.0.join(".local").join("state").join("co").join(id.as_str())
     }
 
+    /// The folder of the owner's words for the store `id`, with the files that came with them.
+    pub fn words_dir(&self, id: &StoreId) -> PathBuf {
+        self.state_dir(id).join("words")
+    }
+
     /// The page's secret at each provider that vouches for the owner's accounts, in a file of the provider's name.
     pub fn provider_secrets(&self) -> PathBuf {
         self.0.join(".config").join("co").join("page")

@@ -648,6 +648,13 @@ impl<'a> Company<'a> {
         Ok(home.page_socket(&id))
     }
 
+    /// The files the owner sent on the page of this store.
+    pub(crate) fn owners_files(&self) -> Result<Files, Refusal> {
+        let (id, kind) = self.served()?;
+        let home = kind.home().map_err(NoSocket::NoHome)?;
+        Ok(Files::beside(&home.words_dir(&id)))
+    }
+
     /// The caller's open items, as the daemon names them.
     pub fn queue(&self) -> Result<Vec<Item>, Refusal> {
         daemon::ask::<OpenRoute>(self.daemon()?, &(), QUEUE_DEADLINE)
