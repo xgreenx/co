@@ -29,7 +29,7 @@ function time({ stands, started, ended, ends }) {
     return stands.how === 'success' ? took : ['failed', took && `after ${took}`].filter(Boolean).join(' ')
   }
   const left = ends ? Date.parse(ends) - Date.now() : 0
-  return left > 0 ? `about ${lasted(Math.max(left, MINUTE))} left` : ''
+  return ends ? `about ${lasted(Math.max(left, MINUTE))} left` : ''
 }
 
 /** Its sign: `done`, `failed`, `goes` or `next`. @param {DeployStep | undefined} step */
@@ -52,7 +52,6 @@ function entry(step) {
 function road({ steps, of }) {
   const many = Math.max(steps.length, of ?? 0) > NAMED
   const all = el('ol', many ? 'road many' : 'road', ...steps.map(entry))
-  for (let n = steps.length; n < (of ?? 0); n++) all.append(entry(undefined))
   return all
 }
 
