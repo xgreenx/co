@@ -15,6 +15,7 @@ test = false
 
 [dependencies]
 co-core.workspace = true
+co-docker.workspace = true
 co-github.workspace = true
 co-ledger.workspace = true
 co-messages.workspace = true
@@ -23,7 +24,7 @@ co-reader.workspace = true
 co-run.workspace = true
 co-session.workspace = true
 co-store.workspace = true
-# co-sys: the space a file has for itself; the notification macOS posts at a change of the power.
+# co-sys: the space a file has for itself and a disk has free; the notification macOS posts at a change of the power.
 co-sys.workspace = true
 co-usage.workspace = true
 # hex: the webhook secret and `X-Hub-Signature-256`, both hex.
@@ -42,7 +43,7 @@ lru.workspace = true
 percent-encoding.workspace = true
 # regex: a failed job's log lines, stripped of their timestamps and colour codes, and digit runs masked in its alert.
 regex.workspace = true
-# rustix: a disk's free space; inotify and pidfds on Linux.
+# rustix: inotify, pidfds and a timerfd on Linux.
 rustix.workspace = true
 serde.workspace = true
 serde_json.workspace = true
@@ -55,6 +56,8 @@ tracing.workspace = true
 [target.'cfg(target_os = "macos")'.dependencies]
 # kqueue: the watcher sleeps until a file it reads changes or a member's process exits (EVFILT_VNODE, EVFILT_PROC).
 kqueue.workspace = true
+# nix: a timer by the wall clock (EVFILT_TIMER with NOTE_ABSOLUTE), which kqueue's crate gives no time.
+nix.workspace = true
 
 [dev-dependencies]
 co-fixtures = { workspace = true, features = ["test-helpers"] }

@@ -18,6 +18,7 @@ mod day;
 pub mod deadline;
 pub mod deploys;
 pub mod diskspace;
+pub mod dockerkeep;
 pub mod drillwatch;
 pub mod duerows;
 pub mod duty;

@@ -25,11 +25,8 @@ impl Reader {
     /// The open blockers of `task`, in the order raised. One is missing where any text of it, or its member's name, names
     /// what the page never shows.
     pub(super) fn blockers(&self, task: &Task, repos: &[Repo]) -> Vec<OpenBlocker> {
-        let open = task
-            .blockers
-            .iter()
-            .filter(|(id, _)| !task.resolutions.contains_key(*id));
-        open.filter_map(|(_, raised)| {
+        let open = task.open_blockers().into_iter();
+        open.filter_map(|raised| {
             let blocker = &raised.body;
             let by = self.member(&raised.session);
             let texts = [task.id.as_str()].into_iter().chain(blocker.texts());

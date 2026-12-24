@@ -316,6 +316,19 @@ fn a_long_backlog_goes_in_parts() {
     assert_eq!(main.origin(), main.heads());
 }
 
+/// Break: send the whole branch while origin has none of it yet.
+#[test]
+fn a_long_first_push_goes_in_parts() {
+    let main = Main::open();
+    let store = main.store();
+    Main::write(&store, "{}");
+    main.write_behind(AT_ONCE);
+    let mut publisher = Publisher::new(&store, main.login());
+    let held = publisher.lock().expect("the lock").expect("free");
+    assert_eq!(publisher.turn(&held).expect("a turn"), Push::Pushed);
+    assert_eq!(main.origin_count(), AT_ONCE);
+}
+
 #[test]
 fn a_write_while_the_publisher_lets_go_is_pushed_by_it() {
     let main = Main::open();

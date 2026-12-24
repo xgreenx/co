@@ -12,7 +12,7 @@ use tempfile::NamedTempFile;
 use thiserror::Error;
 
 use crate::asks::Answerer;
-use crate::session::{Heard, TOOLS, input, served};
+use crate::session::{Bounds, Heard, input, served};
 use crate::sources::Shelf;
 
 /// The session's system prompt, before the rules of whoever runs it, and its answer's schema.
@@ -257,37 +257,12 @@ impl Answerer {
     /// The command line of a reply, which every process of this user can read: it holds neither the question nor the
     /// key.
     fn replying(&self, asking: &Asking<'_>, servers: &str) -> Vec<String> {
-        let program = self.program.display().to_string();
         let prompt = format!("{PROMPT}\n{}", asking.rules);
-        let dollars = asking.dollars.to_string();
-        [
-            program.as_str(),
-            "-p",
-            "--bare",
-            "--model",
-            &self.model,
-            "--system-prompt",
-            prompt.trim_end(),
-            "--tools",
-            "",
-            "--allowedTools",
-            TOOLS,
-            "--setting-sources",
-            "",
-            "--strict-mcp-config",
-            "--mcp-config",
-            servers,
-            "--disable-slash-commands",
-            "--no-session-persistence",
-            "--max-budget-usd",
-            &dollars,
-            "--json-schema",
-            SCHEMA.trim_end(),
-            "--output-format",
-            "stream-json",
-            "--verbose",
-        ]
-        .map(str::to_owned)
-        .to_vec()
+        let bounds = Bounds {
+            schema: SCHEMA,
+            dollars: &asking.dollars.to_string(),
+            looks: Some(servers),
+        };
+        self.paid(prompt.trim_end(), &bounds)
     }
 }

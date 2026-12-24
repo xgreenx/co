@@ -2,19 +2,20 @@
 
 use std::time::Duration;
 
-use co_core::{Command, CommandRunner, Done, Env, RunError};
+use co_core::RunError;
 use serde::{Deserialize, Serialize};
 
-/// How long the giving back may take.
-const DEADLINE: Duration = Duration::from_secs(600);
+use crate::containers::Docker;
+
+/// How long the giving back may take where nothing waits on it.
+pub const UNHURRIED: Duration = Duration::from_secs(600);
 
 /// The image `fstrim` runs from.
-pub(crate) const TRIMMER: &str = "rust@sha256:391b75c3f92c9be38199a8c5b93a4e05394f1b33e288aac99f327706f918a578";
+pub const TRIMMER: &str = "rust@sha256:391b75c3f92c9be38199a8c5b93a4e05394f1b33e288aac99f327706f918a578";
 
 /// `fstrim` over Docker's folder: it tells the disk below which blocks are free, and changes no file. Only an image that
 /// is here already runs, without a network, over a folder it cannot write to, with the one right the call needs.
-const TRIM: [&str; 18] = [
-    "docker",
+const TRIM: [&str; 17] = [
     "run",
     "--rm",
     "--pull=never",
@@ -33,9 +34,6 @@ const TRIM: [&str; 18] = [
     "--verbose",
     "/disk",
 ];
-
-/// The disk Docker keeps its data on.
-pub struct DockerDisk<'a>(pub &'a dyn CommandRunner);
 
 /// What came back from Docker to the machine.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -58,12 +56,11 @@ pub enum TrimError {
     Unread(String),
 }
 
-impl DockerDisk<'_> {
-    /// Gives the machine the space that Docker no longer uses, and answers how many bytes that was.
-    pub fn give_back(&self) -> Result<u64, TrimError> {
-        let argv = TRIM.iter().map(|word| (*word).to_owned());
-        let command = Command::new(argv, DEADLINE).env(Env::current().real());
-        let printed = self.0.run(&command).and_then(Done::checked)?.stdout;
+impl Docker<'_> {
+    /// Gives the machine the space that Docker no longer uses, given up on after `within`, and answers how many bytes
+    /// that was.
+    pub fn give_back(&self, within: Duration) -> Result<u64, TrimError> {
+        let printed = self.call(TRIM.map(str::to_owned), within)?.stdout;
         let printed = String::from_utf8_lossy(&printed);
         // `/disk: 46.9 GiB (50320146432 bytes) trimmed`
         let bytes = printed.split_once('(').and_then(|(_, rest)| rest.split_once(" bytes)"));
