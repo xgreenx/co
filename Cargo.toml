@@ -174,6 +174,14 @@ unused_trait_names = "warn"
 pub_without_shorthand = "warn"
 iter_over_hash_type = "warn"
 non_ascii_literal = "warn"
+match_wild_err_arm = "warn"
+wildcard_imports = "warn"
+ignore_without_reason = "warn"
+tests_outside_test_module = "warn"
+missing_docs_in_private_items = "warn"
+unwrap_in_result = "warn"
+redundant_pub_crate = "warn"
+needless_pass_by_ref_mut = "warn"
 
 [workspace.lints.rust]
 unsafe_code = "forbid"
@@ -187,6 +195,7 @@ single_use_lifetimes = "warn"
 trivial_casts = "warn"
 trivial_numeric_casts = "warn"
 unused_import_braces = "warn"
+redundant_imports = "warn"
 
 # A backtrace names its lines; a debugger sees no variables.
 [profile.dev]

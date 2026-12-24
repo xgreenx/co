@@ -1,9 +1,16 @@
 # A function with more parameters takes a type that holds them.
-too-many-arguments-threshold = 5
+too-many-arguments-threshold = 4
 disallowed-macros = [
     { path = "serde_json::json", reason = "a serde type owns each JSON document" },
 ]
 disallowed-methods = [
+    { path = "core::result::Result::ok", reason = "counted" },
+    { path = "core::result::Result::unwrap_or_default", reason = "counted" },
+    { path = "core::result::Result::is_ok", reason = "counted" },
+    { path = "std::process::Command::output", reason = "counted" },
+    { path = "std::process::Command::status", reason = "counted" },
+    { path = "std::process::Command::spawn", reason = "counted" },
+    { path = "jiff::Timestamp::now", reason = "counted" },
     { path = "std::thread::sleep", reason = "wait on the event that means it happened" },
     { path = "std::thread::yield_now", reason = "wait on the event that means it happened" },
 ]
