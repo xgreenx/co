@@ -21,7 +21,7 @@ use co_core::company::LAUNCHD_PREFIX;
 use co_core::daemon::Unanswered;
 use co_core::{CompanySession, LauncherRecord, MemberName, Pid, ProcessStart};
 use co_messages::envelope::MessageId;
-use co_messages::refused::Refused;
+use co_messages::unaccepted::Unaccepted;
 use co_session::summon::Summon;
 use co_sys::{FileLock, NewSession, OwnFolder as _};
 use jiff::Timestamp;
@@ -328,7 +328,7 @@ impl Sink {
                     drop(connection.take(RING_MAX).read_to_end(&mut Vec::new()));
                 }
                 Err(error) => {
-                    if let Err(error) = Refused::outlast(error) {
+                    if let Err(error) = Unaccepted::outlast(error) {
                         tracing::error!(%error, "co_staff::harness::launcher::Sink::rings: no ring is heard any more");
                         return;
                     }

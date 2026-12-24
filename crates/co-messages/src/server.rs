@@ -15,7 +15,7 @@ use nix::sys::socket::audit_token_t;
 use serde_json::value::RawValue;
 use thiserror::Error;
 
-use crate::refused::Refused;
+use crate::unaccepted::Unaccepted;
 
 /// How much one connection may take of the daemon.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -78,7 +78,7 @@ impl Server {
             let stream = match stream {
                 Ok(stream) => stream,
                 Err(error) => {
-                    Refused::outlast(error)?;
+                    Unaccepted::outlast(error)?;
                     continue;
                 }
             };
