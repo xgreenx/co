@@ -125,7 +125,7 @@ fn a_line_that_only_moves_is_no_change() {
 }
 
 /// Breaks: ask only of a changed line that calls, and the lost limit and the new argument are missed; count each line
-/// that is taken away, and the indented one is found.
+/// that is taken away, and the indented one and the swapped ones are found.
 #[test]
 fn a_call_changes_with_any_line_of_its_statement() {
     let one = [("site-read".to_owned(), 1)];
@@ -149,6 +149,11 @@ fn a_call_changes_with_any_line_of_its_statement() {
     );
     let indented = "@@ -1,3 +1,3 @@\n http.get(\n-  url,\n+    url,\n );\n";
     assert_eq!(calls("src/a.rs", indented, "http.get(\n    url,\n);\n"), []);
+    let up = "@@ -1,4 +1,4 @@\n http.get(url)\n+    .b()\n     .a()\n-    .b()\n     .send();\n";
+    let down = "@@ -1,4 +1,4 @@\n http.get(url)\n-    .a()\n     .b()\n+    .a()\n     .send();\n";
+    let swapped = "http.get(url)\n    .b()\n    .a()\n    .send();\n";
+    assert_eq!(calls("src/a.rs", up, swapped), [], "a line moved up");
+    assert_eq!(calls("src/a.rs", down, swapped), [], "a line moved down");
 }
 
 /// Breaks: leave out the tests' marks, the comments, the declared names or `unless`, and a line more is found.
