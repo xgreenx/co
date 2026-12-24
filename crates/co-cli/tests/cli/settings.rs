@@ -20,7 +20,7 @@ type Outcome = Result<(), Box<dyn Error>>;
 const BUILD: &str = "0123456789abcdef0123456789abcdef01234567";
 
 /// The settings of a company whose checkout is `checkout`.
-fn settings(checkout: &str) -> String {
+pub(crate) fn settings(checkout: &str) -> String {
     format!(
         r#"[company]
 repository = "lin/office"

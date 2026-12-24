@@ -19,8 +19,6 @@ use crate::text::Hex as _;
 const BUILT_IN: &str = include_str!(env!("CO_SETTINGS"));
 /// The folder of tables that belongs to them.
 const BUILT_IN_TABLES: &str = env!("CO_BUILD");
-/// The folder cargo put this build into, such as `target/debug`.
-const OUTPUT: &str = env!("CO_OUTPUT");
 /// The company this program serves.
 static HERE: LazyLock<Result<Here, SettingsError>> = LazyLock::new(|| {
     let program = env::current_exe()
@@ -125,7 +123,9 @@ impl Here {
             }
             Err(source) if source.kind() == io::ErrorKind::NotFound => {
                 let settings = Settings::read(Path::new(env!("CO_SETTINGS")), BUILT_IN)?;
-                if settings.sample && !Here::is_as_built(program) {
+                // A developer's or a test's program lies where cargo put it.
+                let as_built = fs::canonicalize(env!("CO_OUTPUT")).is_ok_and(|output| program.starts_with(output));
+                if settings.sample && !as_built {
                     return Err(SettingsError::Missing(file));
                 }
                 (settings, PathBuf::from(BUILT_IN_TABLES))
@@ -137,11 +137,6 @@ impl Here {
             tables,
             build,
         })
-    }
-
-    /// Whether `program` lies where cargo put this build, as a developer's and a test's does.
-    fn is_as_built(program: &Path) -> bool {
-        fs::canonicalize(OUTPUT).is_ok_and(|output| program.starts_with(output))
     }
 
     /// The build in the name of a program that `co update` installed, `co-<build>`.

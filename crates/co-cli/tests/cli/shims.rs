@@ -17,6 +17,8 @@ use std::io::{BufRead as _, BufReader, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 
+use crate::settings::settings;
+
 const ENV_FILE: &str = EnvFile::VAR;
 
 /// `co gh-app <args>` with `input` on standard input.
@@ -89,6 +91,7 @@ impl Copied {
         checkout
             .join("bin/co-test")
             .copy_of(Path::new(env!("CARGO_BIN_EXE_co")))?;
+        fs::write(checkout.join("bin/co-test.toml"), settings("company"))?;
         Ok(Copied {
             checkout,
             _folder: folder,
