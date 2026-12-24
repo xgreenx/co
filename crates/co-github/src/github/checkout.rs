@@ -2,7 +2,7 @@
 
 use std::path::{Path, PathBuf};
 
-use co_core::{Command, Done, RunError, Sha};
+use co_core::{Command, CommandRunner, Done, RunError, Sha};
 
 use crate::github::Result;
 use crate::github::ancestry::{Ancestry, Holds};
