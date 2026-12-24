@@ -119,11 +119,6 @@ impl Headed for str {
     }
 }
 
-/// A letter, digit or `_`, as a regex's `\w` reads one.
-pub fn word(c: char) -> bool {
-    c.is_alphanumeric() || c == '_'
-}
-
 /// English words too common to tell two texts apart, lowercase: the knowledge check's restatements and `co recall`'s
 /// words leave them out.
 pub const STOPWORDS: &[&str] = &[
