@@ -103,28 +103,25 @@ impl Followed {
     fn all(index: &Index, roster: &Roster, table: &MergeTable, questions: &TaskQuestions) -> Vec<Followed> {
         let mut followed = Vec::new();
         for task in index.tasks() {
-            for url in task.unsettled() {
+            for pr in task.unsettled() {
                 let owner = index
-                    .task_of(url)
+                    .task_of(&pr.into())
                     .ok()
                     .flatten()
                     .is_some_and(|owner| owner.id == task.id);
-                let thread = task.thread(url);
+                let thread = task.thread(&pr.into());
                 let last = thread.iter().rev().find_map(|entry| entry.verdict());
                 if !owner || last.is_none_or(|last| last.decision != Decision::Approve) {
                     continue;
                 }
-                let Ok(pr) = url.parse::<PullRequestRef>() else {
-                    continue;
-                };
-                if questions.blocks(task, &pr) {
+                if questions.blocks(task, pr) {
                     continue;
                 }
-                let links = index.tasks().filter(|task| task.prs.contains_key(url));
+                let links = index.tasks().filter(|task| task.prs.contains_key(pr));
                 followed.push(Followed {
-                    own: OwnChecks::<()>::allowed(table, &pr, links),
-                    asking: index.tasks().filter(|task| task.asks_owner(url)).cloned().collect(),
-                    pr,
+                    own: OwnChecks::<()>::allowed(table, pr, links),
+                    asking: index.tasks().filter(|task| task.asks_owner(pr)).cloned().collect(),
+                    pr: pr.clone(),
                     task: task.clone(),
                     lead: task.lead(&roster.fired).unwrap_or(MANAGER).to_owned(),
                 });
@@ -141,16 +138,16 @@ impl Followed {
         carry: &mut Carry<'_>,
         own: &OwnChecks<'_, impl GitHub>,
     ) -> Result<Option<Standing>, MissingError> {
-        let url = self.pr.to_string();
+        let subject = (&self.pr).into();
         let mut turns = self.task.turns(carry);
-        let ballots = turns.ballots(&url, Some(sha), None)?;
+        let ballots = turns.ballots(&subject, Some(sha), None)?;
         let Some(last) = ballots.values().last().copied() else {
             return Ok(None);
         };
         if ballots.values().any(|verdict| verdict.decision != Decision::Approve) {
             return Ok(None);
         }
-        let thread = self.task.thread(&url);
+        let thread = self.task.thread(&subject);
         let Some(entry) = thread
             .iter()
             .find(|entry| entry.verdict().is_some_and(|verdict| ptr::eq(verdict, last)))
@@ -160,7 +157,7 @@ impl Followed {
         Ok(Some(Standing {
             at: entry.event.at.into(),
             missing: turns.missing(&self.pr, sha, own)?.unwrap_or_default(),
-            said: turns.said(&url, Some(sha), &self.asking)?,
+            said: turns.said(&self.pr, Some(sha), &self.asking)?,
         }))
     }
 }

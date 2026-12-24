@@ -23,16 +23,12 @@ pub struct Sitter {
 }
 
 impl Seating {
-    /// The sessions of the members whose position is in `group` and that take a seat on the pull request at `url`.
-    pub fn takers<'a>(&'a self, url: &str, group: &'a Group) -> impl Iterator<Item = &'a str> {
-        let pr: Option<PullRequestRef> = url.parse().ok();
+    /// The sessions of the members whose position is in `group` and that take a seat on `pr`.
+    pub fn takers<'a>(&'a self, pr: &PullRequestRef, group: &'a Group) -> impl Iterator<Item = &'a str> {
         self.sitters
             .iter()
             .filter(|sitter| group.contains(&sitter.position))
-            .filter(move |sitter| {
-                pr.as_ref()
-                    .is_none_or(|pr| self.limits.over(&sitter.name, Work::Seat(pr)).is_none())
-            })
+            .filter(move |sitter| self.limits.over(&sitter.name, Work::Seat(pr)).is_none())
             .map(|sitter| sitter.session.as_str())
     }
 }

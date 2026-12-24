@@ -14,7 +14,7 @@ use co_core::{
     ReposAdded, TaskId, Verdict,
 };
 use co_fixtures::store::Clones;
-use co_fixtures::tasks::{REPO, TaskFolder, URL, verdict_of};
+use co_fixtures::tasks::{REPO, TaskFolder, URL, subject, verdict_of};
 use co_github::Carry;
 use co_messages::queue::HeldPr;
 use co_review::company::{Company, CompanyError};
@@ -465,7 +465,7 @@ fn merges(own_checks: BTreeMap<&str, Vec<&str>>, tested: Vec<Tested>) -> Outcome
 /// An approve in `role` of the PR `url` at [`HEAD`], which needs one of each of `needs`.
 pub(crate) fn approve(url: &str, role: &str, needs: &[&str]) -> Verdict {
     Verdict {
-        subject: url.to_owned(),
+        subject: subject(url),
         required: needs.iter().map(|role| vec![(*role).to_owned()]).collect(),
         ..verdict_of(role, Decision::Approve)
     }

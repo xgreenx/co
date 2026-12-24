@@ -5,7 +5,7 @@ use std::fmt;
 use std::sync::Arc;
 
 use co_core::daemon::{Route, Serves};
-use co_core::{At, Group, StaffLimits};
+use co_core::{At, Group, PullRequestRef, StaffLimits};
 use co_github::KeptCarry;
 use indexmap::IndexMap;
 use serde::{Deserialize, Serialize};
@@ -32,7 +32,7 @@ pub struct Queue {
     pub lines: Vec<Line>,
     /// The PRs in no line because GitHub did not tell which earlier verdicts count on them.
     #[serde(default)]
-    pub unread: Vec<String>,
+    pub unread: Vec<PullRequestRef>,
 }
 
 /// The PRs one seat type holds up.
@@ -50,7 +50,7 @@ pub struct Line {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Wait {
     /// The PR's link.
-    pub url: String,
+    pub url: PullRequestRef,
     /// When the wait began, as its seat tells it.
     pub since: At,
 }
@@ -91,7 +91,7 @@ impl Queue {
                     Ok(seats) => seats,
                     Err(error) => {
                         tracing::warn!(%error, "co_store::queue::Queue::of: the seats the PR waits on are not known");
-                        unread.push(url.to_owned());
+                        unread.push(url.clone());
                         continue;
                     }
                 };
@@ -106,7 +106,7 @@ impl Queue {
                     });
                     line.unheld += usize::from(seat.holders.is_empty());
                     line.waiting.push(Wait {
-                        url: url.to_owned(),
+                        url: url.clone(),
                         since: seat.since,
                     });
                 }
@@ -158,7 +158,7 @@ pub struct Queues {
 impl Queues {
     /// The queue now.
     pub fn queue(&self) -> Result<Queue, QueueError> {
-        self.carry.read_ahead(&self.store.tasks()?.tasks);
+        self.carry.read_ahead(&self.store)?;
         self.carry.lend(|carry| Queue::read(&self.store, &self.limits, carry))
     }
 }

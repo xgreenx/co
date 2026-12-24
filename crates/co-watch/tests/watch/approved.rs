@@ -6,7 +6,7 @@ use std::sync::Arc;
 use co_core::company::{APP_LOGIN, OWNER};
 use co_core::{Body, Build, Config, Decision, Group, MergesWithoutOwner, PrLinked, PrState, Verdict};
 use co_fixtures::github::{ALL_METHODS, FakeGitHub};
-use co_fixtures::tasks::{HEAD, URL, blocker, resolved, session, verdict_of};
+use co_fixtures::tasks::{HEAD, URL, blocker, pull, resolved, session, subject, verdict_of};
 use co_github::{Head, Known, Login, MergeState, MergeStatus};
 use co_messages::members::KeptStaff;
 use co_messages::messages::record::{PrHold, Record, Wake};
@@ -166,14 +166,14 @@ fn a_pr_the_owner_merges_is_told_to_the_managers() {
     merges.write(
         "developer",
         PrLinked {
-            url: OWNERS.into(),
+            url: pull(OWNERS),
             author: String::new(),
         },
     );
     merges.write(
         "team-lead",
         Verdict {
-            subject: OWNERS.into(),
+            subject: subject(OWNERS),
             ..verdict_of("team-lead", Decision::Approve)
         },
     );
@@ -337,12 +337,12 @@ fn a_pr_its_author_stands_for_waits_for_its_merge_line() {
     let url = "https://github.com/acme-labs/plugins/pull/3";
     let mut merges = Merges::new();
     let linked = PrLinked {
-        url: url.into(),
+        url: pull(url),
         author: String::new(),
     };
     merges.write("developer", linked);
     let approve = Verdict {
-        subject: url.into(),
+        subject: subject(url),
         required: groups(&["developer", "team-lead"]),
         ..verdict_of("developer", Decision::Approve)
     };

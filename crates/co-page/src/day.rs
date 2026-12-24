@@ -1,5 +1,6 @@
 //! `page.day`: what happened in the company's tasks since a moment, or in one of them since it was opened.
 
+use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
@@ -211,10 +212,13 @@ impl Reader {
             _ => None,
         };
         let members = by.iter().chain(to).map(MemberName::as_str);
-        if self
-            .screen
-            .names([task.as_str()].into_iter().chain(texts).chain(members), repos)
-        {
+        if self.screen.names(
+            [task.as_str()]
+                .into_iter()
+                .chain(texts.iter().map(|text| &**text))
+                .chain(members),
+            repos,
+        ) {
             return None;
         }
         Some(Happened {
@@ -227,11 +231,11 @@ impl Reader {
 
     /// What `body`, of a task in `repos`, says was done, with every text it holds. Each kind names all its fields, so a
     /// new one does not build before somebody says whether it holds a text.
-    fn did<'e>(&self, body: &'e Body, repos: &[Repo]) -> Option<(Did, Vec<&'e str>)> {
+    fn did<'e>(&self, body: &'e Body, repos: &[Repo]) -> Option<(Did, Vec<Cow<'e, str>>)> {
         Some(match body {
             Body::Created(Created { title, repos: named }) => {
                 let texts = named.iter().map(String::as_str).chain([title.as_str()]);
-                (Did::Created, texts.collect())
+                (Did::Created, texts.map(Cow::from).collect())
             }
             Body::Assigned(Assigned {
                 role: _,
@@ -243,13 +247,19 @@ impl Reader {
                 let to = self.member(member).or_else(|| name.parse().ok());
                 (
                     Did::Assigned { to },
-                    repo.as_deref().into_iter().chain([name.as_str()]).collect(),
+                    repo.as_deref()
+                        .into_iter()
+                        .chain([name.as_str()])
+                        .map(Cow::from)
+                        .collect(),
                 )
             }
-            Body::PrLinked(PrLinked { url, author: _ }) => (Did::Linked { pr: url.parse().ok()? }, vec![url.as_str()]),
+            Body::PrLinked(PrLinked { url, author: _ }) => {
+                (Did::Linked { pr: url.clone() }, vec![Cow::Owned(url.to_string())])
+            }
             Body::PrSettled(PrSettled { url, state }) => {
-                let pr = url.parse().ok()?;
-                (Did::Settled { pr, state: *state }, vec![url.as_str()])
+                let (pr, state) = (url.clone(), *state);
+                (Did::Settled { pr, state }, vec![Cow::Owned(url.to_string())])
             }
             Body::Verdict(verdict) => {
                 let Verdict {
@@ -270,12 +280,13 @@ impl Reader {
                     unled: _,
                 } = verdict;
                 let did = Did::Judged {
-                    pr: subject.parse().ok(),
+                    pr: subject.pull_request().cloned(),
                     decision: *decision,
                 };
                 let found = findings.iter().flat_map(|tags| [&tags.place, &tags.rule, &tags.text]);
-                let texts = [subject, note].into_iter().chain(checks).chain(found);
-                (did, texts.map(String::as_str).collect())
+                let texts = [note].into_iter().chain(checks).chain(found);
+                let subject = Cow::Owned(subject.to_string());
+                (did, texts.map(|text| text.into()).chain([subject]).collect())
             }
             Body::Taken(Taken {
                 role: _,
@@ -284,7 +295,7 @@ impl Reader {
                 row,
                 repos: named,
             }) => {
-                let texts = [row].into_iter().chain(named).map(String::as_str).collect();
+                let texts = [row].into_iter().chain(named).map(Cow::from).collect();
                 (
                     Did::Taken {
                         row: self.line(row, repos),
@@ -296,18 +307,16 @@ impl Reader {
                 Did::Stepped {
                     step: self.line(step, repos),
                 },
-                vec![step.as_str(), note.as_str()],
+                vec![step.into(), note.into()],
             ),
             Body::Moved(Moved { to, word: _ }) => (Did::Moved { to: *to }, Vec::new()),
             Body::Blocker(blocker) => (
                 Did::Blocked {
                     to: self.line(&blocker.to, repos),
                 },
-                blocker.texts().collect(),
+                blocker.texts().map(Cow::from).collect(),
             ),
-            Body::Resolved(Resolved { blocker, decision }) => {
-                (Did::Resolved, vec![blocker.as_str(), decision.as_str()])
-            }
+            Body::Resolved(Resolved { blocker, decision }) => (Did::Resolved, vec![blocker.into(), decision.into()]),
             Body::Unassigned(_)
             | Body::Paused(_)
             | Body::Resumed(_)

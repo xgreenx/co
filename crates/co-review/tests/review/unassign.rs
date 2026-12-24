@@ -5,7 +5,7 @@ use std::fs;
 
 use co_core::{Assigned, PrLinked, PrSettled, PrState, StepTaken};
 use co_fixtures::store::git;
-use co_fixtures::tasks::URL;
+use co_fixtures::tasks::{URL, pull};
 use co_fixtures::{account, name, pr};
 use co_review::plan::HandFile;
 use co_store::task::{Step, Tasks};
@@ -165,7 +165,7 @@ fn a_stranger_the_manager_a_row_owner_an_unsettled_prs_opener_or_a_closed_task_i
     desk.write_as(
         "manager",
         PrSettled {
-            url: URL.into(),
+            url: pull(URL),
             state: PrState::Merged,
         },
     )?;
@@ -252,7 +252,7 @@ fn a_refused_unassign_leaves_the_taken_cell() -> Outcome {
     desk.write_as(
         "dev-9",
         PrLinked {
-            url: twelve.clone(),
+            url: pull(&twelve),
             author: String::new(),
         },
     )?;

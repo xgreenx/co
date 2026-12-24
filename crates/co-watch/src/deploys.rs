@@ -366,9 +366,8 @@ impl<G: GitHub, S: Staffed> Deploys<G, S> {
         let Some(pr) = brought.and_then(|landed| landed.pr) else {
             return Ok(BTreeSet::new());
         };
-        let pr = pr.to_string();
         let mut linking: BTreeSet<String> = self.staff.read(|index, _| {
-            let links = index.open().filter(|task| task.linked(&pr).is_some());
+            let links = index.open().filter(|task| task.prs.contains_key(&pr));
             links.map(|task| task.id.clone()).collect()
         })?;
         if !own.is_empty() {

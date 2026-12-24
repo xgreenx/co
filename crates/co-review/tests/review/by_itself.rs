@@ -7,7 +7,7 @@ use co_core::company::OWNER_LOGIN;
 use co_core::{Conclusion, Decision, MainRow, MergesWithoutOwner, PrState, PrTagged, PullRequestRef, Refusal, Verdict};
 use co_fixtures::github::{FakeGitHub, TRUNK};
 use co_fixtures::pr;
-use co_fixtures::tasks::{HEAD, REPO, URL, verdict_of};
+use co_fixtures::tasks::{HEAD, REPO, URL, pull, verdict_of};
 use co_github::{
     Act, Committed, IssueText, JobAttempt, Login, MergeStatus, Note, RollupState, RunStatus, Touched, WorkflowRun,
 };
@@ -332,7 +332,7 @@ fn each_reason_alone_keeps_a_complete_request_from_merging_by_itself() -> Outcom
         }),
         ("tagged security", |request| {
             let tag = PrTagged {
-                url: URL.to_owned(),
+                url: pull(URL),
                 importance: "security".to_owned(),
                 groups: Vec::new(),
             };

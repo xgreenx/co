@@ -34,7 +34,6 @@ impl Company<'_> {
             since,
             on_behalf,
         } = *asked;
-        let url = pr.reference.to_string();
         let unfetched = |why: ChangeError| match why {
             ChangeError::Missing { .. } | ChangeError::NoMergeBase { .. } => Refusal::new(format!(
                 "{why}: {}",
@@ -50,7 +49,7 @@ impl Company<'_> {
             format!("head: {head}"),
             format!("merge base: {start}"),
         ];
-        let reviewer = match self.reviewer(&url, on_behalf) {
+        let reviewer = match self.reviewer(&pr.reference, on_behalf) {
             Ok(reviewer) => Some(reviewer),
             Err(CompanyError::Refused(_)) if !since && on_behalf.is_none() => None,
             Err(other) => return Err(other),
@@ -58,7 +57,7 @@ impl Company<'_> {
         let mut step = None;
         if since && let Some(Reviewer { task, member, role }) = &reviewer {
             let read = Since {
-                url: &url,
+                pr: &pr.reference,
                 member,
                 role,
                 head: &head,
@@ -98,7 +97,7 @@ impl Company<'_> {
         };
         lines.extend(["files:".to_owned(), files.trim_end_matches('\n').to_owned()]);
         if let Some(Reviewer { task, member, role }) = &reviewer {
-            let before = task.prior(&url, member, role);
+            let before = task.prior(&pr.reference, member, role);
             if !before.is_empty() {
                 lines.push(String::new());
                 lines.push(format!(

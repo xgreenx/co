@@ -1,6 +1,7 @@
 //! A member is busy, and hears no row offer, while it authors an open PR that is no draft or holds an open row by its
 //! take.
 
+use co_fixtures::tasks::pull;
 use std::collections::BTreeSet;
 use std::fs;
 
@@ -38,7 +39,7 @@ fn desk() -> Outcome<Desk> {
     }
     for (key, url) in [("dev-draft", DRAFT), ("dev-ready", READY)] {
         let linked = PrLinked {
-            url: url.into(),
+            url: pull(url),
             author: String::new(),
         };
         desk.write_as(key, linked)?;
@@ -106,7 +107,7 @@ fn a_draft_linked_with_capitals_frees_its_author() -> Outcome {
     let capitals = pr!(3).replace(name!(), &name!().to_uppercase());
     desk.hire("dev-case", "developer", "claude")?;
     let linked = PrLinked {
-        url: capitals.clone(),
+        url: pull(&capitals),
         author: String::new(),
     };
     desk.write_as("dev-case", linked)?;

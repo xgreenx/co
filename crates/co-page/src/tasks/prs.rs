@@ -1,6 +1,6 @@
 //! A task's open pull requests.
 
-use co_core::{At, MemberName, PullRequestRef, Repo};
+use co_core::{At, MemberName, Repo};
 use co_store::task::{NoCarry, Task, Who};
 use serde::{Deserialize, Serialize};
 
@@ -56,9 +56,9 @@ impl Reader {
         let mut carry = NoCarry;
         let mut turns = task.turns(&mut carry);
         let mut open = Vec::new();
-        for (url, session) in &task.prs {
-            let Ok(turn) = turns.turn(url);
-            let Some((turn, link)) = turn.zip(url.parse::<PullRequestRef>().ok()) else {
+        for (pr, session) in &task.prs {
+            let Ok(turn) = turns.turn(pr);
+            let Some(turn) = turn else {
                 continue;
             };
             let Some(next) = Next::of(&turn.who) else {
@@ -66,10 +66,11 @@ impl Reader {
             };
             let registered_by = self.member(session);
             let by = registered_by.as_ref().map(MemberName::as_str);
-            if self.screen.names([task.id.as_str(), url].into_iter().chain(by), repos) {
+            let url = pr.to_string();
+            if self.screen.names([task.id.as_str(), &url].into_iter().chain(by), repos) {
                 continue;
             }
-            let PrLink { owner, repo, number } = PrLink::from(link);
+            let PrLink { owner, repo, number } = PrLink::from(pr.clone());
             open.push(OpenPr {
                 owner,
                 repo,

@@ -13,7 +13,7 @@ use co_core::{
 };
 use co_fixtures::github::{ALL_METHODS, Asked, Batch, FakeGitHub, ci_at};
 use co_fixtures::member_name;
-use co_fixtures::tasks::{AT, HEAD, Stopped, TaskFolder, URL, session, verdict_of};
+use co_fixtures::tasks::{AT, HEAD, Stopped, TaskFolder, URL, pull, session, verdict_of};
 use co_github::{Carry, Ci, Compare, GitHub, KeptCarry, Known, MergeMethods, MergeState, MergeStatus, RollupState};
 use co_messages::answer::{Answer, Asking};
 use co_messages::envelope::MessageId;
@@ -111,8 +111,8 @@ impl Desk {
     fn on_pr(&self, why: &str) -> Move {
         Move {
             task: self.task.clone(),
-            pr: URL.to_owned(),
-            why: format!("{URL}: {why}"),
+            pr: Some(pull(URL)),
+            why: vec![why.to_owned()],
         }
     }
 }
@@ -166,7 +166,7 @@ struct MainMerged;
 impl Carries for MainMerged {
     type Error = Infallible;
 
-    fn heads(&mut self, _url: &str, sha: &str) -> Result<Vec<String>, Infallible> {
+    fn heads(&mut self, _url: &PullRequestRef, sha: &str) -> Result<Vec<String>, Infallible> {
         Ok(if sha == MERGED {
             vec![HEAD.to_owned()]
         } else {
@@ -174,21 +174,21 @@ impl Carries for MainMerged {
         })
     }
 
-    fn kept(&mut self, _url: &str, sha: &str, _verdict: &Verdict) -> Result<bool, Infallible> {
+    fn kept(&mut self, _url: &PullRequestRef, sha: &str, _verdict: &Verdict) -> Result<bool, Infallible> {
         Ok(sha == MERGED)
     }
 
-    fn on_base(&mut self, _url: &str, _verdict: &Verdict) -> Result<bool, Infallible> {
+    fn on_base(&mut self, _url: &PullRequestRef, _verdict: &Verdict) -> Result<bool, Infallible> {
         Ok(true)
     }
 
-    fn reads_on(&mut self, _url: &str, _before: &Verdict, _after: &Verdict) -> Result<bool, Infallible> {
+    fn reads_on(&mut self, _url: &PullRequestRef, _before: &Verdict, _after: &Verdict) -> Result<bool, Infallible> {
         Ok(true)
     }
 
     fn hold(&mut self, _held: bool) {}
 
-    fn expect(&mut self, _: &[&str]) {}
+    fn expect(&mut self, _: &[&PullRequestRef]) {}
 }
 
 /// An ask, or an unread message, from dev-4, `id`.
@@ -244,19 +244,18 @@ fn hold(pr: &str) -> HeldPr {
 }
 
 fn every() -> Next {
-    let pr = "https://github.com/o/r/pull/5";
     Next {
         questions: Vec::new(),
         moves: vec![
             Move {
                 task: "T-0071".to_owned(),
-                pr: pr.to_owned(),
-                why: format!("{pr}: review it; {pr}: merge it; plain"),
+                pr: Some(pull("https://github.com/o/r/pull/5")),
+                why: vec!["review it".to_owned(), "merge it; plain".to_owned()],
             },
             Move {
                 task: "T-0001".to_owned(),
-                pr: String::new(),
-                why: ": answer the question; other".to_owned(),
+                pr: None,
+                why: vec!["answer the question".to_owned(), "other".to_owned()],
             },
         ],
         asks: vec![item("M-0001", true), item("M-0002", true)],
@@ -265,16 +264,16 @@ fn every() -> Next {
             task: "T-0071".to_owned(),
             hold: hold("https://github.com/o/r/pull/6"),
         }],
-        red: vec!["https://github.com/o/r/pull/9".to_owned()],
+        red: vec![pull("https://github.com/o/r/pull/9")],
         unread: vec![
             Unread {
                 task: "T-0071".to_owned(),
-                pr: "https://github.com/o/r/pull/7".to_owned(),
+                pr: pull("https://github.com/o/r/pull/7"),
                 unknown: Unknown::Merge,
             },
             Unread {
                 task: "T-0071".to_owned(),
-                pr: "https://github.com/o/r/pull/8".to_owned(),
+                pr: pull("https://github.com/o/r/pull/8"),
                 unknown: Unknown::Ci,
             },
         ],
@@ -297,8 +296,8 @@ fn taken(id: &str, by: &str) -> TakenBy {
     }
 }
 
-/// Moves print as nextmoves.py's `Next.text` printed them. Break: dropping the PR prefix strip prints `review it` as
-/// `https://github.com/o/r/pull/5: review it`.
+/// Each move prints on one line, its PR once before its reasons. Break: print the reasons as the wire holds them, and
+/// the PR's link stands before each.
 #[test]
 fn the_report_prints_a_line_each() {
     assert_eq!(
@@ -319,6 +318,20 @@ fn the_report_prints_a_line_each() {
         Next::default().to_string(),
         "nothing waits on you; the watcher wakes you when something does\n"
     );
+}
+
+/// A move goes over the wire as one text of its reasons, the PR's link before each, and with an empty link where it is
+/// on the task itself: a client and a daemon of two versions read each other.
+///
+/// Break: split a PR's reasons at every `; `, or a task's at all, and the reasons read back are others.
+#[test]
+fn a_move_reads_and_writes_the_wire_as_one_text() {
+    let line = r#"[{"task":"T-0071","pr":"https://github.com/o/r/pull/5","why":"https://github.com/o/r/pull/5: review it; https://github.com/o/r/pull/5: merge it; plain"},{"task":"T-0001","pr":"","why":"answer the question; other"}]"#;
+    let moves: Vec<Move> = serde_json::from_str(line).expect("the moves read");
+    let [on_pr, on_task] = every().moves.try_into().expect("two moves");
+    let whole = vec!["answer the question; other".to_owned()];
+    assert_eq!(moves, [on_pr, Move { why: whole, ..on_task }]);
+    assert_eq!(serde_json::to_string(&moves).expect("the moves write"), line);
 }
 
 /// Break: print a question that waits too long under the moves; or print the ask that carries one as a second line.
@@ -400,7 +413,7 @@ fn red_at_the_head_shows_and_a_billing_refusal_does_not() {
     let desk = Desk::open();
     let red = github(ci(HEAD, RollupState::Failure, &["Tests"]));
     let next = desk.next("developer", Some(&red), &mut NoCarry).expect("the moves");
-    assert_eq!(next.red, [URL]);
+    assert_eq!(next.red, [pull(URL)]);
     let passed = github(ci(HEAD, RollupState::Success, &[]));
     let next = desk.next("developer", Some(&passed), &mut NoCarry).expect("the moves");
     assert_eq!((next.red, next.unread), (Vec::new(), Vec::new()));
@@ -409,7 +422,7 @@ fn red_at_the_head_shows_and_a_billing_refusal_does_not() {
         ..ci(HEAD, RollupState::Failure, &["Tests"])
     });
     let next = desk.next("developer", Some(&refused), &mut NoCarry).expect("the moves");
-    assert_eq!(next.red, Vec::<String>::new());
+    assert_eq!(next.red, []);
 }
 
 /// A PR whose CI or merge state GitHub did not tell prints as unread, never as passed or as nobody's move. Break: fold
@@ -424,7 +437,7 @@ fn a_pr_github_did_not_tell_is_unread() {
     let next = desk.next("developer", Some(&failing), &mut NoCarry).expect("the moves");
     let unread = Unread {
         task: desk.task.clone(),
-        pr: URL.to_owned(),
+        pr: pull(URL),
         unknown: Unknown::Ci,
     };
     assert_eq!((next.red, next.unread), (Vec::new(), vec![unread.clone()]));
@@ -445,7 +458,7 @@ fn a_pr_github_did_not_tell_is_unread() {
     let next = desk.next("developer", Some(&untold), &mut NoCarry).expect("the moves");
     let unread = Unread {
         task: desk.task.clone(),
-        pr: URL.to_owned(),
+        pr: pull(URL),
         unknown: Unknown::Merge,
     };
     assert_eq!((next.moves, next.unread), (Vec::new(), vec![unread]));
@@ -473,7 +486,7 @@ fn a_pr_at_merge_is_the_managers_by_its_files_and_unread_without_them() {
     let unlisted = next(None, "manager");
     let unread = Unread {
         task: desk.task.clone(),
-        pr: URL.to_owned(),
+        pr: pull(URL),
         unknown: Unknown::Files,
     };
     assert_eq!((unlisted.moves, unlisted.unread), (Vec::new(), vec![unread]));
@@ -508,7 +521,7 @@ fn a_pr_whose_carry_github_did_not_tell_is_unread() {
     let mut carry = Carry::new(&github, Known::new(cache.path()), Carry::monotonic());
     let unread = Unread {
         task: desk.task.clone(),
-        pr: URL.to_owned(),
+        pr: pull(URL),
         unknown: Unknown::Carry,
     };
     let next = desk.next("developer", Some(&github), &mut carry).expect("the moves");
@@ -702,7 +715,7 @@ fn a_merged_pr_drops() {
     let next = desk.next("manager", Some(&merged), &mut NoCarry).expect("the moves");
     assert_eq!(next.moves, []);
     let settled = PrSettled {
-        url: URL.to_owned(),
+        url: pull(URL),
         state: PrState::Merged,
     };
     desk.write("developer", settled);

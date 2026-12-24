@@ -78,12 +78,12 @@ impl Live {
         }
     }
 
-    /// The settle `task` lacks for the PR at `url`: GitHub reports it merged or closed, and the task records it open
+    /// The settle `task` lacks for `pr`: GitHub reports it merged or closed, and the task records it open
     /// or settled otherwise.
-    pub(crate) fn unrecorded_settle(&self, task: &Task, url: &str) -> Option<PrSettled> {
-        let recorded = task.settled.get(url).map(|settled| settled.body.state);
+    pub(crate) fn unrecorded_settle(&self, task: &Task, pr: &PullRequestRef) -> Option<PrSettled> {
+        let recorded = task.settled.get(pr).map(|settled| settled.body.state);
         (self.state != PrState::Open && recorded != Some(self.state)).then(|| PrSettled {
-            url: url.to_owned(),
+            url: pr.clone(),
             state: self.state,
         })
     }
@@ -92,8 +92,8 @@ impl Live {
 /// A record about to be written on a PR, with GitHub's answer for it: none where it did not answer.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct OnPr<'a> {
-    /// The PR's link.
-    pub url: &'a str,
+    /// The PR.
+    pub url: &'a PullRequestRef,
     /// GitHub's answer.
     pub live: Option<&'a Live>,
 }

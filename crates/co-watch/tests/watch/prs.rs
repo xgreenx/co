@@ -3,7 +3,7 @@
 use co_core::daemon::Serves as _;
 use co_core::{At, Clock, PrSettled, PrState, PullRequestRef};
 use co_fixtures::github::{Answer, Batch, FakeGitHub, ScriptedGh, ci_at};
-use co_fixtures::tasks::{AT, REPO, TaskFolder, URL, session};
+use co_fixtures::tasks::{AT, REPO, TaskFolder, URL, pull, session};
 use co_github::{Ci, RollupState, Settlement, Title};
 use co_messages::members::KeptStaff;
 use co_messages::messages::room::{Part, Room};
@@ -137,7 +137,7 @@ impl Board {
     /// [`URL`]'s task records it as merged, which GitHub still calls open.
     fn records_the_merge(&self) {
         let merged = PrSettled {
-            url: URL.to_owned(),
+            url: pull(URL),
             state: PrState::Merged,
         };
         let settled = self

@@ -24,10 +24,10 @@ impl Approved {
                 if verdict.role == operator
                     && verdict.decision == Decision::Approve
                     && verdict.sha.as_ref() == Some(&sha)
-                    && let Ok(Subject::Release(release)) = verdict.subject.parse()
+                    && let Subject::Release(release) = &verdict.subject
                     && let Some(linked) = Linked::of(task, task.member_id(given.session), present)
                 {
-                    approved.insert(release, linked);
+                    approved.insert(release.clone(), linked);
                 }
             }
         }

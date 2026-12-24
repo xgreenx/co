@@ -58,7 +58,7 @@ pub enum NeedsError {
     /// The reminders log does not read.
     #[error(transparent)]
     Log(#[from] LogError),
-    /// A search result or task names a PR by no PR link.
+    /// A search result names a PR by no PR link.
     #[error(transparent)]
     Subject(#[from] SubjectError),
 }

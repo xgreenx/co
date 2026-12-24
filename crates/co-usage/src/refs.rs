@@ -7,7 +7,7 @@ use co_core::{TaskId, pattern};
 use regex::Regex;
 
 /// A PR's link: its `owner/repo` and number.
-pub(crate) static PR_URL: LazyLock<Regex> = pattern!(r"github\.com/([\w.-]+/[\w.-]+)/pull/(\d+)");
+static PR_URL: LazyLock<Regex> = pattern!(r"github\.com/([\w.-]+/[\w.-]+)/pull/(\d+)");
 static PR_NUMBER: LazyLock<Regex> = pattern!(r"\bPR[ #]+(\d+)\b");
 /// The reminders the harness adds to a prompt: they name what the harness saw, not what the prompt asks.
 pub(crate) static REMINDER: LazyLock<Regex> = pattern!(r"(?s)<system-reminder>.*?</system-reminder>");

@@ -50,7 +50,7 @@ impl<G: GitHub> OwnChecks<'_, G> {
         let paths = files
             .into_iter()
             .flat_map(|file| iter::once(file.filename).chain(file.previous_filename));
-        let (paths, tags): (Vec<String>, _) = (paths.collect(), task.tagged_groups(&pr.to_string()));
+        let (paths, tags): (Vec<String>, _) = (paths.collect(), task.tagged_groups(pr));
         Ok(Some(self.config.whatever_it_changes(&pr.repo, &paths, &tags)))
     }
 
@@ -81,22 +81,22 @@ impl<C: Carries<Error = CarryError> + ?Sized> Turns<'_, '_, C> {
         sha: &str,
         own: &OwnChecks<'_, G>,
     ) -> Result<Option<Vec<Group>>, MissingError> {
-        let url = pr.to_string();
+        let subject = pr.into();
         let task = self.task;
-        let thread = task.thread(&url);
-        let ballots = self.ballots(&url, Some(sha), None)?;
+        let thread = task.thread(&subject);
+        let ballots = self.ballots(&subject, Some(sha), None)?;
         let approves = || {
             let ballots = ballots.iter().rev();
             ballots.filter(|(_, verdict)| verdict.decision == Decision::Approve)
         };
         let required = iter::once(Some(sha))
             .chain(approves().map(|(_, verdict)| verdict.sha.as_deref()))
-            .map(|sha| task.required_at(&url, &thread, sha))
+            .map(|sha| task.required_at(&subject, &thread, sha))
             .find(|required| !required.is_empty());
         let Some(required) = required else { return Ok(None) };
-        let reviews = Cast(self.reviews(&url, Some(sha))?.into_values().collect());
+        let reviews = Cast(self.reviews(pr, Some(sha))?.into_values().collect());
         let mut missing = reviews.unmet(&required, &[]);
-        let author = task.self_reviewer(&url);
+        let author = task.self_reviewer(pr);
         let stands = own.allowed && approves().any(|((member, _), _)| Some(*member) == author);
         if !stands || missing.is_empty() {
             return Ok(Some(missing));
