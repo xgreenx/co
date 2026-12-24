@@ -11,7 +11,7 @@ const DAY: &str = "2026-11-26T09:00:00+00:00";
 
 impl Desk {
     /// The id of a decision for `level` until `ends`, written to the ledger.
-    fn decided(&self, level: Level, ends: Ends) -> Outcome<DecisionId> {
+    fn decision(&self, level: Level, ends: Ends) -> Outcome<DecisionId> {
         let draft = Draft {
             said: "2026-11-26".parse()?,
             words: "merge it yourselves".to_owned(),
@@ -30,12 +30,12 @@ impl Desk {
     }
 
     /// The id of one for the whole of `task`.
-    fn decided_for(&self, task: &TaskId, ends: Ends) -> Outcome<DecisionId> {
+    fn decision_for(&self, task: &TaskId, ends: Ends) -> Outcome<DecisionId> {
         let level = Level::Task {
             task: task.clone(),
             rows: Vec::new(),
         };
-        self.decided(level, ends)
+        self.decision(level, ends)
     }
 }
 
@@ -54,7 +54,7 @@ fn any_member_has_the_owner_asked_and_the_manager_ends_it_by_a_decision() -> Out
     desk.co("developer").set_merges(&task, Merges::AskOwner)?;
     assert_eq!(events()?, before);
 
-    let id = desk.decided_for(&task, Ends::Task)?;
+    let id = desk.decision_for(&task, Ends::Task)?;
     let refused = desk.co("developer").set_merges(&task, Merges::Company(id)).refused();
     assert!(refused.starts_with("this belongs to manager"), "{refused}");
     let merges = desk.co("manager").set_merges(&task, Merges::Company(id))?;
@@ -71,12 +71,15 @@ fn only_a_decision_that_holds_for_the_whole_task_ends_it() -> Outcome {
     desk.co("developer").set_merges(&task, Merges::AskOwner)?;
     let past = Ends::On("2026-11-27".parse()?);
     let unfit = [
-        (desk.decided_for(&other, Ends::Task)?, "is no decision for the whole of"),
         (
-            desk.decided(Level::Company, Ends::Replaced)?,
+            desk.decision_for(&other, Ends::Task)?,
             "is no decision for the whole of",
         ),
-        (desk.decided_for(&task, past)?, "is over"),
+        (
+            desk.decision(Level::Company, Ends::Replaced)?,
+            "is no decision for the whole of",
+        ),
+        (desk.decision_for(&task, past)?, "is over"),
         ("P-9999".parse()?, "is no decision of the ledger"),
     ];
     for (id, says) in unfit {
