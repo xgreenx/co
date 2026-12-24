@@ -29,6 +29,7 @@ use super::record::{
     Awaited, AwaitedDone, AwaitedLater, AwaitedRunDone, Ending, Genesis, Imported, KindOf, Merge, MergeLine, Merged,
     MessageId, Parked, PrHold, PrUnhold, Read, Record, RunEnded, RunEnding, RunNow, Sent, Settled, Switch, Until, Wake,
 };
+use super::taken::{Marks, Taken};
 use super::traffic::Traffic;
 use crate::awaited::{Item, NotListed};
 use crate::envelope::{Prompting, Seq};
@@ -467,6 +468,11 @@ impl Mailroom {
         self.index.answered.contains(&self.index.latest(id))
     }
 
+    /// The marks `sender` is shown at `now` on its messages, in the order logged.
+    pub(crate) fn taken(&self, sender: &str, now: At) -> Vec<Taken> {
+        self.index.taken.of(sender, now).cloned().collect()
+    }
+
     /// Whether the message `id` asks one of its recipients for an answer: only then can a park wait for its
     /// answer. A notice, an offer, an answer and a message from before the genesis line ask none.
     pub fn asks_answer(&self, id: MessageId) -> bool {
@@ -517,6 +523,12 @@ impl Mailroom {
     /// The merge line `id`, answered or not, until its pull request's merge is logged.
     pub fn merge_line(&self, id: MessageId) -> Option<&MergeLine> {
         self.index.merging.values().flatten().find(|line| line.id == id)
+    }
+
+    /// Whether an answer to `id` ends a merge line: it is one, or the last ask a chain of hands passed one on as.
+    pub(crate) fn ends_merge_line(&self, id: MessageId) -> bool {
+        let mut lines = self.index.merging.values().flatten();
+        lines.any(|line| self.awaited(line.id) == id)
     }
 
     /// The review `ask` can ask for: of the only pull request its text links. None for an open merge line, which that
@@ -594,8 +606,8 @@ impl Mailroom {
         self.index.later.get(&n).map_or(&[], Vec::as_slice)
     }
 
-    /// How often the owner's list changed since the log's start: it tells one state of the list from another, over a
-    /// restart too.
+    /// How often the owner's list changed since the log's start, or a hold that may close a button of it: it tells one
+    /// state of the list from another, over a restart too.
     pub fn list_changes(&self) -> u64 {
         self.index.list_changes
     }
@@ -610,9 +622,15 @@ impl Mailroom {
         self.index.presses.open()
     }
 
-    /// The list of buttons pressed last: until another one is pressed, or once it ended one of its items alone.
-    pub fn list(&self) -> Option<&KeptList> {
-        self.index.list.as_ref()
+    /// The lists of buttons that were pressed, in their order: each until it ended and another one is pressed, or one of
+    /// its items alone.
+    pub fn lists(&self) -> impl Iterator<Item = &KeptList> {
+        self.index.lists.values()
+    }
+
+    /// The pressed list with the number `n`, as long as [`Mailroom::lists`] has it.
+    pub(crate) fn list(&self, n: u32) -> Option<&KeptList> {
+        self.index.lists.get(&n)
     }
 
     /// The number the next pressed list gets.
@@ -1084,11 +1102,11 @@ struct Index {
     last_item: u32,
     /// The last press of each item's button.
     presses: Presses,
-    /// The list of buttons pressed last.
-    list: Option<KeptList>,
+    /// The lists of buttons that were pressed, by their numbers.
+    lists: BTreeMap<u32, KeptList>,
     /// The number of the last pressed list; 0 before the first.
     last_list: u32,
-    /// How many records changed the owner's list.
+    /// How many records changed the owner's list or a hold.
     list_changes: u64,
     /// The runs that took an item off the owner's list as they were approved and have not ended, each with the managers
     /// to tell of its end.
@@ -1105,6 +1123,8 @@ struct Index {
     highest: Option<MessageId>,
     /// Every message's moment and id by its sender and its recipients.
     traffic: Traffic,
+    /// Which messages their readers have lately.
+    taken: Marks,
     /// The lines of no kind this co knows, folded into nothing.
     unknown: Unknown,
 }
@@ -1191,11 +1211,13 @@ impl Index {
             }
             Record::Ungated(_) => self.gate = None,
             Record::PrHeld(hold) => {
+                self.list_changes += 1;
                 let holds = self.holds.entry(hold.pr.clone()).or_default();
                 holds.retain(|held| held.by != hold.by);
                 holds.push(hold.clone());
             }
             Record::PrUnheld(PrUnhold { pr, holder, .. }) => {
+                self.list_changes += 1;
                 if let Some(holds) = self.holds.get_mut(pr) {
                     holds.retain(|held| held.by != *holder);
                 }
@@ -1244,8 +1266,8 @@ impl Index {
                 self.list_changes += 1;
                 let by = self.items.get(&step.n).map(|item| item.by.as_str());
                 self.presses.started(step, by);
-                self.list
-                    .take_if(|kept| kept.list.is_ended() && kept.act(step.n).is_some());
+                self.lists
+                    .retain(|_, kept| !kept.list.is_ended() || kept.act(step.n).is_none());
             }
             Record::PressSeen(read) => {
                 self.list_changes += 1;
@@ -1277,11 +1299,26 @@ impl Index {
             }
             Record::PressedList(line) => {
                 self.list_changes += 1;
-                self.last_list = self.last_list.max(line.n);
-                self.list.clone_from(&line.kept);
+                if line.n > self.last_list {
+                    self.last_list = line.n;
+                    self.lists.retain(|_, kept| !kept.list.is_ended());
+                }
+                match &line.kept {
+                    Some(kept) => self.lists.insert(line.n, kept.clone()),
+                    None => self.lists.remove(&line.n),
+                };
             }
             Record::RunEnded(RunEnded { run, .. }) => {
                 self.approved_runs.remove(run);
+            }
+            Record::Taken(taken) => {
+                let inbox = self.inbox(&taken.by);
+                if inbox.ask(taken.id).is_some() {
+                    inbox.resolved(taken.id);
+                    self.answered.insert(taken.id);
+                    self.came(&Until::Answer(taken.id));
+                }
+                self.taken.add(taken);
             }
             Record::Genesis(_) => self.asking = true,
             // `open` folds the record an imported line keeps; a meeting reached its members as the messages about it.

@@ -55,15 +55,16 @@ impl fmt::Display for Shown<'_> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let Shown(said) = self;
         writeln!(f, "{} at {} from {}", said.id, said.at, WrittenOut(&said.browser))?;
+        let sentence = said.way.tell(&said.sentence);
         match said.typed() {
             Some(typed) => {
-                write!(f, "{}typed by the owner:\n{}", Quoted(&said.sentence), Quoted(typed))?;
+                write!(f, "{}typed by the owner:\n{}", Quoted(&sentence), Quoted(typed))?;
                 return Ok(());
             }
             None if said.word.is_none() => writeln!(f, "with a form this co does not know:")?,
             None => writeln!(f, "pressed by the owner, in the program's words:")?,
         }
-        write!(f, "{}", Quoted(&said.sentence))
+        write!(f, "{}", Quoted(&sentence))
     }
 }
 

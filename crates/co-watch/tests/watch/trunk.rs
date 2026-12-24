@@ -5,7 +5,7 @@ use co_core::daemon::Reply;
 use co_core::{PrLinked, PullRequestRef, Sha};
 use co_fixtures::github::FakeGitHub;
 use co_fixtures::tasks::{REPO, TaskFolder, session};
-use co_github::{Conclusion, JobAttempt, Landed, WorkflowRun};
+use co_github::{Conclusion, JobAttempt, Landed, RunStatus, WorkflowRun};
 use co_messages::messages::record::Wake;
 use co_watch::runwatch::MainRow;
 use jiff::SignedDuration;
@@ -58,7 +58,10 @@ impl Jobs {
             name: name.into(),
             attempt: 1,
             machine,
+            status: RunStatus::Completed,
             conclusion: Some(conclusion),
+            started: None,
+            ended: None,
         };
         let given_up = || job("Tests", false, Conclusion::Cancelled);
         match self {
@@ -174,6 +177,7 @@ impl Branch {
             head: commit(*n),
             url: link(*n),
             started: "2026-12-23T18:03:00+00:00".parse().expect("a time"),
+            changed: "2026-12-23T18:03:00+00:00".parse().expect("a time"),
             conclusion: Some(jobs.conclusion()),
             attempt,
         };

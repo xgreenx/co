@@ -109,6 +109,17 @@ export function map(place, open) {
     return { x: corner.offsetLeft - x + width, y: corner.offsetTop - y + height, width, height }
   }
 
+  /** Moves the view to a place that stands outside it, at its edge or under the corner. */
+  function bring(/** @type {{ x: number, y: number } | undefined} */ at) {
+    if (!at) return
+    const { x, y } = view.onScreen(at)
+    const { half } = view
+    const box = covered()
+    const outside = Math.abs(x - half.x) > half.x - EDGE || Math.abs(y - half.y) > half.y - EDGE
+    const under = Math.abs(x - box.x) < box.width + EDGE && Math.abs(y - box.y) < box.height + EDGE
+    if (outside || under) view.go(at)
+  }
+
   /** Puts every planet on its place; the first time, and in a new size, it also chooses the first view. */
   function lay(resized = false) {
     const { half } = view
@@ -181,14 +192,8 @@ export function map(place, open) {
     'focusin',
     ({ target }) => {
       if (!(target instanceof HTMLElement) || !target.matches(':focus-visible')) return
-      const at = target === sun ? { x: 0, y: 0 } : planets.find(({ id }) => id === target.dataset.task)?.place
-      if (!at) return
-      const { x, y } = view.onScreen(at)
-      const { half } = view
-      const box = covered()
-      const outside = Math.abs(x - half.x) > half.x - EDGE || Math.abs(y - half.y) > half.y - EDGE
-      const under = Math.abs(x - box.x) < box.width + EDGE && Math.abs(y - box.y) < box.height + EDGE
-      if (outside || under) view.go(at)
+      if (target === sun) bring({ x: 0, y: 0 })
+      else bring(planets.find(({ id }) => id === target.dataset.task)?.place)
     },
     { signal },
   )
@@ -206,11 +211,19 @@ export function map(place, open) {
       none.textContent = tasks ? 'No open task.' : reading
       lay()
     },
+    tell(beat) {
+      place.classList.toggle('map-telling', !!beat)
+      for (const [id, { button }] of drawnPlanets) button.toggleAttribute('data-told', id === beat?.task)
+      const told = planets.find(({ id }) => id === beat?.task)
+      // An ended task has no planet: the sun tells it.
+      sun.toggleAttribute('data-told', !!beat && !told)
+      if (beat) bring(told?.place ?? { x: 0, y: 0 })
+    },
     close() {
       off.abort()
       sized.disconnect()
       view.close()
-      place.classList.remove('map', 'map-far', 'map-farthest')
+      place.classList.remove('map', 'map-far', 'map-farthest', 'map-telling')
       place.replaceChildren()
     },
   }

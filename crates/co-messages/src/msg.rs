@@ -16,6 +16,7 @@ pub mod reads;
 pub mod resolve;
 pub mod shown;
 pub mod stands;
+pub mod taken;
 pub mod traffic;
 pub mod wait;
 pub mod whoami;

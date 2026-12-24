@@ -553,6 +553,7 @@ dependencies = [
  "tempfile",
  "thiserror 2.0.21",
  "tracing",
+ "yaml-rust2",
 ]
 
 [[package]]
@@ -606,6 +607,7 @@ dependencies = [
  "jiff",
  "nix",
  "p256",
+ "percent-encoding",
  "rand 0.10.5",
  "serde",
  "serde_json",

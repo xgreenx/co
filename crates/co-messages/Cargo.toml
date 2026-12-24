@@ -28,11 +28,11 @@ jiff.workspace = true
 nix.workspace = true
 # p256: the signature of a passkey.
 p256.workspace = true
+# percent-encoding: what goes to a provider in an address or a form.
+percent-encoding.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 sha2.workspace = true
-# tempfile: the delivered record saves whole, through a new file renamed over it.
-tempfile.workspace = true
 thiserror.workspace = true
 tracing.workspace = true
 
@@ -47,6 +47,7 @@ co-messages = { workspace = true, features = ["test-helpers"] }
 hex.workspace = true
 jiff.workspace = true
 rand.workspace = true
+tempfile.workspace = true
 tracing-subscriber.workspace = true
 
 [lints]

@@ -7,7 +7,7 @@ use std::fmt;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use co_core::{At, Clock, HookRoom, Refusal};
+use co_core::{At, Clock, HookRoom, MemberName, Refusal, RunRef};
 use co_store::roster::Directory;
 use jiff::Timestamp;
 
@@ -30,6 +30,12 @@ pub const WAKE_HOLD: Duration = Duration::from_secs(30);
 /// once this passes with it still unread.
 pub const DELIVERED: Duration = Duration::from_secs(30 * 60);
 
+/// Hears of the workflow runs a member's command started.
+pub trait Starts: Send + Sync {
+    /// `member` started `runs`.
+    fn started(&self, member: &MemberName, runs: &BTreeSet<RunRef>);
+}
+
 /// `msg.prompt`'s and `msg.post`'s answers, over the daemon's mailroom.
 #[derive(Clone)]
 pub struct Prompting {
@@ -43,6 +49,8 @@ pub struct Prompting {
     pub deliveries: Arc<Deliveries>,
     /// Which asks their members have begun.
     pub begun: Arc<Begun>,
+    /// What hears of the runs their commands start.
+    pub starts: Arc<dyn Starts>,
     /// The daemon's clock.
     pub clock: Arc<dyn Clock + Send + Sync>,
 }
@@ -135,13 +143,6 @@ impl Prompting {
         self.deliveries
             .settle(asking, Seen::In(ask.conversation.as_ref()), &self.room, now.into());
         parts.settled = parts.lap();
-        // One view of the company, read before the mailroom's lock is taken, judges the whole post.
-        let company = self.hearing.look();
-        parts.look = parts.lap();
-        let woken = company.in_wake(member);
-        parts.wake = parts.lap();
-        let kept_back = woken || company.stopped(member);
-        parts.stop = parts.lap();
         let held = self.deliveries.of(&asking.session);
         parts.delivered = parts.lap();
         let (locked, unread, mut posted) = self.room.read(|mailroom| {
@@ -163,6 +164,17 @@ impl Prompting {
         });
         parts.locking = parts.until(locked);
         parts.read = parts.lap();
+        // Most calls find nothing unread, and a stop is judged from the conversations of every member.
+        if unread.is_empty() {
+            return Ok(posted);
+        }
+        // One view of the company, read after the mailroom's lock is let go, judges the whole post.
+        let company = self.hearing.look();
+        parts.look = parts.lap();
+        let woken = company.in_wake(member);
+        parts.wake = parts.lap();
+        let kept_back = woken || company.stopped(member);
+        parts.stop = parts.lap();
         let (fresh, waiting): (Vec<Sent>, Vec<Sent>) =
             unread.into_iter().partition(|sent| !kept_back && company.heard(sent));
         // The end of a stop, a wake or a hold is no record of the log, so only the next ask finds these.
@@ -198,6 +210,9 @@ impl Answer<PostRoute> for Prompting {
     /// daemon's log.
     fn answer(&self, asking: &Asking, ask: PostAsk) -> Result<Posted, Refusal> {
         let mut parts = PostParts::start();
+        if !ask.runs.is_empty() {
+            self.starts.started(&asking.name, &ask.runs);
+        }
         let posted = self.post(asking, &ask, &mut parts);
         parts.log(asking, &posted);
         posted
@@ -216,7 +231,7 @@ struct PostParts {
     mark: Instant,
     /// The read of the transcript for what was posted before.
     settled: Duration,
-    /// The company's members and roster, read once for the post.
+    /// The company's members and roster, read once for the post; nothing of it is asked where nothing is unread.
     look: Duration,
     /// Whether a watcher's wake of the member runs.
     wake: Duration,
