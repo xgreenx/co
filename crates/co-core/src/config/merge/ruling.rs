@@ -64,6 +64,9 @@ pub enum Critical {
     /// A row of `[[gate.merge.asked]]` names an importance whose paths are not known.
     #[error("[[gate.merge.asked]] names the importance {0:?}, whose paths are not known")]
     UnknownImportance(String),
+    /// A task that links it asks the owner about each of its merges, by its id.
+    #[error("{0} asks {OWNER} about each merge (co task merges)")]
+    Task(String),
     /// A path of it.
     #[error("{path}: {why}{}", .reason.as_ref().map(|reason| format!(" ({reason})")).unwrap_or_default())]
     Path {

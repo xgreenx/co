@@ -6,7 +6,8 @@ use std::path::{Path, PathBuf};
 use std::str::FromStr;
 use std::time::Duration;
 
-use co_core::{Command, CommandRunner, Done, Env, Home, Repo, System};
+use co_core::{Command, CommandRunner, Done, Env, Home, Repo, RunError, System};
+use co_github::{Ancestry, Holds};
 use indexmap::IndexMap;
 use thiserror::Error;
 
@@ -183,13 +184,7 @@ impl Checkout {
 
     /// git with `args` in this folder, whatever it exited with.
     fn run(&self, args: &[&str]) -> Result<Done, CheckoutError> {
-        let argv = std::iter::once("git").chain(args.iter().copied()).map(str::to_owned);
-        let command = Command::new(argv, GIT_DEADLINE)
-            .cwd(&self.path)
-            .env(Env::current().real().for_repo());
-        System::default()
-            .run(&command)
-            .map_err(|e| self.unanswered(args, e.to_string()))
+        self.ran(args).map_err(|e| self.unanswered(args, e.to_string()))
     }
 
     fn unanswered(&self, args: &[&str], why: String) -> CheckoutError {
@@ -227,10 +222,12 @@ impl Checkout {
         let Some(at) = &self.at else {
             return Checkout::text(&self.path.join(path));
         };
-        let done = self.run(&["show", &format!("{at}:./{path}")])?;
-        Ok(done
-            .succeeded()
-            .then(|| String::from_utf8_lossy(&done.stdout).into_owned()))
+        let shown = self.answer(&["show", &format!("{at}:./{path}")]);
+        // `git show` fails alike for a path the commit lacks and for one it cannot read; the listing tells which.
+        if shown.is_err() && self.answer(&["ls-tree", "--name-only", at, "--", path])?.is_empty() {
+            return Ok(None);
+        }
+        shown.map(Some)
     }
 
     /// The text of the file at `path` on disk; none when no file is there.
@@ -324,10 +321,10 @@ impl Checkout {
 
     /// Whether `commit` is on the branch this checkout reads.
     pub fn has(&self, commit: &str) -> Verdict {
-        match self.run(&["merge-base", "--is-ancestor", commit, self.rev()]) {
-            Ok(done) if done.succeeded() => return Verdict::Ok,
-            Ok(_) => {}
-            Err(e) => return Verdict::Unverified(e.to_string()),
+        match self.holds(self.rev(), commit) {
+            Ok(Holds::Yes) => return Verdict::Ok,
+            Ok(Holds::No | Holds::NotHere) => {}
+            Err(e) => return Verdict::Unverified(format!("{}: {e}", self.path.display())),
         }
         let short: String = commit.chars().take(10).collect();
         Verdict::Stale(format!("commit {short} is not on {}", self.rev()))
@@ -365,6 +362,16 @@ impl Checkout {
     pub(crate) fn top(&self) -> Option<PathBuf> {
         let top = self.git(&["rev-parse", "--show-toplevel"])?;
         Some(PathBuf::from(top.trim())).filter(|p| !p.as_os_str().is_empty())
+    }
+}
+
+impl Ancestry for Checkout {
+    fn ran(&self, args: &[&str]) -> Result<Done, RunError> {
+        let argv = std::iter::once("git").chain(args.iter().copied()).map(str::to_owned);
+        let command = Command::new(argv, GIT_DEADLINE)
+            .cwd(&self.path)
+            .env(Env::current().real().for_repo());
+        System::default().run(&command)
     }
 }
 

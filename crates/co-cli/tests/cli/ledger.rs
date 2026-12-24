@@ -14,7 +14,8 @@ use co_core::NoteId;
 use co_core::company::{APP_LOGIN, BLOCKING_LABEL, OWNER, OWNER_WORD};
 use co_core::daemon::{Daemon, Reply, Route, Unanswered};
 use co_core::{
-    At, Blocker, Body, Build, CompanySession, Config, Decision, Home, PrLinked, Refusal, TaskId, Verdict, Way,
+    At, Blocker, Body, Build, CompanySession, Config, Decision, Home, MergesWithoutOwner, PrLinked, Refusal, TaskId,
+    Verdict, Way,
 };
 use co_fixtures::github::FakeGitHub;
 use co_fixtures::member_name;
@@ -32,6 +33,7 @@ use co_store::task::{LoadError, NoCarry};
 use serde::{Deserialize, Serialize};
 use serde_json::value::{RawValue, to_raw_value};
 use std::cell::RefCell;
+use std::collections::BTreeSet;
 use std::error::Error;
 use std::fs;
 use std::path::PathBuf;
@@ -788,8 +790,8 @@ fn recall_all_reads_the_callers_mail_and_pythons_log() -> Outcome {
 }
 
 /// test_needs_prints_json_for_the_pane_and_a_summary_for_a_chat, the merge owner from the build's merge table: the owner
-/// merges the deployment PR at its merge turn, the company PR 9, whose path of the owner's the auditor cleared. Break:
-/// judge without the checks an approve says.
+/// merges the deployment PR at its merge turn, the company PR 9, whose path of the owner's the auditor cleared, only
+/// once its task asks them. Breaks: judge without the checks an approve says; judge without the tasks that link it.
 #[test]
 fn needs_prints_json_for_the_pane_and_a_summary_for_a_chat() -> Outcome {
     let mut desk = Desk::open();
@@ -842,6 +844,16 @@ fn needs_prints_json_for_the_pane_and_a_summary_for_a_chat() -> Outcome {
         text.contains("  R-0001  2026-10-07  Decide who opens the shop on Monday"),
         "{text}"
     );
+
+    let asks = MergesWithoutOwner {
+        on: false,
+        decision: None,
+        word: None,
+    };
+    desk.write("developer", asks, None)?;
+    let board: Board = serde_json::from_str(&desk.needs(true)?)?;
+    let merge: BTreeSet<&str> = board.merge.iter().map(|row| row.url.as_str()).collect();
+    assert_eq!(merge, [INFRA, URL].into());
     Ok(())
 }
 

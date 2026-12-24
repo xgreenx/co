@@ -37,9 +37,12 @@ const faults = (page: Page) =>
     })
   })
 
+/** How long a slow machine without a graphics chip may take to draw what a test waits for. */
+const DRAWN = { timeout: 20_000 }
+
 /** Every planet stands where it belongs. */
 const landed = (page: Page) =>
-  expect.poll(() => page.evaluate(() => document.querySelectorAll('.map-planet').length > 5 && [...document.querySelectorAll('.map-planet')].every((one) => !one.getAnimations().length))).toBe(true)
+  expect.poll(() => page.evaluate(() => document.querySelectorAll('.map-planet').length > 5 && [...document.querySelectorAll('.map-planet')].every((one) => !one.getAnimations().length)), DRAWN).toBe(true)
 
 // Breaks: leave out the walls round the sky, the discs, the red signs or what is covered; cut a name inside a word; or
 // draw no names below a zoom.
@@ -51,7 +54,8 @@ for (const [size, width, height] of [['phone', 390, 844], ['laptop', 1280, 800]]
     await expect.poll(() => names(page).count()).toBeGreaterThan(5)
     await expect.poll(() => names(page).first().evaluate((one) => one.getBoundingClientRect().height)).toBeGreaterThan(12)
     await landed(page)
-    expect(await faults(page)).toEqual([])
+    // The head of the page grows by a line as its answers come, and the names follow the sky a picture later.
+    await expect.poll(() => faults(page), DRAWN).toEqual([])
     // One that is cut ends after a whole word.
     const cut = (await names(page).allTextContents()).filter((one) => one.endsWith('…')).map((one) => one.slice(0, -1))
     expect(cut).not.toEqual([])
@@ -146,28 +150,33 @@ test('a task that comes while another view is open has its name on the map', asy
 
 // Break: name a planet while it is on its way.
 test('a planet that glides to another orbit has its name when it lands', async ({ company, page }) => {
+  test.slow()
   await page.setViewportSize({ width: 1280, height: 800 })
   many(company)
   await company.open()
   await landed(page)
   await page.getByRole('button', { name: 'Whole map' }).click()
+  // The view has come to rest: on its way it hides names too.
+  await expect.poll(() => page.locator('.map-world').evaluate(async (world: HTMLElement) => {
+    const before = world.style.transform
+    for (let i = 0; i < 5; i++) await new Promise(requestAnimationFrame)
+    return world.style.transform === before
+  }), DRAWN).toBe(true)
   await expect(names(page).filter({ hasText: 'Trains' })).toBeVisible()
-  const watched = page.evaluate(async () => {
-    const [planet, name] = ['.map-planet', '.map-label'].map((all) => [...document.querySelectorAll(all)].find((one) => one.textContent!.includes('Trains'))!) as [Element, Element]
-    const seen = { glided: 0, named: 0 }
-    const until = performance.now() + 15_000
-    while (performance.now() < until && !(seen.glided && !planet.getAnimations().length)) {
-      await new Promise(requestAnimationFrame)
-      if (!planet.getAnimations().some((one) => Number(one.currentTime) > 100)) continue
-      seen.glided++
-      if (!name.classList.contains('map-unseen')) seen.named++
-    }
-    return seen
-  })
+  const planet = page.locator('.map-planet', { hasText: 'Trains' })
+  // A glide this long stands still, and is stepped by hand: so nothing depends on how fast pictures come.
+  await planet.evaluate((planet: HTMLElement) => { planet.style.transitionDuration = '9999s' })
   company.answers['page.tasks']!.tasks.find(({ title }) => title === 'Trains')!.orbit = 'later'
   company.move('store')
-  const { glided, named } = await watched
-  expect(glided).toBeGreaterThan(5)
-  expect(named).toBe(0)
+  await expect.poll(() => planet.evaluate((planet) => planet.getAnimations().length), DRAWN).toBe(1)
+  for (const share of [0.1, 0.5, 0.9]) {
+    await planet.evaluate(async (planet, share) => {
+      const glide = planet.getAnimations()[0]!
+      glide.currentTime = Number(glide.effect!.getComputedTiming().endTime) * share
+      for (let i = 0; i < 2; i++) await new Promise(requestAnimationFrame)
+    }, share)
+    await expect(page.locator('.map-label', { hasText: 'Trains' })).toHaveClass(/map-unseen/)
+  }
+  await planet.evaluate((planet) => planet.getAnimations()[0]!.finish())
   await expect(names(page).filter({ hasText: 'Trains' })).toBeVisible()
 })

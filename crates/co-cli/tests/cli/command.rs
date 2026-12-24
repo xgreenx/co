@@ -765,6 +765,7 @@ fn each_command_meets_the_queue_as_it_says() {
             &[
                 "task move T-0001 now",
                 "task repos T-0001 add a/b",
+                "task merges T-0001 off",
                 "task new Postcards --repo a/b",
                 "assign T-0001 team-lead local_x --name x",
                 "take T-0001 Core",
