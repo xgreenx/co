@@ -9,7 +9,7 @@ use std::process::ExitCode;
 use clap::Args;
 use co_adapters::config::HarnessToml;
 use co_command::ghapp::AppConfig;
-use co_core::{Build, Config, Refusal};
+use co_core::{Build, Config, MainRow, Refusal};
 use co_disk::DiskRules;
 use co_ledger::{Guide, Projects};
 use co_memory::config::MemoryToml;
@@ -23,7 +23,7 @@ use co_watch::checks::Check;
 use co_watch::deploys::DeployRow;
 use co_watch::hook::IssueWatch;
 use co_watch::pace::Budget;
-use co_watch::runwatch::{MainRow, Watched};
+use co_watch::runwatch::Watched;
 use co_watch::weekly::WeeklyRuns;
 use serde::de::IgnoredAny;
 

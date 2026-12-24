@@ -1,6 +1,5 @@
 //! The live `GitHub`: `gh`, each call bounded by a deadline.
 
-use std::cmp::Reverse;
 use std::collections::HashMap;
 use std::fs::{self, DirEntry};
 use std::os::fd::BorrowedFd;
@@ -479,15 +478,6 @@ impl GitHub for Gh {
             .pages(&format!("repos/{repo}/actions/runs?head_sha={sha}&per_page=100"))?;
         let runs = pages.into_iter().flat_map(|page| page.workflow_runs);
         Ok(runs.map(ActionsRun::from).collect())
-    }
-
-    fn pushed_runs(&self, repo: &Repo, branch: &str) -> Result<Vec<ActionsRun>> {
-        let branch = quoted(branch);
-        let route = format!("repos/{repo}/actions/runs?event=push&branch={branch}&per_page=100");
-        let page: Runs = self.api.of(repo).rest(&route)?;
-        let mut runs: Vec<ActionsRun> = page.workflow_runs.into_iter().map(ActionsRun::from).collect();
-        runs.sort_by_key(|run| Reverse(run.id));
-        Ok(runs)
     }
 
     fn run_stand(&self, run: &RunRef) -> Result<RunStand> {

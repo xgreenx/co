@@ -137,8 +137,6 @@ pub struct FakeGitHub {
     pub run_files: BTreeMap<(u64, String), String>,
     /// The workflow runs Actions lists at each repository and commit, newest first.
     pub head_runs_at: BTreeMap<(String, String), Vec<ActionsRun>>,
-    /// The runs pushes started, at each repository and branch, newest first.
-    pub pushed_runs: BTreeMap<(String, String), Vec<ActionsRun>>,
     /// How each run stands, by its link; one not here is not found.
     pub run_stands: BTreeMap<String, RunStand>,
     /// How the first run read stands, whichever it is, in place of `run_stands`.
@@ -868,11 +866,6 @@ impl GitHub for FakeGitHub {
             .get(&(repo.to_string(), run))
             .cloned()
             .ok_or_else(|| Self::none(format!("no jobs of run {run} in {repo}")))
-    }
-
-    fn pushed_runs(&self, repo: &RepoName, branch: &str) -> Result<Vec<ActionsRun>> {
-        let runs = self.pushed_runs.get(&(repo.to_string(), branch.to_owned()));
-        Ok(runs.cloned().unwrap_or_default())
     }
 
     fn job_attempts(&self, repo: &RepoName, run: u64) -> Result<Vec<JobAttempt>> {
