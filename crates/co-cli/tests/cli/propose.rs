@@ -147,8 +147,8 @@ impl Member {
         let added = said.iter().zip(1..).map(|((words, settles, task), n)| {
             let decision = Decision {
                 id: format!("P-{n:04}").parse().expect("an id"),
-                at: "2026-12-21T10:00:00+00:00".parse().expect("a moment"),
-                said: "2026-12-21".parse().expect("a day"),
+                at: "2026-12-20T10:00:00+00:00".parse().expect("a moment"),
+                said: "2026-12-20".parse().expect("a day"),
                 words: (*words).to_owned(),
                 settles: (*settles).to_owned(),
                 task: task.map(str::to_owned),
