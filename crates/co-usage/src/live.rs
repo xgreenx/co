@@ -24,33 +24,33 @@ const STALE: SignedDuration = SignedDuration::from_mins(15);
 /// A harness member's launcher folder, `~/.cache/co-harness/<name>`: the turns it recorded, Kimi Code's session logs,
 /// and its record of the turn running.
 #[derive(Clone, Debug)]
-pub struct Launcher {
+pub(crate) struct Launcher {
     folder: PathBuf,
 }
 
 impl Launcher {
     /// The launcher folder `folder`.
-    pub fn at(folder: PathBuf) -> Launcher {
+    pub(crate) fn at(folder: PathBuf) -> Launcher {
         Launcher { folder }
     }
 
     /// The launcher folder of the member named `name`, under the launchers' folder `harness`.
-    pub fn of(harness: &Path, name: &str) -> Launcher {
+    pub(crate) fn of(harness: &Path, name: &str) -> Launcher {
         Launcher::at(harness.join(name))
     }
 
     /// The turns it recorded, `usage.jsonl`.
-    pub fn spends(&self) -> PathBuf {
+    pub(crate) fn spends(&self) -> PathBuf {
         self.folder.join("usage.jsonl")
     }
 
     /// Kimi Code's sessions under its member's sandbox.
-    pub fn sessions(&self) -> PathBuf {
+    pub(crate) fn sessions(&self) -> PathBuf {
         self.folder.join("state").join(".kimi-code").join("sessions")
     }
 
     /// Whether `path` lies in it.
-    pub fn holds(&self, path: &Path) -> bool {
+    pub(crate) fn holds(&self, path: &Path) -> bool {
         path.starts_with(&self.folder)
     }
 
@@ -58,7 +58,7 @@ impl Launcher {
     /// says `busy` through a turn, and is saved as the turn starts, again when the turn's first line names a new
     /// conversation, and at its end; the flag and the file's time come from one open file, so a turn that ends during
     /// the board's read reads ended.
-    pub fn turn_start(&self) -> Option<Timestamp> {
+    pub(crate) fn turn_start(&self) -> Option<Timestamp> {
         let file = self.folder.join(LauncherRecord::FILE).open_plain().ok()??;
         let saved = file.metadata().ok()?;
         let mut text = Vec::new();
@@ -87,7 +87,7 @@ struct RunningMeta<'a> {
 
 /// A subagent's meta file, and when it or its transcript last changed.
 #[derive(Clone, Debug)]
-pub struct Meta {
+pub(crate) struct Meta {
     /// The meta file.
     pub path: PathBuf,
     /// When its transcript last changed, or it did when there is no transcript; none where the system keeps no time.
@@ -97,13 +97,13 @@ pub struct Meta {
 impl Meta {
     /// Whether it or its transcript changed within the last 15 minutes before `now`: a subagent quiet longer is not
     /// running, whatever its meta says.
-    pub fn fresh(&self, now: Timestamp) -> bool {
+    pub(crate) fn fresh(&self, now: Timestamp) -> bool {
         self.changed.is_some_and(|changed| now.duration_since(changed) < STALE)
     }
 
     /// The subagent as it runs, unless its meta says it finished: what it was launched for, and its tasks, those the
     /// turn that launched it served in `launched`, else those its description names.
-    pub fn running(
+    pub(crate) fn running(
         &self,
         launched: &HashMap<String, Vec<String>>,
         tasks: &Tasks,

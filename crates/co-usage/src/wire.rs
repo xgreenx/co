@@ -13,7 +13,7 @@ use crate::turn::{ClosedTurn, Turn};
 
 /// The most tokens of one kind one request can hold: Kimi's context is a few hundred thousand. A count over it is a
 /// line no request wrote, and counts nothing, so a forged line moves no task's spend past what one request could.
-pub const REQUEST_TOKENS: u64 = 10_000_000;
+pub(crate) const REQUEST_TOKENS: u64 = 10_000_000;
 
 /// One line of a `wire.jsonl`, each field read on its own.
 #[derive(Deserialize)]

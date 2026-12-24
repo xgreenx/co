@@ -30,6 +30,7 @@ unused_dependencies = "warn"
 [lints.rust]
 redundant_imports = "deny"
 unsafe_op_in_unsafe_fn = "forbid"
+unreachable_pub = "deny"
 unused_qualifications = "deny"
 
 [lints.clippy]

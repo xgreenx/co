@@ -12,7 +12,7 @@ use crate::subject::Repo;
 /// The table. Without it nothing merges by itself.
 #[derive(Clone, Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub struct SelfMerges {
+pub(crate) struct SelfMerges {
     repos: Vec<Repo>,
     /// The importances of routing.toml that a person merges.
     by_hand: Vec<String>,

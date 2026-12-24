@@ -62,7 +62,7 @@ pub(crate) struct Standing {
 
 impl State {
     /// The decision that is over; none for any other record.
-    pub fn over(self) -> Option<DecisionId> {
+    pub(crate) fn over(self) -> Option<DecisionId> {
         match self {
             State::Over(id) => Some(id),
             State::Holds | State::Unknown => None,
@@ -72,12 +72,12 @@ impl State {
 
 impl Standing {
     /// `decision`'s line, and how it stands.
-    pub fn line(&self, decision: &Decision) -> String {
+    pub(crate) fn line(&self, decision: &Decision) -> String {
         format!("{}{}", decision.line(), self.told())
     }
 
     /// How it stands, as it ends the decision's line; empty where there is nothing to say.
-    pub fn told(&self) -> String {
+    pub(crate) fn told(&self) -> String {
         match self.said.is_empty() {
             true => String::new(),
             false => format!(" [{}]", self.said.join("; ")),

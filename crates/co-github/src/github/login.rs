@@ -121,17 +121,17 @@ pub(crate) struct FirstLine<'a>(&'a str);
 
 impl<'a> FirstLine<'a> {
     /// The first line of `body`.
-    pub fn of(body: &'a str) -> Self {
+    pub(crate) fn of(body: &'a str) -> Self {
         Self(body.split('\n').next().unwrap_or_default())
     }
 
     /// Whether it carries an agent's signature, as agents sign what they post under the owner's login.
-    pub fn signed_by_agent(self) -> bool {
+    pub(crate) fn signed_by_agent(self) -> bool {
         AGENT_LINE.is_match(self.0.trim())
     }
 
     /// Whether it starts "Changes requested".
-    pub fn requests_changes(self) -> bool {
+    pub(crate) fn requests_changes(self) -> bool {
         CHANGES_LINE.is_match(self.0)
     }
 }
