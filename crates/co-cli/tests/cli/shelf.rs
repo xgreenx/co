@@ -14,7 +14,7 @@ use co_core::daemon::Serves as _;
 use co_core::{At, Clock, Env, PrState, Refusal, SlackLevel};
 use co_fixtures::github::{FakeGitHub, Repo as _};
 use co_fixtures::tasks::AT;
-use co_github::{Association, Headline, Login, Mirrors, SignIn, Source};
+use co_github::{Association, FetchLogin, Headline, Login, Mirrors, Source};
 use co_reader::Page;
 use jiff::Timestamp;
 use tempfile::TempDir;
@@ -113,7 +113,7 @@ impl Company {
                 source: Source {
                     address: format!("file://{}/", folder.path().join("github").display()),
                     protocol: "file",
-                    sign_in: SignIn::Nobody,
+                    login: FetchLogin::Nobody,
                 },
             },
             github: Arc::new(github),

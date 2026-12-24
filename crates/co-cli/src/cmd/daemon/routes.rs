@@ -8,7 +8,7 @@ use co_core::daemon::Handler;
 use co_core::{Build, Clock, Env, LauncherRoots, Refusal, SessionRecords, StaffLimits, System, SystemClock};
 use co_disk::RunLog;
 use co_docker::OwnersMachine;
-use co_github::{Gh, KeptCarry, Known, Mirrors, SignIn, Source};
+use co_github::{FetchLogin, Gh, KeptCarry, Known, Mirrors, Source};
 use co_ledger::Projects;
 use co_ledger::notes::Showings;
 use co_messages::answer::{Identify, Served};
@@ -206,7 +206,7 @@ impl<'d> Routes<'d> {
         ShelfSources {
             copies: Mirrors {
                 folder: self.daemon.home.slack_sources(),
-                source: Source::github(SignIn::Nobody),
+                source: Source::github(FetchLogin::Nobody),
             },
             github: self.github.clone(),
             pages: vec![Arc::new(told), self.versions.clone()],
