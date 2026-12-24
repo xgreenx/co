@@ -107,6 +107,7 @@ export function space(place, open, { bar, over, beside = [] }, lost, look = plai
   sky.tabIndex = -1
   place.classList.add('space')
   place.append(sky, outside.layer, none)
+  const chooser = look.chooser?.(bar, () => moved())
   bar.prepend(home)
   const setTitles = titles()
   const named = names(layer)
@@ -258,7 +259,8 @@ export function space(place, open, { bar, over, beside = [] }, lost, look = plai
     }
     travel(travels() ? dt : 0)
     const flies = V.step(now, dt)
-    let lively = flies || hand.busy()
+    const recolours = chooser?.step(dt, still.matches)
+    let lively = flies || hand.busy() || !!recolours
     look2d(sun)
     for (const one of order) {
       one.seenAt.copy(one.at).add(one.touch.at)
@@ -622,6 +624,7 @@ export function space(place, open, { bar, over, beside = [] }, lost, look = plai
       place.classList.remove('space')
       place.replaceChildren()
       home.remove()
+      chooser?.close()
     },
   }
 }

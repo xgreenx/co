@@ -3,7 +3,6 @@
 import { Group } from '../../three/three.js'
 import { chipless } from './chip.js'
 import { clouds } from './clouds.js'
-import { chosen, SKIES, SUNS } from './colours.js'
 import { stars } from './stars.js'
 import { sun } from './sun.js'
 
@@ -18,12 +17,11 @@ const COARSE_FIRE = 256
 
 /** @param {{ radius: number }} of @returns {Sky} */
 export function sky({ radius }) {
-  const colours = chosen()
   const time = { value: 0 }
   let painted = /** @type {Promise<void> | undefined} */ (undefined)
-  const gas = clouds({ sun: radius, time, colours: SKIES[colours.sky] })
+  const gas = clouds({ sun: radius, time })
   const dots = stars({ time })
-  const fire = sun({ radius, time, light: SUNS[colours.sun].light })
+  const fire = sun({ radius, time })
   /** @param {WebGLRenderer} renderer */
   async function paint(renderer) {
     // Clouds fill the whole picture each time, which a processor can't do in time: it draws the stars and the sun alone.

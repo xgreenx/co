@@ -716,6 +716,61 @@ for (const { kept, gold } of [
   })
 }
 
+// Break: have `passes()` in tint.js put new vectors in place of the old: the shaders keep the old ones.
+test('a press in the look changes the sun at once, and the choice stays', async ({ company, page }, info) => {
+  await company.open()
+  await enter(page, true)
+  await page.getByRole('button', { name: 'Look', exact: true }).click()
+  const suns = page.getByRole('group', { name: 'Sun' })
+  await expect(suns.getByRole('button', { name: 'Blue' })).toHaveAttribute('aria-pressed', 'true')
+  await suns.getByRole('button', { name: 'Gold' }).click()
+  await page.screenshot({ path: info.outputPath('look.png') })
+  await page.keyboard.press('Escape')
+  await expect(suns).toBeHidden()
+  await expect.poll(async () => {
+    const { red, blue, light } = await hue(page)
+    return light > 300 && red > 1.1 && blue < 1
+  }).toBe(true)
+  await page.reload()
+  await page.getByRole('button', { name: 'Look', exact: true }).click()
+  await expect(suns.getByRole('button', { name: 'Gold' })).toHaveAttribute('aria-pressed', 'true')
+})
+
+// Breaks: leave `now.self` out of `step()` in chooser.js, or `still`.
+test('colours change by themselves only once asked, and never where less motion is wanted', async ({ company, page }) => {
+  await company.open()
+  const kept = await page.evaluate(async () => {
+    const file = '/space/look/chooser.js'
+    const { chooser }: typeof import('../space/look/chooser.js') = await import(file)
+    const bar = document.body.appendChild(document.createElement('div'))
+    const one = chooser(bar, () => {})
+    const now = () => {
+      const { sky, sun } = JSON.parse(localStorage.getItem('space-colours') ?? '{"sky":"blue","sun":"blue"}')
+      return `${sky} ${sun}`
+    }
+    one.step(500, false)
+    const unasked = now()
+    ;[...bar.querySelectorAll('button')].find((button) => button.textContent === 'Change by itself')!.click()
+    one.step(500, true)
+    const calm = now()
+    one.step(1, false)
+    return { unasked, calm, asked: now() }
+  })
+  expect(kept).toMatchObject({ unasked: 'blue blue', calm: 'blue blue' })
+  expect(kept.asked).not.toContain('blue')
+})
+
+// Break: put the panel under its button wherever that stands.
+test('in a small window the whole panel of the look is seen', async ({ company, page }) => {
+  await page.setViewportSize({ width: 390, height: 700 })
+  await company.open()
+  await page.locator('#more').click()
+  await page.getByRole('button', { name: 'In 3D' }).click()
+  await page.getByRole('button', { name: 'Look', exact: true }).click()
+  await expect(page.getByRole('button', { name: 'Change by itself' })).toBeInViewport({ ratio: 1 })
+  await expect(page.getByRole('button', { name: 'Emerald' })).toBeInViewport({ ratio: 1 })
+})
+
 test('the words are read over the brightest cloud', async ({ company, page }) => {
   await company.open()
   await enter(page)

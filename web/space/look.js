@@ -59,12 +59,20 @@
  */
 
 /**
+ * @typedef {object} Chooser what stands in the bar for changing the look
+ * @property {(seconds: number, still: boolean) => boolean} step seconds: since the last picture; whether the next one is
+ *   wanted at once
+ * @property {() => void} close
+ */
+
+/**
  * @typedef {object} Look
  * @property {(of: { id: string, seed: number }) => Planet} planet
  * @property {() => Far} far whole up to `FULL` px of radius, gone at `GONE`
  * @property {(of: { radius: number }) => Sky} sky
  * @property {() => Flock} flock
  * @property {() => Pods} pods
+ * @property {(bar: HTMLElement, changed: () => void) => Chooser} [chooser]
  */
 
 /** From this radius on the screen a planet is drawn itself; at `GONE` its light from far has given way to it. */
