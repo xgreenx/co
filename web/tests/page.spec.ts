@@ -1,3 +1,4 @@
+import { MOST, opening } from '../size.js'
 import { expect, test } from './open.js'
 
 const garden = /^Garden shop/
@@ -99,7 +100,8 @@ test('a part without an answer says so and leaves the others', async ({ company,
 test('the page is small', async ({ company, page }) => {
   await company.open()
   await page.getByRole('button', { name: garden }).waitFor()
-  expect(company.bytes).toBeLessThan(150_000)
+  expect(company.bytes).toBeLessThan(MOST)
+  expect(company.bytes, 'the count without a browser').toBe(await opening())
 })
 
 test('a view loads its script when it is opened', async ({ company, page }) => {
