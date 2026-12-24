@@ -618,7 +618,7 @@ pub struct Resolved {
 /// session, by its entry's id, with its words, when it was sent, and the manager's conversation it is in.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Granted {
-    /// The PR's link.
+    /// The PR's link, or the subject of a dispatch or a rerun.
     pub subject: String,
     /// The head.
     pub sha: String,
