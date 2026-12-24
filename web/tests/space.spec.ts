@@ -363,15 +363,21 @@ test('a member flies to the task whose row it takes', async ({ company, page }) 
     place.style.cssText = 'position:fixed;width:200px;height:120px'
     const shape = space(place, () => {}, { bar: place, over: [] }, () => {}, { ...plain, flock })
     const moves = { asks: [], messages: [], more: false }
-    const day = (...events: object[]) => ({ day: { events, next: null, unread: 0 }, moves })
     shape.update(parts)
-    shape.live(day())
+    shape.live({ day: { events: [], next: null, unread: 0 }, moves })
     const until = async (over: () => boolean) => {
       while (!over()) await new Promise((done) => later(done, 10))
     }
     await until(() => pictures > 5)
     const before = [...seen]
-    shape.live(day({ kind: 'taken', row: 'Scans', at: new Date().toISOString(), task: 'T-0004', by: 'dev-1' }))
+    const all = parts.tasks!.tasks
+    const rows = all.flatMap((task) => {
+      const its = task.rows.filter(({ owners }) => owners.includes('dev-1'))
+      task.rows = task.rows.filter((row) => !its.includes(row))
+      return its
+    })
+    all.find(({ id }) => id === 'T-0004')!.rows.push(...rows)
+    shape.update(parts)
     const from = pictures
     await until(() => seen.has('way') || pictures > from + 250)
     shape.close()
