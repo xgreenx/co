@@ -3,7 +3,9 @@
 
 use co_fixtures::tasks::{pull, subject};
 use std::convert::Infallible;
+use std::fs;
 use std::sync::{Arc, Mutex, PoisonError};
+use std::time::Duration;
 
 use co_core::{
     Assigned, At, Body, Build, Clock, Config, Decision, PrLinked, PrSettled, PrState, PullRequestRef, Routing,
@@ -11,11 +13,12 @@ use co_core::{
 };
 use co_fixtures::Suite;
 use co_fixtures::github::{Asked, FakeGitHub, Read, TRUNK, Together};
+use co_github::carry::FRESH;
 use co_github::{Carry, Compare, KeptCarry, Known};
 use co_store::queue::{Line, Queue, Queues, Wait};
 use co_store::roster::{Seating, Session, Sitter};
 use co_store::store::{Store, Writer};
-use co_store::task::{Carries, LoadError, NoCarry, Tasks as _};
+use co_store::task::{Ahead as _, Carries, LoadError, NoCarry, Tasks as _};
 use jiff::Timestamp;
 
 const REPO: &str = "ada/company";
@@ -370,6 +373,27 @@ fn a_queue_reads_several_prs_at_once() {
     assert_eq!(queue.lines.iter().map(|line| line.waiting.len()).sum::<usize>(), 2);
     let compare = Asked::Compare(REPO.to_owned(), base, merges[0].clone());
     assert_eq!(github.count(&compare), 1, "the first PR's head is compared");
+}
+
+/// A read ahead that is not due yet leaves the store alone: here a file stands where the store was, which no read of it
+/// takes. Break: read the tasks before [`KeptCarry::ahead`] says whether it is due.
+#[test]
+fn a_read_ahead_that_is_not_due_reads_no_task() {
+    let case = Case::new();
+    let now = Arc::new(Mutex::new(Duration::ZERO));
+    let time = now.clone();
+    let carry = KeptCarry::new(
+        Arc::new(FakeGitHub::new()),
+        Known::new(case.suite.root().join("known")),
+        Box::new(move || *time.lock().expect("no panic")),
+    );
+    carry.read_ahead(&case.store).expect("the tasks");
+    let folder = case.suite.root().join("tasks");
+    fs::rename(&folder, case.suite.root().join("moved")).expect("the store moves");
+    fs::write(&folder, "").expect("a file");
+    carry.read_ahead(&case.store).expect("nothing is read");
+    *now.lock().expect("no panic") = FRESH;
+    assert!(carry.read_ahead(&case.store).is_err(), "a due one reads the store");
 }
 
 /// A new head after a request for changes carries nothing, so its seats wait again from its own first entry.

@@ -158,7 +158,7 @@ pub struct Queues {
 impl Queues {
     /// The queue now.
     pub fn queue(&self) -> Result<Queue, QueueError> {
-        self.carry.read_ahead(&self.store.tasks()?.tasks);
+        self.carry.read_ahead(&self.store)?;
         self.carry.lend(|carry| Queue::read(&self.store, &self.limits, carry))
     }
 }

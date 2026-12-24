@@ -77,7 +77,7 @@ impl Answer<NextRoute> for Nexts {
             holds: &|prs| self.holds.answer(asking, prs),
             questions: &|tasks| self.raised.answer(asking, tasks),
         };
-        self.carry.read_ahead(&self.store.tasks()?.tasks);
+        self.carry.read_ahead(&self.store)?;
         let next = self
             .carry
             .lend(|carry| Next::of(asking.session.as_str(), &reads, carry, items))?;
