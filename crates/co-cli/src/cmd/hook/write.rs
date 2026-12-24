@@ -127,10 +127,15 @@ impl PreInput {
         }))
     }
 
-    /// Whether the call may not run, since it writes into a memory folder.
-    fn is_refused(&self, ctx: &Context<'_>) -> Result<bool, Refusal> {
-        let config = MemoryToml::of(ctx.company.build())?;
-        Ok(config.only_way() && self.writes_memory(ctx.company.home()?.path()))
+    /// Why the call may not run, when it writes into a memory folder. A switch that does not read counts as on.
+    fn is_refused(&self, ctx: &Context<'_>) -> Result<Option<Cow<'static, str>>, Refusal> {
+        if !self.writes_memory(ctx.company.home()?.path()) {
+            return Ok(None);
+        }
+        Ok(match MemoryToml::of(ctx.company.build()) {
+            Ok(config) => config.only_way().then_some(LINE.into()),
+            Err(why) => Some(format!("{LINE} Whether it may does not read: {why}. Tell your lead.").into()),
+        })
     }
 
     /// Why the call's line is refused, when it names a closed path and `build/shell.toml` has such a line refused.
@@ -228,7 +233,8 @@ impl WriteHook {
     }
 
     /// Prints the answer to the hook's input `text`: the refusal of the call, the call put right, or nothing. An input
-    /// or a setting that does not read changes and refuses nothing, with one line on standard error.
+    /// or a setting that does not read changes and refuses nothing, with one line on standard error; `memory.toml` alone
+    /// refuses a write into a memory folder then.
     pub fn answer(self, ctx: &mut Context<'_>, text: &str) -> Result<ExitCode, Refusal> {
         // Standard error may be closed; the call goes on either way.
         let goes_on = |why: &Refusal| writeln!(io::stderr(), "co hook write: {why}; the call goes on").ok();
@@ -245,14 +251,10 @@ impl WriteHook {
         });
         let refused = input.is_refused(ctx).unwrap_or_else(|why| {
             goes_on(&why);
-            false
+            None
         });
         let closed = input.closed(ctx);
-        let refusal = match &closed {
-            _ if refused => Some(LINE.into()),
-            Ok(why) => why.clone().map(Cow::Owned),
-            Err(_) => None,
-        };
+        let refusal = refused.or_else(|| closed.as_ref().ok()?.clone().map(Cow::Owned));
         let decision = match (refusal, closed) {
             (Some(why), _) => Some(Decision::Refused {
                 hook_event_name: Event::PreToolUse,

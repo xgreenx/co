@@ -4,13 +4,13 @@ use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use co_core::Clock;
 use co_core::daemon::Serves as _;
 use co_core::details::Details;
+use co_core::{Clock, Way};
 use co_messages::awaited::Item;
 use co_messages::button::list::{ListPress, Pick};
 use co_messages::button::{Act, Mark, Press, Ready, Sent, Shown, Stand};
-use co_messages::door::Browser;
+use co_messages::door::{Browser, Through};
 use co_messages::messages::record::{Awaited, AwaitedEdited, Record};
 use co_messages::messages::room::Part;
 use co_messages::msg::buttons::KeptButtons;
@@ -19,8 +19,8 @@ use co_messages::msg::press::routes::{Became, FromBrowser, Presses};
 use co_messages::word::Worded;
 use jiff::Timestamp;
 
-use crate::door::Desk;
 use crate::press::{HEAD, PR, Page, hold, lifted, merge, runs};
+use crate::signed_in::Desk;
 use crate::word_mail::Post;
 
 /// A pull request no button is about.
@@ -275,10 +275,10 @@ fn an_event_has_its_own_buttons_read_once_a_gap() {
 #[test]
 fn a_refused_press_has_its_button_read_again_soon() {
     let list = List::open();
-    let desk = Desk::new();
-    let (_, pass, _) = desk.inside("Safari");
+    let desk = Desk::with_two().0;
+    let pass = desk.inside("Safari").press;
     let presses = Presses {
-        door: desk.door.clone(),
+        door: Some(desk.page.clone()),
         pressing: list.page.pressing.clone(),
         buttons: list.buttons.clone(),
         words: Post::new().mail,
@@ -293,7 +293,10 @@ fn a_refused_press_has_its_button_read_again_soon() {
         mark: ready.mark,
         again: false,
     });
-    let answer = presses.serve(FromBrowser { pass, sent });
+    let answer = presses.serve(Through {
+        way: Way::Inside,
+        ask: FromBrowser { pass, sent },
+    });
     assert!(
         matches!(answer, Ok(Some(Became::Word(Worded::Refused(_))))),
         "{answer:?}"
@@ -382,12 +385,12 @@ fn a_hold_closes_its_button_at_once_and_its_end_opens_it() {
     room.add(vec![hold(PR)]).expect("the hold");
     assert!(changes() > before);
     let held = |list: &List| {
-        let Stand::Stopped { why } = list.stand(1) else {
+        let Stand::Held { by, .. } = list.stand(1) else {
             panic!("a member holds it");
         };
         assert!(
-            why[0].contains("lead-1") && why[0].contains("The index is missing."),
-            "{why:?}"
+            by[0].by == "lead-1" && by[0].reason.contains("The index is missing."),
+            "{by:?}"
         );
     };
     held(&list);

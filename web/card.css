@@ -1,0 +1,172 @@
+/* The card of a task: tiles of glass over what lies behind it. Its layout follows its own size, so it stands in any place.
+   Its colours are these values: the ground, the glass, its edge, and the light of what is under way. */
+.deck {
+  --base: #03140c;     /* the ground, and what darkens the glass */
+  --lit: #0a5c3c;      /* where the ground is lit */
+  --glass: #c4f7dd;    /* what the glass is tinted with */
+  --edge: #b5ffd8;     /* the bright line at its edge */
+  --glow: #4dffa0;     /* the light that runs around */
+  --bright: #a9ffd2;   /* what is done or decided */
+  --veil: 84%;         /* how much the ground covers of what lies behind the card */
+  --solid: 34%;        /* how solid the glass is */
+  --blur: 9px;
+  --quiet: #cdebdb;
+  --ink: #f4fffa;
+  --work: var(--glow);
+  position: relative; height: 100%; container: deck / size; overflow: hidden; color-scheme: dark; color: var(--ink); font-size: 1rem; line-height: 1.35; overflow-wrap: anywhere;
+  background: radial-gradient(70% 45% at 100% 0%, color-mix(in srgb, var(--lit) 80%, transparent), transparent 75%), radial-gradient(90% 50% at 0% 100%, color-mix(in srgb, var(--lit) 70%, transparent), transparent 75%), color-mix(in srgb, var(--base) var(--veil), transparent);
+}
+.deck :is(h2, h3, h4, p, ul, dl) { margin: 0; }
+.deck ul { padding: 0; list-style: none; }
+.deck a { color: inherit; }
+.deck svg { display: block; width: 1.3rem; fill: none; stroke: currentColor; stroke-width: 1.9; stroke-linecap: round; stroke-linejoin: round; }
+.deck .quiet, .deck small { color: var(--quiet); font-size: var(--t-small); }
+.deck :focus-visible { outline: 2.5px solid #fff; outline-offset: -3px; }
+.deck h2:focus-visible { outline: none; }
+.deck [hidden] { display: none; }
+
+.glass { border-radius: 1.25rem; background: linear-gradient(160deg, color-mix(in srgb, var(--glass) 26%, transparent), color-mix(in srgb, var(--glass) 7%, transparent) 42%, color-mix(in srgb, var(--glass) 17%, transparent)), color-mix(in srgb, var(--base) var(--solid), transparent); -webkit-backdrop-filter: blur(var(--blur)) saturate(1.3); backdrop-filter: blur(var(--blur)) saturate(1.3); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--edge) 55%, transparent), inset 0 1.5px 0 var(--edge), 0 0 1rem color-mix(in srgb, var(--glow) 22%, transparent); }
+
+.home, .page { position: absolute; inset: 0; }
+.home { display: grid; gap: 0.625rem; padding: 0.75rem; padding-bottom: max(0.75rem, env(safe-area-inset-bottom)); grid-template: "top top" minmax(3.25rem, auto) "status status" minmax(5.4rem, 1.7fr) "needs needs" minmax(0, max-content) "decisions decisions" minmax(4.6rem, 1.5fr) "parts team" minmax(5.5rem, 0.7fr) / minmax(0, 1fr) minmax(0, 1fr); }
+.home.calm { grid-template: "top top" minmax(3.25rem, auto) "status status" minmax(0, 1.5fr) "decisions decisions" minmax(0, 1.4fr) "parts team" minmax(5.5rem, 0.6fr) / minmax(0, 1fr) minmax(0, 1fr); }
+/* Under an open page the tiles would shine through its glass. */
+.home[inert] { visibility: hidden; }
+.top { grid-area: top; display: flex; align-items: center; min-height: 3.25rem; gap: 0.625rem; }
+.top > div:not(.ring) { flex: 1; min-width: 0; margin-right: 3.4rem; }
+.deck h2 { display: -webkit-box; overflow: hidden; font-size: 1.2rem; line-height: 1.15; letter-spacing: -0.02em; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
+.top .round { align-self: start; margin-top: 0.25rem; }
+.ring { position: relative; flex: none; display: grid; place-content: center; width: 3rem; height: 3rem; font-size: 0.8125rem; font-weight: 700; }
+.ring svg { position: absolute; inset: 0; width: 100%; stroke: #ffffff38; stroke-width: 4; transform: rotate(-90deg); }
+.ring .share { stroke: var(--bright); }
+.round, .bubble { flex: none; display: grid; place-content: center; width: 2.75rem; height: 2.75rem; padding: 0; border: 0; border-radius: 50%; color: inherit; cursor: pointer; }
+.bubble { position: absolute; z-index: 3; top: 1rem; right: 4.1rem; }
+.mark { position: absolute; top: -0.35rem; right: -0.35rem; min-width: 1.35rem; padding: 0 0.3rem; border-radius: 1rem; background: var(--you); color: var(--on-you); font-size: 0.8125rem; font-weight: 800; line-height: 1.35rem; text-align: center; box-shadow: 0 0 0.9rem var(--you); }
+
+.tile { position: relative; display: flex; flex-direction: column; min-width: 0; min-height: 0; padding: 0.7rem 0.85rem 0.75rem; }
+.tile > .open { position: absolute; inset: 0; border: 0; border-radius: inherit; background: none; cursor: pointer; }
+.what { display: flex; align-items: center; gap: 0.4rem; font-size: 0.875rem; font-weight: 600; white-space: nowrap; }
+.what svg { flex: none; width: 1.1rem; }
+.what em { margin-left: auto; color: var(--quiet); font-style: normal; font-weight: 400; }
+.tile > .body { flex: 1; display: flex; flex-direction: column; min-height: 0; overflow: hidden; margin-top: 0.35rem; }
+.body > * { flex: none; }
+/* A line that has no room goes to a second column, out of sight, and is never cut in half. */
+.body > ul.some { flex: 1; display: flex; flex-flow: column wrap; align-content: flex-start; min-height: 0; overflow: hidden; }
+.body > ul.some > li { width: 100%; }
+.status { grid-area: status; } .needs { grid-area: needs; } .unread { grid-area: needs; } .decisions { grid-area: decisions; } .parts { grid-area: parts; } .team { grid-area: team; }
+.now { display: block; font-size: 1.6rem; font-weight: 650; line-height: 1.15; letter-spacing: -0.025em; }
+.some li { display: flex; align-items: baseline; justify-content: space-between; gap: 0.8rem; padding: 0.3rem 0; font-weight: 500; line-height: 1.25; }
+.some li + li { border-top: 1px solid #ffffff24; }
+.some li > span, p.some { display: -webkit-box; overflow: hidden; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
+.some li > :is(small, time) { flex: none; max-width: 40%; color: var(--quiet); font-size: 0.8125rem; font-weight: 400; }
+.aim { display: -webkit-box; overflow: hidden; margin-bottom: 0.35rem; color: var(--quiet); font-size: 0.9375rem; -webkit-box-orient: vertical; -webkit-line-clamp: 1; }
+.parts b { font-size: 1.35rem; line-height: 1.1; }
+
+/* What waits on the owner is the one red thing, on a card of any colour. */
+.needs.tile, .page .ask { --edge: #ffb3bc; --glow: #ff8a98; border: 0; background: linear-gradient(160deg, #ff5a6e55, #ff4d6218 60%), #7d1226e8; box-shadow: inset 0 0 0 1.5px #ff7d8c, inset 0 1.5px 0 #ffd9de, 0 0 1.8rem #ff4d6280; }
+.needs .what em { color: #ffe3e7; }
+.needs .what svg { stroke-width: 3.4; }
+.needs .quiet, .page .ask .quiet { color: #ffe3e7; }
+:is(.needs, .page .ask) .changed { color: #fff; font-weight: 700; }
+/* Every way to answer stays in reach, however little room there is. */
+.needs > .body { overflow-y: auto; scrollbar-width: none; }
+.needs .say { display: -webkit-box; overflow: hidden; font-size: 1.125rem; font-weight: 650; line-height: 1.2; letter-spacing: -0.01em; -webkit-box-orient: vertical; -webkit-line-clamp: 3; }
+.why { display: none; margin-top: 0.5rem; }
+/* The words open the page of the tile; what can be pressed lies over that. */
+.tile :is(.button, a) { position: relative; z-index: 1; }
+.acts { margin-top: 0.5rem; }
+.acts .act { margin: 0; padding: 0; border: 0; display: flex; flex-wrap: wrap; align-items: center; gap: 0.3rem 0.8rem; }
+.acts :is(h4, li, section > p, .advice) { font-size: var(--t-small); font-weight: 500; }
+.acts :is(.act, ul) > :is(p, li), .acts ul { flex: 1 0 100%; }
+/* The notes speak for themselves. */
+.acts .act:has(.buttons) > h4:has(+ ul) { display: none; }
+.acts li { display: -webkit-box; overflow: hidden; -webkit-box-orient: vertical; -webkit-line-clamp: 1; }
+.acts .buttons { position: sticky; z-index: 2; bottom: 0; flex: 1 0 100%; }
+.acts .says { position: static; gap: 0.5rem; margin-top: 0.6rem; }
+.acts .says .button { flex: 1 0 8rem; min-height: 2.75rem; padding: 0.3rem 0.8rem; font-size: 0.9375rem; overflow-wrap: anywhere; }
+.status .some li > span { -webkit-line-clamp: 1; }
+.status .some li { padding: 0.1rem 0; }
+/* The empty first one lets a line that has no room wrap out of sight too. */
+.status .some::before { content: ''; width: 100%; }
+.says .button small { display: block; font-size: 0.75rem; font-weight: 500; line-height: 1.1; color: inherit; opacity: 0.75; }
+.given { font-weight: 600; }
+.acts .button { flex: 1; }
+:is(.acts, .page .ask) .buttons > p { font-size: var(--t-small); }
+.acts > p { margin-top: 0.4rem; font-size: var(--t-small); }
+:is(.needs, .page .ask).landed { --edge: var(--bright); background: linear-gradient(160deg, #e4fff44d, #7dffbd2b 50%), #0b4a2ee0; box-shadow: inset 0 0 0 1.5px #a9ffd2, 0 0 1.6rem #5cffb073; }
+.needs.landed .runs { display: none; }
+.page .ask.landed .quiet { color: var(--quiet); }
+.comes { animation: comes 0.35s ease-out; }
+@keyframes comes { from { opacity: 0; transform: translateX(2.5rem); } }
+
+/* The light at an edge: only a turning layer moves. */
+.runs, .soft { position: absolute; inset: 0; border-radius: inherit; pointer-events: none; }
+.soft { filter: blur(7px); }
+.edge { position: absolute; inset: -1px; overflow: hidden; padding: 2.5px; border-radius: 1.3rem; mask: linear-gradient(#000 0 0) content-box exclude, linear-gradient(#000 0 0); }
+.soft .edge { inset: -4px; padding: 7px; border-radius: 1.5rem; }
+.edge i { position: absolute; top: 50%; left: 50%; width: 60rem; aspect-ratio: 1; margin: -30rem; background: conic-gradient(transparent 0 58%, var(--glow) 84%, #fff 97%, transparent 99%); animation: turn 6s linear infinite; }
+@keyframes turn { to { transform: rotate(1turn); } }
+.home[inert] .edge i { animation-play-state: paused; }
+
+/* A tile that took the whole card */
+.page { z-index: 2; display: flex; flex-direction: column; border-radius: inherit; animation: rise 0.22s ease-out; }
+@keyframes rise { from { opacity: 0; transform: scale(0.9); } }
+.head { flex: none; display: flex; align-items: center; gap: 0.7rem; padding: 1rem 0.75rem 0.75rem; }
+.page h3 { font-size: 1.3rem; }
+.page .inside { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: 0 1rem max(1rem, env(safe-area-inset-bottom)); }
+.page .inside > * + * { margin-top: 1.4rem; }
+.page .inside h3 { margin-bottom: 0.4rem; color: var(--quiet); font-size: var(--t-small); font-weight: 400; }
+.page .goal { font-size: 1.0625rem; }
+.page summary { display: flex; align-items: center; gap: 0.6rem; min-height: var(--touch); color: var(--quiet); font-size: var(--t-small); cursor: pointer; }
+.page summary::after { content: ''; width: 0.4rem; height: 0.4rem; border: solid; border-width: 0 1.5px 1.5px 0; transform: translateY(-0.1rem) rotate(45deg); }
+.page [open] > summary::after { transform: translateY(0.1rem) rotate(225deg); }
+.page .ask { margin: 0; padding: 1rem 1.1rem 0.4rem; border-radius: 1.25rem; }
+.page .ask + .ask { margin-top: 0.8rem; }
+.page .ask .what { display: block; font-size: 1.125rem; line-height: 1.3; white-space: normal; }
+.page .ask .what + p { margin-top: 0.3rem; }
+.page .ask .act { margin-top: 0; padding: 0; border: 0; }
+.page .ask .buttons { margin-top: 0.8rem; }
+.page .ask .act + p { margin-top: 0.7rem; font-size: var(--t-small); }
+.page .ask :is(.act, details) ul { padding-left: 1.3rem; list-style: disc; }
+.page .ask details section { margin-bottom: 0.9rem; }
+.pieces li, .decided li { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 0 1rem; padding: 0.5rem 0; }
+:is(.pieces, .decided) li + li { border-top: 1px solid #ffffff24; }
+.decided li { flex-wrap: nowrap; }
+.decided time { flex: none; color: var(--quiet); font-size: var(--t-small); }
+
+/* The talk */
+.page.chat .inside { display: flex; padding-right: 0; }
+.page .talk { flex: 1; min-width: 0; }
+.log { height: 100%; overflow-y: auto; overscroll-behavior: contain; padding-right: 1rem; }
+.log > .button { display: block; margin: 0 auto 0.8rem; }
+.log > h3 { margin: 1rem 0 0.6rem; text-align: center; }
+.log ul { display: grid; gap: 0.8rem; }
+.log li { display: grid; gap: 0.3rem; max-width: 88%; }
+.log li > p:first-child { padding: 0.6rem 0.9rem; border-radius: 1.1rem; white-space: pre-wrap; unicode-bidi: isolate; }
+.log .theirs { justify-self: start; justify-items: start; }
+.log .theirs > p { background: var(--soft); }
+.log .yours { justify-self: end; justify-items: end; }
+.log .yours > p:first-child { background: color-mix(in srgb, var(--glow) 26%, var(--base)); }
+.log .settled { justify-self: stretch; padding: 0.5rem 0.8rem; border-left: 3px solid var(--bright); border-radius: 0.3rem 0.8rem 0.8rem 0.3rem; background: var(--soft); font-weight: 600; }
+.log .settled small { display: block; color: var(--quiet); font-weight: 400; }
+.log .over { border-color: var(--line); color: var(--quiet); font-weight: 400; }
+
+
+@container deck (max-height: 40rem) { .home { grid-template-rows: minmax(3.25rem, auto) minmax(4.5rem, 1fr) minmax(0, max-content) minmax(4.2rem, 0.8fr) 4.1rem; } .acts .says { gap: 0.35rem; margin-top: 0.3rem; } .acts .says .button { min-height: 2.5rem; padding: 0.2rem 0.6rem; font-size: 0.875rem; line-height: 1.2; } .home.calm { grid-template-rows: minmax(3.25rem, auto) minmax(0, 1.5fr) minmax(0, 1.4fr) 4.1rem; } .parts .quiet { display: none; } .tile { padding: 0.5rem 0.75rem 0.55rem; } .aim { display: none; } .now { font-size: 1.35rem; } .some li > span { -webkit-line-clamp: 1; } .say { font-size: 1.0625rem; -webkit-line-clamp: 2; } }
+/* Half a laptop's screen */
+@container deck (min-width: 35rem) {
+  .home { grid-template: "top top top" 3.25rem "status status needs" minmax(0, 1.2fr) "decisions decisions parts" minmax(0, 0.5fr) "decisions decisions team" minmax(0, 0.5fr) / minmax(0, 1fr) minmax(0, 1fr) minmax(0, 1.1fr); }
+  .home.calm { grid-template: "top top top" 3.25rem "status status parts" minmax(0, 1fr) "decisions decisions team" minmax(0, 1fr) / minmax(0, 1fr) minmax(0, 1fr) minmax(0, 1.1fr); }
+  /* More than two choices need the room of the tiles below. */
+  .home:has(.needs .says > :nth-child(5)) { grid-template: "top top top" 3.25rem "status status needs" minmax(0, 1fr) "decisions decisions needs" minmax(0, 0.55fr) "parts team team" 6.5rem / minmax(0, 1fr) minmax(0, 1fr) minmax(0, 1.1fr); }
+  .tile { padding: 1rem 1.1rem; }
+  .now { font-size: 2rem; }
+  .some li { padding: 0.5rem 0; }
+  .needs .say { flex: none; -webkit-line-clamp: 5; }
+  .why { display: -webkit-box; overflow: hidden; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
+  .deck .aim { -webkit-line-clamp: 2; }
+  .acts { margin-top: auto; padding-top: 0.6rem; }
+  .page .inside > * { width: min(100%, 40rem); margin-inline: auto; }
+}
+@media (prefers-color-scheme: light) { .deck { --veil: 94%; } }
+@media (prefers-reduced-motion: reduce) { .deck .runs { display: none; } }

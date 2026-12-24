@@ -98,6 +98,7 @@ test('a move can be taken back at once, by its number', async ({ company, page }
   writes(company, 'Garden shop goes to Next.')
   await company.open()
   await page.locator('#shape').getByRole('button', { name: /Garden shop/ }).first().click()
+  await page.getByRole('button', { name: 'Open Status' }).click({ position: { x: 20, y: 12 } })
   await page.getByRole('button', { name: 'Move to Next' }).click()
   await press(page, 'Take it back')
   await expect(dialog(page)).toContainText('Written down as W-0001.')
@@ -128,6 +129,7 @@ test('a task is paused and let go on, and the card says how it stands', async ({
   writes(company, 'Nobody starts anything new in Garden shop.')
   await company.open('/#task/T-0001')
   const card = page.locator('#card')
+  await page.getByRole('button', { name: 'Open Status' }).click({ position: { x: 20, y: 12 } })
   await card.getByRole('button', { name: 'Pause it' }).click()
   await expect(dialog(page).getByRole('button', { name: 'Take it back' })).toBeVisible()
   await press(page, 'Close')
@@ -209,4 +211,122 @@ test('a form loads when its button is pressed, and says so when it can’t', asy
   await again.click()
   await create.click()
   await expect(page.getByRole('dialog', { name: 'A new task' })).toBeVisible()
+})
+
+test('a small phone shows each answer whole', async ({ company, page }, info) => {
+  await page.setViewportSize({ width: 360, height: 560 })
+  const waits = company.answers['page.waits']!
+  const choices = ['yes, in every town from the first of June', 'yes, but in Berlin alone', 'no', 'ask me again in July']
+  waits.items = waits.items.slice(0, 1).map((item) => ({ ...item, recommend: choices[1]!, details: { ...item.details!, choices: choices.map((say) => ({ say, then: 'It is done.' })) } }))
+  await company.open('/#task/T-0001')
+  const tile = page.locator('#card .needs')
+  await expect(tile.locator('.advise')).toHaveText('yes, but in Berlin aloneadvised')
+  await page.screenshot({ path: info.outputPath('answers.png') })
+  for (const name of [...choices.filter((_, n) => n !== 1), 'Another answer', 'Later']) {
+    await expect(tile.getByRole('button', { name, exact: true })).toBeInViewport({ ratio: 1 })
+  }
+})
+
+test('the red tile takes one answer after the other, and asks none again', async ({ company, page }, info) => {
+  await page.clock.install({ time: '2026-05-04T12:00:00Z' })
+  writes(company, 'Item 1: yes')
+  const waits = company.answers['page.waits']!
+  const [first] = waits.items
+  const second = { ...structuredClone(first), n: 8, mark: '8'.repeat(64), what: 'Sell bulbs too?', recommend: 'no' }
+  waits.items = [first, second]
+  await company.open('/#task/T-0001')
+  const tile = page.locator('#card .needs')
+  await expect(tile).toContainText('Offer delivery on Sundays?')
+  await expect(tile).toContainText('1 more')
+  await page.clock.pauseAt('2026-05-04T12:01:00Z')
+  await expect(tile.locator('.advise')).toHaveText('yesadvised')
+  await page.screenshot({ path: info.outputPath('question.png') })
+  await tile.locator('.advise').click()
+  await expect(tile).toContainText('You answered: yes')
+  await expect(dialog(page)).toBeHidden()
+  await expect(tile.getByRole('button', { name: 'Open Needs you' })).toBeFocused()
+  await page.clock.runFor(1_600)
+  await expect(tile).toContainText('Sell bulbs too?')
+  await page.clock.runFor(500)
+  // The list still holds both when it is read again.
+  company.move('waits')
+  await expect(tile).not.toContainText('more')
+  await tile.getByRole('button', { name: 'Another answer' }).click()
+  await dialog(page).getByRole('textbox').fill('only tulips')
+  await press(page, 'Send')
+  await expect(tile).toContainText('You answered: only tulips')
+  await expect(page.getByRole('button', { name: 'Chat', exact: true })).toBeVisible()
+  expect(words(company).map(({ word }) => word)).toEqual([
+    { says: 'answer', item: 1, mark: first.mark, text: 'yes' },
+    { says: 'answer', item: 8, mark: '8'.repeat(64), text: 'only tulips' },
+  ])
+  second.mark = '9'.repeat(64)
+  company.move('waits')
+  await expect(tile).toContainText('Needs you')
+})
+
+test('the last answer ends "Waits for you", also where nobody works', async ({ company, page }) => {
+  writes(company, 'Item 1: yes')
+  company.answers['page.members']!.members.forEach((member) => { member.state = 'idle' })
+  company.answers['page.waits']!.items = company.answers['page.waits']!.items.slice(0, 1)
+  await company.open('/#task/T-0001')
+  const status = page.locator('#card .status')
+  await expect(status).toContainText('Waits for you')
+  await page.locator('#card .needs .advise').click()
+  await expect(page.locator('#card .needs')).toContainText('You answered: yes')
+  await expect(status).toContainText('Nobody at work on it')
+})
+
+test('a late answer leaves the form that was opened meanwhile', async ({ company, page }) => {
+  let come = () => {}
+  const late = new Promise<void>((done) => { come = done })
+  const waits = company.answers['page.waits']!
+  const [first] = waits.items
+  waits.items = [first, { ...structuredClone(first), n: 8, mark: '8'.repeat(64), what: 'Sell bulbs too?' }]
+  writes(company, 'Item 1: yes')
+  const { press: answers } = company
+  company.press = async (sent) => {
+    if (sent.send === 'word') await late
+    return answers?.(sent)
+  }
+  await company.open('/#task/T-0001')
+  const tile = page.locator('#card .needs')
+  await tile.locator('.advise').click()
+  await expect.poll(() => words(company)).toHaveLength(1)
+  await page.keyboard.press('Escape')
+  await expect(dialog(page)).toBeHidden()
+  await tile.getByRole('button', { name: 'Another answer' }).click()
+  await dialog(page).getByRole('textbox').fill('only tulips')
+  come()
+  await expect(tile).toContainText('You answered: yes')
+  await expect(dialog(page).getByRole('textbox')).toHaveValue('only tulips')
+})
+
+test('what was answered before stands as answered on the card, and open once it is asked anew', async ({ company, page }, info) => {
+  writes(company, 'Item 1: yes')
+  const waits = company.answers['page.waits']!
+  const [first] = waits.items
+  waits.items = [first]
+  first.answered = { at: '2026-05-04T10:00:00Z', words: 'yes, from June' }
+  await company.open('/#task/T-0001')
+  const tile = page.locator('#card .tile.needs')
+  await expect(tile).toContainText('Answered')
+  await expect(tile).toContainText('You answered: yes, from June')
+  await expect(tile).toHaveClass(/landed/)
+  await expect(page.getByRole('button', { name: 'Chat', exact: true })).toBeVisible()
+  await page.screenshot({ path: info.outputPath('answered.png') })
+  delete first.answered
+  company.move('waits')
+  await tile.locator('.advise').click()
+  await expect(tile).toContainText('You answered: yes')
+  first.answered = { at: '2026-05-04T11:00:00Z', words: 'yes' }
+  company.move('waits')
+  await tile.getByRole('button', { name: 'Open Needs you' }).click({ position: { x: 20, y: 12 } })
+  await expect(page.locator('#card .page .ask')).toContainText('You answered at')
+  await expect(page.locator('#card .page .ask')).toHaveClass(/landed/)
+  await page.keyboard.press('Escape')
+  delete first.answered
+  company.move('waits')
+  await expect(tile.locator('.advise')).toBeVisible()
+  await expect(tile).toContainText('Needs you')
 })

@@ -44,25 +44,6 @@ impl Pass {
         Ok(Pass(hex::encode(<[u8; Pass::DIGITS / 2]>::random()?)))
     }
 
-    /// The pass its browser looks with once it is let in.
-    pub(crate) fn to_look(&self, salt: &Salt) -> Pass {
-        self.made_for("look", salt)
-    }
-
-    /// The pass its browser presses with once it is let in.
-    pub(crate) fn to_press(&self, salt: &Salt) -> Pass {
-        self.made_for("press", salt)
-    }
-
-    /// Another pass, which tells nothing of this one or of one made for something else, and which nobody makes without
-    /// `salt`.
-    fn made_for(&self, what: &str, salt: &Salt) -> Pass {
-        Pass(hex::encode(Sha256::digest(format!(
-            "co door {what} {} {}",
-            self.0, salt.0
-        ))))
-    }
-
     /// What is kept of it.
     pub(crate) fn digest(&self) -> PassDigest {
         PassDigest(hex::encode(Sha256::digest(format!("co door kept {}", self.0))))
@@ -90,24 +71,6 @@ impl TryFrom<String> for Pass {
 impl From<Pass> for String {
     fn from(pass: Pass) -> String {
         pass.0
-    }
-}
-
-/// The daemon's own part of the two passes that come from a knock's. Once it is dropped, the knock's pass gives neither.
-#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(transparent)]
-pub struct Salt(String);
-
-impl Salt {
-    /// A new one, of 256 random bits.
-    pub(crate) fn draw() -> io::Result<Salt> {
-        Ok(Salt(hex::encode(<[u8; 32]>::random()?)))
-    }
-}
-
-impl fmt::Debug for Salt {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str("Salt(..)")
     }
 }
 

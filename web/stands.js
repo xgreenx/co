@@ -11,24 +11,38 @@ export const next = (stand) => (stand?.is === 'ready' ? stand : stand?.is === 'f
 export const same = (one, other) => JSON.stringify(one) === JSON.stringify(other)
 
 /**
- * Every part of what a press does, then what is good to know.
+ * Every part of what a press does.
  * @param {Shown} shown
  * @param {Set<string>} [changed] the names of the parts to mark
  */
-export const parts = ({ facts, notes }, changed) => [
+export const facts = ({ facts }, changed) =>
   el(
     'dl',
     '',
     ...facts.flatMap(({ name, text }) => [el('dt', changed?.has(name) ? 'changed' : '', name), el('dd', '', text)]),
-  ),
+  )
+
+/** What is good to know before a press. @param {Shown} shown */
+export const notes = ({ notes }) => [
   ...(notes.length ? [el('h4', '', 'Good to know'), lines(notes)] : []),
 ]
+
+/** All of a press: every part, then what is good to know. @param {Shown} shown @param {Set<string>} [changed] */
+export const parts = (shown, changed) => [facts(shown, changed), ...notes(shown)]
 
 /** What became of a press, or why there is none. @param {Exclude<Stand, { is: 'ready' }>} stand */
 export function said(stand) {
   switch (stand.is) {
     case 'stopped':
       return [el('h4', '', 'It can’t be pressed now'), lines(stand.why)]
+    case 'held':
+      return [
+        onHold(),
+        ...stand.by.map(({ by, since, reason }) =>
+          el('div', '', el('h4', '', `${by} holds it since ${moment(since)}`), ...reason.map((text) => el('p', '', text))),
+        ),
+        ...(stand.why.length ? [el('h4', '', 'This stops it too'), lines(stand.why)] : []),
+      ]
     case 'listed':
       return [el('h4', '', 'Pressed with others'), el('p', '', 'It waits for its turn.')]
     case 'pressed':
@@ -43,6 +57,14 @@ export function said(stand) {
         ...onGitHub(stand.link, 'Look on GitHub'),
       ]
   }
+}
+
+/** The button of a held merge, in the place of the one that can be pressed. */
+function onHold() {
+  const button = el('button', 'button', 'On hold')
+  button.type = 'button'
+  button.disabled = true
+  return el('div', 'buttons', button)
 }
 
 /** What shows an act on GitHub. @param {string | null} address */
