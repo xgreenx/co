@@ -143,3 +143,15 @@ export function stands(shows, place, what) {
 
 /** Whether what stands at a place has stood long enough to be pressed. @param {Shows} shows @param {number} place */
 export const takes = (shows, place) => performance.now() - (shows.get(place)?.since ?? -Infinity) >= SETTLES
+
+/** Loads a style that a view alone needs. Its script waits for it, so the view is never drawn without. @param {string} href */
+export function styled(href) {
+  return new Promise((done, failed) => {
+    const sheet = el('link', '')
+    sheet.rel = 'stylesheet'
+    sheet.href = href
+    sheet.addEventListener('load', done)
+    sheet.addEventListener('error', failed)
+    document.head.append(sheet)
+  })
+}

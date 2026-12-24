@@ -4,6 +4,25 @@
 
 header { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.5rem 1.5rem; padding: max(1.25rem, env(safe-area-inset-top)) max(1.25rem, env(safe-area-inset-right)) 1rem max(1.25rem, env(safe-area-inset-left)); }
 header p { margin: 0; }
+/* What a narrow window folds behind one button stands in the row of a wide one. */
+.rest { display: contents; color: inherit; }
+#more { display: none; }
+#count { order: 1; }
+.rest > * { order: 2; }
+#depth { order: 0; }
+@media (max-width: 37.5rem) {
+  header { flex-wrap: nowrap; gap: 0.5rem; padding: max(0.75rem, env(safe-area-inset-top)) max(0.75rem, env(safe-area-inset-right)) 0.75rem max(0.75rem, env(safe-area-inset-left)); }
+  header .switch { flex: 1; min-width: 0; scrollbar-width: none; }
+  /* The number alone; without one its words take a row. */
+  #count:has(b) :is(span, small) { display: none; }
+  #count b { font-size: 2rem; }
+  header:has(#count:not(:has(b), :empty)) { flex-wrap: wrap; }
+  #count:not(:has(b)) { order: 3; flex: 1 0 100%; }
+  #more { display: block; order: 2; flex: none; position: relative; width: var(--touch); padding: 0; font-size: 1.25rem; }
+  .stopped #more::after { content: ""; position: absolute; top: 0; right: 0; width: 0.8rem; height: 0.8rem; border-radius: 50%; background: var(--you); }
+  .rest { display: none; }
+  .rest:popover-open { position: fixed; inset: calc(max(0.75rem, env(safe-area-inset-top)) + 4rem) max(0.75rem, env(safe-area-inset-right)) auto auto; display: grid; gap: 0.75rem; justify-items: start; max-width: calc(100% - 1.5rem); margin: 0; padding: 1rem; border: 0; border-radius: 1.25rem; background: var(--panel); box-shadow: 0 0.6rem 2.4rem var(--shade); }
+}
 main { padding: 0 1.25rem 3rem; }
 .none { width: 100%; text-align: center; }
 /* Over the roles alone: in the first view it would take room from the map once it is read. */
@@ -118,22 +137,6 @@ details.ask:is(:not([open]), .answered) { border-color: var(--line); background:
   #roles nav { position: static; margin-bottom: 1.2rem; }
 }
 
-/* On a phone the times stand beside the buttons, and the count has its height before it is known: the map below keeps its size. */
-@media (max-width: 37.5rem) {
-  header { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 0 0.5rem; }
-  header > :is(.switch, .count) { grid-column: 1 / -1; justify-self: start; }
-  .count { min-height: 3.25rem; margin: 0.5rem 0; }
-  #say { grid-row: 3 / span 2; }
-  #say .button { padding: 0 0.85rem; }
-  header > .quiet { grid-column: 2; font-size: 0.8125rem; text-align: right; }
-  #read { grid-row: 3; align-self: end; }
-  #unread { grid-row: 4; align-self: start; }
-  /* A stop of all work adds a line and a button, which need the whole width. */
-  #say:has(> .quiet:not([hidden])) { grid-column: 1 / -1; grid-row: 3; margin-bottom: 0.4rem; }
-  #say:has(> .quiet:not([hidden])) ~ #unread { grid-row: 4; }
-  #say:has(> .quiet:not([hidden])) ~ #read { grid-row: 5; }
-}
-
 /* What a button does, in full; a text keeps its lines, and its signs turn round nothing outside it */
 .act { margin-top: 0.9rem; padding-top: 0.2rem; border-top: 1px solid var(--line); }
 :is(.act, .chosen) dl { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 0.3rem 1rem; margin: 0.4rem 0 0; }
@@ -199,6 +202,8 @@ details.ask:is(:not([open]), .answered) { border-color: var(--line); background:
 dialog.card { width: min(46rem, 100% - 2rem); max-width: none; height: min(50rem, 100dvh - 2rem); max-height: none; overflow: hidden; padding: 0; border: 0; border-radius: var(--r-card); background: none; color: var(--ink); box-shadow: 0 1.8rem 5.6rem var(--shade); }
 .failed { display: grid; place-content: center; justify-items: center; gap: 1rem; height: 100%; padding: 1.5rem; background: var(--panel); }
 dialog.card::backdrop { background: color-mix(in srgb, var(--ground) 70%, transparent); }
+
+dialog.card { touch-action: pan-y; }
 
 /* What happened, played back on the map: the map keeps the room above it. */
 .playback { position: sticky; bottom: 0; z-index: 2; display: flex; align-items: center; gap: 1rem; padding: 0.7rem 1.2rem max(0.7rem, env(safe-area-inset-bottom)); background: var(--ground-lit); }

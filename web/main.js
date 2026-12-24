@@ -142,7 +142,7 @@ function draw() {
   byId('unread').textContent = unread ? `${unread} ${unread === 1 ? 'task' : 'tasks'} not read whole` : ''
   byId('count').replaceChildren(
     ...(all
-      ? [el('b', '', `${all}`), all === 1 ? 'thing waits on you' : 'things wait on you']
+      ? [el('b', '', `${all}`), el('span', '', all === 1 ? 'thing waits on you' : 'things wait on you')]
       : waits === null
         ? ['What waits on you has no answer now']
         : []),
@@ -152,6 +152,9 @@ function draw() {
   needs.hidden = !all
   needs.textContent = `${all}`
   needs.ariaLabel = `${all} ${all === 1 ? 'thing waits' : 'things wait'} for you: open`
+  const stopped = !!parts.switches?.stopped
+  document.body.classList.toggle('stopped', stopped)
+  byId('more').ariaLabel = stopped ? 'More: all work stands still' : 'More'
   shape.update(parts)
   says.update(parts)
   acts.update(waits?.items ?? [])
@@ -179,6 +182,8 @@ const depth = byId('depth')
 const CHOICE = 'shape'
 /** The canvas whose 3D the browser took away. @type {HTMLCanvasElement | undefined} */
 let taken
+/** The parts of the head, which lie over the space. */
+const head = /** @type {HTMLElement[]} */ ([...(document.querySelector('header')?.children ?? [])])
 /** Whether this browser draws in 3D. */
 const deep = !!document.createElement('canvas').getContext('webgl2')
 
@@ -189,12 +194,16 @@ async function choose(name) {
   shape.close()
   try {
     if (name === 'space' && !next) throw new Error('the space did not load')
-    shape = next ? next.space(byId('shape'), open, stand) : map(byId('shape'), open)
+    shape = next ? next.space(byId('shape'), open, { bar: byId('rest'), over: head }, stand) : map(byId('shape'), open)
   } catch {
     return flat()
   }
   depth.textContent = next ? 'Flat map' : 'In 3D'
   shape.update(parts)
+  // The new shape has not heard of the card that stands.
+  stood = ''
+  side?.again()
+  void drawCard()
   if (running) void takeDay(running.signal)
 }
 
@@ -248,6 +257,15 @@ const stage = el('div', 'stage')
 /** The cards of the tasks that wait, one after another, while the address was reached by their button. */
 const round = walk((task) => turn(task))
 dialog.append(stage, round.place)
+/** Where the card stands: beside the space, or over the view. @type {ReturnType<typeof import('./card.js').beside> | undefined} */
+let side
+/** Shows the card's place, beside the space where the card's script is there. */
+function showCard() {
+  if (side) side.show(view === 'shape' && !!shape.cover)
+  else if (!dialog.open) dialog.showModal()
+}
+/** The address of the card that stands, once the page it names was opened. */
+let stood = ''
 const inRound = () => !!history.state?.round
 const waits = () => stops(parts, opens(acts, says))
 /** When the card where nothing waits any more makes room for the next. @type {ReturnType<typeof setTimeout> | undefined} */
@@ -339,7 +357,7 @@ let rests
 /** Shows the card of the task that the address names. */
 async function drawCard() {
   const named = () => {
-    const id = location.hash.match(/^#task\/(.+)$/)?.[1]
+    const id = location.hash.match(/^#task\/([^/]+)/)?.[1]
     return parts.tasks?.tasks.find((one) => one.id === id)
   }
   /** Whether the address is that of the last stop. */
@@ -350,10 +368,14 @@ async function drawCard() {
       const again = el('button', 'button', 'Load the page again')
       again.addEventListener('click', () => location.reload())
       stage.replaceChildren(el('div', 'failed', el('p', '', 'The card did not load.'), again))
-      if (!dialog.open) dialog.showModal()
+      showCard()
     }
-    if (!loaded) return
+    if (!loaded || made) return
     made = loaded
+    if (dialog.open) dialog.close()
+    const under = /** @type {HTMLElement} */ (byId('to-tasks').parentElement)
+    side = made.beside(dialog, under, (covers, held) => shape.cover?.(covers, held), close)
+    side.turns(() => void drawCard())
   }
   const task = named()
   if (!task) {
@@ -375,14 +397,26 @@ async function drawCard() {
   } else {
     stay()
     round.hide()
-    return dialog.close()
+    stood = ''
+    if (side) side.hide()
+    else dialog.close()
+    shape.card?.()
+    return
   }
-  if (!dialog.open) dialog.showModal()
+  showCard()
+  if (stood === location.hash) return
+  stood = location.hash
+  if (task) shape.card?.(task.id)
+  if (stood.endsWith('/needs')) shown?.needs()
 }
 
-/** Opens a card over the view. @param {string} task */
-function open(task) {
-  history.pushState({ card: true }, '', `#task/${task}`)
+/** Opens a card, at its question where that is asked for. @param {string} task @param {'needs'} [page] */
+function open(task, page) {
+  const address = `#task/${task}${page ? `/${page}` : ''}`
+  // One card takes the place of another, so that one step back leaves both.
+  if (history.state?.card) history.replaceState({ card: true }, '', address)
+  else history.pushState({ card: true }, '', address)
+  stood = ''
   void drawCard()
 }
 
@@ -393,6 +427,18 @@ function close() {
   void drawCard()
 }
 
+// Beside the space the key is the card's too while the space has the focus.
+addEventListener(
+  'keydown',
+  (event) => {
+    if (event.key !== 'Escape' || !side?.on() || document.querySelector('dialog:modal')) return
+    event.preventDefault()
+    event.stopPropagation()
+    if (!shown?.back()) close()
+    else void drawCard()
+  },
+  { capture: true },
+)
 // A page of the card closes first. The key is taken before it cancels the dialog: a browser lets a page stop only the
 // first `cancel` after a press.
 dialog.addEventListener('keydown', (event) => {
@@ -407,7 +453,7 @@ dialog.addEventListener('cancel', (event) => {
   if (!event.cancelable || !shown?.back()) close()
 })
 dialog.addEventListener('click', (event) => {
-  if (event.target === dialog) close()
+  if (event.target === dialog && !side?.on()) close()
   // He may have closed the page that kept the next card waiting.
   else if (inRound() && shown) void drawCard()
 })

@@ -90,7 +90,8 @@ export function forms(ask, say, draw) {
       const now = JSON.stringify(switches ?? null)
       if (now === drawn) return
       drawn = now
-      goOn.hidden = stopped.hidden = !switches?.stopped
+      stop.hidden = !!switches?.stopped
+      goOn.hidden = stopped.hidden = !stop.hidden
       stopped.textContent = switches?.stopped ? `All work stands still since ${moment(switches.stopped)}` : ''
       const quiet = switches?.quiet
       machine.hidden = !quiet

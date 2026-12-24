@@ -38,6 +38,13 @@ export class Company {
 
   constructor(readonly page: Page) {}
 
+  /** Unfolds the buttons that a phone's head folds away. */
+  async unfold() {
+    const more = this.page.locator('#more')
+    await this.page.locator('#say button').first().waitFor({ state: 'attached' })
+    if (await more.isVisible()) await more.click()
+  }
+
   async open(path = '/') {
     // WebKit asks for a picture made in the page here too.
     await this.page.route(({ protocol }) => protocol !== 'blob:', async (route) => {
