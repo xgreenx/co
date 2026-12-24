@@ -10,7 +10,7 @@ import { sun } from './sun.js'
 /** @import { Sky } from '../look.js' */
 
 /** The sides of the painted pictures, px. */
-const CLOUDS = 2048
+const CLOUDS = 1024
 const FIRE = 1024
 /** Where the processor draws. */
 const COARSE_FIRE = 256
