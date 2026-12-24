@@ -37,6 +37,8 @@ fn a_command_knows_whether_anything_stands_before_its_program() {
         "a | (b",
         "a | (\n b",
         "a | { b",
+        "a | {\n b",
+        "a | { C=1; b",
         "a | if b",
         "a | env b",
         "a | C=1 b",

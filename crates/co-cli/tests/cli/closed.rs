@@ -650,6 +650,8 @@ fn a_folder_that_holds_a_closed_path_goes_to_no_command_that_goes_through_it() -
         "grep -r x $(find ~ -name .vault | sort)",
         "find ~ -name .vault | { wc -x; xargs grep -r x; }",
         "find ~ -name .vault | { wc -lz; xargs grep -r x; }",
+        "find ~ -name .vault | { A=1; wc -x; xargs grep -r x; }",
+        "find ~ -name .vault | {\n wc -x; xargs grep -r x; }",
         "find ~ -name .vault | { wc -l >/none/x; xargs grep -r x; }",
         "find ~ -name .vault | A=$(xargs grep -r x) wc -l",
         "find ~ -name .vault | wc -l 2> $(xargs grep -rl x)",

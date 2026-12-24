@@ -116,6 +116,8 @@ impl Ran {
             let operators: String = iter::from_fn(|| words.next_if(between)).collect();
             let leads = !mem::replace(&mut opened, operators.trim_end().ends_with('('));
             let ran = Ran::of(&command, Then::of(&operators));
+            // One that is left out, as a bare `A=1` or `{`, stands before the next.
+            opened |= ran.is_none();
             all.extend(ran.map(|ran| Ran {
                 leads: leads && ran.leads,
                 ..ran
