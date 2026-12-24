@@ -6,7 +6,7 @@ use std::fs;
 use std::path::PathBuf;
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Arc, Mutex, MutexGuard};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use co_core::{At, Command, CommandRunner, Done, Home, MANAGER, Refusal, RunError};
 use co_docker::{AskExtend, AskHold, DockerRules, DoneRoute, ExtendRoute, Holder, OwnersMachine as _, Power, Wish};
@@ -227,8 +227,11 @@ impl Bench {
     fn end(&mut self) {
         let desk = self.asks();
         drop(self.keep.take());
-        // Its answers end only once it has.
-        while Bench::done_at(&desk, "nobody").is_ok() {}
+        // Its answers end only once it has, and each ask waits for one.
+        let told = Instant::now();
+        while Bench::done_at(&desk, "nobody").is_ok() {
+            assert!(told.elapsed() < SOON, "the keeper goes on after its stop");
+        }
     }
 
     /// The daemon ends and starts again.
