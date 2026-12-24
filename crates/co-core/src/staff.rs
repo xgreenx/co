@@ -66,7 +66,7 @@ impl StaffList {
                     _ => String::new(),
                 };
                 let limits: String = m.limits.iter().map(|limit| format!(", {limit}")).collect();
-                let role = names.key(&m.name).map(|key| {
+                let role = names.key(&m.name).filter(|key| *key != m.name).map(|key| {
                     format!(", role.{key} is called the same, so its name reaches nobody: call the role otherwise")
                 });
                 let clash = role.unwrap_or_default();

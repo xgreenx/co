@@ -475,11 +475,12 @@ fn an_address_that_is_a_member_id_or_a_session_name_is_no_role() {
 
 /// A message to a role goes to its holders by its key and by what the company calls it, and is kept under the key; a
 /// name that a member has and a role is called reaches neither, and the refusal names both. Break: keep the address as
-/// it was typed, or leave out the look for both.
+/// it was typed, look a role up by its key alone, or leave out the look for both.
 #[test]
 fn a_role_called_otherwise_is_addressed_by_both_names_unless_a_member_has_one() {
     let suite = Suite::open().expect("a folder");
-    let roles = "[role.manager]\ncalled = \"chef\"\n[role.architect]\ncalled = \"ruby-1\"\n";
+    let roles = "[role.manager]\ncalled = \"chef\"\n[role.developer]\ncalled = \"engineer\"\n\
+                 [role.architect]\ncalled = \"ruby-1\"\n";
     fs::write(suite.root().join("roles.toml"), roles).expect("the roles are written");
     let called = Build::at(suite.root()).role_names().expect("the names read");
     let directory = directory().calling(called);
@@ -487,6 +488,7 @@ fn a_role_called_otherwise_is_addressed_by_both_names_unless_a_member_has_one() 
         assert_eq!(directory.address(typed), "manager");
         assert_eq!(directory.resolve(typed).expect("the role"), [MGR]);
     }
+    assert!(directory.is_role("engineer"), "by what it is called");
     assert_eq!(
         directory.resolve("ruby-1").expect_err("both have it").to_string(),
         format!(

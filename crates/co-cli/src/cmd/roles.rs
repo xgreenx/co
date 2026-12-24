@@ -264,6 +264,7 @@ impl Run<'_, '_> {
         Ok(Members {
             store: self.company.store(self.checked)?,
             catalog: self.catalog,
+            called: self.merged.company.build().role_names().map_err(Run::refuse)?,
         })
     }
 
@@ -347,12 +348,11 @@ impl Run<'_, '_> {
                 about,
                 session,
             } => {
-                let names = self.merged.company.build().role_names().map_err(Run::refuse)?;
+                let members = self.members()?;
                 let role = self
                     .catalog
-                    .role(names.key(&role).unwrap_or(&role))
+                    .role(members.called.key(&role).unwrap_or(&role))
                     .map_err(Run::refuse)?;
-                let members = self.members()?;
                 let task = members.store.load(task_id.as_str()).map_err(Run::refuse)?;
                 let states = |root: &Path, commit: &str| self.merged.pin_state(root, commit);
                 let pin = self
