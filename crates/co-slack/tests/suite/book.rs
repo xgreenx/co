@@ -61,7 +61,8 @@ fn a_line_that_a_death_cut_short_goes_and_the_next_one_stands_alone() {
     let message = heard("1760000000.000100");
     open(&folder, MAY).take(&message, at(MAY)).expect("written");
     let mut file = File::options().append(true).open(&path).expect("the file");
-    file.write_all(br#"{"v":1,"at":"2026-05-0"#).expect("written");
+    // The first of the two bytes of a letter.
+    file.write_all(b"{\"v\":1,\"words\":\"\xd0").expect("written");
 
     let mut book = open(&folder, MAY);
     book.step(&message.message(), ChatStep::Done { answer: None }, at(MAY))
@@ -129,6 +130,40 @@ fn a_forgotten_message_leaves_no_word_and_is_not_heard_anew() {
     drop(book);
     drop(open(&folder, "2026-06-03T08:15:00+00:00"));
     assert_eq!(written(), "");
+}
+
+/// Break: change what is held before the file stands, and the second asking says that nothing was there.
+#[test]
+fn a_deletion_the_disk_refuses_is_refused_each_time() {
+    let folder = TempDir::new().expect("a folder");
+    let message = heard("1760000000.000100");
+    let mut book = open(&folder, MAY);
+    book.take(&message, at(MAY)).expect("written");
+    // A folder with something in it stands where the new file goes.
+    let taken = folder.path().join("record.new");
+    fs::create_dir_all(taken.join("in-it")).expect("a folder");
+    for _ in 0..2 {
+        let refused = book.forget(&message.message());
+        assert!(matches!(refused, Err(BookError::Disk { .. })), "{refused:?}");
+    }
+    fs::remove_dir_all(&taken).expect("gone");
+    assert!(book.forget(&message.message()).expect("written"));
+}
+
+#[test]
+fn a_clock_set_back_parts_no_message() {
+    let folder = TempDir::new().expect("a folder");
+    let (old, message) = (heard("1760000000.000100"), heard("1760000001.000100"));
+    let mut book = open(&folder, MAY);
+    book.take(&old, at(MAY)).expect("written");
+    book.take(&message, at("2026-05-20T08:15:00+00:00")).expect("written");
+    let before = at("2026-05-20T08:14:00+00:00");
+    book.step(&message.message(), ChatStep::Done { answer: None }, before)
+        .expect("written");
+    drop(book);
+    // The first opening writes the file anew, the second reads that.
+    drop(open(&folder, "2026-06-03T08:15:00+00:00"));
+    assert_eq!(open(&folder, "2026-06-03T08:15:00+00:00").unfinished().count(), 0);
 }
 
 #[test]
