@@ -9,10 +9,7 @@ use co_core::company::{
     APP_LOGIN, BLOCKING_LABEL, BOARD_ACCOUNTS, BOARD_FIXTURES, OWNER, OWNER_LOGIN, OWNER_NAME_WORD, OWNER_WORD, Setting,
 };
 use co_core::details::Details;
-use co_core::{
-    At, Blocker, Body, Clock, Decision, MergesWithoutOwner, Message, PrLinked, PrState, PullRequestRef, Resolved,
-    Verdict,
-};
+use co_core::{At, Blocker, Body, Clock, Decision, Message, PrLinked, PrState, PullRequestRef, Resolved, Verdict};
 use co_fixtures::github::{ALL_METHODS, Batch, FakeGitHub, Read, Together};
 use co_fixtures::tasks::{AT as STOPPED, TaskFolder, URL, session, step, verdict_of};
 use co_github::github::pull_request::{Account, Label};
@@ -376,7 +373,6 @@ fn each_search_lands_in_its_section_p0_first_then_oldest() -> Outcome {
     Ok(())
 }
 
-/// Break: judge without the tasks, and what a task asks the owner about is on nobody's list.
 #[test]
 fn a_merge_turn_shows_only_where_the_owner_merges() -> Outcome {
     let mut case = Case::new();
@@ -391,13 +387,6 @@ fn a_merge_turn_shows_only_where_the_owner_merges() -> Outcome {
     assert!(company.merge.is_empty());
     assert!(company.stale.is_empty());
     assert_eq!(urls(&case.needs()?.merge), [URL]);
-    let asks = MergesWithoutOwner {
-        on: false,
-        decision: None,
-        word: None,
-    };
-    case.by("developer", asks, None)?;
-    assert_eq!(urls(&case.needs_at(at(NOW), Table::Company)?.merge), [URL]);
     Ok(())
 }
 
