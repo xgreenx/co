@@ -466,17 +466,6 @@ pub enum Worded {
     Refused(String),
 }
 
-/// `word.ask`: the sentence a form makes, as the owner reads it before it is said. It writes nothing, and refuses what
-/// saying it would.
-pub struct AskRoute;
-
-impl Route for AskRoute {
-    const NAME: &'static str = "word.ask";
-    type Ask = Word;
-    type Answer = Asked;
-    const WRITES: bool = false;
-}
-
 /// `word.file_room`: whether the browser with this pass may send a file now. It deletes the files that waited too long.
 pub struct FileRoomRoute;
 

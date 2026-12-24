@@ -232,7 +232,7 @@ impl Gh {
     }
 
     /// The commit `tag` names; none while there is no such tag.
-    pub fn tag_head(&self, repo: &Repo, tag: &str) -> Result<Option<Sha>> {
+    pub(crate) fn tag_head(&self, repo: &Repo, tag: &str) -> Result<Option<Sha>> {
         self.ref_head(repo, "tags", tag)
     }
 

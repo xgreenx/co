@@ -17,6 +17,7 @@ test = false
 co-core.workspace = true
 co-github.workspace = true
 co-store.workspace = true
+co-sys.workspace = true
 globset.workspace = true
 # hex: object ids inside git's tree objects and blob ids.
 hex.workspace = true

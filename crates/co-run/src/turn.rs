@@ -96,7 +96,8 @@ pub struct Turn {
     runs: Runs,
     entry: Entry,
     lock: File,
-    /// Held from its turn on, then by what it starts.
+    /// Held from its turn on, then by what it starts. Never unlocked: that would free the place under what the command
+    /// left behind.
     build: Option<File>,
 }
 

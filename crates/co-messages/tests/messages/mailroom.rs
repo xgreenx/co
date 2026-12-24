@@ -5,6 +5,8 @@ use std::collections::{HashMap, HashSet};
 use std::fs::{self, OpenOptions};
 use std::io::Write;
 use std::path::{Path, PathBuf};
+use std::process::Command;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Barrier};
 use std::thread;
 use std::time::Duration;
@@ -632,6 +634,7 @@ fn a_history_rewritten_after_the_start_refuses_the_read() {
     assert!(matches!(written.messages(DEV), Err(MailroomError::History { .. })));
 }
 
+/// Break: let the lock go by closing its file, and a child that starts at that moment keeps it.
 #[test]
 fn one_writer_holds_a_mailroom_until_it_lets_go() {
     let folder = tempfile::tempdir().expect("a folder");
@@ -639,8 +642,17 @@ fn one_writer_holds_a_mailroom_until_it_lets_go() {
     let first = Writer::hold(&messages).expect("the first writer");
     assert!(matches!(Writer::hold(&messages), Err(MailroomError::Held { .. })));
     drop(first);
-    let second = Writer::hold(&messages).expect("a writer once the first let go");
-    drop(second);
+    let going = AtomicBool::new(true);
+    thread::scope(|scope| {
+        scope.spawn(|| {
+            while going.load(Ordering::Relaxed) {
+                Command::new("true").status().expect("a child");
+            }
+        });
+        let next = (0..1000).find_map(|_| Writer::hold(&messages).err());
+        going.store(false, Ordering::Relaxed);
+        assert!(next.is_none(), "{next:?}");
+    });
 }
 
 /// A history as a tasks branch may hold it: blank lines between its records, and no end after the last.
