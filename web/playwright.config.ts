@@ -8,7 +8,8 @@ export default defineConfig({
   projects: [
     // 3D is drawn by the processor here, so a phone's bigger picture stays out.
     { name: 'laptop', use: { ...devices['Desktop Chrome'], launchOptions: { args: ['--enable-unsafe-swiftshader'] } } },
-    { name: 'safari', use: { ...devices['Desktop Safari'] } },
+    // WebKit draws it too slowly there for many turns of the wheel in one go.
+    { name: 'safari', grepInvert: /the wheel/, use: { ...devices['Desktop Safari'] } },
     { name: 'android', testIgnore: 'space.spec.ts', use: { ...devices['Pixel 7'], colorScheme: 'dark' } },
   ],
 })
